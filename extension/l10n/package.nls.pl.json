@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "Katalog Facade home używany w tym oknie do przechowywania ustawień i danych agentów. Podana tutaj ścieżka ma pierwszeństwo przed `FACADE_HOME` i domyślną ścieżką `~/.facade`.\n\n[Edytuj w facade.json](command:facade.openSettingsFile), aby zmienić opcję YOLO, sugerowane nazwy i sposób uruchamiania CLI.",
-	"config.home.pattern": "Ścieżka musi zaczynać się od ~/ lub być bezwzględna"
+	"config.home.pattern": "Ścieżka musi zaczynać się od ~/ lub być bezwzględna",
+	"config.stopOnClose": "To ustawienie określa, których agentów Facade Code zatrzymuje po zamknięciu lub ponownym załadowaniu tego okna. Dotyczy też przełączania obszarów roboczych w tym oknie oraz restartowania rozszerzeń.",
+	"config.stopOnClose.workspaceanddescendants": "Zatrzymaj agentów obszaru roboczego i ich agentów podrzędnych",
+	"config.stopOnClose.workspaceanddescendants.description": "Zatrzymuje agentów obszaru roboczego oraz wszystkich agentów uruchomionych przez nich, bezpośrednio lub pośrednio, na dowolnej maszynie.",
+	"config.stopOnClose.workspace": "Zatrzymaj agentów obszaru roboczego",
+	"config.stopOnClose.workspace.description": "Zatrzymuje agentów uruchomionych w tym obszarze roboczym oraz z Resume lub Pin w nim.",
+	"config.stopOnClose.auto": "Zatrzymaj agentów pokazywanych przez „Automatycznie”",
+	"config.stopOnClose.auto.description": "Zatrzymuje agentów pasujących do filtru „Automatycznie” w panelu, w tym agentów uruchomionych z wiersza poleceń.",
+	"config.stopOnClose.none": "Nie zatrzymuj żadnych agentów",
+	"config.stopOnClose.none.description": "Agenci nadal działają po zamknięciu lub ponownym załadowaniu tego okna."
 }

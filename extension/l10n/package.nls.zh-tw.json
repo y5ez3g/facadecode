@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "此視窗的 Facade home 資料夾，用於儲存設定和 Agent 記錄。此處設定的路徑優先於 `FACADE_HOME` 和預設路徑 `~/.facade`。\n\n[在 facade.json 中編輯](command:facade.openSettingsFile)可變更 YOLO、建議名稱和 CLI 的啟動方式。",
-	"config.home.pattern": "路徑必須以 ~/ 開頭或是絕對路徑"
+	"config.home.pattern": "路徑必須以 ~/ 開頭或是絕對路徑",
+	"config.stopOnClose": "此設定控制關閉或重新載入此視窗時，Facade Code 會停止哪些 Agent。在此視窗中切換工作區或重新啟動擴充功能時也會套用此設定。",
+	"config.stopOnClose.workspaceanddescendants": "停止工作區 Agent 及其子 Agent",
+	"config.stopOnClose.workspaceanddescendants.description": "停止工作區 Agent 以及它們在任何機器上直接或間接啟動的所有 Agent。",
+	"config.stopOnClose.workspace": "停止工作區 Agent",
+	"config.stopOnClose.workspace.description": "停止在此工作區中啟動、恢復或釘選的 Agent。",
+	"config.stopOnClose.auto": "停止「自動」篩選所顯示的 Agent",
+	"config.stopOnClose.auto.description": "停止符合面板「自動」篩選條件的 Agent，包括從命令列啟動的 Agent。",
+	"config.stopOnClose.none": "讓所有 Agent 繼續執行",
+	"config.stopOnClose.none.description": "關閉或重新載入此視窗後，Agent 將繼續執行。"
 }

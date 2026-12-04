@@ -400,6 +400,19 @@
       }
     },
     {
+      "id": "extension/configuration-framework/vscode/facade.stopAgentsOnWindowClose",
+      "assertion": "Close a workspace with each policy. Verify the default includes all descendant agents, Auto uses the panel filter, and Keep all agents running leaves every process running.",
+      "stage": "pr",
+      "existing_tests": [
+        "extension/src/test/host.frameworkAgentPins.test.ts"
+      ],
+      "test": {
+        "runner": "extension-unit",
+        "target": "host.frameworkAgentPins.test",
+        "name": "Facade Framework agents: Pins and native tab pins (AGENT-17) WIN-21 stops the roster, its descendants or Auto in one batch and can keep every agent running"
+      }
+    },
+    {
       "id": "extension/legacy-cutover/request/claim",
       "assertion": "Claim the released supervisor's runs of the reloading workspace before stopping them, and nothing of another workspace.",
       "stage": "pr",

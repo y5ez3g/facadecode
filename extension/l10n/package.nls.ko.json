@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "이 창에서 설정 및 에이전트 기록에 사용하는 Facade 홈입니다. 여기에 경로를 지정하면 `FACADE_HOME` 및 기본값인 `~/.facade`보다 우선 적용됩니다.\n\nYOLO, 추천 이름 및 CLI 시작 방식을 변경하려면 [facade.json에서 편집](command:facade.openSettingsFile)을 선택하세요.",
-	"config.home.pattern": "경로는 ~/로 시작하거나 절대 경로여야 합니다"
+	"config.home.pattern": "경로는 ~/로 시작하거나 절대 경로여야 합니다",
+	"config.stopOnClose": "이 창을 닫거나 다시 로드할 때 Facade Code가 중지할 에이전트를 제어하는 설정입니다. 이 창에서 작업 영역을 전환하거나 확장을 다시 시작할 때에도 적용됩니다.",
+	"config.stopOnClose.workspaceanddescendants": "작업 영역 에이전트와 해당 하위 에이전트 중지",
+	"config.stopOnClose.workspaceanddescendants.description": "작업 영역 에이전트와 해당 에이전트가 직접 또는 간접적으로 시작한 모든 에이전트를 머신에 관계없이 중지합니다.",
+	"config.stopOnClose.workspace": "작업 영역 에이전트 중지",
+	"config.stopOnClose.workspace.description": "이 작업 영역에서 시작, Resume 또는 Pin 설정된 에이전트를 중지합니다.",
+	"config.stopOnClose.auto": "[자동]에 표시된 에이전트 중지",
+	"config.stopOnClose.auto.description": "명령줄에서 시작한 에이전트를 포함하여 패널의 [자동] 필터와 일치하는 에이전트를 중지합니다.",
+	"config.stopOnClose.none": "모든 에이전트 계속 실행",
+	"config.stopOnClose.none.description": "이 창을 닫거나 다시 로드한 후에도 에이전트가 계속 실행됩니다."
 }

@@ -132,7 +132,10 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 			+ 'A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.\n\n'
 			+ '[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.');
 		assert.strictEqual(english('%config.home.pattern%'), 'The path must start with ~/ or be absolute');
-		assert.deepStrictEqual(Object.keys(settings), ['facade.home']);
+		assert.deepStrictEqual(Object.keys(settings), ['facade.home', 'facade.stopAgentsOnWindowClose']);
+		const stop = contributes.configuration[0].properties['facade.stopAgentsOnWindowClose'];
+		assert.deepStrictEqual([stop.scope, stop.default, stop.order], ['window', 'workspaceanddescendants', 1]);
+		assert.deepStrictEqual(stop.enum, ['workspaceanddescendants', 'workspace', 'auto', 'none']);
 		// facade.json is checked against its schema wherever the Facade home is: the file's name is Facade Extension's own
 		assert.deepStrictEqual(contributes.jsonValidation, [{ fileMatch: ['**/facade.json'], url: './media/settings.schema.json' }]);
 		assert.ok(fs.existsSync(path.join(ROOT, 'media', 'settings.schema.json')));

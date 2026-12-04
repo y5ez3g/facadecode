@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "このウィンドウで設定とエージェントの記録に使用する Facade Code のホームフォルダーです。ここで指定したパスは `FACADE_HOME` や既定の `~/.facade` より優先されます。\n\n[facade.json で編集](command:facade.openSettingsFile) から、YOLO、名前の候補、CLI の起動方法を変更できます。",
-	"config.home.pattern": "パスは ~/ で始まるか、絶対パスである必要があります"
+	"config.home.pattern": "パスは ~/ で始まるか、絶対パスである必要があります",
+	"config.stopOnClose": "このウィンドウを閉じるか再読み込みしたときに、Facade Code が停止するエージェントを制御する設定です。このウィンドウでワークスペースを切り替えたり、拡張機能を再起動したりする場合にも適用されます。",
+	"config.stopOnClose.workspaceanddescendants": "ワークスペースのエージェントとその子エージェントを停止",
+	"config.stopOnClose.workspaceanddescendants.description": "ワークスペースのエージェントと、それらが直接または間接的に起動したすべてのエージェントを、マシンを問わず停止します。",
+	"config.stopOnClose.workspace": "ワークスペースのエージェントを停止",
+	"config.stopOnClose.workspace.description": "このワークスペースで起動、Resume、または Pin されたエージェントを停止します。",
+	"config.stopOnClose.auto": "[自動] で表示されるエージェントを停止",
+	"config.stopOnClose.auto.description": "コマンドラインから起動したエージェントを含め、パネルの [自動] フィルターに一致するエージェントを停止します。",
+	"config.stopOnClose.none": "すべてのエージェントを実行したままにする",
+	"config.stopOnClose.none.description": "このウィンドウを閉じるか再読み込みした後も、エージェントは実行を続けます。"
 }

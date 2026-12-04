@@ -5,12 +5,12 @@
 This document covers the life of a VS Code window with Facade Extension, from the moment the extension activates until
 the window reloads or closes. It says which Facade home a window uses, how the extension starts the Facade Framework
 it carries and keeps one connection to it, what a window says when Facade Framework cannot start, how the person hears
-of their own failures and of lost agent updates, why a reload, a close or a lost connection ends no agent, how a
+of their own failures and of lost agent updates, which agents a window stops when it closes or reloads, how a
 window upgrades its workspace from 0.1.5, what the Window Component does and what the `Facade Code` log holds.
 
 A window is a view of the agents, never their owner. The agents run in Facade Framework, whose records and terminals
 outlive every window ([LIFE-22](../../framework/spec/lifecycle.md)). So a window can start, reload, lose its
-connection or close without ending an agent, and the next window shows them again.
+connection without ending an agent. On close it applies the window setting.
 
 The agents a workspace remembers, its Pins and Pin restoration are in [agents](workspace-agents.md); agent tabs in
 [terminals](terminals.md); the panel in [panel](panel.md); commands and the setting `facade.home` in
@@ -161,14 +161,9 @@ stateDiagram-v2
     Code stopped receiving agent updates: {0}.`, `{0}` the reason, with no action, and the log keeps the reason in
     English. The cards stop changing, and nothing asks for the watch again until the window reloads.
 
-**Reload, close and lost connections end no agent**
+**Closing or reloading a window**
 
-21. **WIN-21** When the window reloads or closes, or its extension host stops, the extension stops no agent. It lets any
-    Pin recovery under way settle, then ends its watches, its agents' views and its connection, and the agents run on in
-    Facade Framework ([LIFE-22](../../framework/spec/lifecycle.md), [LIFE-41](../../framework/spec/lifecycle.md),
-    [LIFE-42](../../framework/spec/lifecycle.md)). The next window of the workspace shows them again
-    ([VIEW-9](panel.md)) and reopens their pinned tabs ([TAB-36](terminals.md)). A lost connection or a takeover ends no
-    agent either.
+21. **WIN-21** When the workspace extension deactivates, it applies `facade.stopAgentsOnWindowClose` to the current workspace. The default, `workspaceanddescendants`, stops the workspace roster's agents and their descendants on any machine. `workspace` selects only the roster, `auto` selects the panel's Auto scope (PICK-11), and `none` lets all agents run. The setting also applies to a reload, switching workspaces in the window and restarting extensions. The window sends one stop request for its selected targets, preserves Pins for restoration, and releases its views and connection. A lost connection or a daemon takeover does not initiate a stop.
 
 **The upgrade from 0.1.5**
 
@@ -466,7 +461,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 | WIN-18 | WHILE the start has failed, each of THE extension's commands MUST show the failure's notification again. | `extension/src/host/service.ts` `sayActivationFailed`; `extension/package.json` `menus.commandPalette` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
 | WIN-19 | WHEN an operation the person started in a window fails, THE extension MUST tell it in that window alone as one error notification, offering Edit in facade.json only where this machine's settings file caused it (`configuration_invalid`), and MUST NOT notify the person of an agent's own failures. | `extension/src/host/framework/index.ts` `activateFramework` (`withSettingsError`, `notifyError`); `extension/src/host/human.ts` `WindowHuman.error` | `extension/src/test/host.human.test.ts` `…an error is one line with no Show, and Edit in facade.json only where the settings file caused it` | implemented |
 | WIN-20 | WHEN Facade Framework ends or refuses the agents watch, THE extension MUST show `Facade Code stopped receiving agent updates: {0}.` with no action, log the reason in English, and MUST NOT ask for the watch again before the window reloads. | `extension/src/host/framework/index.ts` `activateFramework` (`updatesLost`); `extension/src/host/framework/agents.ts` `FrameworkAgents` (`ended`); `extension/src/host/framework/connection.ts` `Link.watchRefused`, `Link.watchEnded` | `extension/src/test/host.frameworkStart.test.ts` `…losing the agents watch before its first snapshot reports the failure once` | implemented |
-| WIN-21 | WHEN the window reloads or closes or its extension host stops, THE extension MUST let a Pin recovery under way settle, then release its watches, views and connection, and MUST NOT stop an agent; a lost connection or a takeover MUST NOT stop one either. | `extension/src/extension.ts` `deactivate`; `extension/src/host/framework/index.ts` `activateFramework` (the returned stop) | `extension/src/test/integration/frameworkWindowDriver.ts` `activate` (the `lifetime` journey) | implemented |
+| WIN-21 | WHEN the workspace extension deactivates, IT MUST stop the selection of `facade.stopAgentsOnWindowClose` in one request before releasing the connection, preserving Pins. The default MUST select the roster and all descendants. A connection loss or takeover MUST NOT initiate the stop. | `extension/src/extension.ts` `deactivate`; `extension/src/host/framework/index.ts` `activateFramework` (the returned stop) | `extension/src/test/integration/frameworkWindowDriver.ts` `activate` (the `lifetime` journey) | implemented |
 | WIN-22 | WHEN a window activates and agents of its 0.1.5 workspace still run in the legacy implementation, THE extension MUST upgrade that workspace without asking, and MUST NOT stop another workspace's legacy agents. | `extension/src/host/implementation.ts` `stopLegacyAgents`; `extension/src/host/legacyCutover.ts` `stopLegacyRuns` | `extension/src/test/host.legacyCutover.test.ts` `stops a run another released window shows and keeps the unrecognized Pin entries…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-separate-workspaces`, `cutover-prior-owner`) | implemented |
 | WIN-23 | WHEN the window looks for its 0.1.5 workspace, THE extension MUST take the key its window identity was handed over, ELSE the URI ledger's binding, ELSE for a window without a folder the key of the window record matching its identity and URI, ELSE `facade.workspaceKey`, ELSE `facade.orchestratorEmptyWorkspaceKey` from VS Code's workspace state. | `extension/src/host/implementation.ts` `legacyPredecessor`, `folderlessOwner`; `extension/src/record/workspace.ts` `resolveWorkspaceRecord` | `extension/src/test/record.windowIdentity.test.ts` `the continuing window retains its key across different editor sessions; a separate copied workspace does not` | implemented |
 | WIN-24 | WHEN Facade Framework is connected and before the workspace reads its Pins, THE extension MUST list the legacy agents of the workspace at each supervisor of the home it finds - in the registry, at 0.1.5's socket names for the home, and as released listeners without a registry entry - and IF none runs, THEN skip the stop and recovery of running agents. | `extension/src/host/legacyCutover.ts` `stopLegacyRuns`, `inventory`, `open`; `extension/src/host/migration/supervisor.ts` `releasedPtydSockets`, `PtydClient` | `extension/src/test/host.legacyCutover.test.ts` `stops this workspace’s agents at the released home-suffixed supervisor without any registry…`, `stops nothing while the supervisor cannot list the workspace’s runs…`; `extension/src/test/legacySupervisor.test.ts` `observes the released supervisor with read-only requests` | implemented |
@@ -486,7 +481,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 
 ### Invariants
 
-- A window stops no agent: activation, deactivation, a lost connection, a takeover and the upgrade's resumes end none.
+- A window stops no agent: activation, a lost connection, a takeover and the upgrade's resumes end none.
   Only the person's Stop Agent (AGENT-12) and the upgrade's stop of the workspace's own legacy agents do.
 - One Facade home per window, decided as it activates; one connection per extension host, to that home's daemon.
 - Only the installed connection's answers, changes and endings count (CALL-6).

@@ -1,7 +1,6 @@
 # Facade Code guide
 
-Facade Code lets you start and resume coding agents from VS Code and open their terminals in editor tabs. Agents
-keep running when you reload or close the window. You can also work with agents through the `facade` command and
+Facade Code lets you start and resume coding agents from VS Code and open their terminals in editor tabs. Choose which agents stop on close or reload under **Facade Code → Stop Agents On Window Close**. You can also work with agents through the `facade` command and
 MCP. See the [product documentation](../docs/product.md) for those entry points.
 
 ## Install for your workspace host
@@ -88,7 +87,7 @@ folder.
 | Close the tab | The tab hides. The agent keeps running, and its card opens the tab again. Closing a tab that shows its pin also unpins the agent. |
 | Rename the tab, or choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
 | **Stop Agent** | The agent stops immediately and its Pin is removed. Its folder and worktree remain. If the CLI saved a session, you can continue it with **Resume Agent...**. |
-| Reload or close the window | No agent stops. The next window shows them, and reopens the pinned agents' tabs. |
+| Reload or close the window | By default, agents started, resumed or pinned in this workspace stop, along with their child agents on any machine. Select **Keep all agents running** to continue working with them after closing the window. |
 
 **Stop Agent** from a card targets that card. From the Command Palette, it targets the last selected agent in this
 window, even if a filter now hides its card.

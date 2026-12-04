@@ -15,6 +15,52 @@ const REFERENCE = { machine_id: MACHINE, agent_id: 'a7' };
 const RUN = `${MACHINE}/a7`;
 
 suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
+	test('WIN-21 stops the roster, its descendants or Auto in one batch and can keep every agent running', async () => {
+		const temp = tempDir('fc-window-close-');
+		const disposal = () => ({ dispose: () => undefined });
+		const modules = withModules({ vscode: { EventEmitter: TestEmitter, env: {}, l10n: { t: (text: string) => text } } });
+		const { FrameworkWorkspace } = modules<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
+		const { FrameworkAgents } = modules<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const log = { event: (message: string) => assert.fail(message) };
+		const workspace = new FrameworkWorkspace(temp.dir, {}, log);
+		const stamp = new Date(0).toISOString();
+		const record = (id: string, machine = MACHINE, creator?: AgentInfo['reference']): AgentInfo => ({
+			reference: { machine_id: machine, agent_id: id }, root: REFERENCE, creator, address: id + '@' + machine, type: 'managed',
+			name: id, cli: 'codex', cwd: '/work', args: [], process: 'running', state: 'idle', created_at: stamp,
+			started_at: stamp, yolo: true, tools_state: 'available'
+		});
+		const top = record('a7');
+		const child = record('a8', MACHINE, top.reference);
+		const grandchild = record('a1', 'peer', child.reference);
+		const outside = record('a9');
+		workspace.show(top.reference);
+		const stopped: unknown[] = [];
+		const agents = new FrameworkAgents({
+			link: { machineId: MACHINE, onDidConnect: disposal,
+				watch: (_topic: string, _: unknown, listener: { snapshot(view: unknown): void }) => {
+					listener.snapshot({ agents: [grandchild, child, outside, top], machines: [] });
+					return disposal();
+				},
+				stopOnClose: async (args: unknown) => { stopped.push(args); } },
+			workspace, terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined },
+			locations: { onDidChange: disposal }, onDidChangeMachineNames: disposal, machineName: () => undefined,
+			environment: () => ({}), notifyError: assert.fail, log, shownInThisWorkspace: (card: { name: string }) => card.name === outside.name
+		} as never);
+		try {
+			for (const [value, targets] of [
+				['workspaceanddescendants', [top.reference, child.reference, grandchild.reference]],
+				['workspace', [top.reference]], ['auto', [outside.reference]], ['none', []]
+			] as const) {
+				await agents.stopOnClose(value);
+				assert.deepStrictEqual(stopped.splice(0), targets.length ? [{ selection: { kind: 'targets', targets } }] : [], value);
+			}
+		} finally {
+			agents.dispose();
+			workspace.dispose();
+			temp.remove();
+		}
+	});
+
 	for (const action of ['stop', 'restore'] as const) {
 		const behavior = action === 'stop' ? 'AGENT-13: Stop removes a Pin just saved by another window'
 			: 'AGENT-23: restoration skips a session unpinned by another window during inspection';

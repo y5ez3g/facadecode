@@ -122,6 +122,7 @@ suite('Facade Framework terminals', () => {
 		let canSend = true;
 		const ref = { machine_id: gpu, agent_id: 'a7' };
 		const link: FrameworkLink = {
+			stopOnClose: async () => undefined,
 			connected: true,
 			machineId: local,
 			onDidConnect: () => none,

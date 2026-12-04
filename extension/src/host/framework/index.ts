@@ -198,9 +198,11 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			const facts = change.kind === 'added' ? agents.get(change.run) : undefined;
 			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(notifyError); }
 		}));
-		stopAgents = () => {
+		stopAgents = async () => {
+			const setting = vscode.workspace.getConfiguration('facade').get('stopAgentsOnWindowClose', 'workspaceanddescendants');
 			agents.dispose();
-			return agents.pendingPinRecovery();
+			await agents.pendingPinRecovery()?.catch(error => log.event(messageOf(error)));
+			await agents.stopOnClose(setting);
 		};
 		void locations.refresh().catch(notifyError);
 		const ready = agents.loadWorkspace();

@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "Das Facade-Home dieses Fensters für Einstellungen und Agentendaten. Ein hier angegebener Pfad hat Vorrang vor `FACADE_HOME` und dem Standardpfad `~/.facade`.\n\n[In facade.json bearbeiten](command:facade.openSettingsFile), um YOLO, vorgeschlagene Namen und den Start der CLIs zu ändern.",
-	"config.home.pattern": "Der Pfad muss mit ~/ beginnen oder absolut sein"
+	"config.home.pattern": "Der Pfad muss mit ~/ beginnen oder absolut sein",
+	"config.stopOnClose": "Diese Einstellung steuert, welche Agenten Facade Code beendet, wenn Sie dieses Fenster schließen oder neu laden. Sie gilt auch, wenn Sie in diesem Fenster den Arbeitsbereich wechseln oder Erweiterungen neu starten.",
+	"config.stopOnClose.workspaceanddescendants": "Agenten des Arbeitsbereichs und ihre untergeordneten Agenten beenden",
+	"config.stopOnClose.workspaceanddescendants.description": "Beendet Agenten des Arbeitsbereichs und alle Agenten, die diese – direkt oder indirekt – auf einer beliebigen Maschine starten.",
+	"config.stopOnClose.workspace": "Agenten des Arbeitsbereichs beenden",
+	"config.stopOnClose.workspace.description": "Beendet Agenten, die in diesem Arbeitsbereich gestartet oder fortgesetzt wurden oder einen Pin haben.",
+	"config.stopOnClose.auto": "Durch „Automatisch“ angezeigte Agenten beenden",
+	"config.stopOnClose.auto.description": "Beendet Agenten, die dem Filter „Automatisch“ des Panels entsprechen, einschließlich über die Befehlszeile gestarteter Agenten.",
+	"config.stopOnClose.none": "Alle Agenten weiterlaufen lassen",
+	"config.stopOnClose.none.description": "Agenten laufen weiter, nachdem Sie dieses Fenster geschlossen oder neu geladen haben."
 }

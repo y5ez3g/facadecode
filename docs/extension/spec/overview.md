@@ -118,8 +118,7 @@ flowchart LR
 | A window's identity and closing its stale agent tabs | The Window Component ([WIN-31](window.md), [WIN-34](window.md)) |
 
 A window holds one connection to the Facade Framework of its Facade home ([WIN-10](window.md)), the one its terminals'
-`facade` reaches too ([TAB-39](terminals.md)). A window's reload or close ends no agent, and the next window shows them
-again ([WIN-21](window.md)).
+`facade` reaches too ([TAB-39](terminals.md)). Closing or reloading the window applies its configured stop scope ([WIN-21](window.md)).
 
 ### Remote windows
 
@@ -377,7 +376,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 
 - You open a folder and choose New Agent..., then Codex. The agent starts in Facade Framework, its card appears and
   its terminal opens in an editor tab. `facade list` in the editor's terminal shows the same agent.
-- You close the window while two agents work. They go on; when you open the folder again, the panel shows them.
+- You close a window after starting two agents. By default, the window stops both agents and their descendants. With Keep all agents running selected, both continue.
 - You open a Remote-SSH window on `devbox`. The panel shows `devbox`'s agents, and New Agent starts its CLIs there.
 - An agent finishes its turn while you look at another tab. No notification appears: its card says Done.
 - You pin an agent and the disk is full. You see `Could not pin Ada: the disk is full.`, and no Retry.
@@ -414,7 +413,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 - No MCP tools, no messages, no message notifications: agents use Facade Framework's MCP entry point
   ([MCP-3](../../framework/spec/interfaces/mcp.md)) and people Shell's `facade send`
   ([SHELL-17](../../framework/spec/interfaces/shell.md)).
-- No settings for CLIs, models, providers, keys, waits, tools or worktrees: `facade.home` is the only setting
+- No settings for CLIs, models, providers, keys, waits, tools or worktrees: the settings are `facade.home` and `facade.stopAgentsOnWindowClose`
   ([CMD-13](interfaces/commands.md)).
 - No telemetry, no upload and no account.
 - No Restricted Mode, virtual workspaces or browser-only editors, and no approvals or sandbox of its own.
@@ -454,7 +453,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 - A window, its terminals' `facade`, Shell and the MCP entry point of one Facade home see the same agents.
 - Every notification passes through `showNotification`; none shows a live link or command from text it did not write.
 - Nothing the extension does removes a person's folder, worktree, branch or session.
-- The extension's only setting is `facade.home` (CMD-13).
+- The extension contributes `facade.home` and `facade.stopAgentsOnWindowClose` (CMD-13).
 
 ### Change guide
 

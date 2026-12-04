@@ -253,6 +253,40 @@ export class FrameworkAgents implements vscode.Disposable {
 		if (reference) { await this.stopReference(reference); }
 	}
 
+	/** WIN-21: keep Pins for the next window and dispatch all selected stops in one request. */
+	async stopOnClose(setting: string): Promise<void> {
+		if (setting === 'none') { return; }
+		const targets = new Map<RunId, AgentRef>();
+		if (setting === 'auto') {
+			for (const card of this.cards.values()) {
+				if (card.framework && this.deps.shownInThisWorkspace?.(card)) {
+					targets.set(card.id, card.framework.reference);
+				}
+			}
+		} else if (setting === 'workspace' || setting === 'workspaceanddescendants') {
+			for (const ref of this.deps.workspace.snapshot().members) { targets.set(agentKey(ref), ref); }
+			if (setting === 'workspaceanddescendants') {
+				const children = new Map<RunId, AgentRef[]>();
+				for (const record of this.records.values()) {
+					if (!record.creator) { continue; }
+					const parent = agentKey(record.creator);
+					const siblings = children.get(parent) ?? [];
+					siblings.push(record.reference);
+					children.set(parent, siblings);
+				}
+				// Map iteration visits newly selected descendants, including those of an ended parent.
+				for (const key of targets.keys()) {
+					for (const child of children.get(key) ?? []) { targets.set(agentKey(child), child); }
+				}
+			}
+		}
+		for (const key of targets.keys()) {
+			const record = this.records.get(key);
+			if (record && (record.type !== 'managed' || record.process === 'ended')) { targets.delete(key); }
+		}
+		if (targets.size) { await this.deps.link.stopOnClose({ selection: { kind: 'targets', targets: [...targets.values()] } }); }
+	}
+
 	private async stopReference(reference: AgentRef): Promise<void> {
 		const { items: [item] } = await this.deps.link.call('agent.stop', { selection: { kind: 'targets', targets: [reference] } });
 		if (item?.status === 'failed') {

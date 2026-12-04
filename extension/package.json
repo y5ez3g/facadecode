@@ -480,6 +480,31 @@
 						"pattern": "^$|^(~[\\\\/]|/|[A-Za-z]:[\\\\/]|\\\\\\\\)",
 						"patternErrorMessage": "%config.home.pattern%",
 						"markdownDescription": "%config.home%"
+					},
+					"facade.stopAgentsOnWindowClose": {
+						"type": "string",
+						"scope": "window",
+						"order": 1,
+						"default": "workspaceanddescendants",
+						"enum": [
+							"workspaceanddescendants",
+							"workspace",
+							"auto",
+							"none"
+						],
+						"description": "%config.stopOnClose%",
+						"enumItemLabels": [
+							"%config.stopOnClose.workspaceanddescendants%",
+							"%config.stopOnClose.workspace%",
+							"%config.stopOnClose.auto%",
+							"%config.stopOnClose.none%"
+						],
+						"enumDescriptions": [
+							"%config.stopOnClose.workspaceanddescendants.description%",
+							"%config.stopOnClose.workspace.description%",
+							"%config.stopOnClose.auto.description%",
+							"%config.stopOnClose.none.description%"
+						]
 					}
 				}
 			}

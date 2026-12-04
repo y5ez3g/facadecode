@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "Le dossier Facade Code utilisé dans cette fenêtre pour les paramètres et les données des agents. Le chemin indiqué ici est prioritaire sur `FACADE_HOME` et sur le chemin par défaut `~/.facade`.\n\n[Modifier dans facade.json](command:facade.openSettingsFile) pour configurer YOLO, les noms proposés et le démarrage des CLI.",
-	"config.home.pattern": "Le chemin doit commencer par ~/ ou être absolu"
+	"config.home.pattern": "Le chemin doit commencer par ~/ ou être absolu",
+	"config.stopOnClose": "Ce paramètre détermine quels agents Facade Code arrête lorsque vous fermez ou rechargez cette fenêtre. Il s'applique aussi lorsque vous changez d'espace de travail dans cette fenêtre ou que vous redémarrez les extensions.",
+	"config.stopOnClose.workspaceanddescendants": "Arrêter les agents de l'espace de travail et leurs agents enfants",
+	"config.stopOnClose.workspaceanddescendants.description": "Arrête les agents de l'espace de travail et tous les agents qu'ils démarrent, directement ou indirectement, sur n'importe quelle machine.",
+	"config.stopOnClose.workspace": "Arrêter les agents de l'espace de travail",
+	"config.stopOnClose.workspace.description": "Arrête les agents démarrés, repris ou avec Pin dans cet espace de travail.",
+	"config.stopOnClose.auto": "Arrêter les agents affichés par « Automatique »",
+	"config.stopOnClose.auto.description": "Arrête les agents correspondant au filtre « Automatique » du panneau, y compris les agents démarrés depuis la ligne de commande.",
+	"config.stopOnClose.none": "Laisser tous les agents en cours d'exécution",
+	"config.stopOnClose.none.description": "Les agents continuent de s'exécuter après la fermeture ou le rechargement de cette fenêtre."
 }

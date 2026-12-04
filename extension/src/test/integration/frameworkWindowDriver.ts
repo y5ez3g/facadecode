@@ -264,6 +264,8 @@ export async function activate(): Promise<void> {
 		const steps: Step[] = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8').trim().split('\n').map(line => JSON.parse(line) as Step) : [];
 		const began = steps.find(step => step.phase === 'started');
 		if (!began) {
+			// WIN-21: this journey exercises the window-independent session using the explicit keep-running option.
+			await vscode.workspace.getConfiguration('facade').update('stopAgentsOnWindowClose', 'none', vscode.ConfigurationTarget.Workspace);
 			const card = await newCard();
 			const agent = await running(aliasOf(card).slice(1));
 			await pin(card);

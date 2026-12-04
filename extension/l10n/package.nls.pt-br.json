@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "A pasta Facade home que esta janela usa para configurações e registros de agentes. Um caminho definido aqui tem prioridade sobre `FACADE_HOME` e sobre o padrão `~/.facade`.\n\n[Editar no facade.json](command:facade.openSettingsFile) para alterar o YOLO, os nomes sugeridos e como as CLIs são iniciadas.",
-	"config.home.pattern": "O caminho deve começar com ~/ ou ser absoluto"
+	"config.home.pattern": "O caminho deve começar com ~/ ou ser absoluto",
+	"config.stopOnClose": "Esta configuração controla quais agentes o Facade Code interrompe quando você fecha ou recarrega esta janela. Ela também vale quando você troca de espaço de trabalho nesta janela ou reinicia as extensões.",
+	"config.stopOnClose.workspaceanddescendants": "Parar os agentes do espaço de trabalho e seus agentes filhos",
+	"config.stopOnClose.workspaceanddescendants.description": "Para os agentes do espaço de trabalho e todos os agentes iniciados por eles, direta ou indiretamente, em qualquer máquina.",
+	"config.stopOnClose.workspace": "Parar os agentes do espaço de trabalho",
+	"config.stopOnClose.workspace.description": "Para os agentes iniciados, com Resume ou com Pin neste espaço de trabalho.",
+	"config.stopOnClose.auto": "Parar os agentes mostrados por “Automático”",
+	"config.stopOnClose.auto.description": "Para os agentes que correspondem ao filtro “Automático” do painel, incluindo os iniciados pela linha de comando.",
+	"config.stopOnClose.none": "Manter todos os agentes em execução",
+	"config.stopOnClose.none.description": "Os agentes continuam em execução depois de fechar ou recarregar esta janela."
 }

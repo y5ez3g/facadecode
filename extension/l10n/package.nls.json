@@ -36,5 +36,14 @@
 	"command.pinAgent": "Pin Agent",
 	"command.unpinAgent": "Unpin Agent",
 	"config.home": "The Facade home this window uses for settings and agent records. A path here takes precedence over `FACADE_HOME` and the `~/.facade` default.\n\n[Edit in facade.json](command:facade.openSettingsFile) to change YOLO, suggested names, and how CLIs start.",
-	"config.home.pattern": "The path must start with ~/ or be absolute"
+	"config.home.pattern": "The path must start with ~/ or be absolute",
+	"config.stopOnClose": "This setting controls which agents Facade Code stops when you close or reload this window. It also applies when you switch workspaces in this window or restart extensions.",
+	"config.stopOnClose.workspaceanddescendants": "Stop workspace agents and their child agents",
+	"config.stopOnClose.workspaceanddescendants.description": "Stop workspace agents and all agents they start, directly or indirectly, on any machine.",
+	"config.stopOnClose.workspace": "Stop workspace agents",
+	"config.stopOnClose.workspace.description": "Stop agents started, resumed, or pinned in this workspace.",
+	"config.stopOnClose.auto": "Stop agents shown by Auto",
+	"config.stopOnClose.auto.description": "Stop agents that match the panel’s Auto filter, including agents started from the command line.",
+	"config.stopOnClose.none": "Keep all agents running",
+	"config.stopOnClose.none.description": "Agents keep running after you close or reload this window."
 }

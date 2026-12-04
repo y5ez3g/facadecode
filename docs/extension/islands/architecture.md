@@ -51,8 +51,7 @@ Framework's [Daemon API](../../framework/spec/interfaces/daemon-api.md) v1 on th
 
 **Agents live in Facade Framework.** Its keeper runs every CLI
 ([KAPI-4](../../framework/spec/interfaces/keeper-api.md)), apart from any window
-([LIFE-37](../../framework/spec/lifecycle.md)), so a reload, a crash of the extension host or an update of the
-extension ends no agent ([WIN-21](../spec/window.md)). An agent tab is a view of an agent's terminal, an Attach ([TAB-20](../spec/terminals.md)).
+([LIFE-37](../../framework/spec/lifecycle.md)), so the extension can select which agents to stop when a window closes or reloads ([WIN-21](../spec/window.md)). An agent tab is a view of an agent's terminal, an Attach ([TAB-20](../spec/terminals.md)).
 
 **A remote window.** The workspace extension runs on the remote host and uses the Facade Framework of that host's Facade
 home; the Window Component stays on this computer ([EXT-6](../spec/overview.md)).
@@ -189,7 +188,7 @@ depends on it.
 18. **ISL-18** When a step of activation fails, the root disposes every part already made, in reverse order, and logs
     the step that failed; the window then says why, as [WIN-15](../spec/window.md) has it.
 19. **ISL-19** When the window closes or reloads, the root waits for a Pin restoration under way, then disposes every
-    part in reverse order. The agents run on in Facade Framework ([WIN-21](../spec/window.md)).
+    part in reverse order after dispatching the window's configured stop selection ([WIN-21](../spec/window.md)).
 20. **ISL-20** Every file the extension writes has one owning island: Roster and Pins writes a workspace's roster, its
     Pin recovery record, its Pin restoration round, the URI ledger and the window records; the migration adapter the
     cutover journal; and the Local Window Component the window's token, the remembered Facade home, the owner claims
@@ -247,7 +246,7 @@ close changes only the view, never the roster or the agent ([TAB-1](../spec/term
 | ISL-16 | WHEN the workspace extension activates, THE root MUST find the Facade home, then read the 0.1.5 predecessor, then start and connect to Facade Framework, then stop the workspace's 0.1.5 agents, then open the roster, then start the terminal view, then the locations, the machines and agents watches, the panel and the terminals' environment, AND MUST set `facade.implementation` to `framework` only after all of them succeeded. | `extension/src/host/service.ts` `activateFacade`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
 | ISL-17 | WHEN the agents watch has loaded the workspace, THE extension MUST restore the workspace's Pins, then resume the 0.1.5 agents it stopped, then retire the earlier extension host's tabs once the pinned tabs have opened. | `extension/src/host/framework/index.ts` `activateFramework`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals.pinnedSequenceOver` | `extension/src/test/windowTerminals.test.ts` `after pinned tabs open, retirement includes hidden and confirmed unrecreated runs` | implemented |
 | ISL-18 | IF a step of activation fails, THEN THE root MUST dispose every part already made in reverse order AND MUST log the step that failed. | `extension/src/host/framework/index.ts` `activateFramework`; `extension/src/host/service.ts` `sayActivationFailed` | none | implemented |
-| ISL-19 | WHEN the workspace extension deactivates, THE root MUST wait for a Pin restoration under way AND then dispose every part in reverse order, stopping no agent. | `extension/src/extension.ts` `deactivate`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
+| ISL-19 | WHEN the workspace extension deactivates, THE root MUST wait for a Pin restoration under way AND dispatch the configured stop selection, then dispose every part in reverse order. | `extension/src/extension.ts` `deactivate`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
 | ISL-20 | THE extension MUST write each of its files from one island: the roster, Pin recovery, Pin restoration, URI ledger and window records from Roster and Pins; the cutover journal from the migration adapter; the window token, remembered home, owner claims and retired terminals from the Local Window Component, AND MUST NOT write `facade.json`, which Facade Framework writes (CMD-12). | `extension/src/host/framework/workspace.ts` `openFrameworkWorkspace`; `extension/src/record/workspace.ts`; `extension/src/host/legacyCutover.ts`; `extension/src/host/home.ts`; `extension/src/record/windowIdentity.ts`; `extension/src/record/ownership.ts`; `extension/src/record/windowTerminals.ts` | none | implemented |
 
 ### Island index

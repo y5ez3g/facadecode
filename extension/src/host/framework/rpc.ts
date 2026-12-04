@@ -305,14 +305,15 @@ export class Connection {
 	}
 
 	/** Sends a request and answers with its response: `settle` runs as the response is read, before any later line is. */
-	send(method: string, params: object, settle: (outcome: Outcome) => void): void {
+	send(method: string, params: object, settle: (outcome: Outcome) => void, written?: (error?: Error | null) => void): void {
 		if (!this.active) {
+			written?.(connectionClosed());
 			settle({ error: connectionClosed() });
 			return;
 		}
 		const id = this.nextId++;
 		this.pending.set(id, settle);
-		this.write({ jsonrpc: '2.0', id, method, params });
+		this.write({ jsonrpc: '2.0', id, method, params }, written);
 	}
 
 	ask(method: string, params: object, waitMs?: number): Promise<unknown> {
@@ -337,8 +338,8 @@ export class Connection {
 		this.socket.destroy();
 	}
 
-	private write(message: object): void {
-		this.socket.write(JSON.stringify(message) + '\n');
+	private write(message: object, written?: (error?: Error | null) => void): void {
+		this.socket.write(JSON.stringify(message) + '\n', written);
 	}
 
 	private line(line: string): void {
