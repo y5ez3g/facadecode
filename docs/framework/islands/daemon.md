@@ -203,7 +203,8 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 - Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
   mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
   or failure. The Shell and MCP can act on the complete admission result while the holder continues
-  the stop. The editor still receives the actual run state and waits for the final stop response.
+  the stop. The editor receives the actual run state. Its explicit Stop Agent command waits for the final
+  response. On window close it waits for its request to be written ([WIN-21](../../extension/spec/window.md#rules)).
 - A start writes the record and any initial prompt before the run becomes available. It reserves
   the prompt result's number on its creator's machine. That machine accepts a result while the
   creator is present. Shell and editor launches have no Agent to receive such a result.

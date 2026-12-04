@@ -71,7 +71,8 @@ stateDiagram-v2
     The keeper hangs up the CLI with SIGHUP on macOS and Linux or closes its pseudo console on Windows. Three
     seconds later it kills what remains. The final response uses the actual exit or reports a stop failure. It
     can report `unavailable` after 30 seconds waiting for exit while the keeper continues stopping the run.
-    The editor and removal keep waiting for the final response. The holder restores visibility and logs a stop
+    The editor's explicit Stop Agent command and removal wait for the final response. On window close, the
+    editor waits for its request to be written ([WIN-21](../../extension/spec/window.md#rules)). The holder restores visibility and logs a stop
     failure for a run that still lives.
 13. **LIFE-13** Only a running managed agent can be stopped. An ended one fails as `ended`, a Guest as
     `unsupported`. A repeated stop for an accepted exact run shares its outcome.
