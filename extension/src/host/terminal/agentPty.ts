@@ -171,12 +171,27 @@ export class AgentPty implements vscode.Pseudoterminal {
 		return this.opened ? Promise.resolve(true) : new Promise(resolve => this.openWaiters.push(resolve));
 	}
 
-	/** Shows an Attach notice on the bottom row without moving the cursor used by later output. */
+	/** Shows an Attach notice at the bottom of the grid and restores the cursor used by later output. */
 	screenNote(text: string): void {
 		const columns = this.size?.columns ?? this.screenGrid?.columns ?? 80;
 		const width = Math.min(columns, this.screenGrid?.columns ?? columns) - 1;
-		const shown = [...plainNote(text)].slice(0, Math.max(0, width)).join('');
-		this.write(`\x1b7\x1b[999;1H\x1b[0m\x1b[2K${shown}\x1b8`);
+		if (width < 1) { return; }
+		const rows = Math.min(this.size?.rows ?? 24, this.screenGrid?.rows ?? this.size?.rows ?? 24);
+		const lines = [''];
+		let used = 0;
+		for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(plainNote(text))) {
+			// The shipped localizations include full-width punctuation, Chinese, Japanese and Korean.
+			const cells = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff01-\uff60]/u.test(segment) ? 2 : 1;
+			if (used + cells > width) {
+				if (lines.length >= rows) { break; }
+				lines.push('');
+				used = 0;
+			}
+			lines[lines.length - 1] += segment;
+			used += cells;
+		}
+		const up = lines.length > 1 ? `\x1b[${lines.length - 1}A` : '';
+		this.write(`\x1b7\x1b[999;1H${up}\x1b[0m\x1b[2K${lines.join('\x1b[1B\r\x1b[2K')}\x1b8`);
 	}
 
 	/**

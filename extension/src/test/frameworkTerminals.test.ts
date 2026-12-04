@@ -167,9 +167,13 @@ suite('Facade Framework terminals', () => {
 		pty.handleInput('é');
 		draw(old, 'first screen', gpu, args => attachResize.push(args));
 		await terminals.attached(run);
-		const notice = (text: string) => `\x1b7\x1b[999;1H\x1b[0m\x1b[2K${text}\x1b8`;
-		const lost = notice('Connection lost. Reconnecting… Keys typed while disconnected are not sent.');
-		assert.deepStrictEqual(writes, [lost, 'first screen']);
+		const contents = (text: string) => {
+			if (!text.startsWith('\x1b7')) { return text; }
+			assert.ok(text.startsWith('\x1b7\x1b[999;1H\x1b[1A') && text.endsWith('\x1b8'), 'the notice spans the bottom two rows and restores the cursor');
+			return text.slice(2, -2).replace(/\x1b\[[0-9;]*[ABHKm]|\r/g, '');
+		};
+		const lost = 'The connection was lost, and Facade Code is reconnecting. Wait until it reconnects before typing, as anything typed while disconnected will not be sent.';
+		assert.deepStrictEqual(writes.map(contents), [lost, 'first screen']);
 		assert.deepStrictEqual(renderer.slice(-2), [{ columns: 80, rows: 24 }, 'first screen']);
 		assert.deepStrictEqual(attachResize, [{ size: { cols: 87, rows: 31 }, colors: { foreground: '#cccccc', background: '#1f1f1f', cursor: '#cccccc' } }]);
 		old.change({ kind: 'redraw', data: Buffer.from('resized screen').toString('base64'), size: { cols: 83, rows: 26 } });
@@ -187,7 +191,7 @@ suite('Facade Framework terminals', () => {
 		assert.strictEqual(attachResize.length, 1);
 		const reconnectedResize: Parameters<ResizeAttach>[0][] = [];
 		draw(old, 'reconnected screen', gpu, args => reconnectedResize.push(args));
-		assert.deepStrictEqual(writes.slice(-2), [lost, 'reconnected screen']);
+		assert.deepStrictEqual(writes.slice(-2).map(contents), [lost, 'reconnected screen']);
 		assert.deepStrictEqual(reconnectedResize[0], { size: { cols: 101, rows: 39 }, colors: { foreground: '#cccccc', background: '#191a1b', cursor: '#cccccc' } });
 		vscode.window.activeColorTheme.kind = 1;
 		themeChanges.fire();
@@ -209,7 +213,7 @@ suite('Facade Framework terminals', () => {
 		assert.deepStrictEqual(watches.map(watch => watch.args()), Array(3).fill({
 			target: ref, viewer: 'VS Code: Fixture', keep_scrollback: true, size: { cols: 101, rows: 39 }
 		}));
-		assert.deepStrictEqual(writes, [lost, 'first screen', 'resized screen', lost, 'reconnected screen', lost, 'second']);
+		assert.deepStrictEqual(writes.map(contents), [lost, 'first screen', 'resized screen', lost, 'reconnected screen', lost, 'second']);
 		assert.deepStrictEqual(sent, ['while connected', 'after the redraw']);
 		assert.strictEqual(retries.size, 0);
 		fresh.ended?.(unavailable);

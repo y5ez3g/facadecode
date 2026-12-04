@@ -390,7 +390,7 @@ export class FrameworkTerminals implements vscode.Disposable {
 		view.resizeAttach = undefined;
 		if (!view.disconnected) {
 			view.disconnected = true;
-			pair.terminal.pty.screenNote(vscode.l10n.t('Connection lost. Reconnecting… Keys typed while disconnected are not sent.'));
+			pair.terminal.pty.screenNote(vscode.l10n.t('The connection was lost, and Facade Code is reconnecting. Wait until it reconnects before typing, as anything typed while disconnected will not be sent.'));
 		}
 	}
 

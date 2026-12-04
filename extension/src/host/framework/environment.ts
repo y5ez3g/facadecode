@@ -115,8 +115,8 @@ export class FacadeCommand implements vscode.Disposable {
 		const windows = process.platform === 'win32';
 		const files = windows ? [] : this.startupFiles();
 		const detail = windows
-			? vscode.l10n.t("Add {0} to your user PATH. Restart VS Code to use 'facade'.", this.programFolder)
-			: vscode.l10n.t("Add {0} to PATH in {1}. Open a new terminal to use 'facade'.", this.programFolder,
+			? vscode.l10n.t("This will add {0} to your user PATH. Restart VS Code to use 'facade'.", this.programFolder)
+			: vscode.l10n.t("This will add {0} to PATH in {1}. Open a new terminal to use 'facade'.", this.programFolder,
 				files.map(file => `~/${path.basename(file)}`).join(', '));
 		const install = vscode.l10n.t("Install");
 		const choice = await vscode.window.showInformationMessage(vscode.l10n.t("Install the 'facade' command in PATH?"), { modal: true, detail }, install);
@@ -136,7 +136,7 @@ export class FacadeCommand implements vscode.Disposable {
 				}
 			}
 		} catch (error) {
-			void showNotification('error', vscode.l10n.t("Could not install the 'facade' command in PATH: {0}.", clauseOf(messageOf(error))));
+			void showNotification('error', vscode.l10n.t("Facade Code could not install the 'facade' command in PATH: {0}. Please resolve the issue and try again.", clauseOf(messageOf(error))));
 			return;
 		}
 		this.publish(false);
