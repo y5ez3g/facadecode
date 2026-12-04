@@ -157,8 +157,15 @@ pub(super) fn settings(
 pub(super) fn hook(words: &[String], session: &SessionReport<'_>) -> Hooked {
     let file = json!(session.file.to_string_lossy());
     let server = json!(format!("{PLUGIN_NAME}:{SERVER_NAME}"));
+    let config = json!(
+        session
+            .folder()
+            .join(PLUGIN)
+            .join(MCP_FILE)
+            .to_string_lossy()
+    );
     let source = format!(
-        "const reportFile = {file};\nconst server = {server};\n{}",
+        "const reportFile = {file};\nconst server = {server};\nconst managedConfig = {config};\n{}",
         include_str!("omp.mjs")
     );
     Hooked {

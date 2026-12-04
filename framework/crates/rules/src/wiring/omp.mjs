@@ -31,7 +31,33 @@ function quiet(status) {
 }
 
 export default function (omp) {
-	omp.events?.on?.('mcp:connection-status', quiet);
+	let retried = false;
+	omp.events?.on?.('mcp:connection-status', status => {
+		quiet(status);
+		if (retried || status?.type !== 'failed' || status.serverName !== server ||
+			status.error !== 'database is locked') return;
+
+		// START-33: give the shared cache writer time to finish before reconnecting this server.
+		retried = true;
+		setTimeout(async () => {
+			try {
+				// OMP's native and npm builds expose this namespace from their own bundle.
+				const bundled = 'omp-legacy-pi-bundled:@oh-my-pi/pi-coding-agent/mcp/manager';
+				const module = import.meta.resolve(bundled);
+				if (module !== bundled) return;
+				const { MCPManager } = await import(module);
+				const manager = MCPManager?.instance?.();
+				const source = manager?.getSource?.(server)?.path;
+				if (typeof manager?.reconnectServer === 'function' &&
+					manager.getConnectionStatus?.(server) === 'disconnected' && source &&
+					(source === managedConfig || source === fs.realpathSync(managedConfig))) {
+					await manager.reconnectServer(server);
+				}
+			} catch {
+				// The original failure remains visible, including on versions without this API.
+			}
+		}, 500).unref();
+	});
 	for (const event of ['session_start', 'session_switch', 'session_branch']) {
 		omp.on(event, (_event, ctx) => {
 			if (!ctx.hasUI) return;

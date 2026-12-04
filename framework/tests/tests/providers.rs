@@ -1722,6 +1722,136 @@ fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "");
 }
 
+/// START-33: one delayed retry for the run's server, while the original status stays visible.
+#[test]
+fn oh_my_pi_retries_its_managed_server_once_after_a_database_lock() {
+    let stand = Stand::new(&OMP, "lock_retry");
+    stand.start(None, None, (120, 30));
+    let args = stand.arguments();
+    let extension = Path::new(option_value(&args, "--extension").unwrap());
+    let script = r#"
+        import assert from 'node:assert/strict';
+        import { dirname, join } from 'node:path';
+        import { pathToFileURL } from 'node:url';
+        const [extension, mock] = process.argv.slice(1);
+        const { default: load } = await import(pathToFileURL(extension));
+        const server = 'facade-managed:facade';
+        const failure = Object.freeze({ type: 'failed', serverName: server, error: 'database is locked' });
+        const timers = [];
+        globalThis.setTimeout = (run, delay) => {
+            assert.equal(delay, 500);
+            return { unref: () => timers.push(run) };
+        };
+        function listen() {
+            let listener;
+            load({ on() {}, events: { on(name, handle) {
+                assert.equal(name, 'mcp:connection-status');
+                listener = handle;
+            } } });
+            return listener;
+        }
+
+        const calls = [];
+        const config = join(dirname(extension), 'omp-facade', '.mcp.json');
+        let source = config;
+        let state = 'disconnected';
+        globalThis.testManager = {
+            getConnectionStatus(name) {
+                assert.equal(name, server);
+                return state;
+            },
+            getSource(name) {
+                assert.equal(name, server);
+                return source ? { path: source } : undefined;
+            },
+            async reconnectServer(name) {
+                calls.push(name);
+                return null;
+            },
+        };
+
+        const receive = listen();
+        receive({ ...failure, serverName: 'project:other' });
+        receive({ ...failure, error: 'could not start server' });
+        assert.equal(timers.length, 0);
+
+        receive(failure);
+        receive(failure);
+        assert.equal(timers.length, 1);
+        assert.equal(globalThis.testManagerImported, undefined);
+        await timers.shift()();
+        assert.deepEqual(calls, mock === 'present' ? [server] : []);
+        receive(failure);
+        assert.equal(timers.length, 0);
+
+        if (mock === 'present') {
+            listen()(failure);
+            state = 'connected';
+            await timers.shift()();
+            assert.deepEqual(calls, [server]);
+
+            state = 'disconnected';
+            for (const other of [join(dirname(config), '.claude', '.mcp.json'), undefined]) {
+                listen()(failure);
+                source = other;
+                await timers.shift()();
+                assert.deepEqual(calls, [server]);
+            }
+
+            source = config;
+            delete globalThis.testManager.reconnectServer;
+            listen()(failure);
+            await timers.shift()();
+            assert.deepEqual(calls, [server]);
+        }
+    "#;
+    let run = |mock: &str| {
+        let mut command = stand.home.command("node");
+        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        if mock == "present" {
+            command
+                .env("NODE_NO_WARNINGS", "1")
+                .current_dir(stand.home.folder())
+                .arg("--experimental-loader")
+                .arg("./mcp-loader.mjs");
+        }
+        command
+            .args(["--input-type=module", "-e", script])
+            .arg(extension)
+            .arg(mock)
+            .output()
+    };
+    let without = match run("missing") {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("node is not installed: the extension is not run");
+            return;
+        }
+        result => result.unwrap(),
+    };
+    std::fs::write(
+        stand.home.folder().join("mcp-loader.mjs"),
+        r#"
+        const module = 'omp-legacy-pi-bundled:@oh-my-pi/pi-coding-agent/mcp/manager';
+        export function resolve(specifier, context, next) {
+            if (specifier === module) return { url: module, shortCircuit: true };
+            return next(specifier, context);
+        }
+        export function load(url, context, next) {
+            if (url !== module) return next(url, context);
+            const source = 'globalThis.testManagerImported = true;\n' +
+                'export const MCPManager = { instance: () => globalThis.testManager };';
+            return { format: 'module', source, shortCircuit: true };
+        }
+        "#,
+    )
+    .unwrap();
+    for output in [without, run("present").unwrap()] {
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{}", stderr(&output));
+    }
+}
+
 /// A draft that fills Oh My Pi's composer may have rows out of sight, which nothing shows, so
 /// Facade Framework does not know what it holds: a message waits, and goes in alone once the draft is gone.
 #[test]
