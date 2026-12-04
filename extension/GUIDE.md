@@ -179,7 +179,7 @@ includes pinned and unpinned agents. An agent without a saved session starts aga
 CLI and name. Pins carry over. A new process resumes the conversation, so commands that were running during the
 upgrade may have been interrupted.
 
-The notification reports how many agents resumed, including those started again, and how many failed. Check the
+The update introduces Facade Framework, the new Rust engine. Recovered agents keep their names. If any agent could not be restored, a separate notification reports the workspace's recovery counts. Check the
 `Facade Code` log in the Output panel for details, including any exit the upgrade could not confirm. If the log
 confirms that an agent stopped, you can look for its session in **Resume Agent...**. Other workspaces upgrade
 independently. Windows showing the same workspace share one migration.

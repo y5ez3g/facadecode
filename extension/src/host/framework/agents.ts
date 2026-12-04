@@ -225,6 +225,13 @@ export class FrameworkAgents implements vscode.Disposable {
 		return this.show(await this.resumeOn(machine_id, target, folder));
 	}
 
+	/** WIN-28: expose the resumed identity even when only opening its tab fails. */
+	async resumeLegacy({ target, machine_id, folder }: ResumeCandidate): Promise<AgentInfo> {
+		const agent = await this.resumeOn(machine_id, target, folder);
+		await this.show(agent);
+		return agent;
+	}
+
 	async open(run: RunId): Promise<boolean> {
 		const card = this.cards.get(run);
 		const known = this.records.get(run);
@@ -661,7 +668,10 @@ export class FrameworkAgents implements vscode.Disposable {
 				this.remember(record);
 				const recovered = this.pinFor(record, restarted ? withoutSession(pin) : pin);
 				if (!workspace.importLegacyPin(pin, recovered)) { continue; }
-				if (launchedFromSession) { await this.restoreLegacyPinName(recovered, pin.name); }
+				if (launchedFromSession && this.currentPin(recovered)) {
+					const renamed = await this.restoreLegacyName(record, pin.name);
+					if (renamed) { workspace.replacePin(recovered, { ...recovered, name: renamed.name }); }
+				}
 				if (background && this.currentPin(recovered) && record.process === 'running') {
 					try { await this.attach(record, true); }
 					catch (error) { this.notifyError(openFailure(this.targetOf(record), error).message); }
@@ -699,18 +709,19 @@ export class FrameworkAgents implements vscode.Disposable {
 			requestId => workspace.clearLegacyPinRestart(pin, requestId), workspace.legacyPinRestart(pin));
 	}
 
-	private async restoreLegacyPinName(recovered: FrameworkPin, savedName: string): Promise<void> {
+	/** WIN-28, AGENT-31: a name is restored after its session, which already counts as recovered. */
+	async restoreLegacyName(recovered: Pick<AgentInfo, 'reference' | 'name'>, savedName: string): Promise<AgentInfo | undefined> {
 		const name = savedName.trim();
-		if (this.disposed || !name || name === recovered.name || !this.currentPin(recovered)) { return; }
-		const target = referenceOfPin(recovered);
+		if (this.disposed || !name || name === recovered.name) { return; }
+		const target = recovered.reference;
 		try {
 			const { agent } = await this.deps.link.call('agent.rename', { target, name });
 			if (agentKey(agent.reference) !== agentKey(target)) { throw new Error('Facade Framework returned a different agent.'); }
 			if (!this.disposed) { this.remember(agent); }
-			this.deps.workspace.replacePin(recovered, { ...recovered, name: agent.name });
+			return agent;
 		} catch (error) {
-			// The exact Pin was already saved. The optional name change cannot invalidate recovery.
-			this.deps.log.event(`Could not restore the saved legacy Pin name ${JSON.stringify(name)}. ${messageOf(error)}`);
+			this.deps.log.event(`Could not restore the saved legacy name ${JSON.stringify(name)}. ${messageOf(error)}`);
+			return undefined;
 		}
 	}
 

@@ -126,7 +126,7 @@ async function frameworkAgents(facade: string): Promise<AgentInfo[]> {
 }
 
 /** The upgrade's one notification (WIN-29), as the candidate words it in English. */
-const UPDATED = /^Facade Extension updated\./u;
+const UPDATED = 'Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.';
 
 type Notice = { readonly message: string; readonly buttons: readonly string[] };
 
@@ -334,22 +334,22 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const shown = await Promise.all(wins.map(async win => {
 			const seen = await notices(win).catch((): Notice[] => []);
 			evidence[`notices-${win.role}`] = seen;
-			const updated = seen.filter(notice => UPDATED.test(notice.message));
+			const updated = seen.filter(notice => notice.message === UPDATED || notice.message.startsWith('After the update, '));
 			return updated.filter((notice, i) => updated.findIndex(each => JSON.stringify(each) === JSON.stringify(notice)) === i);
 		}));
 		return shown.flat();
 	};
-	const said = async (wins: readonly TestWindow[], text: string) => {
+	const said = async (wins: readonly TestWindow[]) => {
 		for (const win of wins) { request(win, 'showlist'); }
 		await until('the upgrade notification', async () => (await upgradeNotices(wins)).length ? true : undefined, 90_000);
 		await pause(2_000);
-		assert.deepStrictEqual(await upgradeNotices(wins), [{ message: text, buttons: ['Learn More'] }],
+		assert.deepStrictEqual(await upgradeNotices(wins), [{ message: UPDATED, buttons: ['Learn More'] }],
 			'one window says once what the upgrade did, with Learn More');
 	};
 	const saidNothing = async (wins: readonly TestWindow[]) => {
 		for (const win of wins) { request(win, 'showlist'); }
 		await pause(2_000);
-		assert.deepStrictEqual(await upgradeNotices(wins), [], 'an upgrade that stopped nothing says nothing');
+		assert.deepStrictEqual(await upgradeNotices(wins), [], 'the same home announces the engine switch only once');
 	};
 	const managed = () => frameworkAgents(facade);
 	const holding = async (session: string) => (await managed()).filter(agent => agent.session === session);
@@ -435,7 +435,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		assertStoppedRows(workspace, scoped(workspace, snapshot));
 		assertSnapshot(workspace, snapshot);
 		// The agent without a session starts again and counts as resumed (WIN-28)
-		await said(shown, workspace.sessionless ? 'Facade Extension updated. 3 agents resumed.' : 'Facade Extension updated. 2 agents resumed.');
+		if (workspace.role === 'primary') { await said(shown); } else { await saidNothing(shown); }
 		await verifySettings(win);
 		return recovered;
 	};
@@ -523,7 +523,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 			await candidateLoaded(primary);
 			await recoveredExactly(primary, original, since, { unpinned: false });
 			await verifySettings(primary);
-			await saidNothing([primary]);
+			await said([primary]);
 		} else if (variant === 'two-windows' && second) {
 			await install(primary, candidate.files);
 			await install(second, candidate.files);
@@ -567,7 +567,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 			assert.ok(frameworkListens(facade), 'Facade Framework serves this window while the legacy Pin waits');
 			assert.deepStrictEqual(await managed(), [], 'Facade Framework holds no replacement agent');
 			assert.deepStrictEqual(launches().slice(since), [], 'the candidate launched no replacement while exit was uncertain');
-			await saidNothing([primary]);
+			await said([primary]);
 		}
 		const workspaces = path.join(extensionHome, 'workspaces');
 		const rosterOwners = fs.readdirSync(workspaces).filter(owner => fs.existsSync(path.join(workspaces, owner, 'orchestrator-workspace.json')));

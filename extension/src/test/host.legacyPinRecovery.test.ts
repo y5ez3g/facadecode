@@ -85,6 +85,19 @@ async function supervisor(runs: readonly string[], pin: string | undefined, sess
 }
 
 suite('0.1.5 Pin recovery (WIN-30)', () => {
+	test('only one window announces the engine upgrade with no running legacy agent (WIN-29)', async () => {
+		const f = await supervisor([], undefined);
+		try {
+			const compatible = await stopLegacyRuns(f.home, OWNER);
+			assert.strictEqual(compatible.announce, undefined);
+			const upgrades = await Promise.all([stopLegacyRuns(f.home, OWNER, true), stopLegacyRuns(f.home, OWNER, true)]);
+			assert.deepStrictEqual(upgrades.map(result => result.announce === true).sort(), [false, true]);
+			assert.ok(upgrades.every(result => result.stopped.length === 0));
+		} finally {
+			await f.dispose();
+		}
+	});
+
 	test('a carried Pin without a saved session waits for the legacy agents it holds, then is left to start again (WIN-30, AGENT-31)', async () => {
 		const runs = ['run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'run-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'];
 		const f = await supervisor(runs, SESSIONLESS.id);
@@ -142,6 +155,7 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 			const upgrade = await stopLegacyAgents(f.home, { owner: OWNER }, line => log.push(line));
 			assert.ok(upgrade, 'the upgrade stopped the workspace’s legacy agents');
 			const resumed: string[] = [];
+			const renamed: string[] = [];
 			const started: unknown[] = [];
 			const missing = new Error('no saved session gone-session is in that folder');
 			await upgrade.resume({
@@ -149,7 +163,9 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 				resume: async candidate => {
 					resumed.push(candidate.session ?? '');
 					if (candidate.session === 'gone-session') { throw missing; }
+					return { reference: { machine_id: 'machine', agent_id: 'a8' }, name: 'Nano' };
 				},
+				restoreName: async (agent, name) => { renamed.push(`${agent.reference.agent_id}: ${name}`); },
 				isMissingSession: error => error === missing,
 				start: async again => {
 					started.push(again);
@@ -161,7 +177,9 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 			assert.deepStrictEqual(resumed, ['gone-session', 'kept-session'], 'only the saved sessions are resumed');
 			assert.deepStrictEqual(started, ['Vapor', 'Magneto', 'Broken'].map(name => ({ cli: 'codex', folder: SESSIONLESS.cwd, name })),
 				'each agent without a saved session starts again with its CLI, in its folder, with its name; the pinned ones restore with their Pin');
-			assert.deepStrictEqual(said, ['Facade Extension updated. 4 agents resumed, 1 failed to resume.'],
+			assert.deepStrictEqual(renamed, ['a8: Drone'], 'the unpinned session gets its saved name after resuming');
+			assert.deepStrictEqual(said, ['Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.',
+				'After the update, 4 agents were resumed and 1 could not be resumed. Open Output and select Facade Code for details.'],
 				'the agents started again count as resumed, and the Pin that held two agents once');
 			assert.deepStrictEqual(log.filter(line => /^(Started|Could not start|Resumed|Could not resume) legacy/u.test(line)), [
 				`Started legacy agent ${run('a')} again as a1@machine: it had no saved session.`,

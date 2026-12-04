@@ -212,7 +212,8 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			if (imported || pins.length || workspace.pendingLegacyPins().length) { await agents.restorePins(); }
 			await legacyUpgrade?.resume({
 				machineId: link.machineId,
-				resume: candidate => agents.resume(candidate),
+				resume: candidate => agents.resumeLegacy(candidate),
+				restoreName: (agent, name) => agents.restoreLegacyName(agent, name),
 				isMissingSession: error => error instanceof DaemonError && error.reason === 'session_not_found',
 				start: async ({ cli, folder, name }) => {
 					let address = '';
