@@ -297,6 +297,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         );
     }
     home.run_facade_ok(&["stop", &bob_address]);
+    home.wait_for_agent_end("bob");
     for target in [bob.id.as_str(), bob_address.as_str(), "bob"] {
         let failure = wire.call("agent.send", json!({ "to": target, "text": "x" }));
         assert_eq!(error_reason(&failure), "ended", "{failure}");

@@ -170,7 +170,7 @@ pub(crate) struct TargetRequest {
     pub(crate) arrived: Instant,
     pub(crate) deadline: Deadline,
     pub(crate) cancelled: watch::Receiver<bool>,
-    pub(crate) startup_queued: Option<crate::startup_slots::StartupNotice>,
+    pub(crate) progress: Option<crate::service::CallProgress>,
     pub(crate) reply: oneshot::Sender<TargetReply>,
 }
 
@@ -407,7 +407,7 @@ impl Network {
         target: &str,
         mut forward: ForwardParams,
         deadline: Deadline,
-        startup_queued: Option<crate::startup_slots::StartupNotice>,
+        progress: Option<crate::service::CallProgress>,
     ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
             return Err(RequestFailure::Failed(
@@ -419,7 +419,7 @@ impl Network {
             .peer_for_forward(target, &mut forward)
             .map_err(RequestFailure::Unreachable)?;
         match peer
-            .request_reporting(forward, deadline, identity, startup_queued)
+            .request_reporting(forward, deadline, identity, progress)
             .map_err(RequestFailure::Unreachable)?
             .answer(deadline)
             .await?
@@ -574,7 +574,7 @@ impl Network {
         };
         let route_attempt = validate_request(&forward, &identity.machine_id)?;
 
-        let (resize_route, startup_queued) = match route {
+        let (resize_route, progress) = match route {
             session::RequestRoute::Ordinary(queued) => (None, queued),
             session::RequestRoute::Resize(route) => (route, None),
         };
@@ -605,8 +605,7 @@ impl Network {
                         )
                     })?
             };
-            let mut pending =
-                peer.request_reporting(forward, deadline, identity, startup_queued)?;
+            let mut pending = peer.request_reporting(forward, deadline, identity, progress)?;
             let response = pending.answer(deadline).await?;
             return Ok(Delivery::Relayed(pending, response));
         }
@@ -633,7 +632,7 @@ impl Network {
                 arrived,
                 deadline,
                 cancelled,
-                startup_queued,
+                progress,
                 reply,
             })
         });

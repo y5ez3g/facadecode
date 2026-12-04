@@ -189,11 +189,19 @@ impl DaemonTestClient {
     }
 
     pub fn start_notices(&self) -> Vec<Value> {
+        self.progress_notices("start_queued")
+    }
+
+    pub fn stop_notices(&self) -> Vec<Value> {
+        self.progress_notices("stop_accepted")
+    }
+
+    fn progress_notices(&self, method: &str) -> Vec<Value> {
         self.notifications
             .lock()
             .unwrap()
             .iter()
-            .filter(|notice| notice["method"] == "start_queued")
+            .filter(|notice| notice["method"] == method)
             .map(|notice| notice["params"].clone())
             .collect()
     }

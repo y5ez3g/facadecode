@@ -1351,7 +1351,11 @@ impl Actor {
 
     /// Takes input for run `run`, or says why not.
     fn take_input(&mut self, input: Input, run: u64) -> Result<(), InputRejection> {
-        if run != self.run || self.exit.is_some() || !self.terminal.is_open() {
+        if run != self.run
+            || self.exit.is_some()
+            || !self.terminal.is_open()
+            || self.links.shared.record.lock().unwrap().stop_pending(run)
+        {
             return Err(InputRejection::AgentExited);
         }
         let bytes = input.most_bytes(self.typist.console());
@@ -4189,6 +4193,14 @@ impl Actor {
             self.watchdog_at = trouble.map(|trouble| trouble.deadline(Instant::now()));
             self.prompt_result = None;
             record.incident += 1;
+        }
+        if self.process == ProcessState::Ended
+            && let Some(stop) = &record.stop
+            && stop.run == self.run
+            && record.info.exit.is_some()
+        {
+            // DAPI-21: A queued stop keeps this run's final record through a subsequent resume.
+            stop.record_exit(&record.info);
         }
         (!same).then_some(urgent)
     }

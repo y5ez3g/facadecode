@@ -380,7 +380,9 @@ async fn a_peer_start_notice_only_reaches_its_pending_call() {
             .unwrap(),
             None,
             peer_machine(),
-            Some(Box::new(move |limit| reported.send(limit).unwrap())),
+            Some(CallProgress::StartupQueued(Box::new(move |limit| {
+                reported.send(limit).unwrap()
+            }))),
         )
         .unwrap();
     let Some(Output::Forward {
@@ -417,6 +419,65 @@ async fn a_peer_start_notice_only_reaches_its_pending_call() {
     peer.response(Response::ok(id, &answer)).unwrap();
     let Reply::Call { result, .. } = launch.answer(None).await.unwrap() else {
         panic!("the launch must still have its own reply");
+    };
+    assert_eq!(result.unwrap(), answer);
+}
+
+/// DAPI-6, DAPI-21: a peer can report admission only for a sent stop on that connection.
+#[tokio::test]
+async fn dapi_6_stop_progress_only_reaches_its_outstanding_call() {
+    let (peer, mut output) = Peer::new(None);
+    let (reported, mut report) = oneshot::channel();
+    let mut stop = peer.request_reporting(
+        decode_arguments(json!({
+            "route": ["peer"],
+            "caller": { "kind": "terminal", "machine_id": "origin" },
+            "method": methods::CALL,
+            "params": { "op": "agent.stop", "args": { "selection": { "kind": "targets", "targets": [] } } },
+        })).unwrap(),
+        None, peer_machine(),
+        Some(CallProgress::StopAccepted(Box::new(move |result| { let _ = reported.send(result); }))),
+    ).unwrap();
+    let Some(Output::Forward {
+        id,
+        forward,
+        deadline,
+    }) = output.recv().await
+    else {
+        panic!("the peer must write the stop request");
+    };
+    let accepted = |id| json!({ "id": id, "result": { "items": [] } });
+    peer.stop_accepted(accepted(id)).unwrap();
+    assert!(report.try_recv().is_err(), "the request is still unsent");
+    peer.write_forward(&mut tokio::io::sink(), id, forward, deadline)
+        .await
+        .unwrap();
+    peer.stop_accepted(accepted(id + 100)).unwrap();
+    peer.start_queued(json!({"id":id,"limit":32})).unwrap();
+    assert!(
+        report.try_recv().is_err(),
+        "other calls and progress kinds do not settle a stop"
+    );
+    peer.stop_accepted(accepted(id)).unwrap();
+    peer.stop_accepted(accepted(id)).unwrap();
+    assert!(report.await.unwrap().items.is_empty());
+
+    let params: StopAcceptedParams = decode_arguments(accepted(id)).unwrap();
+    peer.notify_progress(id, methods::STOP_ACCEPTED, params);
+    let Some(Output::Request(progress)) = output.recv().await else {
+        panic!("a separate progress request must go to the peer");
+    };
+    assert_eq!(progress.method, methods::STOP_ACCEPTED);
+    assert_ne!(progress.id, Some(id));
+    peer.response(Response::failed(
+        progress.id,
+        ErrorBody::method_not_found("Unexpected machine request."),
+    ))
+    .unwrap();
+    let answer = json!({ "items": [] });
+    peer.response(Response::ok(id, &answer)).unwrap();
+    let Reply::Call { result, .. } = stop.answer(None).await.unwrap() else {
+        panic!("the stop keeps its final reply");
     };
     assert_eq!(result.unwrap(), answer);
 }

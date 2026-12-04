@@ -620,12 +620,16 @@ const DAEMON_METHODS: &[(&str, &str)] = &[
     ),
     (
         daemon::methods::CANCEL,
-        "Request cancellation of an agent.send before the paste starts.",
+        "Request cancellation of an agent.send before the paste starts or end an agent.stop wait.",
     ),
     (daemon::methods::CHANGED, "Deliver a change to a watch."),
     (
         daemon::methods::START_QUEUED,
         "Report that a pending start or resume is waiting for a slot.",
+    ),
+    (
+        daemon::methods::STOP_ACCEPTED,
+        "Report the complete admission result of an outstanding stop.",
     ),
     (
         daemon::methods::WATCH_ENDED,
@@ -900,6 +904,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
     let cancel = types.add::<daemon::CancelParams>();
     let changed = types.add::<daemon::ChangedParams>();
     let start_queued = types.add::<daemon::StartQueuedParams>();
+    let stop_accepted = types.add::<daemon::StopAcceptedParams>();
     let watch_ended = types.add::<daemon::WatchEndedParams>();
     let closing = types.add::<daemon::ClosingParams>();
     let advertise = types.add::<daemon::AdvertiseParams>();
@@ -1007,6 +1012,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
                 request("advertise", advertise.clone(), true),
                 request("forward", forwarded, true),
                 request("start_queued", start_queued.clone(), true),
+                request("stop_accepted", stop_accepted.clone(), true),
                 request("unwatch", unwatch, true),
                 request("cancel", cancel.clone(), true),
             ] })),
@@ -1020,6 +1026,7 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
             ("DaemonNotification", json!({ "oneOf": [
                 request("changed", changed, false),
                 request("start_queued", start_queued, false),
+                request("stop_accepted", stop_accepted, false),
                 request("watch_ended", watch_ended, false),
                 request("closing", closing, false),
                 request("connected", connected, false),

@@ -10,12 +10,12 @@ use facade_base::address::selector::{exact_machine_selector, parse_machine_selec
 use facade_base::api_v1::daemon::{
     AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
-    AgentStop, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
-    BatchStopResult, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
-    MachineIdentity, MachineList, MachineQuery, MachineState, ProcessState, QueryStatus,
-    RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs,
-    SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopArgs,
-    StopItem, StopOutcome, StopSelection, TerminalInput,
+    AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind, BatchStopAccepted,
+    CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult, MachineIdentity,
+    MachineList, MachineQuery, MachineState, ProcessState, QueryStatus, RenameArgs, ResumeArgs,
+    ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs, SendWait,
+    SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance, StopAcceptedItem,
+    StopArgs, StopSelection, TerminalInput,
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
@@ -595,32 +595,35 @@ pub(crate) fn stop(client: &mut DaemonClient, selection: StopSelection) -> anyho
         StopSelection::All { scope } => (Some(scope.clone()), true),
         StopSelection::Targets { targets } => (None, targets.len() != 1),
     };
-    let result = client
-        .call::<AgentStop>(StopArgs { selection })
-        .map_err(|error| {
-            errors::query_failed(
-                "stop --machine",
-                scope.as_ref().and_then(named_machine),
-                error,
-            )
-        })?;
+    let result = client.call_stop(StopArgs { selection }).map_err(|error| {
+        errors::query_failed(
+            "stop --machine",
+            scope.as_ref().and_then(named_machine),
+            error,
+        )
+    })?;
     Ok(report_stop(scope.as_ref(), grouped, result))
 }
 
-fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopResult) -> i32 {
-    let mut stopped = false;
+fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) -> i32 {
+    let mut succeeded = false;
     let mut guests = Vec::new();
     for item in &result.items {
         match item.outcome {
-            StopOutcome::Stopped { .. } => {
+            StopAcceptance::Accepted | StopAcceptance::Ended { .. } => {
                 let name = item.agent.as_ref().map(|agent| agent.name.as_str());
+                let action = if matches!(item.outcome, StopAcceptance::Accepted) {
+                    "Stopping"
+                } else {
+                    "Stopped"
+                };
                 println_or_end!(
-                    "Stopped {}.",
+                    "{action} {}.",
                     errors::agent_label(name, &stop_address(item))
                 );
-                stopped = true;
+                succeeded = true;
             }
-            StopOutcome::Skipped if scope.is_some() => {
+            StopAcceptance::Skipped if scope.is_some() => {
                 let address = single_line(&stop_address(item));
                 guests.push(item.agent.as_ref().map_or_else(
                     || address.clone(),
@@ -640,7 +643,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopResult) ->
     }
 
     let target_failures = result.items.into_iter().filter_map(|item| {
-        let StopOutcome::Failed { error } = item.outcome else {
+        let StopAcceptance::Failed { error } = item.outcome else {
             return None;
         };
         Some(errors::stop_failed(
@@ -670,7 +673,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopResult) ->
         eprintln!("{follow_up}");
     }
     if !failed
-        && !stopped
+        && !succeeded
         && let Some(scope) = scope
     {
         let (on, _) = query_scope(scope, machines);
@@ -686,7 +689,7 @@ fn target_address(target: &AgentTarget) -> Cow<'_, str> {
     }
 }
 
-fn stop_address(item: &StopItem) -> Cow<'_, str> {
+fn stop_address(item: &StopAcceptedItem) -> Cow<'_, str> {
     item.agent.as_ref().map_or_else(
         || target_address(&item.target),
         |agent| Cow::Borrowed(&agent.address),

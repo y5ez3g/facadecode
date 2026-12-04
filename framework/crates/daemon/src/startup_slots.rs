@@ -39,6 +39,11 @@ impl StartupSlots {
         Self::new(limit)
     }
 
+    /// LIFE-12: Stops wait in a separate pool with the same per-machine capacity.
+    pub(crate) fn for_stops() -> Arc<Self> {
+        Self::new(START_LIMIT)
+    }
+
     fn new(limit: u32) -> Arc<Self> {
         Arc::new(Self {
             available: Semaphore::new(limit as usize),
@@ -83,8 +88,21 @@ impl StartupSlots {
                 permit = self.available.acquire() => permit.expect("the startup semaphore stays open"),
             }
         };
+        Ok(self.hold(permit))
+    }
+
+    pub(crate) async fn acquire_stop(self: &Arc<Self>) -> StartupSlot {
+        self.hold(
+            self.available
+                .acquire()
+                .await
+                .expect("the slot pool stays open"),
+        )
+    }
+
+    fn hold(self: &Arc<Self>, permit: tokio::sync::SemaphorePermit<'_>) -> StartupSlot {
         permit.forget();
-        Ok(StartupSlot(self.clone()))
+        StartupSlot(self.clone())
     }
 
     /// Reclaims a slot for an already launching CLI while the new daemon recovers its agents.
@@ -113,6 +131,29 @@ mod tests {
     use super::*;
     use std::{future::poll_fn, task::Poll};
     use tokio::sync::watch;
+
+    #[tokio::test]
+    async fn life_12_at_most_thirty_two_stops_hold_a_place() {
+        let stops = StartupSlots::for_stops();
+        let mut held = Vec::new();
+        for _ in 0..32 {
+            held.push(stops.acquire_stop().await);
+        }
+        let extra = stops.acquire_stop();
+        tokio::pin!(extra);
+        poll_fn(|cx| {
+            assert!(extra.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        let launch_slots = StartupSlots::for_machine();
+        let launch = launch_slots
+            .acquire(true, StartupWait::default(), &Lifecycle::new())
+            .await;
+        assert!(launch.is_ok(), "the start pool is independent");
+        drop(held.pop());
+        let _granted = extra.await;
+    }
 
     #[tokio::test]
     async fn a_model_is_refused_and_people_wait_in_order() {

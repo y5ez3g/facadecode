@@ -268,7 +268,11 @@ impl Daemon {
         let call: mcp::verified::ActorCall = {
             let (daemon, evidence) = (self.clone(), evidence.clone());
             Box::new(
-                move |reference: &AgentRef, call: wire::DaemonCall, deadline, cancel| {
+                move |reference: &AgentRef,
+                      call: wire::DaemonCall,
+                      control,
+                      cancel,
+                      stop_accepted| {
                     let (daemon, evidence) = (daemon.clone(), evidence.clone());
                     Box::pin(async move {
                         call.authorize(wire::ClientKind::Mcp)?;
@@ -297,8 +301,8 @@ impl Daemon {
                             call,
                             WhenFull::Refuse,
                             cancel,
-                            None,
-                            deadline,
+                            control,
+                            stop_accepted,
                         );
                         let Some((run, _)) = actor.run else {
                             let result = calling.await;

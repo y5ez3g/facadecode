@@ -262,32 +262,6 @@ pub(crate) fn wire_label(label: AgentLabel) -> wire::AgentLabel {
     }
 }
 
-/// Parse the holder's stop receipt while allowing extra reply members.
-pub(crate) fn stop_receipt(
-    mut value: Value,
-) -> Result<(facade_base::process::ProcessExit, AgentLabel), ErrorBody> {
-    let item = value
-        .get_mut("items")
-        .and_then(Value::as_array_mut)
-        .filter(|items| items.len() == 1)
-        .map(|items| items[0].take())
-        .ok_or_else(|| ErrorBody::invalid_argument("expected one remote stop receipt"))?;
-    if let Some(error) = item.get("error") {
-        return Err(received_error(decode_arguments(error.clone())?));
-    }
-    let agent = item
-        .get("agent")
-        .ok_or_else(|| ErrorBody::invalid_argument("missing stopped agent"))?;
-    let exit = item
-        .get("exit")
-        .filter(|_| item["status"] == "stopped")
-        .ok_or_else(|| ErrorBody::invalid_argument("expected confirmed exit"))?;
-    Ok((
-        decode_arguments(exit.clone())?,
-        decode_arguments(agent.clone())?,
-    ))
-}
-
 pub(crate) fn machine_query(row: MachineQueryResult) -> wire::MachineQuery {
     let state = match row.state {
         MachineState::Online => wire::MachineState::Online,

@@ -391,6 +391,15 @@ pub struct StartQueuedParams {
     pub limit: u32,
 }
 
+/// DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopAcceptedParams {
+    /// The original stop's ID on this connection.
+    pub id: u64,
+    pub result: super::BatchStopAccepted,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct WatchEndedParams {
     pub watch: u64,

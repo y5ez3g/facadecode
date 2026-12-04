@@ -208,14 +208,17 @@ fn stop_sends_sigkill_after_the_kill_delay() {
         "{}",
         home.screen("stubborn")
     );
-    // This agent keeps running after SIGHUP. SIGKILL ends it, then stop returns the exit.
+    // This agent keeps running after SIGHUP. Wait for SIGKILL after the Shell receives admission.
     let asked = std::time::Instant::now();
     home.run_facade_ok(&["stop", "stubborn"]);
+    assert!(
+        wait_until(secs(5), || !alive(&pid_process)),
+        "its process {pid} still runs"
+    );
     assert!(
         asked.elapsed() >= std::time::Duration::from_millis(2500),
         "the agent ended before the SIGKILL delay"
     );
-    assert!(!alive(&pid_process), "its process {pid} still runs");
     assert!(
         wait_until(secs(5), || home.agent_from_watch("stubborn").is_some_and(
             |record| record["process"] == "ended" && record["exit"]["signal"] == "SIGKILL"
@@ -255,10 +258,14 @@ fn a_stop_ends_a_cli_that_holds_its_console_s_closing_up_and_its_children_at_3_s
     let asked = std::time::Instant::now();
     home.run_facade_ok(&["stop", "stubborn"]);
     assert!(
+        wait_until(secs(5), || !alive(&agent.process)),
+        "the CLI {} still runs",
+        agent.pid
+    );
+    assert!(
         asked.elapsed() >= std::time::Duration::from_millis(2500),
         "the CLI ended before the kill delay"
     );
-    assert!(!alive(&agent.process), "the CLI {} still runs", agent.pid);
     assert!(
         wait_until(secs(5), || !alive(&child_process)),
         "its child {child} still runs"

@@ -419,7 +419,7 @@ impl Exchange {
                     .ok_or_else(|| format!("unrecognized watch {watch}"))?;
                 schema.named("EmptyResult", result)?;
             }
-            "advertise" | "cancel" => schema.named("EmptyResult", result)?,
+            "advertise" | "cancel" | "stop_accepted" => schema.named("EmptyResult", result)?,
             _ => return Err(format!("unknown example method {method}")),
         }
         Ok(())

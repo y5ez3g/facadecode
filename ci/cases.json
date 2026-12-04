@@ -1724,6 +1724,19 @@
       }
     },
     {
+      "id": "framework/daemon/daemon-notification/stop_accepted",
+      "assertion": "Observe one id-less acceptance notice naming the call and its admitted target. Cancel the wait or close the connection after that notice and verify the original run still exits.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/cli.rs"
+      ],
+      "test": {
+        "runner": "framework-scenario",
+        "target": "cli",
+        "name": "dapi_21_accepted_stops_survive_cancel_and_eof"
+      }
+    },
+    {
       "id": "framework/daemon/daemon-notification/watch_ended",
       "assertion": "Lose a live forwarded subscription and observe the daemon's watch_ended carrying the former local watch ID and reason, then establish a fresh watch.",
       "stage": "pr",
@@ -1961,6 +1974,19 @@
         "runner": "framework-scenario",
         "target": "machines",
         "name": "queued_start_progress_reaches_its_caller_through_a_machine"
+      }
+    },
+    {
+      "id": "framework/daemon/machine-request/stop_accepted",
+      "assertion": "Observe stop progress over a routed machine call with a separate request ID, its acknowledgement, and the complete notification before the agent exits and the final call reply arrives.",
+      "stage": "pr",
+      "existing_tests": [
+        "framework/tests/tests/machines.rs"
+      ],
+      "test": {
+        "runner": "framework-scenario",
+        "target": "machines",
+        "name": "stop_progress_reaches_its_caller_through_a_machine"
       }
     },
     {
@@ -2788,7 +2814,7 @@
     },
     {
       "id": "framework/mcp/tool/stop_agent",
-      "assertion": "Stop only the selected managed agent, verify its exit or the documented termination-unconfirmed result, and confirm its unrelated helpers stay live.",
+      "assertion": "Observe acceptance for the selected managed agent while its exact screen still shows a running process, then observe actual exit.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:324",
@@ -2799,7 +2825,7 @@
       "test": {
         "runner": "framework-scenario",
         "target": "mcp",
-        "name": "a_long_screen_is_complete_and_inline"
+        "name": "mcp_10_a_stop_reports_acceptance_before_the_run_exits"
       }
     },
     {
@@ -3645,7 +3671,7 @@
     },
     {
       "id": "framework/shell/command/stop",
-      "assertion": "Stop the selected process and assert the per-target receipt and final state.",
+      "assertion": "Stop the selected processes and assert ordered per-target admission, visibility before exit, and the actual exit after admission.",
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/cli.rs:40"

@@ -1268,7 +1268,7 @@ impl Daemon {
                 .into());
             }
         };
-        if to.exit().borrow().is_some() {
+        if to.exit().borrow().is_some() || to.stop_pending(to.run()) {
             let error = ErrorBody::new(
                 Reason::Ended,
                 format!(

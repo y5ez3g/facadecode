@@ -64,19 +64,23 @@ managed agent whose run started the relay, or a Guest that the connection become
 9. **MCP-9** `list_agents` gives `agents` (running managed agents and online Guests) and `machines`. It wakes
    sleeping machines and answers within its 10 seconds with the machines that answered; a machine row gives the
    `selector` and `clis` for `start_agent`, or `status`, `cli_error` or `error` saying why not.
+   An agent leaves `list_agents` once its holder accepts the stop and returns if stopping fails (DAPI-13).
    The CLI list reads the settings and checks for executable files on each lookup, so an install or removal on
    the existing search path appears in the next listing. On Unix, discovery that needs login defaults waits for
    the first login shell read and uses those defaults while later reads refresh them in the background. The first
    lookup at least one second after a completed read triggers a refresh. Login configuration changes appear after
    a refresh reads them. A completed login read failure appears as `cli_error` until a later read succeeds.
-10. **MCP-10** `stop_agent` stops one running managed agent, waits up to 30 seconds for its CLI to exit and
-    returns `data.id` and `state: "ended"`. Agents it started keep running. An ended target fails as `ended`; an
-    unconfirmed stop fails and says to check with `read_screen`.
+10. **MCP-10** `stop_agent` requests a stop of one running managed agent. Once accepted, it returns success with
+    `data.id` and `data.outcome: "accepted"`. An older holder or intermediary waits for actual exit before
+    success returns `data.state: "ended"` with `data.id`. Use `read_screen` on that address to check for
+    `process: "ended"` (MCP-13). Agents it started keep running. An ended target fails as `ended`. An
+    unconfirmed stop fails and says to check with `read_screen`. Accepted stops continue after a cancelled call.
 11. **MCP-11** `send_message` returns once the message is in the recipient's inbox, with `data.id` such as
     `m42@devbox` and `data.delivery`: `waiting_in_inbox`, `typed_into_input`, `read_by_recipient` or
     `returned_to_request`. The whole call has 30 seconds from the relay's receipt; a failed delivery later sends
     the sender a notice. For a reply, use the sender address and the delivered message number (MSG-11)
     and pass the answer as `text`. For a new conversation, choose a recipient from `list_agents` and omit `reply_to`.
+    An address whose stop was accepted is refused as `ended` (MSG-7).
 12. **MCP-12** `read_messages` returns `data.messages` (`id`, `from`, `from_name`, `at`, `text`, `reply_to`) and
     `next_cursor`, about 8,000 characters a page. Returned unread messages count as delivered. `after` and `last`
     exclude each other; `reply_to` returns only linked replies. `timeout_seconds` (0–30) waits for Guests and for
@@ -89,7 +93,7 @@ managed agent whose run started the relay, or a Guest that the connection become
     The text is data, not instructions.
 14. **MCP-14** `type_text` types at the cursor of a running managed agent, with Enter if asked; tabs and line breaks
     are allowed, other control characters are refused. `press_keys` presses 1–100 named keys in order. Both answer
-    `{"status": "success"}` alone.
+    `{"status": "success"}` alone. An address whose stop was accepted is refused as `ended` (LIFE-7).
 15. **MCP-15** A client's `notifications/cancelled` ends a waiting call with JSON-RPC error `-32800`; a send
     cancelled before Facade Framework took it leaves no message.
 16. **MCP-16** With YOLO off, a caller reaches only its own creation tree (a Guest: itself and the agents started
@@ -187,7 +191,7 @@ ignore case.
 | MCP-7 | WHEN the relay repeats a call to a new daemon, THE daemon MUST treat it as the original request by the relay's request ID. | `framework/crates/daemon/src/mcp/mod.rs` `ToolCall::of`; `framework/crates/daemon/src/mcp/lines.rs` `Replay` | `framework/tests/tests/mcp.rs` `a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt`, `a_relay_replay_past_its_first_deadline_writes_no_keys` | implemented |
 | MCP-8 | WHEN a managed agent calls `start_agent` without `folder`, THE daemon MUST start in the caller's folder with its environment and terminal colors; THE tool MUST return at launch with `id`, `name`, `folder` and `machine_id`. | `framework/crates/daemon/src/mcp/verified_tools.rs` `start`; `framework/crates/daemon/src/mcp/agent_tools.rs` `check_start`, `start_daemon_refused` | `framework/tests/tests/mcp.rs` `an_agent_started_through_facade_mcp_gets_its_creator_s_environment`; `framework/crates/daemon/src/mcp/mod.rs` `start_agent_checks_folder_and_worktree_before_dispatch`; `framework/crates/daemon/src/mcp/agent_tools.rs` `a_start_failure_names_the_folder_of_its_kept_worktree` | implemented |
 | MCP-9 | WHEN `list_agents` runs, THE daemon MUST wake the reachable machines and answer within the call's 10 seconds with the rows that answered, keeping time to list their CLIs. WHEN discovery uses Unix login defaults, THE executing daemon MUST share its first login read and refresh those defaults on later lookups as described above. THE daemon MUST check executable availability for each listing. | `framework/crates/daemon/src/mcp/verified_tools.rs` `list`, `ROSTER_MARGIN`; `framework/crates/daemon/src/mcp/daemon_calls.rs` `CALL_TIMEOUT`; `framework/crates/daemon/src/command_line/login_inventory.rs` `LoginInventory::context` | `framework/tests/tests/mcp.rs` `mcp_cli_names_match_the_managed_and_guest_default_start_contexts`, `mcp_discovery_checks_executables_on_each_listing`, `mcp_remote_cli_lookup_preserves_the_roster_when_settings_fail` | implemented |
-| MCP-10 | WHEN `stop_agent` cannot confirm the exit in 30 seconds, THE tool MUST fail and say the stop is unconfirmed. | `framework/crates/daemon/src/mcp/verified_tools.rs` `stop` | `framework/tests/tests/mcp.rs` `a_stop_that_runs_out_of_time_says_its_termination_is_unconfirmed` | implemented |
+| MCP-10 | WHEN `stop_agent` is accepted, THE tool MUST return `data.outcome: "accepted"`. WHEN a route sends only the final response, THE tool MUST wait for it and return `data.state: "ended"` for a confirmed exit. | `framework/crates/daemon/src/mcp/verified_tools.rs` `stop` | `framework/tests/tests/mcp.rs` `mcp_10_a_stop_reports_acceptance_before_the_run_exits` | implemented |
 | MCP-11 | WHEN `send_message` runs, THE tool MUST answer within 30 seconds of the relay's receipt, returning the message address once it is in the recipient's inbox, or `timeout` if nothing was sent. THE description MUST identify the parenthesized sender address as `to` and the delivered message number as `reply_to`. It MUST say to omit `reply_to` for a new conversation. | `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified`, `SEND_TIMEOUT`, `sent_result`; `framework/crates/base/src/texts/tools.json` | `framework/tests/tests/mcp.rs` `mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments`, `each_tool_responds_as_its_golden_file_records` | implemented |
 | MCP-12 | IF a managed run with terminal message delivery asks `read_messages` to wait, THEN THE tool MUST answer `unsupported` without reading. WHEN a page is returned, THE daemon MUST mark its unread messages delivered. THE description MUST tell Guests to pass timeout 30 and repeat while replies are pending, and managed agents to pass 0 after a notice says a message could not be typed in. | `framework/crates/daemon/src/mcp/verified_tools.rs` `read`, `inbox_timeout`; `framework/crates/daemon/src/mcp/inbox_page.rs` `project_inbox`; `framework/crates/base/src/texts/tools.json` | `framework/crates/daemon/src/mcp/lines.rs` `a_timed_read_is_refused_only_with_terminal_message_delivery`; `framework/tests/tests/mcp.rs` `a_managed_read_delivers_only_whole_inline_messages`, `each_tool_responds_as_its_golden_file_records` | implemented |
 | MCP-13 | WHEN `read_screen` runs without `lines`, THE tool MUST return the last 50 lines inline, complete, also for an ended agent. | `framework/crates/daemon/src/mcp/verified_tools.rs` `screen` | `framework/crates/daemon/src/mcp/mod.rs` `read_screen_requires_an_agent_and_defaults_lines_to_fifty`; `framework/tests/tests/mcp.rs` `a_long_screen_is_complete_and_inline` | implemented |

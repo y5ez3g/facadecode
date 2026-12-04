@@ -14,7 +14,8 @@ use std::time::{Duration, SystemTime};
 use facade_base::api_v1::daemon::{
     AttachBinding, Caller, CancelParams, ChangedParams, ForwardParams, ForwardRequest,
     ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, InternalEnsureRoute,
-    MachineSleepingParams, UnwatchParams, WatchEndedParams, methods,
+    MachineSleepingParams, StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams,
+    methods,
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
@@ -26,7 +27,7 @@ use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::startup_slots::StartupNotice;
+use crate::service::CallProgress;
 
 use super::activity::{Activity, SessionActivity};
 use super::ssh::project_route_failure;
@@ -52,7 +53,7 @@ pub(crate) struct ReceivedChange {
 type WatchUpdate = Result<ReceivedChange, RequestFailure>;
 
 pub(super) enum RequestRoute<'a> {
-    Ordinary(Option<StartupNotice>),
+    Ordinary(Option<CallProgress>),
     Resize(Option<&'a WatchRoute>),
 }
 
@@ -362,7 +363,7 @@ enum Outgoing {
         reply: oneshot::Sender<Answer>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
-        startup_queued: Option<StartupNotice>,
+        progress: Option<CallProgress>,
         _in_flight: Option<InFlight>,
     },
     Watching {
@@ -527,9 +528,9 @@ impl Peer {
         forward: ForwardParams,
         deadline: Deadline,
         machine: MachineIdentity,
-        startup_queued: Option<StartupNotice>,
+        progress: Option<CallProgress>,
     ) -> Result<Pending, ErrorBody> {
-        self.start_request(forward, deadline, machine, None, None, startup_queued)
+        self.start_request(forward, deadline, machine, None, None, progress)
     }
 
     pub(super) fn request_with_observer(
@@ -549,7 +550,7 @@ impl Peer {
         machine: MachineIdentity,
         resize_watch: Option<u64>,
         observer: Option<WatchObserver>,
-        startup_queued: Option<StartupNotice>,
+        progress: Option<CallProgress>,
     ) -> Result<Pending, ErrorBody> {
         let unavailable = || {
             wire::unavailable(
@@ -611,7 +612,7 @@ impl Peer {
                 reply,
                 activity,
                 observer,
-                startup_queued,
+                progress,
                 _in_flight: in_flight,
             },
         );
@@ -815,17 +816,21 @@ impl Peer {
         drop(ended);
     }
 
-    fn notify_start_queued(&self, queued: facade_base::api_v1::daemon::StartQueuedParams) {
+    fn notify_start_queued(&self, queued: StartQueuedParams) {
+        self.notify_progress(queued.id, methods::START_QUEUED, queued);
+    }
+
+    fn notify_progress(&self, call: u64, method: &str, params: impl serde::Serialize) {
         let mut state = self.state.lock().unwrap();
-        let id = state.next + u64::from(state.next == queued.id);
+        let id = state.next + u64::from(state.next == call);
         state.next = id + 1;
-        // An older hop returns method_not_found. The pending launch has its own request ID.
-        let request = Request::new(Some(id), methods::START_QUEUED, queued);
+        // An older hop returns method_not_found to this independent progress request.
+        let request = Request::new(Some(id), method, params);
         let _ = self.outbox.send(Output::Request(request));
     }
 
     fn start_queued(&self, params: Value) -> Result<Value, ErrorBody> {
-        let queued: facade_base::api_v1::daemon::StartQueuedParams = decode_arguments(params)?;
+        let queued: StartQueuedParams = decode_arguments(params)?;
         if queued.limit == 0 {
             return Err(ErrorBody::invalid_argument(
                 "A startup limit must be positive.",
@@ -834,13 +839,33 @@ impl Peer {
         let notice = match self.state.lock().unwrap().outgoing.get_mut(&queued.id) {
             Some(Outgoing::Waiting {
                 sent: true,
-                startup_queued,
+                progress,
                 ..
-            }) => startup_queued.take(),
+            }) if matches!(progress, Some(CallProgress::StartupQueued(_))) => {
+                progress.take().and_then(CallProgress::startup)
+            }
             _ => None,
         };
         if let Some(notice) = notice {
             notice(queued.limit);
+        }
+        Ok(json!(EmptyResult {}))
+    }
+
+    fn stop_accepted(&self, params: Value) -> Result<Value, ErrorBody> {
+        let accepted: StopAcceptedParams = decode_arguments(params)?;
+        let notice = match self.state.lock().unwrap().outgoing.get_mut(&accepted.id) {
+            Some(Outgoing::Waiting {
+                sent: true,
+                progress,
+                ..
+            }) if matches!(progress, Some(CallProgress::StopAccepted(_))) => {
+                progress.take().and_then(CallProgress::stop)
+            }
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            notice(accepted.result);
         }
         Ok(json!(EmptyResult {}))
     }
@@ -962,8 +987,13 @@ impl Peer {
                     (methods::WATCH_ENDED, None) => {
                         self.watch_ended(decode_arguments(request.params)?);
                     }
-                    (methods::START_QUEUED, Some(id)) => {
-                        let response = match self.start_queued(request.params) {
+                    (methods::START_QUEUED | methods::STOP_ACCEPTED, Some(id)) => {
+                        let result = if request.method == methods::START_QUEUED {
+                            self.start_queued(request.params)
+                        } else {
+                            self.stop_accepted(request.params)
+                        };
+                        let response = match result {
                             Ok(result) => Response::ok(id, result),
                             Err(error) => Response::failed(Some(id), error),
                         };
@@ -1273,29 +1303,33 @@ impl Incoming {
             route: forward.route.clone(),
         };
         let mut cancelled = self.cancelled.clone();
-        let startup_queued = if let ForwardRequest::Call(call) = &forward.request
-            && ["agent.start", "agent.resume"].contains(&call.op.as_str())
-            && matches!(
-                forward.caller,
-                facade_base::api_v1::daemon::Caller::Terminal { .. }
-                    | facade_base::api_v1::daemon::Caller::Ide { .. }
-            ) {
-            let peer = self.peer.clone();
-            let id = self.id;
-            let notice: StartupNotice = Box::new(move |limit| {
-                peer.notify_start_queued(facade_base::api_v1::daemon::StartQueuedParams {
-                    id,
-                    limit,
-                });
-            });
-            Some(notice)
-        } else {
-            None
+        let id = self.id;
+        let progress = match &forward.request {
+            ForwardRequest::Call(call) if call.op == "agent.stop" => {
+                let peer = self.peer.clone();
+                Some(CallProgress::StopAccepted(Box::new(move |result| {
+                    peer.notify_progress(
+                        id,
+                        methods::STOP_ACCEPTED,
+                        StopAcceptedParams { id, result },
+                    );
+                })))
+            }
+            ForwardRequest::Call(call)
+                if ["agent.start", "agent.resume"].contains(&call.op.as_str())
+                    && matches!(forward.caller, Caller::Terminal { .. } | Caller::Ide { .. }) =>
+            {
+                let peer = self.peer.clone();
+                Some(CallProgress::StartupQueued(Box::new(move |limit| {
+                    peer.notify_start_queued(StartQueuedParams { id, limit });
+                })))
+            }
+            _ => None,
         };
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), RequestRoute::Ordinary(startup_queued)) => result,
+            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), RequestRoute::Ordinary(progress)) => result,
         };
         let result = match result {
             Err(error) => Err(error),

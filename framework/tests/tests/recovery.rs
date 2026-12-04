@@ -569,33 +569,27 @@ fn a_stop_in_progress_when_the_daemon_dies_still_ends_the_agent_at_its_deadline(
     let (leader, member) = (read_pid(&home, "leader-pid"), read_pid(&home, "member-pid"));
     let leader_process = process_identity(leader);
     let member_process = process_identity(member);
-    std::thread::scope(|scope| {
-        let stopping = scope.spawn(|| home.run_facade(&["stop", &agent_id]));
-        assert!(
-            wait_until(secs(5), || home.project.join("hup-seen").exists()),
-            "the stop was not accepted"
-        );
-        let accepted = Instant::now();
-        let daemon = home.kill_daemon();
-        let stopped = stopping.join().unwrap();
-        assert!(
-            !stopped.status.success() && stderr(&stopped).contains("the outcome is unknown"),
-            "{}",
-            stderr(&stopped)
-        );
-        home.wait_for_daemon_after(daemon, secs(30))
-            .expect("a replacement daemon");
-        assert!(
-            wait_until(secs(5), || !alive(&leader_process)
-                && !alive(&member_process)),
-            "the group outlived its deadline"
-        );
-        assert!(
-            accepted.elapsed() < secs(5),
-            "the group ended {:?} after the stop",
-            accepted.elapsed()
-        );
-    });
+    let receipt = home.run_facade_ok(&["stop", &agent_id]);
+    assert!(receipt.starts_with("Stopping stubborn ("), "{receipt}");
+    assert!(
+        wait_until(secs(5), || home.project.join("hup-seen").exists()),
+        "the keeper did not send the hang-up"
+    );
+    assert!(alive(&leader_process));
+    let hung_up = Instant::now();
+    let daemon = home.kill_daemon();
+    home.wait_for_daemon_after(daemon, secs(30))
+        .expect("a replacement daemon");
+    assert!(
+        wait_until(secs(5), || !alive(&leader_process)
+            && !alive(&member_process)),
+        "the group outlived its deadline"
+    );
+    assert!(
+        hung_up.elapsed() < secs(5),
+        "the group ended {:?} after the hang-up",
+        hung_up.elapsed()
+    );
     let killed =
         |agent: &Value| agent["process"] == "ended" && agent["exit"]["signal"] == "SIGKILL";
     assert!(

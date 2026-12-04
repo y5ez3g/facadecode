@@ -81,6 +81,7 @@ guide says.
 | | `agent` | `AgentInfo` | yes |  |
 | | `has_rule` | `boolean` | yes |  |
 | | `session_name` | `string` | no |  |
+| | `stop_pending` | `boolean` | no | DAPI-11, DAPI-13: The holder has accepted a stop of this run. |
 | <a id="agentmachinestate"></a>`AgentMachineState` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `state` | `AgentSyncState` | yes |  |
@@ -121,6 +122,9 @@ guide says.
 | | `kind` | `AttachmentKind` | yes |  |
 | | `machine_id` | `string` | yes |  |
 | <a id="attachmentkind"></a>`AttachmentKind` | | `'shell' \| 'vs_code'` | |  |
+| <a id="batchstopaccepted"></a>`BatchStopAccepted` | | object | | DAPI-21: The complete admission result, including exits already confirmed by older peers. |
+| | `items` | `StopAcceptedItem[]` | yes |  |
+| | `machines` | `MachineQuery[]` | no |  |
 | <a id="batchstopresult"></a>`BatchStopResult` | | object | |  |
 | | `items` | `StopItem[]` | yes |  |
 | | `machines` | `MachineQuery[]` | no |  |
@@ -547,6 +551,10 @@ guide says.
 | | `keeper_pid` | `number` | no |  |
 | | `agent_count` | `number` | yes |  |
 | | `machines` | `MachineQuery[]` | yes |  |
+| <a id="stopaccepteditem"></a>`StopAcceptedItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } \| { readonly status: 'ended'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
+| <a id="stopacceptedparams"></a>`StopAcceptedParams` | | object | | DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. |
+| | `id` | `number` | yes | The original stop's ID on this connection. |
+| | `result` | `BatchStopAccepted` | yes |  |
 | <a id="stopargs"></a>`StopArgs` | | object | |  |
 | | `selection` | `StopSelection` | yes |  |
 | <a id="stopitem"></a>`StopItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |

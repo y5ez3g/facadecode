@@ -56,6 +56,7 @@ fn a_codex_session_start_hook_runs_in_powershell_and_the_session_resumes() {
     );
     let first_session = session_file(&home, &first.id);
     home.run_facade_ok(&["stop", "codex"]);
+    home.wait_for_agent_end("codex");
     let resumed = home
         .command(&test_binaries().facade)
         .env("PATH", &path)
@@ -301,6 +302,7 @@ fn a_session_counts_once_its_cli_saved_it() {
         "saved with its first message"
     );
     home.run_facade_ok(&["stop", "unsaved"]);
+    home.wait_for_agent_end("unsaved");
     let refused = resume(&home, "unsaved");
     assert_eq!(
         (stdout(&refused), stderr(&refused), refused.status.code()),
@@ -314,6 +316,7 @@ fn a_session_counts_once_its_cli_saved_it() {
         )
     );
     home.run_facade_ok(&["stop", "saved"]);
+    home.wait_for_agent_end("saved");
     let resumed = resume(&home, "saved");
     assert!(resumed.status.success(), "{}", stderr(&resumed));
     assert!(
@@ -785,6 +788,7 @@ fn resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
     );
     assert_eq!(inspect()["pid"], attached["pid"]);
     home.run_facade_ok(&["stop", address]);
+    home.wait_for_agent_end("ada");
 
     let resumed_args = home.folder().join("background-resume-argv.json");
     let outcome = home
@@ -1023,6 +1027,7 @@ fn a_resume_that_cannot_be_saved_keeps_the_ended_screen() {
     let marker = "> before the refused resume";
     assert!(wait_for_screen_text(&home, "worker", marker));
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
     home.fault("fail-restart-commit", "");
     let denied = resume(&home, "worker");
     assert_eq!(denied.status.code(), Some(1), "{}", stderr(&denied));

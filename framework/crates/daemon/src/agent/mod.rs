@@ -442,8 +442,20 @@ struct Record {
     info: ManagedAgent,
     incident: u64,
     installed_run: u64,
+    stop: Option<Arc<crate::stops::StopTicket>>,
     title: Option<String>,
     observed_end: bool,
+}
+
+impl Record {
+    fn stop_pending(&self, run: u64) -> bool {
+        self.info.process == ProcessState::Running
+            && self.installed_run == run
+            && self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.run == run && stop.pending())
+    }
 }
 
 impl Shared {
@@ -453,6 +465,7 @@ impl Shared {
                 info,
                 incident: 0,
                 installed_run: FIRST_RUN,
+                stop: None,
                 title: None,
                 observed_end: false,
             }),
@@ -544,6 +557,50 @@ impl AgentHandle {
     pub(crate) fn installed_record(&self) -> (u64, ManagedAgent) {
         let record = self.shared.record.lock().unwrap();
         (record.installed_run, record.info.clone())
+    }
+
+    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run.
+    pub(crate) fn accept_stop(
+        &self,
+    ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
+        let mut record = self.shared.record.lock().unwrap();
+        if record.info.process != ProcessState::Running || record.info.exit.is_some() {
+            return None;
+        }
+        if let Some(stop) = &record.stop
+            && stop.run == record.installed_run
+        {
+            return Some((stop.clone(), record.info.clone(), false));
+        }
+        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run));
+        record.stop = Some(stop.clone());
+        let info = record.info.clone();
+        drop(record);
+        self.room.notify_waiters();
+        Some((stop, info, true))
+    }
+
+    pub(crate) fn finish_stop(&self, stop: &Arc<crate::stops::StopTicket>) {
+        let mut record = self.shared.record.lock().unwrap();
+        if record
+            .stop
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+        {
+            record.stop = None;
+        }
+    }
+
+    pub(crate) fn stop_pending(&self, run: u64) -> bool {
+        self.shared.record.lock().unwrap().stop_pending(run)
+    }
+
+    pub(crate) fn stop_projection(&self) -> (ManagedAgent, bool) {
+        let record = self.shared.record.lock().unwrap();
+        (
+            record.info.clone(),
+            record.stop_pending(record.installed_run),
+        )
     }
 
     pub(crate) fn is_guest(&self) -> bool {

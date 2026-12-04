@@ -1051,7 +1051,7 @@ fn a_long_screen_is_complete_and_inline() {
     assert_eq!(stopped["status"], "success", "{stopped}");
     assert_eq!(
         stopped["data"],
-        json!({ "id": target.address, "state": "ended" })
+        json!({ "id": target.address, "outcome": "accepted" })
     );
     assert!(wait_until(LOADED_TIMEOUT, || !alive(&target.process)));
     for other in [&observer, &unrelated] {
@@ -1060,7 +1060,10 @@ fn a_long_screen_is_complete_and_inline() {
         assert_eq!(live["agent"]["process"], "running", "{live}");
         assert_eq!(process_identity(other.pid), other.process);
     }
-    let after = reader.call("read_screen", json!({ "agent": "long", "lines": 200 }));
+    let after = reader.call(
+        "read_screen",
+        json!({ "agent": target.address, "lines": 200 }),
+    );
     assert_eq!(after["status"], "success", "{after}");
     assert!(
         facade_base::model::terminal::plain(after["data"]["text"].as_str().unwrap())
@@ -1094,33 +1097,44 @@ fn a_long_screen_is_complete_and_inline() {
     }
 }
 
-/// A stop whose exit is not seen within 30 seconds says the termination is unconfirmed:
-/// the stop went out and goes on. The final screen remains available after it leaves the roster.
+/// MCP-9, MCP-10, MCP-13: Acceptance precedes the keeper stop, hides the run and keeps exact screen reads.
 #[test]
-fn a_stop_that_runs_out_of_time_says_its_termination_is_unconfirmed() {
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn mcp_10_a_stop_reports_acceptance_before_the_run_exits() {
     let home = TestHome::new("mcpstopwait");
-    home.start_facade_with(&[("FACADE_TEST_GATES", "before-exit-reaches-agent")]);
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let ada = home.start_named_fake("ada", &[]);
-    home.start_named_fake("helper", &[]);
+    let helper = home.start_named_fake("helper", &[]);
     let mut ada = McpTestClient::open_configured(&home, &ada.id);
-    let began = Instant::now();
     let stopped = ada.call("stop_agent", json!({ "agent": "helper" }));
-    assert!(began.elapsed() >= secs(30), "{stopped}");
-    assert_eq!(stopped["status"], "failure", "{stopped}");
-    assert_eq!(stopped["reason"], "unavailable", "{stopped}");
-    let message = stopped["message"].as_str().expect("a stop diagnostic");
-    assert!(
-        message.contains("did not end within the 30-second stop wait"),
-        "{stopped}"
+    assert_eq!(
+        stopped,
+        json!({"status":"success","data":{"id":helper.address,"outcome":"accepted"}})
     );
-    assert!(!message.contains("list_agents"), "{stopped}");
-    home.release_gate("before-exit-reaches-agent");
+    home.wait_for_gate("before-keeper-stop");
+    assert!(alive(&helper.process));
+    let listed = ada.call("list_agents", json!({}));
+    assert!(
+        listed["data"]["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|agent| agent["id"] != helper.address)
+    );
+    let screen = ada.call("read_screen", json!({"agent":helper.address}));
+    assert_eq!(screen["data"]["process"], "running", "{screen}");
+    let keys = ada.call(
+        "press_keys",
+        json!({"agent":helper.address,"keys":["Enter"]}),
+    );
+    assert_eq!(keys["reason"], "ended", "{keys}");
+    home.release_gate("before-keeper-stop");
     let ended = || {
         home.agent_from_watch("helper")
             .is_some_and(|agent| agent["process"] == "ended")
     };
     assert!(wait_until(secs(10), ended), "the stop went on");
-    let after = ada.call("read_screen", json!({ "agent": "helper" }));
+    let after = ada.call("read_screen", json!({ "agent": helper.address }));
     assert_eq!(after["status"], "success", "{after}");
     assert_eq!(after["data"]["process"], "ended", "{after}");
 }
@@ -2522,6 +2536,7 @@ fn an_agent_started_through_facade_mcp_gets_its_creator_s_environment() {
         expected_launches
     );
     home.run_facade_ok(&["stop", "boss"]);
+    home.wait_for_agent_end("boss");
     let ended = boss.call("start_agent", start("late"));
     assert_eq!(ended["status"], "failure", "{ended}");
     assert_eq!(ended["reason"], "unavailable", "{ended}");
@@ -3359,6 +3374,7 @@ fn each_tool_responds_as_recorded(through: Through) {
         "stop_agent",
         json!({ "agent": "a99@golden-host" }),
     );
+    home.wait_for_agent_end("helper");
     for (tool, arguments) in [
         ("stop_agent", json!({ "agent": "a3@golden-host" })),
         (

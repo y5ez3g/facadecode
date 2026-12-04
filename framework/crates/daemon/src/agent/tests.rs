@@ -1720,8 +1720,11 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
     let stopped = tokio::spawn({
         let agent = agent.clone();
         async move {
+            let caller = Caller::Terminal { machine_id };
             daemon
-                .stop(&agent, &Caller::Terminal { machine_id }, None)
+                .accept_stop(&agent, Some(&caller), &crate::Cancel::default(), None)?
+                .0
+                .wait()
                 .await
         }
     });
@@ -1733,6 +1736,7 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
     let request: serde_json::Value = serde_json::from_str(&request).unwrap();
     assert_eq!(request["method"], keeper::methods::CALL);
     assert_eq!(request["params"]["op"], "agent.stop");
+    assert!(agent.stop_projection().1);
     if disconnect_before_reply {
         drop(relay.take());
         assert!(agent.tools.borrow().held_during_stop.is_some());
@@ -1750,7 +1754,13 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         drop(keeper);
         None
     };
-    let error = stopped.await.unwrap().err().expect("the stop failed");
+    let error = stopped.await.unwrap().expect_err("the stop failed");
+    let (record, stop_pending) = agent.stop_projection();
+    assert!(
+        !stop_pending,
+        "DAPI-13: a failed stop makes the run visible again"
+    );
+    assert_eq!(record.process, ProcessState::Running);
     drop(relay);
     if refused {
         assert_eq!(error.data.reason, Reason::Refused);
@@ -1769,7 +1779,7 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
     harness.stop().await;
 }
 
-/// START-46: Confirmed refusal restores the actual reading on either side of a relay disconnect.
+/// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
 #[tokio::test]
 async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
     keeper_stop_and_relay_loss(true, false).await;
@@ -1780,6 +1790,96 @@ async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
 #[tokio::test]
 async fn start_46_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
     keeper_stop_and_relay_loss(false, false).await;
+}
+
+/// DAPI-21: Repeated waits share the queued run's natural exit, even after a new run is installed.
+#[tokio::test]
+async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
+    use facade_base::api_v1::daemon::ConnectedMachine;
+    use facade_base::model::agent::AgentState;
+    use facade_base::programs::Held;
+
+    let home = home("queued-stop-exit");
+    let machine_id = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".to_owned();
+    let machine = ConnectedMachine {
+        machine_id: machine_id.clone(),
+        boot_id: facade_base::model::machine::new_boot_id(),
+        name: "keeper-fixture".into(),
+        build: facade_base::build_id(),
+        ssh_cleans_processes: None,
+    };
+    let program = home.join("facade-fixture");
+    std::fs::write(&program, []).unwrap();
+    let held = Arc::new(Held::open(&program, "fixture").unwrap());
+    let daemon = Arc::new(crate::Daemon::new(
+        &home,
+        crate::store::Store::in_memory(),
+        machine_id.clone(),
+        crate::network::Network::new(machine, None, mpsc::unbounded_channel().0),
+        crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0),
+    ));
+    let mut permits = Vec::new();
+    for _ in 0..32 {
+        permits.push(daemon.stops.slots_for_test().acquire_stop().await);
+    }
+    let mut info = record(ProcessState::Running, None, 80, 24);
+    info.machine_id = machine_id;
+    let harness = Harness::start_kept(
+        &home,
+        info,
+        b"",
+        Some("claude"),
+        (Kept::new_run(ToolsGiven::NotInjected), Instant::now()),
+        false,
+        ScreenStart::New,
+    );
+    let agent = &harness.handle;
+    let accept = || daemon.accept_stop(agent, None, &crate::Cancel::default(), None);
+    let (ticket, accepted) = accept().unwrap();
+    let (repeated, _) = accept().unwrap();
+    assert_eq!(accepted.name, "Pixel");
+    assert!(Arc::ptr_eq(&ticket, &repeated));
+    tokio::task::yield_now().await;
+
+    let rename = |name: &str| {
+        let (reply, renamed) = oneshot::channel();
+        (
+            AgentCommand::Rename {
+                name: name.into(),
+                reply,
+            },
+            renamed,
+        )
+    };
+    let (command, renamed) = rename("Renamed before exit");
+    harness.send(command).await;
+    renamed.await.unwrap();
+    harness.end_run(ticket.run, 23).await;
+    let next_run = ticket.run + 1;
+    let (master, _cli) = test_terminal(80, 24).unwrap();
+    harness.prepare_restart(next_run, 80, 24).await;
+    harness.install(next_run, master).await;
+    let (command, renamed) = rename("Replacement run");
+    harness.send(command).await;
+    renamed.await.unwrap();
+
+    assert!(ticket.pending());
+    drop(permits);
+    for waiting in [ticket, repeated] {
+        let stopped = tokio::time::timeout(Duration::from_secs(5), waiting.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stopped.exit, exit_with(23));
+        let label = stopped.label.unwrap();
+        assert_eq!(label.name, "Renamed before exit");
+        assert_eq!(label.state, AgentState::Ended);
+    }
+    let (run, record) = agent.installed_record();
+    assert_eq!(run, next_run);
+    assert_eq!(record.name, "Replacement run");
+    assert_eq!(record.process, ProcessState::Running);
+    harness.stop().await;
 }
 
 /// A run's start prompt waits for its start to settle, the CLI's tools connected, and a message

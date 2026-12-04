@@ -132,6 +132,7 @@ impl Daemon {
         } else {
             let operation = OperationTarget::Attach {
                 allow_ended: args.allow_ended,
+                shell: matches!(caller, Caller::Terminal { .. }),
             };
             self.addressed_agent(caller, args.target.clone(), operation)
                 .await?
@@ -248,7 +249,7 @@ impl Daemon {
         size: Size,
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), ErrorBody> {
-        self.local_target(caller, &agent.info().reference(), OperationTarget::Type)
+        self.local_target(caller, &agent.info().reference(), OperationTarget::Resize)
             .map_err(|error| match error.data.reason {
                 Reason::Ended | Reason::NotFound => viewer_ended(),
                 _ => error,
@@ -280,6 +281,8 @@ impl Daemon {
     ) -> Result<(Watch, Option<ExitNotice>), ErrorBody> {
         let operation = OperationTarget::Attach {
             allow_ended: args.allow_ended,
+            // A dedicated Shell Attach uses the ordinary topic at its remote holder.
+            shell: matches!(caller, Caller::Terminal { .. }),
         };
         let agent = self.local_target(caller, reference, operation)?;
         self.watch_agent_screen(&agent, caller, args, viewer, shell)

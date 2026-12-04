@@ -78,7 +78,7 @@
       "idempotentHint": true,
       "openWorldHint": false
     },
-    "description": "Stop a running managed agent and wait up to 30 seconds for its CLI to exit.\nAgents it started keep running. Its record and screen stay.",
+    "description": "Stop a running managed agent. Facade replies once it accepts the stop, and the CLI exits shortly after.\nAgents it started keep running. Its record and screen stay.",
     "inputSchema": {
       "type": "object",
       "properties": {

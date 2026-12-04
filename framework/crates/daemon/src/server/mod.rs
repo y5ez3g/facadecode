@@ -26,7 +26,6 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::Cancel;
 use crate::lifecycle::RelayLink;
-use crate::startup_slots::StartupNotice;
 
 pub(crate) use outbox::{MAX_OUTBOX_BYTES, Outbox, OutboxRoom};
 
@@ -78,7 +77,7 @@ pub(crate) enum WhenFull {
 #[derive(Default)]
 pub(crate) struct CallStatus {
     pub(crate) send_arrived: Option<std::time::Instant>,
-    pub(crate) startup_queued: Option<StartupNotice>,
+    pub(crate) progress: Option<crate::service::CallProgress>,
 }
 
 /// What the server asks of the daemon. The daemon's own layer implements it.

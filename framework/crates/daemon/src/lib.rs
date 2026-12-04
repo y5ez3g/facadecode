@@ -51,6 +51,7 @@ mod result_waits;
 mod resume;
 mod service;
 mod startup_slots;
+mod stops;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -325,6 +326,7 @@ pub(crate) struct Daemon {
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
     startup_slots: Arc<startup_slots::StartupSlots>,
+    stops: stops::StopQueue,
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
     screens: Screens,
     messages: Arc<Messages>,
@@ -864,6 +866,7 @@ impl Daemon {
             lifecycle: Lifecycle::new(),
             starting: Mutex::default(),
             startup_slots: startup_slots::StartupSlots::for_machine(),
+            stops: stops::StopQueue::new(),
             claimed_sessions: Mutex::default(),
             screens: Screens::new(framework.join("screens")),
             windows: Windows::default(),

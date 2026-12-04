@@ -97,6 +97,7 @@ impl QueriedAgents {
             self.agents.push(LookupCandidate {
                 info: record.agent,
                 has_rule: record.has_rule,
+                stop_pending: record.stop_pending,
             });
         }
     }
@@ -495,6 +496,7 @@ impl Daemon {
                 },
                 agent: candidate.info,
                 has_rule: candidate.has_rule,
+                stop_pending: candidate.stop_pending,
             })
             .collect())
     }
@@ -518,14 +520,19 @@ impl Daemon {
         scope: wire::Scope,
         until: Option<Instant>,
     ) -> Result<wire::AgentListResult, ErrorBody> {
-        if let wire::Scope::Machine { machine } = scope {
-            return self.list_active_agents(caller, Some(&machine)).await;
+        let mut records = if let wire::Scope::Machine { machine } = scope {
+            let id = self.machine_for(Some(&machine))?;
+            self.query_agents(caller, id.as_deref(), true, false)
+                .await?
+        } else {
+            let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
+            self.query_scoped_agents(caller, scope, wake, until).await?
+        };
+        // DAPI-13: The IDE still uses the physical record to restore Pins.
+        if !matches!(caller, Caller::Ide { .. }) {
+            records.agents.retain(|candidate| !candidate.stop_pending);
         }
-        let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
-        Ok(agent_list_result(
-            &self.machine_id,
-            self.query_scoped_agents(caller, scope, wake, until).await?,
-        ))
+        Ok(agent_list_result(&self.machine_id, records))
     }
 
     pub(crate) fn machine_for(&self, selector: Option<&str>) -> Result<Option<String>, ErrorBody> {
@@ -634,12 +641,12 @@ impl Daemon {
         target: &str,
         request: wire::ForwardParams,
         deadline: Option<tokio::time::Instant>,
-        startup_queued: Option<crate::startup_slots::StartupNotice>,
+        progress: Option<crate::service::CallProgress>,
     ) -> Result<Value, ErrorBody> {
         facade_base::perf_mark!("c6.request.sent", target);
         let answer = self
             .network
-            .call_reporting(target, request, deadline, startup_queued)
+            .call_reporting(target, request, deadline, progress)
             .await;
         facade_base::perf_mark!("c6.request.answer", target);
         answer.map(|(value, _)| value).map_err(|failure| {
@@ -658,7 +665,7 @@ impl Daemon {
             arrived,
             deadline,
             cancelled,
-            startup_queued,
+            progress,
             reply,
         } = request;
         let mut cancel = Cancel::of(cancelled);
@@ -733,7 +740,7 @@ impl Daemon {
                             }),
                             crate::server::CallStatus {
                                 send_arrived: None,
-                                startup_queued,
+                                progress,
                             },
                         )
                         .await

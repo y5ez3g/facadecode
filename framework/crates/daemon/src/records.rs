@@ -168,8 +168,10 @@ pub(crate) enum OperationTarget {
         allow_unsupported_receipt: bool,
     },
     Type,
+    Resize,
     Attach {
         allow_ended: bool,
+        shell: bool,
     },
     ReadScreen,
     Inspect,
@@ -184,13 +186,14 @@ pub(crate) enum OperationTarget {
 pub(crate) struct LookupCandidate {
     pub(crate) info: wire::AgentInfo,
     pub(crate) has_rule: bool,
+    pub(crate) stop_pending: bool,
 }
 
 impl LookupCandidate {
     pub(crate) fn matches(&self, key: AgentKey<'_>) -> bool {
         match key {
             AgentKey::Number(number) => self.info.reference.agent_id == number,
-            AgentKey::Name(name) => trimmed(&self.info.name) == trimmed(name),
+            AgentKey::Name(name) => !self.stop_pending && trimmed(&self.info.name) == trimmed(name),
         }
     }
 
@@ -217,7 +220,7 @@ impl OperationTarget {
                 Inspect | Rename => None,
                 Send { .. } if info.state == AgentState::Online => None,
                 Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages")),
-                Type | Attach { .. } | ReadScreen => {
+                Type | Resize | Attach { .. } | ReadScreen => {
                     Some((Reason::Unsupported, "is a Guest without a terminal"))
                 }
                 Stop => Some((
@@ -230,7 +233,16 @@ impl OperationTarget {
         }
 
         match self {
-            Send { .. } | Type | Attach { allow_ended: false } | Stop
+            Send { .. } | Type | Attach { shell: true, .. } if candidate.stop_pending => {
+                Some((Reason::Ended, "has ended"))
+            }
+            Send { .. }
+            | Type
+            | Resize
+            | Attach {
+                allow_ended: false, ..
+            }
+            | Stop
                 if info.process == wire::ProcessState::Ended =>
             {
                 Some((Reason::Ended, "has ended"))

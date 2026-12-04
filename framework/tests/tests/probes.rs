@@ -183,6 +183,7 @@ fn a_hint_is_probed_once_a_run_and_the_message_goes_in() {
     );
     // A resume is a new launch, with the environment of the command that resumes it.
     home.run_facade_ok(&["stop", "muse"]);
+    home.wait_for_agent_end("muse");
     let resumed = home
         .command(&test_binaries().facade)
         .env("PATH", home.path_with_test_programs())

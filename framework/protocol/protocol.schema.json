@@ -336,6 +336,10 @@
         },
         "session_name": {
           "type": "string"
+        },
+        "stop_pending": {
+          "type": "boolean",
+          "description": "DAPI-11, DAPI-13: The holder has accepted a stop of this run."
         }
       },
       "required": [
@@ -715,6 +719,27 @@
         "shell",
         "vs_code"
       ]
+    },
+    "BatchStopAccepted": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StopAcceptedItem"
+          }
+        },
+        "machines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MachineQuery"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "description": "DAPI-21: The complete admission result, including exits already confirmed by older peers."
     },
     "BatchStopResult": {
       "type": "object",
@@ -1619,6 +1644,26 @@
             },
             "params": {
               "$ref": "#/$defs/StartQueuedParams"
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
+              "const": "stop_accepted"
+            },
+            "params": {
+              "$ref": "#/$defs/StopAcceptedParams"
             }
           },
           "required": [
@@ -4562,6 +4607,32 @@
               "const": "2.0"
             },
             "method": {
+              "const": "stop_accepted"
+            },
+            "params": {
+              "$ref": "#/$defs/StopAcceptedParams"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615
+            }
+          },
+          "required": [
+            "jsonrpc",
+            "method",
+            "params",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {
+              "const": "2.0"
+            },
+            "method": {
               "const": "unwatch"
             },
             "params": {
@@ -6260,6 +6331,106 @@
         "machines"
       ]
     },
+    "StopAcceptedItem": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/AgentRef"
+            }
+          ]
+        },
+        "agent": {
+          "$ref": "#/$defs/AgentLabel"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "accepted"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "ended"
+            },
+            "exit": {
+              "$ref": "#/$defs/ProcessExit"
+            }
+          },
+          "required": [
+            "status",
+            "exit"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ErrorBody"
+            }
+          },
+          "required": [
+            "status",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "skipped"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
+      ]
+    },
+    "StopAcceptedParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The original stop's ID on this connection."
+        },
+        "result": {
+          "$ref": "#/$defs/BatchStopAccepted"
+        }
+      },
+      "required": [
+        "id",
+        "result"
+      ],
+      "description": "DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result."
+    },
     "StopArgs": {
       "type": "object",
       "additionalProperties": false,
@@ -7302,6 +7473,7 @@
       "cancel",
       "changed",
       "start_queued",
+      "stop_accepted",
       "watch_ended",
       "closing",
       "advertise",

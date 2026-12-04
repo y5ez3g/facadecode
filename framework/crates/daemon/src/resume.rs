@@ -1066,7 +1066,14 @@ impl Daemon {
             from_name: None,
             start_result: None,
         };
-        let forwarding = self.call_peer_reporting(id, request, None, wait.queued.take());
+        let forwarding = self.call_peer_reporting(
+            id,
+            request,
+            None,
+            wait.queued
+                .take()
+                .map(crate::service::CallProgress::StartupQueued),
+        );
         let reply = tokio::select! {
             biased;
             () = wait.cancel.requested() => {

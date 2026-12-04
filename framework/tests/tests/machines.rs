@@ -937,7 +937,7 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     assert_eq!(
         stdout(&stopped),
         format!(
-            "Stopped Pixel ({}).\nStopped Worker ({}).\n",
+            "Stopping Pixel ({}).\nStopping Worker ({}).\n",
             pixel.address, worker.address
         )
     );
@@ -949,7 +949,8 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
         "{stopped_error}"
     );
     assert_eq!(ssh_serves(&sleeping), format!("{previous}no-start\n"));
-    assert!(!alive(&worker.process) && !alive(&pixel.process));
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&worker.process)
+        && !alive(&pixel.process)));
     assert!(sleeping.hello_result().is_none() && unavailable.hello_result().is_none());
 
     let previous = ssh_serves(&sleeping);
@@ -3090,7 +3091,7 @@ fn check_remote_worktree(
 
     assert_eq!(
         local.run_facade_ok(&["stop", address]),
-        format!("Stopped worker ({address}).\n")
+        format!("Stopping worker ({address}).\n")
     );
     remote.wait_for_idle_exit();
     local.run_facade_ok(&["list"]);
@@ -3544,6 +3545,304 @@ fn startup_progress_through(prior: Option<&Path>) {
     if prior.is_some() {
         assert!(client.start_notices().is_empty());
     }
+}
+
+/// DAPI-6 and DAPI-21: a routed stop reports the complete acceptance before its final reply.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn stop_progress_reaches_its_caller_through_a_machine() {
+    stop_progress_through(None);
+}
+
+/// DAPI-6, DAPI-13 and DAPI-21: older machines keep their final stop receipt and actual list.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the 0.0.2 and 0.0.3 facade programs in FACADE_TEST_RELEASE_002 and FACADE_TEST_RELEASE_003"]
+fn prior_machines_keep_their_final_stop_receipt() {
+    for (release, revision) in [
+        ("FACADE_TEST_RELEASE_002", "6c0af2e00"),
+        ("FACADE_TEST_RELEASE_003", "05c12ec94"),
+    ] {
+        let prior = std::path::PathBuf::from(std::env::var_os(release).expect(release));
+        stop_progress_through(Some((&prior, revision)));
+        legacy_local_stops(&prior, revision);
+        println!(
+            "{release} {revision}: old holder, intermediary, list and Shell kept their respective receipts"
+        );
+    }
+}
+
+fn stop_progress_through(prior: Option<(&Path, &str)>) {
+    let source = TestHome::new("stop-progress-source");
+    let middle = TestHome::new("stop-progress-middle");
+    let target = TestHome::new("stop-progress-target");
+    let middle_id = if let Some((program, revision)) = prior {
+        middle.add_custom_cli("probe", &test_binaries().fakecli);
+        run_using_ok(
+            &middle,
+            program,
+            &["start", "-d", "-n", "old-holder", "probe"],
+        );
+        let hello = middle.hello_result().unwrap();
+        assert!(
+            hello["build"].as_str().unwrap().contains(revision),
+            "{hello}"
+        );
+        hello["machine_id"].as_str().unwrap().to_owned()
+    } else {
+        name_machine(&middle, "middle")
+    };
+
+    name_machine(&source, "source");
+    target.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let target_id = name_machine(&target, "target");
+    let _origin = ObservedMachineLink::open(&source, &middle);
+    let relay = ObservedMachineLink::open(&middle, &target);
+    wait_for_route(&source, &target_id, &[&middle_id, &target_id]);
+    let local = source.start_fake("local-worker");
+    let remote = target.start_fake("remote-worker");
+    assert!(wait_until(LOADED_TIMEOUT, || source
+        .listed_agent("remote-worker")
+        .is_some()));
+    let mut client = connect(&source);
+    let call = client.send(
+        "call",
+        json!({"op": "agent.stop", "args": {"selection": {
+            "kind": "targets", "targets": [&local.address, &remote.address]
+        }}}),
+    );
+
+    let forwarded = observed_frame(&relay.from_front, "the forwarded stop", |frame| {
+        forwards_call(frame, "agent.stop")
+    });
+    let notice = observed_frame(&relay.from_peer, "the holder's stop progress", |frame| {
+        frame["method"] == "stop_accepted"
+    });
+    assert_eq!(notice["params"]["id"], forwarded["id"]);
+    assert_ne!(notice["id"], forwarded["id"]);
+    assert_eq!(notice["params"]["result"]["items"][0]["status"], "accepted");
+    let progress_reply =
+        observed_frame(&relay.from_front, "the separate progress reply", |frame| {
+            frame.get("method").is_none() && frame["id"] == notice["id"]
+        });
+    assert!(source.listed_agent("remote-worker").is_none());
+    assert!(alive(&remote.process));
+    let remote_status = if prior.is_some() {
+        assert_eq!(progress_reply["error"]["code"], -32601, "{progress_reply}");
+        assert!(middle.listed_agent("remote-worker").is_some());
+        assert!(client.stop_notices().is_empty());
+        "ended"
+    } else {
+        assert_eq!(progress_reply["result"], json!({}), "{progress_reply}");
+        assert!(middle.listed_agent("remote-worker").is_none());
+        assert!(wait_until(LOADED_TIMEOUT, || client.stop_notices().len() == 1));
+        assert_eq!(
+            client.stop_notices()[0]["result"]["items"][1]["status"],
+            "accepted"
+        );
+        "accepted"
+    };
+
+    target.release_gate("before-keeper-stop");
+    let reply = client.wait_for_response(call, LOADED_TIMEOUT).unwrap();
+    assert_eq!(reply["result"]["items"][1]["status"], "stopped", "{reply}");
+    assert_eq!(
+        reply["result"]["items"][1]["agent"]["state"], "ended",
+        "{reply}"
+    );
+    let receipts = client.stop_notices();
+    assert_eq!(receipts.len(), 1, "{receipts:?}");
+    assert_eq!(receipts[0]["id"], call);
+    let items = receipts[0]["result"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["status"], "accepted");
+    assert_eq!(items[1]["status"], remote_status);
+    assert!(!alive(&remote.process));
+
+    if let Some((program, revision)) = prior {
+        let old_address = middle.listed_agent("old-holder").unwrap()["address"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            source
+                .run_facade_ok(&["stop", &old_address])
+                .starts_with("Stopped old-holder ")
+        );
+        let caller = source.start_fake("mcp-caller");
+        run_using_ok(&middle, program, &["start", "-d", "-n", "old-mcp", "probe"]);
+        let listed = middle.listed_agent("old-mcp").unwrap();
+        let address = listed["address"].as_str().unwrap();
+        let mut mcp = McpTestClient::open(&source, &caller.id);
+        let stopped = mcp.call("stop_agent", json!({"agent": address}));
+        assert_eq!(stopped["status"], "success", "{stopped}");
+        assert_eq!(stopped["data"], json!({"id": address, "state": "ended"}));
+        middle.wait_for_agent_end("old-mcp");
+        drop(mcp);
+        let hello = middle.hello_result().unwrap();
+        assert!(
+            hello["build"].as_str().unwrap().contains(revision),
+            "{hello}"
+        );
+    }
+}
+
+fn legacy_local_stops(prior: &Path, revision: &str) {
+    use facade_base::api_v1::{daemon as wire, daemon_client::DaemonClient};
+    use facade_base::time::iso_now;
+
+    let newer = TestHome::new("old-shell-local-stop");
+    newer.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let old_shell_version = run_using_ok(&newer, prior, &["--version"]);
+    assert!(old_shell_version.contains(revision), "{old_shell_version}");
+    let agent = newer.start_fake("old-shell-worker");
+    let started_at = iso_now();
+    let before = newer.hello_result().unwrap();
+    let mut old_shell = newer
+        .command(prior)
+        .args(["stop", &agent.address])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let source_pid = old_shell.id();
+    newer.wait_for_gate("before-keeper-stop");
+    let observed_at = iso_now();
+    let waiting = newer.hello_result().unwrap();
+    assert!(old_shell.try_wait().unwrap().is_none());
+    assert!(alive(&agent.process));
+    let mut terminal = connect(&newer);
+    let repeat = terminal.send(
+        "call",
+        json!({"op":"agent.stop", "args":{
+            "selection":{"kind":"targets", "targets":[&agent.address]}
+        }}),
+    );
+    assert!(wait_until(LOADED_TIMEOUT, || terminal.stop_notices().len() == 1));
+    let accepted = terminal.stop_notices()[0].clone();
+    assert_eq!(accepted["id"], repeat);
+    assert_eq!(
+        accepted["result"]["items"][0]["agent"]["name"],
+        "old-shell-worker"
+    );
+    newer.release_gate("before-keeper-stop");
+    let reply = old_shell.wait_with_output().unwrap();
+    assert!(reply.status.success(), "{}", stderr(&reply));
+    assert_eq!(
+        stdout(&reply).trim(),
+        format!("Stopped old-shell-worker ({}).", agent.address)
+    );
+    let final_reply = terminal.wait_for_response(repeat, LOADED_TIMEOUT).unwrap();
+    let item = &final_reply["result"]["items"][0];
+    assert_eq!(item["status"], "stopped", "{item}");
+    assert_eq!(item["agent"]["name"], "old-shell-worker", "{item}");
+    let ended = newer.inspect_agent(&agent.address);
+    assert_eq!(item["exit"], ended["agent"]["exit"], "{item}");
+    assert!(!alive(&agent.process));
+    let after = newer.hello_result().unwrap();
+    for hello in [&waiting, &after] {
+        assert_eq!(hello["build"], before["build"]);
+        assert_eq!(hello["pid"], before["pid"]);
+    }
+    println!(
+        "{}",
+        json!({ "direction": "old Shell to newer daemon", "source_build": old_shell_version.trim(),
+            "source_pid": source_pid, "admission": accepted, "final_dapi": item,
+            "started_at": started_at, "while_waiting_at": observed_at, "finished_at": iso_now(),
+            "before": {"build":before["build"],"pid":before["pid"]},
+            "while_waiting": {"build":waiting["build"],"pid":waiting["pid"]},
+            "after": {"build":after["build"],"pid":after["pid"]},
+            "receipt": stdout(&reply).trim() })
+    );
+
+    let older = TestHome::new("new-shell-local-stop");
+    older.add_custom_cli("probe", &test_binaries().fakecli);
+    run_using_ok(
+        &older,
+        prior,
+        &["start", "-d", "-n", "direct-client", "probe"],
+    );
+    let first = older.listed_agent("direct-client").unwrap();
+    let before = older.hello_result().unwrap();
+    assert!(
+        before["build"].as_str().unwrap().contains(revision),
+        "{before}"
+    );
+    let started_at = iso_now();
+    let mut direct = DaemonClient::connect(
+        &older.daemon_socket(),
+        Instant::now() + LOADED_TIMEOUT,
+        &mut |_| true,
+    )
+    .unwrap()
+    .expect("the old local daemon's v1 socket");
+    let receipt = direct
+        .call_stop(wire::StopArgs {
+            selection: wire::StopSelection::Targets {
+                targets: vec![wire::AgentTarget::Selector(
+                    first["address"].as_str().unwrap().into(),
+                )],
+            },
+        })
+        .unwrap();
+    assert!(matches!(
+        receipt.items[0].outcome,
+        wire::StopAcceptance::Ended { .. }
+    ));
+    older.wait_for_agent_end("direct-client");
+    let first_end = older.inspect_agent(first["address"].as_str().unwrap());
+    let wire::StopAcceptance::Ended { exit } = &receipt.items[0].outcome else {
+        unreachable!("a legacy local daemon only sends the final stop response");
+    };
+    assert_eq!(json!(exit), first_end["agent"]["exit"]);
+    let after = older.hello_result().unwrap();
+    assert_eq!(after["build"], before["build"]);
+    assert_eq!(after["pid"], before["pid"]);
+    println!(
+        "{}",
+        json!({ "direction": "candidate v1 client directly to old daemon", "source_build": facade_base::build_id(),
+            "source_pid": std::process::id(), "exit": exit,
+            "started_at": started_at, "finished_at": iso_now(),
+            "before": {"build":before["build"],"pid":before["pid"]},
+            "after": {"build":after["build"],"pid":after["pid"]}, "receipt": "ended" })
+    );
+    drop(direct);
+
+    run_using_ok(
+        &older,
+        prior,
+        &["start", "-d", "-n", "takeover-worker", "probe"],
+    );
+    let second = older.listed_agent("takeover-worker").unwrap();
+    let address = second["address"].as_str().unwrap();
+    let before = older.hello_result().unwrap();
+    let started_at = iso_now();
+    let shell = older
+        .command(&test_binaries().facade)
+        .args(["stop", address])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let source_pid = shell.id();
+    let output = shell.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let reply = stdout(&output);
+    assert!(reply.starts_with("Stopping takeover-worker "), "{reply}");
+    let after = older.hello_result().unwrap();
+    assert_eq!(after["build"], facade_base::build_id());
+    assert_ne!(after["pid"], before["pid"]);
+    older.wait_for_agent_end("takeover-worker");
+    println!(
+        "{}",
+        json!({ "direction": "candidate Shell default local entry", "source_build": facade_base::build_id(),
+            "source_pid": source_pid,
+            "started_at": started_at, "finished_at": iso_now(),
+            "before": {"build":before["build"],"pid":before["pid"]},
+            "after": {"build":after["build"],"pid":after["pid"]}, "receipt": reply.trim() })
+    );
 }
 
 /// Each independently compiled Facade Framework build dials the other and forwards input.
@@ -4490,9 +4789,11 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
     );
     assert_eq!(
         first.run_facade_ok(&["stop", &target]),
-        format!("Stopped worker ({address}).\n")
+        format!("Stopping worker ({address}).\n")
     );
-    assert_eq!(second.agent_record(id).unwrap()["process"], "ended");
+    assert!(wait_until(LOADED_TIMEOUT, || second
+        .agent_record(id)
+        .is_some_and(|record| record["process"] == "ended")));
 }
 
 /// A remote start defaults to the peer's login folder. Only the execution machine interprets an

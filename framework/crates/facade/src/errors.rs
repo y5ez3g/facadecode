@@ -722,7 +722,7 @@ fn agent_refusal(
         (AgentCommand::Stop, "ended") => {
             return Some(already_stopped(&target, address, agent.resumable));
         }
-        (AgentCommand::Send, "ended") if agent.state == AgentState::Ended => {
+        (AgentCommand::Send, "ended") if agent.kind == AgentKind::Managed => {
             return Some(stopped_send(&target, address, agent.resumable));
         }
         (AgentCommand::Type, "ended") => {

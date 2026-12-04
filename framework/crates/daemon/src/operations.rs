@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::instructions::{self, Creator, ManagedRun};
-use facade_base::model::agent::AgentLabel;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
@@ -33,11 +32,11 @@ use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
 use crate::windows::Destination;
 use crate::{
-    Daemon, Sender, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, gate_for_test,
-    log, pause_for_test,
+    Cancel, Daemon, Sender, StartKey, agent_number, an_hour_ago, blocking, effect_time_left,
+    gate_for_test, log, pause_for_test,
 };
 
-/// The exit wait once the keeper took `agent.stop`, its 3 seconds before SIGKILL included.
+/// The stop worker's wait for exit, including the keeper request and its hang-up grace.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a resume waits for the ended run's exit to be saved and its session read.
 const PREVIOUS_RUN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -971,35 +970,6 @@ impl Daemon {
         })
     }
 
-    /// Stops a running agent and returns its exit (`agent.stop`), once a resume of it finished.
-    pub(crate) async fn stop(
-        self: &Arc<Self>,
-        agent: &AgentHandle,
-        caller: &Caller,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<(StopResult, AgentLabel), ErrorBody> {
-        let _changing = agent.lock_run_change().await;
-        gate_for_test("before-stop-run");
-        effect_time_left(deadline)?;
-        let stopped_by = match caller {
-            Caller::Agent { agent, .. } => Some(crate::api::agent_ref(agent.clone())),
-            _ => None,
-        };
-        let result = self.stop_run(agent, stopped_by).await?;
-        if !result.already_ended {
-            // LIFE-12: the log says who stopped a run, as it says who started it.
-            log(
-                "info",
-                &format!(
-                    "#{} stopped #{}",
-                    crate::service::sender_from(caller, None).from,
-                    agent.id()
-                ),
-            );
-        }
-        Ok((result, self.agent_label(agent)?))
-    }
-
     /// Stops `agent`'s run while the caller holds its run change: only the keeper signals a CLI.
     /// Waits up to 30 seconds for its exit. A run that ended before is left as it was.
     pub(crate) async fn stop_run(
@@ -1020,7 +990,6 @@ impl Daemon {
                 "agent {id} cannot be stopped: its actor stopped; nothing was sent"
             )));
         }
-        let _stopping = self.lifecycle.begin(Work::Stop);
         // The console hangs up only once every copy of its signal pipe is closed: the actor's
         // first, then keeper_link's, then the keeper's.
         let (reply, let_go) = oneshot::channel();
@@ -1029,17 +998,17 @@ impl Daemon {
         }
         let (run, info) = agent.installed_record();
         let by_creator = stopped_by.is_some() && stopped_by == info.creator_ref();
-        let running = self
-            .runs
-            .stop(&id, run, stopped_by, by_creator)
-            .await
-            .inspect_err(|_| {
-                // START-46: An unconfirmed or earlier stop still owns this run in the registry.
-                if !self.runs.stop_in_progress(&id, run) {
-                    agent.clear_tools_stop(run);
-                }
-            })?;
-        match tokio::time::timeout(STOP_TIMEOUT, exit.wait_for(Option::is_some)).await {
+        let exit_by = tokio::time::Instant::now() + STOP_TIMEOUT;
+        let running = match self.runs.stop(&id, run, stopped_by, by_creator).await {
+            Ok(running) => running,
+            // LIFE-12, START-46: A lost reply can still be followed by the original run's exit.
+            Err(_) if self.runs.stop_in_progress(&id, run) => true,
+            Err(error) => {
+                agent.clear_tools_stop(run);
+                return Err(error);
+            }
+        };
+        match tokio::time::timeout_at(exit_by, exit.wait_for(Option::is_some)).await {
             Ok(Ok(exit)) => Ok(StopResult {
                 exit: exit.clone().expect("a recorded exit"),
                 already_ended: !running,
@@ -1166,9 +1135,22 @@ impl Daemon {
     /// Removes an agent: stops it first, then deletes its record with its inbox in one transaction,
     /// then its actor, run, screen and run folders.
     pub(crate) async fn remove(self: &Arc<Self>, agent: &AgentHandle) -> Result<(), ErrorBody> {
+        let changing = agent.lock_run_change().await;
+        if agent.info().exit.is_some() {
+            return self.remove_stopped(agent, RemovalCause::Removed).await;
+        }
+        let stop = match self.accept_stop(agent, None, &Cancel::default(), None) {
+            Ok((stop, _)) => stop,
+            Err(error) if error.data.reason == Reason::Ended && agent.info().exit.is_some() => {
+                return self.remove_stopped(agent, RemovalCause::Removed).await;
+            }
+            Err(error) => return Err(error),
+        };
+        drop(changing);
+        stop.wait().await?;
         let _changing = agent.lock_run_change().await;
-        if agent.exit().borrow().is_none() {
-            self.stop_run(agent, None).await?;
+        if agent.run() != stop.run {
+            return Err(agent_stopped(agent.id()));
         }
         self.remove_stopped(agent, RemovalCause::Removed).await
     }

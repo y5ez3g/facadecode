@@ -88,6 +88,7 @@ pub(super) async fn send_verified(
             ..SendControl::default()
         },
         cancel.clone(),
+        None,
     )
     .await;
     match result!(sent, Sent) {

@@ -461,7 +461,7 @@ impl Relay {
             authenticate: Box::new(|_, _, _| {
                 Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
             }),
-            call: Box::new(|_, _, _, _| Box::pin(async { panic!("unit tests have no daemon") })),
+            call: Box::new(|_, _, _, _, _| Box::pin(async { panic!("unit tests have no daemon") })),
             read_inbox: Box::new(|_, _, _, _| {
                 Box::pin(async { Err(ErrorBody::internal("unit tests have no daemon")) })
             }),

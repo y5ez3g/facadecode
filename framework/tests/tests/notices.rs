@@ -179,10 +179,10 @@ fn a_creator_stop_is_silent_and_another_agents_stop_reports_the_end_once() {
 
     let stopped = creator.call("stop_agent", json!({ "agent": owned["id"] }));
     assert_eq!(stopped["status"], "success", "{stopped}");
-    assert_eq!(stopped["data"]["state"], "ended", "{stopped}");
+    assert_eq!(stopped["data"]["outcome"], "accepted", "{stopped}");
     let stopped = stopper.call("stop_agent", json!({ "agent": outside["id"] }));
     assert_eq!(stopped["status"], "success", "{stopped}");
-    assert_eq!(stopped["data"]["state"], "ended", "{stopped}");
+    assert_eq!(stopped["data"]["outcome"], "accepted", "{stopped}");
     assert!(
         wait_until(secs(8), || !notices(&home).is_empty()),
         "{}",

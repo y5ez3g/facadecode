@@ -783,6 +783,7 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
     ));
     let first = record(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
 
     let mut foreground = TestTerminal::spawn(
         home.command(&test_binaries().facade)
