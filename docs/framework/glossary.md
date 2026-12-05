@@ -32,7 +32,7 @@ Other programs and protocols keep their own words: the standard library's `spawn
 | run | One execution of a managed agent's CLI, from a start or a resume until it ends | process, child, session (for this) |
 | process | An operating system's process: its ID, its group (on Windows, its job), its exit | run (for this) |
 | session | A CLI's own session, the one it can resume | conversation |
-| session name | A name the CLI saved for its session. Shell shows it in the `SESSION` column and on the `Session` line of `facade status` | terminal title |
+| session name | A name the CLI saved for its session. Shell shows it in the `Session` column and on the `Session` line of `facade status` | terminal title |
 | session preview | Text from the native session history that Shell shows for an unnamed session where it shows a session name | session ID (for this), conversation preview |
 | Guest | An agent created for a single `facade-mcp` connection with its own identity. It has a name and inbox for the life of that connection | MCP member, hook-based guest |
 | CLI | A coding program Facade Framework runs, such as Claude Code or Codex | tool, client (for this) |
@@ -260,7 +260,7 @@ For a Guest, YOLO determines reach. Shell and VS Code have full reach for the ac
 | structured identity | The full machine ID and agent or message number used in storage, protocol and forwarding. An `AgentRef` identifies the agent's machine. A `MessageRef` identifies the machine that assigned the message number | name, address (for this) |
 | address | A number qualified by a machine, such as `a3@devbox`, `a3@9a0d44b2` or `m17@devbox`. Facade Framework gives a machine-qualified agent address, including for agents on the local machine. MCP lists an agent's address in `id`. An explicit `id:` machine selector works when names or ID spellings collide | `@name` |
 | command-line reply address | An address such as `c42@devbox`, derived from the original message `m42@devbox`. The waiting Shell command receives the first linked reply from the original recipient | agent reference (for this) |
-| agent reference | The Shell term in prose for a copyable agent address such as `a3@devbox`. Tables use the heading `REFERENCE`, and output templates use `{ref}` | — |
+| agent reference | The Shell term in prose for a copyable agent address such as `a3@devbox`. Tables use the heading `Reference`, and output templates use `{ref}` | — |
 | session ID | The CLI's full identifier for a session, such as a lowercase UUID, OpenCode's `ses_…` or Devin's `pickled-fighter`. `facade status` shows an agent's on its `Session ID` line | saved session ID |
 | session selector | The text that selects one saved session for `facade resume` in a folder: the first eight characters of its session ID when they select no other saved session that `agent.resume` searches in that folder, including those of managed agents, which have no `Saved` row; otherwise the full session ID. `agent.resume_list` gives it as `session_selector`, and a `Saved` row's `REFERENCE` shows it | short ID, prefix (for this) |
 
@@ -349,7 +349,7 @@ code that mirrors them keeps it too.
 |---|---|
 | `address` in an agent record | The copyable address that Shell calls an agent reference |
 | `reference` of type `AgentRef` | The agent's structured identity, with its full `machine_id` and `agent_id` |
-| `session_name` | The session name or preview, for the Shell tables' `SESSION` column and the `Session` line of `facade status` |
+| `session_name` | The session name or preview, for the Shell tables' `Session` column and the `Session` line of `facade status` |
 | `advertise` | A machine table sync. The first one, which has an ID, is part of the machine introduction |
 | `attach.shell` | A dedicated Shell Attach watch. On the target run's exit, the daemon gives the client time to read the final output and exit result before closing the connection |
 | `clis` and `cli_error` in MCP | The available CLI names in a machine's discovery context, or the reason the lookup failed |

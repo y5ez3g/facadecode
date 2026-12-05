@@ -981,7 +981,9 @@ fn an_expired_send_leaves_its_uncreated_attempt_for_the_next_caller() {
     let output = first.wait_with_output().unwrap();
     let diagnostic = stderr(&output);
     assert!(
-        returned && !output.status.success() && diagnostic.contains("the command deadline elapsed"),
+        returned
+            && !output.status.success()
+            && diagnostic.contains("The command timed out while Facade Framework was starting"),
         "{diagnostic}"
     );
     assert!(home.lock_record("keeper").is_none());
@@ -1016,7 +1018,7 @@ fn an_expired_send_does_not_consume_a_queued_startup_failure() {
     let expired = child.wait_with_output().unwrap();
     assert!(!expired.status.success());
     assert!(
-        stderr(&expired).contains("the command deadline elapsed"),
+        stderr(&expired).contains("The command timed out while Facade Framework was starting"),
         "{}",
         stderr(&expired)
     );

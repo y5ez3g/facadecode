@@ -111,8 +111,8 @@ fn a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent() {
         "fix the build",
         "text without Enter says nothing"
     );
-    // The list's table says the states in the words of the protocol.
-    assert_eq!(home.list_state("w1").as_deref(), Some("Just done"));
+    // The list's table names the state in a person's words.
+    assert_eq!(home.list_state("w1").as_deref(), Some("Just finished"));
     let _term = attach(&home, "w1");
     reaches(&home, "w1", "idle");
 }

@@ -26,7 +26,7 @@ stateDiagram-v2
     Ended --> [*]: Facade Extension remove
     note right of Running
         Starting, Working, Waiting for you,
-        Just done, Idle, Error or Unknown
+        Just finished, Idle, Error or Unknown
     end note
 ```
 
