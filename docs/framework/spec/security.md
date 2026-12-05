@@ -136,6 +136,12 @@ flowchart LR
 45. **SEC-45** A settings problem shows a string it received only for a setting with fixed choices: `yolo`, and a
     CLI entry's `type`, `icon` and `enabled`. Any other string shows as "a string", because the problem can reach a
     model through `start_agent` and the string can be a key.
+46. **SEC-46** On Windows, the scheduled task that starts the services in a desktop session (NET-56) runs as the
+    same account, named by its SID, only while that account is signed in, with the session's limited token, at
+    normal priority and with no stored password. It is named `Facade Framework start <16 hex>` and deleted after
+    the start. A desktop session of another account is never used. Agents started there get what a start on that
+    desktop gets: the account's Credential Manager sign-ins and the desktop session, including its clipboard and
+    screen.
 
 ### What YOLO adds, per CLI
 
@@ -250,6 +256,10 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   through a forced command would require a command dispatcher on every receiving machine and migration
   of existing key entries. [OpenSSH authorized keys](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)
   [OpenSSH ssh-copy-id](https://github.com/openssh/openssh-portable/blob/master/contrib/ssh-copy-id.1)
+- **A start over SSH on Windows runs in the desktop (SEC-46).** When the desktop already runs Facade, agents that
+  other machines start there run in the desktop session (SEC-14). A start woken over SSH now does the same, so the
+  other machines gain nothing new. Their agents get the desktop's limited token instead of the SSH login's full
+  administrator token, and the task cannot run in another account's session.
 - **One marked key per Facade home.** The marker names the machine ID, so removal and rollback touch only Facade's
   lines. Credentials that already work are used first, so often nothing is written at all.
 - **The daemon revokes.** Every client removes a machine through the daemon. It reports revocation failures and
@@ -329,6 +339,7 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 | SEC-43 | WHEN the shared entry starts, THE shell launcher MUST start no relay and THE direct Windows relay MUST exit before opening the daemon pipe unless the CLI's environment gives `FACADE_RUN_TOKEN` as 64 lowercase hex digits (none, or a `${…}` passed on unexpanded, counts as no token), so that a Devin, Grok Build or Kiro session the person starts in that folder gets no Facade tools from the entry. | `framework/crates/rules/src/wiring/servers.rs` `launcher`, `windows_launcher`; `framework/crates/relay/src/windows.rs` `launch_arguments` | `framework/crates/rules/src/wiring/servers.rs` `a_required_launcher_starts_no_relay_without_the_run_s_credential`; `framework/tests/tests/lines.rs` `the_windows_shared_relay_clears_the_token_before_hello` | implemented |
 | SEC-44 | WHEN a Grok Build run starts where `~/.claude.json` or a Cursor `mcp.json` (the person's or the project's) names a `facade` server, THE rules MUST set `GROK_CLAUDE_MCPS_ENABLED=0` or `GROK_CURSOR_MCPS_ENABLED=0` for the run, so that Grok Build starts no second relay beside the run's. | `framework/crates/rules/src/wiring/grok.rs` `imports_off` | `framework/crates/rules/src/wiring/grok.rs` `imports_that_name_facade_are_turned_off_for_the_run` | implemented |
 | SEC-45 | WHEN a settings problem says what it received, THE settings reader MUST show a string only for a setting with fixed choices (`yolo`; an entry's `type`, `icon` and `enabled`) and MUST show any other string as "a string". | `framework/crates/base/src/settings.rs` `Json::shown`, `Json::shown_choice`, `parse`; `framework/crates/rules/src/command_line/entries.rs` `Reader::fill`, `Reader::added_type` | `framework/crates/rules/src/command_line/entries.rs` `a_problem_never_shows_a_string_of_a_free_form_setting` | implemented |
+| SEC-46 | WHERE the platform is Windows, WHEN the Shell starts the services through a scheduled task (NET-56), THE task MUST name the Shell's own account SID as its principal, MUST use the interactive token at the least privilege level, MUST store no password, MUST run at normal priority and MUST be named `Facade Framework start <16 hex>`; THE Shell MUST choose only a session whose user SID equals its own and MUST delete the task after the start. | `framework/crates/base/src/platform/programs/desktop.rs` `task_definition()`, `own_desktop_session()`, `start_in_desktop()` | `framework/crates/base/src/platform/programs/desktop.rs` `sec_46_the_task_runs_as_the_account_while_signed_in_without_a_password`, `net_56_only_a_signed_in_session_of_the_same_account_is_chosen`, `net_56_task_scheduler_takes_the_task_and_deletes_it` | implemented |
 
 ### Invariants
 
@@ -369,6 +380,9 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
   `framework/crates/daemon/src/machine_service.rs` `Daemon::remove_machine`.
   Run the `authorization` module of `framework/tests/tests/machines.rs`, which is Unix only, and check Windows by
   hand (open question 11).
+- **The desktop start on Windows:** `framework/crates/base/src/platform/programs/desktop.rs` `task_definition()`
+  and `own_desktop_session()`. Keep the principal, logon type, run level, priority and deletion as SEC-46 says,
+  and check over real SSH as the network page's change guide says.
 - **Safety notes:** `framework/crates/facade/src/machine.rs` and `framework/crates/facade/src/machine/admin.rs`.
   Update the tests that quote them (SEC-35) and "Machines" in `docs/product.md`.
 

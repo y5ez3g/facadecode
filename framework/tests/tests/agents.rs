@@ -428,3 +428,66 @@ fn an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_rem
     kill_process(pid);
     assert!(wait_until(secs(5), || !alive(&descendant)));
 }
+
+/// START-65: while Facade Framework runs on Windows outside a desktop session, each start and resume
+/// warns: the Shell on stderr with `Warning:` and `Tip:`, and `start_agent` in `warning` without
+/// them. A debug daemon takes the reason from the test on any system.
+#[test]
+fn start_65_a_start_outside_the_desktop_warns() {
+    let home = TestHome::new("outside-desktop");
+    home.start_facade_with(&[("FACADE_TEST_OUTSIDE_DESKTOP", "signed_out")]);
+    let fact = " started while its user was not signed in to the Windows desktop, so some CLIs \
+                there cannot find their programs or sign-ins.";
+    let warned = |output: &std::process::Output| {
+        let said = stderr(output);
+        assert!(output.status.success(), "{said}");
+        let mut lines = said
+            .lines()
+            .skip_while(|line| !line.starts_with("Warning: "));
+        let warning = lines
+            .next()
+            .unwrap_or_else(|| panic!("no warning in {said:?}"));
+        assert!(
+            warning.starts_with("Warning: Facade Framework on ") && warning.ends_with(fact),
+            "{warning}"
+        );
+        let tip = lines.next().unwrap_or_default();
+        assert!(
+            tip.starts_with("  Tip: Please sign in to the Windows desktop on "),
+            "{said}"
+        );
+    };
+    let session = [("FAKECLI_SESSION", "65000000-0000-4000-8000-000000000065")];
+    let start = |args: &[&str]| {
+        let mut command = home.command(&test_binaries().facade);
+        command
+            .args(args)
+            .envs(session)
+            .stdin(std::process::Stdio::null());
+        command.env("PATH", home.path_with_test_programs());
+        command.output().unwrap()
+    };
+    warned(&start(&["start", "-d", "--name", "painter", "fake"]));
+    assert!(
+        wait_until(secs(10), || home
+            .agent_from_watch("painter")
+            .is_some_and(|agent| agent["session"] == session[0].1)),
+        "the CLI reported no session"
+    );
+    home.run_facade_ok(&["stop", "painter"]);
+    home.wait_for_agent_end("painter");
+    warned(&start(&["resume", "-d", "painter"]));
+    let boss = home.start_named_fake("boss", &[]);
+    let mut mcp = McpTestClient::open(&home, &boss.id);
+    let started = mcp.call("start_agent", json!({ "cli": "fake", "name": "helper" }));
+    assert_eq!(started["status"], "success", "{started}");
+    let given = started["data"]["warning"].as_str().expect("the warning");
+    assert!(
+        given.starts_with("Facade Framework on ") && given.contains(fact),
+        "{given}"
+    );
+    assert!(
+        !given.contains("Warning:") && !given.contains("Tip:"),
+        "{given}"
+    );
+}

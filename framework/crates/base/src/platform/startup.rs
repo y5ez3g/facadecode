@@ -542,6 +542,17 @@ impl Attempt {
             .map(drop)
     }
 
+    /// Records why the desktop session could not start the services (NET-56), which the daemon
+    /// this attempt starts reports with each start and resume (START-65).
+    pub fn note_desktop_failure(&self, why: &str) -> io::Result<()> {
+        save(&self.directory.join("desktop-failure"), &why)
+    }
+
+    /// Why the desktop session could not start the services, where this attempt's launcher said.
+    pub fn desktop_failure(&self) -> Option<String> {
+        load(&self.directory.join("desktop-failure"))
+    }
+
     pub fn candidate(&self, pid: u32) -> io::Result<()> {
         if let Some(birth) = super::unix_process::birth(pid)? {
             self.record_candidate(ProcessIdentity { pid, birth })?;

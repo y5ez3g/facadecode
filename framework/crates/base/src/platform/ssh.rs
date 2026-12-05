@@ -1181,7 +1181,7 @@ fn check_home(home: &str) -> Result<(), SshArgumentError> {
     Ok(())
 }
 
-fn home_hex(home: &str) -> Result<String, SshArgumentError> {
+pub(crate) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
     check_home(home)?;
     Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
 }

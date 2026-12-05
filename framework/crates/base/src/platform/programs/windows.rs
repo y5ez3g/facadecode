@@ -212,7 +212,7 @@ fn command_program(
 }
 
 /// The system's own folder, where its cmd.exe is.
-fn system_folder() -> Result<PathBuf, String> {
+pub(super) fn system_folder() -> Result<PathBuf, String> {
     let mut buffer = [0u16; 260];
     // SAFETY: the buffer holds the length given.
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };

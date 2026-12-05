@@ -12,10 +12,10 @@ use facade_base::api_v1::daemon::{
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
     AgentStopper, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
     BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
-    MachineIdentity, MachineList, MachineQuery, MachineState, ProcessState, QueryStatus,
-    RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs,
-    SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance,
-    StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
+    MachineIdentity, MachineList, MachineQuery, MachineState, OutsideDesktop, ProcessState,
+    QueryStatus, RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope,
+    ScreenArgs, SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult,
+    StopAcceptance, StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
@@ -97,6 +97,7 @@ pub(crate) fn start(
         started.agent.reference.agent_id
     );
     facade_base::perf_mark!("c4.shell.answer", started.agent.reference.agent_id);
+    warn_outside_desktop(&started.agent, started.outside_desktop);
     if terminal.view.is_some() {
         return Ok(Some(shown(&started.agent, Opening::Started)));
     }
@@ -105,6 +106,16 @@ pub(crate) fn start(
         println_or_end!("Worktree: {}", single_line(&started.agent.cwd));
     }
     Ok(None)
+}
+
+/// START-65: warns where Facade Framework on the agent's machine runs on Windows in a login
+/// without a desktop.
+fn warn_outside_desktop(agent: &AgentInfo, reason: Option<OutsideDesktop>) {
+    let warning =
+        reason.and_then(|reason| facade_base::outside_desktop_warning(reason, &agent.address));
+    if let Some([fact, tip]) = warning {
+        eprintln!("Warning: {fact}\n  Tip: {tip}");
+    }
 }
 
 /// START-63: Shell reports the destination's wait while the original call stays open.
@@ -213,6 +224,7 @@ pub(crate) fn resume(
             waiting_to_start,
         )
         .map_err(|error| errors::agent_failed(AgentCommand::Resume, &reference, error))?;
+    warn_outside_desktop(&resumed.agent, resumed.outside_desktop);
     let cli = &resumed.agent.cli;
     if terminal.view.is_some() {
         let opening = if resumed.from_saved_session == Some(true) {

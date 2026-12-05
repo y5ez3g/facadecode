@@ -260,6 +260,10 @@ Each detail below belongs to the rule named at its end.
 - `worktree` names a new branch created from `HEAD`. Set `folder_is_default` for an implicit folder, so a remote
   start uses the executing machine's default. The result gives the agent and any prompt receipt; a worktree error
   can name a surviving branch or path in `details.kept`. (DAPI-20)
+- A start or resume result sets `outside_desktop` while the agent's machine runs Facade Framework on Windows in a
+  login without a desktop: `signed_out` where its account had no signed-in desktop session as the services
+  started, `task_failed` where the desktop task of NET-56 failed. The Shell and `start_agent` then warn
+  (START-65). A client gives no warning for a value it does not know; earlier builds leave the field out.
 - A scoped stop also reports each machine's outcome. A new Shell can return on `stop_accepted`. Older Shells
   and the editor's explicit Stop Agent command wait for the final response. On window close, Facade Extension
   waits on that connection for the complete admission result of its one request or its final response, within the
