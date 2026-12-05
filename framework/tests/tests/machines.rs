@@ -5358,7 +5358,7 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     if withdrawn {
         assert!(text.contains("resend"), "{read}");
     } else {
-        assert!(text.contains("terminal before retrying"), "{read}");
+        assert!(text.contains("terminal before resending"), "{read}");
     }
     assert!(peer.submitted_messages().is_empty());
 }

@@ -1130,13 +1130,14 @@ mod tests {
         let words = delivery.failure_words("#a2");
         let notice = send_failure_text("m1", "#a2", &delivery, false);
         for message in [words, notice] {
+            assert!(message.contains(
+                "#a2's CLI opened a question or menu after Facade Framework sent input for \
+                 the message"
+            ));
             assert!(
                 message.contains(
-                    "#a2's CLI opened a question or menu after Facade wrote delivery input"
+                    "The pasted text or submission key may have been treated as an answer"
                 )
-            );
-            assert!(
-                message.contains("The paste or submission key may have been taken as an answer")
             );
             assert!(message.contains("The submission key was not pressed"));
             assert!(message.contains("Check the recipient's terminal"));

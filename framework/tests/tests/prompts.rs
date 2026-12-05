@@ -699,7 +699,7 @@ fn a_failure_result_read_before_it_is_typed_is_never_typed() {
     assert!(text.contains("Nothing was entered"), "{read}");
     assert!(text.contains("no recorded session to resume"), "{read}");
     assert!(
-        text.contains("Read its screen before starting it again"),
+        text.contains("Use `read_screen` to inspect its terminal before starting a new agent"),
         "{read}"
     );
     home.release_gate("before-result-delivery");

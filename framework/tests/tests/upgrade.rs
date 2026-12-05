@@ -2137,7 +2137,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
             assert!(text.contains(fact), "missing {fact:?}: {text}");
         }
         assert!(
-            text.contains("resend") || text.contains("terminal before retrying"),
+            text.contains("resend") || text.contains("terminal before resending"),
             "{text}"
         );
     }
