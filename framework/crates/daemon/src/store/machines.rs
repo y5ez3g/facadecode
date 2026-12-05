@@ -437,6 +437,7 @@ mod tests {
              );
              INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '[\"lab\"]');
              CREATE TABLE agents (agent_id TEXT PRIMARY KEY);
+             CREATE TABLE messages (message_id TEXT PRIMARY KEY);
              CREATE TABLE machine (singleton INTEGER PRIMARY KEY, machine_id TEXT, name TEXT);
              INSERT INTO machine VALUES (1, 'local', 'lab');
              PRAGMA user_version = 7;",

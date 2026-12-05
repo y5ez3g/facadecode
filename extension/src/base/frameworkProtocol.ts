@@ -268,6 +268,7 @@ export type DeliveredVia = 'terminal' | 'read' | 'notified' | 'returned_to_reque
 export interface Delivery {
 	readonly status: DeliveryStatus;
 	readonly reason?: DeliveryFailure;
+	readonly seen?: DeliverySeen;
 	readonly text_written: TextWritten;
 	readonly enter_written?: boolean;
 	readonly deadline?: string;
@@ -277,6 +278,9 @@ export interface Delivery {
 
 /** Why a message was not delivered. */
 export type DeliveryFailure = 'ended' | 'input_draft' | 'input_interaction' | 'input_unknown' | 'timeout' | 'submission_unconfirmed' | 'interaction_after_write' | 'unsupported';
+
+/** What Facade Framework saw of a recipient's input when a delivery failed or waits. */
+export type DeliverySeen = 'cli_starting' | 'redrawing' | 'no_cursor' | 'hint_or_draft' | 'unknown_layout' | 'line_break' | 'draft_kept';
 
 /** The state of a message's delivery. */
 export type DeliveryStatus = 'pending' | 'success' | 'failure';

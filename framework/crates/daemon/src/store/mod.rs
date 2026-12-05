@@ -53,7 +53,7 @@ pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -1213,6 +1213,11 @@ fn migrate(
         // STORE-4, SEC-25: 0.0.3 used schema 8 and kept native bindings in memory. Only that
         // migration can open the compatibility window, in the same transaction as the schema.
         native_relays::add_table(&transaction, legacy_relays.filter(|_| version == 8))?;
+    }
+    if version < 10 {
+        // STORE-5, MSG-54: 0.0.4 used schema 9 and reads and writes messages by named columns, so
+        // it keeps a store with this column and leaves it empty in the rows it writes.
+        messages::migrate_delivery_seen(&transaction)?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;

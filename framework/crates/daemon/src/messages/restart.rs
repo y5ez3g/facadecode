@@ -82,6 +82,7 @@ pub(crate) fn decide(
                 reason: DeliveryFailure::Ended,
                 text_written: TextWritten::Unknown,
                 enter_written: None,
+                seen: None,
             },
             None => Outcome::untyped(DeliveryFailure::Ended),
         });

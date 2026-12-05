@@ -1877,6 +1877,10 @@
           "description": "Why it was not delivered. Omitted unless it failed.",
           "$ref": "#/$defs/DeliveryFailure"
         },
+        "seen": {
+          "description": "What Facade Framework saw of the recipient's input: why it could not recognize the input,\nor what the input showed after Enter. Omitted when there is nothing to add.",
+          "$ref": "#/$defs/DeliverySeen"
+        },
         "text_written": {
           "$ref": "#/$defs/TextWritten",
           "description": "How much of the message reached the recipient's terminal."
@@ -1948,6 +1952,46 @@
         }
       ],
       "description": "Why a message was not delivered."
+    },
+    "DeliverySeen": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "cli_starting",
+          "description": "The CLI was still starting."
+        },
+        {
+          "type": "string",
+          "const": "redrawing",
+          "description": "The CLI was still redrawing its screen."
+        },
+        {
+          "type": "string",
+          "const": "no_cursor",
+          "description": "The CLI showed no cursor."
+        },
+        {
+          "type": "string",
+          "const": "hint_or_draft",
+          "description": "The text in the input could have been a hint or a draft."
+        },
+        {
+          "type": "string",
+          "const": "unknown_layout",
+          "description": "The input looked different from the CLI's usual input."
+        },
+        {
+          "type": "string",
+          "const": "line_break",
+          "description": "The CLI took Enter as a line break."
+        },
+        {
+          "type": "string",
+          "const": "draft_kept",
+          "description": "The input still showed the message after Enter."
+        }
+      ],
+      "description": "What Facade Framework saw of a recipient's input when a delivery failed or waits."
     },
     "DeliveryStatus": {
       "oneOf": [
