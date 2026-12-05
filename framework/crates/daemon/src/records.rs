@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
-use facade_base::address::selector::AgentKey;
+use facade_base::address::selector::{AgentKey, refused_name};
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
@@ -531,6 +531,18 @@ fn id_at_end(reference: &str) -> Option<&str> {
     is_id.then_some(last)
 }
 
+/// Refuses a name a person gives for a start or rename when it reads as a number or an address,
+/// such as `a42`, `42`, `c42` or `a42@gpu`: where an agent is named, it would be read as that, and a
+/// send takes a command-line reply address before it looks for names (LIFE-9, DAPI-27). A blank name
+/// passes, and gets a default. Stored names are never checked, so an agent an older version named so
+/// keeps its name.
+pub(crate) fn check_given_name(name: &str) -> Result<(), ErrorBody> {
+    match refused_name(name) {
+        Some(refused) => Err(ErrorBody::invalid_argument(refused)),
+        None => Ok(()),
+    }
+}
+
 /// Picks a name from the configured pool, or the built-in pool when no names are configured.
 /// Prefer an unused name, comparing without case and surrounding spaces.
 fn default_name<'a>(taken: impl Iterator<Item = &'a str>, names: Option<&[String]>) -> String {
@@ -773,6 +785,15 @@ pub(crate) mod tests {
             ),
             (3, 12, u64::MAX)
         );
+    }
+
+    /// LIFE-9: no built-in name reads as a number or an address, so a default is always one a
+    /// person could give.
+    #[test]
+    fn every_built_in_name_is_one_a_person_could_give() {
+        for name in DEFAULT_NAMES {
+            assert_eq!(check_given_name(name), Ok(()), "{name}");
+        }
     }
 
     /// A name is one no agent has while one is left, ignoring case and surrounding spaces.

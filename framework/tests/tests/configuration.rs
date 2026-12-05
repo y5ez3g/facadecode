@@ -526,6 +526,59 @@ fn an_agent_started_without_a_name_is_named_from_names() {
     );
 }
 
+/// A `names` entry that reads as a number or an address is a problem of the whole settings file,
+/// said with its line and column, as a blank one is: it stops every start, from the Shell and from
+/// MCP. A name that only begins like one is taken from the pool (LIFE-9, SET-4, SET-5).
+#[test]
+fn a_names_entry_that_reads_as_a_number_or_an_address_stops_every_start() {
+    let home = TestHome::new("confignamerefs");
+    let boss = home.start_named_fake("boss", &[]);
+    let mut tools = McpTestClient::open(&home, &boss.id);
+    let cwd = home.listed_agent("boss").unwrap()["folder"].clone();
+    // Named as the Facade home is written, links and all.
+    let file = home.path.join("facade.json");
+    for (given, name) in [
+        ("a5", "a5"),
+        ("#a5", "#a5"),
+        ("5", "5"),
+        ("c174", "c174"),
+        ("#c1", "#c1"),
+        (" c1@gpu ", "c1@gpu"),
+        ("a1@gpu", "a1@gpu"),
+        ("Nova@gpu", "Nova@gpu"),
+    ] {
+        let text = format!("{{\"names\": [{}]}}", json!(given));
+        std::fs::write(&file, &text).unwrap();
+        let column = text.find('[').unwrap() + 2;
+        let problem = format!(
+            "{}:1:{column}: the name {name} reads as a number or an address; choose another name",
+            file.display()
+        );
+        let shell = refused(&home, "fake");
+        assert!(
+            shell.contains(&problem) && shell.matches("reads as a number").count() == 1,
+            "{given:?}: {shell}"
+        );
+        let mcp = tools.call(
+            "start_agent",
+            json!({ "name": "w", "cli": "fake", "folder": cwd }),
+        );
+        let message = mcp["message"].as_str().unwrap_or_default();
+        assert!(
+            mcp["reason"] == "invalid_settings"
+                && message.contains(&problem)
+                && message.matches("reads as a number").count() == 1,
+            "{given:?}: {mcp}"
+        );
+    }
+    assert_eq!(home.agents().len(), 1, "the refused starts started nothing");
+    settings(&home, &json!({ "names": ["c1x"] }));
+    let started = facade(&home, &["start", "-d", "fake"], &[]);
+    assert!(started.status.success(), "{}", stderr(&started));
+    let id = started_id(&stdout(&started));
+    assert_eq!(home.agent_record(&id).unwrap()["name"], "c1x");
+}
+
 #[test]
 fn facade_home_selects_only_its_own_settings_and_agents() {
     let left = TestHome::new("config-home-left");
