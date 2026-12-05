@@ -1525,6 +1525,9 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
     let other = home.folder().join("another-folder");
     std::fs::create_dir(&other).unwrap();
     for (project, session) in [(&home.project, FIRST), (&other, SECOND)] {
+        // As Claude Code writes it: under its working folder with links resolved, even when the
+        // folder was given through a link.
+        let project = facade_base::files::real_path(project).unwrap();
         let project_name: String = project
             .to_string_lossy()
             .chars()
