@@ -398,7 +398,7 @@ impl Problems {
         self.missing.len() + self.others.len()
     }
 
-    /// The `invalid_argument` failure of a call to `tool` that names every problem.
+    /// MCP-5: Each problem has its own line, followed by the non-execution declaration.
     fn into_failure(self, tool: &str) -> Option<Value> {
         if self.total() == 0 {
             return None;
@@ -408,8 +408,8 @@ impl Problems {
             words.push(format!("{tool} requires {}", self.missing.join(", ")));
         }
         words.extend(self.others);
-        words.push("The request was not executed".to_string());
-        Some(envelope::failure("invalid_argument", words.join("; ")))
+        words.push("The request was not executed.".to_string());
+        Some(envelope::failure("invalid_argument", words.join("\n")))
     }
 }
 
@@ -701,7 +701,7 @@ mod tests {
             assert_eq!(failure["reason"], "invalid_argument", "{failure}");
             assert_eq!(
                 failure["message"],
-                format!("{message}; The request was not executed")
+                format!("{message}\nThe request was not executed.")
             );
         }
     }
@@ -718,15 +718,20 @@ mod tests {
         for (given, message) in [
             (
                 json!({ "lines": 50 }),
-                "read_screen requires agent; The request was not executed",
+                "read_screen requires agent\nThe request was not executed.",
+            ),
+            (
+                json!({ "lines": 0 }),
+                "read_screen requires agent\nlines must be between 1 and 2000; received 0\n\
+                 The request was not executed.",
             ),
             (
                 json!({ "agent": "a7", "lines": 0 }),
-                "lines must be between 1 and 2000; received 0; The request was not executed",
+                "lines must be between 1 and 2000; received 0\nThe request was not executed.",
             ),
             (
                 json!({ "agent": "a7", "lines": 2001 }),
-                "lines must be between 1 and 2000; received 2001; The request was not executed",
+                "lines must be between 1 and 2000; received 2001\nThe request was not executed.",
             ),
         ] {
             let Err(failure) = validate(&given) else {
