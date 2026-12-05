@@ -1525,7 +1525,10 @@ fn a_person_s_kiro_facade_agent_keeps_the_shared_entry_out() {
             .iter()
             .any(|note| {
                 note.as_str().is_some_and(|note| {
-                    note.contains("facade.json is the person's own Kiro agent file")
+                    note.contains(
+                        "facade.json is an existing Kiro agent profile that does not match this \
+                         Facade Framework installation",
+                    )
                 })
             }),
         "{status}"

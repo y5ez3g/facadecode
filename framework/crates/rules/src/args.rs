@@ -205,25 +205,27 @@ impl ArgsGrammar {
             Refused::Option { index, option } => (
                 index,
                 format!(
-                    "{setting}[{index}] is {option}, which Facade sets or decides itself; remove it"
+                    "{setting}[{index}] is {option}, which Facade Framework manages. Remove this argument"
                 ),
             ),
             Refused::Standalone { index, option } => (
                 index,
                 format!(
-                    "{setting}[{index}] is {option}, which is for a standalone launch: a managed \
-                     run needs {needs}; remove it"
+                    "{setting}[{index}] is {option}, which is for a standalone launch. A managed \
+                     run requires {needs}. Remove this argument"
                 ),
             ),
             Refused::Key { index, key } => (
                 index,
-                format!("{setting}[{index}] sets {key}, which Facade sets itself; remove it"),
+                format!(
+                    "{setting}[{index}] sets {key}, which Facade Framework manages. Remove this argument"
+                ),
             ),
             Refused::Positional { index } => (
                 index,
                 format!(
-                    "{setting}[{index}] is not an option: Facade gives the CLI its task and folder \
-                     itself, so args holds only options and their values"
+                    "{setting}[{index}] is not an option. Facade Framework supplies the task and \
+                     working folder; args accepts only options and their values"
                 ),
             ),
         };
@@ -897,16 +899,16 @@ mod tests {
         assert_eq!(
             problems("pi", &["--model", "m", "--no-extensions"]),
             [
-                "clis.pi.args[0] is --model, which Facade sets or decides itself; remove it",
-                "clis.pi.args[2] is --no-extensions, which is for a standalone launch: a managed \
-                 run needs its built-in MCP extension; remove it"
+                "clis.pi.args[0] is --model, which Facade Framework manages. Remove this argument",
+                "clis.pi.args[2] is --no-extensions, which is for a standalone launch. A managed \
+                 run requires its built-in MCP extension. Remove this argument"
             ]
         );
         assert_eq!(
             problems("omp", &["--trusted-extension=./mine.mjs"]),
             [
-                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch: a \
-                 managed run needs its session extension; remove it"
+                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch. A \
+                 managed run requires its session extension. Remove this argument"
             ]
         );
     }
@@ -1189,9 +1191,9 @@ mod tests {
         assert_eq!(
             grammar.problems(&args, "clis.codex.args"),
             [
-                "clis.codex.args[0] sets model, which Facade sets itself; remove it",
-                "clis.codex.args[2] is not an option: Facade gives the CLI its task and folder \
-                 itself, so args holds only options and their values"
+                "clis.codex.args[0] sets model, which Facade Framework manages. Remove this argument",
+                "clis.codex.args[2] is not an option. Facade Framework supplies the task and \
+                 working folder; args accepts only options and their values"
             ]
         );
         assert!(refused("claude", &["--append-system-prompt", ""]).is_empty());

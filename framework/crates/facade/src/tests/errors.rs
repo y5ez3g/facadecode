@@ -492,7 +492,7 @@ fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
         start(
             &format!(
                 "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
-                 not name its location. {hint}\nAvailable CLIs: codex."
+                 not specify its location. {hint}\nAvailable CLIs: codex."
             ),
             json!({ "program": "claude", "login_shell": hint }),
         ),
@@ -502,8 +502,8 @@ fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
     );
     assert_eq!(
         start(
-            "~/.facade/facade.json:3:20: clis.claude.program is \"my claude\", which was not \
-             found on the PATH of a terminal in /home/me\nAvailable CLIs: codex.",
+            "~/.facade/facade.json:3:20: clis.claude.program is set to \"my claude\", which was not \
+             found on the terminal's PATH in /home/me\nAvailable CLIs: codex.",
             json!({ "program": "my claude" }),
         ),
         "error: Could not start \"claude\" on ssh-eu. my claude was not found on PATH."

@@ -291,7 +291,7 @@ fn store_error(path: &Path, error: impl Display) -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
         format!(
-            "Could not read session history at {} ({error})",
+            "Could not read session history at {}: {error}",
             path.display()
         ),
     )

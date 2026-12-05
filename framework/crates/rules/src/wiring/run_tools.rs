@@ -80,11 +80,11 @@ pub(super) fn opencode_run(
         Some(Ok(Value::Object(config))) => config,
         Some(_) => {
             return Err(format!(
-                "its {OPENCODE_CONFIG} is not a JSON object Facade can read"
+                "its {OPENCODE_CONFIG} is not a JSON object that Facade Framework can read"
             ));
         }
     };
-    let not = |what: &str| format!("the {what} of its {OPENCODE_CONFIG}");
+    let not = |what: &str| format!("the {what} field in its {OPENCODE_CONFIG}");
     let servers = config
         .entry("mcp")
         .or_insert_with(|| json!({}))
@@ -130,7 +130,7 @@ pub(super) fn pi_run(server: &Server, entry: &Entry, name: &str) -> Wiring {
     let mut instructions = server.instructions.to_owned();
     if name != SERVER {
         instructions.push_str(&format!(
-            "\n\nFor this run, call Facade's tools through `{name}` using names that begin with `mcp__{name}__`."
+            "\n\nUse the `{name}` MCP server for Facade Framework tools in this run. Tool names start with `mcp__{name}__`."
         ));
     }
     let extension = format!(

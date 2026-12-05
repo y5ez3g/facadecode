@@ -100,7 +100,9 @@ pub fn approval_output(cli: &str, input: &Value, managed_server: Option<&str>) -
             let tool = registered_facade_tool(registered, SERVER)?;
             Some(block_output(
                 cli,
-                &format!("Use mcp__{current}__{tool} to reach this run's Facade installation."),
+                &format!(
+                    "Use mcp__{current}__{tool} for this run's Facade Framework installation."
+                ),
             ))
         }
         "PermissionRequest" if registered_facade_tool(registered, current).is_some() => Some(

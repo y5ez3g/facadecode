@@ -2955,13 +2955,13 @@ fn the_fake_cli_s_prompt_row_reads_empty_or_a_draft() {
     );
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Usable, "the prompt row at row 3 is empty"),
+        (InputState::Usable, "the prompt at row 3 is empty"),
         "the last prompt row counts"
     );
     let read = read_input(fake, &screen_after("────\r\n❯ hello\r\n────".as_bytes()));
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Draft, "the prompt row at row 2 holds text")
+        (InputState::Draft, "the prompt at row 2 contains text")
     );
     assert_eq!(
         read_input(fake, &screen_after(b"no prompt here")).state,

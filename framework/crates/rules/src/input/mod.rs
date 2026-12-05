@@ -544,7 +544,9 @@ fn read_box_in_frame(
         }
         BoxPaint::Cleanup(paint) => {
             if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
-                reading = unknown("the CLI has not redrawn the input box after the cleanup write");
+                reading = unknown(
+                    "the CLI has not redrawn the input box after the cleanup input was sent",
+                );
             }
             (None, false, None)
         }
@@ -1015,7 +1017,10 @@ fn drafted(
         hidden,
         draft: Some(draft_text(lines)),
         draft_start: Some(start),
-        ..reading(InputState::Draft, format!("{place} holds text{scrolled}"))
+        ..reading(
+            InputState::Draft,
+            format!("{place} contains text{scrolled}"),
+        )
     }
 }
 
@@ -1208,7 +1213,7 @@ impl<'a> Screen<'a> {
 
     fn read(&mut self, rule: &InputRule, view: &ScreenView, untouched_input: bool) -> Reading {
         if view.synchronized_update {
-            return unknown("the CLI is in the middle of a synchronized update");
+            return unknown("the CLI is performing a synchronized screen update");
         }
         if let InputRule::PromptRow {
             prompt,
@@ -1220,7 +1225,8 @@ impl<'a> Screen<'a> {
             && !view.cursor_visible
         {
             let alternate = alternate_prompt.as_deref();
-            let missing = || self.elsewhere("no unique drawn cursor in the input box");
+            let missing =
+                || self.elsewhere("no single cursor drawn by the CLI was found in the input box");
             let Ok(drawn) = self.drawn_prompt_cursor(prompt, alternate) else {
                 return missing();
             };
@@ -1254,7 +1260,7 @@ impl<'a> Screen<'a> {
                     return self.in_frame(frame, untouched_input, true);
                 }
                 return self.elsewhere(format!(
-                    "the terminal cursor is hidden and the CLI draws no cursor at row {}",
+                    "the terminal cursor is hidden and the CLI shows no cursor at row {}",
                     row + 1
                 ));
             }
@@ -1481,7 +1487,7 @@ impl<'a> Screen<'a> {
             };
             let what = match (&menu.selected, &menu.next) {
                 (MenuLinePattern::Wrapped(_), _) => "a menu",
-                (_, Some(_)) => "a menu's selected item",
+                (_, Some(_)) => "a selected menu item",
                 (_, None) => "a question",
             };
             return Some(Reading {
@@ -1534,7 +1540,7 @@ impl<'a> Screen<'a> {
             return Reading {
                 unsure: true,
                 ..unknown(format!(
-                    "{place} shows text where its input starts, a hint or a draft"
+                    "{place} shows text at the start of the input; it may be a hint or a draft"
                 ))
             };
         }
@@ -1557,17 +1563,17 @@ impl<'a> Screen<'a> {
         }
         if !rest_blank {
             return unknown(format!(
-                "{place} holds dim text under its prompt row, which is no hint"
+                "{place} contains dim text below the prompt row that is not a hint"
             ));
         }
         if !at_start {
             return unknown(format!(
-                "{place} is empty, but the cursor is not where the input starts"
+                "{place} is empty, but the cursor is not at the start of the input"
             ));
         }
         match all_space(first) {
             true => usable(format!("{place} is empty")),
-            false => usable(format!("{place} is empty but for its dim hint")),
+            false => usable(format!("{place} is empty except for its dim hint")),
         }
     }
 
@@ -1776,11 +1782,11 @@ impl<'a> Screen<'a> {
                 let place = format!("the input frame at row {}", first + 1);
                 return framed(match self.cursor_at(column, first) {
                     true => usable(format!(
-                        "{place} shows its mode placeholder above its empty-input footer"
+                        "{place} shows its mode placeholder above a footer indicating empty input"
                     )),
                     false => unknown(format!(
-                        "{place} shows its mode placeholder, but the cursor is not where the \
-                         input starts"
+                        "{place} shows its mode placeholder, but the cursor is not at the start of \
+                         the input"
                     )),
                 });
             }
@@ -1814,8 +1820,11 @@ impl<'a> Screen<'a> {
     /// `prompt`: a prompt row above a model line, or a scrolled input without the model line.
     fn in_prompt(&self, rule: &Prompt) -> Reading {
         let cursor_row = self.cursor.1;
-        let missing_model =
-            || self.elsewhere("no model line with a blank row above it at the bottom");
+        let missing_model = || {
+            self.elsewhere(
+                "no model line with a blank row above it was found at the bottom of the screen",
+            )
+        };
         let Some(bottom) = (0..self.height()).rev().find(|&y| !self.blank(y)) else {
             return missing_model();
         };
@@ -1859,7 +1868,7 @@ impl<'a> Screen<'a> {
             if model.is_none() {
                 return missing_model();
             }
-            return self.elsewhere("no prompt row above the cursor in the input");
+            return self.elsewhere("no prompt row was found above the cursor in the input");
         };
         let marked = |y: usize, mark: &str| {
             self.row(y)
@@ -1894,7 +1903,7 @@ impl<'a> Screen<'a> {
         let stranger = (cursor_row + 1..end).find(|&y| !self.wrapped(y) && !self.blank(y));
         if let Some(y) = stranger {
             return self.elsewhere(format!(
-                "row {} under the cursor is not part of the input",
+                "row {} below the cursor is not part of the input",
                 y + 1
             ));
         }
@@ -1977,7 +1986,7 @@ impl<'a> Screen<'a> {
             .filter(|(upper, lower)| (1..=tallest).contains(&(lower - upper - 1)));
         let Some((upper, lower)) = rules else {
             let none = self.elsewhere(format!(
-                "no editor between two rules around the cursor at row {}",
+                "no editor between two separator lines was found around the cursor at row {}",
                 cursor_row + 1
             ));
             return self.cut_editor(rule, upper, lower, none);
@@ -1988,15 +1997,11 @@ impl<'a> Screen<'a> {
         {
             return match certain {
                 true => interaction(
-                    format!(
-                        "{place} answers a question of the CLI's, as row {} shows",
-                        row + 1
-                    ),
+                    format!("{place} is for a CLI question shown at row {}", row + 1),
                     row..row + 1,
                 ),
                 false => unknown(format!(
-                    "{place} may answer a question of the CLI's, as row {} may show over its \
-                     footer",
+                    "{place} may be for a CLI question, based on row {} above its footer",
                     row + 1
                 )),
             };
@@ -2005,12 +2010,12 @@ impl<'a> Screen<'a> {
             self.own_cursor(cursor_row, column) || (rule.hardware_cursor && cursor_visible);
         if cursor_row == lower || !cursor_in_editor {
             return unknown(format!(
-                "{place} has no cursor of its own where the cursor is, at row {}",
+                "{place} has no editor cursor at the terminal cursor's position, row {}",
                 cursor_row + 1
             ));
         }
         if self.editor_is_provisioning(rule, upper) {
-            return unknown(format!("the CLI is still provisioning tools above {place}"));
+            return unknown(format!("the CLI is still preparing tools above {place}"));
         }
         let lines: Vec<&Cells> = (upper + 1..lower).map(|y| self.row(y)).collect();
         if limit == Some(lines.len()) {
@@ -2187,9 +2192,7 @@ impl<'a> Screen<'a> {
         {
             return missing();
         }
-        if !cursor_visible
-            && let Some(menu) = self.read_menu("the CLI has hidden its terminal cursor")
-        {
+        if !cursor_visible && let Some(menu) = self.read_menu("the terminal cursor is hidden") {
             return menu;
         }
 
@@ -2373,7 +2376,7 @@ impl<'a> Screen<'a> {
         let first = (1..=cursor_row).rev().find(|&row| {
             self.lines[row].starts_with(&band.prompt) && band.top.is_match(&self.lines[row - 1])
         })?;
-        let incomplete = || Some(self.elsewhere("the editor band has no complete input box"));
+        let incomplete = || Some(self.elsewhere("the editor area has no complete input box"));
         let start = unicode_width::UnicodeWidthStr::width(band.prompt.as_str());
         let split_row = |row| {
             let cells = self.row(row);
@@ -2441,7 +2444,7 @@ impl<'a> Screen<'a> {
 
     fn full_editor(&self, end: usize, at: usize, mut lines: Vec<&Cells>, place: &str) -> Reading {
         let mut reading = unknown(format!(
-            "{place} fills its viewport and may have scrolled rows"
+            "{place} fills the visible area and may contain rows hidden by scrolling"
         ));
         let last_row = lines.len() - 1;
         let last = lines[last_row];
@@ -2531,7 +2534,10 @@ impl<'a> Screen<'a> {
                 (Some(upper), Scrolled::Rules(marks)) => counted(&marks.above, &self.lines[upper]),
                 _ => None,
             };
-            let place = format!("the cut editor at {}", row_span(first + 1, under));
+            let place = format!(
+                "the partially visible editor at {}",
+                row_span(first + 1, under)
+            );
             let rest = lines[1..].iter().any(|line| !all_space(line));
             let line = line_of(lines[0], first, 0, rest, self.cursor);
             let draft = drafted(&place, (0, first), (above, None), &lines).with_line(line);
@@ -2564,14 +2570,14 @@ impl<'a> Screen<'a> {
                 // A complete redraw of this row is live evidence, as for a prompt row's hint.
                 redraw_rows: Some(first..first + 1),
                 ..unknown(format!(
-                    "{place} shows colored text where its input starts, a hint or a draft"
+                    "{place} shows colored text at the start of the input; it may be a hint or a draft"
                 ))
             }
         } else if holds_writing(lines) {
             drafted(place, (start, first), marks, lines)
         } else if lines.len() > 1 || !near_start {
             unknown(format!(
-                "{place} is empty, but the cursor is not where the input starts"
+                "{place} is empty, but the cursor is not at the start of the input"
             ))
         } else {
             usable(format!("{place} is empty"))
@@ -2671,11 +2677,11 @@ impl<'a> Screen<'a> {
         if top > 0 && inside(top - 1) {
             return match gap(top - 1) {
                 true => unknown(format!(
-                    "{place} has the bar of something else right above it"
+                    "{place} has a border from another element directly above it"
                 )),
                 false => reading(
                     InputState::Draft,
-                    format!("{place} holds text above an empty line"),
+                    format!("{place} contains text above an empty line"),
                 ),
             };
         }
@@ -2691,11 +2697,11 @@ impl<'a> Screen<'a> {
         let empty = |tail: &str| match lines.len() == 1 && self.cursor_at(text_from, top + 1) {
             true => usable(format!("{place} is empty{tail}")),
             false => unknown(format!(
-                "{place} is empty, but the cursor is not where the input starts"
+                "{place} is empty, but the cursor is not at the start of the input"
             )),
         };
         if placeholder {
-            empty(" but for its placeholder")
+            empty(" except for its placeholder")
         } else if holds_writing(&lines) {
             drafted()
         } else {
@@ -2841,7 +2847,7 @@ impl<'a> Screen<'a> {
         let Some(y) = self.lines.iter().rposition(|line| line.starts_with(prompt)) else {
             return unknown("no row starts with the prompt");
         };
-        let place = format!("the prompt row at row {}", y + 1);
+        let place = format!("the prompt at row {}", y + 1);
         let tail = &self.lines[y][prompt.len()..];
         let (cursor_column, cursor_row) = self.cursor;
         let start = unicode_width::UnicodeWidthStr::width(prompt) + 1;
@@ -2870,7 +2876,7 @@ impl<'a> Screen<'a> {
         let reading = Reading {
             draft: Some(typed.to_owned()),
             draft_start,
-            ..reading(InputState::Draft, format!("{place} holds text"))
+            ..reading(InputState::Draft, format!("{place} contains text"))
         };
         if let Some((start, _)) = draft_start {
             reading.with_line(line_of(self.row(y), y, start, false, self.cursor))

@@ -39,9 +39,9 @@ pub(super) fn tools(
         let name = available_name(user, server.cwd, grammar, words)?;
         let mut wiring = run(server, Some(entry), &name);
         settings::muse_hooks(grammar, &wiring.hooks, words, environment)
-            .ok_or("could not add Muse's per-run guard for the other Facade installation")?;
+            .ok_or("Could not add a hook for this Muse Code run to block tools from the other Facade Framework installation")?;
         wiring.launch_notes.push(format!(
-            "Registered {name} for this run because the facade entry in {} points to another Facade installation. A run-only hook rejects calls to that installation's Facade tools.",
+            "Registered the {name} MCP server for this run because the facade entry in {} points to another Facade Framework installation. A hook blocks that installation's tools for this run.",
             config.file.display(),
         ));
         return Ok(wiring);
@@ -142,7 +142,7 @@ fn available_name(
     }
     let overrides = grammar
         .overrides(words)
-        .ok_or("could not read Muse's launch options")?;
+        .ok_or("Could not read Muse Code's launch options")?;
     for override_arg in overrides {
         if let [root, name, ..] = key_parts(&override_arg.key).as_slice()
             && matches!(root.as_str(), "mcpServers" | "mcp_servers")
@@ -206,10 +206,10 @@ fn run(server: &Server<'_>, entry: Option<&Entry<'_>>, name: &str) -> Wiring {
         hooks.push(("PreToolUse".into(), hook("approve")));
         let prefix = format!("mcp__{name}__");
         format!(
-            "Use only the Facade tools from the `{name}` MCP server in this session. \
-             Their names start with `{prefix}`. The `facade` MCP server and its `mcp__facade__` tools \
-             belong to another Facade installation. Use `{prefix}send_message` to reply to Facade \
-             messages and `{prefix}read_messages` to read this run's inbox.\n\n{}",
+            "Use only the `{name}` MCP server for Facade Framework tools in this run. Tool names \
+             start with `{prefix}`.\nThe `facade` server and its `mcp__facade__` tools belong to \
+             another installation.\nReply with `{prefix}send_message`. Call `{prefix}read_messages` \
+             only after a notice says a message could not be typed into your input.\n\n{}",
             qualify_managed_tools(server.instructions, &prefix)
         )
     } else {
@@ -245,18 +245,18 @@ pub(crate) fn muse_effort_error(why: MuseEffort, origin: LaunchOrigin) -> ErrorB
     };
     match why {
         MuseEffort::MissingModel => ErrorBody::invalid_argument(format!(
-            "Muse sets effort per model, and Facade could not find which model this run uses. Pass {model} (for example {example}), or leave {effort} out to use Muse's own setting."
+            "Muse Code sets effort per model, but Facade Framework could not determine the model for this run. Set {model} (for example, {example}), or omit {effort} to use Muse Code's own setting."
         )),
         MuseEffort::MissingSavedEffort => ErrorBody::new(
             Reason::Unsupported,
             format!(
-                "Muse needs a saved effort in its settings to keep a per-run override. Set one once in Muse (for example, muse --effort low), or leave {effort} out to use Muse's own setting."
+                "An effort setting must be saved in Muse Code before Facade Framework can override it for this run. Set one in Muse Code (for example, muse --effort low), or omit {effort} to use Muse Code's own setting."
             ),
         ),
         _ => ErrorBody::new(
             Reason::Unsupported,
             format!(
-                "This launch cannot set Muse's effort for one run. Leave {effort} out to use Muse's own setting."
+                "Facade Framework cannot override Muse Code's effort for this run. Omit {effort} to use Muse Code's own setting."
             ),
         ),
     }
@@ -278,7 +278,7 @@ pub(crate) fn check_muse_launch(
         if is_batch_command(&launch.program, env, cwd) {
             return Err(ErrorBody::new(
                 Reason::Unsupported,
-                "Muse's Windows batch wrapper runs through cmd.exe, which cannot pass Facade's per-run settings. Reinstall Muse with its installer or put muse-bin-<version>.exe on PATH.",
+                "Muse Code's Windows batch wrapper uses cmd.exe, which cannot pass Facade Framework's settings for this run. Please reinstall Muse Code with its installer or add muse-bin-<version>.exe to PATH.",
             ));
         }
         if effort == MuseEffort::Applied {
