@@ -90,6 +90,14 @@ The public route completed 32 pairs per build in each direction at a ping median
 Wall-clock list medians were 1,591.7 and 1,573.1 ms in the first direction and 1,600.2 and 1,614.2 ms in
 reverse. The 95% intervals for the median paired savings spanned zero in both directions.
 
+### 100 agents starting at once in 0.0.4
+
+On 2026-12-04 the final 0.0.4 package started 100 agents together, 25 each of Claude Code 2.1.335, Codex 0.172.0,
+OpenCode 2.1.4 and Pi 1.6.1, on a six-core, 32 GB Linux VM in four runs. All 100 were ready in 44 to 52 seconds,
+and 47 to 57 of them within 30 seconds. FW-196 in the [0.0.4 change register](../changes/0.0.4.md) records these
+runs and the limiter trials that set the queue at 32 starts (START-63). A start-only flower plan repeats the
+measurement: [Many agents starting at once](#many-agents-starting-at-once).
+
 ### Real-CLI ramps and soaks
 
 The macOS, Windows and Asia ramps on 2026-12-02 used build `6013b95b7` in isolated Facade homes. The Windows
@@ -475,6 +483,7 @@ The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`.
 | `python` | `python3` | The gateway's interpreter |
 | `seed` | the start time | Chooses the seats that get the flowers |
 | `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
+| `start_only` | false | Ends each level once its seats are ready, with no opening and no flowers |
 
 Each level runs in a new Facade home with YOLO on and the entries `flower-claude`, `flower-codex`, `flower-opencode`
 and `flower-pi`. Each seat starts with `facade start -d` from its own `HOME`, which holds its CLI's settings and
@@ -482,7 +491,7 @@ sessions, and the CLI gets that environment (START-1) with the operator's `PATH`
 `TZ`. A CLI whose launcher looks for its runtime under `HOME`, as Pi's managed install does for its Node, needs that
 runtime on the operator's `PATH`. The settings turn off each CLI's web tools: Claude Code's `WebFetch` and
 `WebSearch`, Codex's web search, and OpenCode's `webfetch` and `websearch`; Pi has none. All seats start at once;
-past 32, the daemon queues them (START-63). A seat is ready once it is idle with Facade's tools available, and a
+the daemon queues the excess (START-63). A seat is ready once it is idle with Facade's tools available, and a
 seat whose CLI ends before then fails the level. A question or an error on its screen can pass: the daemon answers a
 folder trust question for these unattended starts (SEC-4), a CLI can recover from an error, and `ready_seconds`
 bounds the wait. The gateway gives each seat its own route: Claude Code uses Anthropic Messages, Codex uses
@@ -535,6 +544,30 @@ The results folder holds `manifest.json` (the build, the package's hash, the pla
 versions), `events.jsonl` (each sample, model call, delivery and process), `summary.json`, `summary.txt` (four
 lines: what ran, what it looked for, when it finished, and the result) and `table.md` (environment, scenario,
 metric and value). Published numbers come from the release package CI built.
+
+#### Many agents starting at once
+
+A flower plan with `"start_only": true` times the cold start alone. Each level starts its seats as above and, once
+all are ready, stops them, with no opening and no flowers. `framework/scripts/perf/start.example.json` is the level
+of the [0.0.4 measurement](#100-agents-starting-at-once-in-004): 100 seats, 25 of each CLI. `--bin-dir` names the
+package, so two builds take turns with the same plan:
+
+```sh
+FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \
+  --flower framework/scripts/perf/start.example.json --out <new-results-directory>
+```
+
+The seats get no prompt. A CLI that calls the model while it starts goes through the gateway, and the level's
+gateway count shows it.
+
+Every level times its start this way. The clock starts just before the first `facade start -d`. A queued start
+(START-63) returns only once its CLI runs, so the seats are watched from the first start on: each round lists the home's
+agents once with `agent.list` and inspects the seats that list as idle, and a seat is ready at the round that finds
+it idle with Facade's tools available. Rounds are 200 ms apart. `summary.json` gives, for the level and for each
+CLI, the time to ready from the request and from the CLI's start, the agent's `started_at`, which leaves out the
+wait in the queue. It also gives the seats ready within 30 seconds on each clock, the most seats between their CLI's
+start and ready at the same time, and the seats that went into Error before they were ready (START-44, START-46),
+each with the time and words of its first daemon log line in Error.
 
 ### Measurement records
 

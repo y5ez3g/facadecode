@@ -4,7 +4,7 @@
 //! The home's processes are sampled together and each is watched by PID and birth until it ends.
 //! The reports are written here too.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -60,6 +60,10 @@ pub(super) struct Seat {
     pub address: String,
     pub pid: Option<u32>,
     pub ready_seconds: Option<f64>,
+    /// When its CLI's process started, by its agent's `started_at`.
+    pub started_at: Option<String>,
+    /// When the poll saw it ready.
+    pub ready_at: Option<String>,
     /// The seat's `HOME`, which holds its CLI's configuration and sessions.
     #[serde(skip)]
     pub stage: PathBuf,
@@ -75,6 +79,8 @@ impl Seat {
             address: String::new(),
             pid: None,
             ready_seconds: None,
+            started_at: None,
+            ready_at: None,
             stage,
         }
     }
@@ -381,6 +387,59 @@ fn cli_error(line: &str) -> Option<(String, String)> {
     let (agent, _) = rest.split_once(' ')?;
     line.ends_with(". Its CLI keeps running")
         .then(|| (agent.to_owned(), at.to_owned()))
+}
+
+/// What the daemon said of the agent in a [`cli_error`] line, such as `is in Error because its
+/// Facade tools did not connect within 30 seconds of its start`.
+fn cli_error_words(line: &str) -> Option<&str> {
+    let (_, rest) = line.split_once("] warn: #")?;
+    let (_, words) = rest.split_once(' ')?;
+    words.strip_suffix(". Its CLI keeps running")
+}
+
+/// A seat that went into Error before it was ready: the time and words of the first such line.
+pub(super) struct StartError<'a> {
+    pub seat: &'a Seat,
+    pub at: String,
+    pub words: String,
+}
+
+/// The seats that went into Error before the poll saw them ready, by the daemon log, in the order
+/// of their first such line; a seat that never got ready counts with its first error.
+pub(super) fn start_errors<'a>(home: &Path, seats: &'a [Seat]) -> Result<Vec<StartError<'a>>> {
+    let log = home.join("framework/logs/daemon.log");
+    let mut lines = Vec::new();
+    for line in BufReader::new(File::open(&log).context("read the daemon log")?).lines() {
+        lines.push(line?);
+    }
+    Ok(errors_before_ready(&lines, seats))
+}
+
+/// [`start_errors`] from the daemon log's lines.
+fn errors_before_ready<'a>(lines: &[String], seats: &'a [Seat]) -> Vec<StartError<'a>> {
+    let by_id: HashMap<&str, &Seat> = seats
+        .iter()
+        .filter(|seat| !seat.id.is_empty())
+        .map(|seat| (seat.id.as_str(), seat))
+        .collect();
+    let mut errors: Vec<StartError> = Vec::new();
+    for line in lines {
+        let Some((agent, at)) = cli_error(line) else {
+            continue;
+        };
+        let Some(&seat) = by_id.get(agent.as_str()) else {
+            continue;
+        };
+        let before = seat
+            .ready_at
+            .as_deref()
+            .is_none_or(|ready| stamp(&at) < stamp(ready));
+        if before && !errors.iter().any(|error| std::ptr::eq(error.seat, seat)) {
+            let words = cli_error_words(line).unwrap_or_default().to_owned();
+            errors.push(StartError { seat, at, words });
+        }
+    }
+    errors
 }
 
 /// The first 23 characters of an ISO time, to the millisecond, which order as the times do
@@ -1040,17 +1099,28 @@ pub(super) fn write_reports(
 fn summary_text(manifest: &Value, levels: &[Value], finished: &str) -> String {
     let scenarios: Vec<_> = levels.iter().map(scenario).collect();
     let results: Vec<_> = levels.iter().map(result).collect();
+    let (test, looked_for) = if manifest["plan"]["start_only"] == true {
+        (
+            "start",
+            "how long that many CLIs take to be ready when they start at once, from the request \
+             and from each CLI's start, the seats that go into Error before they are ready, and \
+             Facade's CPU, memory, restarts and stop meanwhile.",
+        )
+    } else {
+        (
+            "flower",
+            "messages Facade loses, delivers twice or delivers late while agents pass flowers to \
+             random peers, and Facade's CPU, memory, restarts, cold start and stop under that load.",
+        )
+    };
     [
         format!(
-            "Ran: the flower test of {} on {}: {}.",
+            "Ran: the {test} test of {} on {}: {}.",
             text(&manifest["build"]),
             environment(manifest),
             scenarios.join("; ")
         ),
-        "Looked for: messages Facade loses, delivers twice or delivers late while agents pass \
-         flowers to random peers, and Facade's CPU, memory, restarts, cold start and stop under \
-         that load."
-            .to_owned(),
+        format!("Looked for: {looked_for}"),
         format!("Finished: {finished}."),
         format!("Result: {}.", results.join(" | ")),
     ]
@@ -1079,13 +1149,13 @@ fn table(manifest: &Value, levels: &[Value]) -> String {
 }
 
 fn rows(level: &Value) -> Vec<(&'static str, String)> {
+    if level["start_only"] == true {
+        return [start_rows(level), facade_rows(level)].concat();
+    }
     let facade = &level["deliveries"]["facade"];
     let handoff = &level["deliveries"]["handoff_ms"];
-    let metrics = &level["resources"]["metrics"];
-    let stop = &level["stop"];
-    let gateway = &level["gateway"];
     let model = &level["deliveries"]["model"];
-    vec![
+    let deliveries = vec![
         ("Outcome", text(&level["outcome"])),
         ("Seats ready", ready(level)),
         (
@@ -1138,6 +1208,63 @@ fn rows(level: &Value) -> Vec<(&'static str, String)> {
             "Model side: turns that ended on the CLI's error",
             per_cli(&level["deliveries"]["cli_errors_by_cli"]),
         ),
+    ];
+    let model = vec![
+        (
+            "Model: sends that were not a flower",
+            count(&model["non_flower_sends"]),
+        ),
+        ("Model: sends to itself", count(&model["self_sends"])),
+        (
+            "Model: sends of a flower never sent to the seat",
+            count(&model["made_up_sends"]),
+        ),
+        (
+            "Model: flowers passed at least once",
+            count(&model["flowers_passed"]),
+        ),
+    ];
+    [deliveries, facade_rows(level), model].concat()
+}
+
+/// The start of a level that ends once its seats are ready.
+fn start_rows(level: &Value) -> Vec<(&'static str, String)> {
+    let start = &level["start"];
+    vec![
+        ("Outcome", text(&level["outcome"])),
+        ("Seats ready", ready(level)),
+        (
+            "Seats ready within 30 s of the request",
+            count(&start["ready_within_30_s"]),
+        ),
+        (
+            "Seats ready within 30 s of their CLI's start",
+            count(&start["ready_within_30_s_of_process_start"]),
+        ),
+        (
+            "Request to ready, p50 / p95 / max",
+            spread(&start["request_to_ready_s"]),
+        ),
+        (
+            "CLI start to ready, p50 / p95 / max",
+            spread(&start["process_to_ready_s"]),
+        ),
+        (
+            "Most seats starting at once",
+            count(&start["most_starting_at_once"]),
+        ),
+        (
+            "Seats in Error before ready, per CLI",
+            errors_cell(&start["errors_before_ready"]),
+        ),
+    ]
+}
+
+/// Facade's resources and the stop, for every level.
+fn facade_rows(level: &Value) -> Vec<(&'static str, String)> {
+    let metrics = &level["resources"]["metrics"];
+    let stop = &level["stop"];
+    vec![
         (
             "Facade CPU peak (daemon, keeper, facade-mcp)",
             percent(&metrics["facade_cpu_percent"]["peak"]),
@@ -1167,24 +1294,14 @@ fn rows(level: &Value) -> Vec<(&'static str, String)> {
             seconds(&stop["last_seat_process_seconds"]),
         ),
         ("Processes ended by force", count(&stop["forced"])),
-        ("Model calls through the gateway", calls(gateway)),
-        (
-            "Model: sends that were not a flower",
-            count(&model["non_flower_sends"]),
-        ),
-        ("Model: sends to itself", count(&model["self_sends"])),
-        (
-            "Model: sends of a flower never sent to the seat",
-            count(&model["made_up_sends"]),
-        ),
-        (
-            "Model: flowers passed at least once",
-            count(&model["flowers_passed"]),
-        ),
+        ("Model calls through the gateway", calls(&level["gateway"])),
     ]
 }
 
 fn result(level: &Value) -> String {
+    if level["start_only"] == true {
+        return start_result(level);
+    }
     let facade = &level["deliveries"]["facade"];
     let handoff = &level["deliveries"]["handoff_ms"];
     let metrics = &level["resources"]["metrics"];
@@ -1218,6 +1335,32 @@ fn result(level: &Value) -> String {
     )
 }
 
+fn start_result(level: &Value) -> String {
+    let start = &level["start"];
+    let metrics = &level["resources"]["metrics"];
+    let stop = &level["stop"];
+    format!(
+        "{} agents, {}. Ready: {}; {} within 30 s of the request, {} within 30 s of their CLI's \
+         start. Request to ready, p50 / p95 / max: {}; from the CLI's start: {}. At most {} \
+         starting at once. In Error before ready: {}. Facade's peak: {}, {}; {} daemon or keeper \
+         replacements. Stop: accepted in {}, last agent process ended {} after it",
+        text(&level["agents"]),
+        text(&level["outcome"]),
+        ready(level),
+        count(&start["ready_within_30_s"]),
+        count(&start["ready_within_30_s_of_process_start"]),
+        spread(&start["request_to_ready_s"]),
+        spread(&start["process_to_ready_s"]),
+        count(&start["most_starting_at_once"]),
+        errors_cell(&start["errors_before_ready"]),
+        percent(&metrics["facade_cpu_percent"]["peak"]),
+        mib(&metrics["facade_mb"]["peak"]),
+        length(&stop["replacements"]),
+        seconds(&stop["accepted_seconds"]),
+        seconds(&stop["last_seat_process_seconds"]),
+    )
+}
+
 fn scenario(level: &Value) -> String {
     let mix: Vec<_> = level["mix"]
         .as_object()
@@ -1225,6 +1368,13 @@ fn scenario(level: &Value) -> String {
         .flatten()
         .map(|(cli, n)| format!("{n} {cli}"))
         .collect();
+    if level["start_only"] == true {
+        return format!(
+            "{} agents ({}) started at once",
+            text(&level["agents"]),
+            mix.join(", ")
+        );
+    }
     format!(
         "{} agents ({}), {} flowers, {} s",
         text(&level["agents"]),
@@ -1303,6 +1453,28 @@ fn stopped(deliveries: &Value) -> String {
 }
 
 /// `codex 1, claude 2`, or `none`.
+/// `36.50 / 45.57 / 51.04 s`: a distribution's p50, p95 and max, in seconds.
+fn spread(distribution: &Value) -> String {
+    let value = |name: &str| {
+        distribution[name]
+            .as_f64()
+            .map_or_else(|| "n/a".into(), |n| format!("{n:.2}"))
+    };
+    format!("{} / {} / {} s", value("p50"), value("p95"), value("max"))
+}
+
+/// `9 (claude 0, codex 9, opencode 0, pi 0)`, or why the daemon log could not be read.
+fn errors_cell(errors: &Value) -> String {
+    match errors["error"].as_str() {
+        Some(error) => format!("unknown: {error}"),
+        None => format!(
+            "{} ({})",
+            count(&errors["seats"]),
+            per_cli(&errors["by_cli"])
+        ),
+    }
+}
+
 fn per_cli(counts: &Value) -> String {
     let counts: Vec<_> = counts
         .as_object()
@@ -1556,8 +1728,69 @@ mod tests {
         let send = "2026-12-05T01:02:03.456Z daemon[812] info: #a3 sent m17 to #a5, request r-9";
         assert_eq!(cli_error(send), None);
         assert_eq!(
+            cli_error_words(reported),
+            Some("reported an error: Incomplete response returned")
+        );
+        assert_eq!(
             stamp("2026-12-05T05:23:19.264+00:00"),
             "2026-12-05T05:23:19.264"
+        );
+    }
+
+    #[test]
+    fn a_seat_counts_once_when_it_went_into_error_before_it_was_ready() {
+        let seat = |key: &str, cli, id: &str, ready: Option<&str>| {
+            let mut seat = Seat::new(key.into(), cli, PathBuf::new());
+            seat.id = id.into();
+            seat.ready_at = ready.map(|at| format!("2026-12-05T06:10:{at}Z"));
+            seat
+        };
+        let seats = [
+            seat("seat-001", "codex", "a1", Some("40.000")),
+            seat("seat-002", "claude", "a2", Some("10.000")),
+            seat("seat-003", "pi", "a3", None),
+        ];
+        let error = |at: &str, agent: &str, words: &str| {
+            format!(
+                "2026-12-05T06:10:{at}Z daemon[7] warn: #{agent} {words}. Its CLI keeps running"
+            )
+        };
+        let late = "is in Error because its Facade tools did not connect within 30 seconds of its \
+                    start";
+        let lines = [
+            "2026-12-05T06:09:56.249Z daemon[7] info: #command_line started #a1, request r-1"
+                .into(),
+            error("20.000", "a2", late),
+            error("30.120", "a1", late),
+            error("35.000", "a1", "is in Error"),
+            error(
+                "31.000",
+                "a3",
+                "reported an error: Incomplete response returned",
+            ),
+            error("32.000", "a9", late),
+        ];
+        let errors = errors_before_ready(&lines, &seats);
+        let found: Vec<_> = errors
+            .iter()
+            .map(|error| {
+                (
+                    error.seat.key.as_str(),
+                    error.at.as_str(),
+                    error.words.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("seat-001", "2026-12-05T06:10:30.120Z", late),
+                (
+                    "seat-003",
+                    "2026-12-05T06:10:31.000Z",
+                    "reported an error: Incomplete response returned"
+                ),
+            ]
         );
     }
 
