@@ -600,6 +600,14 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
         read_input(input, &screen.view()).state,
         InputState::Interaction
     );
+    // MSG-52. Copilot wraps its footer itself, at a point that moves with the status before
+    // it, so `esc to cancel` can break at either space.
+    screen.feed("\x1b[29;1H ctrl+x → m manage · enter to select · esc".as_bytes());
+    screen.feed("\x1b[30;1H\x1b[2K to cancel".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
 }
 
 #[test]
