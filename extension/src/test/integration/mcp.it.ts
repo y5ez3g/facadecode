@@ -552,8 +552,8 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.strictEqual(human?.data?.window_delivery, undefined);
 		const notice = await failedDelivery(alias, target, held.data.id);
 		// The deadline can win before the typist reports the blocking state (MSG-19).
-		assert.match(notice, /Facade never types over a draft|the deadline passed before/);
-		assert.ok(notice.includes('Facade withdrew the message.'), notice);
+		assert.match(notice, /Facade Framework does not overwrite drafts|the delivery deadline passed before/);
+		assert.ok(notice.includes('Facade Framework withdrew the message.'), notice);
 		assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
 		assert.strictEqual((await inspectInput()).state, 'draft', 'Facade Framework still sees the original draft');
 
@@ -576,8 +576,8 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			])).content('send_message');
 			await expectSent(third, childAlias, target);
 			const unknown = await failedDelivery(alias, target, third.data.id);
-			assert.match(unknown, /input was not recognized as empty until the deadline/);
-			assert.ok(unknown.includes('Facade withdrew the message.'), unknown);
+			assert.match(unknown, /input could not be confirmed as empty before the deadline/);
+			assert.ok(unknown.includes('Facade Framework withdrew the message.'), unknown);
 		} finally {
 			fs.rmSync(quirks, { force: true });
 		}

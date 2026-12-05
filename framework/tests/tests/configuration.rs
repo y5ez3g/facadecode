@@ -1367,13 +1367,10 @@ fn a_start_its_settings_refuse_makes_no_worktree() {
     // Named as the Facade home is written, links and all.
     let shown = &file;
     for (content, location) in [
-        (
-            "{\"yolo\": true,,}",
-            "1:15: this is not valid JSON with comments",
-        ),
+        ("{\"yolo\": true,,}", "1:15: Invalid JSON with comments"),
         (
             "{\n  \"yolo\": true,\n  \"yolo\": false\n}",
-            "3:3: \"yolo\" appears twice in the same object",
+            "3:3: Duplicate key \"yolo\" in the same object",
         ),
     ] {
         std::fs::write(&file, content).unwrap();

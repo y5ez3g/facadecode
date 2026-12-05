@@ -9490,7 +9490,7 @@ mod tests {
         assert_eq!(
             said,
             "Message m24 to #a1 failed.\nThe full message was entered. The submission key was \
-             pressed. Facade could not confirm the recipient submitted the message. Check the \
+             pressed. Facade Framework could not confirm that the message was submitted. Check the \
              recipient's terminal before resending."
         );
     }
