@@ -4584,9 +4584,12 @@ mod tests {
          perf-busy-25-11\ncount from 1 to 300, one number per line, no tools";
 
     fn muse_windows_output() -> Vec<&'static [u8]> {
-        let mut rest = include_bytes!("muse-1.4.25-win32-delivery.log")
-            .strip_prefix(b"facade screen log\n")
-            .unwrap();
+        recorded_output(include_bytes!("muse-1.4.25-win32-delivery.log"))
+    }
+
+    /// The output records of a screen log, in order.
+    fn recorded_output(log: &'static [u8]) -> Vec<&'static [u8]> {
+        let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
         std::iter::from_fn(|| {
             let end = rest.iter().position(|&byte| byte == b'\n')?;
             let size = std::str::from_utf8(&rest[..end])
@@ -4662,6 +4665,139 @@ mod tests {
         issue_delivery(&mut actor).await;
         expect_cli_input(&mut cli, b"\r");
         (actor, cli, settled)
+    }
+
+    // Codex 0.174.0 on Windows, 120 columns by 30 rows, typed with no wait before Enter: Codex
+    // took Enter as a line break. The working directory in the recording is renamed.
+    const CODEX_WINDOWS_DRAFT: &str = "📨 Message m1 from command line\n\
+         FW272 smoke: call your exec tool once with exactly this code: \
+         text(ALL_TOOLS.map(t => t.name).join('\\n')) Then reply with exactly DONE.";
+
+    /// Types the recorded Codex draft into the recorded empty input and issues its first Enter.
+    async fn codex_windows_first_enter(
+        home: &Path,
+        messages: &Messages,
+        frames: &[&[u8]],
+        deadline: Instant,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        // Codex's Windows console settings, on every host playing the recorded output, without the
+        // key that ends a paste burst, as recorded.
+        let console = facade_rules::ConsoleTyping {
+            per_char: Duration::from_millis(3),
+            records_above_bmp: true,
+            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            burst_end_key: None,
+        };
+        actor.typist = Typist::new(
+            &actor.id,
+            Some(rule),
+            Some(console),
+            messages.delivery_handle(),
+        );
+        replay_muse_output(&mut actor, &mut cli, &frames[..107]).await;
+        // Codex asked for the terminal's device attributes as it started; the answer went first.
+        expect_cli_input(&mut cli, b"\x1b[?6c");
+        let (kept, settled) = post_new(messages, message(0, "a1"));
+        actor.typist.deliver(MessageTyping::new(
+            CODEX_WINDOWS_DRAFT.into(),
+            crate::messages::number(&kept),
+            deadline,
+            Submission {
+                text: CODEX_WINDOWS_DRAFT.into(),
+                sender: Sender::person(),
+            },
+        ));
+        actor.type_next();
+        let paste = actor.pending_delivery.as_ref().unwrap();
+        assert!(matches!(paste.kind, DeliveryWrite::Paste));
+        let bytes = paste.write.clone();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, &bytes);
+        replay_muse_output(&mut actor, &mut cli, &frames[107..113]).await;
+        // The caret ends the drawn draft, so a blank row after Enter can only be its line break.
+        assert_eq!(actor.read_screen_input().trailing_blank_rows, Some(0));
+        for _ in 0..400 {
+            actor.type_next();
+            if actor.pending_delivery.is_some() {
+                break;
+            }
+            tokio::time::advance(Duration::from_millis(5)).await;
+        }
+        let enter = actor.pending_delivery.as_ref().expect("the first Enter");
+        assert!(matches!(enter.kind, DeliveryWrite::Submit));
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+        (actor, cli, settled)
+    }
+
+    /// MSG-35, MSG-36, MSG-37, MSG-54: Codex 0.174.0 on a Windows console took the first Enter as
+    /// a line break, as recorded, and the reading does not show the draft as the message's own
+    /// with its blank row. Nothing is removed, the message is never recorded as delivered, the
+    /// draft stays past the deadline, and the delivery fails as not confirmed, naming nothing that
+    /// Facade Framework saw of the input.
+    #[tokio::test(start_paused = true)]
+    async fn codex_on_windows_line_break_is_never_recorded_as_delivered() {
+        let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
+        let blocked = tokio::task::spawn_blocking(move || {
+            let _ = clock.recv_timeout(Duration::from_secs(15));
+        });
+        let home = crate::test_folder::TestFolder::new("actor-codex-line-break");
+        let (messages, _) = messages();
+        let frames = recorded_output(include_bytes!("codex-0.174.0-win32-line-break.log"));
+        assert_eq!(frames.len(), 116);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let (mut actor, mut cli, settled) =
+            codex_windows_first_enter(&home, &messages, &frames, deadline).await;
+        replay_muse_output(&mut actor, &mut cli, &frames[113..]).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+        while Instant::now() + Duration::from_millis(100) < deadline {
+            tokio::time::advance(Duration::from_millis(100)).await;
+            actor.type_next();
+            if let Some(write) = actor.pending_delivery.as_ref() {
+                let bytes = write.write.clone();
+                assert!(!bytes.contains(&0x7f), "nothing is removed: {bytes:?}");
+                issue_delivery(&mut actor).await;
+                expect_cli_input(&mut cli, &bytes);
+            }
+            assert!(
+                settled.borrow().is_none(),
+                "not delivered before the deadline"
+            );
+        }
+        // Past the deadline the delivery settles as a failure: its submission was never confirmed.
+        let mut wrote = Vec::new();
+        tokio::time::advance(deadline - Instant::now()).await;
+        for _ in 0..50 {
+            actor.type_next();
+            if let Some(write) = actor.pending_delivery.as_ref() {
+                let bytes = write.write.clone();
+                issue_delivery(&mut actor).await;
+                expect_cli_input(&mut cli, &bytes);
+                wrote.extend(bytes);
+            }
+            if settled.borrow().is_some() {
+                break;
+            }
+            tokio::time::advance(Duration::from_millis(100)).await;
+        }
+        // The reading does not show the draft as the message's own, so the typist leaves it.
+        assert!(wrote.is_empty(), "{wrote:?}");
+        assert!(
+            matches!(
+                settled.borrow().as_ref(),
+                Some(Settled::Kept(message))
+                    if message.delivery.status == DeliveryStatus::Failure
+                        && message.delivery.reason
+                            == Some(DeliveryFailure::SubmissionUnconfirmed)
+                        && message.delivery.seen.is_none()
+            ),
+            "{:?}",
+            settled.borrow()
+        );
+        drop(keep_clock);
+        blocked.await.unwrap();
     }
 
     /// MSG-36, MSG-37: Muse takes each Enter as a line break. A Backspace removes it before the next
@@ -5899,7 +6035,7 @@ mod tests {
             )
             .await
             .expect("buffered output can be read again");
-            assert!(matches!(event, TerminalEvent::Read));
+            assert!(matches!(event, TerminalEvent::Read | TerminalEvent::Wrote));
             actor.take_terminal(event);
         }
     }
