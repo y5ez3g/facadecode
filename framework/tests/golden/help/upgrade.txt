@@ -1,16 +1,18 @@
 Upgrade Facade Framework.
 
-Checks the latest stable release first and skips downloading when already up
-to date or ahead of the stable channel. Installs a newer release or the
-specified version, then hands off running services without stopping active
-agents.
+By default, the command checks for the latest stable release and
+installs it if it is newer than your installed version. Otherwise,
+nothing is downloaded.
+
+Use '--version' to choose a release; it must also be newer than your
+installed version. Running agents keep running during the upgrade.
 
 Usage: facade upgrade [--version X.Y.Z]
 
 Examples
   facade upgrade
-  facade upgrade --version 0.0.2
+  facade upgrade --version 0.0.4
 
 Options
-      --version X.Y.Z  Install this release version
+      --version X.Y.Z  Upgrade to this release if it is newer
   -h, --help           Show help
