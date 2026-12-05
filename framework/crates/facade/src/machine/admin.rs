@@ -850,7 +850,7 @@ fn enroll_return(
                 "Could not authorize {remote_name}'s return SSH key on {local_name}: {}.",
                 error.trim_end_matches('.')
             );
-            if error.contains("requires an elevated Administrator terminal") {
+            if error.contains("requires an Administrator terminal") {
                 let add_tip = bidirectional_add_tip(target);
                 detail.push_str(&format!(
                     "\n  Tip: Please run {add_tip} again in an Administrator terminal, or keep {} running when \

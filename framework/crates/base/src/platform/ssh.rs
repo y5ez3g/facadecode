@@ -76,12 +76,14 @@ pub enum SshArgumentError {
 impl fmt::Display for SshArgumentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Destination => "supply one SSH destination, such as a host or user@host",
-            Self::Option => {
-                "give SSH login options with their values and keep the session open with standard input and no TTY"
+            Self::Destination => {
+                "exactly one SSH destination is required, such as a host name or user@host"
             }
-            Self::RemoteCommand => "supply SSH login arguments without a remote command",
-            Self::Home => "the remote Facade home must be an absolute UTF-8 path",
+            Self::Option => {
+                "SSH options must include their required values and keep standard input open without requesting a terminal"
+            }
+            Self::RemoteCommand => "a remote command cannot be included in the SSH arguments",
+            Self::Home => "the remote data folder path must be absolute and use UTF-8 encoding",
             Self::Version => "expected a stable Facade Framework build ID",
             Self::Probe => "expected a home and build report from the remote Facade Framework probe",
         })

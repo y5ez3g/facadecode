@@ -1160,7 +1160,8 @@ mod tests {
                 "The previous version of Facade Framework still has running agents: a1, a4. {advice}"
             )
         );
-        let reason = "Could not stop the earlier Facade's idle daemon: Operation not permitted.";
+        let reason = "Could not stop the idle daemon for the previous version of Facade Framework: \
+                      Operation not permitted.";
         assert_eq!(
             notice(programs::LegacyStatus::Deferred(reason.into())).unwrap(),
             format!("{reason} {advice}")

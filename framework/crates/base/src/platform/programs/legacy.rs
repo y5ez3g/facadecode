@@ -34,7 +34,7 @@ pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
     } else {
         let Some(daemon) = service::live_holder(&core, Service::Daemon)? else {
             return report(LegacyStatus::Deferred(
-                "Could not check the earlier Facade for running agents, because its daemon is not running.".into(),
+                "Could not check the previous version of Facade Framework for running agents because its daemon is not running.".into(),
             ));
         };
         match active_agents(&home, &core, &daemon) {
@@ -42,7 +42,7 @@ pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
             Ok(_) => {}
             Err(error) => {
                 return report(LegacyStatus::Deferred(format!(
-                    "Could not check the earlier Facade for running agents: {error:#}."
+                    "Could not check the previous version of Facade Framework for running agents: {error:#}."
                 )));
             }
         }
@@ -64,7 +64,7 @@ pub(super) fn repair(bin: &Bin) -> anyhow::Result<Option<LegacyUpgrade>> {
     }
 
     select_framework(&previous, bin, &build)
-        .context("Fix the reported launcher error and rerun the installer")?;
+        .context("Please fix the reported launcher error, then run the installer again")?;
     report(LegacyStatus::Migrated)
 }
 
@@ -107,12 +107,13 @@ fn active_agents(
 fn retire_idle_core(core: &Path, daemon: &ProcessIdentity) -> anyhow::Result<(CoreLock, CoreLock)> {
     ensure!(
         service::live_holder(core, Service::Daemon)?.as_ref() == Some(daemon),
-        "The earlier Facade's daemon restarted while it was checked for running agents"
+        "The daemon for the previous version of Facade Framework restarted while checking for running agents"
     );
 
     // An idle Core keeper exits when its daemon exits. If a run started between the roster
     // and shutdown, the keeper can still keep it and recover its daemon.
-    stop_daemon(daemon).context("Could not stop the earlier Facade's idle daemon")?;
+    stop_daemon(daemon)
+        .context("Could not stop the idle daemon for the previous version of Facade Framework")?;
     reserve_core_until(core, Instant::now() + CORE_SHUTDOWN_TIMEOUT)
 }
 
@@ -126,7 +127,7 @@ fn reserve_core_until(core: &Path, until: Instant) -> anyhow::Result<(CoreLock, 
         let remaining = until.saturating_duration_since(Instant::now());
         ensure!(
             !remaining.is_zero(),
-            "Timed out waiting for the earlier Facade to stop"
+            "Timed out waiting for the previous version of Facade Framework to stop"
         );
         std::thread::park_timeout(remaining.min(CORE_LOCK_CHECK_INTERVAL));
     }
@@ -229,7 +230,7 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("waiting for the earlier Facade to stop")
+                    .contains("waiting for the previous version of Facade Framework to stop")
             );
             drop(held);
         }
