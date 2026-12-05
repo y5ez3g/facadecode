@@ -392,10 +392,13 @@ fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::pat
         "type": "fake", "program": bins.fakecli,
         "env": {"FAKECLI_FLOWER": "1", "FAKECLI_STATUS": "1", "FAKECLI_TURN_MS": "150"},
     });
-    // The test CLIs make no model calls: the upstreams are never reached.
+    // The test CLIs make no model calls: the upstreams are never reached. They need little memory,
+    // and a small machine can sit under the default memory line, so the guard is off unless a test
+    // sets a line.
     let mut plan = json!({
         "agents": [4], "flowers": 3, "seconds": 8, "drain_seconds": 4, "sample_seconds": 1,
         "ready_seconds": 120, "stop_seconds": 60, "model": MODEL, "request_cap": 10, "seed": 7,
+        "min_available_mb": 0,
         "upstreams": {"anthropic": "http://127.0.0.1:9/a", "openai": "http://127.0.0.1:9/v1"},
         "clis": {"claude": test_cli, "codex": test_cli, "opencode": test_cli, "pi": test_cli},
     });
