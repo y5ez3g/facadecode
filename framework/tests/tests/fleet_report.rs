@@ -1,7 +1,8 @@
-//! The fleet report of a recorded run (FW-256). A driver agent started 11 agents of different CLIs,
-//! asked each "What is 1+1?" and stopped them all. The sample holds the run's store rows, the
-//! daemon's log lines about them, the keeper's log lines during the run, the driver's stop_agent
-//! calls from its session record and one agent's screen log, with machine names and paths replaced.
+//! The fleet report of recorded runs (FW-256). In the first, a driver agent started 11 agents of
+//! different CLIs, asked each "What is 1+1?" and stopped them all. Its sample holds the store rows,
+//! the daemon's log lines about them, the keeper's log lines during the run, the driver's
+//! stop_agent calls from its session record and one agent's screen log, with machine names and
+//! paths replaced.
 //! No guard watched that run: the guard's log, with Windows line endings, comes from a later run on
 //! Windows.
 
@@ -142,4 +143,80 @@ fn the_fleet_report_reads_and_classifies_each_agent_of_a_recorded_run() {
         table.contains("CPU busy peak 16%, free memory lowest 32633 MB (79.9%)"),
         "{table}"
     );
+}
+
+/// A run whose driver ran on another machine: the driver on mac-1 started pi agents on win-1 over
+/// Facade's network. win-1's store holds the agents and the driver's messages to them, and mac-1's
+/// store, copied to `driver/db/`, holds the driver and the replies it received. IDs repeat between
+/// machines: wnet-pi-032 on win-1 has the driver's own ID, a77, and win-1's daemon log names the
+/// driver by that ID too.
+#[test]
+fn the_fleet_report_reads_a_run_whose_driver_ran_on_another_machine() {
+    let home = TestHome::new("fleet-report-remote");
+    let run = home.path.join("run");
+    for folder in ["copy/db", "copy/logs", "driver/db"] {
+        fs::create_dir_all(run.join(folder)).unwrap();
+    }
+    let sample = Path::new(SAMPLE).join("remote");
+    for (sql, store) in [
+        ("agents.sql", "copy/db/facade.db"),
+        ("driver.sql", "driver/db/facade.db"),
+    ] {
+        rusqlite::Connection::open(run.join(store))
+            .unwrap()
+            .execute_batch(&fs::read_to_string(sample.join(sql)).unwrap())
+            .unwrap();
+    }
+    for (from, to) in [
+        ("daemon.log", "copy/logs/daemon.log"),
+        ("driver.jsonl", "copy/driver.jsonl"),
+    ] {
+        fs::copy(sample.join(from), run.join(to)).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_facade-stress"))
+        .arg("--fleet-report")
+        .arg(&run)
+        .arg("wnet-pi")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value =
+        serde_json::from_str(&fs::read_to_string(run.join("report.json")).unwrap()).unwrap();
+
+    let summary = &report["summary"];
+    assert_eq!(summary["driver"], "a77@mac-1");
+    assert_eq!(summary["agents"], 4);
+    assert_eq!(summary["start_prompts_delivered"], 4);
+    assert_eq!(summary["questions_delivered"], 4);
+    assert_eq!(summary["replied"], 3);
+    assert_eq!(summary["correct"], 3);
+    assert_eq!(summary["stopped_by_driver"], 4);
+    assert_eq!(summary["failures"], json!({"CLI": 1}));
+    // The first stop was asked 10.6 seconds before the last agent ended.
+    assert!((summary["stop_span_seconds"].as_f64().unwrap() - 10.613).abs() < 0.001);
+
+    let agents = report["agents"].as_array().unwrap();
+    let agent = |name: &str| agents.iter().find(|agent| agent["name"] == name).unwrap();
+    // The agent with the driver's ID: its own question, reply and stop, not the driver's.
+    let same_id = agent("wnet-pi-032");
+    assert_eq!(same_id["id"], "a77");
+    assert_eq!(same_id["question"]["number"], 268);
+    assert_eq!(same_id["correct"], true);
+    assert_eq!(same_id["stopped_by_driver"], true);
+    assert!((same_id["stop_seconds"].as_f64().unwrap() - 0.519).abs() < 0.001);
+    assert!(same_id["failure"].is_null());
+    // This agent answered, then sent the driver another message under the same question; its
+    // first answer is its reply.
+    let extra = agent("wnet-pi-009");
+    assert_eq!(extra["reply"], "1+1 = 2");
+    assert_eq!(extra["correct"], true);
+    // This one got the question and answered on its own screen, not to the driver.
+    let silent = agent("wnet-pi-004");
+    assert_eq!(silent["question"]["status"], "success");
+    assert!(silent["reply"].is_null());
+    assert_eq!(silent["failure"]["side"], "CLI");
 }
