@@ -298,8 +298,8 @@ pub struct StateDetail {
     /// Untrusted text on one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework
-    /// did not stop it; `exit.reason` says what is known.
+    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop
+    /// ended it; `exit.reason` says what is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<HowEnded>,
     /// Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an
@@ -410,7 +410,7 @@ impl WaitKind {
 pub enum HowEnded {
     /// It exited with code 0.
     Normal,
-    /// Facade Framework stopped it.
+    /// A stop that a person or an agent asked for ended it.
     Stopped,
     /// It exited with another code, or a signal ended it.
     Crashed,
