@@ -413,10 +413,12 @@ pub fn trust_host_keys(
     let ssh_dir = os::user_ssh_directory()?;
     let (host, path, hashed) = native_known_hosts(ssh_args, address, &ssh_dir)?;
     let result = append_host_keys(&ssh_dir, &host, &path, &keys, hashed);
-    result.with_context(|| format!(
-        "cannot update {} for the SSH return connection. Verify the return host in your configured SSH trust and retry",
-        path.display()
-    ))
+    result.with_context(|| {
+        format!(
+            "Could not update {} for the SSH return connection",
+            path.display()
+        )
+    })
 }
 
 fn append_host_keys(
@@ -594,7 +596,8 @@ fn native_known_hosts(
     address: IpAddr,
     ssh_dir: &Path,
 ) -> anyhow::Result<(String, PathBuf, bool)> {
-    let diagnostic = "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry";
+    let diagnostic =
+        "Could not find a safe user known_hosts file configured for the exact SSH return address";
     let args = protected_login_options(ssh_args, "E")?;
     let output = super::super::programs::command("ssh")
         .arg("-G")
