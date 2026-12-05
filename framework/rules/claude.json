@@ -60,8 +60,7 @@
 			{
 				"selected": "^ {2}Select model$",
 				"hint": {
-					"pattern": "^ {2}s to use this session only · Enter to save · Esc to cancel$",
-					"within": 14
+					"pattern": "^ {2}s to use this session only · Enter to save · Esc to cancel$"
 				}
 			}
 		]
