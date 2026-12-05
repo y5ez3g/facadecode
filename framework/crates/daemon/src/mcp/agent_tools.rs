@@ -25,7 +25,7 @@ pub(super) fn check_start(arguments: &Map<String, Value>, problems: &mut Problem
     }
     let prompt = arguments.get("prompt").and_then(Value::as_str);
     if prompt.is_some_and(|prompt| prompt.trim().is_empty()) {
-        problems.add("prompt must not be blank; omit it to start without a first message");
+        problems.add("prompt must not be blank. Omit it to start without a first message.");
     } else if let Some(Err(problem)) = prompt.map(check_message_text) {
         problems.add(format!("The prompt cannot be sent as a message: {problem}"));
     }

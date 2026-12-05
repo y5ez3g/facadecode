@@ -484,13 +484,15 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
   unnumbered `🔔` notices. The managed first line holds the whole reply rule in at most 250
-  characters, because Codex shows only that line: an address in parentheses means `send_message`,
-  no address means the terminal, and the turn ends after sending.
+  characters including client tool-name prefixes, because Codex shows only that line: when a reply is needed,
+  an address in parentheses means `send_message(to, reply_to, text)`, no address means the terminal,
+  and waiting for replies ends the turn.
   A Guest repeats 30-second reads while awaiting replies and answers a new
   message using the inbox row. A managed agent copies the sender's address and the delivered
   message number. It answers a message without an address in its terminal. It omits `reply_to`
-  for a new message, ends its turn to wait for replies to arrive as input, and does not wait inside a
-  turn in any way.
+  for a new message, skips acknowledgement-only and thank-you replies unless requested, and continues work
+  that does not depend on replies. It reads its inbox with timeout 0, ends its turn to wait for replies to
+  arrive as input, and does not wait for replies inside a turn. Required replies remain pending until they arrive.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.
