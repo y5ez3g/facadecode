@@ -82,6 +82,8 @@ impl Default for Options {
 pub(crate) fn station_entry() -> Option<Result<()>> {
     let flag = std::env::args_os().nth(1)?;
     match flag.to_str()? {
+        #[cfg(unix)]
+        "--flower-worker" => Some(flower::sites::worker()),
         "--relay-station" => Some(stations::cli(std::env::args_os().skip(2))),
         "--relay-ssh-echo" => Some(stations::ssh_echo()),
         _ => None,

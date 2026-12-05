@@ -485,6 +485,7 @@ The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`.
 | `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
 | `start_only` | false | Ends each level once its seats are ready, with no opening and no flowers |
 | `hour_observation` | false | Linux service observation, CPU and handoff stop lines, and the fixed one-hour memory analysis below |
+| `sites` | absent | Two explicit station configurations and one shared gateway; described below |
 
 For FW-265, `hour_observation` samples the original daemon and keeper from outside those processes until the
 normal stop finishes. It records PID/birth, PSS, RSS, anonymous and file-backed PSS when available, private dirty
@@ -578,6 +579,64 @@ The results folder holds `manifest.json` (the build, the package's hash, the pla
 versions), `events.jsonl` (each sample, model call, delivery and process), `summary.json`, `summary.txt` (four
 lines: what ran, what it looked for, when it finished, and the result) and `table.md` (environment, scenario,
 metric and value). Published numbers come from the release package CI built.
+
+##### Two-machine flower
+
+`framework/scripts/perf/flower-sites.example.json` selects the two-station path (FW-253). Run the
+controller on the `local` machine. Each station has a role, a new or empty absolute `root`, an isolated
+absolute `home`, an absolute `bin_dir` for its installed package, and its seat count. The single value
+in `agents` must equal their sum; `start_only` and `hour_observation` are not supported with `sites`.
+The shared `mix` is apportioned within
+each station: 80 and 20 seats with equal shares mean 20 and 5 seats per CLI. An optional station
+`min_available_mb` overrides the common line. Real runs keep the guard enabled.
+
+Stage the approved package, `facade-stress` and `facade-fakecli` on both machines before running. Verify
+the native CLI/runtime paths, the actual capacity for each assigned share, and sufficient disk for the
+package and both original and copied evidence. A memory estimate or an earlier hardware snapshot does
+not prove that a share fits. The workers record build identities, package hashes and CLI versions. They
+start only their local seats, check that the normal Facade route reaches the other worker's machine ID,
+and require the same complete global roster before opening turns or seeding flowers. All other built-in
+CLI entries are disabled in these test homes. The model's random-peer instruction is unchanged.
+
+`sites.worker` is an argv array ending in the remote `facade-stress --flower-worker` command. The example
+uses an ordinary SSH connection with a reverse forward bound to `127.0.0.1` on both ends and
+`ExitOnForwardFailure=yes`. Reserve `sites.gateway_port` on the remote machine; `{gateway_port}` in the
+forward is replaced by the controller gateway's port. Each seat has a globally unique `seat-NNN` route,
+so both stations share one request counter and cap. Only the controller gateway uses the existing key
+reference; the remote worker and seats receive no provider key. There is no second gateway or quota
+redistribution. The optional absent port is for same-host fake station fixtures, not a remote model path.
+
+`sites.connect` supplies the SSH arguments for the held, ordinary
+`facade machine connect --home <remote.home>` link (SHELL-19). Worker transport and this Facade link are
+separate connections to the same assigned peer. Setup failure ends the run. A guard failure on either
+station stops the whole round. At load end the controller seals the gateway, drains the receiving
+inboxes, closes the held Facade connection and asks each station for `stop --local` (SHELL-12). Each station
+watches only its own test home's processes by PID and birth; unconfirmed cleanup prevents a pass.
+
+The evidence reader keys agents by machine and agent ID, and receipts by receiving machine and message
+number (MSG-9). It joins source `send_routes` to destination store receipts by both full identities and
+`request_id`, then checks the receiving daemon log and recipient native inputs. A source route alone
+does not prove admission: without its destination receipt the result is unknown, and the copied source
+native tool result and logs need inspection. It is not automatically counted as lost. Load and drain audit
+totals remain separate, including OpenCode pending inbox inputs. Missing, queued-only
+or unreadable native evidence prevents an exactly-once conclusion. Both cross-machine flower directions
+must actually occur; local passes cannot stand in for either direction.
+
+Handoff percentiles use each receiver's `delivered_at - at`; pooled percentiles use raw samples. These
+times exclude forwarding before admission and are not end-to-end network latency. Received-before-send
+checks compare an incoming receipt and an outgoing route on the same source machine. The moving fraction
+requires an unambiguous terminal holder for each flower, and uses that holder's local load-end time and
+duration for its stopped tail. The 30-second allowance and 80% line remain. Ambiguous histories are unknown;
+the tool never orders different machines by message number or subtracts their wall clocks. Both local
+windows and controller monotonic duration are retained. CPU and memory remain separate per station.
+
+Each stopped station copies its store, WAL/SHM, daemon and screen logs and native sessions into its new
+`evidence` folder before analysis. `files.json` records matching source/copy SHA-256 values, computed
+before opening the copies. Original evidence remains in place. Configuration and credential files are
+excluded. The controller's summary includes directional counts, route gaps, per-site native coverage,
+resources and cleanup. A fake CLI without a recognized native session can validate transport while leaving
+the overall result inconclusive. This harness does not collect a continuous wait history or establish
+human-needed waits from a plain state observation.
 
 #### Many agents starting at once
 
