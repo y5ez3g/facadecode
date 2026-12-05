@@ -132,7 +132,9 @@ fn refuse_unless_ours(dir: &Path) -> anyhow::Result<()> {
     let meta = std::fs::symlink_metadata(dir)?;
     if !meta.is_dir() || meta.uid() != this_user() {
         anyhow::bail!(
-            "cannot use {}: it is not a directory owned by this user",
+            "Could not use {}. The path must point to a folder that belongs to your current user \
+             account.\n  Tip: Please check that this is a folder, not a file or symbolic link. If it \
+             belongs to another account, change its owner to the account running Facade Framework.",
             dir.display()
         );
     }

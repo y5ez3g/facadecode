@@ -253,7 +253,7 @@ pub fn install_running() -> anyhow::Result<PathBuf> {
     }
     ensure!(
         bin.should_select(&build)?,
-        "Facade Framework {build} is no longer selected. Run {}",
+        "Facade Framework {build} is no longer the selected version.\n  Tip: Run {}.",
         bin.0.join(PROGRAMS[0]).display()
     );
     bin.install_set(&program, &build)
@@ -280,7 +280,7 @@ pub fn select_running() -> anyhow::Result<PathBuf> {
     let launcher = launcher(PROGRAMS[0])?;
     select_running_if_idle()?.with_context(|| {
         format!(
-            "Services for {} are running. Use 'facade daemon --takeover' with the candidate or stop the services before installing",
+            "Services for {} are still running.\n  Tip: Run 'facade daemon --takeover' with the version you want to install, or stop the services before installing.",
             launcher.display()
         )
     })
@@ -436,7 +436,7 @@ fn launch_selected(
             crate::service::launch_with_startup(service, image, &[], Some(attempt), lease)
                 .with_context(|| {
                     format!(
-                        "could not start {} from {}",
+                        "Could not start {} from {}",
                         service.command(),
                         image.display()
                     )
@@ -456,7 +456,9 @@ fn launch_selected(
         drop(held);
         Ok((image, candidate?))
     };
-    let build = bin.current().context("no Facade build was published")?;
+    let build = bin
+        .current()
+        .context("No Facade Framework version has been published")?;
     launch(&build).or_else(|error| {
         if let Some(newer) = bin.current().filter(|newer| newer != &build) {
             launch(&newer)
@@ -516,7 +518,7 @@ fn takeover_eligible(bin: &Bin, build: &str) -> anyhow::Result<bool> {
     }
     ensure!(
         bin.current().as_deref() == Some(build),
-        "Facade {build} was superseded. Run {}",
+        "Facade Framework {build} has been replaced by another version.\n  Tip: Run {}.",
         bin.0.join(PROGRAMS[0]).display()
     );
     Ok(false)
@@ -536,7 +538,7 @@ pub fn point_launchers_at(build: &str, running: &[String]) -> anyhow::Result<()>
     }
     ensure!(
         bin.current().as_deref() == Some(build),
-        "Facade Framework {build} is no longer selected. Run {}",
+        "Facade Framework {build} is no longer the selected version.\n  Tip: Run {}.",
         bin.0.join(PROGRAMS[0]).display()
     );
     Ok(())
@@ -631,7 +633,7 @@ impl Bin {
         match crate::compare_builds(candidate, &current) {
             Some(order) => Ok(order == Ordering::Greater),
             None => bail!(
-                "cannot compare Facade Framework {candidate} with selected build {current} at {}. Both builds must be stable",
+                "Could not compare Facade Framework {candidate} with selected version {current} at {}.\n  Tip: Please use stable versions for both.",
                 self.0.join(PROGRAMS[0]).display()
             ),
         }
@@ -640,7 +642,7 @@ impl Bin {
     fn validate_build(&self, build: &str) -> anyhow::Result<()> {
         ensure!(
             crate::compare_builds(build, build).is_some(),
-            "cannot select invalid or prerelease Facade Framework build {build} at {}. Use a stable build",
+            "Facade Framework version {build} at {} is invalid or a prerelease.\n  Tip: Please use a stable version.",
             self.0.join(PROGRAMS[0]).display()
         );
         Ok(())
@@ -881,7 +883,7 @@ impl Held {
     /// path to nothing. A failure to put back is logged.
     fn launcher(&self, program: &str) -> PathBuf {
         if let Err(err) = self.restore() {
-            let message = format!("could not put back Facade Framework's programs: {err:#}");
+            let message = format!("Could not restore the Facade Framework programs: {err:#}");
             crate::log::write("daemon", "warn", &message);
         }
         self.bin.0.join(program)
@@ -899,7 +901,9 @@ fn check_owned_directory(path: &Path) -> anyhow::Result<()> {
     // SAFETY: getuid reads this process's user ID.
     ensure!(
         metadata.is_dir() && metadata.uid() == unsafe { libc::getuid() },
-        "cannot use {}: it is not a directory owned by this user",
+        "Could not use {}. The path must point to a folder that belongs to your current user account.\n  \
+         Tip: Please check that this is a folder, not a file or symbolic link. If it belongs to another \
+         account, change its owner to the account running Facade Framework.",
         path.display()
     );
     Ok(())

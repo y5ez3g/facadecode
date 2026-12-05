@@ -57,7 +57,8 @@ pub fn upgrade_command(
             !resolved_temp
                 .ancestors()
                 .any(|ancestor| super::files::folder_key(ancestor) == home_key),
-            "Installer temporary directory {} is inside the selected Facade home {}. Set TMP and TEMP to a directory outside it and retry.",
+            "The installer temporary folder {} is inside the Facade Framework data folder {}.\n  \
+             Tip: Please set TMP and TEMP to a folder outside the data folder, then try again.",
             temp.display(),
             home.display()
         );
