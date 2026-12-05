@@ -761,9 +761,9 @@ fn an_agent_an_older_version_named_like_a_number_keeps_its_name() {
 
     let listed = Table::parse(&home.run_facade_ok(&["resume"]));
     let row = listed
-        .row("REFERENCE", &old.address)
+        .row("Reference", &old.address)
         .unwrap_or_else(|| panic!("the old agent is listed: {listed:?}"));
-    assert_eq!(listed.cell(row, "NAME"), "c174");
+    assert_eq!(listed.cell(row, "Name"), "c174");
     home.run_facade_ok(&["resume", "-d", &old.address]);
     assert!(
         wait_until(LOADED_TIMEOUT, || {
