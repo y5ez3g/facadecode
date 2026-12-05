@@ -5,9 +5,11 @@
 //! one-shot scheduled task (SEC-46) runs `facade daemon --detach` there through the build's console
 //! host, without a window, and the command follows that start through the startup records.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::api_v1::daemon::OutsideDesktop;
+use crate::platform::system::{SYSTEM, System};
 
 /// Why this daemon runs outside a desktop session, read once as it starts (START-65): from the
 /// failure its launcher recorded in the startup attempt, else from the sessions Windows lists then.
@@ -30,6 +32,29 @@ pub fn outside_desktop(framework: &Path) -> Option<OutsideDesktop> {
     {
         let _ = framework;
         None
+    }
+}
+
+/// The variables that tell a CLI it runs in an SSH login.
+const LOGON_VARIABLES: [&str; 3] = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
+
+/// Gives a run this daemon's own SSH variables in place of those its starting command sent
+/// (NET-57). On Windows what a run can reach depends on the daemon's login: a daemon that the
+/// desktop start put in the desktop session opens the Credential Manager though the command came
+/// over SSH, and a CLI that sees these variables keeps its sign-ins elsewhere. Other systems keep
+/// the command's.
+pub fn replace_logon_variables(env: &mut BTreeMap<String, String>) {
+    if SYSTEM == System::Windows {
+        replaced(env, |name| std::env::var(name).ok());
+    }
+}
+
+fn replaced(env: &mut BTreeMap<String, String>, own: impl Fn(&str) -> Option<String>) {
+    for name in LOGON_VARIABLES {
+        env.retain(|key, _| !key.eq_ignore_ascii_case(name));
+        if let Some(value) = own(name) {
+            env.insert(name.to_owned(), value);
+        }
     }
 }
 
@@ -521,6 +546,34 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn net_57_a_run_has_its_daemon_s_ssh_variables() {
+        let env = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        // A daemon in the desktop session has none: the command's go, whatever their case.
+        let mut run = env(&[
+            ("PATH", "C:\\Windows"),
+            ("SSH_CLIENT", "192.0.2.10 50000 22"),
+            ("ssh_connection", "192.0.2.10 50000 192.0.2.20 22"),
+            ("SSH_TTY", "windows-pty"),
+        ]);
+        replaced(&mut run, |_| None);
+        assert_eq!(run, env(&[("PATH", "C:\\Windows")]));
+        // A daemon left in an SSH login gives its own.
+        let mut run = env(&[("SSH_CONNECTION", "192.0.2.10 50000 192.0.2.20 22")]);
+        replaced(&mut run, |name| {
+            (name == "SSH_CONNECTION").then(|| "192.0.2.30 40000 192.0.2.20 22".to_owned())
+        });
+        assert_eq!(
+            run,
+            env(&[("SSH_CONNECTION", "192.0.2.30 40000 192.0.2.20 22")])
+        );
+    }
 
     fn session(id: u32, state: SessionState, same_account: bool) -> Session {
         Session {
