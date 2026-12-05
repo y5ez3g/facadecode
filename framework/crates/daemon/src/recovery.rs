@@ -34,7 +34,7 @@ use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{AgentRef, ManagedAgent, ManagedAgentState, ToolsState},
+    model::agent::{AgentRef, ManagedAgent, ManagedAgentState, Stopper, ToolsState},
     model::message::{DeliveryFailure, Message, TextWritten},
 };
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -252,12 +252,14 @@ impl Daemon {
                             self.runs.creator_stopped(&id, Some(&process))
                         }))
             })
-            .map(|creator| AgentRef {
-                agent_id: creator.clone(),
-                machine_id: record
-                    .creator_machine_id
-                    .clone()
-                    .unwrap_or_else(|| self.machine_id.clone()),
+            .map(|creator| {
+                Stopper::agent(&AgentRef {
+                    agent_id: creator.clone(),
+                    machine_id: record
+                        .creator_machine_id
+                        .clone()
+                        .unwrap_or_else(|| self.machine_id.clone()),
+                })
             });
         let creator_stopped = stopped_by.is_some();
         let master = match &run {
@@ -282,7 +284,7 @@ impl Daemon {
                 record.rule.as_deref(),
                 cwd,
                 exit_sink(tx.clone()),
-                stopped_by,
+                stopped_by.clone(),
             )?;
             if process == ProcessState::Running {
                 let identity = ProcessIdentity {
@@ -354,7 +356,10 @@ impl Daemon {
             session: record.session,
         };
         let mut state = self.kept_state(&id, &info, run.as_ref()).await?;
-        state.kept.stopped |= creator_stopped;
+        if creator_stopped {
+            state.kept.stopped = true;
+            state.kept.stopped_by = stopped_by;
+        }
         let launch_command = blocking_in_place(|| self.store.launch_command(&id))?;
         let actor = ActorStart {
             colors: facade_screen::TerminalColors::default(),
@@ -467,7 +472,7 @@ impl Daemon {
     }
 
     /// What the daemon before kept of the agent's state, read before serving. A run with a stop
-    /// pending was stopped by Facade Framework.
+    /// pending ends by that stop; who asked for it is known only for its creator (LIFE-15).
     async fn kept_state(
         &self,
         id: &str,

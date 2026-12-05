@@ -9,8 +9,8 @@ use facade_base::process::ProcessExit;
 use facade_base::{
     model::agent::error_words,
     model::agent::{
-        HowEnded, ManagedAgentState, Said, StateDetail, StateReason, ToolsReason, ToolsState,
-        WaitKind,
+        HowEnded, ManagedAgentState, Said, StateDetail, StateReason, Stopper, ToolsReason,
+        ToolsState, WaitKind,
     },
     model::terminal::{display_line, display_name},
 };
@@ -40,9 +40,12 @@ pub(crate) struct Kept {
     just_done: bool,
     #[serde(default)]
     counts_turns: bool,
-    /// Whether Facade Framework stopped the run.
+    /// Whether a stop ended the run.
     #[serde(default)]
     pub(crate) stopped: bool,
+    /// Who asked for that stop, where known (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stopped_by: Option<Stopper>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     said: Option<Said>,
     #[serde(default)]
@@ -127,6 +130,7 @@ impl StateTracker {
         if let Some(how) = self.end {
             reading.detail = how.map(|how| StateDetail {
                 how: Some(how),
+                stopped_by: self.saved.stopped_by.clone(),
                 ..Default::default()
             });
             return reading;
@@ -234,7 +238,8 @@ impl StateTracker {
         }
         value.progress.previous = Turn::from(value.evidence.current());
         if let Some(exit) = exit {
-            value.ended(exit, value.saved.stopped);
+            let stopped_by = value.saved.stopped_by.clone();
+            value.ended(exit, value.saved.stopped, stopped_by);
         }
         value
     }
@@ -246,9 +251,10 @@ impl StateTracker {
         *self = Self::new(self.rule, started, facts, None, None);
     }
 
-    /// Records an exit and whether Facade Framework requested the stop.
-    pub(crate) fn ended(&mut self, exit: &ProcessExit, stopped: bool) {
+    /// Records an exit, whether a stop ended it and who asked for that stop.
+    pub(crate) fn ended(&mut self, exit: &ProcessExit, stopped: bool, stopped_by: Option<Stopper>) {
         self.saved.stopped = stopped;
+        self.saved.stopped_by = stopped_by.filter(|_| stopped);
         let how = if stopped {
             Some(HowEnded::Stopped)
         } else if exit.code == Some(0) {
@@ -1056,6 +1062,7 @@ mod tests {
             text: text.map(Into::into),
             how,
             reason,
+            stopped_by: None,
         })
     }
 
@@ -1185,6 +1192,7 @@ mod tests {
                 at: "t".into(),
             },
             false,
+            None,
         );
         assert_eq!(
             state(&mut agent, later),
@@ -1828,6 +1836,7 @@ mod tests {
                 at: "t".into(),
             },
             false,
+            None,
         );
         assert_eq!(
             tools(&mut recovered, later),
@@ -2408,6 +2417,10 @@ mod tests {
         };
         let now = Instant::now();
         let mut agent = tracker(None, now);
+        let stopper = Stopper::Agent {
+            machine_id: "m".into(),
+            agent_id: "a7".into(),
+        };
         for (exit, stopped, how) in [
             (exit(Some(3), None), false, Some(HowEnded::Crashed)),
             (exit(None, Some("SIGSEGV")), false, Some(HowEnded::Crashed)),
@@ -2415,14 +2428,39 @@ mod tests {
             (exit(None, None), true, Some(HowEnded::Stopped)),
             (exit(None, None), false, None),
         ] {
-            agent.ended(&exit, stopped);
+            agent.ended(&exit, stopped, Some(stopper.clone()));
+            let detail = agent.read(now, Viewing::Unwatched).detail;
             assert_eq!(
-                agent
-                    .read(now, Viewing::Unwatched)
-                    .detail
-                    .and_then(|detail| detail.how),
+                detail.as_ref().and_then(|detail| detail.how),
                 how,
                 "{exit:?}, stopped {stopped}"
+            );
+            // LIFE-15: only a stop says who asked for it.
+            assert_eq!(
+                detail.and_then(|detail| detail.stopped_by),
+                stopped.then(|| stopper.clone()),
+                "{exit:?}, stopped {stopped}"
+            );
+        }
+        // The facts kept beside the screen bring the stopper back to the next daemon; facts an
+        // earlier build kept say only that a stop ended the run.
+        let hangup = exit(None, Some("SIGHUP"));
+        agent.ended(&hangup, true, Some(Stopper::CommandLine));
+        let file = serde_json::to_vec(&agent.kept()).unwrap();
+        for (kept, stopped_by) in [
+            (
+                serde_json::from_slice(&file).unwrap(),
+                Some(Stopper::CommandLine),
+            ),
+            (serde_json::from_str(r#"{"stopped":true}"#).unwrap(), None),
+        ] {
+            let detail = StateTracker::new(None, now, kept, Some(&hangup), None)
+                .read(now, Viewing::Unwatched)
+                .detail
+                .unwrap();
+            assert_eq!(
+                (detail.how, detail.stopped_by),
+                (Some(HowEnded::Stopped), stopped_by)
             );
         }
         let nova = Sender {
@@ -2440,6 +2478,11 @@ mod tests {
         agent.take(vec![report("state=idle")]);
         agent.restarted(now, ToolsGiven::NotInjected);
         assert_eq!(state(&mut agent, now).0, ManagedAgentState::Starting);
+        assert_eq!(
+            agent.kept().stopped_by,
+            None,
+            "a resumed run was not stopped"
+        );
         let said = agent.said_line().unwrap();
         assert_eq!(
             (

@@ -21,7 +21,7 @@ use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::unix_process;
 use facade_base::{
     model::agent::{
-        AgentRef, AgentsUpdate, ManagedAgent, ManagedAgentState, StateReason, ToolsReason,
+        AgentsUpdate, ManagedAgent, ManagedAgentState, StateReason, Stopper, ToolsReason,
         ToolsState, WaitKind,
     },
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputInfo, InputState},
@@ -570,7 +570,7 @@ struct Actor {
     key_echo: (u64, Option<KeyEcho>),
     /// The pending run and requested size. Its exit may arrive before its terminal.
     next_run: Option<(u64, Size)>,
-    early_exit: Option<(ProcessExit, bool, Option<AgentRef>)>,
+    early_exit: Option<(ProcessExit, bool, Option<Stopper>)>,
     /// A size waiting for a full log's checkpoint writer; input waits until it is applied.
     pending_size: Option<SizeRequest>,
     /// The preparation reply waiting for a full log's checkpoint writer.
@@ -2611,14 +2611,17 @@ impl Actor {
 
     /// The current run ended: the record says so first, input stops, and viewers get the exit once
     /// the run's output is read, or now if the terminal closed.
-    fn end_run(&mut self, exit: ProcessExit, stopped: bool, stopped_by: Option<AgentRef>) {
+    fn end_run(&mut self, exit: ProcessExit, stopped: bool, stopped_by: Option<Stopper>) {
         self.publish_at = None;
         self.links
             .tools
             .send_modify(|tools| tools.accepting = false);
-        self.state.ended(&exit, stopped);
         let creator = self.links.shared.record.lock().unwrap().info.creator_ref();
-        self.observed_end = !stopped || stopped_by.is_none() || stopped_by != creator;
+        let by_creator = creator.is_some_and(|creator| {
+            stopped_by.as_ref().and_then(Stopper::agent_ref) == Some(creator)
+        });
+        self.observed_end = !stopped || !by_creator;
+        self.state.ended(&exit, stopped, stopped_by);
         self.process = ProcessState::Ended;
         self.exit = Some(exit.clone());
         self.record_state();
