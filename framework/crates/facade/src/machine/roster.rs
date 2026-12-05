@@ -110,7 +110,7 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         .as_ref()
         .is_some_and(|transport| ssh::uses_dedicated_key(&transport.ssh_args))
     {
-        eprintln!("Warning: {name} still has SSH authorization for this machine.");
+        eprintln!("Warning: This machine may still be authorized to connect to {name} over SSH.");
         eprintln!(
             "  Tip: Run 'facade machine remove {}' on {name} to revoke it.",
             daemon.hello_result.machine_id
