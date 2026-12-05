@@ -792,7 +792,7 @@ impl Bin {
         self.make_private(&folder)?;
         if let Err(err) = place(image, &keeper, test_links()) {
             let (image, keeper) = (image.display(), keeper.display());
-            anyhow::bail!("{image} could not be copied to {keeper}: {err}");
+            anyhow::bail!("could not copy {image} to {keeper}: {err}");
         }
         if cfg!(debug_assertions) {
             carry_test_build(image, &keeper)?;
