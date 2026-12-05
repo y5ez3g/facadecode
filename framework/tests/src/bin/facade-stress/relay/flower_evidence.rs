@@ -24,6 +24,9 @@ use super::audit::{NativeSession, Receipts};
 use super::ledger::{AgentId, Reader};
 use super::turns::Timestamp;
 
+#[path = "flower_site_evidence.rs"]
+pub(crate) mod sites;
+
 /// `events.jsonl`: each observation as it is made, one JSON object a line, with its kind in
 /// `event` and its level's seat count in `level`.
 #[derive(Clone)]
@@ -95,7 +98,7 @@ impl Seat {
 
 /// A daemon log line `#<from> sent m<n> to #<to>[, request <id>]`, written when the message was
 /// saved in the recipient's inbox.
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 struct Admission {
     number: i64,
     from: String,
@@ -125,7 +128,7 @@ impl Admission {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 struct Receipt {
     number: i64,
     from: String,
@@ -244,6 +247,7 @@ struct DeliveryTotals {
     invalid_latency: usize,
 }
 
+#[derive(Serialize, serde::Deserialize)]
 struct Native {
     receipts: Option<Receipts>,
     error: Option<String>,
@@ -443,6 +447,7 @@ fn stamp(at: &str) -> &str {
 }
 
 /// The load of a level: its run, its flowers, and the wall-clock times the load began and ended.
+#[derive(Serialize, serde::Deserialize)]
 pub(super) struct Window {
     pub run: String,
     pub flowers: usize,
@@ -1160,6 +1165,9 @@ fn table(manifest: &Value, levels: &[Value]) -> String {
 }
 
 fn rows(level: &Value) -> Vec<(&'static str, String)> {
+    if level["topology"] == "two_sites_one_gateway" {
+        return sites::rows(level);
+    }
     if level["start_only"] == true {
         return [start_rows(level), facade_rows(level)].concat();
     }
@@ -1324,6 +1332,9 @@ fn facade_rows(level: &Value) -> Vec<(&'static str, String)> {
 }
 
 fn result(level: &Value) -> String {
+    if level["topology"] == "two_sites_one_gateway" {
+        return sites::result(level);
+    }
     if level["start_only"] == true {
         return start_result(level);
     }
@@ -1410,6 +1421,13 @@ fn scenario(level: &Value) -> String {
 }
 
 fn environment(manifest: &Value) -> String {
+    if let Some(sites) = manifest["sites"].as_array() {
+        return sites
+            .iter()
+            .map(|site| environment(&site["identity"]["hardware"]))
+            .collect::<Vec<_>>()
+            .join("; ");
+    }
     format!(
         "{} ({} {}, {} CPUs, {} GB)",
         text(&manifest["role"]),

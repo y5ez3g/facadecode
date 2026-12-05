@@ -325,13 +325,29 @@ fn remember_flower_peers(reply: &serde_json::Value) {
             .unwrap_or_default()
     };
     let me = std::env::var("FACADE_AGENT").unwrap_or_default();
+    let folder = std::env::current_dir().ok();
+    // FW-253, MSG-9: a peer may have the same local aN. Find this seat's full address
+    // in its own work folder, then exclude that one address only.
+    let agents = envelope["data"]["agents"].as_array();
+    let own = agents
+        .into_iter()
+        .flatten()
+        .find(|agent| {
+            agent["id"]
+                .as_str()
+                .is_some_and(|id| id.split('@').next() == Some(me.as_str()))
+                && agent["folder"]
+                    .as_str()
+                    .is_some_and(|path| folder.as_deref() == Some(std::path::Path::new(path)))
+        })
+        .and_then(|agent| agent["id"].as_str());
     let peers = envelope["data"]["agents"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|agent| agent["type"] == "managed")
         .filter_map(|agent| agent["id"].as_str())
-        .filter(|address| address.split('@').next() != Some(me.as_str()))
+        .filter(|address| own.is_some() && Some(*address) != own)
         .map(str::to_owned)
         .collect();
     *FLOWER_PEERS.lock().expect("the flower peers") = peers;
@@ -804,7 +820,12 @@ impl FakeCli {
             let mut mixed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
             mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
             mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            let peer = &peers[((mixed ^ (mixed >> 31)) % peers.len() as u64) as usize];
+            let index = if std::env::var_os("FAKECLI_FLOWER_ORDERED").is_some() {
+                self.replies as usize % peers.len()
+            } else {
+                ((mixed ^ (mixed >> 31)) % peers.len() as u64) as usize
+            };
+            let peer = &peers[index];
             self.send_message(serde_json::json!({"to": peer, "text": line}));
         }
     }

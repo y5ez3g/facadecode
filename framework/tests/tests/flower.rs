@@ -417,6 +417,7 @@ fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::pat
         .arg("--bin-dir")
         .arg(bins.facade.parent().unwrap())
         .env("FACADE_FLOWER_KEY_FILE", &key)
+        .env_remove("CARGO")
         .output()
         .unwrap();
     (output, out)
@@ -645,4 +646,148 @@ fn flower_suite_stops_cleanly_at_its_memory_guard() {
     assert_eq!(stop["forced"], 0, "{stop:#}");
     assert_eq!(stop["still_running"], 0, "{stop:#}");
     assert_eq!(level["gateway"]["requests"], 0);
+}
+
+/// Two independent inboxes with the normal Facade SSH transport fixture. The workers share only
+/// their controller and its gateway; each owns its own starts, process guard and evidence copy.
+fn run_two_sites(guarded: Option<usize>) -> (Value, [TestHome; 2]) {
+    let homes = [
+        TestHome::new("flower-first"),
+        TestHome::new("flower-second"),
+    ];
+    let bins = test_binaries();
+    facade_scenarios::install_machine_ssh(
+        &[("first", &homes[0]), ("second", &homes[1])],
+        &bins.facade,
+    );
+    let test_cli = json!({"type": "fake", "program": bins.fakecli,
+        "env": {"FAKECLI_FLOWER": "1", "FAKECLI_STATUS": "1",
+            "FAKECLI_FLOWER_ORDERED": "1", "FAKECLI_TURN_MS": "150"}});
+    let mut settings = serde_json::Map::new();
+    for name in [
+        "claude", "codex", "opencode", "pi", "agy", "muse", "devin", "grok", "kiro-cli", "qoder",
+        "omp", "copilot",
+    ] {
+        settings.insert(name.into(), json!({"enabled": false}));
+    }
+    for cli in ["claude", "codex", "opencode", "pi"] {
+        settings.insert(format!("flower-{cli}"), test_cli.clone());
+    }
+    for (home, role) in homes.iter().zip(["first", "second"]) {
+        std::fs::write(
+            home.path.join("facade.json"),
+            json!({"yolo": true, "clis": settings}).to_string(),
+        )
+        .unwrap();
+        home.run_facade_ok(&["daemon", "--detach"]);
+        assert!(facade_scenarios::wait_until(
+            facade_scenarios::secs(30),
+            || home.hello_result().is_some()
+        ));
+        let hello = home.hello_result().unwrap();
+        let id = hello["machine_id"].as_str().unwrap().replace('-', "");
+        home.run_facade_ok(&["machine", "rename", &id, role]);
+    }
+    let site = |index: usize, role: &str| {
+        json!({"role": role,
+        "root": homes[index].folder().join("station"), "home": homes[index].path,
+        "bin_dir": bins.facade.parent().unwrap(), "seats": 4,
+        "min_available_mb": if guarded == Some(index) {1_u64 << 40} else {0}})
+    };
+    let (output, out) = run_suite(
+        &homes[0],
+        json!({"agents": [8], "seconds": 12,
+        "clis": {"claude": test_cli, "codex": test_cli, "opencode": test_cli, "pi": test_cli},
+        "sites": {"local": site(0, "first"), "remote": site(1, "second"),
+            "worker": [env!("CARGO_BIN_EXE_facade-stress"), "--flower-worker"], "connect": ["second"]}}),
+    );
+    // A fake CLI has no native real-CLI session: the two-site verdict must stay inconclusive,
+    // even when all transport checks pass. Unit fixtures cover the known-native success case.
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let summary: Value = serde_json::from_slice(
+        &std::fs::read(out.join("summary.json"))
+            .unwrap_or_else(|error| panic!("{error}: {}\n{}", stdout(&output), stderr(&output))),
+    )
+    .unwrap();
+    (summary["levels"][0].clone(), homes)
+}
+
+fn assert_two_clean_stops(level: &Value, homes: &[TestHome; 2]) {
+    assert_eq!(level["sites"].as_array().unwrap().len(), 2, "{level:#}");
+    for site in level["sites"].as_array().unwrap() {
+        let stop = &site["stop"];
+        assert_eq!(stop["errors"], json!([]), "{site:#}");
+        assert_eq!(stop["forced"], 0, "{site:#}");
+        assert_eq!(stop["still_running"], 0, "{site:#}");
+        assert_eq!(stop["seats_without_receipt"], 0, "{site:#}");
+    }
+    for home in homes {
+        let db = rusqlite::Connection::open_with_flags(
+            home.path.join("framework/facade.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let active: i64 = db
+            .query_row(
+                "SELECT count(*) FROM agents WHERE exit_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(active, 0);
+    }
+}
+
+#[test]
+fn flower_two_sites_reconcile_overlapping_ids_and_both_cross_directions() {
+    let (level, homes) = run_two_sites(None);
+    assert_two_clean_stops(&level, &homes);
+    let deliveries = &level["deliveries"];
+    assert_eq!(deliveries["bidirectional"], true, "{level:#}");
+    assert_eq!(deliveries["transport_clean"], true, "{deliveries:#}");
+    assert_eq!(deliveries["route_mismatches"], json!([]), "{deliveries:#}");
+    assert_eq!(deliveries["unresolved_routes"], json!([]), "{deliveries:#}");
+    assert_eq!(deliveries["model"]["self_sends"], 0, "{deliveries:#}");
+    assert_eq!(deliveries["model"]["made_up_sends"], 0, "{deliveries:#}");
+    for direction in [
+        "first->first",
+        "first->second",
+        "second->first",
+        "second->second",
+    ] {
+        assert!(
+            deliveries["directions"][direction]["confirmed"]
+                .as_u64()
+                .is_some_and(|n| n > 0),
+            "{deliveries:#}"
+        );
+    }
+    assert_eq!(deliveries["exactly_once"], false);
+    assert!(
+        deliveries["facade"]["native_unknown"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    );
+    for home in &homes {
+        assert!(home.folder().join("station/evidence/files.json").is_file());
+    }
+}
+
+#[test]
+fn flower_two_sites_stop_both_owned_shares_when_either_guard_fires() {
+    for guarded in [0, 1] {
+        let (level, homes) = run_two_sites(Some(guarded));
+        assert!(
+            level["outcome"].as_str().unwrap().contains("memory guard"),
+            "{level:#}"
+        );
+        assert_two_clean_stops(&level, &homes);
+        assert_eq!(level["gateway"]["requests"], 0);
+    }
 }

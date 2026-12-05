@@ -189,7 +189,7 @@ impl NativeSession {
 
 /// Where one session holds the receipt headers it was sent (MSG-11).
 #[cfg(unix)]
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipts {
     /// The inputs that carry each header, one input with several counting once for each.
     pub inputs: HashMap<i64, usize>,
