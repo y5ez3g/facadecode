@@ -143,7 +143,7 @@ Rust regular expressions.
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
 | `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |
-| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, and the CLI's own options and subcommands that choose a session (`options`, `subcommands`) |
+| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), and for `launch` the options a start may hold only with a session ID (`needs_id`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just done, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
@@ -165,7 +165,12 @@ leaves them out of the saved words again, so a record from an earlier version re
 `arguments.required` takes the next argument whatever it is; any other takes `=value`, a value glued to
 one of `arguments.attached`, or else the next argument unless that starts with `-`. That last way also
 reads an option whose value may be left out, as Claude Code's `--resume [id]`: alone it opens the CLI's
-picker.
+picker. For Grok Build, whose session Facade Framework names at launch, a value given to one of
+`session.options`, as `--resume <id>` or `-s <id>`, names the session: the run gets no `-s` of Facade
+Framework's and records that ID. One of `session.needs_id` without a session ID as its value, as
+`--continue`, `--fork-session`, a bare `--resume` or a session's title, would open a session Facade
+Framework cannot know, so the start is refused before the CLI runs, naming the option as the person
+wrote it (LIFE-48).
 
 **Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
 is its place in `facade`'s lists. With a rule file alone, Facade Framework starts the CLI and reads its
@@ -547,7 +552,8 @@ sign-in, sessions, trust and memory with it. The run's instructions go in `--rul
 `~/.claude.json` and Cursor's `mcp.json`; where either names a `facade` server, the run turns that
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
-session's ID and gives it with `-s` (`session.capture: launch`); a resume uses `--resume`. Grok Build
+session's ID and gives it with `-s` (`session.capture: launch`), unless the person's words name the
+session; a resume uses `--resume`. Grok Build
 replaces its first MCP connection when it starts working. Its rule enables the first catalog's 500 ms
 reconnect grace (`reconnects_on_startup`, START-46).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
