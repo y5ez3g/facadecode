@@ -3438,7 +3438,21 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
         .unwrap();
     assert!(detached.status.success(), "{}", stderr(&detached));
     let agents: Vec<TestAgent> = (0..AGENTS)
-        .map(|n| home.start_named_fake(&format!("w{n}"), &[]))
+        .map(|n| {
+            let name = format!("w{n}");
+            let agent = home.start_named_fake(&name, &[("FAKECLI_STATUS", "1")]);
+            // START-44, START-63: readiness releases the slot before the next start.
+            assert!(
+                wait_until(LOADED_TIMEOUT, || {
+                    home.agent_from_watch(&name).is_some_and(|agent| {
+                        agent["state"] == "idle" && agent["tools_state"] == "available"
+                    })
+                }),
+                "{name} must be idle with its tools available: {:?}",
+                home.agent_from_watch(&name)
+            );
+            agent
+        })
         .collect();
     let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
     // The last agent holds a draft, so the messages to it wait, and the messages sent without pause
