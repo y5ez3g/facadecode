@@ -310,10 +310,13 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       reaches the terminal. Where measured, `submit_clear_ms` uses the larger of the idle and working
       p99.9 times from key write to complete empty input under load, rounded up to a millisecond.
       Grok Build's configured 1000 ms gives a margin over its slowest macOS clear of 73.6 ms.
-    - `PasteRule::retry_submit_time() -> Option<Duration>` gives the wait before checking a retained
-      draft for another submission. Enable it where a submission key on an empty input is harmless.
-      Built-in rules that configure both timings use the same interval for both. Qoder and Grok Build
-      settle for 80 ms before their first Enter.
+    - `PasteRule::retry_submit_time() -> Duration` gives the wait before checking a retained draft
+      for another submission: `paste.retry_submit_ms`, or 1000 ms where the rule sets none or 0.
+      `PasteRule::retries_unchanged_draft() -> bool` is false where `retry_submit_ms` is 0, as for
+      Qoder: a draft that a submission key left as it was gets no other, and one with a line break
+      that the key left gets one once Backspaces remove the break. Built-in rules that configure both
+      timings use the same interval for both. Qoder and Grok Build settle for 80 ms before their
+      first Enter.
     - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets retry or deadline
       cleanup use the last unchanged draft when the typist can prove ownership. Grok Build's
       retry interval enables that retry. Qoder uses the setting for deadline cleanup (MSG-37).

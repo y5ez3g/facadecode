@@ -84,5 +84,5 @@
 			]
 		}
 	},
-	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "shift_enter" }
+	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "shift_enter", "burst_end_key": "right" }
 }

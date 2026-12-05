@@ -360,7 +360,11 @@ pub fn send_failure_text(
     withdrawn: bool,
 ) -> String {
     let (typed, submitted) = input_facts(delivery);
-    if !withdrawn && is_unconfirmed_submission(delivery) {
+    // MSG-53: what the input showed after Enter, where Facade Framework saw it, makes the reason.
+    if !withdrawn
+        && is_unconfirmed_submission(delivery)
+        && delivery.seen.and_then(DeliverySeen::words).is_none()
+    {
         return format!(
             "Message {message} to {target} failed.\n{typed} {submitted} {UNCONFIRMED_SUBMISSION}"
         );
@@ -1212,6 +1216,19 @@ mod tests {
             failed(InputUnknown, None).failure_reason("#a2"),
             "#a2's input could not be confirmed as empty before the deadline"
         );
+        // The sender's notice gives that reason for an Enter that was not confirmed.
+        let mut entered = failed(SubmissionUnconfirmed, Some(DeliverySeen::LineBreak));
+        let notice = send_failure_text("m1", "#a2", &entered, false);
+        assert!(
+            notice.starts_with(
+                "Message m1 to #a2 failed.\nDelivery failed because submission to #a2's CLI was \
+                 not confirmed before the deadline (it took Enter as a line break). "
+            ),
+            "{notice}"
+        );
+        assert!(!notice.contains(UNCONFIRMED_SUBMISSION), "{notice}");
+        entered.seen = None;
+        assert!(send_failure_text("m1", "#a2", &entered, false).ends_with(UNCONFIRMED_SUBMISSION));
         let unknown: Delivery = serde_json::from_value(serde_json::json!({
             "status": "failure", "reason": "input_unknown", "seen": "a_later_value",
             "text_written": "none", "enter_written": false

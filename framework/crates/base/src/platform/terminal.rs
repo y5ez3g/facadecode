@@ -240,6 +240,14 @@ impl KeyRecord {
         held: 0x02,
     };
 
+    /// The right arrow of the arrow keys, which a console marks as an enhanced key.
+    pub const RIGHT: KeyRecord = KeyRecord {
+        virtual_key: 0x27,
+        scan_code: 0x4d,
+        unit: 0,
+        held: 0x100,
+    };
+
     /// A character of the text typed, as one UTF-16 unit, which no key gives.
     fn of_unit(unit: u16) -> KeyRecord {
         KeyRecord {
