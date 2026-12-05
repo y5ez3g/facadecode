@@ -42,7 +42,7 @@ pub(super) fn open(cols: u16, rows: u16) -> Result<Terminal, ErrorBody> {
     set_modes(std::os::fd::AsFd::as_fd(&terminal.slave)).map_err(|errno| {
         ErrorBody::new(
             Reason::Unavailable,
-            format!("could not set up the terminal: {errno}"),
+            format!("Could not set up the terminal: {errno}"),
         )
     })?;
     Ok(terminal)
@@ -113,15 +113,14 @@ const fn ctrl(key: u8) -> u8 {
 /// The error for a PTY that could not be opened. Running out of PTYs is a macOS limit people hit,
 /// so there the message says how many are in use and how to raise the limit.
 fn no_terminal(err: std::io::Error) -> ErrorBody {
-    let message = format!("could not open a terminal: {err}");
+    let message = format!("Could not open a terminal: {err}");
     #[cfg(target_os = "macos")]
     let message = match macos::pty_limit() {
         Some(limit) => {
             let in_use = macos::ptys_in_use();
             format!(
-                "{message}. macOS allows {limit} terminals at once (kern.tty.ptmx_max) and {in_use} \
-                 are in use; `sudo sysctl -w kern.tty.ptmx_max=999` raises the limit until the Mac \
-                 restarts"
+                "{message}. macOS allows {limit} terminals (kern.tty.ptmx_max); {in_use} are in use. \
+                 Run 'sudo sysctl -w kern.tty.ptmx_max=999' to raise the limit until the next restart"
             )
         }
         None => message,
