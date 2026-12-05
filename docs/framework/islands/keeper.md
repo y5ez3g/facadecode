@@ -157,6 +157,8 @@ its terminal copy when the operation calls for one. When an input line exceeds
   4. A SIGKILL that fails is tried again after 100 ms.
 - **`agent.sync`:** checks the CLI's PID and birth. It gives a copy of the master to whichever side
   lacks it, closes a redundant incoming copy, and returns `not_found` when neither side has one.
+  For a live CLI being adopted, an identifier mismatch is reported as a saved start identifier that
+  does not match the process.
   When the daemon gives the keeper a terminal for a CLI that already ended, the keeper acknowledges
   the sync and then reports `changed`.
 
