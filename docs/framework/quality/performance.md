@@ -445,7 +445,7 @@ The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`.
 | `sample_seconds` | 5 | How often the processes are sampled |
 | `ready_seconds` | 300 | The limit for the seats to be ready, then for their opening turn |
 | `stop_seconds` | 120 | The limit for the seats' processes to end after the stop, then for the services |
-| `min_available_mb` | 3072 | The memory guard: the level stops early below this much available host memory |
+| `min_available_mb` | 3072 | The memory guard: the level stops early below this much available host memory; 0 turns the guard off |
 | `mix` | one each | The shares of `claude`, `codex`, `opencode` and `pi` |
 | `model` | | The one model every seat uses |
 | `upstreams` | | `anthropic`, a base as `ANTHROPIC_BASE_URL` takes it; `openai`, a base that ends in its version |
@@ -488,7 +488,7 @@ more load and goes straight to the stop when the available memory, as the sample
 `min_available_mb`, when macOS reports memory pressure at its warning level, or when the machine has swapped out
 more than 256 MB since the level began, by the swap-out counters of macOS and Linux; on Windows, only the available
 memory counts. So the system never has to end processes for memory, and no level goes on while the machine swaps;
-the outcome gives the reason, the time and the phase.
+the outcome gives the reason, the time and the phase. A `min_available_mb` of 0 turns the whole guard off.
 
 Facade's counts cover every message of the load: the flowers put in from the command line and the seats' sends. Each
 message ID is matched between the receiving daemon's `sent m<n>` log line and its store receipt (MCP-11, MSG-9).

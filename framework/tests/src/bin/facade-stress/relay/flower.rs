@@ -839,13 +839,16 @@ fn memory_guard(run: &Run, phase: &str) -> Result<()> {
 
 /// Why the level stops now, if it must: the available memory below `line_mb`, the kernel's
 /// memory pressure at its warning level, or more than `SWAP_LINE_MB` swapped out since the
-/// level began.
+/// level began. A line of 0 turns the guard off.
 fn memory_stop(
     line_mb: u64,
     available_mb: f64,
     pressure: perf::MemoryPressure,
     swapped_out_at_start: Option<f64>,
 ) -> Option<String> {
+    if line_mb == 0 {
+        return None;
+    }
     if available_mb < line_mb as f64 {
         return Some(format!(
             "{available_mb:.0} MB available, below the {line_mb} MB line"
@@ -1331,6 +1334,12 @@ mod tests {
             memory_stop(0, 4000.0, perf::MemoryPressure::default(), None),
             None
         );
+        // A line of 0 turns the guard off, a pressure warning and swapping included.
+        let pressed = perf::MemoryPressure {
+            warned: true,
+            swapped_out_mb: Some(9000.0),
+        };
+        assert_eq!(memory_stop(0, 10.0, pressed, Some(0.0)), None);
     }
 
     #[test]
