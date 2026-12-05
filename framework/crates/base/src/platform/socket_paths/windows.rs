@@ -70,6 +70,15 @@ impl ClientSocket {
     }
 
     fn open(path: &Path, wait_for_instance: bool) -> io::Result<ClientSocket> {
+        Self::open_as(&TokenUserSid::current()?, path, wait_for_instance)
+    }
+
+    /// [`ClientSocket::open`], to a server that must run as `account`: this process's account.
+    fn open_as(
+        account: &TokenUserSid,
+        path: &Path,
+        wait_for_instance: bool,
+    ) -> io::Result<ClientSocket> {
         let name = wide(path.as_os_str());
         let handle = loop {
             // SAFETY: `name` is a NUL-terminated wide string that outlives the call.
@@ -100,7 +109,7 @@ impl ClientSocket {
             // SAFETY: as above.
             unsafe { WaitNamedPipeW(name.as_ptr(), NMPWAIT_WAIT_FOREVER) };
         };
-        refuse_other_user(&handle)?;
+        refuse_other_user(&handle, account)?;
         Ok(ClientSocket {
             pipe: Arc::new(Pipe {
                 handle,
@@ -262,9 +271,9 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(Some(0)).collect()
 }
 
-/// Fails with `PermissionDenied` unless the process serving `pipe` runs as this process's user.
-fn refuse_other_user(pipe: &OwnedHandle) -> io::Result<()> {
-    let ours = TokenUserSid::current()?;
+/// Fails with `PermissionDenied` unless the process serving `pipe` runs as `ours`, this process's
+/// account (DAPI-3, SEC-15).
+fn refuse_other_user(pipe: &OwnedHandle, ours: &TokenUserSid) -> io::Result<()> {
     let mut pid = 0u32;
     // SAFETY: the handle is an open pipe; `pid` is written.
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &mut pid) } == 0 {
@@ -362,5 +371,41 @@ impl Write for ClientSocket {
 
     fn flush(&mut self) -> io::Result<()> {
         (&*self).flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::Path;
+
+    use super::ClientSocket;
+    use crate::platform::windows_token::TokenUserSid;
+    use crate::platform::{random_u64, sockets};
+
+    /// DAPI-3, SEC-15: a client opens the daemon's pipe only where its server runs as the client's
+    /// own account. Naming another account as the client's makes the test's own pipe another
+    /// user's.
+    #[test]
+    fn dapi_3_a_client_refuses_a_pipe_another_user_serves() {
+        let name = format!(
+            r"\\.\pipe\facade-framework-client-test-{}-{:016x}",
+            std::process::id(),
+            random_u64()
+        );
+        let path = Path::new(&name);
+        for (account, admitted) in [
+            (TokenUserSid::current().unwrap(), true),
+            (TokenUserSid::another().unwrap(), false),
+        ] {
+            let _server = sockets::server_pipe(path).unwrap();
+            let opened = ClientSocket::open_as(&account, path, false);
+            if admitted {
+                opened.unwrap();
+            } else {
+                let refused = opened.unwrap_err();
+                assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
+            }
+        }
     }
 }
