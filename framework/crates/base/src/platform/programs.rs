@@ -43,6 +43,11 @@ pub const PROGRAMS: [&str; 2] = ["facade", "facade-mcp"];
 #[cfg(windows)]
 pub const PROGRAMS: [&str; 2] = ["facade.exe", "facade-mcp.exe"];
 
+/// The folder in `bin` that holds the keeper's fixed file on macOS (START-66). Its name starts with
+/// a dot, so no build is named so and cleaning up builds leaves it.
+#[cfg(target_os = "macos")]
+const KEEPER_FOLDER: &str = ".keeper";
+
 /// The folder beside a build's programs that holds the ConPTY package, which Windows terminals
 /// need.
 pub const CONPTY_FOLDER: &str = "conpty";
@@ -452,6 +457,12 @@ fn launch_selected(
         {
             return Ok((launcher, candidate));
         }
+        // On macOS the keeper starts from the home's fixed file (START-66).
+        #[cfg(target_os = "macos")]
+        let image = match service {
+            crate::service::Service::Keeper => bin.keeper_image(&image)?,
+            crate::service::Service::Daemon => image,
+        };
         let candidate = start(&image);
         drop(held);
         Ok((image, candidate?))
@@ -466,6 +477,21 @@ fn launch_selected(
             Err(error)
         }
     })
+}
+
+/// The program a keeper that the daemon starts runs from: on macOS the home's one fixed file, given
+/// the selected build's `facade` first, as macOS remembers folder access by the path of the
+/// keeper's program (START-66); elsewhere the `facade` launcher.
+pub fn keeper_program() -> anyhow::Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let bin = Bin::here()?;
+        let build = bin.current().context("no Facade build was published")?;
+        let image = bin.build(&build)?.join(PROGRAMS[0]);
+        bin.keeper_image(&image)
+    }
+    #[cfg(not(target_os = "macos"))]
+    launcher("facade")
 }
 
 /// Checks and installs a candidate before asking the running relay connections to close.
@@ -694,10 +720,7 @@ impl Bin {
         let Some(source_folder) = program.parent() else {
             anyhow::bail!("{} has no folder", program.display());
         };
-        // A test of a debug build may ask for links: copies of each test's programs would fill the
-        // Linux test volume, and macOS checks every new copy the first time it runs.
-        let link =
-            cfg!(debug_assertions) && std::env::var_os("FACADE_TEST_LINK_PROGRAMS").is_some();
+        let link = test_links();
         let server = source_folder.join(PROGRAMS[1]);
         let mut sources = vec![(program.to_path_buf(), PROGRAMS[0])];
         if server.exists() {
@@ -758,6 +781,25 @@ impl Bin {
             }
         }
         Ok(())
+    }
+
+    /// The home's fixed keeper file, `.keeper/facade`, given `image`'s bytes as an install gives
+    /// a build's programs: the same bytes again change nothing, and other bytes come as a new file
+    /// renamed into place, so a keeper already running from it runs on (START-66).
+    #[cfg(target_os = "macos")]
+    fn keeper_image(&self, image: &Path) -> anyhow::Result<PathBuf> {
+        let folder = self.0.join(KEEPER_FOLDER);
+        let keeper = folder.join(PROGRAMS[0]);
+        let _lock = self.lock()?;
+        self.make_private(&folder)?;
+        if let Err(err) = place(image, &keeper, test_links()) {
+            let (image, keeper) = (image.display(), keeper.display());
+            anyhow::bail!("could not copy {image} to {keeper}: {err}");
+        }
+        if cfg!(debug_assertions) {
+            carry_test_build(image, &keeper)?;
+        }
+        Ok(keeper)
     }
 
     /// Removes every build folder but those of `kept`, of `running`, and those changed lately.
@@ -907,6 +949,13 @@ fn check_owned_directory(path: &Path) -> anyhow::Result<()> {
         path.display()
     );
     Ok(())
+}
+
+/// Whether a test of a debug build asks for links in place of copies: copies of each test's
+/// programs would fill the Linux test volume, and macOS checks every new copy the first time it
+/// runs.
+fn test_links() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("FACADE_TEST_LINK_PROGRAMS").is_some()
 }
 
 /// Puts `source` at `target`. With `link`, a link to the file `source` is, never to a link on the
@@ -1081,6 +1130,31 @@ mod tests {
                 File::open(entry.path()).unwrap().set_modified(old).unwrap();
             }
         }
+    }
+
+    /// START-66: the keeper's fixed file takes a build's bytes as an install does, the same bytes
+    /// once and other bytes as a new file, and cleaning up builds leaves it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_keeper_s_file_follows_the_selected_build_and_outlives_cleanup() {
+        let folder = TestFolder::new("programs-keeper");
+        let bin = Bin(folder.join("bin"));
+        let one = sources(&folder.join("one"), "facade one");
+        let one = bin.install(&one, "0.2.0").unwrap();
+        let keeper = bin.keeper_image(&one).unwrap();
+        assert_eq!(keeper, folder.join("bin/.keeper/facade"));
+        assert_eq!(std::fs::read_to_string(&keeper).unwrap(), "facade one");
+        let first = std::fs::metadata(&keeper).unwrap().ino();
+        bin.keeper_image(&one).unwrap();
+        assert_eq!(std::fs::metadata(&keeper).unwrap().ino(), first);
+        let two = sources(&folder.join("two"), "facade two");
+        let two = bin.install(&two, "0.2.1").unwrap();
+        bin.keeper_image(&two).unwrap();
+        assert_eq!(std::fs::read_to_string(&keeper).unwrap(), "facade two");
+        assert_ne!(std::fs::metadata(&keeper).unwrap().ino(), first);
+        age(&bin.0);
+        bin.remove_builds_but(&["0.2.1"], &[]).unwrap();
+        assert_eq!(names(&bin.0), [".keeper", "0.2.1"]);
     }
 
     /// A build's programs are copied into its folder once: the same bytes again change nothing, and

@@ -32,7 +32,8 @@ to speak of, so every other crate can depend on it and it depends on none of the
   output has drained and when recovery consumes the note.
 - `framework/bin/`: each build's `facade` and `facade-mcp` in a folder named after the build, with the
   ConPTY package in its `conpty/` on Windows, and the two launchers that point at the current
-  build: symbolic links on Unix, copies on Windows.
+  build: symbolic links on Unix, copies on Windows. On macOS, `.keeper/facade` is the program
+  every keeper starts from (START-66).
   Windows starts the daemon through the published launcher when it holds the selected image's
   bytes. Base pins the launcher under the programs lock and compares the open files. Its hold
   lasts through process creation. If the launcher is unavailable or cannot start, Base tries
