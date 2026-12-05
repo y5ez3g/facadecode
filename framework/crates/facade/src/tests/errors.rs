@@ -85,6 +85,30 @@ fn an_unreachable_framework_names_the_log_to_check() {
     );
 }
 
+/// START-66: the nested keeper refusal keeps both outer Shell clauses and one inner Tip.
+#[test]
+fn start_66_the_keeper_refusal_keeps_the_existing_shell_wrappers() {
+    let inner = anyhow::anyhow!(
+        "Facade Framework could not verify that the keeper can request folder access for itself \
+         on macOS. Startup was stopped.\n  Tip: Please update Facade Framework. If you already \
+         have the latest version, report this error to the Facade Framework maintainers and \
+         include your macOS version."
+    );
+    let failed = inner.context("Could not start keeper from /example/.keeper/facade");
+    let problem = Problem::Unreachable {
+        why: format!("{failed:#}"),
+        log: None,
+    };
+    assert_eq!(
+        problem.to_string(),
+        "Error: Could not connect to Facade Framework: Could not start keeper from \
+         /example/.keeper/facade: Facade Framework could not verify that the keeper can request \
+         folder access for itself on macOS. Startup was stopped.\n  Tip: Please update Facade \
+         Framework. If you already have the latest version, report this error to the Facade \
+         Framework maintainers and include your macOS version."
+    );
+}
+
 /// A service failure, as the command's call returns it.
 fn refused(reason: &str, message: &str) -> anyhow::Error {
     refusal(reason, message, Value::Null).into()
