@@ -17,8 +17,17 @@ on:
       - 'ci/run_native_extension.py'
   workflow_dispatch:
     inputs:
+      framework_source:
+        description: Use the default Framework programs or build this branch's source for verification
+        type: choice
+        options: [default, source]
+        default: default
       sign:
         description: Sign the Windows packages' programs, as a release does
+        type: boolean
+        default: false
+      mac_sign:
+        description: Sign and notarize the macOS Framework programs
         type: boolean
         default: false
   workflow_call:
@@ -27,6 +36,10 @@ on:
         description: The tag or commit to build and test
         required: true
         type: string
+      framework_source:
+        description: Use the default Framework programs or build this branch's source for verification
+        type: string
+        default: default
       sign:
         description: Sign the Windows packages' programs
         type: boolean
@@ -94,16 +107,65 @@ jobs:
       FACADE_RELEASE_PRODUCT: ${{ inputs.framework_only && 'framework' || 'extension' }}
       FACADE_SIGN: ${{ inputs.sign && startsWith(matrix.target, 'win32-') && '--sign' || '' }}
       FACADE_MAC_SIGN: ${{ inputs.mac_sign && startsWith(matrix.target, 'darwin-') && 'true' || '' }}
-      FACADE_FRAMEWORK_PROGRAMS: ${{ inputs.sign && !inputs.framework_only && 'release' || 'source' }}
       CARGO_INCREMENTAL: '0'
     defaults:
       run:
         shell: bash
         working-directory: extension
     steps:
+      # DEV-14: the explicit source choice is checked before checkout, builds or signing access.
+      - name: Select the Framework source
+        working-directory: ${{ runner.temp }}
+        env:
+          # PRs have no inputs; an explicit empty choice in a reusable call must still fail.
+          SOURCE_CHOICE: ${{ (!inputs || toJSON(inputs) == '{}') && 'default' || inputs.framework_source }}
+          SIGN: ${{ inputs.sign }}
+          FRAMEWORK_ONLY: ${{ inputs.framework_only }}
+          RUN_REF: ${{ github.ref }}
+          RUN_SHA: ${{ github.sha }}
+          CHECKOUT_REF: ${{ inputs.ref }}
+        run: |
+          case "$SOURCE_CHOICE" in
+            default)
+              if [[ "$SIGN" == true && "$FRAMEWORK_ONLY" != true ]]; then
+                programs=release
+              else
+                programs=source
+              fi
+              ;;
+            source)
+              if [[ ! "$RUN_REF" =~ ^refs/heads/(release|integration)/.+$ ]]; then
+                echo 'Source verification requires a release or integration branch.' >&2
+                exit 1
+              fi
+              if [[ ! "$RUN_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                echo 'Source verification requires the run commit SHA.' >&2
+                exit 1
+              fi
+              if [[ -n "$CHECKOUT_REF" && "$CHECKOUT_REF" != "$RUN_REF" && "$CHECKOUT_REF" != "$RUN_SHA" ]]; then
+                echo 'The checkout ref differs from the source verification run.' >&2
+                exit 1
+              fi
+              programs=source
+              ;;
+            *)
+              echo 'Unknown Framework source choice.' >&2
+              exit 1
+              ;;
+          esac
+          printf 'FACADE_FRAMEWORK_PROGRAMS=%s\n' "$programs" >> "$GITHUB_ENV"
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.ref || '' }}
+          ref: ${{ inputs.framework_source == 'source' && github.sha || inputs.ref || '' }}
+      - name: Verify the source checkout
+        if: inputs.framework_source == 'source'
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SOURCE_SHA" ]]; then
+            echo 'The checked-out source differs from the run commit SHA.' >&2
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version-file: extension/.nvmrc
@@ -366,6 +428,15 @@ jobs:
           name: editor-tests-${{ matrix.target }}-framework
           path: extension/build/integration.log
           if-no-files-found: ignore
+      - name: Verify the source before package evidence
+        if: inputs.framework_source == 'source'
+        env:
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SOURCE_SHA" ]]; then
+            echo 'The checked-out source differs from the run commit SHA.' >&2
+            exit 1
+          fi
       - name: Record the tested native package digests
         id: native-package-evidence
         run: |
