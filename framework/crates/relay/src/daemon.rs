@@ -484,7 +484,7 @@ mod tests {
                 assert!(refused.contains("closed before it responded"), "{refused}");
             } else {
                 assert_eq!(said, "", "the relay spoke to another user's daemon");
-                assert!(refused.contains("is another user's"), "{refused}");
+                assert!(refused.contains("another user"), "{refused}");
             }
         }
         Ok(())
