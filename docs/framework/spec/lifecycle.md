@@ -62,7 +62,9 @@ stateDiagram-v2
    or an address: an agent number such as `a42` or `#a42`, a bare number such as `42`, a command-line reply address
    such as `c42`, `#c42` or `c42@gpu`, which a send takes before names (DAPI-27), or an address such as `a42@gpu`
    or `Pixel@gpu`. A name in `names` is refused the same way when the file is read (SET-4). Stored names are not
-   checked, so an agent an older version named so keeps its name.
+   checked, so an agent an older version named so keeps its name. The refusal explains that Facade Framework treats
+   the name as a number or an address and asks for a different name. For a names-pool entry, the same reason follows
+   the file, line and column.
 10. **LIFE-10** `facade stop <AGENT>...` returns once each distinct target has an admission result, in first-seen
     order. It prints `Stopping {agent}.` for accepted stops and `Stopped {agent}.` for exits confirmed by the
     final response. It then reports the failures and exits 1 if any target failed (SHELL-13, DAPI-21).

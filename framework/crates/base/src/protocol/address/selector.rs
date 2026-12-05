@@ -216,7 +216,7 @@ pub fn refused_name(name: &str) -> Option<String> {
             Ok(AgentAddress::Local(AgentKey::Name(_))) | Err(AddressError::EmptyAgent)
         );
     (!named).then(|| {
-        format!("The name {name} reads as a number or an address. Choose a different name")
+        format!("Facade Framework treats {name} as a number or an address. Choose a different name")
     })
 }
 

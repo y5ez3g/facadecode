@@ -105,7 +105,7 @@ mod tests {
             assert_eq!(
                 selector::refused_name(name),
                 Some(format!(
-                    "The name {} reads as a number or an address. Choose a different name",
+                    "Facade Framework treats {} as a number or an address. Choose a different name",
                     name.trim()
                 )),
                 "{name:?}"

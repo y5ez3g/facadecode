@@ -3988,7 +3988,10 @@ fn saved_route_agent_names(holder: &Path, takes_address_names: bool) {
             let refused = run_using(&remote, holder, &["start", "-d", "-n", name, "qa-fake"]);
             assert!(!refused.status.success(), "{name}");
             let error = format!("{}{}", stdout(&refused), stderr(&refused)).to_lowercase();
-            let reason = format!("the name {name} reads as a number or an address").to_lowercase();
+            let reason = format!(
+                "Facade Framework treats {name} as a number or an address. Choose a different name"
+            )
+            .to_lowercase();
             assert!(error.contains(&reason), "{error}");
         }
         None

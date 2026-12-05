@@ -830,16 +830,16 @@ mod tests {
             said(r#"{"names": ["c1x", "c1", " #a5 ", "5", "Nova@gpu", "cat"]}"#),
             [
                 format!(
-                    "{FILE}:1:19: The name c1 reads as a number or an address. Choose a different name"
+                    "{FILE}:1:19: Facade Framework treats c1 as a number or an address. Choose a different name"
                 ),
                 format!(
-                    "{FILE}:1:25: The name #a5 reads as a number or an address. Choose a different name"
+                    "{FILE}:1:25: Facade Framework treats #a5 as a number or an address. Choose a different name"
                 ),
                 format!(
-                    "{FILE}:1:34: The name 5 reads as a number or an address. Choose a different name"
+                    "{FILE}:1:34: Facade Framework treats 5 as a number or an address. Choose a different name"
                 ),
                 format!(
-                    "{FILE}:1:39: The name Nova@gpu reads as a number or an address. Choose a different name"
+                    "{FILE}:1:39: Facade Framework treats Nova@gpu as a number or an address. Choose a different name"
                 )
             ]
         );
