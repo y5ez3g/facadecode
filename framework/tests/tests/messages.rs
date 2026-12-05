@@ -272,8 +272,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
     assert_eq!(refused["reason"], "invalid_argument", "{refused}");
     assert!(
         refused["message"].as_str().unwrap().contains(
-            "The original command-line message has no reply address; omit reply_to to send a \
-                 new message"
+            "The original command-line message has no reply address; reply in your terminal"
         ),
         "{refused}"
     );
