@@ -22,6 +22,11 @@
 		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$"],
 		"menus": [
 			{
+				"selected": "^  ┃  [1-9][0-9]* \\([○•]\\) \\S",
+				"hint": { "pattern": "^  ┃  ↑/↓ navigate · y copy +Enter: ?submit$" },
+				"wait_kind": "question"
+			},
+			{
 				"selected": "^ +Do you trust the contents of this directory\\?$",
 				"hint": { "pattern": "^ +Yes, proceed +y$", "within": 10 },
 				"wait_kind": "permission"
