@@ -822,7 +822,7 @@ fn an_explicit_start_refusal_preserves_every_other_pipelined_start() {
     #[cfg(windows)]
     std::fs::write(&invalid, "not an executable").unwrap();
     home.add_custom_cli("invalid-program", &invalid);
-    let start_error = format!("could not start {}", invalid.display());
+    let start_error = format!("Could not start {}", invalid.display());
     let requests: Vec<_> = (0..30)
         .map(|n| {
             let good = n % 5 != 0;

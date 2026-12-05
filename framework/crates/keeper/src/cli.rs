@@ -72,12 +72,12 @@ impl Cli {
                 .ok_or_else(|| {
                     ErrorBody::new(
                         Reason::Unavailable,
-                        format!("could not find an executable for {program} on the supplied PATH"),
+                        format!("Could not find an executable for {program} on the supplied PATH"),
                     )
                 })?
         };
         let terminal = terminal::open(args.cols, args.rows)?;
-        let for_daemon = duplicate(terminal.master.as_fd(), "could not copy the terminal")?;
+        let for_daemon = duplicate(terminal.master.as_fd(), "Could not duplicate the terminal")?;
         let mut command = Command::new(executable);
         command
             .arg0(program)
@@ -96,7 +96,7 @@ impl Cli {
         let child = command.spawn().map_err(|err| {
             ErrorBody::new(
                 Reason::Unavailable,
-                format!("could not start {program}: {err}"),
+                format!("Could not start {program}: {err}"),
             )
         })?;
         let pid = child.id();
@@ -106,11 +106,13 @@ impl Cli {
                 discard_child(pid);
                 let detail = match other {
                     Err(err) => err.to_string(),
-                    Ok(_) => "it ended at once".into(),
+                    Ok(_) => "the process exited immediately".into(),
                 };
                 return Err(ErrorBody::new(
                     Reason::Unavailable,
-                    format!("could not read the birth of {program} ({pid}): {detail}"),
+                    format!(
+                        "Could not read the process start identifier for {program} ({pid}): {detail}"
+                    ),
                 ));
             }
         };
@@ -135,7 +137,7 @@ impl Cli {
             ErrorBody::new(
                 Reason::Unavailable,
                 format!(
-                    "could not check the birth of process {}: {err}",
+                    "Could not read the start identifier for process {}: {err}",
                     process.pid
                 ),
             )
@@ -218,7 +220,7 @@ impl Cli {
 
     /// A fresh duplicate of the keeper's master, to hand to the daemon.
     pub(super) fn share_master(&self) -> Result<OwnedFd, ErrorBody> {
-        let what = format!("could not copy {}'s terminal", self.agent);
+        let what = format!("Could not duplicate {}'s terminal", self.agent);
         duplicate(self.master.as_fd(), &what)
     }
 
@@ -328,5 +330,5 @@ fn duplicate(fd: BorrowedFd<'_>, what: &str) -> Result<OwnedFd, ErrorBody> {
 }
 
 fn stdio(slave: &OwnedFd) -> Result<Stdio, ErrorBody> {
-    duplicate(slave.as_fd(), "could not use the terminal").map(Stdio::from)
+    duplicate(slave.as_fd(), "Could not use the terminal").map(Stdio::from)
 }
