@@ -551,7 +551,7 @@ fn a_names_entry_that_reads_as_a_number_or_an_address_stops_every_start() {
         std::fs::write(&file, &text).unwrap();
         let column = text.find('[').unwrap() + 2;
         let problem = format!(
-            "{}:1:{column}: the name {name} reads as a number or an address; choose another name",
+            "{}:1:{column}: The name {name} reads as a number or an address. Choose a different name",
             file.display()
         );
         let shell = refused(&home, "fake");

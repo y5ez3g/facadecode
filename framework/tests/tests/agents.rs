@@ -366,7 +366,7 @@ fn names_that_read_as_a_number_or_an_address_are_refused() {
     let address = cat["address"].as_str().expect("its address").to_owned();
     let (_, machine) = address.split_once('@').expect("a qualified address");
     let refusal = |name: &str| {
-        format!("the name {name} reads as a number or an address; choose another name")
+        format!("The name {name} reads as a number or an address. Choose a different name")
     };
     let own_address = format!("a1@{machine}");
     for (given, name) in [
@@ -380,8 +380,7 @@ fn names_that_read_as_a_number_or_an_address_are_refused() {
         ("Nova@gpu", "Nova@gpu"),
     ] {
         let started = home.run_facade(&["start", "-d", "--name", given, sh, "-c", "sleep 60"]);
-        let mut said = refusal(name);
-        said[..1].make_ascii_uppercase();
+        let said = refusal(name);
         assert_eq!(
             (stdout(&started), stderr(&started), started.status.code()),
             (

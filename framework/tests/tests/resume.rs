@@ -777,7 +777,8 @@ fn an_agent_an_older_version_named_like_a_number_keeps_its_name() {
     assert_eq!(
         (stderr(&back), back.status.code()),
         (
-            "Error: the name c174 reads as a number or an address; choose another name\n".into(),
+            "Error: The name c174 reads as a number or an address. Choose a different name\n"
+                .into(),
             Some(2)
         )
     );
