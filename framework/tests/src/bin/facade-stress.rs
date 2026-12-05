@@ -40,6 +40,10 @@
 //! again, with another such wait in files named after it, and `--compare <summary> <baseline summary>` writes
 //! `compare.json` beside the first.
 //!
+//! `--fleet-report <folder> <tag>` reads a fleet run, in which a driver agent started agents named
+//! `<tag>-*`, asked each "What is 1+1?" and stopped them, and writes `report.json` and `report.md`
+//! in the folder (see `fleet_report.rs`).
+//!
 //! `--suite relay --home <prepared test home> --workdir <folder> --bin-dir <package>`
 //! uses four configured built-in CLI entries. Use `--levels`, `--relay-seconds`,
 //! `--relay-stall-seconds`, `--relay-idle-seconds`, `--relay-batons`,
@@ -109,6 +113,7 @@ struct Options {
     suite: Option<suites::SuiteOptions>,
     summarize: Option<String>,
     compare: Option<(String, String)>,
+    fleet_report: Option<(String, String)>,
     enter_need_ms: Option<f64>,
 }
 
@@ -122,6 +127,7 @@ fn options() -> Options {
         suite: None,
         summarize: None,
         compare: None,
+        fleet_report: None,
         enter_need_ms: None,
     };
     let mut suite = suites::SuiteOptions {
@@ -266,6 +272,15 @@ fn options() -> Options {
             "--warmup-seconds" => suite.warmup_seconds = number("--warmup-seconds") as u64,
             "--sample-seconds" => suite.sample_seconds = number("--sample-seconds") as u64,
             "--summarize" => options.summarize = args.next(),
+            "--fleet-report" => {
+                let folder = args
+                    .next()
+                    .expect("--fleet-report takes a folder and a tag");
+                let tag = args
+                    .next()
+                    .expect("--fleet-report takes a folder and a tag");
+                options.fleet_report = Some((folder, tag));
+            }
             "--compare" => {
                 let summary = args.next().expect("--compare takes two summaries");
                 let baseline = args.next().expect("--compare takes two summaries");
@@ -662,6 +677,15 @@ fn main() {
         return;
     }
     let mut options = options();
+    if let Some((folder, tag)) = &options.fleet_report {
+        let summary = suites::fleet_report::write(std::path::Path::new(folder), tag)
+            .unwrap_or_else(|error| panic!("the fleet report of {tag} in {folder}: {error:#}"));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).expect("the summary is JSON")
+        );
+        return;
+    }
     if let Some(folder) = &options.summarize {
         let folder = std::path::Path::new(folder);
         let summary = match options.enter_need_ms {
