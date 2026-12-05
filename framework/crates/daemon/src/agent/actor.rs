@@ -1907,6 +1907,7 @@ impl Actor {
         self.admit_viewers();
         self.wake_behind_viewers();
         self.screen_mut().checkpoint_if_due();
+        self.read_frame_before_edit();
     }
 
     fn observes_submission(&self) -> bool {
@@ -2371,28 +2372,34 @@ impl Actor {
     fn read_ready_delivery_output(&mut self) -> std::io::Result<bool> {
         self.terminal.sample_ready_delivery_output()?;
         while self.terminal.delivery_output_pending() && !self.screen().is_full() {
-            // MSG-52. Output past the edit may answer it, so the frame the CLI drew before the
-            // edit is the last that can prove the earlier Enter (MSG-35): the readers see it as it
-            // stands.
-            if self.terminal.delivery_read_reaches_edit() {
-                self.show_held_frame();
-            }
-            // Save the pre-edit state before consuming any frame drawn after that key.
-            if self.terminal.delivery_read_reaches_edit()
-                && self
-                    .delivery_frames
-                    .pending_empty_at
-                    .is_some_and(|frame| self.terminal.delivery_frame_precedes_edit(frame))
-                && self.complete_delivery_frame()
-            {
-                self.delivery_frames.confirm_empty();
-            }
+            self.read_frame_before_edit();
             if self.terminal.try_read_now(MAX_READ_BYTES)?.is_none() {
                 break;
             }
             self.apply_output();
         }
         Ok(!self.terminal.delivery_output_pending())
+    }
+
+    /// MSG-52, MSG-35. Read the last frame before the person's key for either kind of Enter,
+    /// before ordinary reads or the delivery drain can replace it with the key's echo.
+    fn read_frame_before_edit(&mut self) {
+        let delivery = self.terminal.delivery_read_reaches_edit();
+        let submission =
+            self.terminal.output_before_following_edit() == Some(self.terminal.output_position());
+        if !delivery && !submission {
+            return;
+        }
+        self.show_held_frame();
+        if delivery
+            && self
+                .delivery_frames
+                .pending_empty_at
+                .is_some_and(|frame| self.terminal.delivery_frame_precedes_edit(frame))
+            && self.complete_delivery_frame()
+        {
+            self.delivery_frames.confirm_empty();
+        }
     }
 
     fn complete_delivery_frame(&self) -> bool {
@@ -4056,7 +4063,9 @@ impl Actor {
             // removing it. That output may contain a redraw that withdraws confirmation.
             if Self::submission_confirmed(&self.terminal, submission) && self.typist.pasting() {
                 self.type_next();
-                if self.terminal.delivery_output_pending() {
+                // MSG-52. Draining can leave the later frame held; the typist still needs to
+                // consume this Enter's proof after that frame settles.
+                if self.terminal.delivery_output_pending() || self.held_frame_since.is_some() {
                     break;
                 }
             }
@@ -7641,6 +7650,75 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_key_after_a_buffered_empty_frame_cannot_undo_delivery() {
         assert!(edit_while_output_waits(b'x', true).await);
+    }
+
+    async fn key_after_held_submission_frame(
+        home: &Path,
+        empty_before_edit: bool,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, Instant) {
+        let draft = synchronized(&plain_claude_frame("a message", ""));
+        let before_key = plain_claude_frame(if empty_before_edit { "" } else { "a message" }, "");
+        let (mut actor, mut cli, settled) = enter_while_reads_are_paused(home, &draft).await;
+        let deadline = actor.typist.draft_deadline().unwrap();
+        cli.write_output(before_key.as_bytes()).unwrap();
+        actor
+            .terminal
+            .wait_for_queued_output(draft.len() + before_key.len())
+            .await;
+        write_person_bytes(&mut actor, &mut cli, b"x").await;
+        let echo = plain_claude_frame(if empty_before_edit { "x" } else { "a messagex" }, "");
+        cli.write_output(echo.as_bytes()).unwrap();
+        let buffered = draft.len() + before_key.len() + echo.len();
+        actor.terminal.wait_for_queued_output(buffered).await;
+
+        // MSG-52. The recorded failure depends on output order, not on the machine reading
+        // faster than the hold's cap. Keep simulated time still while the ordinary reads run.
+        let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
+        let blocked = tokio::task::spawn_blocking(move || {
+            let _ = clock.recv_timeout(Duration::from_secs(15));
+        });
+        tokio::time::pause();
+        read_held_frames(&mut actor, buffered).await;
+        assert!(actor.held_frame_since.is_some(), "the key echo is held");
+        assert!(
+            settled.borrow().is_none(),
+            "the typist waits for the key echo's frame to settle"
+        );
+        actor.settle_frame();
+        tokio::time::resume();
+        drop(keep_clock);
+        blocked.await.unwrap();
+        (actor, cli, settled, deadline)
+    }
+
+    /// MSG-35, MSG-52. The CLI took the message before the person's key: the held empty frame
+    /// must prove the Enter even when the ordinary read loop next receives the key's draft.
+    #[tokio::test]
+    async fn a_key_after_a_held_empty_frame_cannot_undo_delivery() {
+        let home = crate::test_folder::TestFolder::new("actor-key-after-held-empty");
+        let (actor, _cli, settled, _) = key_after_held_submission_frame(&home, true).await;
+        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("x"));
+        assert!(was_delivered(&settled), "{:?}", settled.borrow().as_ref());
+    }
+
+    /// MSG-35, MSG-37, MSG-52. Reaching the same edit boundary with the message still in the
+    /// held frame supplies no proof of submission, through the existing delivery deadline.
+    #[tokio::test]
+    async fn a_key_after_a_held_draft_frame_does_not_confirm_delivery() {
+        let home = crate::test_folder::TestFolder::new("actor-key-after-held-draft");
+        let (mut actor, _cli, settled, deadline) =
+            key_after_held_submission_frame(&home, false).await;
+        assert_eq!(
+            actor.read_screen_input().draft.as_deref(),
+            Some("a messagex")
+        );
+        assert!(settled.borrow().is_none(), "the Enter has no empty frame");
+        reach_receipt_deadline(&mut actor, deadline).await;
+        let result = settled.borrow();
+        let Some(Settled::Kept(message)) = result.as_ref() else {
+            panic!("the delivery reaches its receipt deadline: {result:?}");
+        };
+        assert_eq!(message.delivery.status, DeliveryStatus::Failure);
     }
 
     #[tokio::test(flavor = "multi_thread")]

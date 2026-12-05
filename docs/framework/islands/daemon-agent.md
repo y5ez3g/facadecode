@@ -77,10 +77,15 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     pending character, sequence or synchronized frame across the Enter boundary. The write receipt
     accounts for the key even when its frames arrived before it. The first following edit ends the
     interval that can confirm the Enter. Frames already in that prefix still count, including an
-    empty frame waiting to be read. Issued Enters retain their output boundaries in input order
-    as later Enters wait or go on. An incomplete control sequence has a provisional boundary
-    until it is classified. A completed terminal report removes that boundary, and any editing
-    key that follows it has its own byte position. An unclassified escape sequence in the input box
+    empty frame waiting to be read. Ordinary output processing and the delivery drain share the
+    reading at that exact edit boundary, for both the person's Enter and an automatic delivery
+    write. A held frame is observed before a later read can replace it with the key's echo (MSG-52).
+    A proved Enter stays pending while the typist waits for a later held frame to settle, so it
+    can consume that proof before the Enter is retired. Issued Enters retain their output
+    boundaries in input order as later Enters wait or go on. An incomplete control sequence has
+    a provisional boundary until it is classified. A completed terminal report removes that
+    boundary, and any editing key that follows it has its own byte position. An unclassified
+    escape sequence in the input box
     defers probes, automatic submission and cleanup. The actor preserves the sequence's original
     input context through later frames, including menus. An active probe keeps arriving keys and
     calls in their original order until it settles. The actor then gives the released keys to
