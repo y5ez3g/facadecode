@@ -24,7 +24,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -95,7 +95,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -229,7 +229,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -306,7 +306,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -377,7 +377,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
@@ -451,7 +451,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
+        "instructions": "You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.\nCall read_messages({\"timeout_seconds\":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).\nYour first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.\nsend_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.\nIf tool search is available, load the Facade Framework tools you need in one search."
       }
     }
   },
