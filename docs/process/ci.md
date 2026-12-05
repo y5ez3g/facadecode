@@ -320,11 +320,31 @@ head of its release branch and published only once that commit is reachable from
 ([REL-18, REL-23](../framework/release/process.md#pre-release)); other tags resolve to an accepted commit reachable from
 protected `main` with eligible source and main evidence. A tag push or manual prepare
 requests work. Both route to the same protected main release workflow and have no signing authority of their
-own. The Facade Extension PR and manual check workflows build unsigned artifacts or use a test certificate.
-Remove the manual `sign` path's production credential access when the protected path takes over.
+own. Facade Extension pull-request checks build unsigned artifacts. The default manual-check source selection and
+the existing product-tag callers retain their behavior.
+Remove the default manual `sign` path's production credential access when the protected path takes over.
 
-Require two approvals bound to distinct immutable records. Before signing, the owner approves the tag,
-source commit and tree, protected workflow revision, verification and build plan, and digests of the
+An owner-authorized signed source verification run uses the explicit `framework_source: source` input of
+[Extension checks](../../.github/workflows/extension-check.yml), through dispatch or a reusable call. Its execution
+guard accepts only a nonempty `refs/heads/release/` or `refs/heads/integration/` calling context. An optional checkout
+ref must be empty, exactly that full branch ref, or exactly the run's forty-digit hexadecimal `GITHUB_SHA`; all other
+choices and refs fail before building or signing. Checkout is pinned to that SHA and HEAD is checked before build
+or signing access and again before recording package evidence. It never falls back to a released Framework.
+The `sign` and `mac_sign` inputs reuse the existing Windows and macOS signing chains, credentials and trust.
+This route produces verification artifacts only; it does not create a tag, release, mirror, store publication or
+main-branch merge, and does not authorize changing signing trust or credentials.
+
+The existing native package receipt binds the actual checkout revision and tree, target, run and attempt, archive
+and VSIX hashes, and the programs recovered from those final packages. The two Framework executables are built
+from the selected source. Windows OpenConsole and conpty are the vendored ConPTY dependency, with their existing
+provenance and verified signatures, not newly compiled Rust programs. Windows records the timestamped signatures
+and each executable/library hash; macOS records its two program hashes, Developer ID/Hardened Runtime verification
+and accepted notarization. A mismatched source, byte sequence or required signature stops verification.
+See [DEV-14](../extension/islands/engineering.md#packaging-and-release) and the
+[native package verifier](../../extension/scripts/native-package-evidence.mjs).
+
+For release publication, require two approvals bound to distinct immutable records. Before signing, the owner
+approves the tag, source commit and tree, protected workflow revision, verification and build plan, and digests of the
 unsigned inputs that the job is about to sign. The signer checks that record, the input digests and current
 main health before requesting production credentials. Limit OIDC credential issuance to the repository,
 protected environment, approved signing workflow and exact protected ref. Use a customized subject when the
