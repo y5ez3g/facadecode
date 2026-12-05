@@ -288,6 +288,9 @@ impl TestHome {
         // Linux test volume, and macOS checks each fresh copy the first time it runs, for a second
         // or more. The tests of the copy path, which release builds take, remove the switch.
         command.env("FACADE_TEST_LINK_PROGRAMS", "1");
+        // Every runner starts as many CLIs at once, whatever its cores (START-63); the tests of
+        // the queue set their own limit.
+        command.env("FACADE_TEST_START_LIMIT", "32");
         command
     }
 
