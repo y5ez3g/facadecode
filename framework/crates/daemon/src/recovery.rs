@@ -801,6 +801,7 @@ impl Daemon {
                     reason: DeliveryFailure::Ended,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
+                    seen: None,
                 };
                 self.messages.settle(&numbers, ended);
             }

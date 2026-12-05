@@ -1381,8 +1381,10 @@ fn a_late_paste_is_erased_before_the_next_message() {
     );
 }
 
-/// MSG-23, MSG-29 and SHELL-18. An unreadable composer can hold more than one send. The
+/// MSG-23, MSG-29, MSG-53 and SHELL-18. An unreadable composer can hold more than one send. The
 /// sender and the person viewing status can see the cause, and delivery resumes when it opens.
+/// The sender also learns what Facade Framework saw, the CLI hiding its cursor, and the daemon
+/// logs it.
 #[test]
 fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     let home = TestHome::new("unrecognized-composer");
@@ -1412,9 +1414,25 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     let shell = home.run_facade(&["send", "-w", "-t", "2", "worker", "a Shell send"]);
     assert!(!shell.status.success());
     assert!(
-        stderr(&shell).contains("Facade could not recognize its message input."),
+        stderr(&shell).contains(
+            "Facade Framework could not recognize its message input: the CLI showed no cursor.\n  \
+             Tip: "
+        ),
         "{}",
         stderr(&shell)
+    );
+    // MSG-53: the daemon logs the failure with what the input showed, the CLI and the screen
+    // record to look at.
+    let warning = format!(
+        "failed (input_unknown): input {}; cli fake; screen ",
+        input["evidence"].as_str().unwrap()
+    );
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home.daemon_log().lines().any(
+            |line| line.contains("#command_line m1 to #") && line.contains(&warning)
+        )),
+        "{}",
+        home.daemon_log()
     );
 
     let mut guest = McpTestClient::open_guest(&home, "claude", &[]);
@@ -1430,8 +1448,10 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
             inbox["data"]["messages"].as_array().is_some_and(|rows| {
                 rows.iter().any(|row| {
                     row["text"].as_str().is_some_and(|text| {
-                        text.contains("input was not recognized as empty")
-                            && text.contains("Check the recipient's terminal before resending.")
+                        text.contains(
+                            "input could not be confirmed as empty before the deadline \
+                             (the CLI showed no cursor)",
+                        ) && text.contains("Check the recipient's terminal before resending.")
                     })
                 })
             })

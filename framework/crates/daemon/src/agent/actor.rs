@@ -2731,6 +2731,21 @@ impl Actor {
         self.read_input_box(false)
     }
 
+    /// Logs a warning for each message the typist settled as failed, with what the input shows
+    /// now and where the screen log has it (MSG-53).
+    fn log_failed_deliveries(&mut self) {
+        let failures = self.typist.take_failures();
+        if failures.is_empty() {
+            return;
+        }
+        let evidence = self.read_screen_input().info.evidence;
+        let cli = self.typist.cli().unwrap_or_default();
+        let screen = self.screen().log_place();
+        for failure in failures {
+            log("warn", &failure.line(&self.id, &evidence, cli, screen));
+        }
+    }
+
     fn read_input_box(&self, untouched_input: bool) -> BoxReading {
         read_box(
             self.input_rule,
@@ -2983,6 +2998,7 @@ impl Actor {
         let mut step = self
             .typist
             .step(now, written, queued, modes, writes, &observe);
+        self.log_failed_deliveries();
         let still_probing = self.typist.probing();
         if still_probing && !step.write.is_empty() {
             if self.typist.probe_is_erasing() {
@@ -3510,6 +3526,7 @@ impl Actor {
             self.give_typist(held.input);
         }
         self.typist.fail_all(self.terminal.input_through(), why);
+        self.log_failed_deliveries();
         self.typist_at = None;
         if self.readiness.readies_tools() {
             self.ready_at = Some(Instant::now());

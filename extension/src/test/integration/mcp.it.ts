@@ -576,7 +576,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			])).content('send_message');
 			await expectSent(third, childAlias, target);
 			const unknown = await failedDelivery(alias, target, third.data.id);
-			assert.match(unknown, /input was not recognized as empty until the deadline/);
+			assert.match(unknown, /input could not be confirmed as empty before the deadline/);
 			assert.ok(unknown.includes('Facade withdrew the message.'), unknown);
 		} finally {
 			fs.rmSync(quirks, { force: true });

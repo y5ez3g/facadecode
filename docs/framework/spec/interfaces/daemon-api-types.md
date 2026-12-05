@@ -191,12 +191,14 @@ guide says.
 | <a id="delivery"></a>`Delivery` | | object | | What became of a message. |
 | | `status` | `DeliveryStatus` | yes | `pending` while the message is being delivered, then `success` or `failure`. |
 | | `reason` | `DeliveryFailure` | no | Why it was not delivered. Omitted unless it failed. |
+| | `seen` | `DeliverySeen` | no | What Facade Framework saw of the recipient's input: why it could not recognize the input, or what the input showed after Enter. Omitted when there is nothing to add. |
 | | `text_written` | `TextWritten` | yes | How much of the message reached the recipient's terminal. |
 | | `enter_written` | `boolean` | no | Whether the message's submission key (Enter or Tab) reached the recipient's terminal. Omitted when the write outcome is unknown, for example when the key was still queued at the deadline or a restart interrupted delivery. |
 | | `deadline` | `string` | no | When a pending delivery fails if the message is not delivered by then. Omitted once it is settled. |
 | | `delivered_via` | `DeliveredVia` | no | How the message was delivered. Omitted unless it was. |
 | | `delivered_at` | `string` | no | When the message was delivered. Omitted unless it was. |
 | <a id="deliveryfailure"></a>`DeliveryFailure` | | `'ended' \| 'input_draft' \| 'input_interaction' \| 'input_unknown' \| 'timeout' \| 'submission_unconfirmed' \| 'interaction_after_write' \| 'unsupported'` | | Why a message was not delivered. |
+| <a id="deliveryseen"></a>`DeliverySeen` | | `'cli_starting' \| 'redrawing' \| 'no_cursor' \| 'hint_or_draft' \| 'unknown_layout' \| 'line_break' \| 'draft_kept'` | | What Facade Framework saw of a recipient's input when a delivery failed or waits. |
 | <a id="deliverystatus"></a>`DeliveryStatus` | | `'pending' \| 'success' \| 'failure'` | | The state of a message's delivery. |
 | <a id="emptyresult"></a>`EmptyResult` | | `Record<string, never>` | | An empty success result: `{}`. |
 | <a id="endreason"></a>`EndReason` | | `'terminal_closed'` | | Why an exit has no code or signal. |

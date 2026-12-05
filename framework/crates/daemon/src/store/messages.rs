@@ -40,7 +40,7 @@ const COLUMNS: &str = "number, \"from\", from_name, \"to\", text, reply_to, at, 
                        text_written, enter_written, deadline, delivered_via, delivered_at, paste, \
                        from_window, call_id, result_owed, result, human_windows, \
                        from_machine_id, reply_to_machine_id, result_owed_machine_id, withdrawn, \
-                       command_line_reply, notify_failure";
+                       command_line_reply, notify_failure, seen";
 
 /// Creates the table and its indexes. `messages_undelivered` lets reads scan only messages that
 /// are still waiting.
@@ -115,6 +115,12 @@ pub(super) fn migrate_command_line_replies(connection: &Connection) -> rusqlite:
 pub(super) fn migrate_failure_notices(connection: &Connection) -> rusqlite::Result<()> {
     connection
         .execute_batch("ALTER TABLE messages ADD COLUMN notify_failure INTEGER NOT NULL DEFAULT 0;")
+}
+
+/// MSG-53, STORE-5: what Facade Framework saw of the recipient's input, so that a replayed
+/// request gets the same delivery as the first.
+pub(super) fn migrate_delivery_seen(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE messages ADD COLUMN seen TEXT;")
 }
 
 pub(super) fn migrate_paste_evidence(connection: &Connection) -> rusqlite::Result<()> {
@@ -368,6 +374,7 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
     let number: i64 = row.get("number")?;
     let reply_to: Option<i64> = row.get("reply_to")?;
     let reason: Option<String> = row.get("reason")?;
+    let seen: Option<String> = row.get("seen")?;
     let via: Option<String> = row.get("delivered_via")?;
     let paste: Option<i64> = row.get("paste")?;
     let result_owed: Option<i64> = row.get("result_owed")?;
@@ -392,6 +399,7 @@ fn read_message(row: &Row) -> rusqlite::Result<KeptMessage> {
     let delivery = Delivery {
         status: named(row.get("status")?)?,
         reason: reason.map(named).transpose()?,
+        seen: seen.map(named).transpose()?,
         text_written: named(row.get("text_written")?)?,
         enter_written: row.get("enter_written")?,
         deadline: row.get("deadline")?,
@@ -459,7 +467,8 @@ fn write(
         &format!(
             "INSERT INTO messages ({COLUMNS}, request_id, request_window_id) VALUES
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, NULL, ?15, ?16,
-              NULL, ?17, NULL, NULLIF(?18, (SELECT machine_id FROM machine)), ?19, NULL, 0, ?20, ?21, ?22, ?23)"
+              NULL, ?17, NULL, NULLIF(?18, (SELECT machine_id FROM machine)), ?19, NULL, 0, ?20, ?21,
+              ?22, ?23, ?24)"
         ),
         params![
             number,
@@ -483,6 +492,7 @@ fn write(
             message.reply_to_machine_id,
             message.command_line_reply,
             notify_failure,
+            delivery.seen.as_ref().map(name),
             request.map(|request| request.id),
             request.and_then(|request| request.caller_window_id),
         ],
@@ -697,7 +707,7 @@ fn write_delivery(
     let changed = connection.execute(
         &format!(
             "UPDATE messages SET status = ?2, reason = ?3, text_written = ?4, enter_written = ?5, \
-             deadline = ?6, delivered_via = ?7, delivered_at = ?8, \
+             deadline = ?6, delivered_via = ?7, delivered_at = ?8, seen = ?9, \
              result_owed = CASE WHEN ?2 = 'success' THEN NULL ELSE result_owed END, \
              result_owed_machine_id = CASE WHEN ?2 = 'success' THEN NULL ELSE result_owed_machine_id END \
              WHERE number = ?1 AND withdrawn = 0 AND private_receipt = 0 AND ({condition})"
@@ -711,6 +721,7 @@ fn write_delivery(
             delivery.deadline,
             delivery.delivered_via.as_ref().map(name),
             delivery.delivered_at,
+            delivery.seen.as_ref().map(name),
         ],
     )?;
     Ok(changed == 1)
@@ -1564,6 +1575,7 @@ mod tests {
         Delivery {
             status: DeliveryStatus::Success,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: None,

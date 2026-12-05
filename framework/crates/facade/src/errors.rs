@@ -20,7 +20,9 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::Cut;
 use facade_base::model::error::ProgramNotOnPath;
 use facade_base::model::machine::{ExecutionOutcome, Unreached};
-use facade_base::model::message::{DeliveredVia, DeliveryFailure, DeliveryStatus};
+use facade_base::model::message::{
+    DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus,
+};
 use facade_base::model::terminal::display_line;
 use serde::de::DeserializeOwned;
 
@@ -1008,7 +1010,7 @@ pub(crate) fn delivery_receipt(
         {
             return Err(Problem::Operation(format!(
                 "Could not confirm delivery of {id} to {target}.\n{}\n{check}.",
-                facade_base::model::message::UNCONFIRMED_SUBMISSION
+                after_enter(delivery)
             )));
         }
         Some(DeliveryFailure::SubmissionUnconfirmed) => {
@@ -1039,9 +1041,17 @@ pub(crate) fn delivery_receipt(
                 "The guest did not read its inbox before the delivery deadline.".into()
             }
         }
-        Some(DeliveryFailure::InputUnknown) => {
-            format!("Facade could not recognize its message input.\n{check}, then try again.")
-        }
+        // MSG-53: what Facade Framework saw completes the sentence.
+        Some(DeliveryFailure::InputUnknown) => match delivery.seen.and_then(DeliverySeen::words) {
+            Some(seen) => format!(
+                "Facade Framework could not recognize its message input: {seen}.\n  \
+                 Tip: {check}, then try again."
+            ),
+            None => format!(
+                "Facade Framework could not recognize its message input.\n  \
+                 Tip: {check}, then try again."
+            ),
+        },
         Some(DeliveryFailure::Timeout) => {
             format!(
                 "The delivery deadline passed before its terminal was ready.\n{check}, then try again."
@@ -1052,6 +1062,16 @@ pub(crate) fn delivery_receipt(
     Err(Problem::Operation(format!(
         "Could not deliver {id} to {target}. {detail}"
     )))
+}
+
+/// What the input of an unconfirmed submission showed after Enter, where Facade Framework saw it
+/// (MSG-53).
+fn after_enter(delivery: &Delivery) -> &'static str {
+    match delivery.seen {
+        Some(DeliverySeen::LineBreak) => "Its CLI took Enter as a line break.",
+        Some(DeliverySeen::DraftKept) => "Its input still showed the message.",
+        _ => facade_base::model::message::UNCONFIRMED_SUBMISSION,
+    }
 }
 
 /// Preserves Facade Framework's lookup diagnostic and adds a command where it can help.
