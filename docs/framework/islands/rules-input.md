@@ -36,6 +36,20 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     and an open synchronized update. For automatic delivery the daemon also supplies whether the
     input is untouched.
   - Each mechanism (`frame`, `prompt`, `editor`, `box`, `prompt_row`) knows only the layout its CLI was recorded drawing. Any other screen reads `unknown`, or `interaction` when one of the rule's menus or questions shows.
+  - A row of only rules, blocks, background color or scattered dim or colored dots shows nothing a
+    person or the CLI wrote. Every mechanism counts it as blank where it expects a blank row, and
+    leaves dots scattered after the cursor on its row out of the box, each at least two blank cells
+    from any other glyph (MSG-53). Codex 0.174.0 draws such rules in place of blank rows where its
+    terminal's colors are unknown, and such dots while it starts. A rule a person typed into the
+    input is still text.
+  - A box that misses one of its rules or borders still reads where the cursor places it: a caret that shows, or,
+    for a frame rule with `hidden_cursor_in_frame`, the hidden cursor on the prompt row. A blank or decorated row
+    stands in the missing rule's place. The rule's menus and questions read first, and an uncertain row is probed as
+    in a complete box. Without its lower rule, a box ends at its first blank row, and only the CLI's footer, one
+    block of rows, may stand under it; more could be the rest of a draft whose next line is empty. Pi's editor
+    without its lower rule reads only when it is empty, Copilot's editor, with its rail or its rules, needs a
+    visible cursor, and OpenCode's bar on every row bounds its box, so a blank row may stand where a border is
+    missing (MSG-53).
   - Menu patterns match logical lines. Terminal-wrapped rows are joined before matching, and
     regular expressions see the lines without trailing ASCII spaces. Patterns for exact text
     can also account for continuation indentation the CLI draws itself. Leading columns,
@@ -84,9 +98,13 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     as well, as Pi cuts its footer first, and unknown over a whole footer, never usable. Over a whole
     footer, an extension's rows or a footer of more rows may have taken the keys' place, and Pi's own
     input can stand under such rows too.
-    The question fallback skips a closing rule when `transcript_notice` matches the rows from
-    the previous rule or the viewport's first row. Pi recognizes the full `Package Updates Available`
-    notice and its `Packages:` list when that list starts the viewport (TERM-56, MSG-29).
+    The question fallback, and the editor's upper rule, skip a rule that closes a notice in the
+    transcript: `transcript_notice` matches the rows from the previous rule or the viewport's first
+    row. Pi recognizes its `Package Updates Available` notice with its `Packages:` list, or the
+    list's last items alone once the notice's first rows have scrolled out of view, as its closing
+    rule can still stand above a reply (TERM-56, MSG-29). A rule on the viewport's first row may
+    close something out of view, so the fallback reads it as unknown. Rows that a notice or a rule
+    adds between the question and the editor are passed over.
   - Muse Code's frame also scrolls without a mark (`scrolls_unmarked`), its prompt row with the
     draft's first rows. A frame without its prompt row is then a draft cut above, as Pi's cut editor
     is, where it ends in the cursor's row, behind the text, and no menu shows.
@@ -101,21 +119,25 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     rules. The frame rule's `sides` names them, `left` in the column where the upper rule starts
     and `right` in the one where it ends, and the reader blanks them on every row down to the lower
     rule before it reads the frame; the right end is found from the back of the row. Its
-    `waiting_above` matches the `Starting session…` spinner row above the box: while it shows, an
-    empty or uncertain input reads `unknown`, as Qoder's does.
+    `waiting_above` matches the `Starting session…` spinner row above the box, which blank or
+    decorated rows or a notice may part from the box: while it shows, an empty or uncertain input
+    reads `unknown`, as Qoder's does.
   - Copilot's complete editor can show `Working`, `Executing` or `Running`. Its native pulse rotates
     through ●, ◉, ◎ and ○. The footer requires `ctrl+c interrupt`. Before that hint Copilot can
     draw an integer byte count with or without `B`, a size with a binary unit, or no count. It can
-    leave extra spaces before the interrupt hint.
+    leave extra spaces before the interrupt hint. Its `live_notice`, `Please use /login to sign in to
+    use Copilot`, reads as an `auth` wait wherever it stands above the editor's upper rule, on one
+    whole row or wrapped at word breaks over the rows right above.
   - Kiro's initialization hint keeps automatic input unavailable. Its colored Working and ready
     hints use the reversible space probe to distinguish a usable composer from a draft. A fresh
     drawing of the native Working hint after Enter can confirm that the CLI cleared the submitted
     draft, even as the elapsed time in the hint changes.
   - Devin uses `❭` inside its two-rule frame. Qoder sets `hidden_cursor_in_frame` and can use
     the hidden terminal cursor without an inverse cell when its position is inside the complete
-    input frame, at or after the input column. Both colored hints still need the reversible
+    input frame, or on the prompt row of a frame that misses one of its rules, at or after the
+    input column. Both colored hints still need the reversible
     space probe to distinguish them from a draft.
-    Claude Code uses the same complete-frame check when losing focus removes its inverted cell.
+    Claude Code uses the same check when losing focus removes its inverted cell.
     Claude's upper rule can carry a history label after three dashes or a session or custom agent
     name before the single dash at the right edge. The prompt and lower rule still identify the
     complete frame.
@@ -123,9 +145,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     a recognized menu takes precedence over a frame behind it while the cursor remains hidden.
   - Qoder's terminal setup reads as an interaction for either selected choice when the
     `↑↓ navigate · Enter select` footer follows within three rows.
-  - Qoder's `waiting_above` matches its resume spinner, divider and mode strip on consecutive
-    physical rows immediately above the input frame. While they show, an empty or uncertain input
-    reads `unknown` without a Space probe. A recognized draft still reads `draft`.
+  - A frame rule's `waiting_above` names the CLI's mark that it is still preparing its input, then
+    the CLI's own rows that stand between the mark and the upper rule. The mark fills a whole row;
+    blank and decorated rows and a notice of up to two rows may stand among the rows under it, and a
+    mark further up belongs to the transcript. Qoder's names its resume spinner, then its divider and
+    mode strip. While they show, an empty or uncertain input reads `unknown` without a Space probe.
+    A recognized draft still reads `draft`.
   - Kiro sets `drawn_cursor` on its prompt-row rule. While the terminal cursor is
     hidden, a single inverse cell at or after the input start of a prompt row or one of its
     wrapped rows supplies the cursor position for the input reading and the space probe. With zero
@@ -177,7 +202,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     The screen reader confirmation shows the current choice, another answer, and the navigation footer.
   - Pi draws startup tool download notices above its editor before the submit handler is ready.
     The editor reads `unknown` while a styled download notice is newer than that tool's
-    installation or failure notice. Pi keeps those notices in the transcript after startup.
+    installation or failure notice. Where the screen shows no dim text at all, its dim text came out
+    plain, so a plain download notice counts too. Pi keeps those notices in the transcript after startup.
   - Codex's `prompt` input accepts `›` and its `alternate_prompt`, `»` at Ultra effort.
     The updater menu reads `interaction` when the selected `Update now` row has the
     `enter continue · esc skip` footer within five rows. This also covers the wrapped option
@@ -207,7 +233,7 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - An open synchronized update reads `unknown`. A reader using the terminal cursor's position
     returns `unknown` when that position is off screen. While that cursor is hidden, readers
     require an inverse cell at its position unless the rule identifies a drawn caret or permits
-    a hidden caret in a complete frame.
+    a hidden caret in a frame: in a complete one, or on the prompt row of one that misses a rule.
   - Colored text alone where the input starts could be a hint or a draft. Claude can also draw hints without styling. For automatic delivery to a fresh input that has received no external edits, the reader marks a single unstyled row at the input start as `unknown` and unsure. Ordinary input reads identify that writing as a draft. A dim hint or a mode placeholder shown above its footer counts as empty while the cursor is where the input starts.
     A frame rule's `dim_cursor_hint` gives the full text of a single-row hint with its first glyph inverted by the cursor and its remaining glyphs dim.
     A frame or prompt-row rule's `submission_hint` matches a colored hint in a fresh, complete composer after the submission key. The typist uses the hint to confirm that submission.
@@ -347,9 +373,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
 
 - **Files.** `framework/crates/rules/src/input/mod.rs`, `input/paste.rs`, `input/probe.rs`, and the `input` and
   `paste` sections of `framework/rules/<cli>.json`, which `lib.rs` checks as it reads them.
-- **Tests.** `cargo test --locked -p facade-rules --test input` from `framework/`, with the CLI's recorded screens.
-  A reader change for a real CLI needs that CLI's real-terminal acceptance as
-  [acceptance](../quality/acceptance.md) describes, at the width where the screen was seen.
+- **Tests.** `cargo test --locked -p facade-rules --test input --test input_variants` from `framework/`, with the
+  CLI's recorded screens. `input_variants` reads every recorded screen again under each variation of its look
+  (MSG-53); a new screen joins it by being recorded. A reader change for a real CLI needs that CLI's real-terminal
+  acceptance as [acceptance](../quality/acceptance.md) describes, at the width where the screen was seen.
 - **Docs.** This page; the [messaging spec](../spec/messaging.md) when what a sender sees changes.
 
 ### Pitfalls

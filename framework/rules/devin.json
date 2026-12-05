@@ -31,7 +31,7 @@
 			},
 			{
 				"selected": "^/ (?:Type to search|\\S.*)$",
-				"hint": { "pattern": "^↑↓ select · (?:shift\\+←/→ move cursor · )?opt\\+p pin · ↵ confirm · opt\\+↵ this session only · esc cancel$", "within": 20 }
+				"hint": { "pattern": "^↑↓ select · (?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · ↵ confirm · (?:opt|alt)\\+↵ this session only · esc cancel$" }
 			},
 			{ "selected": "^ *[›>] +[0-9]+\\.? +\\S", "next": "^ +[0-9]+\\.? +\\S" },
 			{ "selected": "^ *[○●] /\\S", "next": "^ +/\\S" }

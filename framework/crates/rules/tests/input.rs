@@ -353,7 +353,15 @@ fn claude_focus_out_keeps_the_complete_input_frame_readable() {
     assert_eq!(draft.info.state, InputState::Draft);
     assert_eq!(draft.draft.as_deref(), Some("person's draft"));
 
+    // MSG-53. Without its lower rule, the hidden cursor on the prompt row still places the frame,
+    // and the draft still reads as a draft.
     screen.feed(b"\x1b[23;1H\x1b[2K\x1b[22;3H");
+    let cut = read_box(input, &screen.view());
+    assert_eq!(cut.info.state, InputState::Draft);
+    assert_eq!(cut.draft.as_deref(), Some("person's draft"));
+
+    // A hidden cursor off the prompt row places no frame that misses a rule.
+    screen.feed(b"\x1b[24;3H");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
 
@@ -588,6 +596,14 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
     screen.feed(b"\x1b[?25l\x1b[15;1H Session only. Copilot Fusion chooses a model;");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
     screen.feed("\x1b[30;1H ctrl+x → m manage · enter to select · esc to cancel".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+    // MSG-53. Copilot wraps its footer itself, at a point that moves with the status before
+    // it, so `esc to cancel` can break at either space.
+    screen.feed("\x1b[29;1H ctrl+x → m manage · enter to select · esc".as_bytes());
+    screen.feed("\x1b[30;1H\x1b[2K to cancel".as_bytes());
     assert_eq!(
         read_input(input, &screen.view()).state,
         InputState::Interaction
