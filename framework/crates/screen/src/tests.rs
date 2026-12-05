@@ -1466,3 +1466,55 @@ fn a_widened_emoji_keeps_to_the_margins() {
     assert_eq!(screen.cursor(), (4, 0));
     assert_eq!(screen.text(1), vec!["x❤\u{fe0f}|"]);
 }
+
+/// MSG-52. A screen that holds frame ends shows a reader the frame a read ended on outside a
+/// synchronized update only when the caller settles it, also when the read stopped inside a
+/// sequence. More output continues that frame. A read that leaves an update open holds nothing,
+/// output that ends by closing an update is seen at once, and other screens see each at once.
+#[test]
+fn a_frame_a_read_ended_waits_for_the_caller() {
+    let mut screen = Screen::new(40, 5, 0);
+    screen.hold_frame_ends();
+    let mut seen = Vec::new();
+    let mut observe = |event: InputEvent<'_>| {
+        if let InputEvent::Frame(screen, CursorRowWrites::Current, end) = event {
+            seen.push((screen.text(1).join("\n"), end));
+        }
+    };
+    screen.feed_observing(b"\r\x1b[2Khalf", Some(&mut observe));
+    assert!(screen.holds_frame());
+    screen.feed_observing(b" and\x1b[", Some(&mut observe));
+    assert!(screen.holds_frame());
+    screen.feed_observing(b"0m the rest", Some(&mut observe));
+    assert!(screen.holds_frame());
+    screen.settle_frame(&mut observe);
+    assert!(!screen.holds_frame());
+    screen.settle_frame(&mut observe);
+    screen.feed_observing(b"\x1b[?2026h\r\x1b[2Kclo", Some(&mut observe));
+    assert!(!screen.holds_frame());
+    screen.feed_observing(b"sed\x1b[?2026l", Some(&mut observe));
+    assert!(!screen.holds_frame());
+    screen.feed(b" unobserved");
+    assert!(!screen.holds_frame());
+    // The half frame is never seen. A synchronized update that begins after the writes shows their
+    // frame again first, as it does after any frame left at a read's end.
+    assert_eq!(
+        seen,
+        [
+            ("half and the rest".to_string(), FrameEnd::OutputBoundary),
+            ("half and the rest".to_string(), FrameEnd::OutputBoundary),
+            ("closed".to_string(), FrameEnd::SynchronizedUpdate),
+        ]
+    );
+
+    let mut other = Screen::new(40, 5, 0);
+    let mut frames = 0;
+    let mut count = |event: InputEvent<'_>| {
+        if matches!(event, InputEvent::Frame(..)) {
+            frames += 1;
+        }
+    };
+    other.feed_observing(b"\r\x1b[2Kshown", Some(&mut count));
+    assert!(!other.holds_frame());
+    assert_eq!(frames, 1);
+}
