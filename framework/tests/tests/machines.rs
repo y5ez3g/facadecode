@@ -5344,7 +5344,7 @@ fn an_unwaited_peer_failure_reports_one_qualified_notice_after_retry() {
     if withdrawn {
         assert!(text.contains("resend"), "{read}");
     } else {
-        assert!(text.contains("terminal before retrying"), "{read}");
+        assert!(text.contains("terminal before resending"), "{read}");
     }
     assert!(peer.submitted_messages().is_empty());
 }
@@ -6064,7 +6064,7 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     let title = format!("child ({address}), which you started, waits for permission.");
     let report_seconds = 30;
     let detail_text = format!(
-        "It has waited {report_seconds} seconds. Use `read_screen` to read its screen, then `press_keys` or `type_text` to respond."
+        "It has waited {report_seconds} seconds. Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond."
     );
     assert_eq!(row["from"], "facade", "{row}");
     assert_eq!(row["text"], format!("{title}\n{detail_text}"), "{row}");

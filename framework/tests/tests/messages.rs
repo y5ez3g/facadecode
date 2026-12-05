@@ -1430,7 +1430,7 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
             inbox["data"]["messages"].as_array().is_some_and(|rows| {
                 rows.iter().any(|row| {
                     row["text"].as_str().is_some_and(|text| {
-                        text.contains("input was not recognized as empty")
+                        text.contains("input could not be confirmed as empty")
                             && text.contains("Check the recipient's terminal before resending.")
                     })
                 })

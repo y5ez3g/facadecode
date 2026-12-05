@@ -330,9 +330,9 @@ fn prompt(host: &str) -> String {
 /// The delivery facts in the result of a prompt the child ended before receiving.
 fn ended_result_prefix(host: &str) -> String {
     format!(
-        "🔔 Facade (cannot reply) · child (a2@{host}) has started.\nIts Facade tools are unavailable: its CLI \
-         ended.\nYour prompt m1@{host} could not be delivered. Nothing was entered in the \
-         terminal.\na2@{host} ended before the message was delivered."
+        "🔔 Facade (cannot reply) · child (a2@{host}) has started.\nIts Facade Framework tools are \
+         unavailable: its CLI ended.\nYour prompt m1@{host} could not be delivered. Nothing was \
+         entered in the terminal.\na2@{host} ended before the message was delivered."
     )
 }
 
@@ -699,7 +699,7 @@ fn a_failure_result_read_before_it_is_typed_is_never_typed() {
     assert!(text.contains("Nothing was entered"), "{read}");
     assert!(text.contains("no recorded session to resume"), "{read}");
     assert!(
-        text.contains("Read its screen before starting it again"),
+        text.contains("Use `read_screen` to inspect its terminal before starting a new agent"),
         "{read}"
     );
     home.release_gate("before-result-delivery");
