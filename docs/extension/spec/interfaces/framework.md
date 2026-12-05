@@ -168,7 +168,7 @@ For example, a rename while Facade Framework restarts says
 - A newer build takes over. The window answers `closing`, connects to the new build, and asks for its watches again;
   a rename sent meanwhile, refused as `upgrading`, is sent again and succeeds.
 - Facade Framework on this machine shares no daemon API version with the window. The window says
-  `Facade Framework on this machine is a different version. Update Facade Extension, then reload the window.`
+  `Facade Code cannot connect to its background service because their versions are incompatible. Please update the Facade Code extension, then reload the window.`
 
 ### Why it works this way
 

@@ -9,22 +9,22 @@
 	"properties": {
 		"$schema": {
 			"type": "string",
-			"description": "The editor uses this schema URI. Facade Framework checks that the value is a string."
+			"description": "The schema URI used by the editor. Facade Framework requires this value to be a string."
 		},
 		"yolo": {
 			"type": "boolean",
 			"default": true,
-			"markdownDescription": "With `true`, Facade Framework handles CLI approvals and directory trust prompts, disables the CLI sandbox where supported, and lets MCP callers reach all agents across connected machines. With `false`, each CLI keeps its own approvals and sandbox, and MCP callers reach only their entire creation tree. Facade Framework tools need no approval in either mode. Changes apply to managed agents on start or Resume and to Guests when they connect."
+			"markdownDescription": "When `true` (default), managed agents use each CLI's no-approval mode, with sandboxing disabled where supported. Facade Framework also handles supported directory trust prompts during unattended starts. MCP tools can reach all agents across connected machines.\n\nWhen `false`, each CLI keeps its own approval and sandbox settings. MCP tools can reach only agents in the caller's creation tree: its root agent and all descendants. Agents started by an agent with YOLO off also keep YOLO off. Facade Framework tools are preapproved where supported in either mode.\n\nChanges take effect when a managed agent starts or resumes, or when a guest connects."
 		},
 		"names": {
 			"type": "array",
 			"items": { "type": "string", "pattern": "\\S" },
-			"markdownDescription": "Names for agents and Guests without a name. Facade Framework picks a name at random, preferring names unused in `facade list` and allowing duplicates when all names are in use."
+			"markdownDescription": "Names assigned to agents and guests when no name is provided. Facade Framework picks a random name, preferring names unused in `facade list`. Names may repeat when all are in use. Omit this setting or use an empty list to use the built-in names."
 		},
 		"clis": {
 			"type": "object",
 			"default": {},
-			"markdownDescription": "The CLIs New Agent offers, by name. A built-in's name (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) changes that built-in; any other name adds a CLI, which needs a `type`. Each entry stands alone.",
+			"markdownDescription": "CLI entries available in New Agent. Use a built-in ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, `copilot`) to configure that CLI. To add another entry, choose a new name and set its `type`. Entries do not inherit settings from one another.",
 			"properties": {
 				"claude": { "$ref": "#/definitions/claude", "markdownDescription": "Claude Code." },
 				"codex": { "$ref": "#/definitions/codex", "markdownDescription": "Codex." },
@@ -41,7 +41,7 @@
 			},
 			"propertyNames": {
 				"pattern": "^(?:(?:claude|codex|agy|muse|opencode|pi|devin|grok|kiro-cli|qoder|omp|copilot)|(?!(?:[cC][lL][aA][uU][dD][eE]|[cC][lL][aA][uU][dD][eE] [cC][oO][dD][eE]|[cC][oO][dD][eE][xX]|[aA][gG][yY]|[aA][nN][tT][iI][gG][rR][aA][vV][iI][tT][yY]|[mM][uU][sS][eE]|[mM][uU][sS][eE] [cC][oO][dD][eE]|[oO][pP][eE][nN][cC][oO][dD][eE]|[pP][iI]|[dD][eE][vV][iI][nN]|[gG][rR][oO][kKK]|[gG][rR][oO][kKK] [bB][uU][iI][lL][dD]|[kKK][iI][rR][oO]-[cC][lL][iI]|[kKK][iI][rR][oO]|[qQ][oO][dD][eE][rR]|[oO][mM][pP]|[oO][hH] [mM][yY] [pP][iI]|[cC][oO][pP][iI][lL][oO][tT]|[gG][iI][tT][hH][uU][bB] [cC][oO][pP][iI][lL][oO][tT] [cC][lL][iI])$)(?=[\\s\\S]*[^\\s\\p{Cf}])(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cc}]*)$",
-				"patternErrorMessage": "Use at least one visible character. Avoid leading or trailing spaces, control characters, and names or IDs that match a built-in CLI, regardless of case."
+				"patternErrorMessage": "Use a name with at least one visible character, no leading or trailing spaces, and no control characters. New entries cannot reuse a built-in CLI name or ID, even with different capitalization."
 			},
 			"additionalProperties": { "$ref": "#/definitions/added" },
 			"defaultSnippets": [
@@ -77,38 +77,38 @@
 		"program": {
 			"type": "string",
 			"pattern": "\\S",
-			"markdownDescription": "One program, not a shell command line: a name without a slash is found on PATH; otherwise an absolute path, `~/...`, or a path from the agent's folder. Left out, the type's own command on PATH."
+			"markdownDescription": "The executable to run. Use a name on PATH, an absolute path, `~/...`, or a path relative to the agent's working folder. Put arguments in `args`. Built-in CLI types use their default executable if none is specified; `custom` entries must specify one."
 		},
 		"legacyCommand": {
 			"allOf": [{ "$ref": "#/definitions/program" }],
-			"deprecationMessage": "Use program for this executable.",
+			"deprecationMessage": "Use program instead of command to set the executable.",
 			"doNotSuggest": true
 		},
 		"programFields": {
 			"not": { "required": ["program", "command"] },
-			"errorMessage": "program conflicts with command. Keep program."
+			"errorMessage": "Both program and command are set. Remove command and keep program."
 		},
 		"args": {
 			"type": "array",
 			"items": { "type": "string" },
 			"default": [],
-			"markdownDescription": "Facade Framework passes arguments in order as written, without shell expansion. It rejects flags it manages for approvals, sandboxing (`yolo`), model, effort, the working folder, the session, or the first task."
+			"markdownDescription": "Arguments passed to the CLI in the order listed, without shell expansion. Do not include options that Facade Framework manages for approvals, sandboxing (`yolo`), model, effort, the working folder, the session, or the initial task."
 		},
 		"env": {
 			"type": "object",
 			"default": {},
 			"additionalProperties": { "type": ["string", "null"] },
-			"markdownDescription": "A string sets an environment variable and `null` removes it. `${env:NAME}` reads NAME from the initiator's environment for a local launch, or from the destination machine's login environment for a remote launch. The referenced variable must exist."
+			"markdownDescription": "Use a string to set an environment variable or `null` to remove it. For local starts, `${env:NAME}` reads `NAME` from the environment of the process starting the agent. For remote starts, it reads from the destination machine's login environment. The referenced variable must exist."
 		},
 		"model": {
 			"type": "string",
 			"pattern": "\\S",
-			"markdownDescription": "The model new agents use where a start names none. Left out, the CLI's own configuration decides."
+			"markdownDescription": "The default model for new agents. A model set at startup takes priority. If neither is set, the CLI uses its own configuration."
 		},
 		"enabled": {
 			"type": "boolean",
 			"default": true,
-			"markdownDescription": "`false`: not offered in New Agent, and starts and restorations of it are refused. Running agents keep running."
+			"markdownDescription": "When `false`, this CLI is hidden from New Agent and cannot be started, resumed, or restored. Agents already running keep running. The default is `true`."
 		},
 		"icon": {
 			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
@@ -149,13 +149,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "claude", "markdownDescription": "This entry is Claude Code's. Its type can only be \"claude\"; omitting it changes nothing." },
+				"type": { "const": "claude", "markdownDescription": "This entry configures Claude Code. Omit `type` or set it to `claude`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max", "ultracode"], "markdownDescription": "The reasoning effort new agents use where a start names none: Claude Code's `--effort`. `ultracode` asks for `xhigh` with ultracode on." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max", "ultracode"], "markdownDescription": "The default reasoning effort for new agents, passed unchanged to Claude Code's `--effort`. A value set at startup takes priority. If neither is set, Claude Code uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -165,13 +165,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "codex", "markdownDescription": "This entry is Codex's. Its type can only be \"codex\"; omitting it changes nothing." },
+				"type": { "const": "codex", "markdownDescription": "This entry configures Codex. Omit `type` or set it to `codex`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The reasoning effort new agents use where a start names none: Codex's `model_reasoning_effort`. Which levels work depends on the model." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The default reasoning effort for new agents, passed to Codex's `model_reasoning_effort`. A value set at startup takes priority. If neither is set, Codex uses its own configuration. Supported levels depend on the model." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -181,13 +181,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "agy", "markdownDescription": "This entry is Antigravity's. Its type can only be \"agy\"; omitting it changes nothing." },
+				"type": { "const": "agy", "markdownDescription": "This entry configures Antigravity. Omit `type` or set it to `agy`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max"], "markdownDescription": "The reasoning effort new agents use where a start names none: Antigravity's `--effort`." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high", "xhigh", "max"], "markdownDescription": "The default reasoning effort for new agents, passed to Antigravity's `--effort`. A value set at startup takes priority. If neither is set, Antigravity uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -197,13 +197,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "muse", "markdownDescription": "This entry is Muse Code's. Its type can only be \"muse\"; omitting it changes nothing." },
+				"type": { "const": "muse", "markdownDescription": "This entry configures Muse Code. Omit `type` or set it to `muse`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The reasoning effort new agents use where a start names none: Muse Code's `reasoning_effort` for the run." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"], "markdownDescription": "The default reasoning effort for new agents, set through Muse Code's `reasoning_effort`. A value set at startup takes priority. If neither is set, Muse Code uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -213,7 +213,7 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "opencode", "markdownDescription": "This entry is OpenCode's. Its type can only be \"opencode\"; omitting it changes nothing." },
+				"type": { "const": "opencode", "markdownDescription": "This entry configures OpenCode. Omit `type` or set it to `opencode`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
@@ -227,13 +227,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "pi", "markdownDescription": "This entry is Pi's. Its type can only be \"pi\"; omitting it changes nothing." },
+				"type": { "const": "pi", "markdownDescription": "This entry configures Pi. Omit `type` or set it to `pi`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
-				"model": { "type": "string", "pattern": "\\S", "markdownDescription": "The model new agents use where a start names none; `provider/model` names its provider too." },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "markdownDescription": "The thinking level new agents use where a start names none: Pi's `--thinking`." },
+				"model": { "type": "string", "pattern": "\\S", "markdownDescription": "The default model for new agents. Use `provider/model` to specify the provider as well. A model set at startup takes priority. If neither is set, Pi uses its own configuration." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "markdownDescription": "The default thinking level for new agents, passed to Pi's `--thinking`. A value set at startup takes priority. If neither is set, Pi uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -243,7 +243,7 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "devin", "markdownDescription": "This entry is Devin's. Its type can only be \"devin\"; omitting it changes nothing." },
+				"type": { "const": "devin", "markdownDescription": "This entry configures Devin. Omit `type` or set it to `devin`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
@@ -258,7 +258,7 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "grok", "markdownDescription": "This entry is Grok Build's. Its type can only be \"grok\"; omitting it changes nothing." },
+				"type": { "const": "grok", "markdownDescription": "This entry configures Grok Build. Omit `type` or set it to `grok`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
@@ -273,13 +273,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "kiro-cli", "markdownDescription": "This entry is Kiro's. Its type can only be \"kiro-cli\"; omitting it changes nothing." },
+				"type": { "const": "kiro-cli", "markdownDescription": "This entry configures Kiro. Omit `type` or set it to `kiro-cli`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high"], "markdownDescription": "The reasoning effort new agents use where a start names none: Kiro's `--effort`." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high"], "markdownDescription": "The default reasoning effort for new agents, passed to Kiro's `--effort`. A value set at startup takes priority. If neither is set, Kiro uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -289,13 +289,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "qoder", "markdownDescription": "This entry is Qoder's. Its type can only be \"qoder\"; omitting it changes nothing." },
+				"type": { "const": "qoder", "markdownDescription": "This entry configures Qoder. Omit `type` or set it to `qoder`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high"], "markdownDescription": "The reasoning effort new agents use where a start names none: Qoder's `--reasoning-effort`." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["low", "medium", "high"], "markdownDescription": "The default reasoning effort for new agents, passed to Qoder's `--reasoning-effort`. A value set at startup takes priority. If neither is set, Qoder uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -305,13 +305,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "omp", "markdownDescription": "This entry is Oh My Pi's. Its type can only be \"omp\"; omitting it changes nothing." },
+				"type": { "const": "omp", "markdownDescription": "This entry configures Oh My Pi. Omit `type` or set it to `omp`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["off", "minimal", "low", "medium", "high", "xhigh"], "markdownDescription": "The reasoning effort new agents use where a start names none: Oh My Pi's `--thinking`." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["off", "minimal", "low", "medium", "high", "xhigh"], "markdownDescription": "The default thinking level for new agents, passed to Oh My Pi's `--thinking`. A value set at startup takes priority. If neither is set, Oh My Pi uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -321,13 +321,13 @@
 			"allOf": [{ "$ref": "#/definitions/programFields" }],
 			"additionalProperties": false,
 			"properties": {
-				"type": { "const": "copilot", "markdownDescription": "This entry is GitHub Copilot CLI's. Its type can only be \"copilot\"; omitting it changes nothing." },
+				"type": { "const": "copilot", "markdownDescription": "This entry configures GitHub Copilot CLI. Omit `type` or set it to `copilot`." },
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
 				"args": { "$ref": "#/definitions/args" },
 				"env": { "$ref": "#/definitions/env" },
 				"model": { "$ref": "#/definitions/model" },
-				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max"], "markdownDescription": "The reasoning effort new agents use where a start names none: GitHub Copilot CLI's `--reasoning-effort`." },
+				"effort": { "type": "string", "pattern": "\\S", "examples": ["none", "minimal", "low", "medium", "high", "xhigh", "max"], "markdownDescription": "The default reasoning effort for new agents, passed to GitHub Copilot CLI's `--reasoning-effort`. A value set at startup takes priority. If neither is set, GitHub Copilot CLI uses its own configuration." },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
 			}
@@ -339,19 +339,19 @@
 				"type": {
 					"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "custom"],
 					"markdownEnumDescriptions": [
-						"Claude Code, with everything Facade Framework gives it, under this name.",
-						"Codex, with everything Facade Framework gives it, under this name.",
-						"Antigravity, with everything Facade Framework gives it, under this name.",
-						"Muse Code, with everything Facade Framework gives it, under this name.",
-						"OpenCode, with everything Facade Framework gives it, under this name.",
-						"Pi, with everything Facade Framework gives it, under this name.",
-						"Devin, with everything Facade Framework gives it, under this name.",
-						"Grok Build, with everything Facade Framework gives it, under this name.",
-						"Kiro, with everything Facade Framework gives it, under this name.",
-						"Qoder, with everything Facade Framework gives it, under this name.",
-						"Oh My Pi, with everything Facade Framework gives it, under this name.",
-						"GitHub Copilot CLI, with everything Facade Framework gives it, under this name.",
-						"Runs a custom program in a terminal without Facade tools, agent messages, CLI state detection, model or effort settings, or Resume. Pin the agent to start the program again when the workspace reopens."
+						"Runs Claude Code with Facade Framework integration, using this entry's name and settings.",
+						"Runs Codex with Facade Framework integration, using this entry's name and settings.",
+						"Runs Antigravity with Facade Framework integration, using this entry's name and settings.",
+						"Runs Muse Code with Facade Framework integration, using this entry's name and settings.",
+						"Runs OpenCode with Facade Framework integration, using this entry's name and settings.",
+						"Runs Pi with Facade Framework integration, using this entry's name and settings.",
+						"Runs Devin with Facade Framework integration, using this entry's name and settings.",
+						"Runs Grok Build with Facade Framework integration, using this entry's name and settings.",
+						"Runs Kiro with Facade Framework integration, using this entry's name and settings.",
+						"Runs Qoder with Facade Framework integration, using this entry's name and settings.",
+						"Runs Oh My Pi with Facade Framework integration, using this entry's name and settings.",
+						"Runs GitHub Copilot CLI with Facade Framework integration, using this entry's name and settings.",
+						"Runs a custom program in a terminal without Facade Framework tools, agent messages, CLI state detection, model or effort settings, or Resume. Pin the agent to start the program again when the workspace reopens."
 					],
 					"markdownDescription": "The CLI this entry runs."
 				}
@@ -391,7 +391,7 @@
 				"type": {},
 				"program": { "$ref": "#/definitions/program" },
 				"command": { "$ref": "#/definitions/legacyCommand" },
-				"args": { "type": "array", "items": { "type": "string" }, "default": [], "markdownDescription": "The program's arguments, passed exactly as written and in order: no shell, nothing expanded." },
+				"args": { "type": "array", "items": { "type": "string" }, "default": [], "markdownDescription": "Arguments passed to the program in the order listed, without shell expansion." },
 				"env": { "$ref": "#/definitions/env" },
 				"enabled": { "$ref": "#/definitions/enabled" },
 				"icon": { "$ref": "#/definitions/icon" }
