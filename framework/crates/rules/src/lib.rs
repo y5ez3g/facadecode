@@ -558,7 +558,8 @@ pub struct Frame {
     /// box does. The reader blanks them before it reads the frame.
     #[serde(default)]
     pub(crate) sides: Option<FrameSides>,
-    /// Whole rows immediately above the upper rule while the CLI is preparing the input.
+    /// Whole rows above the upper rule while the CLI is still preparing the input: the first is
+    /// the CLI's mark, the others the CLI's own rows between it and the upper rule.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
     /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
@@ -746,22 +747,14 @@ pub(crate) struct EditorRail {
     pub(crate) live_notice: Option<EditorLiveNotice>,
 }
 
+/// A notice the CLI keeps above its editor while it waits for the person, on whole rows anywhere
+/// above the upper rule: on one row, or wrapped at word breaks over the rows right above.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorLiveNotice {
     pub(crate) text: String,
     #[serde(default)]
     pub(crate) wait_kind: Option<WaitKind>,
-    pub(crate) rows_above_upper: std::num::NonZeroUsize,
-    #[serde(default)]
-    pub(crate) wrapped_context: Option<EditorNoticeContext>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorNoticeContext {
-    pub(crate) max_rows: std::num::NonZeroUsize,
-    pub(crate) last: Pattern,
 }
 
 #[derive(Debug, Deserialize)]

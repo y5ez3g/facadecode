@@ -332,6 +332,7 @@ mod tests {
             ("VSCODE_IPC_HOOK_CLI", "/tmp/cli.sock"),
             ("TERM_PROGRAM", "iTerm.app"),
             ("ITERM_SESSION_ID", "w0t0p0"),
+            ("WT_SESSION", "0d5e8c2a-7b3f-4c1e-9a6d-2f8b4e1c7a90"),
             ("TMUX", "/tmp/tmux-1/default,1,0"),
             ("CLAUDECODE", "1"),
             ("CODEX_SANDBOX", "seatbelt"),

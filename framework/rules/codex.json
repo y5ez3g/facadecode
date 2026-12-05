@@ -37,7 +37,7 @@
 				"wait_kind": "auth"
 			},
 			{
-				"selected": "^ {2}(?:Update Model Permissions|Select Syntax Theme)$",
+				"selected": "^ {2}(?:Update Model Permissions|Select Syntax Theme|Select Model and Effort)$",
 				"hint": { "pattern": "^ {2}enter select · esc back$" }
 			},
 			{ "selected": "^› \\d+\\. \\S", "next": "^ {2}\\d+\\. \\S", "hint": { "pattern": "^ {2}(?:Press )?[Ee]nter\\b", "within": 10 } },

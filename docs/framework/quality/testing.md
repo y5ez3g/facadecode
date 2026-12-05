@@ -19,7 +19,7 @@ flowchart LR
 | Layer | What it proves | Where | When it runs |
 | --- | --- | --- | --- |
 | Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
-| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/` | The workspace suite |
+| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI, each input screen read again under variations of its look | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/`, `tests/input_variants.rs` | The workspace suite |
 | Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
 | Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
 | Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
@@ -37,6 +37,16 @@ protocol and programs only, and a failing test run again alone. The [CI policy](
 
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
+
+Every input screen in `framework/crates/rules/tests/input/` is read again with its look varied as a CLI's next
+version, a terminal or a notice can vary it: a rule line more or fewer, a background band in place of a blank row, an
+animation's dots, lost dim attributes and a notice above the box (`input_variants.rs`, MSG-53). A variation changes
+nothing in the box, so its reading is known in advance, and one wrong reading fails the test. Each screen itself reads
+as the state it records, and is probed only where it records that it is unsure (MSG-31). Each built-in CLI needs
+recorded screens of an empty box and of another state. Recorded screens are scrubbed before they enter the
+repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
+width, and each screen reads the same before and after. When a built-in CLI releases a new version, one real agent of
+it receives one message with and without the terminal's colors, and any new look joins the recorded screens.
 
 #### Checking a regression fix
 

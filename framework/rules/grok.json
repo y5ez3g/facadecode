@@ -19,7 +19,7 @@
 		"upper": "^  [╭┌]─+[╮┐] *$",
 		"lower": "^  [╰└]─+ .+ ─[╯┘] *$",
 		"scrolled": { "position": "scrollbar", "thumb": ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"], "inset": 2 },
-		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$", "^$"],
+		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$"],
 		"menus": [
 			{
 				"selected": "^ +Do you trust the contents of this directory\\?$",
