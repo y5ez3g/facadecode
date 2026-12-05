@@ -9949,12 +9949,12 @@ mod tests {
         let facts = "The full message was entered. The submission key was pressed.";
         // MSG-54: what the input showed after Enter, where it is known, makes the reason.
         match delivery.seen.and_then(DeliverySeen::words) {
-            Some(seen) => assert!(
-                said.starts_with(&format!(
-                    "Message m24 to #a1 failed.\nDelivery failed because submission to #a1's CLI \
-                     was not confirmed before the deadline ({seen}). {facts} "
-                )),
-                "{said}"
+            Some(seen) => assert_eq!(
+                said,
+                format!(
+                    "Message m24 to #a1 failed.\n{facts} Submission to #a1's CLI was not confirmed \
+                     before the deadline ({seen}). Check the recipient's terminal before resending."
+                )
             ),
             None => assert_eq!(
                 said,

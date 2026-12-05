@@ -188,7 +188,12 @@ flowchart TD
 54. **MSG-54** When a delivery fails, the sender's reason adds what Facade Framework saw: why the input was not
     recognized, or what it showed after an Enter that was not confirmed. The daemon logs a warning for each failed
     message with its sender, recipient, reason, what the input showed, the CLI and where the recipient's screen log
-    has it.
+    has it. The phrases describe observations: text could have been a hint or an unfinished draft, and a line break
+    or the message still showing after Enter does not prove submission. When submission is unconfirmed for an
+    unwithdrawn message whose full text and submission key were written, the failure notice gives the text fact,
+    the key fact, then the unconfirmed submission with any observation, and the instruction to check before resending.
+    Without an observation, that notice says submission could not be confirmed without adding a deadline. The Shell
+    names the recipient's message input and gives attach or screen commands to check its terminal.
 
 ### Ways to send
 

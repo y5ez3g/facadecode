@@ -547,7 +547,7 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
         unconfirmed.to_string(),
         format!(
             "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n{}\n  \
-             Tip: Check its terminal with 'facade attach a3@peer' or 'facade screen a3@peer' \
+             Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer' \
              before sending it again.",
             facade_base::model::message::UNCONFIRMED_SUBMISSION
         )
@@ -567,13 +567,18 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     );
 }
 
-/// MSG-54: a receipt says what Facade Framework saw of the input, where the daemon gave it. Only
-/// the words this adds are checked: the lines around them belong to the Shell's own texts.
+/// MSG-54: the complete receipt says what Facade Framework saw and how to check before resending.
 #[test]
 fn a_failed_receipt_says_what_facade_saw_of_the_input() {
     for (seen, line) in [
-        ("line_break", "Its CLI took Enter as a line break."),
-        ("draft_kept", "Its input still showed the message."),
+        (
+            "line_break",
+            "The recipient's input showed a line break after Enter was pressed.",
+        ),
+        (
+            "draft_kept",
+            "The recipient's input still showed the message after Enter was pressed.",
+        ),
     ] {
         let unconfirmed = delivery_receipt(
             &receipt(json!({
@@ -585,13 +590,13 @@ fn a_failed_receipt_says_what_facade_saw_of_the_input() {
         )
         .expect_err("an unconfirmed delivery fails")
         .to_string();
-        assert!(
-            unconfirmed.lines().any(|shown| shown.trim() == line),
-            "{unconfirmed}"
-        );
-        assert!(
-            !unconfirmed.contains(facade_base::model::message::UNCONFIRMED_SUBMISSION),
-            "{unconfirmed}"
+        assert_eq!(
+            unconfirmed,
+            format!(
+                "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n{line}\n  \
+                 Tip: Check the recipient's terminal with 'facade attach a3@peer' or \
+                 'facade screen a3@peer' before sending it again."
+            )
         );
     }
     let unknown = |seen: Option<&str>| {
@@ -607,16 +612,19 @@ fn a_failed_receipt_says_what_facade_saw_of_the_input() {
             .to_string()
     };
     let seen = unknown(Some("no_cursor"));
-    assert!(
-        seen.contains(
-            "Facade Framework could not recognize its message input: the CLI showed no cursor.\n  \
-             Tip: "
-        ),
-        "{seen}"
+    assert_eq!(
+        seen,
+        "Error: Could not deliver m42@peer to Pixel (a3@peer). Facade Framework could not \
+         recognize the recipient's message input: the CLI showed no cursor.\n  \
+         Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer', \
+         then try again."
     );
     let unseen = unknown(None);
-    assert!(
-        unseen.contains("Facade Framework could not recognize its message input.\n  Tip: "),
-        "{unseen}"
+    assert_eq!(
+        unseen,
+        "Error: Could not deliver m42@peer to Pixel (a3@peer). Facade Framework could not \
+         recognize the recipient's message input.\n  \
+         Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer', \
+         then try again."
     );
 }

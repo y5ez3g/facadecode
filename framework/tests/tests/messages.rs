@@ -1443,6 +1443,8 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
     assert!(wait_for_screen_text(&home, "worker", "Starting up"));
+    let worker = home.started_agent(&stdout(&started));
+    let address = &worker.address;
     let input = home.inspect_agent("worker")["input"].clone();
     assert_eq!(input["state"], "unknown", "{input}");
     let status = home.run_facade_ok(&["status", "worker"]);
@@ -1456,13 +1458,15 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     );
     let shell = home.run_facade(&["send", "-w", "-t", "2", "worker", "a Shell send"]);
     assert!(!shell.status.success());
-    assert!(
-        stderr(&shell).contains(
-            "Facade Framework could not recognize its message input: the CLI showed no cursor.\n  \
-             Tip: "
-        ),
-        "{}",
-        stderr(&shell)
+    assert_eq!(
+        stderr(&shell),
+        format!(
+            "Error: Could not deliver {} to worker ({address}). Facade Framework could not \
+             recognize the recipient's message input: the CLI showed no cursor.\n  \
+             Tip: Check the recipient's terminal with 'facade attach {address}' or \
+             'facade screen {address}', then try again.\n",
+            receipt_id(&home, &worker.id, "m1")
+        )
     );
     // MSG-54: the daemon logs the failure with what the input showed, the CLI and the screen
     // record to look at.
