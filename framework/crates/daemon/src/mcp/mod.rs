@@ -685,6 +685,15 @@ mod tests {
                 json!({ "cli": "fake", "window": "win-1" }),
                 "window is not an argument of start_agent",
             ),
+            (
+                json!({ "cli": "fake", "prompt": " " }),
+                "prompt must not be blank; omit it to start without a first message",
+            ),
+            (
+                json!({ "cli": "fake", "prompt": vec!["a line"; 541].join("\n") }),
+                "The prompt cannot be sent as a message: text has 541 lines; maximum: 540. Split the \
+                 message into smaller parts",
+            ),
         ] {
             let Err(failure) = validate(&args) else {
                 panic!("accepted invalid start_agent arguments: {args}");
