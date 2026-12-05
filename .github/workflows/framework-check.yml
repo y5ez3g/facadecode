@@ -45,7 +45,7 @@ jobs:
           - os: windows-11-arm
             target: win32-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.target == 'darwin-x64' && 75 || 60 }}
     defaults:
       run:
         shell: bash
