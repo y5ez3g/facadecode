@@ -426,7 +426,10 @@ fn opencode_gets_the_server_in_the_person_s_own_inline_configuration_after_their
     let unreadable = launch("opencode", &[], &[("OPENCODE_CONFIG_CONTENT", "{not json")]);
     assert_eq!(
         unreadable.tools,
-        Tools::NotGiven("its OPENCODE_CONFIG_CONTENT is not a JSON object Facade can read".into())
+        Tools::NotGiven(
+            "its OPENCODE_CONFIG_CONTENT is not a JSON object that Facade Framework can read"
+                .into()
+        )
     );
     assert!(
         !unreadable
@@ -1086,16 +1089,20 @@ fn muse_code_is_not_given_the_tools_beside_a_facade_server_of_its_own_or_a_proje
             "is not plain JSON",
         ),
         (cwd.join(".mcp.json"), "\u{feff}{}", "is not plain JSON"),
-        (cwd.join(".mcp.json"), "[]", "holds no JSON object"),
+        (
+            cwd.join(".mcp.json"),
+            "[]",
+            "does not have a JSON object at the root",
+        ),
         (
             cwd.join(".mcp.json"),
             r#"{ "mcpServers": [] }"#,
-            "has an mcpServers that is not a JSON object",
+            "has an mcpServers value that is not a JSON object",
         ),
         (
             cwd.join(".mcp.json"),
             r#"{ "mcpServers": { "mine": { "args": [] } } }"#,
-            "names a server \"mine\" with neither a command nor a url",
+            "defines server \"mine\" without a command string or a url string",
         ),
     ] {
         write(file.clone(), text);
@@ -1313,8 +1320,8 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
         "[mcp_servers.facade]\ncommand = \"mine\"\n",
     );
     let refusal = format!(
-        "{} names a facade server that is not Facade's; Facade leaves it as it is, and the run \
-         has no Facade tools",
+        "{} defines a facade server that does not belong to Facade Framework. The configuration was \
+         left unchanged. Facade Framework tools are unavailable for this run",
         profile.display()
     );
     for given in [&["--profile", "work"][..], &["-p", "work"]] {
@@ -1353,8 +1360,8 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
     assert_eq!(
         codex_tools(&cwd, &[], &home),
         Tools::NotGiven(format!(
-            "{} names a facade server that is not Facade's; Facade leaves it as it is, and the \
-             run has no Facade tools",
+            "{} defines a facade server that does not belong to Facade Framework. The configuration \
+             was left unchanged. Facade Framework tools are unavailable for this run",
             project.display()
         ))
     );
@@ -2240,7 +2247,7 @@ fn every_builtin_describes_the_launch_it_composes() {
             if cli == "copilot" {
                 assert!(
                     notes.contains(
-                        "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade's managed instructions from the run's private folder."
+                        "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade Framework instructions for managed agents from this run's private folder."
                     ),
                     "{notes}"
                 );

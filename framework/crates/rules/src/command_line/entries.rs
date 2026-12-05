@@ -197,7 +197,7 @@ pub fn select<'a>(
         }
         if !entry.enabled {
             let problem = format!(
-                "{} is turned off by {}.enabled",
+                "{} is disabled by {}.enabled",
                 entry.display_name(),
                 entry.setting
             );
@@ -220,7 +220,7 @@ pub fn select<'a>(
     };
     let folder = folder.display();
     let message = if name.is_empty() {
-        format!("Choose a CLI by name. The CLIs configured at {folder} are {listed}.")
+        format!("Choose a CLI by name. Configured CLIs at {folder}: {listed}.")
     } else {
         format!(
             "No CLI {} is configured at {folder}; the CLIs there are {listed}.",
@@ -277,13 +277,13 @@ impl Entry {
         login_shell: Option<&str>,
     ) -> Result<PathBuf, ErrorBody> {
         if !folder.is_dir() {
-            let message = format!("the folder {} is not available", folder.display());
+            let message = format!("Folder {} is unavailable", folder.display());
             return Err(ErrorBody::new(Reason::Unavailable, message));
         }
         let path = env_var(env, "PATH");
         let setting = self.program_setting();
         let searched = match login_shell {
-            None => format!("the PATH of a terminal in {}", folder.display()),
+            None => format!("the terminal's PATH in {}", folder.display()),
             Some(_) => format!("the login shell's PATH in {}", folder.display()),
         };
         // The program looked for on the PATH, where it is not there.
@@ -308,7 +308,7 @@ impl Entry {
             Some(command) => on_path(command, path, folder).ok_or_else(|| {
                 missing = Some(command);
                 format!(
-                    "{setting} is {}, which was not found on {searched}",
+                    "{setting} is set to {}, which was not found on {searched}",
                     quoted(command)
                 )
             }),
@@ -320,7 +320,7 @@ impl Entry {
                     .ok_or_else(|| {
                         missing = Some(program);
                         format!(
-                            "{program} was not found on {searched}, and {setting} does not name \
+                            "{program} was not found on {searched}, and {setting} does not specify \
                              its location"
                         )
                     })
@@ -407,7 +407,7 @@ impl Entry {
         {
             return Err(self.error(
                 Reason::Unsupported,
-                format!("OpenCode {version} is not supported. Facade needs OpenCode 2.x or later. If installed through npm, run npm uninstall -g opencode-ai, then npm install -g @opencode/cli."),
+                format!("OpenCode {version} is not supported. Facade Framework requires OpenCode 2.x or later. If installed through npm, please run npm uninstall -g opencode-ai, then npm install -g @opencode/cli."),
             ));
         }
         Ok(())
@@ -442,23 +442,25 @@ impl Entry {
         ) {
             (false, false) => return None,
             (true, false) => ("model", "a model"),
-            (false, true) => ("effort", "an effort"),
+            (false, true) => ("effort", "a reasoning effort"),
             (true, true) if by_model => {
                 return Some(format!(
-                    "{cli} takes no explicit model or effort; leave `model` and `effort` out to use its defaults."
+                    "Facade Framework cannot set model or effort for {cli}. Omit `model` and `effort` to use the CLI's defaults."
                 ));
             }
             (true, true) => {
                 return Some(format!(
-                    "{cli} has no supported way to set a model or an effort; omit model and effort to use its own defaults"
+                    "Facade Framework cannot set model or effort for {cli}. Omit model and effort to use the CLI's defaults"
                 ));
             }
         };
         Some(if by_model {
-            format!("{cli} takes no explicit {choice}; leave `{choice}` out to use its default.")
+            format!(
+                "Facade Framework cannot set {cli}'s {choice} for this run. Omit `{choice}` to use the CLI's default."
+            )
         } else {
             format!(
-                "{cli} has no supported way to set {what}; omit {choice} to use its own default"
+                "For {cli}, Facade Framework cannot set {what}. Omit {choice} to use the CLI's default"
             )
         })
     }
@@ -509,7 +511,7 @@ impl Entry {
             let cli = &rule.display_name;
             return Err(self.error(
                 Reason::InvalidArgument,
-                format!("{cli}'s {option} exits before a managed session can start. Run {cli} directly for this output."),
+                format!("{cli}'s {option} exits before a managed agent can start. Run {cli} directly for this output."),
             ));
         }
         if let Some(rule) = rule
@@ -576,8 +578,8 @@ impl Entry {
                     continue;
                 }
                 let problem = format!(
-                    "{}.env.{name} reads ${{env:{variable}}}, but {variable} is not in the \
-                     environment it starts with; set it there, or write the value",
+                    "{}.env.{name} references ${{env:{variable}}}, but {variable} is not set in the \
+                     launch environment. Set the environment variable or specify the value directly",
                     self.setting
                 );
                 problems.push(located(
@@ -643,8 +645,8 @@ impl Entry {
                 other => reader.say(
                     Some(value.at),
                     format!(
-                        "{} must be an object of type, icon, program, args, env, model, effort and \
-                     enabled; received {}",
+                        "{} must be an object with settings such as type, icon, program, args, env, \
+                     model, effort and enabled; received {}",
                         reader.setting,
                         other.shown()
                     ),
@@ -724,11 +726,11 @@ impl Reader<'_> {
     fn check_name(&mut self, name: &str, built_ins: &[Rule], keeps_named_type: bool) {
         let invisible = |char: char| is_space(char) || INVISIBLE.iter().any(|r| r.contains(&char));
         let problem = if name.chars().all(invisible) {
-            "a CLI's name needs a visible character".to_string()
+            "A CLI name must contain at least one visible character".to_string()
         } else if name.starts_with(is_space) || name.ends_with(is_space) {
-            "a CLI's name cannot start or end with a space".to_string()
+            "A CLI name cannot start or end with whitespace".to_string()
         } else if name.chars().any(char::is_control) {
-            "a CLI's name cannot hold a control character".to_string()
+            "A CLI name cannot contain control characters".to_string()
         } else {
             let lower = name.to_lowercase();
             let names_of =
@@ -737,7 +739,7 @@ impl Reader<'_> {
                 (!keeps_named_type || previously_built_in(rule)) && names_of(rule).contains(&lower)
             }) {
                 Some(rule) => format!(
-                    "this is {}'s name; choose another name for this CLI",
+                    "This name is reserved for {}. Choose a different CLI name",
                     rule.display_name
                 ),
                 None => return,
@@ -762,7 +764,7 @@ impl Reader<'_> {
             self.say_at(
                 Some(unknown.at),
                 format!(
-                    "{} is not a field of an entry, which takes {known}",
+                    "{} is not a supported CLI setting. Supported settings: {known}",
                     unknown.key
                 ),
             );
@@ -789,7 +791,7 @@ impl Reader<'_> {
             (None, None) if matches!(entry.kind, Some(Kind::Program)) => {
                 self.say_at(
                     None,
-                    "program is missing; set it to the program to run".into(),
+                    "program is missing. Set it to the executable to run".into(),
                 );
             }
             (None, None) => {}
@@ -853,8 +855,8 @@ impl Reader<'_> {
         self.say_at(
             Some(written.at),
             format!(
-                "type cannot change the {id} entry's type: it is {}'s; set it back to \"{id}\" or \
-             remove the line",
+                "type cannot change the built-in {id} entry for {}. Set it to \"{id}\" or remove \
+             the type setting",
                 rule.display_name
             ),
         );
@@ -867,7 +869,7 @@ impl Reader<'_> {
         let Some(written) = written else {
             self.say_at(
                 None,
-                format!("type is missing; set it to the CLI it runs: {allowed}"),
+                format!("type is missing. Set it to one of: {allowed}"),
             );
             return None;
         };
@@ -894,10 +896,10 @@ impl Reader<'_> {
         let written = written?;
         let problem = match &written.json {
             Json::String(text) if text.chars().all(is_space) => {
-                format!("{key} is empty; set it, or leave it out")
+                format!("{key} is empty. Set a value or remove the setting")
             }
             Json::String(text) if text.contains('\0') => {
-                format!("{key} contains a NUL character, which it cannot hold")
+                format!("{key} contains a NUL character, which is not allowed")
             }
             Json::String(text) => return Some(text.clone()),
             other => format!("{key} must be a string; received {}", other.shown()),
@@ -926,14 +928,17 @@ impl Reader<'_> {
         for (index, item) in items.iter().enumerate() {
             match &item.json {
                 Json::String(arg) if !arg.contains('\0') => args.push(arg.clone()),
-                Json::String(_) => self.say_at(Some(item.at), format!(
-                    "args[{index}] contains a NUL character, which is not permitted in arguments"
-                )),
+                Json::String(_) => self.say_at(
+                    Some(item.at),
+                    format!(
+                        "args[{index}] contains a NUL character, which is not allowed in arguments"
+                    ),
+                ),
                 other => {
-                    self.say_at(Some(item.at), format!(
-                        "args[{index}] must be a string; received {}",
-                        other.shown()
-                    ));
+                    self.say_at(
+                        Some(item.at),
+                        format!("args[{index}] must be a string; received {}", other.shown()),
+                    );
                 }
             }
         }
@@ -964,7 +969,7 @@ impl Reader<'_> {
             self.say_at(
                 Some(written.at),
                 format!(
-                    "env must be an object of variable names to strings or null; received {}",
+                    "env must be an object mapping variable names to strings or null; received {}",
                     written.json.shown()
                 ),
             );
@@ -978,7 +983,7 @@ impl Reader<'_> {
                 let shown = shown_name(name);
                 self.say_at(
                     Some(variable.at),
-                    format!("env contains invalid environment variable name {shown}"),
+                    format!("env contains an invalid variable name: {shown}"),
                 );
                 continue;
             }
@@ -987,14 +992,20 @@ impl Reader<'_> {
                 Json::String(value) if !value.contains('\0') => {
                     env.push((name.clone(), Some(value.clone())));
                 }
-                Json::String(_) => self.say_at(Some(variable.value.at), format!(
-                    "env.{name} contains a NUL character, which is not permitted in environment \
+                Json::String(_) => self.say_at(
+                    Some(variable.value.at),
+                    format!(
+                        "env.{name} contains a NUL character, which is not allowed in environment \
                      variables"
-                )),
-                other => self.say_at(Some(variable.value.at), format!(
-                    "env.{name} must be a string or null; received {}",
-                    other.shown()
-                )),
+                    ),
+                ),
+                other => self.say_at(
+                    Some(variable.value.at),
+                    format!(
+                        "env.{name} must be a string or null; received {}",
+                        other.shown()
+                    ),
+                ),
             }
         }
         if self.problems.len() == found_before {
@@ -1010,10 +1021,12 @@ impl Reader<'_> {
         let value = self.text(key, Some(written))?;
         let refusal = match kind {
             Some(Kind::Program) => {
-                format!("{key} is not taken by a program: give its own options in args")
+                format!(
+                    "{key} is not supported for a custom program. Pass the program's options in args"
+                )
             }
             Some(Kind::BuiltIn(rule)) if !rule.choices.takes(key) => format!(
-                "{key} is not taken by {}, which sets it in its own configuration",
+                "{key} cannot be set through Facade Framework for {}. Set it in the CLI's own configuration",
                 rule.display_name
             ),
             _ => return Some(value),
@@ -1317,8 +1330,9 @@ mod tests {
         let folder = crate::test_folder::TestFolder::new("not-on-path");
         let env = BTreeMap::from([("PATH".into(), folder.to_str().unwrap().into())]);
         let shown = folder.display();
-        let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
-                    ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
+        let hint = "Facade Framework reads PATH from zsh as a login shell without a terminal. This \
+                    reads ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH \
+                    in ~/.zprofile.";
         let read = entries(r#"{"clis": {"gone": {"type": "fake", "program": "no-such-cli"}}}"#);
         let gone = select(&read, "gone", &folder, &env).unwrap();
         let terminal = gone.resolve_program(&folder, &env).unwrap_err();
@@ -1326,8 +1340,8 @@ mod tests {
         assert_eq!(
             terminal.message,
             format!(
-                "{FILE}:1:47: clis.gone.program is \"no-such-cli\", which was not found on the \
-                 PATH of a terminal in {shown}"
+                "{FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
+                 the terminal's PATH in {shown}"
             )
         );
         assert_eq!(
@@ -1343,8 +1357,8 @@ mod tests {
         assert_eq!(
             login.message,
             format!(
-                "{FILE}:1:47: clis.gone.program is \"no-such-cli\", which was not found on the \
-                 login shell's PATH in {shown}. {hint}"
+                "{FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
+                 the login shell's PATH in {shown}. {hint}"
             )
         );
         assert_eq!(
@@ -1366,7 +1380,7 @@ mod tests {
             built_in.message,
             format!(
                 "codex was not found on the login shell's PATH in {shown}, and clis.codex.program \
-                 does not name its location. {hint}"
+                 does not specify its location. {hint}"
             )
         );
         assert_eq!(built_in.data.program_not_on_path.unwrap().program, "codex");
@@ -1535,35 +1549,38 @@ mod tests {
     fn a_name_is_seen_has_no_space_at_either_end_no_control_character_and_is_no_built_in_s() {
         let program = r#"{"type": "custom", "command": "x"}"#;
         let cases = [
-            ("", "clis[\"\"]: a CLI's name needs a visible character"),
+            (
+                "",
+                "clis[\"\"]: A CLI name must contain at least one visible character",
+            ),
             (
                 "\u{200b}",
-                "clis[\"\u{200b}\"]: a CLI's name needs a visible character",
+                "clis[\"\u{200b}\"]: A CLI name must contain at least one visible character",
             ),
             (
                 " padded",
-                "clis[\" padded\"]: a CLI's name cannot start or end with a space",
+                "clis[\" padded\"]: A CLI name cannot start or end with whitespace",
             ),
             (
                 "tab\there",
-                "clis[\"tab\\there\"]: a CLI's name cannot hold a control character",
+                "clis[\"tab\\there\"]: A CLI name cannot contain control characters",
             ),
             (
                 "CODEX",
-                "clis.CODEX: this is Codex's name; choose another name for this CLI",
+                "clis.CODEX: This name is reserved for Codex. Choose a different CLI name",
             ),
             (
                 "claude code",
-                "clis[\"claude code\"]: this is Claude Code's name; choose another name \
-                 for this CLI",
+                "clis[\"claude code\"]: This name is reserved for Claude Code. Choose a different \
+                 CLI name",
             ),
             (
                 "Muse Code",
-                "clis[\"Muse Code\"]: this is Muse Code's name; choose another name for this CLI",
+                "clis[\"Muse Code\"]: This name is reserved for Muse Code. Choose a different CLI name",
             ),
             (
                 "Antigravity",
-                "clis.Antigravity: this is Antigravity's name; choose another name for this CLI",
+                "clis.Antigravity: This name is reserved for Antigravity. Choose a different CLI name",
             ),
         ];
         for (name, said) in cases {
@@ -1593,14 +1610,14 @@ mod tests {
                     "claude",
                     &[at(
                         58,
-                        r#"clis.claude.type cannot change the claude entry's type: it is Claude Code's; set it back to "claude" or remove the line"#
+                        r#"clis.claude.type cannot change the built-in claude entry for Claude Code. Set it to "claude" or remove the type setting"#
                     ),][..]
                 ),
                 (
                     "a",
                     &[at(
                         69,
-                        &format!("clis.a.type is missing; set it to the CLI it runs: {types}")
+                        &format!("clis.a.type is missing. Set it to one of: {types}")
                     )][..]
                 ),
                 (
@@ -1621,7 +1638,7 @@ mod tests {
                     "d",
                     &[at(
                         124,
-                        "clis.d.program is missing; set it to the program to run"
+                        "clis.d.program is missing. Set it to the executable to run"
                     )][..]
                 ),
             ]
@@ -1649,31 +1666,34 @@ mod tests {
             [
                 at(
                     207,
-                    "clis.pi.trust is not a field of an entry, which takes type, icon, program, args, \
-                 env, model, effort, enabled"
+                    "clis.pi.trust is not a supported CLI setting. Supported settings: type, icon, \
+                 program, args, env, model, effort, enabled"
                 ),
-                at(43, "clis.pi.command is empty; set it, or leave it out"),
+                at(
+                    43,
+                    "clis.pi.command is empty. Set a value or remove the setting"
+                ),
                 at(65, "clis.pi.args[1] must be a string; received 2"),
                 at(
                     68,
-                    "clis.pi.args[2] contains a NUL character, which is not permitted in arguments"
+                    "clis.pi.args[2] contains a NUL character, which is not allowed in arguments"
                 ),
                 at(110, "clis.pi.env.BAD must be a string or null; received 1"),
-                at(
-                    113,
-                    "clis.pi.env contains invalid environment variable name \"\""
-                ),
+                at(113, "clis.pi.env contains an invalid variable name: \"\""),
                 at(
                     122,
-                    "clis.pi.env contains invalid environment variable name \"TOKEN=…\""
+                    "clis.pi.env contains an invalid variable name: \"TOKEN=…\""
                 ),
                 at(
                     151,
-                    "clis.pi.env.NUL contains a NUL character, which is not permitted in \
-                 environment variables"
+                    "clis.pi.env.NUL contains a NUL character, which is not allowed in environment \
+                 variables"
                 ),
                 at(172, "clis.pi.model must be a string; received 7"),
-                at(185, "clis.pi.effort is empty; set it, or leave it out"),
+                at(
+                    185,
+                    "clis.pi.effort is empty. Set a value or remove the setting"
+                ),
                 at(
                     200,
                     r#"clis.pi.enabled must be true or false; received "yes""#
@@ -1696,8 +1716,8 @@ mod tests {
             problems("codex", "[]"),
             [at(
                 20,
-                "clis.codex must be an object of type, icon, program, args, env, model, effort and \
-                 enabled; received an array"
+                "clis.codex must be an object with settings such as type, icon, program, args, env, \
+                 model, effort and enabled; received an array"
             )]
         );
         assert_eq!(
@@ -1709,7 +1729,7 @@ mod tests {
                 ),
                 at(
                     48,
-                    "clis.codex.env must be an object of variable names to strings or null; \
+                    "clis.codex.env must be an object mapping variable names to strings or null; \
                  received null"
                 )
             ]
@@ -1718,7 +1738,7 @@ mod tests {
             problems("codex", r#"{"env": ["A=1"]}"#),
             [at(
                 28,
-                "clis.codex.env must be an object of variable names to strings or null; \
+                "clis.codex.env must be an object mapping variable names to strings or null; \
                  received an array"
             )]
         );
@@ -1766,8 +1786,8 @@ mod tests {
                     None,
                     vec![at(
                         33,
-                        "clis.opencode.model is not taken by OpenCode, which sets it in its own \
-                         configuration"
+                        "clis.opencode.model cannot be set through Facade Framework for OpenCode. \
+                         Set it in the CLI's own configuration"
                     )]
                 ),
                 (Some("p".into()), Some("high".into()), vec![]),
@@ -1776,7 +1796,7 @@ mod tests {
                     None,
                     vec![at(
                         135,
-                        "clis.tool.effort is not taken by a program: give its own options in args"
+                        "clis.tool.effort is not supported for a custom program. Pass the program's options in args"
                     )]
                 ),
                 (
@@ -1784,8 +1804,8 @@ mod tests {
                     None,
                     vec![at(
                         181,
-                        "clis.oc.effort is not taken by OpenCode, which sets it in its own \
-                         configuration"
+                        "clis.oc.effort cannot be set through Facade Framework for OpenCode. Set it \
+                         in the CLI's own configuration"
                     )]
                 ),
             ]
@@ -1880,7 +1900,7 @@ mod tests {
             mine.problems,
             [at(
                 135,
-                "clis.mine.args[0] is --yolo, which Facade sets or decides itself; remove it"
+                "clis.mine.args[0] is --yolo, which Facade Framework manages. Remove this argument"
             )]
         );
     }
@@ -1934,13 +1954,14 @@ mod tests {
             [
                 at(
                     42,
-                    "clis.codex.env.API_TOKEN reads ${env:WORK_TOKEN}, but WORK_TOKEN is not in the \
-                 environment it starts with; set it there, or write the value"
+                    "clis.codex.env.API_TOKEN references ${env:WORK_TOKEN}, but WORK_TOKEN is not \
+                 set in the launch environment. Set the environment variable or specify the value \
+                 directly"
                 ),
                 at(
                     42,
-                    "clis.codex.env.API_TOKEN reads ${env:EMPTY}, but EMPTY is not in the environment \
-                 it starts with; set it there, or write the value"
+                    "clis.codex.env.API_TOKEN references ${env:EMPTY}, but EMPTY is not set in the \
+                 launch environment. Set the environment variable or specify the value directly"
                 ),
             ]
         );
@@ -2002,13 +2023,18 @@ mod tests {
             entry("opencode", "{}")
                 .choice_refusal(None, Some("low"), true)
                 .as_deref(),
-            Some("OpenCode takes no explicit effort; leave `effort` out to use its default.")
+            Some(
+                "Facade Framework cannot set OpenCode's effort for this run. Omit `effort` to use \
+                 the CLI's default."
+            )
         );
         assert_eq!(
             entry("tool", r#"{"tool": {"type": "custom", "command": "tool"}}"#)
                 .choice_refusal(Some("m"), None, false)
                 .as_deref(),
-            Some("tool has no supported way to set a model; omit model to use its own default")
+            Some(
+                "For tool, Facade Framework cannot set a model. Omit model to use the CLI's default"
+            )
         );
 
         let replay = codex.launch_options(None, Some("low"), &[]).unwrap();
@@ -2078,8 +2104,8 @@ mod tests {
             assert_eq!(
                 refusal.message,
                 format!(
-                    "Antigravity's {option} exits before a managed session can start. Run \
-                     Antigravity directly for this output."
+                    "Antigravity's {option} exits before a managed agent can start. Run Antigravity \
+                     directly for this output."
                 )
             );
         }

@@ -27,8 +27,8 @@ const SERVER_PROGRAM: &str = "facade-mcp";
 /// response's way back.
 pub(super) const CALL_SECONDS: u64 = 3660;
 /// What the model reads of the server, for a CLI that lists its servers.
-const DESCRIPTION: &str = "Facade: start, stop and list agents, send and read messages, and \
-                           read or type into agent terminals.";
+const DESCRIPTION: &str = "Facade Framework: start, stop and list agents, send and read messages, \
+                           and read or type into agent terminals.";
 
 /// Facade Framework's MCP server as an entry of a CLI's configuration: a run's, with the run's variables, or
 /// a guest's, `--guest <cli>` with `FACADE_HOME` where it is not the default. The server finds the
@@ -69,7 +69,7 @@ pub(super) fn codex_entry(entry: &Entry) -> Result<Vec<(&'static str, String)>, 
         )
     };
     let env = inline_toml(&strings(entry.env.to_vec()))
-        .ok_or("the server's variables cannot be written as TOML")?;
+        .ok_or("the server's environment variables cannot be written as TOML")?;
     let args = entry
         .args
         .iter()

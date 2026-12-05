@@ -649,7 +649,8 @@ fn an_opencode_start_refuses_model_and_effort_together() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "OpenCode takes no explicit model or effort; leave `model` and `effort` out to use its defaults."
+        "Facade Framework cannot set model or effort for OpenCode. Omit `model` and `effort` to use \
+         the CLI's defaults."
     );
     assert!(home.listed_agent("worker").is_none());
 }

@@ -123,7 +123,7 @@ impl ProjectEntry {
         let bytes = match std::fs::read(&file) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+            Err(error) => return Err(format!("Could not read {}: {error}", file.display())),
         };
         self.add(&file, bytes.as_deref())?;
         Ok(self)
@@ -140,7 +140,7 @@ impl ProjectEntry {
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
             {
                 return Err(format!(
-                    "{} is a symbolic link; Facade leaves it as it is, and the run has no Facade tools",
+                    "{} is a symbolic link. The link was left unchanged. Facade Framework tools are unavailable for this run",
                     path.display()
                 ));
             }
@@ -155,7 +155,7 @@ impl ProjectEntry {
     pub fn add(&self, file: &Path, bytes: Option<&[u8]>) -> Result<Option<String>, String> {
         let refused = |why: &str| {
             format!(
-                "{} {why}; Facade leaves it as it is, and the run has no Facade tools",
+                "{} {why}. The configuration was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             )
         };
@@ -163,7 +163,9 @@ impl ProjectEntry {
             EntryFormat::Whole => match bytes {
                 None => Ok(Some(format!("{:#}\n", self.value))),
                 Some(bytes) if self.is_in(bytes) => Ok(None),
-                Some(_) => Err(refused("is the person's own Kiro agent file")),
+                Some(_) => Err(refused(
+                    "is an existing Kiro agent profile that does not match this Facade Framework installation",
+                )),
             },
             EntryFormat::Json => {
                 let mut config = match bytes {
@@ -174,7 +176,7 @@ impl ProjectEntry {
                     .entry("mcpServers")
                     .or_insert_with(|| json!({}))
                     .as_object_mut()
-                    .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
+                    .ok_or_else(|| refused("has an mcpServers value that is not an object"))?;
                 match servers.get(SERVER) {
                     Some(theirs) if self.matches_value(theirs) => Ok(None),
                     Some(_) => Err(refused(&foreign())),
@@ -205,7 +207,7 @@ impl ProjectEntry {
                 let added = format!("{text}{separator}{block}");
                 // An `mcp_servers` written as an inline table cannot take another table.
                 toml_config(added.as_bytes()).map_err(|_| {
-                    refused("has an mcp_servers that Facade cannot add its server to")
+                    refused("has an mcp_servers structure that Facade Framework cannot extend")
                 })?;
                 Ok(Some(added))
             }
@@ -314,7 +316,7 @@ impl ProjectEntry {
 }
 
 fn foreign() -> String {
-    format!("names a {SERVER} server that is not Facade's")
+    format!("defines a {SERVER} server that does not match this Facade Framework installation")
 }
 
 /// `bytes` as a JSON object without comments or trailing commas, the one form Facade can write
@@ -322,16 +324,17 @@ fn foreign() -> String {
 fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
     match serde_json::from_slice(bytes) {
         Ok(Value::Object(config)) => Ok(config),
-        _ => Err("is not a plain JSON object, which Facade could change without losing what is written in it".into()),
+        _ => Err("is not a plain JSON object that Facade Framework can update without losing existing content".into()),
     }
 }
 
 /// `bytes` as TOML text, which Facade appends to and takes its entry out of, and what it holds.
 fn toml_config(bytes: &[u8]) -> Result<(&str, toml::Table), String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "is not TOML text".to_string())?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| "is not valid UTF-8 text for TOML".to_string())?;
     let config = text
         .parse::<toml::Table>()
-        .map_err(|_| "is not TOML Facade can read".to_string())?;
+        .map_err(|_| "is not valid TOML".to_string())?;
     Ok((text, config))
 }
 
