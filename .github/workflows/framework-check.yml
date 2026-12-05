@@ -21,9 +21,6 @@ jobs:
         working-directory: source/framework
     env:
       FW286_ENVELOPE_SHA: ${{ github.workflow_sha }}
-      FW286_CONTROL: ${{ runner.temp }}/fw286-control
-      FW286_EVIDENCE: ${{ runner.temp }}/fw286-evidence
-      FW286_SCRATCH: ${{ runner.temp }}/f286-t
       CARGO_INCREMENTAL: '0'
       CARGO_BUILD_JOBS: '2'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -42,6 +39,13 @@ jobs:
           persist-credentials: false
       - name: Stage the private runner outside test scratch
         run: |
+          FW286_CONTROL="$RUNNER_TEMP/fw286-control"
+          FW286_EVIDENCE="$RUNNER_TEMP/fw286-evidence"
+          FW286_SCRATCH="$RUNNER_TEMP/f286-t"
+          printf '%s\n' \
+            "FW286_CONTROL=$FW286_CONTROL" \
+            "FW286_EVIDENCE=$FW286_EVIDENCE" \
+            "FW286_SCRATCH=$FW286_SCRATCH" >> "$GITHUB_ENV"
           mkdir -m 700 "$FW286_CONTROL" "$FW286_EVIDENCE" "$FW286_SCRATCH"
           cp "$GITHUB_WORKSPACE/envelope/.github/scripts/fw286_takeover_diagnostic.py" "$FW286_CONTROL/runner.py"
           chmod 700 "$FW286_CONTROL/runner.py"
