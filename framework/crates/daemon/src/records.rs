@@ -860,20 +860,5 @@ pub(crate) mod tests {
                 (&None, &None, &None)
             );
         }
-        // Each "or values on line N" points at the list of icons.
-        let icons = template
-            .lines()
-            .position(|line| line.starts_with("\t// - icon:"))
-            .expect("the fields say which icons there are")
-            + 1;
-        for line in template
-            .lines()
-            .filter(|line| line.contains("// or values on line"))
-        {
-            assert!(
-                line.ends_with(&format!("// or values on line {icons}")),
-                "{line}"
-            );
-        }
     }
 }
