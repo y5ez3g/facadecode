@@ -35,7 +35,7 @@ entry point a person uses. The test rules every agent keeps are [ENG-16 to ENG-2
 engineering: no new tests while code is being written, isolated `TMPDIR` and Facade homes, scenario tests through the
 protocol and programs only, and a failing test run again alone. The [CI policy](../../process/ci.md) defines the automated lanes.
 
-The `resume` scenarios verify that the native session name reaches `SESSION` during the first turn and that
+The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
 
 #### Checking a regression fix

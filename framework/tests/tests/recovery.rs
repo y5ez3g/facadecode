@@ -211,7 +211,7 @@ fn a_removal_interrupted_after_its_record_is_deleted_is_finished_by_the_next_dae
     let listed = home.run_facade(&["list"]);
     assert_eq!(
         (listed.status.code(), stdout(&listed), stderr(&listed)),
-        (Some(0), String::new(), "No active agents.\nStart one with 'facade start codex', or run 'facade resume' to find saved sessions.\n".to_string())
+        (Some(0), String::new(), "No running agents or connected guests.\n  Tip: Run 'facade start codex' to start an agent, or 'facade resume' to find resumable agents and saved sessions.\n".to_string())
     );
     assert!(
         wait_until(LOADED_TIMEOUT, || !home
@@ -369,13 +369,18 @@ fn keys_typed_while_attach_is_disconnected_are_reported_after_the_redraw() {
     let home = TestHome::new("offlinekeys");
     let agent = home.start_fake("w1");
     let away = "界";
-    let note = format!(
-        "Reconnected to w1 ({}). {} bytes typed while disconnected were not sent; check the screen and retype if needed.",
-        agent.address,
-        away.len()
-    );
-    // Allow the whole notice plus the terminal's last column, even with a long runner hostname.
-    let cols = u16::try_from(note.len() + 1).expect("the reconnect notice fits a terminal");
+    let note = [
+        format!("Reconnected to w1 ({}).", agent.address),
+        format!(
+            "Warning: {} bytes typed while disconnected were not sent.",
+            away.len()
+        ),
+        "Tip: Check the terminal and type the missing input again if needed.".to_string(),
+    ];
+    // Allow the widest line of the notice, its indent and the terminal's last column, even with a
+    // long runner hostname.
+    let widest = note.iter().map(String::len).max().unwrap_or_default();
+    let cols = u16::try_from(widest + 3).expect("the reconnect notice fits a terminal");
     let mut term = TestTerminal::spawn(
         home.command(&test_binaries().facade)
             .env("FACADE_TEST_GATES", "attach-evidence")
@@ -404,14 +409,15 @@ fn keys_typed_while_attach_is_disconnected_are_reported_after_the_redraw() {
     term.send(away.as_bytes());
     home.wait_for_gate("attach-buffered-input");
     resume_process(keeper);
-    assert!(term.wait_for_output(secs(15), &note), "{}", term.text());
+    assert!(term.wait_for_output(secs(15), &note[2]), "{}", term.text());
     let written = term.output_since(disconnected);
     let written = String::from_utf8_lossy(&written);
     assert!(
-        written
-            .find(marker)
-            .zip(written.find(&note))
-            .is_some_and(|(screen, notice)| screen < notice),
+        note.iter().all(|line| written.contains(line.as_str()))
+            && written
+                .find(marker)
+                .zip(written.find(&note[0]))
+                .is_some_and(|(screen, notice)| screen < notice),
         "{written:?}"
     );
     term.send(b"after\r");
@@ -437,7 +443,7 @@ fn keys_typed_while_attach_is_disconnected_are_reported_after_the_redraw() {
     assert!(status.success(), "{status:?}");
     assert!(
         term.wait_for(secs(2), |text| text
-            .contains("warning: 10 bytes you typed were not sent")
+            .contains("Warning: 10 bytes of typed input were not sent.")
             && text.contains("Detached from ")),
         "{}",
         term.text()
@@ -517,7 +523,7 @@ fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_no
         (stdout(&refused), stderr(&refused), refused.status.code()),
         (
             String::new(),
-            format!("error: survivor ({address}) has stopped and cannot accept input.\n"),
+            format!("Error: survivor ({address}) has stopped and cannot accept input.\n"),
             Some(1),
         )
     );
@@ -532,8 +538,8 @@ fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_no
         .expect("an attachment to an ended agent is refused");
     assert_eq!(status.code(), Some(1), "attaching to an ended agent fails");
     let shown = |term: &TestTerminal| term.text_with_scrollback();
-    let stopped = format!("error: survivor ({address}) has stopped.");
-    let read = format!("Read its final screen with 'facade screen {address}'.");
+    let stopped = format!("Error: survivor ({address}) has stopped.");
+    let read = format!("  Tip: Run 'facade screen {address}' to read its final terminal output.");
     assert!(
         wait_until(secs(2), || {
             let text = shown(&term);
@@ -1209,7 +1215,7 @@ fn attach_keeps_retrying_while_recovery_waits_and_detaches_at_once() {
     assert!(status.success(), "{status:?}");
     assert!(
         term.wait_for(secs(2), |text| text
-            .contains("warning: 9 bytes you typed were not sent")
+            .contains("Warning: 9 bytes of typed input were not sent.")
             && text.contains("Detached from ")),
         "{}",
         term.text()

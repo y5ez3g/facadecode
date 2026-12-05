@@ -30,14 +30,14 @@ use crate::{
 };
 
 const ROSTER_COLUMNS: [&str; 8] = [
-    "NAME",
-    "REFERENCE",
-    "STATE",
+    "Name",
+    "Reference",
+    "State",
     "CLI",
-    "TYPE",
-    "WORKING DIRECTORY",
-    "STARTED",
-    "SESSION",
+    "Type",
+    "Working directory",
+    "Started",
+    "Session",
 ];
 
 pub(crate) fn start(
@@ -120,7 +120,7 @@ fn warn_outside_desktop(agent: &AgentInfo, reason: Option<OutsideDesktop>) {
 
 /// START-63: Shell reports the destination's wait while the original call stays open.
 fn waiting_to_start(limit: u32) {
-    eprintln!("Waiting to start: this machine is already starting {limit} agents.");
+    eprintln!("Waiting to start. This machine is already starting {limit} agents.");
 }
 
 fn available_clis(
@@ -277,14 +277,14 @@ pub(crate) fn resume_list(client: &mut DaemonClient, scope: Scope) -> anyhow::Re
     check_named_query(&scope, &listed.machines)?;
     if listed.items.is_empty() {
         let (on, option) = query_scope(&scope, &listed.machines);
-        eprintln!("No resumable agents or sessions found{on}.");
-        eprintln!("Start a new agent with 'facade start{option} codex'.");
+        eprintln!("No resumable agents or saved sessions found{on}.");
+        eprintln!("  Tip: Run 'facade start{option} codex' to start an agent.");
     } else {
         println_or_end!(
             "{}",
             resume_list_text(&listed.items, &listed.machines, SystemTime::now())
         );
-        eprintln!("Resume one with 'facade resume <REFERENCE>'.");
+        eprintln!("  Tip: Run 'facade resume <REFERENCE>' to resume an agent or saved session.");
     }
     if matches!(scope, Scope::Reachable) {
         report_machines(&listed.machines);
@@ -302,9 +302,9 @@ pub(crate) fn list(client: &mut DaemonClient, scope: Scope) -> anyhow::Result<()
     check_named_query(&scope, &listed.machines)?;
     if listed.agents.is_empty() {
         let (on, option) = query_scope(&scope, &listed.machines);
-        eprintln!("No active agents{on}.");
+        eprintln!("No running agents or connected guests{on}.");
         eprintln!(
-            "Start one with 'facade start{option} codex', or run 'facade resume{option}' to find saved sessions."
+            "  Tip: Run 'facade start{option} codex' to start an agent, or 'facade resume{option}' to find resumable agents and saved sessions."
         );
     } else {
         println_or_end!("{}", list_text(&listed.agents, SystemTime::now()));
@@ -364,14 +364,14 @@ fn report_machines(machines: &[MachineQuery]) {
         .filter(|machine| errors::machine_query_unanswered(machine))
     {
         eprintln!(
-            "warning: Could not query machine {}: {}",
+            "Warning: Could not get results from machine {}: {}",
             errors::quoted(&machine.name),
             errors::machine_query_detail(machine)
         );
         failed = true;
     }
     if failed {
-        eprintln!("{}", errors::CHECK_MACHINES);
+        eprintln!("  Tip: {}", errors::CHECK_MACHINES);
     }
 }
 
@@ -520,7 +520,7 @@ pub(crate) fn send(
             if replaying {
                 break Err(Cut.into());
             }
-            anyhow::bail!("the delivery time expired before the message was sent");
+            anyhow::bail!("The delivery deadline passed before the message was sent.");
         }
         let attempt = client.call_until::<AgentSend>(
             SendArgs {
@@ -546,9 +546,10 @@ pub(crate) fn send(
             if replaying {
                 break Err(Cut.into());
             }
-            return Err(
-                error.context("could not reconnect after Facade refused the send during takeover")
-            );
+            return Err(error.context(
+                "Could not reconnect after Facade Framework refused the send request during an \
+                 upgrade.",
+            ));
         }
     }
     .map_err(|error| errors::send_failed(wait_for, &to, timeout, error))?;
@@ -574,7 +575,7 @@ pub(crate) fn send(
                 print_or_end!("{}", ending_line(&reply.text));
             } else {
                 errors::delivery_receipt(&result, &to, timeout)?;
-                anyhow::bail!("the daemon returned delivery without a reply");
+                anyhow::bail!("The service confirmed delivery but did not return a reply.");
             }
         }
     }
@@ -648,7 +649,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
     if !guests.is_empty() {
         let noun = if guests.len() == 1 { "guest" } else { "guests" };
         eprintln!(
-            "note: skipped {} connected {noun} ({}); stop guests from their host apps.",
+            "Note: Skipped {} connected {noun} ({}).\n  Tip: Stop guests from the applications running them.",
             guests.len(),
             guests.join(", ")
         );
@@ -682,7 +683,7 @@ fn report_stop(scope: Option<&Scope>, grouped: bool, result: BatchStopAccepted) 
         }
     }
     for follow_up in follow_ups {
-        eprintln!("{follow_up}");
+        eprintln!("  Tip: {follow_up}");
     }
     if !failed
         && !succeeded
@@ -731,7 +732,7 @@ pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
             machine_clis(available_clis(client, Some(machine.selector.clone()), None))
         } else {
             format!(
-                "could not be listed: {}",
+                "Could not list CLIs: {}",
                 errors::machine_query_detail(machine)
             )
         });
@@ -765,7 +766,7 @@ fn environment() -> BTreeMap<String, String> {
     facade_rules::restore_config_environment(&mut variables);
     if !left_out.is_empty() {
         crate::attach::write_console_warning(format_args!(
-            "warning: omitted non-UTF-8 environment variables: {}",
+            "Warning: Skipped environment variables that are not valid UTF-8: {}",
             left_out.join(", ")
         ));
     }
@@ -918,7 +919,7 @@ pub(crate) fn resume_list_text(
         })
         .collect();
     let mut columns = ROSTER_COLUMNS;
-    columns[6] = "UPDATED";
+    columns[6] = "Updated";
     roster_table(&columns, &rows)
 }
 
@@ -993,7 +994,7 @@ pub(crate) fn inspect_text(
                 ("Session ID", session_id),
                 ("Started by", started_by),
                 ("Attached in", &viewers),
-                ("YOLO", if agent.yolo { "on" } else { "off" }),
+                ("YOLO", if agent.yolo { "On" } else { "Off" }),
             ]
         ),
     );
@@ -1006,7 +1007,7 @@ pub(crate) fn inspect_text(
         status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
     }
     if !inspected.launch_notes.is_empty() {
-        status.push_str("\n\nFacade added");
+        status.push_str("\n\nAdded by Facade Framework");
         for note in &inspected.launch_notes {
             status.push_str("\n  ");
             status.push_str(&single_line(note));
@@ -1049,7 +1050,7 @@ fn other_machines<'a>(
 fn machine_clis(listed: anyhow::Result<Vec<String>>) -> String {
     match listed {
         Ok(clis) => clis.join(", "),
-        Err(error) => format!("could not be listed: {error}"),
+        Err(error) => format!("Could not list CLIs: {error}"),
     }
 }
 

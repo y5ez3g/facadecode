@@ -47,7 +47,7 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
                         .iter()
                         .find(|row| row.machine_id == *hop)
                         .map_or(hop, |row| &row.selector);
-                    format!("via {via}")
+                    format!("Via {via}")
                 }
                 Some([_]) => "Direct".into(),
                 _ => "-".into(),
@@ -75,13 +75,15 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
         .collect();
     println_or_end!(
         "{}",
-        table(&["NAME", "ID", "STATE", "VERSION", "ROUTE", "SAVED"], &rows)
+        table(&["Name", "ID", "State", "Version", "Route", "Saved"], &rows)
     );
     for diagnostic in diagnostics {
         eprintln!("{diagnostic}");
     }
     if matches!(ordered.as_slice(), [machine] if machine.machine_id == local_id) {
-        eprintln!("No other machines. Connect one with 'facade machine add devbox'.");
+        eprintln!(
+            "No other machines are connected.\n  Tip: Run 'facade machine add devbox' to connect a machine."
+        );
     }
     Ok(())
 }
@@ -118,8 +120,8 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         Ok(_) => Ok(0),
         Err(RevocationFailure::Elevate(path)) => {
             eprintln!(
-                "note: SSH authorization for {name} still needs cleanup in {}. \
-                 Use an elevated Administrator terminal.",
+                "Warning: SSH authorization for {name} remains in {}.\n  \
+                 Tip: Please open a terminal as Administrator to remove this authorization.",
                 path.display()
             );
             Ok(0)
@@ -201,7 +203,7 @@ fn edit_error(
             anyhow::anyhow!("{name} has no saved SSH connection to remove.")
         }
         ("not_found", "No machine matches that address") => anyhow::anyhow!(
-            "Unknown machine \"{name}\".\nRun 'facade machine list' to see known machines."
+            "No machine matches \"{name}\".\n  Tip: Run 'facade machine list' to find a machine."
         ),
         ("ambiguous_reference", _) if !machines.is_empty() => {
             use std::fmt::Write as _;
@@ -222,7 +224,7 @@ fn edit_error(
                     example = Some(id);
                 }
             }
-            message.push_str("\nUse an exact machine ID from 'facade machine list'.");
+            message.push_str("\n  Tip: Run 'facade machine list' and use the full machine ID.");
             if let Some(id) = example {
                 match new_name {
                     Some(name) => {

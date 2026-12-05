@@ -95,7 +95,7 @@ fn the_installed_shell_and_relay_select_their_own_facade_home() {
             .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         let table = Table::parse(&stdout(&output));
-        assert!(table.row("NAME", expected).is_some(), "{}", stdout(&output));
+        assert!(table.row("Name", expected).is_some(), "{}", stdout(&output));
     }
 
     let uppercase = installed.path.join("Framework/BIN");
@@ -109,7 +109,7 @@ fn the_installed_shell_and_relay_select_their_own_facade_home() {
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(
             Table::parse(&stdout(&output))
-                .row("NAME", "installed-home")
+                .row("Name", "installed-home")
                 .is_some(),
             "{}",
             stdout(&output)
@@ -221,7 +221,7 @@ fn a_guest_waits_for_the_reply_to_its_message() {
     let ada_address = ada_address.as_str();
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     assert_eq!(
-        home.list_table().column("REFERENCE"),
+        home.list_table().column("Reference"),
         [ada_address],
         "the external connection joins on its first tool call"
     );
@@ -296,7 +296,7 @@ fn a_guest_waits_for_the_reply_to_its_message() {
     assert!(
         wait_until(secs(10), || !home
             .list_table()
-            .column("REFERENCE")
+            .column("Reference")
             .contains(&guest_address)),
         "the Guest stayed listed after disconnecting"
     );
@@ -528,7 +528,7 @@ fn a_large_roster_matches_the_protocol_and_shell_rosters_inline() {
     let mut rows = roster["agents"].as_array().expect("the v1 roster").clone();
     let table = home.list_table();
     assert_eq!(
-        table.column("REFERENCE"),
+        table.column("Reference"),
         rows.iter()
             .map(|row| row["address"].as_str().unwrap())
             .collect::<Vec<_>>()

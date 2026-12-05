@@ -973,7 +973,7 @@ fn a_long_screen_is_complete_and_inline() {
         let refused = empty.run_facade(&["screen", "a1", "--lines", count]);
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(stdout(&refused).is_empty());
-        assert!(stderr(&refused).contains("must be between 1 and 2,000"));
+        assert!(stderr(&refused).contains("expected a whole number from 1 to 2,000"));
         assert!(!socket_exists(&empty.daemon_socket()) && empty.processes().is_empty());
     }
     let home = TestHome::new("mcp-screen-inline");
@@ -3545,7 +3545,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
             "{cli}'s guests get a run's tools"
         );
         let meta = meta_key.map_or(Value::Null, |key| json!({ key: session }));
-        assert_eq!(home.list_table().column("REFERENCE"), ["a1@golden-host"]);
+        assert_eq!(home.list_table().column("Reference"), ["a1@golden-host"]);
         let listed = server.call_in("list_agents", json!({}), meta.clone());
         assert_eq!(listed["status"], "success", "{listed}");
         let rows = listed["data"]["agents"]

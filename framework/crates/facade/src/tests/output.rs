@@ -93,14 +93,14 @@ fn a_table_pads_each_column_to_its_widest_cell_and_keeps_each_row_on_one_line() 
 #[test]
 fn a_narrow_resume_table_fits_wide_session_names_and_keeps_the_full_session_ref() {
     let headers = [
-        "NAME",
-        "REFERENCE",
-        "STATE",
+        "Name",
+        "Reference",
+        "State",
         "CLI",
-        "TYPE",
-        "WORKING DIRECTORY",
-        "UPDATED",
-        "SESSION",
+        "Type",
+        "Working directory",
+        "Updated",
+        "Session",
     ];
     let reference = "01234567-1234-4000-8000-000000000001";
     let folder = "/work/a/deep/working/directory/for/the/saved/session";
@@ -169,7 +169,7 @@ fn every_state_has_its_words() {
             json!({ "state": "waiting_for_you", "state_detail": { "kind": "unknown" } }),
             "Waiting for you",
         ),
-        (json!({ "state": "just_done" }), "Just done"),
+        (json!({ "state": "just_done" }), "Just finished"),
         (json!({ "state": "idle" }), "Idle"),
         (
             json!({ "state": "error", "state_detail": { "text": "Out of credits" } }),
@@ -248,7 +248,7 @@ fn the_list_is_one_row_per_agent_with_a_copyable_ref() {
     .unwrap();
     assert_eq!(
         trimmed(&list_text(&rows, now())),
-        "NAME    REFERENCE   STATE             CLI      TYPE      WORKING DIRECTORY   STARTED   SESSION\n\
+        "Name    Reference   State             CLI      Type      Working directory   Started   Session\n\
          Visor   a5@laptop   Online            agent    Guest     -                   1m ago    -\n\
          Pixel   a3@devbox   Working           claude   Managed   /work/site          2m ago    A session with forty visible characters…\n\
          Ada     a4@devbox   Waiting for you   codex    Managed   /work/site          5m ago    -"
@@ -314,7 +314,7 @@ fn inspect_shows_the_agents_process_and_launch_facts() {
         ("Session ID", "86da4482-2bae-4a45-b193-a5664c19826a"),
         ("Started by", "Shell"),
         ("Attached in", "VS Code, Shell (laptop)"),
-        ("YOLO", "on"),
+        ("YOLO", "On"),
     ];
     assert_eq!(
         text.lines().filter(|line| !line.is_empty()).count(),
@@ -347,7 +347,7 @@ fn inspect_lists_launch_notes_separately_from_the_agent_state() {
     let text = inspect_text(&view, &HashMap::new());
     assert_eq!(field(&text, "State").as_deref(), Some("Idle"));
     assert!(text.ends_with(
-        "\n\nFacade added\n  Set one launch option.\n  Skipped an imported configuration."
+        "\n\nAdded by Facade Framework\n  Set one launch option.\n  Skipped an imported configuration."
     ));
 }
 
@@ -369,7 +369,7 @@ fn inspect_describes_custom_programs_guests_and_ended_agents() {
     );
     assert_eq!(field(&added, "CLI").as_deref(), Some("fake work"));
     assert_eq!(field(&added, "Started by").as_deref(), Some("a2@devbox"));
-    assert_eq!(field(&added, "YOLO").as_deref(), Some("on"));
+    assert_eq!(field(&added, "YOLO").as_deref(), Some("On"));
     assert_eq!(field(&added, "Session").as_deref(), Some("-"));
     assert_eq!(field(&added, "Session ID").as_deref(), Some("-"));
 
@@ -471,7 +471,7 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
     let launcher = "/home/you/.facade/framework/bin/facade-mcp";
     let clis = [
         "claude, codex".to_owned(),
-        "could not be listed: ssh: Could not resolve hostname dim".to_owned(),
+        "Could not list CLIs: ssh: Could not resolve hostname dim".to_owned(),
         "claude".to_owned(),
     ];
     let text = status_text(&status, &clis, "peer-id", "0.1.6", launcher);
@@ -482,7 +482,7 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
          Daemon PID          16968\nKeeper PID          16752\n\n\
          Guest MCP           Add \"/home/you/.facade/framework/bin/facade-mcp\" as a stdio server.\n\n\
          Available CLIs\npeer                claude, codex\n\
-         dim                 could not be listed: ssh: Could not resolve hostname dim\n\
+         dim                 Could not list CLIs: ssh: Could not resolve hostname dim\n\
          devbox              claude"
     );
     status.build = "0.1.5".into();
@@ -532,7 +532,7 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     assert!(
         waiting
             .to_string()
-            .starts_with("error: Could not deliver m42@peer to Pixel (a3@peer).")
+            .starts_with("Error: Could not deliver m42@peer to Pixel (a3@peer).")
     );
     let unconfirmed = delivery_receipt(
         &receipt(json!({
@@ -545,9 +545,12 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     .expect_err("an unconfirmed delivery fails");
     assert_eq!(
         unconfirmed.to_string(),
-        "error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\nFacade Framework could \
-         not confirm that the message was submitted. Check the recipient's terminal before \
-         resending.\nCheck the terminal with 'facade attach a3@peer' or 'facade screen a3@peer'."
+        format!(
+            "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n{}\n  \
+             Tip: Check its terminal with 'facade attach a3@peer' or 'facade screen a3@peer' \
+             before sending it again.",
+            facade_base::model::message::UNCONFIRMED_SUBMISSION
+        )
     );
     let failed = delivery_receipt(
         &receipt(json!({
@@ -559,7 +562,7 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     .expect_err("a held message fails");
     assert_eq!(
         failed.to_string(),
-        "error: Could not deliver m42@peer to Pixel (a3@peer). Its terminal has an unfinished draft.\n\
-         Open it with 'facade attach a3@peer'. Submit or clear the draft, then try again."
+        "Error: Could not deliver m42@peer to Pixel (a3@peer). Its terminal has an unfinished draft.\n  \
+         Tip: Open its terminal with 'facade attach a3@peer'. Submit or clear the draft, then try again."
     );
 }
