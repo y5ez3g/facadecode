@@ -4551,7 +4551,7 @@ mod tests {
         assert_eq!(
             agent.state_detail.unwrap().text,
             Some(format!(
-                "its CLI showed nothing of what it is doing within 30 seconds of its start. {hint}"
+                "its CLI's activity could not be determined within 30 seconds of startup. {hint}"
             ))
         );
     }

@@ -1426,7 +1426,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             "  ",
             "fake",
-            "The prompt cannot be sent as a message: text is blank",
+            "The prompt cannot be sent as a message: text must not be blank",
         ),
         (
             "hi",
@@ -1436,8 +1436,8 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             lines.as_str(),
             "fake",
-            "The prompt cannot be sent as a message: text has 600 lines; a message carries at \
-             most 540",
+            "The prompt cannot be sent as a message: text has 600 lines; maximum: 540. Split \
+             the message into smaller parts",
         ),
     ] {
         let refused = home.start_with_prompt("never-started", cli, prompt, &[]);
