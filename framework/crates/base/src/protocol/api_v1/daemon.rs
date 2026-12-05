@@ -23,8 +23,8 @@ use super::versions::{ApiVersion, ApiVersions, decode_hello_offer, highest_commo
 pub use super::frame::CallParams;
 pub use super::frame::NoArgs;
 pub use crate::model::agent::{
-    AgentCreator, AgentKind, AgentState, AttachmentInfo, AttachmentKind, CliInfo, CreatorKind,
-    Said, SessionMatch, StateDetail, ToolsReason, ToolsState, WaitKind,
+    AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentInfo, AttachmentKind, CliInfo,
+    CreatorKind, Said, SessionMatch, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
 };
 pub use crate::model::error::AgentRemoval;
 pub use crate::model::machine::{CliListResult, LocationKind, MachineIdentity};

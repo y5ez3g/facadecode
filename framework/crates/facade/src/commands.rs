@@ -10,12 +10,12 @@ use facade_base::address::selector::{exact_machine_selector, parse_machine_selec
 use facade_base::api_v1::daemon::{
     AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
     AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
-    AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind, BatchStopAccepted,
-    CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult, MachineIdentity,
-    MachineList, MachineQuery, MachineState, ProcessState, QueryStatus, RenameArgs, ResumeArgs,
-    ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs, SendWait,
-    SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance, StopAcceptedItem,
-    StopArgs, StopSelection, TerminalInput,
+    AgentStopper, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
+    BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
+    MachineIdentity, MachineList, MachineQuery, MachineState, ProcessState, QueryStatus,
+    RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs,
+    SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance,
+    StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
@@ -779,11 +779,18 @@ fn kind_words(kind: AgentKind) -> &'static str {
     }
 }
 
-pub(crate) fn state_words(agent: &AgentInfo) -> String {
+/// The State row. A stopped agent names who asked for the stop where `stopped_by` does, as
+/// "Started by" names who started it (LIFE-15).
+pub(crate) fn state_words(agent: &AgentInfo, stopped_by: Option<&AgentStopper>) -> String {
     let detail = agent.state_detail.as_ref();
     if agent.process == ProcessState::Ended {
         if detail.and_then(|detail| detail.how) == Some(HowEnded::Stopped) {
-            return "Ended (stopped)".into();
+            return match stopped_by {
+                Some(AgentStopper::Agent { address }) => format!("Ended (stopped by {address})"),
+                Some(AgentStopper::CommandLine) => "Ended (stopped by Shell)".into(),
+                Some(AgentStopper::VsCode) => "Ended (stopped by VS Code)".into(),
+                None => "Ended (stopped)".into(),
+            };
         }
         return match &agent.exit {
             Some(exit) if exit.code.is_some() => format!("Ended ({})", ExitText(exit)),
@@ -958,7 +965,7 @@ pub(crate) fn inspect_text(
         fields(
             19,
             &[
-                ("State", &state_words(agent)),
+                ("State", &state_words(agent, inspected.stopped_by.as_ref())),
                 ("CLI", &agent.cli),
                 ("PID", &pid),
                 ("Working directory", folder),

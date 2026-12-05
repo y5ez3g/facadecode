@@ -579,9 +579,9 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
     );
     let inspected = home.run_facade_ok(&["status", "w2"]);
     assert!(
-        inspected
-            .lines()
-            .any(|line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped)"),
+        inspected.lines().any(
+            |line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped by Shell)"
+        ),
         "the record retains the stop: {inspected}"
     );
     println!(

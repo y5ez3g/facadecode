@@ -28,7 +28,7 @@ use facade_base::api_v1::{
     keeper::{HeldAgent, StartArgs},
 };
 use facade_base::instructions::{self, ManagedRun};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::programs::Held;
@@ -57,16 +57,17 @@ pub(crate) struct RunExit {
     /// The agent's number for the run that ended.
     pub(crate) run: u64,
     pub(crate) exit: ProcessExit,
-    /// Facade Framework stopped the run.
+    /// A stop ended the run.
     pub(crate) stopped: bool,
-    pub(crate) stopped_by: Option<AgentRef>,
+    /// Who asked for the stop, where known (LIFE-15).
+    pub(crate) stopped_by: Option<Stopper>,
 }
 
 /// A keeper acknowledgment tied to the exact run the daemon asked it to stop.
 pub(crate) struct StopAccepted {
     pub(crate) id: String,
     pub(crate) run: u64,
-    pub(crate) caller: Option<AgentRef>,
+    pub(crate) caller: Option<Stopper>,
     /// An older Keeper acknowledges its stop on the link only. Save that positive evidence.
     pub(crate) save_creator_stop: Option<ProcessIdentity>,
 }
@@ -346,7 +347,7 @@ impl Runs {
         &self,
         id: &str,
         run: u64,
-        caller: Option<AgentRef>,
+        caller: Option<Stopper>,
         by_creator: bool,
     ) -> Result<bool, ErrorBody> {
         self.link.stop(id, run, caller, by_creator).await
@@ -548,7 +549,7 @@ impl Runs {
         rule: Option<&str>,
         cwd: &Path,
         exits: ExitSink,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let running = exit.is_none();
         self.link

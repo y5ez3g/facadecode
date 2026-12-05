@@ -10,8 +10,8 @@ use super::super::frame::{
     size_input, size_input_schema,
 };
 use super::{
-    AgentCreator, AgentKind, AgentRemoval, AgentState, AttachmentInfo, CreatorKind, Delivery,
-    InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
+    AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
+    Delivery, InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
     ToolsState,
 };
 use crate::key_input::{Key, paste_bytes};
@@ -880,6 +880,10 @@ pub struct InspectResult {
     pub rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_by: Option<AgentCreator>,
+    /// Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless
+    /// `agent.state_detail.stopped_by` names it (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<AgentStopper>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]

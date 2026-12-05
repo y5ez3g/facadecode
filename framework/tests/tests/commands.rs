@@ -318,9 +318,9 @@ fn commands_start_list_read_and_stop_agents() {
     );
     let inspected = home.run_facade_ok(&["status", "w1"]);
     assert!(
-        inspected
-            .lines()
-            .any(|line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped)"),
+        inspected.lines().any(
+            |line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped by Shell)"
+        ),
         "{inspected}"
     );
     assert!(home.agent_from_watch("w2").expect("w2 is recorded")["process"] == "running");
