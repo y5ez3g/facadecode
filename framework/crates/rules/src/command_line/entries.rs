@@ -523,9 +523,9 @@ impl Entry {
             return Err(self.error(
                 Reason::InvalidArgument,
                 format!(
-                    "{cli} does not tell Facade which session {option} opens, so Facade could not \
-                     resume this agent. Name the session with {resume} <session ID>, or run \
-                     'facade resume' to pick a saved session."
+                    "{cli} does not report which session {option} opens, so Facade Framework could \
+                     not resume this agent. Use '{resume} <session ID>' to name the session, or run \
+                     'facade resume' to choose a saved session."
                 ),
             ));
         }
@@ -2145,9 +2145,9 @@ mod tests {
             assert_eq!(
                 refusal.message,
                 format!(
-                    "Grok Build does not tell Facade which session {option} opens, so Facade \
-                     could not resume this agent. Name the session with --resume <session ID>, \
-                     or run 'facade resume' to pick a saved session."
+                    "Grok Build does not report which session {option} opens, so Facade Framework \
+                     could not resume this agent. Use '--resume <session ID>' to name the session, \
+                     or run 'facade resume' to choose a saved session."
                 )
             );
         }

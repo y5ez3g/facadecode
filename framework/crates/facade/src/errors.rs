@@ -434,6 +434,13 @@ pub(crate) fn start_failed(
         if body.data.reason == "configuration_invalid" {
             return settings(error);
         }
+        // LIFE-48: the session refusal has a one-line MCP body and separate Shell guidance.
+        if body.data.reason == "invalid_argument"
+            && body.message.contains(" does not report which session ")
+            && let Some((message, tip)) = body.message.split_once(". Use ")
+        {
+            return Problem::Operation(format!("{message}.\n  Tip: Use {tip}")).into();
+        }
         if body.data.reason == "invalid_argument" && body.message.starts_with("No CLI ") {
             let choices = detail::<Vec<String>>(body, "available_clis").unwrap_or_default();
             let on = machine.map_or_else(String::new, |name| format!(" on {}", single_line(name)));

@@ -185,9 +185,10 @@ stateDiagram-v2
     `-s <id>`, Facade Framework passes no `-s` of its own and the session file holds that ID. Where they choose a
     session without naming its ID, as `--continue`, `--fork-session`, a bare `--resume` or `--resume <title>`,
     Grok Build would open a session Facade Framework cannot know, and the start is refused before the CLI runs:
-    "Grok Build does not tell Facade which session --continue opens, so Facade could not resume this agent. Name
-    the session with --resume <session ID>, or run 'facade resume' to pick a saved session." A resume passes
-    `--resume <id>`.
+    "Grok Build does not report which session --continue opens, so Facade Framework could not resume this agent.
+    Use '--resume <session ID>' to name the session, or run 'facade resume' to choose a saved session." The shared
+    error body is one line. The Shell prints the first sentence with `Error:`, then the second sentence
+    on a new line with two spaces and `Tip: `. A resume passes `--resume <id>`.
 
 ### Commands
 
