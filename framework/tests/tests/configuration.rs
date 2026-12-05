@@ -552,12 +552,12 @@ fn a_names_entry_that_reads_as_a_number_or_an_address_stops_every_start() {
         std::fs::write(&file, &text).unwrap();
         let column = text.find('[').unwrap() + 2;
         let problem = format!(
-            "{}:1:{column}: The name {name} reads as a number or an address. Choose a different name",
+            "{}:1:{column}: Facade Framework treats {name} as a number or an address. Choose a different name",
             file.display()
         );
         let shell = refused(&home, "fake");
         assert!(
-            shell.contains(&problem) && shell.matches("reads as a number").count() == 1,
+            shell.contains(&problem) && shell.matches("Facade Framework treats").count() == 1,
             "{given:?}: {shell}"
         );
         let mcp = tools.call(
@@ -568,7 +568,7 @@ fn a_names_entry_that_reads_as_a_number_or_an_address_stops_every_start() {
         assert!(
             mcp["reason"] == "invalid_settings"
                 && message.contains(&problem)
-                && message.matches("reads as a number").count() == 1,
+                && message.matches("Facade Framework treats").count() == 1,
             "{given:?}: {mcp}"
         );
     }
