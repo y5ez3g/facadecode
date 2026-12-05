@@ -154,8 +154,8 @@ run ended, however it ended, and `Saved` rows for sessions in the CLIs' own hist
 `Saved` row's reference is the first eight characters of the session ID when they match no other session the
 command searches there, and the full ID otherwise. Resume waits up to 30 seconds for the previous run to let go.
 A resume whose CLI program is missing on that machine fails with, for example, `Could not resume Ada (a1@devbox).
-no-such-cli was not found on PATH. Facade reads PATH from …`, naming the file the login shell reads where PATH came
-from it (DAPI-22).
+no-such-cli was not found on PATH. Facade Framework reads PATH from …`, naming the file the login shell reads where
+PATH came from it (DAPI-22).
 
 #### send
 

@@ -482,8 +482,9 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
 /// the machine read PATH from the login shell, the file to change follows it.
 #[test]
 fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
-    let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
-                ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
+    let hint = "Facade Framework reads PATH from zsh as a login shell without a terminal. This \
+                reads ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH in \
+                ~/.zprofile.";
     let start = |message: &str, missing: Value| {
         words(&start_failed(
             "claude",
