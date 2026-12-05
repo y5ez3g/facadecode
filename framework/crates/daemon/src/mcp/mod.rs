@@ -687,7 +687,7 @@ mod tests {
             ),
             (
                 json!({ "cli": "fake", "prompt": " " }),
-                "prompt must not be blank; omit it to start without a first message",
+                "prompt must not be blank. Omit it to start without a first message.",
             ),
             (
                 json!({ "cli": "fake", "prompt": vec!["a line"; 541].join("\n") }),

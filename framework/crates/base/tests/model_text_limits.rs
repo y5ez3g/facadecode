@@ -54,11 +54,17 @@ fn model_texts_fit_client_limits() {
             },
         );
         let (fixed, _) = short.rsplit_once('\n').unwrap();
-        // Codex uses the first line when it defers the tool group.
-        let first = fixed.lines().next().unwrap();
-        assert!(first.chars().count() <= 250);
-        assert!(first.contains("send_message"));
-        assert!(first.contains("reply in your terminal"));
+        // MCP-2: Keep the complete deferred first line even with native tool-name prefixes.
+        for prefix in ["", "mcp__facade__", "mcp__facade_managed__"] {
+            let qualified = instructions::qualify_managed_tools(&short, prefix);
+            let first = qualified.lines().next().unwrap();
+            assert!(first.chars().count() <= 250, "{prefix}: {first}");
+            assert!(first.contains(&format!(
+                "{prefix}send_message(to=<address>, reply_to=<message number>, text=<reply>)"
+            )));
+            assert!(first.contains("no address → reply in your terminal"));
+            assert!(first.ends_with("To wait for replies, end your turn."));
+        }
 
         let long = instructions::for_managed(
             &address,
