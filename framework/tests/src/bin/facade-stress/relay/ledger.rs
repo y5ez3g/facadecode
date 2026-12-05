@@ -171,6 +171,11 @@ impl Reader {
         )?)
     }
 
+    #[cfg(unix)]
+    pub fn connection(&self) -> &Connection {
+        &self.db
+    }
+
     pub fn active_run_ids(&self, run: &str) -> Result<Vec<String>> {
         let mut rows = self
             .db

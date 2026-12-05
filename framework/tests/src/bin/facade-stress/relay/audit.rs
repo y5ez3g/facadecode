@@ -1,6 +1,8 @@
 //! Check duplicate and stalled receipts in their isolated native sessions.
 
 use std::collections::{BTreeMap, HashSet};
+#[cfg(unix)]
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -81,9 +83,16 @@ pub(super) enum NativeSession {
 
 impl NativeSession {
     pub fn open(home: &Path, reader: &Reader, agent: &str) -> Result<Self> {
+        Self::in_stage(
+            home.parent().context("no isolated CLI stage")?,
+            reader,
+            agent,
+        )
+    }
+
+    pub fn in_stage(stage: &Path, reader: &Reader, agent: &str) -> Result<Self> {
         let (cli, session) = reader.native_session(agent)?;
         let id = facade_rules::parse_session_id(&session).context("no native session ID")?;
-        let stage = home.parent().context("no isolated CLI stage")?;
         let dir = match cli.as_str() {
             "opencode" => {
                 let file = within(stage, &stage.join("opencode/data/opencode/opencode.db"))?;
@@ -107,6 +116,187 @@ impl NativeSession {
             cli,
         })
     }
+
+    /// Where this session holds the receipt headers of `numbers` (MSG-11): in its inputs, by the
+    /// kind of record that holds each input, and anywhere else.
+    #[cfg(unix)]
+    pub fn receipts(&self, numbers: &HashSet<i64>) -> Result<Receipts> {
+        let mut found = Receipts::default();
+        match self {
+            Self::Jsonl { file, .. } => {
+                let mut known = false;
+                for line in BufReader::new(File::open(file)?).lines() {
+                    let line = line?;
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let record: Value = serde_json::from_str(&line)?;
+                    let input = user_content(&record);
+                    known |= input.is_some_and(|content| content.is_string() || content.is_array());
+                    // Every header holds this, however the line escapes its emoji.
+                    if line.contains("Message ") {
+                        let inside = found.record(&record_kind(&record), input, &record, numbers);
+                        found.add_inputs(inside);
+                    }
+                }
+                ensure!(known, "native transcript has no recognizable user inputs");
+            }
+            Self::OpenCode { file, id } => {
+                let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                let mut bodies = HashMap::<String, HashMap<i64, usize>>::new();
+                let mut parts = HashMap::<String, HashMap<i64, usize>>::new();
+                open_code_rows(&db, id, "📨 Message ", false, |row| {
+                    let user = row.role == "user";
+                    let input = user.then(|| {
+                        row.data
+                            .get("content")
+                            .or_else(|| row.data.get("parts"))
+                            .unwrap_or(&row.data)
+                    });
+                    let holder = if row.in_part { "part" } else { "message" };
+                    let kind = format!("{holder}/{}", row.role);
+                    let inside = found.record(&kind, input, &row.data, numbers);
+                    if user {
+                        let targets = if row.in_part { &mut parts } else { &mut bodies };
+                        let current = targets.entry(row.message).or_default();
+                        for (number, count) in inside {
+                            *current.entry(number).or_default() += count;
+                        }
+                    }
+                })?;
+                for (id, in_parts) in parts {
+                    let body = bodies.entry(id).or_default();
+                    for (number, count) in in_parts {
+                        let total = body.entry(number).or_default();
+                        *total = (*total).max(count);
+                    }
+                }
+                for body in bodies.into_values() {
+                    found.add_inputs(body);
+                }
+            }
+        }
+        let inputs = &found.inputs;
+        found
+            .outside_inputs
+            .retain(|number| !inputs.contains_key(number));
+        Ok(found)
+    }
+}
+
+/// Where one session holds the receipt headers it was sent (MSG-11).
+#[cfg(unix)]
+#[derive(Default)]
+pub(super) struct Receipts {
+    /// The inputs that carry each header, one input with several counting once for each.
+    pub inputs: HashMap<i64, usize>,
+    /// The headers in inputs, by the kind of record that holds the input, such as Claude Code's
+    /// `user` and `attachment/queued_command`.
+    pub input_records: BTreeMap<String, usize>,
+    /// The headers anywhere else in the session, by the kind of record.
+    pub other_records: BTreeMap<String, usize>,
+    /// The numbers whose header the session holds only outside its inputs.
+    pub outside_inputs: BTreeSet<i64>,
+}
+
+#[cfg(unix)]
+impl Receipts {
+    /// Counts one record's headers: those in `input`, the record's input when it is one, under
+    /// `kind` among the inputs, and the rest of the record's among the others. Returns the
+    /// input's counts.
+    fn record(
+        &mut self,
+        kind: &str,
+        input: Option<&Value>,
+        record: &Value,
+        numbers: &HashSet<i64>,
+    ) -> HashMap<i64, usize> {
+        let mut inside = HashMap::new();
+        if let Some(input) = input {
+            visit_text(input, &mut |text| tally(text, numbers, &mut inside));
+        }
+        let mut all = HashMap::new();
+        visit_strings(record, &mut |text| tally(text, numbers, &mut all));
+        let held: usize = inside.values().sum();
+        if held > 0 {
+            *self.input_records.entry(kind.to_owned()).or_default() += held;
+        }
+        for (number, count) in all {
+            let extra = count.saturating_sub(inside.get(&number).copied().unwrap_or(0));
+            if extra > 0 {
+                *self.other_records.entry(kind.to_owned()).or_default() += extra;
+                self.outside_inputs.insert(number);
+            }
+        }
+        inside
+    }
+
+    fn add_inputs(&mut self, counts: HashMap<i64, usize>) {
+        for (number, count) in counts {
+            *self.inputs.entry(number).or_default() += count;
+        }
+    }
+}
+
+#[cfg(unix)]
+fn tally(text: &str, numbers: &HashSet<i64>, counts: &mut HashMap<i64, usize>) {
+    for number in text.lines().filter_map(receipt_number) {
+        if numbers.contains(&number) {
+            *counts.entry(number).or_default() += 1;
+        }
+    }
+}
+
+/// A JSONL record's kind: its type, then its subtype and its role where it has them, such as
+/// `attachment/queued_command`, `queue-operation/enqueue` or `response_item/message/user`.
+#[cfg(unix)]
+fn record_kind(record: &Value) -> String {
+    let kind = record["type"].as_str().unwrap_or("untyped");
+    let subtype = [
+        &record["attachment"]["type"],
+        &record["payload"]["type"],
+        &record["operation"],
+    ]
+    .into_iter()
+    .find_map(Value::as_str);
+    let role = [&record["message"]["role"], &record["payload"]["role"]]
+        .into_iter()
+        .find_map(Value::as_str)
+        .filter(|role| *role != kind);
+    [Some(kind), subtype, role]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Every string in `data`, at any depth.
+#[cfg(unix)]
+fn visit_strings(data: &Value, visit: &mut impl FnMut(&str)) {
+    match data {
+        Value::String(text) => visit(text),
+        Value::Array(items) => items.iter().for_each(|item| visit_strings(item, visit)),
+        Value::Object(fields) => fields.values().for_each(|item| visit_strings(item, visit)),
+        _ => {}
+    }
+}
+
+#[cfg(unix)]
+fn receipt_number(line: &str) -> Option<i64> {
+    let header = line.strip_prefix("📨 Message ")?;
+    let number = |part: &str| {
+        let id = part.strip_prefix('m')?.split('@').next()?;
+        id.parse::<i64>().ok().filter(|number| *number > 0)
+    };
+    header
+        .split_ascii_whitespace()
+        .next()
+        .and_then(number)
+        .or_else(|| {
+            header
+                .split(" · ")
+                .find_map(|part| number(part.strip_prefix('#').unwrap_or(part)))
+        })
 }
 
 fn receipt_header(line: &str, id: &str) -> bool {
@@ -193,6 +383,11 @@ fn jsonl(
 pub(super) fn user_content(record: &Value) -> Option<&Value> {
     match record["type"].as_str()? {
         "user" => Some(&record["message"]["content"]),
+        // Claude Code: an input typed while it works waits in its queue and reaches the model as
+        // this attachment. Its `queue-operation` and `last-prompt` records are not inputs.
+        "attachment" if record["attachment"]["type"] == "queued_command" => {
+            Some(&record["attachment"]["prompt"])
+        }
         "message" if record["message"]["role"] == "user" => Some(&record["message"]["content"]),
         "response_item" if record["payload"]["role"] == "user" => {
             Some(&record["payload"]["content"])
@@ -202,17 +397,23 @@ pub(super) fn user_content(record: &Value) -> Option<&Value> {
 }
 
 fn contains(data: &Value, matches: &impl Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    visit_text(data, &mut |text| found |= matches(text));
+    found
+}
+
+fn visit_text(data: &Value, visit: &mut impl FnMut(&str)) {
     if let Some(text) = data.as_str() {
-        return matches(text);
-    }
-    if let Some(parts) = data.as_array() {
+        visit(text);
+    } else if let Some(parts) = data.as_array() {
         let texts: Vec<_> = parts
             .iter()
             .filter_map(|part| part["text"].as_str())
             .collect();
-        return matches(&texts.join("\n"));
+        visit(&texts.join("\n"));
+    } else if let Some(text) = data["text"].as_str() {
+        visit(text);
     }
-    data["text"].as_str().is_some_and(matches)
 }
 
 fn open_code(
@@ -223,6 +424,53 @@ fn open_code(
     forward: Option<&str>,
 ) -> Result<(usize, Outcome)> {
     let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut turns = HashSet::<String>::new();
+    let has_v2 = open_code_rows(&db, session, baton, true, |row| {
+        if contains(&row.data, &matches)
+            || (!row.in_part
+                && (contains(&row.data["content"], &matches)
+                    || contains(&row.data["parts"], &matches)))
+        {
+            turns.insert(row.message);
+        }
+    })?;
+    let outcome = match forward.filter(|_| !turns.is_empty()) {
+        Some(forward) => open_code_outcome(&db, session, has_v2, forward)?,
+        None => Outcome::NotObserved,
+    };
+    Ok((turns.len(), outcome))
+}
+
+/// An OpenCode message body or part that holds the searched text.
+struct OpenCodeRow {
+    in_part: bool,
+    message: String,
+    /// The message's role, which only the receipt reader uses, on Unix.
+    #[cfg(unix)]
+    role: String,
+    data: Value,
+}
+
+fn open_code_row(in_part: bool, row: &rusqlite::Row) -> Result<OpenCodeRow> {
+    Ok(OpenCodeRow {
+        in_part,
+        message: row.get(0)?,
+        #[cfg(unix)]
+        role: row
+            .get::<_, Option<String>>(1)?
+            .unwrap_or_else(|| "unknown".into()),
+        data: serde_json::from_str(row.get_ref(2)?.as_str()?)?,
+    })
+}
+
+/// The session's message bodies and parts that hold `term`, of user messages alone or of all.
+fn open_code_rows(
+    db: &Connection,
+    session: &str,
+    term: &str,
+    users_only: bool,
+    mut visit: impl FnMut(OpenCodeRow),
+) -> Result<bool> {
     let has_v2: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'session_message')",
         [],
@@ -238,33 +486,28 @@ fn open_code(
         known,
         "OpenCode store has no records for the recorded session"
     );
-    let mut turns = HashSet::<String>::new();
     if has_v2 {
         let mut messages = db.prepare(
-            "SELECT id, data FROM session_message
-             WHERE session_id = ?1 AND type = 'user' AND instr(data, ?2) > 0",
+            "SELECT id, type, data FROM session_message
+             WHERE session_id = ?1 AND (?3 = 0 OR type = 'user') AND instr(data, ?2) > 0",
         )?;
-        let mut rows = messages.query([session, baton])?;
+        let mut rows = messages.query(rusqlite::params![session, term, users_only])?;
         while let Some(row) = rows.next()? {
-            let data = serde_json::from_str::<Value>(row.get_ref(1)?.as_str()?)?;
-            if contains(&data["content"], &matches)
-                || contains(&data, &matches)
-                || contains(&data["parts"], &matches)
-            {
-                turns.insert(row.get(0)?);
-            }
+            visit(open_code_row(false, row)?);
         }
     }
     let queries = [
         (
             "session_part",
-            "SELECT m.id, p.data FROM session_message m JOIN session_part p ON p.message_id = m.id
-             WHERE m.session_id = ?1 AND m.type = 'user' AND instr(p.data, ?2) > 0",
+            "SELECT m.id, m.type, p.data FROM session_message m
+             JOIN session_part p ON p.message_id = m.id
+             WHERE m.session_id = ?1 AND (?3 = 0 OR m.type = 'user') AND instr(p.data, ?2) > 0",
         ),
         (
             "part",
-            "SELECT m.id, p.data FROM message m JOIN part p ON p.message_id = m.id
-             WHERE m.session_id = ?1 AND json_extract(m.data, '$.role') = 'user'
+            "SELECT m.id, json_extract(m.data, '$.role'), p.data FROM message m
+             JOIN part p ON p.message_id = m.id
+             WHERE m.session_id = ?1 AND (?3 = 0 OR json_extract(m.data, '$.role') = 'user')
                  AND instr(p.data, ?2) > 0",
         ),
     ];
@@ -277,19 +520,12 @@ fn open_code(
             continue;
         }
         let mut parts = db.prepare(sql)?;
-        let mut rows = parts.query([session, baton])?;
+        let mut rows = parts.query(rusqlite::params![session, term, users_only])?;
         while let Some(row) = rows.next()? {
-            let data = serde_json::from_str::<Value>(row.get_ref(1)?.as_str()?)?;
-            if contains(&data, &matches) {
-                turns.insert(row.get(0)?);
-            }
+            visit(open_code_row(true, row)?);
         }
     }
-    let outcome = match forward.filter(|_| !turns.is_empty()) {
-        Some(forward) => open_code_outcome(&db, session, has_v2, forward)?,
-        None => Outcome::NotObserved,
-    };
-    Ok((turns.len(), outcome))
+    Ok(has_v2)
 }
 
 fn open_code_outcome(
@@ -431,6 +667,57 @@ mod tests {
         let audits = actual();
         assert!(audits[0].unavailable.is_some());
         assert_eq!(stall(audits.first()), "native_evidence_unavailable");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_queued_claude_input_counts_once_and_a_header_outside_inputs_is_listed() -> Result<()> {
+        // Synthetic Claude JSONL using the records Claude Code 2.1.335 writes for an input that
+        // waits in its queue: enqueue, remove, the queued_command attachment, last-prompt. m31
+        // stays in the queue, so only a record that is not an input holds it.
+        let home = TestHome::new("relay-claude-queue");
+        let file = home.folder().join("session.jsonl");
+        let idle = "📨 Message m8 from seat-2 (a3@host)\nFLOWER run 1";
+        let busy = "📨 Message m29 from seat-3 (a4@host)\nFLOWER run 2";
+        let queued = "📨 Message m31 from seat-4 (a2@host)\nFLOWER run 3";
+        let records = [
+            json!({"type":"user", "message":{"role":"user", "content":idle}}),
+            json!({"type":"queue-operation", "operation":"enqueue", "content":busy}),
+            json!({"type":"queue-operation", "operation":"remove", "content":busy}),
+            json!({"type":"attachment", "attachment":{"type":"queued_command", "prompt":busy,
+                "commandMode":"prompt", "origin":{"kind":"human"}, "humanTurn":true}}),
+            json!({"type":"last-prompt", "lastPrompt":busy}),
+            json!({"type":"queue-operation", "operation":"enqueue", "content":queued}),
+        ];
+        let lines: Vec<_> = records.iter().map(Value::to_string).collect();
+        fs::write(&file, lines.join("\n") + "\n")?;
+        let session = NativeSession::Jsonl {
+            file,
+            cli: "claude".into(),
+        };
+        let found = session.receipts(&HashSet::from([8, 29, 31]))?;
+        let inputs = [8, 29, 31].map(|number| found.inputs.get(&number).copied());
+        assert_eq!(inputs, [Some(1), Some(1), None]);
+        let kinds = |pairs: &[(&str, usize)]| {
+            pairs
+                .iter()
+                .map(|(kind, count)| ((*kind).to_owned(), *count))
+                .collect::<BTreeMap<_, _>>()
+        };
+        assert_eq!(
+            found.input_records,
+            kinds(&[("attachment/queued_command", 1), ("user", 1)])
+        );
+        assert_eq!(
+            found.other_records,
+            kinds(&[
+                ("last-prompt", 1),
+                ("queue-operation/enqueue", 2),
+                ("queue-operation/remove", 1)
+            ])
+        );
+        assert_eq!(found.outside_inputs, BTreeSet::from([31]));
         Ok(())
     }
 
