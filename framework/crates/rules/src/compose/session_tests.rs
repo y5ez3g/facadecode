@@ -444,11 +444,7 @@ fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
                 "Pi may still check configured extension packages for updates",
                 unattended,
             ),
-            (
-                "omp",
-                "marketplace plugin updates for this unattended launch",
-                unattended,
-            ),
+            ("omp", "marketplace plugin updates for this run", unattended),
             ("kiro-cli", "migrate existing V2 agent profiles", true),
         ] {
             let rule = rule(cli);
@@ -1129,7 +1125,7 @@ fn a_grok_start_picks_its_session_id() {
         first
             .launch_notes
             .iter()
-            .any(|note| note.contains("an ID Facade picked")),
+            .any(|note| note.contains("an ID assigned by Facade Framework")),
         "{:?}",
         first.launch_notes
     );

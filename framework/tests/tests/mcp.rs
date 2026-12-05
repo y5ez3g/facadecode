@@ -649,7 +649,8 @@ fn an_opencode_start_refuses_model_and_effort_together() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "OpenCode takes no explicit model or effort; leave `model` and `effort` out to use its defaults."
+        "Facade Framework cannot set model or effort for OpenCode. Omit `model` and `effort` to use \
+         the CLI's defaults."
     );
     assert!(home.listed_agent("worker").is_none());
 }
@@ -1829,7 +1830,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     assert!(
         notes.as_array().unwrap().iter().any(|note| {
             let note = note.as_str().unwrap();
-            note.contains("to skip the facade plugin") && note.contains("stays as it is")
+            note.contains("to exclude the facade plugin")
+                && note.contains("The existing plugin was left unchanged")
         }),
         "{notes}"
     );

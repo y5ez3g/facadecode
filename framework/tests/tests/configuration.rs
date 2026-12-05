@@ -154,7 +154,8 @@ fn an_added_cli_of_a_built_in_s_type_starts_as_its_entry_says() {
     assert_eq!(rule["result"]["rule"], "fake", "{rule}");
     assert!(refused(&home, "missing").contains("clis.missing.type is missing"));
     assert!(
-        refused(&home, "claude").contains("clis.claude.type cannot change the claude entry's type")
+        refused(&home, "claude")
+            .contains("clis.claude.type cannot change the built-in claude entry for Claude Code")
     );
     assert_eq!(home.agents().len(), 1, "invalid type entries start nothing");
 }
@@ -313,9 +314,9 @@ fn an_entry_wrong_or_turned_off_refuses_its_own_starts_alone() {
     });
     settings(&home, &json!({ "clis": clis }));
     assert!(refused(&home, "fake").contains("clis.fake.args[0] must be a string; received 42"));
-    assert!(refused(&home, "off").contains("off is turned off by clis.off.enabled"));
-    let said = "clis.reads.env.A reads ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is not in the \
-                environment it starts with; set it there, or write the value";
+    assert!(refused(&home, "off").contains("off is disabled by clis.off.enabled"));
+    let said = "clis.reads.env.A references ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is not set \
+                in the launch environment. Set the environment variable or specify the value directly";
     assert!(refused(&home, "reads").contains(said));
     start(&home, "fine", "fine", &[]);
     assert_eq!(
@@ -412,10 +413,10 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     );
     let oc = ada.call("start_agent", start("oc", json!({ "effort": "high" })));
     assert!(
-        oc["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("oc takes no explicit effort; leave `effort` out to use its default."),
+        oc["message"].as_str().unwrap().starts_with(
+            "Facade Framework cannot set oc's effort for this run. Omit `effort` to use the \
+                 CLI's default."
+        ),
         "{oc}"
     );
     let bad = ada.call("start_agent", start("bad", json!({})));
@@ -425,7 +426,7 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     assert_eq!(off["reason"], "unavailable", "{off}");
     let off = off["message"].as_str().unwrap_or_default();
     assert!(
-        off.contains("off is turned off by clis.off.enabled")
+        off.contains("off is disabled by clis.off.enabled")
             && off.ends_with("\nAvailable CLIs: fake, fake work, oc."),
         "refused, with the CLIs that can start: {off}"
     );
@@ -784,7 +785,7 @@ fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
     );
     let message = stderr(&refused);
     assert!(
-        !refused.status.success() && message.contains("leave --effort out"),
+        !refused.status.success() && message.contains("omit --effort"),
         "{message}"
     );
     assert!(message.contains("muse --effort low"), "{message}");
@@ -913,24 +914,24 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
         (
             "oc",
             format!(
-                "opencode was not found on the PATH of a terminal in {folder}, and clis.oc.program \
-                 does not name its location"
+                "opencode was not found on the terminal's PATH in {folder}, and clis.oc.program \
+                 does not specify its location"
             ),
             "opencode was not found on PATH.".to_string(),
         ),
         (
             "named",
             format!(
-                "clis.named.command is \"no-such-cli\", which was not found on the PATH of a \
-                 terminal in {folder}"
+                "clis.named.command is set to \"no-such-cli\", which was not found on the \
+                 terminal's PATH in {folder}"
             ),
             "no-such-cli was not found on PATH.".to_string(),
         ),
         (
             "canonical",
             format!(
-                "clis.canonical.program is \"no-such-cli\", which was not found on the PATH of a \
-                 terminal in {folder}"
+                "clis.canonical.program is set to \"no-such-cli\", which was not found on the \
+                 terminal's PATH in {folder}"
             ),
             "no-such-cli was not found on PATH.".to_string(),
         ),
@@ -980,8 +981,9 @@ fn a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong() {
         "start_agent",
         json!({ "name": "w", "cli": "off reads", "folder": cwd }),
     );
-    let said = "clis[\"off reads\"].env.A reads ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is \
-                not in the environment it starts with; set it there, or write the value";
+    let said = "clis[\"off reads\"].env.A references ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS \
+                is not set in the launch environment. Set the environment variable or specify the \
+                value directly";
     assert_eq!(refused["reason"], "invalid_settings", "{refused}");
     assert_settings_problem(&home, &refused["message"], said);
 }
@@ -1078,7 +1080,10 @@ fn start_agent_refuses_a_blank_model_or_effort() {
         assert_eq!(outcome["reason"], "unsupported", "{outcome}");
         assert_eq!(
             outcome["message"],
-            format!("custom takes no explicit {field}; leave `{field}` out to use its default."),
+            format!(
+                "Facade Framework cannot set custom's {field} for this run. Omit `{field}` to use \
+                 the CLI's default."
+            ),
             "{outcome}"
         );
     }
@@ -1122,7 +1127,7 @@ fn a_resume_refuses_an_entry_turned_off_or_wrong() {
     for (more, said) in [
         (
             json!({ "enabled": false }),
-            "fake work is turned off by clis[\"fake work\"].enabled",
+            "fake work is disabled by clis[\"fake work\"].enabled",
         ),
         (
             json!({ "args": [42] }),
@@ -1504,7 +1509,7 @@ fn an_agent_starts_agents_with_its_own_environment() {
     );
     assert_eq!(refused["reason"], "invalid_settings", "{refused}");
     let message = refused["message"].as_str().unwrap();
-    assert!(message.contains("clis.missing.env.COPY reads"));
+    assert!(message.contains("clis.missing.env.COPY references"));
     assert!(message.contains("FACADE_CI_MISSING_ENV") && !message.contains("sk-work"));
     assert_eq!(home.agents(), before, "missing expansion starts nothing");
 }

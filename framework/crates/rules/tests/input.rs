@@ -1106,7 +1106,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     ];
     let pending = read_input(&rule.input, &pi_provisioning_view(80, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 
     notices.extend([
         "\x1b[22mWarning: Failed to down",
@@ -1118,7 +1118,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     notices.extend(["fd not found. Downloading...", "fd installed to"]);
     let pending = read_input(&rule.input, &pi_provisioning_view(120, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 }
 
 #[test]
@@ -2939,7 +2939,7 @@ fn an_open_synchronized_update_reads_unknown() {
     );
     assert_eq!(half.info.state, InputState::Unknown);
     assert!(
-        half.info.evidence.contains("synchronized update"),
+        half.info.evidence.contains("synchronized screen update"),
         "{}",
         half.info.evidence
     );
@@ -2955,13 +2955,13 @@ fn the_fake_cli_s_prompt_row_reads_empty_or_a_draft() {
     );
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Usable, "the prompt row at row 3 is empty"),
+        (InputState::Usable, "the prompt at row 3 is empty"),
         "the last prompt row counts"
     );
     let read = read_input(fake, &screen_after("────\r\n❯ hello\r\n────".as_bytes()));
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Draft, "the prompt row at row 2 holds text")
+        (InputState::Draft, "the prompt at row 2 contains text")
     );
     assert_eq!(
         read_input(fake, &screen_after(b"no prompt here")).state,
