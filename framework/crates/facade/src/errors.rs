@@ -503,10 +503,18 @@ fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
 /// file to change.
 fn not_on_path(missing: ProgramNotOnPath) -> String {
     let program = single_line(&missing.program);
-    match missing.login_shell {
-        Some(hint) => format!("{program} was not found on PATH. {}", single_line(&hint)),
-        None => format!("{program} was not found on PATH."),
-    }
+    let Some(hint) = missing.login_shell else {
+        return format!("{program} was not found on PATH.");
+    };
+    // The advice ends with a tip line of its own, which stays a line.
+    let (fact, tip) = match hint.split_once(TIP_LINE) {
+        Some((fact, tip)) => (fact, format!("{TIP_LINE}{}", single_line(tip))),
+        None => (hint.as_str(), String::new()),
+    };
+    format!(
+        "{program} was not found on PATH. {}{tip}",
+        single_line(fact)
+    )
 }
 
 fn start_detail(diagnostic: &str) -> String {
@@ -1250,6 +1258,9 @@ fn settings(error: anyhow::Error) -> anyhow::Error {
         None => error,
     }
 }
+
+/// How a tip line begins.
+const TIP_LINE: &str = "\n  Tip: ";
 
 /// The clause a service adds for models when it refuses a request, in its words and in an older
 /// build's.

@@ -26,7 +26,7 @@ impl fmt::Display for AuthorizationRequiresAdministrator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "writing {} requires an elevated Administrator terminal",
+            "writing {} requires an Administrator terminal",
             self.0.display()
         )
     }
