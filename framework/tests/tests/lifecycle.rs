@@ -80,6 +80,47 @@ fn commands_starting_facade_together_start_one_keeper_and_one_daemon() {
     );
 }
 
+/// NET-56: a command in a login without a desktop that wakes a sleeping home has the account's
+/// signed-in desktop session start the services through a one-shot scheduled task, follows that
+/// start, and leaves no task behind. A debug build takes this login as one without a desktop where
+/// the test says so; the task itself runs in the account's desktop session, as on CI's runner.
+#[cfg(windows)]
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses the desktop switch of debug builds"
+)]
+fn net_56_a_command_without_a_desktop_has_the_desktop_start_the_services() {
+    let home = TestHome::new("desktop-start");
+    let mut command = home.command(&test_binaries().facade);
+    command
+        .arg("list")
+        .env("FACADE_TEST_WITHOUT_DESKTOP", "1")
+        .env("FACADE_TEST_GATES", "none")
+        .stdin(std::process::Stdio::null());
+    let listed = command.output().unwrap();
+    let said = stderr(&listed);
+    assert!(listed.status.success(), "{said}");
+    assert!(!said.contains("not in the Windows desktop"), "{said}");
+    assert!(
+        home.path
+            .join("framework/reached-desktop-start-taken")
+            .is_file(),
+        "the desktop session did not take the start: {said}\n{}",
+        home.keeper_log()
+    );
+    assert!(home.hello_result().is_some(), "no daemon answers");
+    let tasks = std::process::Command::new("schtasks")
+        .args(["/query", "/fo", "csv", "/nh"])
+        .output()
+        .unwrap();
+    assert!(
+        !stdout(&tasks).contains("Facade Framework start"),
+        "a task is left: {}",
+        stdout(&tasks)
+    );
+}
+
 /// A command starts the daemon, then its terminal closes before the daemon is ready. The daemon
 /// continues in its own session without a controlling terminal.
 #[test]

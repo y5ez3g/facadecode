@@ -1358,6 +1358,7 @@ impl Daemon {
             result_message_id: started.result_message_id,
             result_message_machine_id: started.result_message_machine_id,
             repeated: started.repeated,
+            outside_desktop: self.outside_desktop,
         })
     }
 

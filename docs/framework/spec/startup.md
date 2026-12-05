@@ -107,6 +107,7 @@ flowchart TD
 62. **START-62** Grok Build's session ID is picked at launch and resumed as LIFE-48 says.
 63. **START-63** Each machine allows up to 32 CLI starts and resumes in progress at once. Shell and editor requests wait in the order they join the queue when the target is full. A model gets an immediate error and can try again when a start finishes.
 64. **START-64** A start may choose its session with the CLI's own options or subcommand, as `claude --continue` or `codex resume <id>`: the CLI gets the words unchanged and reports the session it opened, and the words saved for a resume leave that choice out, also in records of earlier versions.
+65. **START-65** While the agent's machine runs Facade Framework on Windows in a login without a desktop, each start and resume says why: its account was signed out of the desktop when the services started, or the desktop task of NET-56 failed. The Shell prints a warning that names the machine and what to do, and `start_agent` gives the same words in `warning`. Where the machine cannot tell why, as after its account signed in later, and for a reason that a later build adds, nothing is said.
 
 ### Per-CLI tables
 
@@ -179,6 +180,7 @@ Windows differences:
 | Claude Code | `.claude.json` project keys are also checked with `/` | `framework/crates/rules/src/wiring/conflicts.rs` `claude_servers()` |
 | Variables, folders | Variable names compare without case; folders compare lowercased with `\` | `framework/crates/daemon/src/runs/preparation/environment.rs` `remove()`, `framework/crates/base/src/platform/files/windows.rs` `folder_key()` |
 | Facade Extension | Reads the `windows` terminal settings; variable names without case | `extension/src/host/terminals.ts` `settingsPlatform()`, `extension/src/base/terminalEnvironment.ts` `caseless()` |
+| Services woken over SSH | Started in the account's signed-in desktop session by a one-shot scheduled task (NET-56). With the account signed out of the desktop they run in the SSH login, and each start and resume warns (START-65) | `framework/crates/base/src/platform/programs/desktop.rs` `start_in_desktop()`, `framework/crates/facade/src/commands.rs` `warn_outside_desktop()` |
 
 ### Start modes
 
@@ -277,6 +279,11 @@ title, else the first prompt (`framework/crates/rules/src/sessions/history.rs` `
 - Agents cannot resume (`framework/crates/daemon/src/resume.rs` `api_resume()`).
 - Cursor's CLI is not supported, and nothing converts an earlier `agent` entry (owner decision;
   `framework/crates/rules/src/lib.rs` `FILES`).
+- On Windows with the account signed out of the desktop, services woken over SSH still run in the SSH login, where
+  Codex is not found through its folder links, Copilot cannot read its sign-in and Kiro runs as Administrator;
+  START-65 only says so (the owner decides this case). Where a desktop task failed, its reason shows in the terminal
+  of the command that woke the services and in that machine's daemon log; a start from another machine says only
+  that the task failed (`framework/crates/base/src/platform/programs/desktop.rs` `start_in_desktop()`).
 - Installing or upgrading Facade Framework on another machine is NET-9's, NET-48's and NET-49's;
   every other operation only wakes (`framework/crates/daemon/src/machine_service.rs` `ensure_machine_route()`).
 
@@ -350,6 +357,7 @@ title, else the first prompt (`framework/crates/rules/src/sessions/history.rs` `
 | START-62 | WHEN a Grok Build session starts or resumes, THE rules and the daemon MUST pick, pass and record its ID as LIFE-48 requires. | `framework/crates/rules/src/compose.rs` `new_session()` | `framework/crates/rules/src/compose/session_tests.rs` `a_grok_start_picks_its_session_id` | implemented |
 | START-63 | WHEN this machine has 32 CLI starts or resumes in progress, THE daemon MUST queue new Shell or editor starts and resumes in the order they join the queue and MUST refuse `start_agent` before creating a worktree, an agent record or a process. A queued request MUST NOT appear in the agent roster. A slot MUST be released when its managed run reaches readiness, waits for the person, reports an error or ends, or its launch fails. | `framework/crates/daemon/src/startup_slots.rs` `acquire()`, `framework/crates/daemon/src/operations.rs` `start_once()`, `resume()`, `framework/crates/daemon/src/agent/actor.rs` `record_state()` | `framework/crates/daemon/src/startup_slots.rs` `a_model_is_refused_and_people_wait_in_order`, `framework/tests/tests/prompts.rs` `a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp` | implemented |
 | START-64 | WHEN a start's words choose a session with one of the rule's `session.options` or `session.subcommands`, THE daemon MUST pass the words to the CLI unchanged and MUST save them without that choice: each such option with its value, a run of short options that holds one, and the subcommand with the argument that names the session; WHEN a resume is composed, THE rules MUST leave the same choice out of the saved words. | `framework/crates/rules/src/args.rs` `without()`, `framework/crates/rules/src/lib.rs` `Rule::replayable()`, `framework/crates/daemon/src/command_line.rs` `Configured::saved_options()`, `framework/crates/rules/src/compose.rs` `resume_managed_launch_command()` | `framework/crates/rules/src/args.rs` `a_session_the_words_choose_is_left_out_as_its_cli_reads_it`, `framework/crates/rules/src/compose/session_tests.rs` `a_resume_leaves_out_the_session_the_saved_words_chose`, `framework/tests/tests/own_session.rs` `codex_resumes_after_its_own_resume_subcommand`, `framework/tests/tests/own_session.rs` `a_record_saved_with_the_choice_resumes_the_recorded_session_once` | implemented |
+| START-65 | WHERE the agent's machine is Windows, WHEN its daemon runs in session 0, THE daemon MUST set `outside_desktop` on each start and resume result to `task_failed` where its startup attempt records a failed desktop task, else to `signed_out` where its account had no signed-in desktop session as it started, and MUST log the failure; THE Shell MUST then print on stderr the warning for that reason, which names the machine, and MCP `start_agent` MUST give the same words in `warning`. IF the value is one the build does not know, THEN THE Shell and MCP MUST give no warning and no error. | `framework/crates/base/src/platform/programs/desktop.rs` `outside_desktop()`, `framework/crates/daemon/src/lib.rs` `Daemon::new`, `run`, `framework/crates/daemon/src/service.rs` `Daemon::public_start`, `framework/crates/daemon/src/resume.rs` `Daemon::resume_request`, `framework/crates/base/src/texts/mod.rs` `outside_desktop_warning()`, `framework/crates/facade/src/commands.rs` `warn_outside_desktop()`, `framework/crates/daemon/src/mcp/verified_tools.rs` `start` | `framework/tests/tests/agents.rs` `start_65_a_start_outside_the_desktop_warns`, `framework/crates/base/src/texts/mod.rs` `start_65_each_reason_has_its_warning_and_a_later_one_none` | implemented |
 
 ### Invariants
 

@@ -386,6 +386,7 @@ guide says.
 | | `jsonrpc` | `JsonRpc` | yes |  |
 | | `method` | `string` | yes |  |
 | | `params` | `unknown` | yes |  |
+| <a id="outsidedesktop"></a>`OutsideDesktop` | | `'signed_out' \| 'task_failed'` | | Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where some CLIs cannot find their programs or sign-ins (START-65). |
 | <a id="overrides"></a>`Overrides` | | object | | Whether a start can choose a CLI's model and its effort. |
 | | `model` | `boolean` | yes |  |
 | | `effort` | `boolean` | yes |  |
@@ -447,6 +448,7 @@ guide says.
 | <a id="resumeresult"></a>`ResumeResult` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `from_saved_session` | `boolean` | no |  |
+| | `outside_desktop` | `OutsideDesktop` | no |  |
 | <a id="resumetarget"></a>`ResumeTarget` | | `{ readonly kind: 'agent'; readonly reference: { readonly machine_id: string; readonly agent_id: string } } \| { readonly kind: 'session'; readonly machine_id: string; readonly cli: string; readonly session: string; readonly folder: string } \| { readonly kind: 'selector'; readonly selector: string; readonly scope?: SingleMachineScope; readonly folder?: string }` | |  |
 | <a id="said"></a>`Said` | | object | | The latest submission through an agent's terminal, from a person, an `agent.type` call with `enter`, or a message Facade Framework delivered. |
 | | `text` | `string` | yes | The text on one line, at most 1,024 characters. |
@@ -537,6 +539,7 @@ guide says.
 | | `result_message_id` | `string` | no |  |
 | | `result_message_machine_id` | `string` | no |  |
 | | `repeated` | `boolean` | no |  |
+| | `outside_desktop` | `OutsideDesktop` | no |  |
 | <a id="statedetail"></a>`StateDetail` | | object | | More about an agent's state. |
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
 | | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |

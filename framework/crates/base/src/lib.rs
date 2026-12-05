@@ -35,7 +35,7 @@ pub use build::{
 };
 pub use platform::modules::*;
 pub use protocol::{address, api_v1, base64, jsonrpc, operations};
-pub use texts::{instructions, tools};
+pub use texts::{instructions, outside_desktop_warning, outside_desktop_warning_for_agents, tools};
 
 /// Eight random bytes from the operating system, for keys and names nobody may guess. Panics if
 /// the system cannot give them, which a supported system never fails to, as the standard library

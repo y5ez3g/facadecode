@@ -176,6 +176,10 @@ pub(crate) enum Command {
         install_only: bool,
         #[arg(long, hide = true, num_args = 0..=3, conflicts_with_all = ["takeover", "install_only"])]
         await_startup: Option<Vec<String>>,
+        /// The Facade home a scheduled task starts, hex-encoded, as it inherits no environment
+        /// (NET-56).
+        #[arg(long, hide = true, requires = "detach")]
+        home_hex: Option<String>,
     },
 }
 
