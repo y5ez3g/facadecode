@@ -163,6 +163,10 @@ flowchart TD
     open. Its trust question and tool approval cards wait for permission. Its `[Pasted: N lines]` and
     `[Pasted: N KB]` placeholders count as the message's own paste. The typist presses Enter once the draft
     has settled (MSG-34).
+52. **MSG-52** The daemon acts on an input box reading only when the screen holds a whole frame: the last output
+    closed a synchronized update, or no output has come for 30 ms. While the CLI keeps drawing, it acts on the
+    screen as it is after 150 ms. This covers every decision it takes from the box, those of a delivery from
+    starting a paste to settling it included, and viewers do not wait for it.
 
 ### Ways to send
 
@@ -400,6 +404,7 @@ proved unwrapped trailing blank rows when their total fits the number of Enters 
 | MSG-49 | WHEN a turn ends while no viewer is attached and the run was asked something, THE daemon MUST show Just done until a viewer attaches. | `framework/crates/daemon/src/agent/state.rs` `TurnProgress::advance()`, `framework/crates/daemon/src/agent/actor.rs` `add_viewer()` | `framework/tests/tests/states.rs` `a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent` | implemented |
 | MSG-50 | WHEN the state becomes Waiting for you or Error, THE daemon MUST publish it at once, and SHOULD coalesce other changes for 200 ms. | `framework/crates/daemon/src/agent/actor.rs` `publish_state()` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once` | implemented |
 | MSG-51 | WHILE Grok Build shows `Starting session…` above its box (not ready) or its `/model` menu (a draft), or its trust question or a tool approval card (permission waits), THE typist MUST NOT paste. THE typist MUST take `[Pasted: N lines]` (N lines without a final line break, for 4 lines or more) and `[Pasted: N KB]` (N whole thousands of UTF-8 bytes, over 10,000 bytes) as the message's own paste, press one Enter once the draft has settled (MSG-34), and confirm by a complete frame with the box empty. | `framework/rules/grok.json` `waiting_above`, `placeholders`, `enter_ms`; `framework/crates/rules/src/input/paste.rs` `shows_paste_placeholder`, `settle_time` | `framework/crates/rules/tests/input.rs` `grok_takes_no_message_while_it_starts_its_session`, `grok_model_menu_holds_messages`, `grok_trust_and_tool_approval_wait_for_permission`, `grok_paste_placeholders_count_lines_and_kilobytes`; `framework/crates/daemon/src/agent/actor.rs` `grok_delivery_confirms_the_empty_box_after_a_complete_frame`; `framework/tests/tests/providers.rs` `messages_of_every_size_reach_grok` | implemented |
+| MSG-52 | WHEN the last output from a CLI did not close a synchronized update, THE daemon MUST act on that CLI's input box only after 30 ms pass with no more output, or once 150 ms have passed since it first held a frame back while output continues; viewers MUST NOT wait for it. | `framework/crates/screen/src/lib.rs` `Screen::hold_frame_ends()`, `Screen::settle_frame()`; `framework/crates/daemon/src/agent/actor.rs` `settle_frame()`, `frame_settle_at()`; `framework/crates/daemon/src/agent/person.rs` `ENTER_DRAWN_AFTER`, `MAX_ENTER_HELD` | `framework/crates/screen/src/tests.rs` `a_frame_a_read_ended_waits_for_the_caller`; `framework/crates/daemon/src/agent/actor.rs` `a_frame_no_update_ended_settles_a_delivery_after_quiet`, `a_closed_update_settles_a_delivery_at_once`, `a_delivery_settles_after_max_enter_held_while_the_cli_keeps_drawing`; `framework/tests/tests/messages.rs` `a_send_waits_for_the_whole_frame_its_cli_draws_after_enter` | implemented |
 
 ### Invariants
 

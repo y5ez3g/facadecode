@@ -17,7 +17,7 @@ use super::{ESCAPE_DELAY, MAX_INPUT_BYTES, PASTE_END, PASTE_START, SLOWEST_DRAW}
 /// How long the screen stays quiet after the CLI drew the keys before a held Enter.
 pub(super) const ENTER_DRAWN_AFTER: Duration = Duration::from_millis(30);
 /// The longest an Enter is held.
-const MAX_ENTER_HELD: Duration = Duration::from_millis(150);
+pub(super) const MAX_ENTER_HELD: Duration = Duration::from_millis(150);
 /// How soon a held Enter looks again while the CLI keeps drawing.
 pub(super) const ENTER_READ_AGAIN: Duration = Duration::from_millis(10);
 /// How long the CLI may take to take what an Enter submitted.

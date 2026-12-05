@@ -10,6 +10,8 @@
 //! listed in `FAKECLI_ENV_KEYS` (comma-separated); `FAKECLI_IGNORE_INPUT=1` makes it read no input, so
 //! its terminal's input fills up; `FAKECLI_IGNORE_ENTER=1` makes it keep its draft on Enter, as a
 //! CLI does that does not take it; `FAKECLI_IGNORE_FIRST_ENTER=1` skips only the first Enter.
+//! With it, `FAKECLI_ENTER_MENU_MS=<ms>` redraws after Enter in two parts: a question's menu, then
+//! that many milliseconds later the input that still holds the draft.
 //! `FAKECLI_HOOKS=1` makes it run hooks given as arguments
 //! instead, as Antigravity runs them (`run_hooks`). On Windows `FAKECLI_IGNORE_CLOSE=<file>` makes
 //! it hold its console's closing up and start a child outside the console, writing the child's
@@ -2479,6 +2481,10 @@ fn run() -> anyhow::Result<()> {
     let ignores = |key: &str| ignored.split(',').any(|each| each.trim() == key);
     let (ignore_space, ignore_backspace) = (ignores("space"), ignores("backspace"));
     let takes_enter = std::env::var("FAKECLI_IGNORE_ENTER").is_err();
+    let enter_menu = std::env::var("FAKECLI_ENTER_MENU_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis);
     let mut ignore_first_enter = std::env::var_os("FAKECLI_IGNORE_FIRST_ENTER").is_some();
     let console_keys = app.console_keys;
     let read_gate = std::env::var_os("FAKECLI_READ_GATE").map(std::path::PathBuf::from);
@@ -2604,6 +2610,13 @@ fn run() -> anyhow::Result<()> {
                 }
                 LINE_BREAK if app.console_keys => app.push_text("\n"),
                 b'\r' | b'\n' if ignore_first_enter => ignore_first_enter = false,
+                b'\r' | b'\n' if !takes_enter && enter_menu.is_some() => {
+                    app.menu = Some("Run a command".into());
+                    app.draw(&mut out);
+                    std::thread::sleep(enter_menu.unwrap_or_default());
+                    app.menu = None;
+                    dirty = true;
+                }
                 b'\r' | b'\n' if takes_enter => app.submit(),
                 b'\t' if app.codex_input && app.menu.is_none() => app.submit(),
                 0x7f | 0x08 if ignore_backspace => {}
