@@ -564,9 +564,11 @@ impl AgentHandle {
         (record.installed_run, record.info.clone())
     }
 
-    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run.
+    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
+    /// `stopper` where known (LIFE-15).
     pub(crate) fn accept_stop(
         &self,
+        stopper: Option<Stopper>,
     ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
         let mut record = self.shared.record.lock().unwrap();
         if record.info.process != ProcessState::Running || record.info.exit.is_some() {
@@ -577,7 +579,7 @@ impl AgentHandle {
         {
             return Some((stop.clone(), record.info.clone(), false));
         }
-        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run));
+        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run, stopper));
         record.stop = Some(stop.clone());
         let info = record.info.clone();
         drop(record);
@@ -600,9 +602,13 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().stop_pending(run)
     }
 
-    pub(crate) fn pending_stop_record(&self, run: u64) -> Option<ManagedAgent> {
+    /// The accepted stop of run `run` while it has not settled.
+    pub(crate) fn pending_stop(&self, run: u64) -> Option<Arc<crate::stops::StopTicket>> {
         let record = self.shared.record.lock().unwrap();
-        record.stop_pending(run).then(|| record.info.clone())
+        record
+            .stop_pending(run)
+            .then(|| record.stop.clone())
+            .flatten()
     }
 
     pub(crate) fn stop_projection(&self) -> (ManagedAgent, bool) {
