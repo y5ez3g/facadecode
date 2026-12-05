@@ -80,7 +80,9 @@ impl<T: Send + 'static> Task<T> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("startup worker ended"))),
+            Err(TryRecvError::Disconnected) => {
+                Some(Err(io::Error::other("The startup worker ended")))
+            }
         }
     }
 }
