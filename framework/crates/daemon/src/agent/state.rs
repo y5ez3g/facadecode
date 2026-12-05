@@ -157,6 +157,11 @@ impl StateTracker {
         .into_iter()
         .flatten()
         .min();
+        // START-44, START-46: a CLI starts its servers as it finishes starting, so tools that miss
+        // their deadline before the CLI shows a state its rule recognizes leave it not ready.
+        let unstarted = self.rule.is_some()
+            && !self.evidence.shown
+            && tools_reason == Some(ToolsReason::NotConnected);
 
         let result = if let Some((state, detail)) = urgent(current) {
             (state, detail)
@@ -168,7 +173,7 @@ impl StateTracker {
                     ..Default::default()
                 }),
             )
-        } else if tools == ToolsState::Unavailable {
+        } else if tools == ToolsState::Unavailable && !unstarted {
             (
                 ManagedAgentState::Error,
                 Some(StateDetail {
@@ -1553,6 +1558,47 @@ mod tests {
             ManagedAgentState::Idle,
             "it leaves Error once its tools are there"
         );
+    }
+
+    /// START-44, START-46: a4, a Codex 0.172.0 run among 100 CLIs started at once on six cores,
+    /// still showed its loading screen when its startup and its tools' deadline passed together,
+    /// and reported that it was ready 46 seconds after its start. Its Error says that its CLI had
+    /// not finished starting, and its tools read as unavailable until its relay lists them.
+    #[test]
+    fn start_46_tools_that_miss_the_bound_of_a_cli_still_starting_leave_it_not_ready() {
+        let start = Instant::now();
+        let mut a4 = tracker(Some("codex"), start);
+        a4.restarted(start, ToolsGiven::Injected);
+        let before = a4.read(start, Viewing::Unwatched);
+        assert_eq!(before.state, ManagedAgentState::Starting);
+
+        let reading = a4.read(start + START_TIMEOUT, Viewing::Unwatched);
+        assert_eq!(
+            (
+                reading.state,
+                reading.detail.as_ref().and_then(|detail| detail.reason),
+                reading.tools,
+                reading.tools_reason,
+            ),
+            (
+                ManagedAgentState::Error,
+                Some(StateReason::NotReady),
+                ToolsState::Unavailable,
+                Some(ToolsReason::NotConnected),
+            )
+        );
+        assert_eq!(
+            entered_error(before.state, &reading).as_deref(),
+            Some(
+                "is in Error because its CLI showed nothing of what it is doing within 30 seconds \
+                 of its start. Its CLI keeps running"
+            )
+        );
+
+        let ready = start + Duration::from_millis(46_400);
+        a4.take(vec![report("state=idle")]);
+        a4.tools_connection(true);
+        assert_eq!(state(&mut a4, ready).0, ManagedAgentState::Idle);
     }
 
     /// START-44: one CPU interval and one interval of output buy time, then silence expires.
