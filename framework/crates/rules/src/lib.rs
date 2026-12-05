@@ -65,6 +65,10 @@ pub use wrappers::direct_command;
 /// The argument that precedes the credential for a managed run's MCP relay.
 pub const RUN_CREDENTIAL_ARG: &str = "--run-credential";
 
+/// MSG-36: the wait after a submission key before another over the same draft, where the CLI's
+/// rule sets none. It is the middle of the built-in rules' times, Grok Build's measured 1000 ms.
+const DEFAULT_RETRY_SUBMIT: Duration = Duration::from_millis(1000);
+
 /// The MCP server for one managed run, with the relay's arguments kept separately
 /// from the CLI's arguments and environment.
 #[derive(Clone, Copy)]
@@ -213,6 +217,26 @@ pub struct ConsoleRule {
     /// where the CLI submits on Enter and tells a pasted Enter from a typed one only by time.
     #[serde(default)]
     line_break: Option<LineBreakKey>,
+    /// The key pressed after the text and before Enter, for a CLI that holds fast typing as a
+    /// paste burst until a key that types no character ends it, and takes an Enter during the
+    /// burst as a line break.
+    #[serde(default)]
+    burst_end_key: Option<BurstEndKey>,
+}
+
+/// A key that types no character, which ends a CLI's paste burst.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum BurstEndKey {
+    Right,
+}
+
+impl BurstEndKey {
+    fn record(self) -> KeyRecord {
+        match self {
+            Self::Right => KeyRecord::RIGHT,
+        }
+    }
 }
 
 /// A key that puts a line break in a CLI's input.
@@ -242,6 +266,8 @@ pub struct ConsoleTyping {
     pub records_above_bmp: bool,
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
+    /// The key pressed after the text, which ends the CLI's paste burst before Enter.
+    pub burst_end_key: Option<KeyRecord>,
 }
 
 /// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
@@ -293,7 +319,33 @@ pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
         per_char: Duration::from_millis(console.per_char_ms),
         records_above_bmp: console.records_above_bmp,
         line_break: console.line_break.map(LineBreakKey::record),
+        burst_end_key: perf_burst_end_key(&rule.cli)
+            .unwrap_or(console.burst_end_key)
+            .map(BurstEndKey::record),
     })
+}
+
+/// In a measurement build, the key that replaces the rule's `burst_end_key` for CLI `cli`:
+/// `<FACADE_HOME>/perf/burst-end-key-<cli>` holding `right`, or `none` for no key. None where the
+/// file is absent or holds neither, and in every other build.
+fn perf_burst_end_key(cli: &str) -> Option<Option<BurstEndKey>> {
+    #[cfg(feature = "perf")]
+    {
+        let folder = facade_base::paths::facade_home().ok()?.join("perf");
+        match std::fs::read_to_string(folder.join(format!("burst-end-key-{cli}")))
+            .ok()?
+            .trim()
+        {
+            "right" => Some(Some(BurstEndKey::Right)),
+            "none" => Some(None),
+            _ => None,
+        }
+    }
+    #[cfg(not(feature = "perf"))]
+    {
+        let _ = cli;
+        None
+    }
 }
 
 /// How the CLI takes a pasted message: its terminal mode, what its input shows, and how long
@@ -313,7 +365,9 @@ pub struct PasteRule {
     /// The measured upper bound from the submission key to an empty input, in milliseconds.
     #[serde(default)]
     submit_clear_ms: Option<u64>,
-    /// Delay before repeating a submission key proven harmless on an empty input.
+    /// Delay before repeating a submission key over a draft the CLI still shows (MSG-36). Without
+    /// it the typist waits `DEFAULT_RETRY_SUBMIT`. With 0 it presses another only after removing a
+    /// line break that the key left.
     #[serde(default)]
     retry_submit_ms: Option<u64>,
     /// The CLI was seen to swallow a submission key without drawing anything: an input it never
@@ -1231,9 +1285,17 @@ impl PasteRule {
         self.submit_clear_ms.map(Duration::from_millis)
     }
 
-    /// How long to wait before repeating a submission key over the same draft.
-    pub fn retry_submit_time(&self) -> Option<Duration> {
-        self.retry_submit_ms.map(Duration::from_millis)
+    /// How long to wait after a submission key before repeating it over the same draft (MSG-36).
+    pub fn retry_submit_time(&self) -> Duration {
+        self.retry_submit_ms
+            .filter(|ms| *ms != 0)
+            .map_or(DEFAULT_RETRY_SUBMIT, Duration::from_millis)
+    }
+
+    /// Whether a draft the CLI still shows as it was after a submission key gets another (MSG-36).
+    /// A draft with a line break that the key left gets one either way, once the break is removed.
+    pub fn retries_unchanged_draft(&self) -> bool {
+        self.retry_submit_ms != Some(0)
     }
 
     /// Whether an input the CLI never redrew after the submission key still shows its draft.
