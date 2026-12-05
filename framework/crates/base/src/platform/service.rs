@@ -404,8 +404,19 @@ pub fn launch_with_startup(
         },
         1
     );
-    let child = command.spawn()?;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut child = command.spawn()?;
     drop(their_end);
+    // A keeper that macOS did not make responsible for itself would pass on its starter's folder
+    // access unnoticed (START-66).
+    #[cfg(target_os = "macos")]
+    if service == Service::Keeper
+        && let Err(error) = super::responsibility::check_own(child.id())
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
     Ok(Candidate {
         child,
         report: StartupReport {
@@ -426,35 +437,51 @@ fn service_command(
     attempt: Option<&Attempt>,
     lease: Option<&File>,
 ) -> io::Result<Command> {
+    use std::ffi::OsString;
+
     let channel = channel.as_raw_fd();
     let lease = lease.map(AsRawFd::as_raw_fd);
-    let mut command = Command::new(program);
-    command.arg(service.command()).args(words);
-    command.env(STARTUP_CHANNEL, channel.to_string());
-    command
-        .env_remove(startup::GENERATION_ENV)
-        .env_remove(startup::LEASE_ENV);
+    let args: Vec<OsString> = std::iter::once(OsString::from(service.command()))
+        .chain(words.iter().map(OsString::from))
+        .collect();
+    let replaced = [STARTUP_CHANNEL, startup::GENERATION_ENV, startup::LEASE_ENV];
+    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(name, _)| !replaced.iter().any(|ours| *name == *ours))
+        .collect();
+    env.push((STARTUP_CHANNEL.into(), channel.to_string().into()));
     if let Some(attempt) = attempt {
-        command.env(startup::GENERATION_ENV, attempt.generation());
+        env.push((startup::GENERATION_ENV.into(), attempt.generation().into()));
     }
     if let Some(fd) = lease {
-        command.env(startup::LEASE_ENV, fd.to_string());
+        env.push((startup::LEASE_ENV.into(), fd.to_string().into()));
     }
+    // On macOS the keeper is started as its own responsible process (START-66).
+    #[cfg(target_os = "macos")]
+    let own = match service {
+        Service::Keeper => Some(super::responsibility::OwnStart::new(program, &args, &env)?),
+        Service::Daemon => None,
+    };
+    let mut command = Command::new(program);
+    command.args(&args).env_clear().envs(env);
     command
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
-    // SAFETY: setsid and fcntl are async-signal-safe and change only the new process.
+    // SAFETY: setsid, fcntl and OwnStart::exec are async-signal-safe and change only the new
+    // process.
     unsafe {
         command.pre_exec(move || {
             if libc::setsid() < 0
                 || libc::fcntl(channel, libc::F_SETFD, 0) < 0
                 || lease.is_some_and(|fd| libc::fcntl(fd, libc::F_SETFD, 0) < 0)
             {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
+                return Err(io::Error::last_os_error());
             }
+            #[cfg(target_os = "macos")]
+            if let Some(own) = &own {
+                return Err(own.exec());
+            }
+            Ok(())
         });
     }
     Ok(command)

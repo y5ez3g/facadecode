@@ -600,6 +600,45 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
 /// A CLI stopped with SIGSTOP has not ended: it stays running, and once continued, a stop ends it
 /// as Facade Framework's stop.
 #[cfg(unix)]
+/// START-66: on macOS the keeper is its own responsible process, and the daemon and every CLI
+/// answer to it. So does the keeper the daemon starts after one ends.
+#[cfg(target_os = "macos")]
+#[test]
+fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
+    use facade_base::responsibility::responsible_for;
+    let home = TestHome::new("ownresponsible");
+    let agent = home.start_fake("w1");
+    let keeper = home.lock_record("keeper").expect("a running keeper").0;
+    let daemon = home.lock_record("daemon").expect("a running daemon").0;
+    for (role, pid) in [("keeper", keeper), ("daemon", daemon), ("CLI", agent.pid)] {
+        assert_eq!(
+            responsible_for(pid as u32),
+            Some(keeper as u32),
+            "the {role}'s responsible process"
+        );
+    }
+    kill_process(keeper);
+    let mut replacement = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            replacement = home
+                .lock_record("keeper")
+                .map(|record| record.0)
+                .filter(|&pid| pid != keeper);
+            replacement.is_some()
+        }),
+        "no replacement keeper: {}",
+        home.daemon_log()
+    );
+    let replacement = replacement.unwrap();
+    assert_eq!(
+        responsible_for(replacement as u32),
+        Some(replacement as u32),
+        "{}",
+        home.daemon_log()
+    );
+}
+
 #[test]
 fn a_stopped_cli_is_still_running_and_a_stop_ends_it() {
     let home = TestHome::new("sigstop");
