@@ -82,19 +82,19 @@ impl StartupWindow {
     pub(super) fn native_timeout_words(&self) -> Option<String> {
         if self.deadline == self.since + MAX_START_TIME {
             return Some(format!(
-                "its CLI did not finish starting within {} seconds of its start",
+                "its CLI did not finish starting within {} seconds",
                 MAX_START_TIME.as_secs()
             ));
         }
         self.last_progress.map(|at| {
             let elapsed = (at - self.since).as_secs();
-            format!("its CLI stopped showing what it is doing {elapsed} seconds after its start")
+            format!("its CLI last showed startup progress {elapsed} seconds after it started")
         })
     }
 
     pub(super) fn tools_timeout_words(&self) -> String {
         let elapsed = (self.expired.unwrap_or(self.deadline) - self.since).as_secs();
-        format!("its Facade tools did not connect within {elapsed} seconds of its start")
+        format!("its Facade Framework tools did not connect within {elapsed} seconds of startup")
     }
 
     /// A first, verified relay is a startup milestone even if the CLI's screen stays still.

@@ -63,7 +63,7 @@ impl StartupSlots {
             return Err(crate::api::received_error(error));
         }
         let cancelled =
-            || ErrorBody::new(Reason::Cancelled, "the startup was cancelled before it ran");
+            || ErrorBody::new(Reason::Cancelled, "Startup was cancelled before execution");
         if cancel.is_requested() {
             return Err(cancelled());
         }
@@ -73,7 +73,7 @@ impl StartupSlots {
             return Err(ErrorBody::new(
                 Reason::Unavailable,
                 format!(
-                    "This machine is already starting {} agents. No agent was started; try again when one of them has started.",
+                    "This machine is already starting {} agents. No agent was started.\nTry again after one of them finishes starting.",
                     self.limit
                 ),
             ));
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(refused.data.reason, Reason::Unavailable);
         assert_eq!(
             refused.message,
-            "This machine is already starting 1 agents. No agent was started; try again when one of them has started."
+            "This machine is already starting 1 agents. No agent was started.\nTry again after one of them finishes starting."
         );
 
         let (cancel, signal) = watch::channel(false);

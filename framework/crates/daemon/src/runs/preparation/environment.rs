@@ -109,10 +109,7 @@ pub(super) fn build(
     facade_base::programs::replace_logon_variables(&mut inherited);
     let mut notes = Vec::new();
     if inherited.len() < inherited_count {
-        notes.push(
-            "Removed inherited terminal and agent variables so the new run has its own session."
-                .into(),
-        );
+        notes.push("Removed inherited terminal and agent variables for this run.".into());
     }
     for (name, value, description) in [
         (
@@ -129,9 +126,13 @@ pub(super) fn build(
         (
             "FACADE_HOME",
             &home.to_string_lossy(),
-            "to connect to this Facade installation",
+            "to connect to this Facade Framework installation",
         ),
-        ("FACADE_AGENT", id, "to identify the agent to Facade"),
+        (
+            "FACADE_AGENT",
+            id,
+            "to identify the agent to Facade Framework",
+        ),
     ] {
         inherited.insert(name.to_owned(), value.to_owned());
         notes.push(format!("Set {name} {description}."));
