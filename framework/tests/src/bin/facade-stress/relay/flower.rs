@@ -43,6 +43,9 @@ use super::flower_watch::Watch;
 use super::host::Host;
 use super::ledger::Reader;
 
+#[path = "flower_sites.rs"]
+pub(super) mod sites;
+
 const GATEWAY: &str = include_str!("../../../../../scripts/perf/flower_gateway.py");
 const CLIS: [&str; 4] = ["claude", "codex", "opencode", "pi"];
 /// What the CLIs send as their key; the gateway replaces it with the provider's.
@@ -69,6 +72,8 @@ const SWAP_LINE_MB: f64 = 256.0;
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Plan {
+    /// FW-253: two explicitly prepared test homes; absent for the original local run.
+    sites: Option<sites::Plan>,
     /// A new or empty folder for the levels' homes; `<out>/homes` when absent.
     root: Option<PathBuf>,
     /// The seats of each level, increasing.
@@ -110,6 +115,7 @@ struct Upstreams {
 impl Default for Plan {
     fn default() -> Self {
         Self {
+            sites: None,
             root: None,
             agents: vec![100],
             flowers: 10,
@@ -134,6 +140,9 @@ impl Default for Plan {
 
 impl Plan {
     fn validate(&self) -> Result<()> {
+        if let Some(sites) = &self.sites {
+            sites.validate(self)?;
+        }
         ensure!(
             !self.hour_observation || (cfg!(target_os = "linux") && !self.start_only),
             "hour_observation needs Linux and a flower load"
@@ -171,7 +180,7 @@ impl Plan {
     }
 
     fn settings(&self) -> Value {
-        let clis: Map<String, Value> = CLIS
+        let mut clis: Map<String, Value> = CLIS
             .iter()
             .map(|&cli| {
                 let entry = self.clis.get(cli).cloned().unwrap_or_else(|| match cli {
@@ -183,6 +192,13 @@ impl Plan {
                 (format!("flower-{cli}"), entry)
             })
             .collect();
+        // ENG-24: only the four explicit flower entries may start a CLI in this test home.
+        for name in [
+            "claude", "codex", "opencode", "pi", "agy", "muse", "devin", "grok", "kiro-cli",
+            "qoder", "omp", "copilot",
+        ] {
+            clis.insert(name.into(), json!({"enabled": false}));
+        }
         json!({"yolo": true, "clis": clis})
     }
 
@@ -252,6 +268,8 @@ struct Run {
     /// The machine's swap-outs when the current level began, in MB.
     swapped_out_at_start: Option<f64>,
     watch: Option<Watch>,
+    /// A station's controller closed or ended the run. Checked beside the local guard.
+    cancelled: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
@@ -262,6 +280,9 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
     let plan: Plan = serde_json::from_slice(&fs::read(path).context("read the flower plan")?)
         .context("parse the flower plan")?;
     plan.validate()?;
+    if plan.sites.is_some() {
+        return sites::run(options, plan);
+    }
     // Each watched process holds a descriptor until it ends.
     facade_base::limits::raise_open_files();
     fs::create_dir_all(&options.out)?;
@@ -311,6 +332,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         forwarded: 0,
         swapped_out_at_start: None,
         watch: None,
+        cancelled: None,
     };
     println!("== suite flower into {}", options.out.display());
     let mut levels = Vec::new();
@@ -1061,6 +1083,12 @@ fn memory_guard(run: &Run, phase: &str) -> Result<()> {
         watch.noticed();
         return Err(MemoryGuard(reason).into());
     }
+    ensure!(
+        !run.cancelled
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)),
+        "the controller ended the run during {phase}"
+    );
     let machine = perf::machine();
     let available = machine.mem_total_mb - machine.mem_used_mb;
     let pressure = perf::memory_pressure();
@@ -1128,7 +1156,17 @@ fn sample_due(
 /// seats' within `stop_seconds`, then the daemon and the keeper, which end on their own once no
 /// client is left (LIFE-39). What still runs then is ended by PID. Problems are listed in
 /// `errors`; the stop always runs to the end.
-fn stop(run: &Run, mut host: Host, samples: &mut Samples, seats: &[Seat]) -> Value {
+fn stop(run: &Run, host: Host, samples: &mut Samples, seats: &[Seat]) -> Value {
+    stop_scope(run, host, samples, seats, "--all")
+}
+
+fn stop_scope(
+    run: &Run,
+    mut host: Host,
+    samples: &mut Samples,
+    seats: &[Seat],
+    scope: &str,
+) -> Value {
     let home = host.home.clone();
     let timeout = Duration::from_secs(run.plan.stop_seconds);
     let mut errors = Vec::new();
@@ -1140,7 +1178,7 @@ fn stop(run: &Run, mut host: Host, samples: &mut Samples, seats: &[Seat]) -> Val
     if let Some(watch) = &run.watch {
         watch.phase("stop");
     }
-    let output = host.command(&["stop", "--all"]).output();
+    let output = host.command(&["stop", scope]).output();
     let accepted_seconds = began.elapsed().as_secs_f64();
     let (status, receipts) = match &output {
         Ok(output) => {
@@ -1153,14 +1191,14 @@ fn stop(run: &Run, mut host: Host, samples: &mut Samples, seats: &[Seat]) -> Val
                 .count();
             if !output.status.success() {
                 errors.push(format!(
-                    "facade stop --all: {}",
+                    "facade stop {scope}: {}",
                     String::from_utf8_lossy(&output.stderr).trim()
                 ));
             }
             (output.status.code(), Some(missing))
         }
         Err(error) => {
-            errors.push(format!("run facade stop --all: {error}"));
+            errors.push(format!("run facade stop {scope}: {error}"));
             (None, None)
         }
     };
@@ -1650,6 +1688,20 @@ mod tests {
         .unwrap();
         plan.validate().unwrap();
         assert!(serde_json::from_value::<Plan>(json!({"agent": [4]})).is_err());
+    }
+
+    #[test]
+    fn hour_observation_rejects_the_two_site_plan() {
+        let mut plan: Plan = serde_json::from_str(include_str!(
+            "../../../../../scripts/perf/flower-sites.example.json"
+        ))
+        .unwrap();
+        plan.validate().unwrap();
+        plan.hour_observation = true;
+        assert_eq!(
+            plan.validate().unwrap_err().to_string(),
+            "hour_observation does not support sites"
+        );
     }
 
     #[test]
