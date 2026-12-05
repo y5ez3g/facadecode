@@ -284,7 +284,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   marker follows the original message through the daemon's store and display projections.
   `DeliveredVia::ReturnedToRequest` records a confirmed handoff to the waiting command.
 - `api_v1::daemon` supplies typed operation and topic markers, request and response DTOs, and
-  audience-aware decoders. The registry records forwarding eligibility. Forwarded calls carry
+  audience-aware decoders. A `daemon.log` request above 200 lines is refused with its requested count.
+  The registry records forwarding eligibility. Forwarded calls carry
   exact targets where required. A forwarded Attach watch carries the holder's viewer and daemon
   start ID, scoped to that watch. Saved-connection removal accepts an expected full machine ID.
   Daemon v1 carries explicit Send waits, an optional reply result, ordered input, and native
