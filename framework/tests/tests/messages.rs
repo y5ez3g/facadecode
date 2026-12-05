@@ -772,8 +772,8 @@ fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "read_messages cannot wait in this managed run. This call did not check your inbox. \
-         End this turn so Facade can deliver incoming messages to your input."
+        "read_messages cannot wait for a managed agent. This call did not check your inbox. \
+         End your turn to receive messages as input."
     );
     let read = read_messages(&mut tools, json!({}));
     assert_eq!(
@@ -2121,7 +2121,7 @@ fn the_relay_reports_the_interrupted_read_and_leaves_the_rest_unread() {
         interrupted["message"]
             .as_str()
             .unwrap()
-            .contains("use last")
+            .contains("Use read_messages with last")
     );
     let history = read_messages(&mut relay, json!({"last": 1}));
     assert_eq!(history[0]["text"], "committed before interruption");
