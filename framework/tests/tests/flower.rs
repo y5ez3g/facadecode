@@ -507,6 +507,78 @@ fn flower_suite_accounts_for_every_pass_between_test_agents() {
 }
 
 #[test]
+fn flower_suite_times_the_start_alone_when_the_plan_says_start_only() {
+    let home = TestHome::new("flower-start-only");
+    let (output, out) = run_suite(&home, json!({"start_only": true}));
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let summary: Value = serde_json::from_str(&read("summary.json")).unwrap();
+    let level = &summary["levels"][0];
+    assert_eq!(level["outcome"], "complete", "{level:#}");
+    let start = &level["start"];
+    assert_eq!(start["ready"], 4, "{start:#}");
+    assert_eq!(start["ready_within_30_s"], 4, "{start:#}");
+    assert_eq!(start["ready_within_30_s_of_process_start"], 4, "{start:#}");
+    let request = &start["request_to_ready_s"];
+    let process = &start["process_to_ready_s"];
+    assert_eq!(
+        (&request["n"], &process["n"]),
+        (&json!(4), &json!(4)),
+        "{start:#}"
+    );
+    // The CLI starts after the request: its clock leaves that time out, to the millisecond.
+    let max = |distribution: &Value| distribution["max"].as_f64().unwrap();
+    assert!(
+        max(process) > 0.0 && max(process) <= max(request) + 0.002,
+        "{start:#}"
+    );
+    let most = start["most_starting_at_once"].as_u64().unwrap();
+    assert!((1..=4).contains(&most), "{start:#}");
+    assert_eq!(
+        start["errors_before_ready"],
+        json!({
+            "seats": 0, "by_cli": {"claude": 0, "codex": 0, "opencode": 0, "pi": 0},
+            "words": {}, "first": [],
+        })
+    );
+    assert_eq!(start["by_cli"]["codex"]["ready"], 1, "{start:#}");
+    assert!(level.get("opening").is_none() && level.get("deliveries").is_none());
+    assert_eq!(level["gateway"]["requests"], 0);
+    let stop = &level["stop"];
+    assert_eq!(stop["errors"], json!([]), "{stop:#}");
+    assert_eq!(stop["forced"], 0, "{stop:#}");
+    assert_eq!(stop["still_running"], 0, "{stop:#}");
+
+    let text = read("summary.txt");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(
+        lines[0].starts_with("Ran: the start test of ")
+            && lines[0]
+                .contains(": 4 agents (1 claude, 1 codex, 1 opencode, 1 pi) started at once.")
+            && lines[1].starts_with("Looked for: how long that many CLIs take to be ready"),
+        "{text}"
+    );
+    let table = read("table.md");
+    assert!(
+        table.contains(
+            "| Seats in Error before ready, per CLI | 0 (claude 0, codex 0, opencode 0, pi 0) |"
+        ),
+        "{table}"
+    );
+    assert!(!table.contains("Messages to the agents"), "{table}");
+    assert!(
+        table.lines().all(|row| row.matches(" | ").count() == 3),
+        "{table}"
+    );
+}
+
+#[test]
 fn flower_suite_is_inconclusive_when_a_seat_sends_during_the_opening() {
     // The Codex seat makes up a flower in the opening, as a model did on a real run; the others
     // would pass it on. The level stops before its load.
