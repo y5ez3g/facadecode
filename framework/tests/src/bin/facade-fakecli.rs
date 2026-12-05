@@ -38,6 +38,10 @@
 //! the hook as Muse Code does (`stand_in_shell`). The screen shows `session <id>` for each.
 //! `FAKECLI_LOOK=claude` uses Claude Code's prompt gap and reads its SessionStart hook from `--settings` JSON.
 //! `FAKECLI_RELAY=1` forwards numbered batons through the managed run's MCP connection.
+//! `FAKECLI_FLOWER=1` calls `list_agents` when a message names it, and sends each line
+//! `FLOWER <run> <n>` it receives on to a random other managed agent of that list.
+//! `FAKECLI_FLOWER=start` also makes up `FLOWER <run> 1` in the opening, as a model may, and
+//! sends it to the run's first seat.
 //! `FAKECLI_RELAY=timed` adds deterministic work before and after the tool call and writes the
 //! fake CLI's own wall-clock times to `relay-fake-turns.jsonl` in its test home.
 //! `FAKECLI_FIRST_HOOK_DELAY_MS` delays the first hook's command by that many milliseconds. With `FAKECLI_TRANSCRIPTS`, a folder, the hook names `<folder>/<id>.jsonl` as
@@ -294,6 +298,45 @@ enum RelayLook {
     Codex,
     OpenCode,
     Pi,
+}
+
+/// `FAKECLI_FLOWER`: the other managed agents of the last `list_agents` answer.
+static FLOWER_PEERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// The request ID of that `list_agents` call.
+const FLOWER_ROSTER: u64 = 900;
+
+fn flower_mode() -> bool {
+    std::env::var_os("FAKECLI_FLOWER").is_some_and(|value| value == "1" || value == "start")
+}
+
+fn remember_flower_peers(reply: &serde_json::Value) {
+    let result = &reply["result"];
+    let envelope = if result["structuredContent"].is_object() {
+        result["structuredContent"].clone()
+    } else {
+        result["content"][0]["text"]
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default()
+    };
+    let me = std::env::var("FACADE_AGENT").unwrap_or_default();
+    let peers = envelope["data"]["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent["type"] == "managed")
+        .filter_map(|agent| agent["id"].as_str())
+        .filter(|address| address.split('@').next() != Some(me.as_str()))
+        .map(str::to_owned)
+        .collect();
+    *FLOWER_PEERS.lock().expect("the flower peers") = peers;
+}
+
+/// The text of a line that is exactly `FLOWER <run> <n>`.
+fn flower_line(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let words: Vec<_> = line.split(' ').collect();
+    (words.len() == 3 && words[0] == "FLOWER" && words[2].parse::<u64>().is_ok()).then_some(line)
 }
 
 impl RelayLook {
@@ -702,22 +745,63 @@ impl FakeCli {
     }
 
     fn send_message(&mut self, arguments: serde_json::Value) {
+        self.replies += 1;
+        self.call_tool(1000 + self.replies, "send_message", arguments);
+    }
+
+    fn call_tool(&mut self, id: u64, name: &str, arguments: serde_json::Value) {
         let Some(server) = self.server.as_mut() else {
             return;
         };
         let Some(input) = server.stdin.as_mut() else {
             return;
         };
-        self.replies += 1;
         let call = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1000 + self.replies, "method": "tools/call",
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {
-                "name": "send_message",
+                "name": name,
                 "arguments": arguments,
             },
         });
         let _ = writeln!(input, "{call}");
         let _ = input.flush();
+    }
+
+    /// `FAKECLI_FLOWER`: the opening asks for `list_agents`; each flower goes to a random peer.
+    fn flower(&mut self, text: &str) {
+        if !text.starts_with("📨 Message ") {
+            return;
+        }
+        if text.contains("list_agents") {
+            self.call_tool(FLOWER_ROSTER, "list_agents", serde_json::json!({}));
+            if std::env::var_os("FAKECLI_FLOWER").is_some_and(|value| value == "start")
+                && let Some(run) = text
+                    .split("Facade flower test ")
+                    .nth(1)
+                    .and_then(|rest| rest.split('.').next())
+            {
+                self.send_message(serde_json::json!({
+                    "to": format!("{run}-seat-001"), "text": format!("FLOWER {run} 1"),
+                }));
+            }
+            return;
+        }
+        for line in text.lines().filter_map(flower_line) {
+            let peers = FLOWER_PEERS.lock().expect("the flower peers").clone();
+            if peers.is_empty() {
+                continue;
+            }
+            let seed = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos() as u64)
+                ^ (u64::from(std::process::id()) << 32)
+                ^ self.replies;
+            let mut mixed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let peer = &peers[((mixed ^ (mixed >> 31)) % peers.len() as u64) as usize];
+            self.send_message(serde_json::json!({"to": peer, "text": line}));
+        }
     }
 
     fn submit(&mut self) {
@@ -770,6 +854,9 @@ impl FakeCli {
                     self.send_message(forward.arguments());
                 }
             }
+        }
+        if flower_mode() {
+            self.flower(&text);
         }
         if self.agy {
             if first.trim() == "/mcp" {
@@ -2030,6 +2117,12 @@ fn start_server(
                     .is_ok_and(|reply| reply["id"] == 3)
             {
                 let _ = write_whole(file, &line);
+            }
+            if flower_mode()
+                && let Ok(reply) = serde_json::from_str::<serde_json::Value>(&line)
+                && reply["id"] == FLOWER_ROSTER
+            {
+                remember_flower_peers(&reply);
             }
             if let Some((file, text)) = &mut receipt
                 && serde_json::from_str::<serde_json::Value>(&line)

@@ -1,0 +1,556 @@
+//! The flower suite (FW-253) on this machine alone: its gateway against a fake upstream, and a
+//! whole run with test CLIs. No real CLI runs and no provider is called.
+
+#![cfg(all(unix, debug_assertions))]
+
+use std::io::{BufRead, BufReader, Lines, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use facade_scenarios::serde_json::{self, Value, json};
+use facade_scenarios::{TestHome, stderr, stdout, test_binaries};
+
+const GATEWAY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../scripts/perf/flower_gateway.py"
+);
+const KEY: &str = "sk-flower-test-5f0c2a91d7";
+/// In a scripted reply, a pause of 100 ms before the rest is written.
+const PAUSE: &str = "\u{0}";
+const MODEL: &str = "flower-test-model";
+
+/// A provider on this machine: each connection gets the next scripted reply, and each request's
+/// head is kept. It serves one connection at a time.
+struct Upstream {
+    port: u16,
+    heads: Arc<Mutex<Vec<String>>>,
+}
+
+fn upstream(replies: Vec<String>) -> Upstream {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&heads);
+    std::thread::spawn(move || {
+        for reply in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&line);
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            seen.lock().unwrap().push(head);
+            for (index, part) in reply.split(PAUSE).enumerate() {
+                if index > 0 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if stream.write_all(part.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    Upstream { port, heads }
+}
+
+fn stream(events: &[&str]) -> String {
+    let body: String = events
+        .iter()
+        .map(|event| format!("data: {event}\n\n"))
+        .collect();
+    format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}")
+}
+
+/// A Responses stream that pauses after its first event, then sends ten deltas 100 ms apart
+/// before it completes.
+fn slow_stream() -> String {
+    let mut reply = stream(&[r#"{"type":"response.created"}"#]);
+    reply.push_str(&PAUSE.repeat(3));
+    for _ in 0..10 {
+        reply.push_str("data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n");
+        reply.push_str(PAUSE);
+    }
+    reply.push_str("data: {\"type\":\"response.completed\"}\n\n");
+    reply
+}
+
+fn answer(status: u16, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status} Answer\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+struct Gateway {
+    child: Child,
+    input: Option<ChildStdin>,
+    lines: Lines<BufReader<ChildStdout>>,
+    port: u16,
+}
+
+impl Gateway {
+    fn start(folder: &Path, upstream: u16, cap: u64) -> Self {
+        let key = folder.join("provider.key");
+        std::fs::write(&key, format!("{KEY}\n")).unwrap();
+        let mut child = Command::new("python3")
+            .args(["-I", "-B", GATEWAY])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("FACADE_FLOWER_KEY_FILE", &key)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let base = format!("http://127.0.0.1:{upstream}");
+        let config = json!({
+            "anthropic": format!("{base}/apps/anthropic"),
+            "openai": format!("{base}/compatible-mode/v1"),
+            "model": MODEL, "request_cap": cap,
+        });
+        writeln!(input, "{config}").unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert_eq!(ready["event"], "ready", "{ready}");
+        Self {
+            child,
+            input: Some(input),
+            port: ready["port"].as_u64().unwrap() as u16,
+            lines,
+        }
+    }
+
+    /// Posts to a seat's route and returns the status and the whole reply.
+    fn post(&self, path: &str, model: &str) -> (u16, String) {
+        self.post_body(path, json!({"model": model, "stream": true}))
+    }
+
+    /// Posts this body to a seat's route and returns the status and the whole reply.
+    fn post_body(&self, path: &str, body: Value) -> (u16, String) {
+        let body = body.to_string();
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\
+             Authorization: Bearer flower-gateway\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        let status = reply
+            .split(' ')
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0);
+        (status, reply)
+    }
+
+    /// Posts to a seat's route and closes the connection once the reply's first event arrives.
+    fn hang_up_after_first_event(&self, path: &str) {
+        let body = json!({"model": MODEL, "stream": true}).to_string();
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\
+             Authorization: Bearer flower-gateway\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut reply = Vec::new();
+        let mut buffer = [0; 4096];
+        while !String::from_utf8_lossy(&reply).contains("data: ") {
+            let read = stream.read(&mut buffer).unwrap();
+            assert!(read > 0, "the reply ended before its first event");
+            reply.extend_from_slice(&buffer[..read]);
+        }
+    }
+
+    /// Ends the gateway by ending its input, and returns everything else it wrote.
+    fn finish(mut self) -> Vec<String> {
+        drop(self.input.take());
+        let lines: Vec<String> = self.lines.by_ref().map_while(Result::ok).collect();
+        assert!(self.child.wait().unwrap().success());
+        lines
+    }
+}
+
+fn rows(lines: &[String], event: &str) -> Vec<Value> {
+    lines
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|row| row["event"] == event)
+        .collect()
+}
+
+#[test]
+fn flower_gateway_meters_each_stream_and_forwards_only_the_plan_model() {
+    let home = TestHome::new("flower-gateway");
+    let provider = upstream(vec![
+        slow_stream(),
+        stream(&[r#"{"type":"message_start"}"#, r#"{"type":"message_stop"}"#]),
+        stream(&[r#"{"choices":[{"delta":{"content":"a"}}]}"#]),
+        stream(&[
+            r#"{"type":"response.created"}"#,
+            r#"{"type":"response.completed","error":null}"#,
+        ]),
+        stream(&[
+            r#"{"type":"response.created"}"#,
+            r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":57,"output_tokens_details":{"reasoning_tokens":55}}}}"#,
+        ]),
+    ]);
+    let gateway = Gateway::start(home.folder(), provider.port, 10);
+    // The CLI hangs up while the provider is still sending. The provider serves one connection at
+    // a time, so the next request is answered only after the gateway has given this one up.
+    gateway.hang_up_after_first_event("/seat-007/codex/v1/responses");
+    let claude_tools = json!([
+        {"name": "Bash", "input_schema": {"type": "object"}},
+        {"name": "mcp__facade__send_message", "input_schema": {"type": "object"}},
+    ]);
+    let codex_tools = json!([
+        {"type": "function", "name": "shell", "parameters": {"type": "object"}},
+        {"type": "web_search"},
+    ]);
+    let (status, reply) = gateway.post_body(
+        "/seat-001/claude/v1/messages",
+        json!({"model": MODEL, "stream": true, "tools": claude_tools}),
+    );
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply.contains("message_stop"), "{reply}");
+    let (status, _) = gateway.post("/seat-002/opencode/v1/chat/completions", MODEL);
+    assert_eq!(status, 200);
+    let (status, _) = gateway.post_body(
+        "/seat-003/codex/v1/responses",
+        json!({"model": MODEL, "stream": true, "tools": codex_tools}),
+    );
+    assert_eq!(status, 200);
+    let (status, reply) = gateway.post("/seat-004/pi/v1/chat/completions", "another-model");
+    assert_eq!(status, 400, "{reply}");
+    let (status, _) = gateway.post("/seat-005/claude/v1/responses", MODEL);
+    assert_eq!(status, 404);
+    // The same list from another Codex seat is not written again.
+    let (status, _) = gateway.post_body(
+        "/seat-006/codex/v1/responses",
+        json!({"model": MODEL, "stream": true, "tools": codex_tools}),
+    );
+    assert_eq!(status, 200);
+    let lines = gateway.finish();
+    // Each CLI's list of tools, as it sent it, once.
+    let tools = rows(&lines, "tools");
+    assert_eq!(tools.len(), 2, "{tools:?}");
+    assert_eq!(
+        (&tools[0]["seat"], &tools[0]["names"], &tools[0]["tools"]),
+        (
+            &json!("seat-001"),
+            &json!(["Bash", "mcp__facade__send_message"]),
+            &claude_tools
+        )
+    );
+    assert_eq!(
+        (&tools[1]["profile"], &tools[1]["names"]),
+        (&json!("codex"), &json!(["shell", "web_search"]))
+    );
+    // Each CLI's first list comes with its whole request.
+    assert_eq!(
+        tools[0]["request"],
+        json!({"model": MODEL, "stream": true, "tools": claude_tools})
+    );
+    assert_eq!(tools[1]["request"]["tools"], codex_tools);
+    assert!(lines.iter().all(|line| !line.contains(KEY)));
+    let calls = rows(&lines, "request");
+    let outcome = |seat: &str| {
+        let row = calls.iter().find(|row| row["seat"] == seat).unwrap();
+        (
+            row["outcome"].clone(),
+            row["sse_complete"].clone(),
+            row["forwarded"].clone(),
+        )
+    };
+    assert_eq!(
+        outcome("seat-001"),
+        (json!("complete"), json!(true), json!(true))
+    );
+    assert_eq!(
+        outcome("seat-002"),
+        (json!("stream_interrupted"), json!(false), json!(true))
+    );
+    assert_eq!(
+        outcome("seat-003"),
+        (json!("complete"), json!(true), json!(true))
+    );
+    assert_eq!(
+        outcome("seat-004"),
+        (json!("unexpected_model"), json!(null), json!(false))
+    );
+    // The provider's incomplete reply ends the stream; its reason and output tokens are kept, and
+    // the request's own output limit, here none.
+    assert_eq!(
+        outcome("seat-006"),
+        (json!("incomplete"), json!(false), json!(true))
+    );
+    let incomplete = calls.iter().find(|row| row["seat"] == "seat-006").unwrap();
+    assert_eq!(incomplete["end_reason"], "max_output_tokens");
+    assert_eq!(
+        (
+            &incomplete["output_tokens"],
+            &incomplete["reasoning_tokens"]
+        ),
+        (&json!(57), &json!(55))
+    );
+    assert_eq!(incomplete["output_limit"], json!(null));
+    // A stream the CLI closed first is not the provider's interruption.
+    assert_eq!(
+        outcome("seat-007"),
+        (json!("client_closed"), json!(false), json!(true))
+    );
+    assert_eq!(calls.len(), 6, "{calls:?}");
+    let heads = provider.heads.lock().unwrap().clone();
+    let targets: Vec<_> = heads
+        .iter()
+        .map(|head| head.lines().next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        targets,
+        [
+            "POST /compatible-mode/v1/responses HTTP/1.1",
+            "POST /apps/anthropic/v1/messages HTTP/1.1",
+            "POST /compatible-mode/v1/chat/completions HTTP/1.1",
+            "POST /compatible-mode/v1/responses HTTP/1.1",
+            "POST /compatible-mode/v1/responses HTTP/1.1",
+        ]
+    );
+    for head in &heads {
+        let head = head.to_ascii_lowercase();
+        assert!(head.contains(&format!(
+            "authorization: bearer {}",
+            KEY.to_ascii_lowercase()
+        )));
+        assert!(!head.contains("flower-gateway"));
+    }
+    assert!(
+        heads[1]
+            .to_ascii_lowercase()
+            .contains(&format!("x-api-key: {}", KEY.to_ascii_lowercase()))
+    );
+}
+
+#[test]
+fn flower_gateway_stops_at_its_cap_and_at_the_first_rate_limit() {
+    let home = TestHome::new("flower-gateway-stops");
+    let provider = upstream(vec![stream(&["[DONE]"])]);
+    let gateway = Gateway::start(home.folder(), provider.port, 1);
+    assert_eq!(
+        gateway.post("/seat-001/pi/v1/chat/completions", MODEL).0,
+        200
+    );
+    let (status, reply) = gateway.post("/seat-002/pi/v1/chat/completions", MODEL);
+    assert_eq!(status, 503);
+    assert!(reply.contains("request_cap"), "{reply}");
+    let lines = gateway.finish();
+    assert_eq!(rows(&lines, "halt")[0]["reason"], "request_cap");
+    assert_eq!(rows(&lines, "request")[0]["outcome"], "complete");
+
+    let limited = upstream(vec![answer(
+        429,
+        r#"{"error":{"code":"Throttling.RateQuota"}}"#,
+    )]);
+    let gateway = Gateway::start(home.folder(), limited.port, 10);
+    assert_eq!(gateway.post("/seat-001/codex/v1/responses", MODEL).0, 429);
+    let (status, reply) = gateway.post("/seat-002/codex/v1/responses", MODEL);
+    assert_eq!(status, 503);
+    assert!(reply.contains("provider_rate_limit"), "{reply}");
+    let lines = gateway.finish();
+    assert_eq!(rows(&lines, "halt")[0]["reason"], "provider_rate_limit");
+    assert_eq!(limited.heads.lock().unwrap().len(), 1);
+}
+
+/// One run of the suite with test CLIs, its plan's fields replaced by `changes`; returns the
+/// program's output and the results folder.
+fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::path::PathBuf) {
+    let bins = test_binaries();
+    let folder = home.folder();
+    let key = folder.join("provider.key");
+    std::fs::write(&key, KEY).unwrap();
+    let test_cli = json!({
+        "type": "fake", "program": bins.fakecli,
+        "env": {"FAKECLI_FLOWER": "1", "FAKECLI_STATUS": "1", "FAKECLI_TURN_MS": "150"},
+    });
+    // The test CLIs make no model calls: the upstreams are never reached.
+    let mut plan = json!({
+        "agents": [4], "flowers": 3, "seconds": 8, "drain_seconds": 4, "sample_seconds": 1,
+        "ready_seconds": 120, "stop_seconds": 60, "model": MODEL, "request_cap": 10, "seed": 7,
+        "upstreams": {"anthropic": "http://127.0.0.1:9/a", "openai": "http://127.0.0.1:9/v1"},
+        "clis": {"claude": test_cli, "codex": test_cli, "opencode": test_cli, "pi": test_cli},
+    });
+    for (field, value) in changes.as_object().unwrap() {
+        plan[field] = value.clone();
+    }
+    let plan_file = folder.join("plan.json");
+    std::fs::write(&plan_file, plan.to_string()).unwrap();
+    let out = folder.join("out");
+    let output = home
+        .command(env!("CARGO_BIN_EXE_facade-stress"))
+        .args(["--suite", "flower", "--role", "test", "--flower"])
+        .arg(&plan_file)
+        .arg("--out")
+        .arg(&out)
+        .arg("--bin-dir")
+        .arg(bins.facade.parent().unwrap())
+        .env("FACADE_FLOWER_KEY_FILE", &key)
+        .output()
+        .unwrap();
+    (output, out)
+}
+
+#[test]
+fn flower_suite_accounts_for_every_pass_between_test_agents() {
+    let home = TestHome::new("flower-suite");
+    let (output, out) = run_suite(&home, json!({}));
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
+    let summary: Value = serde_json::from_str(&read("summary.json")).unwrap();
+    let level = &summary["levels"][0];
+    assert_eq!(level["outcome"], "complete", "{level:#}");
+    assert_eq!(level["start"]["ready"], 4);
+    assert_eq!(level["start"]["ready_within_30_s"], 4);
+    assert_eq!(
+        level["mix"],
+        json!({"claude": 1, "codex": 1, "opencode": 1, "pi": 1})
+    );
+    let deliveries = &level["deliveries"];
+    assert_eq!(deliveries["seeds"], 3, "{deliveries:#}");
+    assert_eq!(deliveries["seeds_confirmed"], 3, "{deliveries:#}");
+    let facade = &deliveries["facade"];
+    assert!(facade["confirmed"].as_u64().unwrap() >= 3, "{deliveries:#}");
+    for count in [
+        "lost",
+        "misdelivered",
+        "missing_store_receipt",
+        "missing_admission_log",
+        "mismatched_admission",
+        "duplicate_admissions",
+        "invalid_latency",
+    ] {
+        assert_eq!(facade[count], 0, "{count}: {deliveries:#}");
+    }
+    assert_eq!(deliveries["model"]["non_flower_sends"], 0, "{deliveries:#}");
+    assert_eq!(deliveries["model"]["made_up_sends"], 0, "{deliveries:#}");
+    assert_eq!(deliveries["stopped"], json!([]), "{deliveries:#}");
+    assert_eq!(deliveries["moving_share"], 1.0, "{deliveries:#}");
+    assert_eq!(deliveries["model"]["self_sends"], 0, "{deliveries:#}");
+    assert!(deliveries["handoff_ms"]["p50"].as_f64().unwrap() > 0.0);
+    let stop = &level["stop"];
+    assert_eq!(stop["errors"], json!([]), "{stop:#}");
+    assert_eq!(stop["forced"], 0, "{stop:#}");
+    assert_eq!(stop["still_running"], 0, "{stop:#}");
+    assert_eq!(stop["seats_without_receipt"], 0, "{stop:#}");
+    assert!(
+        stop["last_seat_process_seconds"].as_f64().is_some(),
+        "{stop:#}"
+    );
+    assert!(level["resources"]["samples"].as_u64().unwrap() > 0);
+    assert_eq!(level["gateway"]["requests"], 0);
+
+    let text = read("summary.txt");
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    for (line, opening) in lines
+        .iter()
+        .zip(["Ran: ", "Looked for: ", "Finished: ", "Result: "])
+    {
+        assert!(line.starts_with(opening), "{text}");
+    }
+    let table = read("table.md");
+    assert!(
+        table.starts_with("| Environment | Scenario | Metric | Value |\n"),
+        "{table}"
+    );
+    assert!(
+        table.lines().all(|row| row.matches(" | ").count() == 3),
+        "{table}"
+    );
+    let events = read("events.jsonl");
+    let kinds: std::collections::HashSet<_> = events
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].clone())
+        .collect();
+    for kind in ["delivery", "sample", "process"] {
+        assert!(kinds.contains(&json!(kind)), "no {kind} event");
+    }
+    let manifest = read("manifest.json");
+    assert!(!manifest.contains(KEY) && !events.contains(KEY) && !text.contains(KEY));
+}
+
+#[test]
+fn flower_suite_is_inconclusive_when_a_seat_sends_during_the_opening() {
+    // The Codex seat makes up a flower in the opening, as a model did on a real run; the others
+    // would pass it on. The level stops before its load.
+    let home = TestHome::new("flower-opening-send");
+    let bins = test_binaries();
+    let cli = |mode: &str| {
+        json!({
+            "type": "fake", "program": bins.fakecli,
+            "env": {"FAKECLI_FLOWER": mode, "FAKECLI_STATUS": "1", "FAKECLI_TURN_MS": "150"},
+        })
+    };
+    let clis =
+        json!({"claude": cli("1"), "codex": cli("start"), "opencode": cli("1"), "pi": cli("1")});
+    let (output, out) = run_suite(&home, json!({ "clis": clis }));
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let summary = std::fs::read_to_string(out.join("summary.json")).unwrap();
+    let summary: Value = serde_json::from_str(&summary).unwrap();
+    let level = &summary["levels"][0];
+    let outcome = level["outcome"].as_str().unwrap();
+    assert!(
+        outcome.starts_with("inconclusive: seat-")
+            && outcome.contains(" (codex) sent a message during the opening: FLOWER "),
+        "{level:#}"
+    );
+    let stop = &level["stop"];
+    assert_eq!(stop["errors"], json!([]), "{stop:#}");
+    assert_eq!(stop["forced"], 0, "{stop:#}");
+    assert_eq!(stop["still_running"], 0, "{stop:#}");
+}
+
+#[test]
+fn flower_suite_stops_cleanly_at_its_memory_guard() {
+    // A line above any machine's memory: the guard ends the level while the seats start.
+    let home = TestHome::new("flower-guard");
+    let (output, out) = run_suite(&home, json!({"min_available_mb": 1_u64 << 40}));
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let summary = std::fs::read_to_string(out.join("summary.json")).unwrap();
+    let summary: Value = serde_json::from_str(&summary).unwrap();
+    let level = &summary["levels"][0];
+    let outcome = level["outcome"].as_str().unwrap();
+    assert!(
+        outcome.starts_with("stopped early: the memory guard: ") && outcome.contains("the start"),
+        "{level:#}"
+    );
+    let stop = &level["stop"];
+    assert_eq!(stop["errors"], json!([]), "{stop:#}");
+    assert_eq!(stop["forced"], 0, "{stop:#}");
+    assert_eq!(stop["still_running"], 0, "{stop:#}");
+    assert_eq!(level["gateway"]["requests"], 0);
+}
