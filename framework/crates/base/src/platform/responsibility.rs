@@ -162,7 +162,7 @@ fn lookup(name: &CStr) -> Option<*mut c_void> {
 }
 
 fn c_string(bytes: &[u8]) -> io::Result<CString> {
-    CString::new(bytes).map_err(|_| io::Error::other("an argument holds a NUL byte"))
+    CString::new(bytes).map_err(|_| io::Error::other("an argument holds a NUL character"))
 }
 
 fn pointers(strings: &[CString]) -> Vec<*mut c_char> {
