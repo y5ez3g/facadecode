@@ -363,6 +363,29 @@ fn a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
     assert!(home.submitted_messages().is_empty());
 }
 
+/// MSG-52. A CLI that answers Enter, without synchronized output, first with a part that reads
+/// as a menu and 10 ms later with the rest, which still holds the text, has taken no message: the
+/// send says so, and does not take that part for a question.
+#[test]
+fn a_send_waits_for_the_whole_frame_its_cli_draws_after_enter() {
+    let home = TestHome::new("split-after-enter");
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "5000")]);
+    home.start_named_fake(
+        "worker",
+        &[
+            ("FAKECLI_SYNC", "0"),
+            ("FAKECLI_IGNORE_ENTER", "1"),
+            ("FAKECLI_ENTER_MENU_MS", "10"),
+        ],
+    );
+    let receipt = begin_send(&home, "worker", "still in the input", None).receipt();
+    let delivery = &receipt["message"]["delivery"];
+    assert_eq!(delivery["status"], "failure", "{receipt}");
+    assert_eq!(delivery["reason"], "submission_unconfirmed", "{receipt}");
+    assert_eq!(delivery["enter_written"], true, "{receipt}");
+    assert!(home.submitted_messages().is_empty());
+}
+
 /// The CLI ignores its first Enter and takes the same paste on a later one.
 #[test]
 fn a_send_repeats_enter_when_its_cli_keeps_the_same_draft() {

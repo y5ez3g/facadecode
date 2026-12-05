@@ -160,7 +160,14 @@ pub struct Screen {
     tab_stops: TabStops,
     scrollback: Scrollback,
     paint_waits_for_frame: bool,
+    /// MSG-52. A frame that ends only where a read ended waits for [Screen::settle_frame].
+    holds_frame_ends: bool,
+    /// MSG-52. The last read's frame waits: the CLI may still be writing it.
+    held_frame: bool,
 }
+
+/// The sequence that closes a synchronized update.
+const END_SYNC: &[u8] = b"\x1b[?2026l";
 
 impl Screen {
     /// A `cols` by `rows` terminal whose reads see up to `scrollback` rows above the screen.
@@ -184,6 +191,8 @@ impl Screen {
             paint_waits_for_frame: false,
             tab_stops: TabStops::new(size.cols),
             scrollback,
+            holds_frame_ends: false,
+            held_frame: false,
         }
     }
 
@@ -274,6 +283,8 @@ impl Screen {
         mut observe: Option<&mut InputObserver<'_>>,
     ) -> ParsedOutput {
         self.terminal.reset_damage();
+        // MSG-52. More output continues the frame held at the last read.
+        self.held_frame = false;
         if observe.is_none() {
             self.discard_cursor_restore();
         }
@@ -436,12 +447,16 @@ impl Screen {
         );
         left_alternate |= on_alternate && !self.on_alternate_screen();
         if let Some(observe) = observe
-            && !self.is_drawing()
-            && !self.has_unfinished_unit()
-            && !self.awaiting_cursor_restore
-            && self.timed_out_update != TimedOutUpdate::AwaitingClose
+            && self.frame_can_end()
         {
-            self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+            // MSG-52. Output that does not end by closing a synchronized update may go on in the
+            // next read, so its frame waits until the caller settles it. A frame that precedes the
+            // caller's input is seen at once, before the input boundary moves.
+            if self.holds_frame_ends && !self.earlier_frame && !bytes.ends_with(END_SYNC) {
+                self.held_frame = true;
+            } else {
+                self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+            }
         }
         let requests = self.terminal.take_requests();
         let mut viewer_output = filtered.viewer_output;
@@ -605,6 +620,34 @@ impl Screen {
     /// later output then rebuilds the screen.
     pub fn at_clean_point(&self) -> bool {
         !self.on_alternate_screen() && self.output_frame_complete()
+    }
+
+    /// MSG-52. From now on, a frame that ends only because a read ended, outside a synchronized
+    /// update, waits for [Self::settle_frame]: the CLI may still be writing it.
+    pub fn hold_frame_ends(&mut self) {
+        self.holds_frame_ends = true;
+    }
+
+    /// MSG-52. Whether the last read's frame waits for [Self::settle_frame].
+    pub fn holds_frame(&self) -> bool {
+        self.held_frame
+    }
+
+    /// MSG-52. Lets a reader see the frame held at the last read, as that read would have: the CLI
+    /// wrote nothing more for a while, or kept writing for too long.
+    pub fn settle_frame(&mut self, observe: &mut InputObserver<'_>) -> ParsedOutput {
+        if std::mem::take(&mut self.held_frame) && self.frame_can_end() {
+            self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+        }
+        ParsedOutput::default()
+    }
+
+    /// Whether output that stopped here can end a frame for a reader.
+    fn frame_can_end(&self) -> bool {
+        !self.is_drawing()
+            && !self.has_unfinished_unit()
+            && !self.awaiting_cursor_restore
+            && self.timed_out_update != TimedOutUpdate::AwaitingClose
     }
 
     /// Whether no control sequence or synchronized update is open, even if it holds no text yet.
