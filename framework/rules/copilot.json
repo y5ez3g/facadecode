@@ -4,7 +4,7 @@
 	"program": "copilot",
 	"launch": { "agent_env": { "COPILOT_AUTO_UPDATE": "false" } },
 	"arguments": {
-		"reserved": ["-h", "--help", "-v", "--version", "--print-debug-info", "--collect-debug-logs", "-p", "--prompt", "-i", "--interactive", "--attachment", "--assisted-approval", "--trust-folder", "--acp", "--server", "--headless", "--ahp", "--environment", "--remote", "--cloud", "--connect", "-r", "--resume", "--continue", "--session-id", "--new-session-id", "-w", "--worktree", "-C", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo"],
+		"reserved": ["-h", "--help", "-v", "--version", "--print-debug-info", "--collect-debug-logs", "-p", "--prompt", "-i", "--interactive", "--attachment", "--assisted-approval", "--trust-folder", "--acp", "--server", "--headless", "--ahp", "--environment", "--remote", "--cloud", "--connect", "-r", "--resume", "--continue", "--session-id", "--new-session-id", "-w", "--worktree", "-C", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo"], "flags": ["--continue"],
 		"clusters": ["-C", "-i", "-n", "-p", "-r", "-w"]
 	},
 	"choices": {
@@ -53,7 +53,7 @@
 		"bracketed": true,
 		"placeholders": [{ "pattern": "^\\[Paste #\\d+ - (\\d+) lines\\]$", "count": "lines", "spaced": true }]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true },
+	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "--session-id", "--new-session-id", "--connect"] },
 	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
 	"yolo": {
 		"work": { "args": ["--allow-all"] },

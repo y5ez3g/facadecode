@@ -449,6 +449,15 @@ pub struct SessionRule {
     /// A stopped managed run can resume only if the CLI has saved the session in its history.
     #[serde(default)]
     pub resume_requires_saved_session: bool,
+    /// The CLI's own options that choose a session at start, in every spelling it takes: an
+    /// existing session, the most recent, a picker, a fork, a new session's ID, or how the chosen
+    /// one goes on (START-64).
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The CLI's own subcommands that choose a session at start, as Codex's `resume`: the first
+    /// argument that is no option's, with the next such argument naming the session (START-64).
+    #[serde(default)]
+    pub subcommands: Vec<String>,
 }
 
 /// How a running CLI reports its session.
@@ -1119,6 +1128,13 @@ impl Rule {
     pub fn resume_args(&self, session: &str) -> Option<Vec<String>> {
         let resume = self.session.resume.as_ref()?;
         Some(command_line::resume_args(resume, session))
+    }
+
+    /// The words of a start that a resume can replay: `words` without the CLI's own choice of a
+    /// session, which a resume makes with `session.resume` (START-64).
+    pub fn replayable(&self, words: &[String]) -> Vec<String> {
+        self.arguments
+            .without(words, &self.session.options, &self.session.subcommands)
     }
 
     /// Takes out of `env`, the environment a run of this CLI started with, what Facade Framework added to
@@ -2169,7 +2185,9 @@ mod tests {
         let with = |session: &str| {
             claude().replacen(
                 "\"session\": { \"capture\": \"session_start\", \"resume\": [\"--resume\", \
-                 \"${session_id}\"] }",
+                 \"${session_id}\"], \"options\": [\"--resume\", \"-r\", \"--continue\", \"-c\", \
+                 \"--fork-session\", \"--session-id\", \"--resume-session-at\", \"--from-pr\", \
+                 \"--teleport\"] }",
                 session,
                 1,
             )
@@ -2233,7 +2251,8 @@ mod tests {
     fn rules_that_share_a_program_are_refused_and_a_broken_catalog_never_runs_a_rule_s_name_as_a_program()
      {
         let session = "\"session\": { \"capture\": \"session_start\", \"resume\": \
-                       [\"--conversation\", \"${session_id}\"] }";
+                       [\"--conversation\", \"${session_id}\"], \"options\": [\"--conversation\", \
+                       \"--resume\", \"-r\", \"--continue\", \"-c\"] }";
         let twin = FILES[2]
             .1
             .replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1)

@@ -1172,3 +1172,53 @@ fn grok_yolo_approves_every_tool_and_trusts_only_unattended() {
         );
     }
 }
+
+/// START-64: a resume leaves out of the saved words the session they chose, as an earlier version
+/// saved them, and names the recorded session once, with the rule's resume arguments.
+#[test]
+fn a_resume_leaves_out_the_session_the_saved_words_chose() {
+    let chosen = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let session = "96da4482-2bae-4a45-b193-a5664c19826b";
+    for (cli, saved, resume, kept) in [
+        (
+            "codex",
+            &["-m", "gpt-5", "resume", chosen][..],
+            &["resume", session][..],
+            &["-m", "gpt-5"][..],
+        ),
+        (
+            "claude",
+            &["--resume", chosen, "--fork-session"],
+            &["--resume", session],
+            &[],
+        ),
+        ("kiro-cli", &["--resume"], &["--resume-id", session], &[]),
+    ] {
+        let launch = resume_managed_launch_command(
+            rule(cli),
+            session,
+            &words(saved),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        let command = &launch.command;
+        assert_eq!(
+            &command[1..=resume.len()],
+            words(resume).as_slice(),
+            "{command:?}"
+        );
+        assert_eq!(
+            command.iter().filter(|word| *word == resume[0]).count(),
+            1,
+            "{command:?}"
+        );
+        assert!(!command.iter().any(|word| word == chosen), "{command:?}");
+        assert!(
+            kept.is_empty() || command.windows(kept.len()).any(|at| at == kept),
+            "{command:?}"
+        );
+    }
+}

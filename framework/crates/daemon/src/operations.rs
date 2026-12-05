@@ -734,7 +734,7 @@ impl Daemon {
         // it; its delivery time begins once the CLI's tools connected or will not.
         let store = self.store.clone();
         let source = origin.source();
-        let options = configured.options;
+        let options = configured.saved_options();
         let launch_command = prepared.launch_command.clone();
         let relay = RelayRunRecord {
             process: started.process.clone(),
