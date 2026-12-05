@@ -473,3 +473,13 @@ Each item gives the current behavior, its effect for a person, and options. No o
     run's server, Oh My Pi can report `database is locked` and leave the run without Facade tools. Facade
     leaves reconnection to Oh My Pi. When the relay lists the tools, startup proceeds normally. If it never
     lists them, the run reaches the existing startup Error at its deadline (START-33, START-46).
+25. **Qoder falls back to `auto` for a model it does not list (known issue).** When `--model` names a model that
+    is not in Qoder's list, Qoder 1.1.106 starts the session on `auto`, which uses the account's Qoder quota. It
+    says so only in one notice on the screen and in its own log
+    (`Model "<name>" is not in the listed models; falling back to auto for this session.`), and its status line
+    names `Auto`. A custom provider's models are in the list only when the provider is in a settings file Qoder
+    reads itself, such as the project's `.qoder/settings.json`: Qoder does not read `providers` from
+    `--settings`, so a provider given in a `--settings` argument, which Facade merges into the run's settings
+    file and passes with `--settings` (START-37), leaves its model unlisted. This is Qoder's own behavior;
+    Facade passes the model choice as given and does not check it. Seen in the 0.0.5 measurements on macOS.
+    Decision: keep, with no added code.
