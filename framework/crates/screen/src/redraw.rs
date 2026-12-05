@@ -322,13 +322,28 @@ impl<'a> Redraw<'a> {
 /// terminal wraps into the next; the others end with a line break.
 fn write_rows(out: &mut Vec<u8>, rows: &AllRows<'_>) {
     let cols = rows.grid.columns();
+    // TERM-22: start() erased the grid already. With no selected history, plain trailing
+    // rows need no line feeds that could scroll content into a shorter viewer's history.
+    // Keep every nondefault cell and both sides of a soft wrap (TERM-33).
+    let blank = Cell::default();
+    let end = if rows.scrollback() == 0 {
+        (0..rows.len())
+            .rfind(|&y| {
+                rows.wraps(y)
+                    || (y > 0 && rows.wraps(y - 1))
+                    || rows.with_row(y, |row| (0..cols).any(|x| row[Column(x)] != blank))
+            })
+            .map_or(0, |y| y + 1)
+    } else {
+        rows.len()
+    };
     let mut wrapped_into = false;
-    for y in 0..rows.len() {
+    for y in 0..end {
         let wraps = rows.wraps(y);
         // A row the one above wrapped into starts with a character, even a space, to make the wrap.
         let to_margin = wraps || wrapped_into;
         rows.with_row(y, |row| write_row(out, row, cols, to_margin, 0..0));
-        if !wraps && y + 1 < rows.len() {
+        if !wraps && y + 1 < end {
             out.extend_from_slice(b"\x1b[0m\x1b]8;;\x1b\\\r\n");
         }
         wrapped_into = wraps;
