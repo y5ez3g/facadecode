@@ -421,6 +421,97 @@ RTT observations. `relay-network.json` gives three source-local and three cross-
 cross-site time above the source-local median plus the measured SSH path. Real baton delivery
 uses the recipient's clock.
 
+#### Real-CLI flower
+
+`--suite flower` has real agents pass messages to random peers and reports Facade's side of each pass. Build
+`facade-stress` and `facade-fakecli` as for the relay and keep them together; Python 3.12 runs the model gateway,
+`framework/scripts/perf/flower_gateway.py`. Put the provider key in a file only the operator can read and name it
+in `FACADE_FLOWER_KEY_FILE`: only the gateway reads it, and the CLIs get a placeholder.
+
+```sh
+FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \
+  --flower <plan.json> --out <new-results-directory>
+```
+
+The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`. `model`, `upstreams` and
+`request_cap` have no default.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `agents` | `[100]` | The seats of each level, increasing |
+| `flowers` | 10 | Flowers put into random seats from the command line |
+| `seconds` | 600 | The load |
+| `drain_seconds` | 60 | Time after the load for accepted messages to be delivered |
+| `sample_seconds` | 5 | How often the processes are sampled |
+| `ready_seconds` | 300 | The limit for the seats to be ready, then for their opening turn |
+| `stop_seconds` | 120 | The limit for the seats' processes to end after the stop, then for the services |
+| `min_available_mb` | 3072 | The memory guard: the level stops early below this much available host memory |
+| `mix` | one each | The shares of `claude`, `codex`, `opencode` and `pi` |
+| `model` | | The one model every seat uses |
+| `upstreams` | | `anthropic`, a base as `ANTHROPIC_BASE_URL` takes it; `openai`, a base that ends in its version |
+| `request_cap` | | The most model calls the gateway forwards in the whole run |
+| `root` | `<out>/homes` | A new or empty folder for the levels' homes |
+| `python` | `python3` | The gateway's interpreter |
+| `seed` | the start time | Chooses the seats that get the flowers |
+| `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
+
+Each level runs in a new Facade home with YOLO on and the entries `flower-claude`, `flower-codex`, `flower-opencode`
+and `flower-pi`. Each seat starts with `facade start -d` from its own `HOME`, which holds its CLI's settings and
+sessions, and the CLI gets that environment (START-1) with the operator's `PATH`, user, shell, locale, `TMPDIR` and
+`TZ`. A CLI whose launcher looks for its runtime under `HOME`, as Pi's managed install does for its Node, needs that
+runtime on the operator's `PATH`. The settings turn off each CLI's web tools: Claude Code's `WebFetch` and
+`WebSearch`, Codex's web search, and OpenCode's `webfetch` and `websearch`; Pi has none. All seats start at once;
+past 32, the daemon queues them (START-63). A seat is ready once it is idle with Facade's tools available, and a
+seat whose CLI ends before then fails the level. A question or an error on its screen can pass: the daemon answers a
+folder trust question for these unattended starts (SEC-4), a CLI can recover from an error, and `ready_seconds`
+bounds the wait. The gateway gives each seat its own route: Claude Code uses Anthropic Messages, Codex uses
+Responses, and OpenCode and Pi use Chat Completions. It refuses any other model, records every request, and stops
+the round at the request cap or at the provider's first rate limit or refusal. Each request's outcome says how its
+stream ended: `complete`, `incomplete` with the provider's reason, `stream_error` for an error event,
+`invalid_stream`, `client_closed` when the CLI closed the connection first, as Codex does when a message arrives
+during its turn and it sends the request again with it, or `stream_interrupted` without an end. The first time a CLI
+offers the model a list of tools, `events.jsonl` keeps that list as the CLI sent it, with the CLI's whole first
+request, and `summary.json` keeps its names, so a run shows the tools each model could call.
+
+A level checks that `agent.list` holds the seats alone, asks each seat to call `list_agents` and waits until that
+turn ends (MSG-49). The text gives the rule for flowers first, says that each message arrives by itself once the
+turn has ended, so a model does not wait or poll for one, and asks for no message now; a seat that sends one starts
+flowers the level did not put in, as a model may, so the level stops at once as inconclusive, and the outcome names
+the seat, its CLI and the text. A turn that ends on the CLI's error, such as a provider's incomplete reply, has
+ended too, and the report counts it. Then the level puts the flowers `FLOWER <run> <n>` into random seats. A seat
+that receives one sends the same text to another seat with MCP `send_message`. After `seconds`, or when the gateway
+stops, the gateway refuses new calls, the accepted messages get `drain_seconds`, and one `facade stop --all` ends
+the seats (SHELL-12). Each process of the home is watched by PID and birth until it ends. The daemon and the keeper
+end on their own (LIFE-39, LIFE-40); what still runs after `stop_seconds` is ended by PID and counted. While the
+seats start, open, pass flowers and drain, the host's available memory, as the samples measure it, is checked
+several times a second. Below `min_available_mb`, the level adds no more load and goes straight to the stop, so the
+system never has to end processes for memory; the outcome gives the memory, the time and the phase.
+
+Facade's counts cover every message of the load: the flowers put in from the command line and the seats' sends. Each
+message ID is matched between the receiving daemon's `sent m<n>` log line and its store receipt (MCP-11, MSG-9).
+Confirmed means a terminal submission with a `delivered_at`; lost means withdrawn, or failed before Enter was
+written; the rest is unconfirmed. The handoff runs from `at` to `delivered_at` on the recipient's clock, with p50,
+p95 and the maximum, and passes per minute count confirmed flowers by the minute of their confirmation. Each
+recipient's own session shows how many inputs carried each receipt header (MSG-11), which finds double deliveries
+and messages not seen, and a header in the inputs of a seat it was not sent to counts as delivered to another agent;
+a session that cannot be read counts as unknown. The table names each CLI's kinds of input record, such as Claude
+Code's `user`, and its `attachment/queued_command` for an input that waited while it worked. A message whose header
+is only in records that are not inputs, such as Claude Code's `queue-operation`, is counted apart, which shows an
+input record the reader does not know. Sends that were not a flower, sends to oneself, sends of a flower never sent
+to the seat and how many flowers moved at all are the model's behaviour and are reported apart. So are flowers that
+stopped: a flower confirmed at a seat that never sent it on, more than 30 s before the load ended. The report lists
+each with the seat's CLI, the end of that seat's next model call that did not end cleanly, and the daemon's Error
+line for it, and counts the turns that ended on a CLI's error. A stop whose message is not in the seat's session
+never reached its model and counts as not seen; Facade's counts do not include the other stops. A flower moves from
+the load's start until it stops; when the flowers kept moving for less than 80% of the load's flower time, the level
+is inconclusive instead of complete. Resources sum the daemon, the keeper and every seat's `facade-mcp` in the same
+sample, with service replacements, the lowest available memory and, on Linux, CPU pressure.
+
+The results folder holds `manifest.json` (the build, the package's hash, the plan without local paths and the CLI
+versions), `events.jsonl` (each sample, model call, delivery and process), `summary.json`, `summary.txt` (four
+lines: what ran, what it looked for, when it finished, and the result) and `table.md` (environment, scenario,
+metric and value). Published numbers come from the release package CI built.
+
 ### Measurement records
 
 The breakdowns cited on this page (commits per message, where start and cold-connect time goes, threads under

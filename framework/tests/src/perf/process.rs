@@ -273,9 +273,18 @@ pub struct ProcessSampler {
     previous: Option<Snapshot>,
     roots: HashMap<i32, u64>,
     host_cpu: VecDeque<(u64, Machine)>,
+    include_processes: bool,
 }
 
 impl ProcessSampler {
+    /// Include the owned processes and their counters in the same snapshot as the group totals.
+    pub fn with_processes() -> Self {
+        Self {
+            include_processes: true,
+            ..Self::default()
+        }
+    }
+
     /// Returns the monotonic start time of the sample and its resource fields. The first sample
     /// establishes the CPU baseline. An unreadable process table returns an error and resets it.
     /// Named groups with failed reads report null for the affected metric. `other` includes the
@@ -406,6 +415,41 @@ impl ProcessSampler {
                 logical_cpus: current.logical_cpus,
             })
         });
+        if self.include_processes {
+            let mut pids: Vec<_> = owners.keys().copied().collect();
+            pids.sort_unstable();
+            let rows: Vec<_> = pids
+                .into_iter()
+                .filter_map(|pid| {
+                    let (group, root) = owners[&pid];
+                    let process = &current.processes[&pid];
+                    let started = process.started?;
+                    let role = match group {
+                        DAEMON => "daemon",
+                        KEEPER => "keeper",
+                        RELAYS => "facade-mcp",
+                        CONSOLES => "console",
+                        _ if root == pid => "cli",
+                        _ => "child",
+                    };
+                    #[cfg(target_os = "macos")]
+                    let birth = format!("{}.{:06}", started / 1_000_000, started % 1_000_000);
+                    #[cfg(not(target_os = "macos"))]
+                    let birth = started.to_string();
+                    let cpu_cores = self.previous.as_ref().and_then(|before| {
+                        let previous = before.processes.get(&pid)?;
+                        let delta = process.cpu_seconds? - previous.cpu_seconds?;
+                        (previous.started == Some(started) && delta >= 0.0)
+                            .then_some(delta / interval?.seconds)
+                    });
+                    Some(json!({
+                        "pid": pid, "birth": birth, "root_pid": root, "role": role,
+                        "memory_mb": process.memory_mb, "cpu_cores": cpu_cores,
+                    }))
+                })
+                .collect();
+            parts.insert("owned_processes".into(), json!(rows));
+        }
         for (index, (name, group)) in expected.names.iter().zip(&groups).enumerate() {
             if index != CONSOLES || cfg!(windows) {
                 group.write(&mut parts, name, interval, index == OTHER);

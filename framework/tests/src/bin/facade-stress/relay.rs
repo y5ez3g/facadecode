@@ -6,6 +6,12 @@ mod audit;
 mod capture;
 #[path = "relay/fleet.rs"]
 mod fleet;
+#[cfg(unix)]
+#[path = "relay/flower.rs"]
+pub(super) mod flower;
+#[cfg(unix)]
+#[path = "relay/flower_evidence.rs"]
+mod flower_evidence;
 #[path = "relay/host.rs"]
 mod host;
 #[path = "relay/ledger.rs"]
