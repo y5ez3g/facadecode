@@ -37,7 +37,7 @@
         },
         "prompt": {
           "type": "string",
-          "description": "First message; must not be blank. Maximum: 8,000 characters and 540 lines."
+          "description": "First message; must not be blank. Maximum: 8,000 characters and 540 lines. Omit it to start without a first message."
         },
         "model": {
           "type": "string",
@@ -137,7 +137,7 @@
       "idempotentHint": false,
       "openWorldHint": false
     },
-    "description": "Receive messages from your inbox.\nA Guest receives every reply and message only here: pass {\"timeout_seconds\":30} to wait, and call again until the replies you expect have arrived. A managed agent receives messages as input instead: it ends its turn to wait, and calls this only after a notice says a message could not be typed in.\nReturned unread messages are marked delivered; last, after and reply_to also return delivered ones. Each row's id is its message number. Answer a row with send_message to its from address and reply_to its id; rows from command_line or facade take no reply, and from_name gives the display name. For a Guest, an unread message is withdrawn after about 30 seconds.",
+    "description": "Receive inbox messages.\nGuests: call with {\"timeout_seconds\":30} to wait; repeat until required replies arrive. Managed agents: end your turn to wait.\nReturned unread messages are marked delivered. last, after, and reply_to can also return previously delivered messages; handle each id once.\nReply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>). id = message number; from_name = display name. Do not reply to rows whose from is command_line or facade.\nFor guests, unread messages are withdrawn after about 30 seconds.",
     "inputSchema": {
       "type": "object",
       "properties": {
