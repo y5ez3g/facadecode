@@ -206,6 +206,13 @@ From each rule's `yolo` section in `framework/rules/<cli>.json` and the wiring i
 
 ### Scenarios
 
+For a failed SSH return (SEC-34), failure to update or locate the configured user known_hosts file
+retains the complete cause, including its punctuation and lines. The Shell keeps the return direction
+and any reported host-trust cleanup or key-rollback failure, then gives one final instruction to verify
+the return host in the SSH trust configuration. Other return failures keep their existing connection
+advice. A new caller accepts the two previous known_hosts context forms; an older caller keeps its
+older first-line rendering. These display choices do not change trust checks, writes or rollback.
+
 - You leave YOLO on and an agent starts Claude Code with `start_agent`. Facade Framework adds
   `--dangerously-skip-permissions`, turns Claude Code's sandbox off for the run and answers its folder trust question.
   You see an agent that works without approval prompts. The daemon log says the trust question was answered because

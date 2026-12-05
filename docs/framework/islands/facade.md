@@ -345,6 +345,11 @@ adds that the other machine's agents can reach this one only while a connection 
 session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
+For the two known_hosts return failures, `admin.rs` keeps the complete error chain and the existing
+cleanup and key-rollback facts before one final trust-check Tip (SEC-34). It recognizes only the two
+current or previous context templates. Other return diagnostics retain their original rendering;
+an older caller still uses its original first-line display.
+
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
 with zero SSH. If revocation fails, the local daemon error carries the
 completed route receipt and the Shell retries revocation in its own process using that machine ID

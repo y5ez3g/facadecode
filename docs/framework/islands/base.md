@@ -337,6 +337,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   trust and revocation policy. A changed or revoked key, or no safe user file for first-time trust, fails the
   return and preserves the forward connection. Host trust appends honor HashKnownHosts. Rollback blanks
   only this attempt's confirmed records in place and preserves unrelated native appends.
+  The two user-known_hosts failure contexts keep their underlying error chain. The Shell composes
+  their final trust guidance after that chain and any independent cleanup facts (SEC-34).
 - `install` reads the release BUILD marker and builds installer commands for the current home.
   The numeric version selects the download location. The full BUILD pins the exact package when
   known. Upgrade and SSH leave PATH management to the standalone installer. Shell can request a

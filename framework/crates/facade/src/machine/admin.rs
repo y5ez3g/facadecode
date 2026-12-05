@@ -551,12 +551,18 @@ impl ReturnAttempt {
 }
 
 fn return_failure(error: anyhow::Error, trust: Option<HostTrust>) -> Reply {
-    let detail = format!("{error:#}");
+    let mut detail = format!("{error:#}");
     let mut trust = rollback_trust(trust);
     if matches!(trust, TrustCleanup::Confirmed) && error.is::<ssh::HostTrustCleanupUnconfirmed>() {
         trust = TrustCleanup::Failed {
             detail: detail.clone(),
         };
+    }
+    if known_hosts_context(&error.to_string()) {
+        if error.chain().nth(1).is_none() {
+            detail.push('.');
+        }
+        detail.push_str(RETURN_HOST_TRUST_TIP);
     }
     Reply::ReturnFailed { detail, trust }
 }
@@ -825,7 +831,15 @@ fn enroll_return(
             destination,
             public_key,
         }) => (destination, public_key),
-        reply => return Ok(return_diagnostic(reply, &remote_name, &destination, target)),
+        reply => {
+            return Ok(return_diagnostic(
+                reply,
+                &remote_name,
+                &destination,
+                target,
+                None,
+            ));
+        }
     };
     if reported_destination != destination {
         let reply = admin.call(Operation::AbortReturn);
@@ -882,22 +896,77 @@ fn enroll_return(
             })
         }
         reply => {
-            let ReturnReceipt::Failed(mut detail) =
-                return_diagnostic(reply, &remote_name, &destination, target)
-            else {
-                unreachable!("an unconfirmed return cannot yield a saved receipt");
-            };
-            if let Some(change) = change
+            let rollback = if let Some(change) = change
                 && let Err(error) = change.rollback()
             {
-                detail.push_str(&format!(
+                Some(format!(
                     "\nCould not roll back the SSH key on {local_name}: {}.",
                     single_line(&format!("{error:#}")).trim_end_matches('.')
-                ));
-            }
-            Ok(ReturnReceipt::Failed(detail))
+                ))
+            } else {
+                None
+            };
+            Ok(return_diagnostic(
+                reply,
+                &remote_name,
+                &destination,
+                target,
+                rollback.as_deref(),
+            ))
         }
     }
+}
+
+const RETURN_HOST_TRUST_TIP: &str =
+    "\n  Tip: Please verify the return host in your SSH trust configuration, then try again.";
+const KNOWN_HOSTS_LOCATION: &str =
+    "Could not find a safe user known_hosts file configured for the exact SSH return address";
+const KNOWN_HOSTS_UPDATE_END: &str = " for the SSH return connection";
+
+fn known_hosts_context(context: &str) -> bool {
+    context == KNOWN_HOSTS_LOCATION
+        || context
+            .strip_prefix("Could not update ")
+            .and_then(|rest| rest.strip_suffix(KNOWN_HOSTS_UPDATE_END))
+            .is_some_and(|path| !path.is_empty())
+}
+
+/// SEC-34: accept only the two old contexts or the complete new diagnostic with its own Tip.
+fn known_hosts_diagnostic(detail: &str) -> Option<String> {
+    const OLD_LOCATION: &str = "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry";
+    const OLD_UPDATE_END: &str = " for the SSH return connection. Verify the return host in your configured SSH trust and retry";
+    let old = if let Some(tail) = detail.strip_prefix(OLD_LOCATION) {
+        Some((KNOWN_HOSTS_LOCATION.to_string(), tail))
+    } else if let Some(rest) = detail.strip_prefix("cannot update ") {
+        rest.split_once(OLD_UPDATE_END)
+            .filter(|(path, _)| !path.is_empty())
+            .map(|(path, tail)| {
+                (
+                    format!("Could not update {path}{KNOWN_HOSTS_UPDATE_END}"),
+                    tail,
+                )
+            })
+    } else {
+        None
+    };
+    if let Some((head, tail)) = old {
+        return if tail.is_empty() {
+            Some(format!("{head}."))
+        } else if tail.starts_with(": ") {
+            Some(format!("{head}{tail}"))
+        } else {
+            None
+        };
+    }
+
+    let body = detail.strip_suffix(RETURN_HOST_TRUST_TIP)?;
+    let tail = body.strip_prefix(KNOWN_HOSTS_LOCATION).or_else(|| {
+        body.strip_prefix("Could not update ")?
+            .split_once(KNOWN_HOSTS_UPDATE_END)
+            .filter(|(path, _)| !path.is_empty())
+            .map(|(_, tail)| tail)
+    })?;
+    (tail == "." || tail.starts_with(": ")).then(|| body.to_string())
 }
 
 fn return_diagnostic(
@@ -905,6 +974,7 @@ fn return_diagnostic(
     remote_name: &str,
     destination: &str,
     target: &SshTarget,
+    rollback: Option<&str>,
 ) -> ReturnReceipt {
     let (reason, trust) = match reply {
         Ok(Reply::ReturnFailed { detail, trust }) => (detail, Ok(Reply::ReturnAborted { trust })),
@@ -914,6 +984,18 @@ fn return_diagnostic(
         ),
         Err(error) => (format!("{error:#}"), Err(error)),
     };
+    if let Some(reason) = known_hosts_diagnostic(&reason) {
+        let mut detail = format!(
+            "Could not connect from {remote_name} back to {} over SSH: {reason}",
+            single_line(destination)
+        );
+        note_trust(&mut detail, trust, remote_name);
+        if let Some(rollback) = rollback {
+            detail.push_str(rollback);
+        }
+        detail.push_str(RETURN_HOST_TRUST_TIP);
+        return ReturnReceipt::Failed(detail);
+    }
     let reason = ssh_reason(&reason);
     let mut detail = format!(
         "Could not connect from {remote_name} back to {} over SSH: {reason}\n  Tip: Keep {} running when agents on {remote_name} need to reach this machine, or run 'facade machine add <THIS_MACHINE>' on {remote_name} over a shared network, such as Tailscale or a LAN.",
@@ -921,6 +1003,9 @@ fn return_diagnostic(
         keep_connect_open(target)
     );
     note_trust(&mut detail, trust, remote_name);
+    if let Some(rollback) = rollback {
+        detail.push_str(rollback);
+    }
     ReturnReceipt::Failed(detail)
 }
 
@@ -1197,8 +1282,10 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
 
 #[cfg(test)]
 mod tests {
-    use super::{Reply, TrustCleanup, return_failure};
+    use super::{Reply, ReturnReceipt, TrustCleanup, return_diagnostic, return_failure};
+    use crate::SshTarget;
     use facade_base::ssh::HostTrustCleanupUnconfirmed;
+    use serde_json::json;
 
     #[test]
     fn a_failed_append_without_a_receipt_reports_unconfirmed_cleanup() {
@@ -1218,6 +1305,30 @@ mod tests {
         assert!(cleanup.contains(path));
         assert!(cleanup.contains(append_error));
 
+        let context = format!("Could not update {path} for the SSH return connection");
+        let error = anyhow::anyhow!(append_error)
+            .context(HostTrustCleanupUnconfirmed)
+            .context(context.clone());
+        let Reply::ReturnFailed {
+            detail,
+            trust: TrustCleanup::Failed { detail: cleanup },
+        } = return_failure(error, None)
+        else {
+            panic!("the known-hosts diagnostic must keep the cleanup marker");
+        };
+        assert_eq!(
+            cleanup,
+            format!(
+                "{context}: could not confirm cleanup of the appended known_hosts records: {append_error}"
+            )
+        );
+        assert_eq!(
+            detail,
+            format!(
+                "{cleanup}\n  Tip: Please verify the return host in your SSH trust configuration, then try again."
+            )
+        );
+
         let error = anyhow::anyhow!("could not open the native SSH trust file");
         assert!(matches!(
             return_failure(error, None),
@@ -1226,5 +1337,142 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn known_hosts_return_diagnostics_preserve_causes_and_cleanup() {
+        const TIP: &str = "\n  Tip: Please verify the return host in your SSH trust configuration, then try again.";
+        const CLEANUP: &str = "\nCould not confirm SSH host trust cleanup on remote: cleanup failed; record still present.";
+        const ROLLBACK: &str =
+            "\nCould not roll back the SSH key on local: the authorization file changed.";
+        let target = SshTarget {
+            home: None,
+            login_system: None,
+            ssh_args: vec!["remote.example".into()],
+        };
+        let contexts = [
+            (
+                "Could not update /fixture/.ssh/known: hosts for the SSH return connection",
+                "cannot update /fixture/.ssh/known: hosts for the SSH return connection. Verify the return host in your configured SSH trust and retry",
+            ),
+            (
+                "Could not find a safe user known_hosts file configured for the exact SSH return address",
+                "cannot locate a safe configured user known_hosts file for the exact SSH return address. Verify the return host in your configured SSH trust and retry",
+            ),
+        ];
+        for (context, old_context) in contexts {
+            for cause in [
+                None,
+                Some("permission denied"),
+                Some("first line.\nsecond line\n  Tip: Keep this diagnostic advice."),
+                Some("reason:"),
+            ] {
+                // The update/no-cause row is a display contract, not a new append failure branch.
+                let (error, diagnostic, old) = match cause {
+                    Some(cause) => (
+                        anyhow::anyhow!(cause.to_string())
+                            .context("inner operation")
+                            .context(context.to_string()),
+                        format!("{context}: inner operation: {cause}"),
+                        format!("{old_context}: inner operation: {cause}"),
+                    ),
+                    None => (
+                        anyhow::anyhow!(context.to_string()),
+                        format!("{context}."),
+                        old_context.to_string(),
+                    ),
+                };
+                let generated = return_failure(error, None);
+                assert_eq!(
+                    serde_json::to_value(&generated).unwrap(),
+                    json!({
+                        "kind": "return_failed", "detail": format!("{diagnostic}{TIP}"),
+                        "trust": { "status": "confirmed" },
+                    })
+                );
+                let Reply::ReturnFailed { detail, .. } = generated else {
+                    panic!("the error must remain a return-failure reply");
+                };
+                for detail in [detail, old] {
+                    for cleanup in [false, true] {
+                        for rollback in [None, Some(ROLLBACK)] {
+                            let trust = if cleanup {
+                                TrustCleanup::Failed {
+                                    detail: "cleanup failed; record still present".into(),
+                                }
+                            } else {
+                                TrustCleanup::Confirmed
+                            };
+                            let failed = return_diagnostic(
+                                Ok(Reply::ReturnFailed {
+                                    detail: detail.clone(),
+                                    trust,
+                                }),
+                                "remote",
+                                "person@192.0.2.1\nport",
+                                &target,
+                                rollback,
+                            );
+                            let ReturnReceipt::Failed(said) = failed else {
+                                panic!("an unconfirmed return cannot be saved");
+                            };
+                            let expected = format!(
+                                "Could not connect from remote back to person@192.0.2.1 port over SSH: {diagnostic}{}{}{TIP}",
+                                if cleanup { CLEANUP } else { "" },
+                                rollback.unwrap_or_default(),
+                            );
+                            assert_eq!(said, expected);
+                            assert_eq!(said.matches(TIP).count(), 1);
+                        }
+                    }
+                }
+            }
+        }
+
+        const GENERIC: &str = "\n  Tip: Keep 'facade machine connect remote.example' running when agents on remote need to reach this machine, or run 'facade machine add <THIS_MACHINE>' on remote over a shared network, such as Tailscale or a LAN.";
+        for (detail, reason) in [
+            (
+                "ssh: connect to host remote.example: Connection refused\nadditional SSH detail",
+                "Connection refused",
+            ),
+            (
+                "writing /ssh/administrators_authorized_keys requires an Administrator terminal",
+                "writing /ssh/administrators_authorized_keys requires an Administrator terminal",
+            ),
+            (
+                "unrelated failure\n  Tip: Keep this unrelated advice.",
+                "unrelated failure",
+            ),
+            (
+                "cannot update /fixture/.ssh/known_hosts for another SSH connection",
+                "cannot update /fixture/.ssh/known_hosts for another SSH connection",
+            ),
+            (
+                "Could not update /fixture/.ssh/known_hosts for the SSH return connection: denied\n  Tip: Different advice.",
+                "Could not update /fixture/.ssh/known_hosts for the SSH return connection: denied",
+            ),
+        ] {
+            let failed = return_diagnostic(
+                Ok(Reply::ReturnFailed {
+                    detail: detail.into(),
+                    trust: TrustCleanup::Failed {
+                        detail: "cleanup failed; record still present".into(),
+                    },
+                }),
+                "remote",
+                "person@192.0.2.1",
+                &target,
+                Some(ROLLBACK),
+            );
+            let ReturnReceipt::Failed(said) = failed else {
+                panic!("a generic return failure cannot be saved");
+            };
+            assert_eq!(
+                said,
+                format!(
+                    "Could not connect from remote back to person@192.0.2.1 over SSH: {reason}{GENERIC}{CLEANUP}{ROLLBACK}"
+                )
+            );
+        }
     }
 }
