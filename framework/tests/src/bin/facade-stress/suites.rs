@@ -21,6 +21,8 @@ use facade_scenarios::perf::{self, Recorder, Sample, now_ns};
 use facade_scenarios::serde_json::{Map, Value, json};
 use facade_scenarios::*;
 
+#[path = "fleet_report.rs"]
+pub(crate) mod fleet_report;
 #[path = "quick.rs"]
 mod quick;
 #[path = "ramp.rs"]
