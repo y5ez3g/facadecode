@@ -3,7 +3,10 @@
 //! run left in `<folder>`: the test home's store (`copy/db/facade.db`), the daemon's and keeper's
 //! logs (`copy/logs/`), the agents' screen logs (`copy/screens/<agent>/`), the driver's own session
 //! record (`copy/driver.jsonl`), the guard's log (`guard.log` or `copy/guard.log`) and the list of
-//! processes left after the stop (`leftovers.txt`). It writes `report.json` and `report.md` in
+//! processes left after the stop (`leftovers.txt`). A driver that started the agents from another
+//! machine over Facade's network is not in the agents' store: a copy of its machine's store
+//! (`driver/db/facade.db`) holds it and the replies and notices it received. It writes
+//! `report.json` and `report.md` in
 //! `<folder>`: one row per agent named `<tag>-*`, the run's totals, and for each agent that did
 //! not answer correctly, did not end or left its process, the side that most likely failed
 //! (Facade, the CLI, its provider or the driver) with the evidence. The class is a first reading;
@@ -175,13 +178,17 @@ pub(crate) fn write(folder: &Path, tag: &str) -> anyhow::Result<Value> {
     )
     .ok_or_else(|| anyhow::anyhow!("no store under {}", folder.display()))?;
     let db = Connection::open(&store)?;
-    let driver: Option<String> = db
-        .query_row(
-            "SELECT agent_id FROM agents WHERE name = ?1 ORDER BY created_at DESC LIMIT 1",
-            [format!("driver-{tag}")],
-            |row| row.get(0),
-        )
-        .ok();
+    let driver = match find_driver(&db, tag) {
+        Some((id, created_at)) => Some(Driver {
+            id,
+            created_at,
+            remote: None,
+        }),
+        None => match first_present(folder, &["driver/db/facade.db"]) {
+            Some(path) => remote_driver(&db, Connection::open(path)?, tag)?,
+            None => None,
+        },
+    };
     let mut agents = read_agents(&db, tag)?;
     let index: BTreeMap<String, usize> = agents
         .iter()
@@ -190,30 +197,48 @@ pub(crate) fn write(folder: &Path, tag: &str) -> anyhow::Result<Value> {
         .collect();
     let mut notices = Vec::new();
     let mut stored = std::collections::BTreeSet::new();
-    if let Some(driver) = &driver {
-        for (from, to, message) in read_messages(&db, driver)? {
+    let messages = match &driver {
+        Some(driver) => read_messages(&db, driver)?,
+        None => Vec::new(),
+    };
+    // The driver's own messages first, so that each reply meets the question it answers.
+    for (way, message) in &messages {
+        if let Way::ToAgent(to) = way {
             stored.insert(message.number);
-            if from == *driver
-                && let Some(&at) = index.get(&to)
-            {
+            if let Some(&at) = index.get(to) {
                 let agent = &mut agents[at];
                 if message.text.trim() == QUESTION {
-                    agent.question.get_or_insert(message);
+                    agent.question.get_or_insert_with(|| message.clone());
                 } else if agent.question.is_none() {
-                    agent.prompt.get_or_insert(message);
+                    agent.prompt.get_or_insert_with(|| message.clone());
                 }
-            } else if to == *driver
-                && let Some(&at) = index.get(&from)
-            {
-                let agent = &mut agents[at];
-                let answers = agent
-                    .question
-                    .as_ref()
-                    .is_some_and(|question| message.reply_to == Some(question.number));
-                if answers || agent.reply.is_none() {
-                    agent.reply = Some(message);
+            }
+        }
+    }
+    for (way, message) in messages {
+        match way {
+            Way::ToAgent(_) => {}
+            Way::FromAgent(from) => {
+                if let Some(&at) = index.get(&from) {
+                    // The first message that answers the question is the reply; an agent may send
+                    // more after it.
+                    let agent = &mut agents[at];
+                    let answers = |message: &Message| {
+                        agent
+                            .question
+                            .as_ref()
+                            .is_some_and(|question| message.reply_to == Some(question.number))
+                    };
+                    let keep = match &agent.reply {
+                        None => true,
+                        Some(reply) => !answers(reply) && answers(&message),
+                    };
+                    if keep {
+                        agent.reply = Some(message);
+                    }
                 }
-            } else if from == "facade" && to == *driver {
+            }
+            Way::Notice => {
                 for agent in agents
                     .iter_mut()
                     .filter(|agent| names(&message.text, &agent.id))
@@ -228,7 +253,8 @@ pub(crate) fn write(folder: &Path, tag: &str) -> anyhow::Result<Value> {
     let mut log_errors = 0;
     if let Some(path) = &log {
         let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
-        log_errors = read_log(&text, driver.as_deref(), &index, &mut agents);
+        let id = driver.as_ref().map(|driver| driver.id.as_str());
+        log_errors = read_log(&text, id, &index, &mut agents);
     }
     // Facade removes a message it withdrew from the store; the log and the notices tell of it.
     let failed = failed_deliveries(&notices);
@@ -266,16 +292,9 @@ pub(crate) fn write(folder: &Path, tag: &str) -> anyhow::Result<Value> {
     }
     // The run's window: from the driver's start to a minute after the last end.
     let created = driver
-        .as_deref()
-        .and_then(|driver| {
-            db.query_row(
-                "SELECT created_at FROM agents WHERE agent_id = ?1",
-                [driver],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-        })
-        .and_then(|at| seconds(&at));
+        .as_ref()
+        .and_then(|driver| driver.created_at.as_deref())
+        .and_then(seconds);
     let last_end = agents
         .iter()
         .filter_map(|agent| agent.exit_at.as_deref().and_then(seconds))
@@ -295,9 +314,10 @@ pub(crate) fn write(folder: &Path, tag: &str) -> anyhow::Result<Value> {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map(|text| read_guard(&text))
         .unwrap_or(Value::Null);
+    let label = driver.as_ref().map(Driver::label);
     let run = Run {
         tag,
-        driver: driver.as_deref(),
+        driver: label.as_deref(),
         notices: &notices,
         log_errors,
         other_left,
@@ -347,16 +367,135 @@ fn read_agents(db: &Connection, tag: &str) -> rusqlite::Result<Vec<Agent>> {
     rows.collect()
 }
 
-/// Every message the driver sent or received, oldest first, with its sender and recipient.
-fn read_messages(
+/// The run's driver, named `driver-<tag>`.
+struct Driver {
+    id: String,
+    created_at: Option<String>,
+    /// Set when the driver ran on another machine than the agents.
+    remote: Option<Remote>,
+}
+
+/// A driver on another machine: its machine, and a copy of that machine's store, which holds the
+/// replies and notices the driver received. Agent IDs repeat between machines, so each message's
+/// sending machine says who sent it.
+struct Remote {
+    store: Connection,
+    machine_id: String,
+    machine_name: String,
+    /// The agents' machine, as the driver's store records their replies.
+    agents_machine_id: String,
+}
+
+impl Driver {
+    /// The driver's ID, with its machine's name when it ran on another machine.
+    fn label(&self) -> String {
+        match &self.remote {
+            Some(remote) => format!("{}@{}", self.id, remote.machine_name),
+            None => self.id.clone(),
+        }
+    }
+}
+
+/// The ID and start of the agent named `driver-<tag>` in a store.
+fn find_driver(db: &Connection, tag: &str) -> Option<(String, Option<String>)> {
+    db.query_row(
+        "SELECT agent_id, created_at FROM agents WHERE name = ?1 ORDER BY created_at DESC LIMIT 1",
+        [format!("driver-{tag}")],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+    .ok()
+}
+
+/// The driver in a copy of another machine's store, with both machines' IDs.
+fn remote_driver(db: &Connection, store: Connection, tag: &str) -> anyhow::Result<Option<Driver>> {
+    let Some((id, created_at)) = find_driver(&store, tag) else {
+        return Ok(None);
+    };
+    let machine = |db: &Connection| {
+        db.query_row("SELECT machine_id, name FROM machine", [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+    };
+    let (machine_id, machine_name) = machine(&store)?;
+    let (agents_machine_id, _) = machine(db)?;
+    Ok(Some(Driver {
+        id,
+        created_at,
+        remote: Some(Remote {
+            store,
+            machine_id,
+            machine_name,
+            agents_machine_id,
+        }),
+    }))
+}
+
+/// Which way a message of the run went.
+enum Way {
+    /// From the driver to this agent.
+    ToAgent(String),
+    /// From this agent to the driver.
+    FromAgent(String),
+    /// A notice from Facade to the driver.
+    Notice,
+}
+
+/// The messages between the driver and anyone, and Facade's notices to it, oldest first in each
+/// store. A driver on another machine sent its messages into the agents' store and received its
+/// replies and notices in its own.
+fn read_messages(db: &Connection, driver: &Driver) -> rusqlite::Result<Vec<(Way, Message)>> {
+    const COLUMNS: &str = "\"from\", \"to\", number, text, reply_to, at, status, reason";
+    let id = driver.id.as_str();
+    let Some(remote) = &driver.remote else {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM messages WHERE \"from\" = ?1 OR \"to\" = ?1 ORDER BY number"
+        );
+        let rows = query_messages(db, &sql, &[id])?;
+        return Ok(rows
+            .into_iter()
+            .map(|(from, to, message)| {
+                let way = if from == id {
+                    Way::ToAgent(to)
+                } else if from == "facade" {
+                    Way::Notice
+                } else {
+                    Way::FromAgent(from)
+                };
+                (way, message)
+            })
+            .collect());
+    };
+    let sent = format!(
+        "SELECT {COLUMNS} FROM messages WHERE \"from\" = ?1 AND from_machine_id = ?2 ORDER BY number"
+    );
+    let received = format!(
+        "SELECT {COLUMNS} FROM messages
+         WHERE \"to\" = ?1 AND (\"from\" = 'facade' OR from_machine_id = ?2) ORDER BY number"
+    );
+    let mut found: Vec<(Way, Message)> = query_messages(db, &sent, &[id, &remote.machine_id])?
+        .into_iter()
+        .map(|(_, to, message)| (Way::ToAgent(to), message))
+        .collect();
+    for (from, _, message) in
+        query_messages(&remote.store, &received, &[id, &remote.agents_machine_id])?
+    {
+        let way = match from.as_str() {
+            "facade" => Way::Notice,
+            _ => Way::FromAgent(from),
+        };
+        found.push((way, message));
+    }
+    Ok(found)
+}
+
+/// Runs a query over the messages table, giving each row's sender, recipient and message.
+fn query_messages(
     db: &Connection,
-    driver: &str,
+    sql: &str,
+    values: &[&str],
 ) -> rusqlite::Result<Vec<(String, String, Message)>> {
-    let mut statement = db.prepare(
-        "SELECT \"from\", \"to\", number, text, reply_to, at, status, reason FROM messages
-         WHERE \"from\" = ?1 OR \"to\" = ?1 ORDER BY number",
-    )?;
-    let rows = statement.query_map([driver], |row| {
+    let mut statement = db.prepare(sql)?;
+    let rows = statement.query_map(rusqlite::params_from_iter(values), |row| {
         Ok((
             row.get(0)?,
             row.get(1)?,
@@ -448,19 +587,22 @@ fn read_log(
         {
             logged.errors.push(short(message, 200));
         }
+        // The driver's sends and stops name their agents after the driver's own ID, which a driver
+        // on another machine may share with one of the agents here.
         if let Some(driver) = driver
             && let Some(rest) = message.strip_prefix(&format!("#{driver} sent m"))
         {
             let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(number) = digits.parse() {
+            let to = agent_ids(rest).find_map(|id| index.get(id).copied());
+            if let (Ok(number), Some(to)) = (digits.parse(), to) {
                 let at = line.split(' ').next().unwrap_or("").to_string();
-                agents[subject].logged.sent.push((number, at));
+                agents[to].logged.sent.push((number, at));
             }
         }
         if let Some(driver) = driver
-            && message.starts_with(&format!("#{driver} stopped #"))
+            && let Some(rest) = message.strip_prefix(&format!("#{driver} stopped "))
         {
-            for &at in &mentioned {
+            for at in agent_ids(rest).filter_map(|id| index.get(id).copied()) {
                 agents[at].logged.stopped_by_driver = true;
             }
         }
