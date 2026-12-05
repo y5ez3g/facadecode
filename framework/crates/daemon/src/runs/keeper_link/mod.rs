@@ -866,7 +866,7 @@ impl KeeperLink {
             );
         }
         let candidate = tokio::task::spawn_blocking(|| {
-            let program = facade_base::programs::launcher("facade")?;
+            let program = facade_base::programs::keeper_program()?;
             service::launch(Service::Keeper, &program, &[])
         })
         .await?

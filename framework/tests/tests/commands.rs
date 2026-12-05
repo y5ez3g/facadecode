@@ -866,7 +866,8 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         wait_until(secs(10), || !alive(&ending)),
         "the daemon did not end"
     );
-    // A daemon run as the copy itself starts the keeper from its build's folder.
+    // A daemon run as the copy itself starts the keeper from its build's folder: through the
+    // launcher, or on macOS from the home's keeper file (START-66).
     let said = home.folder().join("foreground.log");
     let mut foreground = as_copy(&["daemon"])
         .stdout(std::process::Stdio::null())
@@ -886,18 +887,27 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         &[("FAKECLI_SESSION", "86da4482-2bae-4a45-b193-a5664c19826a")],
     );
     let keeper = home.keeper_pid().expect("the keeper runs");
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
     assert!(
-        command_of(keeper).starts_with(&format!("{} keeper", program.display())),
+        command_of(keeper).starts_with(&format!("{} keeper", keeper_program.display())),
         "the keeper runs {}",
         command_of(keeper)
     );
     std::fs::remove_dir_all(&copy).unwrap();
-    for path in [
+    let mut copies = vec![
         bin.clone(),
         build.clone(),
         build.join("facade"),
         build.join("facade-mcp"),
-    ] {
+    ];
+    if cfg!(target_os = "macos") {
+        copies.push(keeper_program);
+    }
+    for path in copies {
         let meta = std::fs::symlink_metadata(&path).unwrap();
         assert!(
             !meta.file_type().is_symlink() && meta.permissions().mode() & 0o777 == 0o700,
