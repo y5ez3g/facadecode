@@ -23,7 +23,7 @@ type OpeningStream = UnixStream;
 #[cfg(unix)]
 struct Account(Uid);
 
-const PRODUCT_NAME: &str = "Facade";
+const PRODUCT_NAME: &str = "Facade Framework";
 const HOME_KEY_REPORT: &str = "facade-startup-home-key ";
 
 /// The version of the relay contract, the part of the daemon protocol the relay speaks.
@@ -492,10 +492,22 @@ mod tests {
             let (said, refused) = (String::from_utf8_lossy(&said), refused.to_string());
             if admitted {
                 assert_eq!(said, String::from_utf8_lossy(&hello.to_line()));
-                assert!(refused.contains("closed before it responded"), "{refused}");
+                assert_eq!(
+                    refused,
+                    format!(
+                        "Facade Framework at {} closed before it responded",
+                        socket.display()
+                    )
+                );
             } else {
                 assert_eq!(said, "", "the relay spoke to another user's daemon");
-                assert!(refused.contains("another user"), "{refused}");
+                assert_eq!(
+                    refused,
+                    format!(
+                        "The Facade Framework instance at {} belongs to another user account",
+                        socket.display()
+                    )
+                );
             }
         }
         Ok(())
