@@ -490,6 +490,12 @@ pub fn offline_machine_name() -> Option<String> {
     Store::offline_machine_name(&facade_base::paths::framework_dir().ok()?)
 }
 
+/// The current committed process for a shared session hook. Reads existing store fields only;
+/// a missing, ended or unreadable run supplies no identity and starts no service (LIFE-48).
+pub fn session_hook_run(agent: &str, rule: &str) -> Option<facade_base::process::ProcessIdentity> {
+    Store::session_hook_run(&facade_base::paths::framework_dir().ok()?, agent, rule)
+}
+
 /// Runs the daemon: `facade daemon`. The keeper starts it in the background; it can also run in
 /// the foreground.
 pub fn run() -> anyhow::Result<()> {

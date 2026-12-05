@@ -133,6 +133,7 @@ pub(crate) struct PreparedRun {
     pub(crate) files: RunFiles,
     /// The `facade` server the runs in the run's folder share in a project MCP file.
     pub(crate) project_entry: Option<facade_rules::ProjectEntry>,
+    pub(crate) session_entry: Option<facade_rules::ProjectEntry>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
@@ -290,6 +291,11 @@ impl Runs {
                         preparation::shown_command(&prepared.launch, &prepared.env, None);
                 }
             }
+        }
+        if let Some(entry) = &prepared.session_entry {
+            // LIFE-48: a hook conflict never removes the independent MCP entry or launch ID.
+            let cwd = Path::new(&prepared.launch.folder);
+            crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry));
         }
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {

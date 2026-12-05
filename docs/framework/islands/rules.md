@@ -170,7 +170,8 @@ picker. For Grok Build, whose session Facade Framework names at launch, a value 
 Framework's and records that ID. One of `session.needs_id` without a session ID as its value, as
 `--continue`, `--fork-session`, a bare `--resume` or a session's title, would open a session Facade
 Framework cannot know, so the start is refused before the CLI runs, naming the option as the person
-wrote it (LIFE-48).
+wrote it (LIFE-48). During a running session, the native shared hook can replace the launch ID
+with an attributed `SessionStart` ID; launch validation remains unchanged.
 
 **Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
 is its place in `facade`'s lists. With a rule file alone, Facade Framework starts the CLI and reads its
@@ -195,7 +196,8 @@ read every rule file, so a release never carries one that fails its checks.
 - `start_managed_launch_command(rule, words, session, server, environment, policy) -> CommandLine`
   builds the run's command line, environment, private files and plugin files. Its optional
   `project_entry` gives the daemon the configuration the CLI's runs share in the launch folder.
-  `project_entry(cli, program, facade)` reconstructs that entry for daemon recovery.
+  `project_entry(cli, program, facade)` reconstructs that entry for daemon recovery;
+  `session_project_entry(cli, facade)` supplies an independent shared native session hook.
   `resume_managed_launch_command(rule, id, words, session, server, environment, policy)` also
   names the session to resume and returns `None` for a CLI without session resume. `Tools` records
   whether the CLI has Facade Framework's tools or why they could not be given. `uses_run_credential` lets
@@ -509,6 +511,11 @@ session. It also defines the formats of Facade Framework's hooks.
     Antigravity's title input through `/bin/sh -c` on Unix and `cmd.exe /d /s /c` on Windows.
   - On Windows Claude Code keys a project in `.claude.json` by its folder with forward slashes,
     and conflicts use the same spelling.
+  - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok`.
+    The whole JSON entry contains no run ID, session path or credential. `FACADE_AGENT` selects a
+    candidate; the hook verifies the nearest Grok process against the active run's PID and birth
+    before updating the existing session file (LIFE-48). The MCP and hook entries are held separately,
+    so a conflict in one does not overwrite the other or the person's content.
   - No entry names the daemon's socket. The server finds it from its Facade home; `FACADE_HOME` is written where the
     home is not the default.
 - Rules builds configuration in memory and locates the files it reads from the environment and
@@ -526,9 +533,10 @@ session. It also defines the formats of Facade Framework's hooks.
     Antigravity's run plugin in the run's folder with `isolate_agy_plugin`, and removes a workspace
     plugin Facade Framework 0.0.1 placed using `uses_folder_plugin(cli)`, `PLUGIN_FOLDER` and
     `PLUGIN_MEMBERS`.
-  - `project_entry(cli, program) -> Option<ProjectEntry>`: the shared `facade` server of a CLI whose
-    runs in a folder share one in a project MCP file, Devin's and Grok Build's, which recovery
-    counts again. `ProjectEntry` names the file and its format (`EntryFormat`: `Json` for
+  - `project_entry(cli, program, facade) -> Option<ProjectEntry>`: the shared `facade` server in
+    Devin's or Grok Build's MCP file or Kiro's profile. `session_project_entry(cli, facade)`
+    supplies Grok's independent native hook. Recovery counts each file again. `ProjectEntry`
+    names the file, whether it is a session hook (`is_session_hook`) and its format (`EntryFormat`: `Json` for
     `mcpServers.facade` in a plain JSON object written back whole, `Toml` for a
     `[mcp_servers.facade]` table appended to a TOML file as a block of text) and says how the entry
     goes into and out of its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file. The TOML
@@ -601,8 +609,10 @@ and tool configuration. A server entry with no run identity gets its credential 
 Antigravity's private plugin and for Unix shared entries. `ProjectEntry::shared` points Windows
 shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes their
 0.0.3 PowerShell form from this Facade home.
-`project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON file and the project's
-file check as a launch is composed (`ProjectEntry::checked_in`). `conflicts` checks for the person's
+`project_entry` defines the JSON and TOML merge formats, Kiro's and Grok's whole JSON files and the
+project's file check as a launch is composed (`ProjectEntry::checked_in`). A session-hook entry
+has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
+`conflicts` checks for the person's
 own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse Code
 `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks, `plugin`
 builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project entries and

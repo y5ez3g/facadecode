@@ -151,6 +151,24 @@ pub(super) fn note_entry_refused(run: &Path, why: &str) -> io::Result<()> {
     file.write_all(why.as_bytes())
 }
 
+/// LIFE-48: the hook outcome joins the existing launch-note array; MCP keeps its own refusal.
+pub(super) fn note_session_entry(run: &Path, result: &Result<(), String>) -> io::Result<()> {
+    let file = run.join(LAUNCH_NOTES);
+    let mut notes: Vec<String> = serde_json::from_slice(&std::fs::read(&file)?)?;
+    notes.push(match result {
+        Ok(()) => "Added a SessionStart hook to track the CLI session.".into(),
+        Err(why) => {
+            format!("Facade Framework will not track CLI session changes for this run: {why}")
+        }
+    });
+    let bytes = serde_json::to_vec(&notes)?;
+    facade_base::files::private_options()
+        .write(true)
+        .truncate(true)
+        .open(file)?
+        .write_all(&bytes)
+}
+
 pub(super) fn launch_notes(run: &Path) -> Vec<String> {
     let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
         .ok()

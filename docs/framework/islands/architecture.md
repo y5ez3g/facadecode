@@ -245,6 +245,14 @@ framework
 
 ### Rules
 
+#### Shared native session hooks
+
+Grok Build's shared session hook keeps CLI-specific recognition in Rules and uses Base's existing
+process identity and parent-chain readers. The Shell reads the active run's committed PID and birth
+through the Daemon library, then writes only the existing private session file after attribution.
+The Daemon remains the sole database writer and follows that file through its normal session path.
+Project preparation holds MCP and hook files separately, with the same per-file recovery records.
+
 #### Rules between islands
 
 1. **ARCH-1** **The parent orders effects across siblings.** It gives a child a narrow handle, a channel sender or a

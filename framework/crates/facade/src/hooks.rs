@@ -26,7 +26,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use facade_base::paths;
+use facade_base::process::ProcessIdentity;
+use facade_base::{paths, unix_process};
 use facade_rules::hook;
 use serde_json::Value;
 
@@ -45,6 +46,9 @@ pub(crate) enum HookEvent {
         /// Accepted and ignored for older run hooks.
         #[arg(long)]
         skill: bool,
+        /// Verify the native CLI process before accepting a shared session hook.
+        #[arg(long, hide = true)]
+        cli: Option<String>,
     },
     /// Record the session the CLI reports when a prompt is submitted.
     SessionPrompt {
@@ -82,22 +86,69 @@ pub(crate) enum HookEvent {
 /// is the run's `FACADE_AGENT`, whose folder holds the run's instructions.
 pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
     match event {
-        HookEvent::SessionStart { file, .. } => {
-            report_run_session(file.as_deref(), agent, facade_rules::session_from_hook)
+        HookEvent::SessionStart { file, cli, .. } => {
+            if cli.is_none() || file.is_none() {
+                report_run_session(
+                    file.as_deref(),
+                    agent,
+                    cli.as_deref(),
+                    facade_rules::session_from_hook,
+                )
+            }
         }
-        HookEvent::SessionPrompt { file, cli } => report_run_session(Some(&file), agent, |input| {
-            facade_rules::session_from_prompt(&cli, input).map(Some)
-        }),
+        HookEvent::SessionPrompt { file, cli } => {
+            report_run_session(Some(&file), agent, None, |input| {
+                facade_rules::session_from_prompt(&cli, input).map(Some)
+            })
+        }
         HookEvent::Title { file, command } => retitle(&file, command.as_deref()),
         HookEvent::Instructions { cli } => print_run_start(&cli, agent),
         HookEvent::Approve { cli } => print_approval(&cli),
     }
 }
 
+/// LIFE-48: an inherited agent hint only selects a candidate. The nearest native CLI must be
+/// exactly the committed active run, including its birth identity. No credential is read here.
+fn session_hook_is_current_run(cli: &str, agent: Option<&str>) -> bool {
+    let Some(agent) = agent else { return false };
+    let Some(expected) = facade_daemon::session_hook_run(agent, cli) else {
+        return false;
+    };
+    let Some(image) = unix_process::executable(&expected).ok().flatten() else {
+        return false;
+    };
+    let Ok(mut child) = unix_process::own_identity() else {
+        return false;
+    };
+    let parents = std::iter::from_fn(|| {
+        let parent = unix_process::parent_identity(&child).ok().flatten()?;
+        let image = unix_process::executable(&parent).ok().flatten();
+        child = parent.clone();
+        Some((parent, image))
+    });
+    nearest_session_process_is_run(cli, &expected, &image, parents)
+}
+
+fn nearest_session_process_is_run(
+    cli: &str,
+    expected: &ProcessIdentity,
+    managed_image: &Path,
+    parents: impl IntoIterator<Item = (ProcessIdentity, Option<PathBuf>)>,
+) -> bool {
+    for (process, image) in parents {
+        let Some(image) = image else { return false };
+        if hook::is_session_hook_process(cli, &image, managed_image) {
+            return process == *expected;
+        }
+    }
+    false
+}
+
 /// Saves the run's own session the hook input names in `file` or the run of `agent`.
 fn report_run_session(
     file: Option<&Path>,
     agent: Option<&str>,
+    cli: Option<&str>,
     report: impl FnOnce(&[u8]) -> Option<Option<facade_rules::Reported>>,
 ) {
     if in_background_job() {
@@ -115,7 +166,11 @@ fn report_run_session(
     let Some(reported) = report(&input) else {
         return;
     };
-    write_own_session(&folder, reported.as_ref());
+    // Bind the folder before checking the source. A resume removes that folder rather than
+    // reusing its name, so a late event can never resolve the replacement run after attribution.
+    if cli.is_none_or(|cli| session_hook_is_current_run(cli, agent)) {
+        write_own_session(&folder, reported.as_ref());
+    }
 }
 
 /// `title <file> [<command>]`: saves the session the title input names in `file`, then hands the
@@ -246,4 +301,80 @@ fn read_input() -> Option<Vec<u8>> {
         let _ = done.send(whole.then_some(input));
     });
     finished.recv_timeout(INPUT_TIMEOUT).ok().flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// LIFE-48: the nearest CLI, not an inherited agent hint, owns the hook event.
+    #[test]
+    fn shared_session_hook_requires_the_nearest_cli_and_its_birth() {
+        let managed = ProcessIdentity {
+            pid: 20,
+            birth: "old".into(),
+        };
+        let image = Path::new("/tools/grok");
+        let parent = |pid, birth: &str, executable: Option<&str>| {
+            (
+                ProcessIdentity {
+                    pid,
+                    birth: birth.into(),
+                },
+                executable.map(PathBuf::from),
+            )
+        };
+        assert!(nearest_session_process_is_run(
+            "grok",
+            &managed,
+            image,
+            [
+                parent(21, "shell", Some("/bin/sh")),
+                parent(20, "old", Some("/tools/grok")),
+            ]
+        ));
+        // A nested CLI from another installation still terminates the search.
+        assert!(!nearest_session_process_is_run(
+            "grok",
+            &managed,
+            image,
+            [
+                parent(30, "nested", Some("/other/grok")),
+                parent(20, "old", Some("/tools/grok")),
+            ]
+        ));
+        assert!(!nearest_session_process_is_run(
+            "grok",
+            &managed,
+            image,
+            [parent(20, "reused", Some("/tools/grok")),]
+        ));
+        assert!(!nearest_session_process_is_run(
+            "grok",
+            &managed,
+            image,
+            [
+                parent(21, "unreadable", None),
+                parent(20, "old", Some("/tools/grok")),
+            ]
+        ));
+        assert!(!nearest_session_process_is_run("grok", &managed, image, []));
+        assert!(!nearest_session_process_is_run(
+            "unknown",
+            &managed,
+            image,
+            [parent(20, "old", Some("/tools/grok")),]
+        ));
+        // A configured executable is also a CLI root, including nested copies.
+        let custom = Path::new("/tools/facade-fakecli");
+        assert!(!nearest_session_process_is_run(
+            "grok",
+            &managed,
+            custom,
+            [
+                parent(30, "nested", Some("/tools/facade-fakecli")),
+                parent(20, "old", Some("/tools/facade-fakecli")),
+            ]
+        ));
+    }
 }
