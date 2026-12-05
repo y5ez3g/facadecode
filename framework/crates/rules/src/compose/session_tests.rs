@@ -1222,3 +1222,35 @@ fn a_resume_leaves_out_the_session_the_saved_words_chose() {
         );
     }
 }
+
+/// LIFE-48: a Grok Build start whose words name its session passes no `-s` of Facade Framework's
+/// and records that session; words that name none get a new one.
+#[test]
+fn a_grok_start_records_the_session_its_words_name() {
+    let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let start = |given: &[&str]| {
+        start_managed_launch_command(
+            rule("grok"),
+            &words(given),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+    };
+    for given in [
+        &["--resume", id][..],
+        &["-r", id, "--restore-code"],
+        &["--session-id", id],
+        &["-s", id],
+    ] {
+        let launch = start(given);
+        assert_eq!(launch.new_session.as_deref(), Some(id), "{given:?}");
+        assert!(launch.captures);
+        let own = launch.command.iter().filter(|word| *word == "-s").count();
+        assert_eq!(own, usize::from(given[0] == "-s"), "{:?}", launch.command);
+    }
+    let fresh = start(&["fix it"]);
+    assert_ne!(fresh.new_session.as_deref(), Some(id));
+    assert!(fresh.command.iter().any(|word| word == "-s"));
+}

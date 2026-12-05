@@ -236,6 +236,46 @@ fn devin_resumes_after_its_own_resume_option() {
     run.resumes(&[], REPORTED, &["--resume", REPORTED]);
 }
 
+/// LIFE-48: Grok Build's session is the one its words name, given no `-s` of Facade's.
+#[test]
+fn grok_records_and_resumes_the_session_its_words_name() {
+    let (run, started) = Run::start("grok", &["--resume", CHOSEN]);
+    assert!(!started.iter().any(|word| word == "-s"), "{started:?}");
+    run.records(CHOSEN);
+    let cwd = facade_base::files::real_path(&run.home.project).unwrap();
+    save_grok_session(&run.home.user_home(), CHOSEN, &cwd, None, true);
+    run.resumes(&[], CHOSEN, &["--resume", CHOSEN]);
+}
+
+/// LIFE-48: a Grok Build start that goes on with a session it does not name is refused before the
+/// CLI runs, with what to do instead.
+#[test]
+fn grok_refuses_a_start_that_does_not_name_its_session() {
+    let home = TestHome::new("own-grok-refused");
+    let entry =
+        json!({ "clis": { "grok": { "type": "grok", "program": test_binaries().fakecli } } });
+    std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
+    let args = home.folder().join("launch.args");
+    let output = home
+        .command(&test_binaries().facade)
+        .env("FAKECLI_ARGS", &args)
+        .args(["start", "-d", "--name", "worker", "grok", "--continue"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains(
+            "Grok Build does not tell Facade which session --continue opens, so Facade could \
+             not resume this agent. Name the session with --resume <session ID>, or run \
+             'facade resume' to pick a saved session."
+        ),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!args.exists());
+}
+
 #[test]
 fn kiro_resumes_after_its_own_resume_id() {
     let (run, _) = Run::start("kiro-cli", &["--resume-id", CHOSEN]);
