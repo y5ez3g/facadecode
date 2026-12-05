@@ -264,6 +264,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
     Muse Code's `[Pasted Content N chars]` counts Unicode scalar values after expanding each tab to
     four spaces.
+  - Codex's and Muse Code's `[Pasted Content N chars]` can also stand among text they show as typed,
+    as `amid_text` says: without bracketed paste they fold each run of keys they take at once and
+    show the rest as typed, such as a first character taken alone, or the start of a message whose
+    typing paused. The draft is the message's own when its typed parts are the message's text in
+    order and each placeholder's number counts exactly the characters of the part it stands for,
+    from where the typed text before it ends or after whitespace the draft leaves out (MSG-34).
   - Antigravity's mode placeholders include
     `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`.
 - **Never does:** decide when to type, write terminal input, read CLI reports, hooks or session files, or keep state between readings.
@@ -345,8 +351,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       retry interval enables that retry. Qoder uses the setting for deadline cleanup (MSG-37).
       Retries still require an unedited draft and permission to write (MSG-36).
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
-    - `is_paste_placeholder(&PasteRule, draft)` identifies any configured paste marker.
-      `shows_paste_placeholder(&PasteRule, draft, text)` additionally checks its size against the paste.
+    - `is_paste_placeholder(&PasteRule, draft)` identifies a configured paste marker that stands alone,
+      or right after a first character the CLI typed alone. A placeholder among more text could be
+      text the message holds, so only `shows_paste_placeholder(&PasteRule, draft, text)`, which
+      additionally checks each size against the paste, tells it.
       The typist uses its observed marker to retain the paste's identity.
     - `shows_paste_end(&BoxReading, text)` identifies the logical end for incremental input.
       `read_box_for_screen` attaches evidence from cells painted since the paste began. Soft
