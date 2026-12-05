@@ -1106,7 +1106,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     ];
     let pending = read_input(&rule.input, &pi_provisioning_view(80, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 
     notices.extend([
         "\x1b[22mWarning: Failed to down",
@@ -1118,7 +1118,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     notices.extend(["fd not found. Downloading...", "fd installed to"]);
     let pending = read_input(&rule.input, &pi_provisioning_view(120, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 }
 
 #[test]
@@ -2939,7 +2939,7 @@ fn an_open_synchronized_update_reads_unknown() {
     );
     assert_eq!(half.info.state, InputState::Unknown);
     assert!(
-        half.info.evidence.contains("synchronized update"),
+        half.info.evidence.contains("synchronized screen update"),
         "{}",
         half.info.evidence
     );

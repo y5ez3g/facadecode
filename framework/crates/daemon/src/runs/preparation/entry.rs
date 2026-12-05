@@ -775,7 +775,10 @@ mod tests {
             for theirs in [format.their_facade, format.unreadable] {
                 fs::write(&file, theirs).unwrap();
                 let why = entries.hold("a1", &cwd, entry).unwrap_err();
-                assert!(why.contains("the run has no Facade tools"), "{why}");
+                assert!(
+                    why.contains("Facade Framework tools are unavailable for this run"),
+                    "{why}"
+                );
                 assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
             }
             entries.released("a1");
@@ -917,7 +920,10 @@ mod tests {
             std::os::unix::fs::symlink(&theirs, &file).unwrap();
             let why = entries.hold("a2", &cwd, entry).unwrap_err();
             assert!(why.contains("is a symbolic link"), "{why}");
-            assert!(why.contains("the run has no Facade tools"), "{why}");
+            assert!(
+                why.contains("Facade Framework tools are unavailable for this run"),
+                "{why}"
+            );
             entries.released("a2");
             assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
             assert_eq!(fs::read_to_string(&theirs).unwrap(), format.held[2]);

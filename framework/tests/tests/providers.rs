@@ -607,7 +607,7 @@ impl Stand {
         }
         if provider.native == Native::Kiro {
             assert!(
-                describes("Added the shared Kiro agent in .kiro/agents/facade.json"),
+                describes("Added the shared facade agent profile at .kiro/agents/facade.json"),
                 "{inspection}"
             );
         }

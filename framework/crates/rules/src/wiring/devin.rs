@@ -533,7 +533,7 @@ mod tests {
         config["mcpServers"]["facade"] = json!({ "command": "their-server" });
         std::fs::write(&file, config.to_string()).unwrap();
         let why = wire().map(|_| ()).unwrap_err();
-        assert!(why.contains("not Facade's"), "{why}");
+        assert!(why.contains("does not belong to Facade Framework"), "{why}");
 
         // A file Devin reads but Facade could not write back whole, as it has a comment, is left
         // as it is, and the run has no tools; Facade does not find out only as it writes.
@@ -541,7 +541,10 @@ mod tests {
         std::fs::write(&file, commented).unwrap();
         let why = wire().map(|_| ()).unwrap_err();
         assert!(why.contains("not a plain JSON object"), "{why}");
-        assert!(why.contains("the run has no Facade tools"), "{why}");
+        assert!(
+            why.contains("Facade Framework tools are unavailable for this run"),
+            "{why}"
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), commented);
     }
 }

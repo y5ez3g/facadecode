@@ -611,6 +611,9 @@ mod tests {
         assert!(!entry.is_in(changed.as_bytes()));
         assert!(entry.take_out(changed.as_bytes()).is_none());
         let why = entry.add(file, Some(changed.as_bytes())).unwrap_err();
-        assert!(why.contains("not Facade's"), "{why}");
+        assert!(
+            why.contains("does not match this Facade Framework installation"),
+            "{why}"
+        );
     }
 }

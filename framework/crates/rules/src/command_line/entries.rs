@@ -1297,7 +1297,7 @@ mod tests {
         assert!(
             missing
                 .message
-                .contains("opencode was not found on the PATH"),
+                .contains("opencode was not found on the terminal's PATH"),
             "{}",
             missing.message
         );

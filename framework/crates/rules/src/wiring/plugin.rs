@@ -285,7 +285,7 @@ mod tests {
             let server = format!("{name}_facade");
             assert!(launch.launch_notes.iter().any(|note| {
                 note.contains(&format!("Added the {server} MCP server"))
-                    && note.contains("only from plugins and its global configuration")
+                    && note.contains("only from plugins and global configuration")
             }));
             let permissions = &read("settings.json")["permissions"];
             let skips = launch.launch_notes.iter().any(|note| {
