@@ -64,11 +64,20 @@ fn stop_confirms_each_explicit_target_once() {
     assert!(alive(&first.process), "the holder has not signalled w1");
     assert!(alive(&second.process), "w2 stopped too");
     assert_eq!(home.list_state("w1"), None);
+    // DAPI-13: the Shell sees an accepted stop as ended; the editor sees the run as it is.
     assert_eq!(
         home.inspect_agent(&first.address)["agent"]["process"],
-        "running"
+        "ended"
     );
-    assert_eq!(home.run_facade(&["stop", "w1"]).status.code(), Some(1));
+    // LIFE-4: a name finds the stopping run as its number does, and its stop is accepted once.
+    assert_eq!(
+        said(&home.run_facade(&["stop", "w1"])),
+        (
+            format!("Stopping w1 ({}).\n", first.address),
+            String::new(),
+            Some(0)
+        )
+    );
     let send = home.run_facade(&["send", &first.address, "blocked"]);
     assert_eq!(send.status.code(), Some(1));
     assert!(stderr(&send).contains("has stopped and cannot receive messages"));
@@ -90,6 +99,10 @@ fn stop_confirms_each_explicit_target_once() {
             agent["reference"]["agent_id"] == first.id && agent["state"] != "ended"
         }));
     }
+    assert_eq!(
+        editor.call_ok("agent.inspect", json!({"target": &first.address}))["agent"]["process"],
+        "running"
+    );
     let attached = editor.request("watch", attach);
     let watch = attached["result"]["watch"]
         .as_u64()

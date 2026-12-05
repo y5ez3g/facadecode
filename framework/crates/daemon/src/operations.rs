@@ -181,7 +181,6 @@ pub(crate) struct StopResult {
 
 pub(crate) struct RestartRequest {
     pub(crate) env: BTreeMap<String, String>,
-    pub(crate) report_pending_stop: bool,
     /// `env` came from this machine's login shell rather than from a terminal.
     pub(crate) from_login_shell: bool,
     pub(crate) unattended: bool,
@@ -1302,22 +1301,16 @@ impl Daemon {
         let id = agent.id().to_string();
         let unavailable = |message: String| ErrorBody::new(Reason::Unavailable, message);
         let busy = || unavailable(format!("agent {id} is running or already resuming"));
-        let (when_called, then) = agent.installed_record();
+        let (mut when_called, mut then) = agent.installed_record();
+        // SHELL-14: a resume right after an accepted stop waits until that stop settles.
+        if then.process == ProcessState::Running
+            && let Some(stop) = agent.pending_stop(when_called)
+        {
+            let _ = stop.wait().await;
+            (when_called, then) = agent.installed_record();
+        }
         if then.process == ProcessState::Running {
-            let mut error = busy();
-            // SHELL-14: Take the label and the accepted stop from the same live generation.
-            if args.report_pending_stop
-                && let Some(record) = agent.pending_stop_record(when_called)
-                && let Ok(address) = self.agent_address(&record.reference())
-            {
-                error.data.stop_pending = true;
-                error.data.agents.push(crate::service::agent_label_of(
-                    record,
-                    address,
-                    agent.rule().is_some(),
-                ));
-            }
-            return Err(error);
+            return Err(busy());
         }
         let _changing = agent.lock_run_change().await;
         if self.get_agent(&id).is_none() {

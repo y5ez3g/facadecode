@@ -336,14 +336,15 @@ impl Daemon {
             .collect();
         let mut candidates = Vec::new();
         for agent in self.agents() {
-            let info = agent.info();
+            // SHELL-14: a run whose stop was accepted is offered, as its resume waits for its end.
+            let (info, stop_pending) = agent.stop_projection();
             let Some(session) = info.session.clone() else {
                 continue;
             };
             let Some(rule_name) = agent.rule() else {
                 continue;
             };
-            if info.process != ProcessState::Ended
+            if (info.process != ProcessState::Ended && !stop_pending)
                 || (!args.all
                     && folder.as_ref().is_some_and(|folder| {
                         facade_base::files::folder_key(folder)
@@ -357,13 +358,13 @@ impl Daemon {
             let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
                 continue;
             };
-            candidates.push((info, session, rule));
+            candidates.push((info, session, rule, stop_pending));
         }
 
         let mut addresses = self.agent_addresses()?;
         let mut projection =
-            self.agent_projection(candidates.iter().map(|(info, _, _)| info), &mut addresses)?;
-        for (info, session, rule) in candidates {
+            self.agent_projection(candidates.iter().map(|(info, ..)| info), &mut addresses)?;
+        for (info, session, rule, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
             if rule.session.resume_requires_saved_session
                 && self
@@ -385,11 +386,15 @@ impl Daemon {
                 session_selector: None,
                 agent: Some(reference),
                 name: Some(info.name),
-                stopped: info.state_detail.as_ref().and_then(|detail| detail.how)
-                    == Some(HowEnded::Stopped),
+                stopped: stop_pending
+                    || info.state_detail.as_ref().and_then(|detail| detail.how)
+                        == Some(HowEnded::Stopped),
                 title: info.title,
                 session_name: info.session_name,
-                at: info.exit.map(|exit| exit.at),
+                at: match info.exit {
+                    Some(exit) => Some(exit.at),
+                    None => stop_pending.then(facade_base::time::iso_now),
+                },
             });
         }
         if let Some(folder) = &folder
@@ -900,17 +905,6 @@ impl Daemon {
                 &handle,
                 RestartRequest {
                     env,
-                    report_pending_stop: matches!(caller, Caller::Terminal { .. })
-                        && matches!(
-                            syntax,
-                            Some(
-                                AgentAddress::Local(AgentKey::Number(_))
-                                    | AgentAddress::Qualified {
-                                        agent: AgentKey::Number(_),
-                                        ..
-                                    }
-                            )
-                        ),
                     from_login_shell,
                     unattended: args.unattended,
                     cols: args.cols,

@@ -961,7 +961,7 @@ impl Daemon {
         let address = self.agent_address(&reference)?;
         let result: Result<CallResult, ErrorBody> = async {
             let result = match action {
-                AgentAction::Inspect => self.inspect(&agent).await?,
+                AgentAction::Inspect => self.inspect(&agent, caller).await?,
                 AgentAction::Remove => {
                     self.remove(&agent, caller).await?;
                     CallResult::serialized(wire::RemoveResult {
@@ -1401,7 +1401,11 @@ impl Daemon {
         })
     }
 
-    async fn inspect(self: &Arc<Self>, agent: &AgentHandle) -> Result<CallResult, ErrorBody> {
+    async fn inspect(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        caller: &Caller,
+    ) -> Result<CallResult, ErrorBody> {
         if agent.is_guest() {
             let result = wire::InspectResult {
                 agent: self.public_agent(agent.info())?,
@@ -1438,6 +1442,19 @@ impl Daemon {
             .map_err(|_| actor_stopped(agent))?;
         // DAPI-17: the name the agent's record holds, for every caller.
         let mut info = self.public_agent(facts.agent)?;
+        // DAPI-13: where lists omit a run whose stop was accepted, it shows as stopped, by whoever
+        // asked for the stop (LIFE-15).
+        if !matches!(caller, Caller::Ide { .. })
+            && let Some(stop) = agent.pending_stop(agent.run())
+        {
+            info.process = wire::ProcessState::Ended;
+            info.state = AgentState::Ended;
+            info.state_detail = Some(facade_base::model::agent::StateDetail {
+                how: Some(facade_base::model::agent::HowEnded::Stopped),
+                stopped_by: stop.stopper.clone(),
+                ..Default::default()
+            });
+        }
         let session_name = info.session_name.clone();
         info.title = facts.title;
         let result = wire::InspectResult {

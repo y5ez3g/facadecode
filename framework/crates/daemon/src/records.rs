@@ -191,11 +191,18 @@ pub(crate) struct LookupCandidate {
 }
 
 impl LookupCandidate {
+    /// LIFE-4, LIFE-6: a name finds a run whose stop was accepted, as its number does.
     pub(crate) fn matches(&self, key: AgentKey<'_>) -> bool {
         match key {
             AgentKey::Number(number) => self.info.reference.agent_id == number,
-            AgentKey::Name(name) => !self.stop_pending && trimmed(&self.info.name) == trimmed(name),
+            AgentKey::Name(name) => trimmed(&self.info.name) == trimmed(name),
         }
+    }
+
+    /// DAPI-11: among a name's matches, a running agent wins. A run whose stop was accepted counts
+    /// as ended, so the answer stays the same once it ends (LIFE-4).
+    fn running(&self) -> bool {
+        self.info.process == wire::ProcessState::Running && !self.stop_pending
     }
 
     pub(crate) fn label(&self) -> AgentLabel {
@@ -318,12 +325,8 @@ pub(crate) fn lookup_matches<'a>(
     if usable.is_empty() {
         usable = unsupported;
     }
-    if matches!(key, AgentKey::Name(_))
-        && usable
-            .values()
-            .any(|candidate| candidate.info.process == wire::ProcessState::Running)
-    {
-        usable.retain(|_, candidate| candidate.info.process == wire::ProcessState::Running);
+    if matches!(key, AgentKey::Name(_)) && usable.values().any(|candidate| candidate.running()) {
+        usable.retain(|_, candidate| candidate.running());
     }
     let (AgentKey::Number(input) | AgentKey::Name(input)) = key;
     match usable.len() {

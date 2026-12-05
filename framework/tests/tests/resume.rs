@@ -30,15 +30,16 @@ fn inspected_agent(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["agent"].clone()
 }
 
-/// SHELL-14: A confirmed stop explains why this exact live run cannot resume yet.
+/// SHELL-14, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
+/// omits the agent, `facade status` and the resume list show it as stopped, and a resume by name
+/// waits for the stop and then resumes the agent in its session.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
-fn shell_14_a_numeric_resume_explains_a_pending_stop() {
+fn shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
     let home = TestHome::new("resume-pending-stop");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "painter", Some(FIRST)));
-    let original = inspected_agent(&home, &worker.address);
     let running = home.run_facade(&["resume", "-d", &worker.address]);
     assert_eq!(running.status.code(), Some(1));
     assert_eq!(
@@ -49,36 +50,116 @@ fn shell_14_a_numeric_resume_explains_a_pending_stop() {
         )
     );
 
-    let accepted = home.run_facade_ok(&["stop", &worker.address]);
+    let accepted = home.run_facade_ok(&["stop", "painter"]);
     assert!(accepted.starts_with("Stopping painter ("), "{accepted}");
     home.wait_for_gate("before-keeper-stop");
-    let exact = home.run_facade(&["resume", "-d", &worker.address]);
-    let numbered = home.run_facade(&["resume", "-d", &worker.id]);
-    let by_name = home.run_facade(&["resume", "-d", "painter"]);
-    let pending = inspected_agent(&home, &worker.address);
+    let listed = home.run_facade_ok(&["list", "--local"]);
+    let status = home.run_facade_ok(&["status", "painter"]);
+    let offered = home.run_facade_ok(&["resume"]);
+    let pending = inspected_agent(&home, "painter");
+    let mut resuming = home
+        .command(&test_binaries().facade)
+        .args(["resume", "-d", "painter"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(secs(1));
+    let waited = resuming.try_wait().unwrap().is_none();
     home.release_gate("before-keeper-stop");
-    home.wait_for_agent_end("painter");
+    let resumed = resuming.wait_with_output().unwrap();
 
-    assert_eq!(pending["process"], "running", "{pending}");
-    assert_eq!(pending["pid"], original["pid"], "{pending}");
-    assert_eq!(pending["started_at"], original["started_at"], "{pending}");
-    let diagnostic = format!(
-        "error: painter ({}) is stopping. Try again after the CLI exits.\n",
-        worker.address
+    assert!(!listed.contains("painter"), "{listed}");
+    assert_eq!(
+        status_field(&status, "State"),
+        Some("Ended (stopped by Shell)"),
+        "{status}"
     );
-    for result in [exact, numbered] {
-        assert_eq!(result.status.code(), Some(1));
-        assert_eq!(stderr(&result), diagnostic);
-    }
-    assert_eq!(by_name.status.code(), Some(1));
-    assert!(stderr(&by_name).starts_with("error: No agent or guest matches \"painter\"."));
-    let ended = inspected_agent(&home, &worker.address);
-    assert_eq!(ended["process"], "ended", "{ended}");
-    let resumed = home.run_facade_ok(&["resume", "-d", &worker.address]);
-    let next = home.started_agent(&resumed);
-    assert_eq!(next.id, worker.id, "{resumed}");
-    assert_ne!(next.pid, worker.pid, "{resumed}");
+    let table = Table::parse(&offered);
+    let row = table
+        .row("REFERENCE", &worker.address)
+        .unwrap_or_else(|| panic!("the stopping agent is offered: {offered}"));
+    assert_eq!(table.cell(row, "STATE"), "Ended", "{offered}");
+    assert_eq!(pending["process"], "ended", "{pending}");
+    assert!(waited, "the resume did not wait: {}", stderr(&resumed));
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    let next = home.started_agent(&stdout(&resumed));
+    assert_eq!(next.id, worker.id, "{}", stdout(&resumed));
+    assert_ne!(next.pid, worker.pid, "{}", stdout(&resumed));
     assert!(records_session(&home, "painter", Some(FIRST)));
+}
+
+/// SHELL-14, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
+/// returns, `facade list` omits them and `facade status` shows them as stopped.
+#[test]
+fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
+    const AGENTS: usize = 100;
+    let home = TestHome::new("hundred-resume");
+    let names: Vec<String> = (0..AGENTS).map(|n| format!("worker{n}")).collect();
+    let sessions: Vec<String> = (0..AGENTS)
+        .map(|n| format!("86da4482-2bae-4a45-b193-{n:012x}"))
+        .collect();
+    // Ten starts at a time keep a slow runner's terminals within their start timeouts.
+    let mut workers: Vec<TestAgent> = Vec::new();
+    for (names, sessions) in names.chunks(10).zip(sessions.chunks(10)) {
+        workers.extend(std::thread::scope(|scope| {
+            let starts: Vec<_> = names
+                .iter()
+                .zip(sessions)
+                .map(|(name, session)| {
+                    let home = &home;
+                    scope.spawn(move || home.start_fake_with(name, &[("FAKECLI_SESSION", session)]))
+                })
+                .collect();
+            starts
+                .into_iter()
+                .map(|start| start.join().unwrap())
+                .collect::<Vec<_>>()
+        }));
+    }
+    for (name, session) in names.iter().zip(&sessions) {
+        assert!(records_session(&home, name, Some(session)), "{name}");
+    }
+
+    let stopped = home.run_facade_ok(&["stop", "--local"]);
+    let receipts = stopped
+        .lines()
+        .filter(|line| line.starts_with("Stopping ") || line.starts_with("Stopped "));
+    assert_eq!(receipts.count(), AGENTS, "{stopped}");
+    let listed = home.run_facade_ok(&["list", "--local"]);
+    let words: Vec<&str> = listed.split_whitespace().collect();
+    assert!(
+        !names.iter().any(|name| words.contains(&name.as_str())),
+        "{listed}"
+    );
+    for name in names.iter().step_by(10) {
+        let status = home.run_facade_ok(&["status", name]);
+        assert_eq!(
+            status_field(&status, "State"),
+            Some("Ended (stopped by Shell)"),
+            "{name}: {status}"
+        );
+    }
+    let resumed: Vec<Output> = std::thread::scope(|scope| {
+        let resumes: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let home = &home;
+                scope.spawn(move || home.run_facade(&["resume", "-d", name]))
+            })
+            .collect();
+        resumes
+            .into_iter()
+            .map(|resume| resume.join().unwrap())
+            .collect()
+    });
+    for ((worker, name), output) in workers.iter().zip(&names).zip(&resumed) {
+        assert!(output.status.success(), "{name}: {}", stderr(output));
+        let next = home.started_agent(&stdout(output));
+        assert_eq!(next.id, worker.id, "{name}: {}", stdout(output));
+        assert_ne!(next.pid, worker.pid, "{name}: {}", stdout(output));
+    }
 }
 
 /// Codex runs its SessionStart command through its session's PowerShell shell on Windows.
