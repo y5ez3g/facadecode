@@ -483,3 +483,10 @@ Each item gives the current behavior, its effect for a person, and options. No o
     file and passes with `--settings` (START-37), leaves its model unlisted. This is Qoder's own behavior;
     Facade passes the model choice as given and does not check it. Seen in the 0.0.5 measurements on macOS.
     Decision: keep, with no added code.
+26. **Oh My Pi's `/reload` stops the run's Facade server until its next use (known issue).** In Oh My Pi 19.1.1,
+    `/reload`, at the prompt or during a turn, stops the run's `facade-mcp`, which the run's settings otherwise keep
+    running (`mcp.idleStopMinutes=0`, START-33). Oh My Pi then lists the server as connected and idle, and starts it
+    again only when the model next runs one of Facade's tool commands or the person runs
+    `/mcp reconnect facade-managed:facade`. Until then the agent is in Error because its Facade tools are
+    unavailable, while its CLI keeps answering and deliveries still reach it; the Error clears as soon as the server
+    connects again. Seen in the 0.0.5 measurements on macOS. Decision: keep, with no added code.
