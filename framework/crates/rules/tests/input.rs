@@ -3832,3 +3832,38 @@ fn drawn_cursor_screen(empty: bool) -> ScreenView {
     screen.feed(format!("\x1b[?25l\x1b[5;3HTip: a line above{input}\x1b[16;1H").as_bytes());
     screen.view()
 }
+
+/// MSG-34. Codex 0.174.0 on Windows folds a message typed key by key after its first character:
+/// its box shows that character and `[Pasted Content 3340 chars]`, before Enter and after it with
+/// a blank row. Both are the message's own draft when the rest of the message has 3,340
+/// characters, and neither is when it has one more or one fewer.
+#[test]
+fn codex_on_windows_folds_a_message_typed_key_by_key_after_its_first_character() {
+    let rule = find("codex").unwrap().unwrap();
+    let screens = recorded("codex");
+    let message = |rest: usize| format!("📨{}{}", "word ".repeat(rest / 5), "x".repeat(rest % 5));
+    for label in [
+        "codex-0.174.0-win32/folded-message",
+        "codex-0.174.0-win32/folded-message-after-enter",
+    ] {
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label)
+            .unwrap();
+        let reading = read_box(&rule.input, &view_of(screen));
+        assert_eq!(reading.info.state, InputState::Draft, "{label}");
+        let draft = reading.draft.as_deref().unwrap();
+        assert!(
+            is_own_draft(&rule.paste, draft, &message(3340), None),
+            "{label}"
+        );
+        assert!(
+            !is_own_draft(&rule.paste, draft, &message(3339), None),
+            "{label}"
+        );
+        assert!(
+            !is_own_draft(&rule.paste, draft, &message(3341), None),
+            "{label}"
+        );
+    }
+}
