@@ -63,7 +63,7 @@
 		"retry_submit_ms": 2526,
 		"placeholders": [
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars" },
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars", "after_first_character": true }
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars", "amid_text": true }
 		]
 	},
 	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--all", "--include-non-interactive"], "subcommands": ["resume", "fork"] },

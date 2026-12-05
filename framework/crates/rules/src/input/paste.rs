@@ -196,14 +196,17 @@ pub(super) fn shows_single_placeholder(
         .placeholders
         .iter()
         .filter(|placeholder| {
-            !placeholder.after_first_character
+            !placeholder.amid_text
                 && (untouched_paste || placeholder.count.is_exact())
                 && (has_paste_preview || placeholder.count != PasteCount::Unmeasured)
         })
         .any(|placeholder| draws_placeholder(placeholder, draft, None, text, untouched_paste))
 }
 
-/// Whether the draft text alone identifies a paste marker, independent of its number or size.
+/// Whether the draft text alone identifies a paste marker, independent of its number or size: a
+/// placeholder alone, or one right after a first character the CLI typed alone. A placeholder
+/// among more text could be text the message itself holds, so only `shows_paste_placeholder`,
+/// against the message, tells it.
 pub fn is_paste_placeholder(paste: &PasteRule, draft: &str) -> bool {
     paste
         .placeholders
@@ -222,7 +225,7 @@ pub(super) fn is_paste_placeholder_shape(paste: &PasteRule, draft: &str) -> bool
 
 fn matches_placeholder_pattern(placeholder: &PastePlaceholder, draft: &str) -> bool {
     let shown = placeholder_spacing(placeholder, draft);
-    let shown = if placeholder.after_first_character {
+    let shown = if placeholder.amid_text {
         let mut chars = shown.chars();
         if chars.next().is_none_or(|first| first.is_ascii()) {
             return false;
@@ -464,7 +467,8 @@ pub use is_full_draft as shows_original_text;
 /// paste, in order, takes the first placeholder of its size that no earlier paste took; a paste
 /// the draft shows no placeholder for changes nothing. Never waits.
 pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> String {
-    // Where a placeholder may be: from a character that shows to a `]`, by start, then by end.
+    // Where a placeholder may be: from a character that shows to a `]`, or to the draft's end
+    // for typed text after a placeholder among text, by start, then by end.
     let spans: Vec<Range<usize>> = draft
         .char_indices()
         .filter(|(_, c)| !c.is_whitespace())
@@ -472,6 +476,7 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
             draft[start..]
                 .match_indices(']')
                 .map(move |(close, _)| start..start + close + 1)
+                .chain(std::iter::once(start..draft.len()))
         })
         .collect();
     let mut taken: Vec<(Range<usize>, &str)> = Vec::new();
@@ -604,7 +609,7 @@ fn draws_text(draft: &str, text: &str, hidden: Option<HiddenRows>) -> bool {
 }
 
 fn placeholder_spacing(placeholder: &PastePlaceholder, draft: &str) -> String {
-    if placeholder.spaced && !placeholder.after_first_character {
+    if placeholder.spaced && !placeholder.amid_text {
         single_spaced(draft)
     } else {
         without_space(draft)
@@ -628,20 +633,9 @@ fn draws_placeholder(
         return false;
     };
     let shown = shown.trim_start();
-    let (shown, text) = if placeholder.after_first_character {
-        // The CLI types a first character that is not ASCII itself, then a placeholder for the
-        // rest.
-        let mut chars = text.chars();
-        let Some(first) = chars.next().filter(|c| !c.is_ascii() && !c.is_whitespace()) else {
-            return false;
-        };
-        let Some(shown) = shown.strip_prefix(first) else {
-            return false;
-        };
-        (shown, chars.as_str())
-    } else {
-        (shown, text)
-    };
+    if placeholder.amid_text {
+        return draws_amid_text(placeholder, shown, text);
+    }
     let Some(found) = placeholder.pattern.captures(shown) else {
         return false;
     };
@@ -651,6 +645,71 @@ fn draws_placeholder(
         .is_some_and(|matched| matched.as_str() == shown)
         && (matches_count(placeholder.count, number, text)
             || (untouched_paste && !placeholder.count.has_number() && number.is_none()))
+}
+
+/// Whether `shown`, a draft without its whitespace, shows `text` from its start with each run the
+/// CLI folded as this placeholder, whose number counts the characters of that run exactly, in
+/// order, and at least one run folded (MSG-34). The characters it shows as typed compare
+/// canonically.
+fn draws_amid_text(placeholder: &PastePlaceholder, shown: &str, text: &str) -> bool {
+    let Some(weight) = placeholder.count.weight() else {
+        return false;
+    };
+    let shown = canonical_text(shown);
+    let marks: Vec<(Range<usize>, usize)> = placeholder
+        .among_text()
+        .captures_iter(&shown)
+        .filter_map(|found| Some((found.get(0)?.range(), found.get(1)?.as_str().parse().ok()?)))
+        .collect();
+    let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
+    !marks.is_empty() && shows_runs(&shown, &marks, 0, &text, 0, weight)
+}
+
+/// Whether `shown[from..]`, whose placeholders are `marks`, shows `text[at..]`. The characters
+/// before a placeholder are the text's next ones that are not whitespace. The placeholder stands
+/// for the run its number counts, from there or after whitespace the draft leaves out.
+fn shows_runs(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    from: usize,
+    text: &[char],
+    mut at: usize,
+    weight: fn(char) -> usize,
+) -> bool {
+    let typed_end = marks.first().map_or(shown.len(), |(span, _)| span.start);
+    for c in shown[from..typed_end].chars() {
+        while text.get(at).is_some_and(|t| t.is_whitespace()) {
+            at += 1;
+        }
+        if text.get(at) != Some(&c) {
+            return false;
+        }
+        at += 1;
+    }
+    let Some(((span, size), rest)) = marks.split_first() else {
+        return text[at..].iter().all(|c| c.is_whitespace());
+    };
+    loop {
+        if let Some(end) = run_end(text, at, *size, weight)
+            && shows_runs(shown, rest, span.end, text, end, weight)
+        {
+            return true;
+        }
+        if !text.get(at).is_some_and(|c| c.is_whitespace()) {
+            return false;
+        }
+        at += 1;
+    }
+}
+
+/// Where the run of `text` from `start` ends whose characters add up to `size`.
+fn run_end(text: &[char], start: usize, size: usize, weight: fn(char) -> usize) -> Option<usize> {
+    let (mut total, mut end) = (0, start);
+    while total < size {
+        total += weight(*text.get(end)?);
+        end += 1;
+    }
+    (size > 0 && total == size).then_some(end)
 }
 
 #[cfg(test)]
@@ -1067,13 +1126,20 @@ mod tests {
             &format!("📨{marker}"),
             &format!("📨{text}"),
         ));
-        for size in [18, 23, 25] {
+        for size in [18, 22, 25] {
             assert!(!shows_paste_placeholder(
                 muse,
                 &format!("[Pasted Content {size} chars]"),
                 text,
             ));
         }
+        // MSG-34. Muse can fold all but the final space and take that space as a typed key, which
+        // no screen shows, so a count without it still stands for the message.
+        assert!(shows_paste_placeholder(
+            muse,
+            "[Pasted Content 23 chars]",
+            text
+        ));
     }
 
     #[test]
@@ -1189,5 +1255,130 @@ mod tests {
             is_same_draft("hello", "[Pasted text #3 +0 lines]", "hello", None),
             "its text itself"
         );
+    }
+
+    /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and
+    /// shows the rest as typed, so a message typed with pauses shows its start, a placeholder, and
+    /// perhaps typed text and another placeholder. Each number must count its run exactly.
+    #[test]
+    fn a_placeholder_among_typed_text_stands_for_the_run_it_counts() {
+        let codex = rule("codex");
+        let body: String = (1..=80)
+            .map(|n| {
+                format!(
+                    "    step_{n:03}: value {} -> {}\n",
+                    n * 37 % 101,
+                    n * 53 % 97
+                )
+            })
+            .collect();
+        let text = format!("📨 Message m7 from command line\n\n```text\n{body}```\nDone.");
+        let chars: Vec<char> = text.chars().collect();
+        let len = chars.len();
+        let typed = |range: Range<usize>| chars[range].iter().collect::<String>();
+        // A box wraps and indents typed text as it likes.
+        let wrapped = |range: Range<usize>| {
+            let typed: Vec<char> = typed(range).chars().collect();
+            typed
+                .chunks(50)
+                .map(|row| row.iter().collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n  ")
+        };
+        let marker = |size: usize| format!("[Pasted Content {size} chars]");
+        // Splits between two characters that show, so that no whitespace can take up a count
+        // that is one off.
+        let split = |from: usize| {
+            (from..len)
+                .find(|&at| !chars[at - 1].is_whitespace() && !chars[at].is_whitespace())
+                .unwrap()
+        };
+        let (a, b, c, d) = (split(300), split(1800), split(1900), split(700));
+        let own = [
+            format!("{}{}", typed(0..1), marker(len - 1)),
+            format!("{}{}", wrapped(0..d), marker(len - d)),
+            format!(
+                "{}{}{}{}",
+                typed(0..a),
+                marker(b - a),
+                wrapped(b..c),
+                marker(len - c)
+            ),
+            format!(
+                "{}{}{}",
+                typed(0..1),
+                marker(len - 41),
+                typed(len - 40..len)
+            ),
+        ];
+        fn start(shown: &str) -> String {
+            shown.chars().take(30).collect()
+        }
+        for shown in &own {
+            assert!(
+                shows_paste_placeholder(codex, shown, &text),
+                "{}",
+                start(shown)
+            );
+            assert!(is_own_draft(codex, shown, &text, None), "{}", start(shown));
+        }
+        let other = [
+            format!("{}{}", typed(0..d), marker(len - d + 1)),
+            format!("{}{}", typed(0..d), marker(len - d - 1)),
+            format!(
+                "{}{}{}{}",
+                typed(0..a),
+                marker(b - a + 1),
+                typed(b..c),
+                marker(len - c)
+            ),
+            format!("{}§{}", typed(0..d - 1), marker(len - d)),
+            format!("{}{}", typed(1..d), marker(len - d)),
+        ];
+        for shown in &other {
+            assert!(
+                !shows_paste_placeholder(codex, shown, &text),
+                "{}",
+                start(shown)
+            );
+            assert!(!is_own_draft(codex, shown, &text, None), "{}", start(shown));
+        }
+
+        // Only the message tells a placeholder among text from text that names one.
+        assert!(is_paste_placeholder(codex, &own[0]));
+        assert!(!is_paste_placeholder(codex, &own[1]));
+        let naming = "Codex showed [Pasted Content 2567 chars] and stopped";
+        assert!(!is_paste_placeholder(codex, naming));
+        assert!(is_own_draft(codex, naming, naming, None));
+
+        // A draft a person submits gives the folded message back.
+        let submitted = format!("note {}", own[1]);
+        assert_eq!(
+            with_paste_text(codex, &submitted, std::slice::from_ref(&text)),
+            format!("note {text}")
+        );
+        assert_eq!(
+            with_paste_text(codex, &own[3], std::slice::from_ref(&text)),
+            text
+        );
+
+        // Muse Code counts each tab as four.
+        let muse = rule("muse");
+        let tabbed = format!("📨 Message m8\n\n{}", "\tcolumn\tvalue\n".repeat(120));
+        let rest: Vec<char> = tabbed.chars().skip(1).collect();
+        let tabs = rest
+            .iter()
+            .map(|&c| if c == '\t' { 4 } else { 1 })
+            .sum::<usize>();
+        assert!(shows_paste_placeholder(
+            muse,
+            &format!("📨{}", marker(tabs)),
+            &tabbed
+        ));
+        assert!(!shows_paste_placeholder(
+            muse,
+            &format!("📨{}", marker(rest.len())),
+            &tabbed
+        ));
     }
 }
