@@ -42,7 +42,7 @@ pub fn project_guest_reply(cwd: &Path, home: &Path) -> Option<String> {
             .is_none_or(|value| Path::new(value) == home))
     .then(|| {
         format!(
-            "{} names a facade server. Oh My Pi's project relay replies as a Guest. Use {TOOL_PREFIX}send_message for the managed inbox",
+            "{} defines a facade server. In Oh My Pi, this project relay runs as a guest. Use {TOOL_PREFIX}send_message to send messages as this managed agent",
             file.display()
         )
     })
@@ -65,7 +65,7 @@ fn starts_relay(server: &Value) -> bool {
 pub(super) fn tools(server: &Server<'_>, entry: &Entry<'_>) -> Wiring {
     let manifest = json!({
         "name": PLUGIN_NAME,
-        "description": "Facade's managed tools for this run"
+        "description": "Facade Framework tools for this managed run"
     });
     let mut mcp = claude_entry(entry);
     mcp["timeout"] = json!(CALL_SECONDS * 1000);
@@ -116,9 +116,10 @@ pub(super) fn settings(
         settings["disabledExtensions"] = json!([format!("mcp:{SERVER_NAME}")]);
         notes.push(
             concat!(
-                "Set disabledExtensions to mcp:facade so OMP does not start the facade server ",
-                "it imports from .codex/config.toml in the starting folder, which would join as a Guest. ",
-                "This run's list replaces a disabledExtensions list in your OMP settings."
+                "Set disabledExtensions to mcp:facade to prevent Oh My Pi from starting the facade ",
+                "server imported from .codex/config.toml in the starting folder. That server would ",
+                "join as a guest. For this run, this list replaces any disabledExtensions list in ",
+                "your Oh My Pi settings."
             )
             .into(),
         );

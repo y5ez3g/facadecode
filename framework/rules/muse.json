@@ -3,7 +3,7 @@
 	"display_name": "Muse Code",
 	"program": "muse",
 	"launch": { "agent_env": { "MUSE_NO_AUTO_UPDATE": "1", "MUSE_LAUNCHER_INSTALL": "0" } },
-	"arguments": {"reserved": ["--disable-approval", "--disable-sandbox", "--yolo", "--approval-mode", "--trust-workspace", "--worktree", "-w", "--worktree-existing", "--worktree-base", "--no-session-log", "--continue", "--last", "--model", "--reasoning-effort", "--effort", "--permission-profile", "--approval-judge"], "attached": ["-w"], "clusters": ["-c", "-w"], "config": {"options": ["-c", "--config"], "reserved": ["mcpServers.facade", "model", "reasoning_effort", "model_reasoning_efforts"]}},
+	"arguments": {"reserved": ["--disable-approval", "--disable-sandbox", "--yolo", "--approval-mode", "--trust-workspace", "--worktree", "-w", "--worktree-existing", "--worktree-base", "--no-session-log", "--continue", "--last", "--model", "--reasoning-effort", "--effort", "--permission-profile", "--approval-judge"], "flags": ["--last", "--continue"], "attached": ["-w"], "clusters": ["-c", "-w"], "config": {"options": ["-c", "--config"], "reserved": ["mcpServers.facade", "model", "reasoning_effort", "model_reasoning_efforts"]}},
 	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--reasoning-effort", "--effort"], "config": {"model": "model", "effort": "reasoning_effort"}}},
 	"input": {
 		"mechanism": "frame",
@@ -34,10 +34,10 @@
 		"retry_submit_ms": 1782,
 		"placeholders": [
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars" },
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "after_first_character": true }
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "amid_text": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--continue"], "subcommands": ["resume"] },
 	"mcp": { "native_relay_chain": [], "session_env_key": "MUSE_SESSION_ID", "managed_instructions_from_hook": true },
 	"status": {
 		"mechanism": "frame_transcript",

@@ -25,9 +25,11 @@ use std::fs::{OpenOptions, Permissions};
 #[cfg(unix)]
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
+mod desktop;
 mod legacy;
 #[cfg(windows)]
 mod windows;
+pub use desktop::{outside_desktop, replace_logon_variables};
 #[cfg(windows)]
 use windows::{copy_from_start, place};
 #[cfg(windows)]
@@ -40,6 +42,11 @@ pub const PROGRAMS: [&str; 2] = ["facade", "facade-mcp"];
 /// Facade Framework's programs by file name: `facade.exe`, then its MCP server, which lies beside it.
 #[cfg(windows)]
 pub const PROGRAMS: [&str; 2] = ["facade.exe", "facade-mcp.exe"];
+
+/// The folder in `bin` that holds the keeper's fixed file on macOS (START-66). Its name starts with
+/// a dot, so no build is named so and cleaning up builds leaves it.
+#[cfg(target_os = "macos")]
+const KEEPER_FOLDER: &str = ".keeper";
 
 /// The folder beside a build's programs that holds the ConPTY package, which Windows terminals
 /// need.
@@ -251,7 +258,7 @@ pub fn install_running() -> anyhow::Result<PathBuf> {
     }
     ensure!(
         bin.should_select(&build)?,
-        "Facade Framework {build} is no longer selected. Run {}",
+        "Facade Framework {build} is no longer the selected version.\n  Tip: Run {}.",
         bin.0.join(PROGRAMS[0]).display()
     );
     bin.install_set(&program, &build)
@@ -278,7 +285,7 @@ pub fn select_running() -> anyhow::Result<PathBuf> {
     let launcher = launcher(PROGRAMS[0])?;
     select_running_if_idle()?.with_context(|| {
         format!(
-            "Services for {} are running. Use 'facade daemon --takeover' with the candidate or stop the services before installing",
+            "Services for {} are still running.\n  Tip: Run 'facade daemon --takeover' with the version you want to install, or stop the services before installing.",
             launcher.display()
         )
     })
@@ -331,19 +338,30 @@ pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
     Ok(Some(launcher))
 }
 
-/// Selects the installed programs and commits one keeper candidate for a sleeping home.
-pub fn start_keeper() -> anyhow::Result<Option<crate::service::Candidate>> {
+/// What starting the keeper for a sleeping home did.
+#[derive(Default)]
+pub struct KeeperLaunch {
+    /// The keeper this command started, if it started one.
+    pub candidate: Option<crate::service::Candidate>,
+    /// Why the account's desktop session could not start the services, which this command then
+    /// started in its own login (NET-56).
+    pub desktop_failure: Option<String>,
+}
+
+/// Selects the installed programs and commits one keeper candidate for a sleeping home. On Windows,
+/// a command in a login without a desktop has the account's desktop session start it (NET-56).
+pub fn start_keeper() -> anyhow::Result<KeeperLaunch> {
     use crate::service::{self, Service};
     use crate::startup::Attempt;
 
     let bin = Bin::here()?;
     let framework = crate::paths::framework_dir()?;
     let Some(reservation) = Attempt::reserve(&framework)? else {
-        return Ok(None);
+        return Ok(KeeperLaunch::default());
     };
     let attempt = &reservation.attempt;
     let Some(lock) = bin.try_lock()? else {
-        return Ok(None);
+        return Ok(KeeperLaunch::default());
     };
 
     let selected = (|| -> anyhow::Result<()> {
@@ -365,9 +383,18 @@ pub fn start_keeper() -> anyhow::Result<Option<crate::service::Candidate>> {
     }
 
     if crate::startup::live(&framework)? {
-        return Ok(None);
+        return Ok(KeeperLaunch::default());
     }
     attempt.record("launcher", "programs selected")?;
+    #[cfg(windows)]
+    let (reservation, desktop_failure) =
+        match desktop::start_in_desktop(&bin, &framework, reservation)? {
+            Some(kept) => kept,
+            None => return Ok(KeeperLaunch::default()),
+        };
+    #[cfg(unix)]
+    let desktop_failure = None;
+    let attempt = &reservation.attempt;
     service::gate_for_test("startup-before-keeper-create");
     let candidate = launch_selected(&bin, Service::Keeper, attempt, Some(&reservation.lease));
     let (_, candidate) = match candidate {
@@ -380,7 +407,10 @@ pub fn start_keeper() -> anyhow::Result<Option<crate::service::Candidate>> {
     service::mark_for_test(&format!("keeper-created-{}", candidate.pid()));
     service::gate_for_test("startup-after-keeper-create");
     attempt.candidate(candidate.pid())?;
-    Ok(Some(candidate))
+    Ok(KeeperLaunch {
+        candidate: Some(candidate),
+        desktop_failure,
+    })
 }
 
 /// Starts the daemon image from the installed selection in the already active attempt.
@@ -411,7 +441,7 @@ fn launch_selected(
             crate::service::launch_with_startup(service, image, &[], Some(attempt), lease)
                 .with_context(|| {
                     format!(
-                        "could not start {} from {}",
+                        "Could not start {} from {}",
                         service.command(),
                         image.display()
                     )
@@ -427,11 +457,19 @@ fn launch_selected(
         {
             return Ok((launcher, candidate));
         }
+        // On macOS the keeper starts from the home's fixed file (START-66).
+        #[cfg(target_os = "macos")]
+        let image = match service {
+            crate::service::Service::Keeper => bin.keeper_image(&image)?,
+            crate::service::Service::Daemon => image,
+        };
         let candidate = start(&image);
         drop(held);
         Ok((image, candidate?))
     };
-    let build = bin.current().context("no Facade build was published")?;
+    let build = bin
+        .current()
+        .context("No Facade Framework version has been published")?;
     launch(&build).or_else(|error| {
         if let Some(newer) = bin.current().filter(|newer| newer != &build) {
             launch(&newer)
@@ -439,6 +477,21 @@ fn launch_selected(
             Err(error)
         }
     })
+}
+
+/// The program a keeper that the daemon starts runs from: on macOS the home's one fixed file, given
+/// the selected build's `facade` first, as macOS remembers folder access by the path of the
+/// keeper's program (START-66); elsewhere the `facade` launcher.
+pub fn keeper_program() -> anyhow::Result<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let bin = Bin::here()?;
+        let build = bin.current().context("no Facade build was published")?;
+        let image = bin.build(&build)?.join(PROGRAMS[0]);
+        bin.keeper_image(&image)
+    }
+    #[cfg(not(target_os = "macos"))]
+    launcher("facade")
 }
 
 /// Checks and installs a candidate before asking the running relay connections to close.
@@ -491,7 +544,7 @@ fn takeover_eligible(bin: &Bin, build: &str) -> anyhow::Result<bool> {
     }
     ensure!(
         bin.current().as_deref() == Some(build),
-        "Facade {build} was superseded. Run {}",
+        "Facade Framework {build} has been replaced by another version.\n  Tip: Run {}.",
         bin.0.join(PROGRAMS[0]).display()
     );
     Ok(false)
@@ -511,7 +564,7 @@ pub fn point_launchers_at(build: &str, running: &[String]) -> anyhow::Result<()>
     }
     ensure!(
         bin.current().as_deref() == Some(build),
-        "Facade Framework {build} is no longer selected. Run {}",
+        "Facade Framework {build} is no longer the selected version.\n  Tip: Run {}.",
         bin.0.join(PROGRAMS[0]).display()
     );
     Ok(())
@@ -606,7 +659,7 @@ impl Bin {
         match crate::compare_builds(candidate, &current) {
             Some(order) => Ok(order == Ordering::Greater),
             None => bail!(
-                "cannot compare Facade Framework {candidate} with selected build {current} at {}. Both builds must be stable",
+                "Could not compare Facade Framework {candidate} with selected version {current} at {}.\n  Tip: Please use stable versions for both.",
                 self.0.join(PROGRAMS[0]).display()
             ),
         }
@@ -615,7 +668,7 @@ impl Bin {
     fn validate_build(&self, build: &str) -> anyhow::Result<()> {
         ensure!(
             crate::compare_builds(build, build).is_some(),
-            "cannot select invalid or prerelease Facade Framework build {build} at {}. Use a stable build",
+            "Facade Framework version {build} at {} is invalid or a prerelease.\n  Tip: Please use a stable version.",
             self.0.join(PROGRAMS[0]).display()
         );
         Ok(())
@@ -667,10 +720,7 @@ impl Bin {
         let Some(source_folder) = program.parent() else {
             anyhow::bail!("{} has no folder", program.display());
         };
-        // A test of a debug build may ask for links: copies of each test's programs would fill the
-        // Linux test volume, and macOS checks every new copy the first time it runs.
-        let link =
-            cfg!(debug_assertions) && std::env::var_os("FACADE_TEST_LINK_PROGRAMS").is_some();
+        let link = test_links();
         let server = source_folder.join(PROGRAMS[1]);
         let mut sources = vec![(program.to_path_buf(), PROGRAMS[0])];
         if server.exists() {
@@ -731,6 +781,25 @@ impl Bin {
             }
         }
         Ok(())
+    }
+
+    /// The home's fixed keeper file, `.keeper/facade`, given `image`'s bytes as an install gives
+    /// a build's programs: the same bytes again change nothing, and other bytes come as a new file
+    /// renamed into place, so a keeper already running from it runs on (START-66).
+    #[cfg(target_os = "macos")]
+    fn keeper_image(&self, image: &Path) -> anyhow::Result<PathBuf> {
+        let folder = self.0.join(KEEPER_FOLDER);
+        let keeper = folder.join(PROGRAMS[0]);
+        let _lock = self.lock()?;
+        self.make_private(&folder)?;
+        if let Err(err) = place(image, &keeper, test_links()) {
+            let (image, keeper) = (image.display(), keeper.display());
+            anyhow::bail!("could not copy {image} to {keeper}: {err}");
+        }
+        if cfg!(debug_assertions) {
+            carry_test_build(image, &keeper)?;
+        }
+        Ok(keeper)
     }
 
     /// Removes every build folder but those of `kept`, of `running`, and those changed lately.
@@ -856,7 +925,7 @@ impl Held {
     /// path to nothing. A failure to put back is logged.
     fn launcher(&self, program: &str) -> PathBuf {
         if let Err(err) = self.restore() {
-            let message = format!("could not put back Facade Framework's programs: {err:#}");
+            let message = format!("Could not restore the Facade Framework programs: {err:#}");
             crate::log::write("daemon", "warn", &message);
         }
         self.bin.0.join(program)
@@ -874,10 +943,19 @@ fn check_owned_directory(path: &Path) -> anyhow::Result<()> {
     // SAFETY: getuid reads this process's user ID.
     ensure!(
         metadata.is_dir() && metadata.uid() == unsafe { libc::getuid() },
-        "cannot use {}: it is not a directory owned by this user",
+        "Could not use {}. The path must point to a folder that belongs to your current user account.\n  \
+         Tip: Please check that this is a folder, not a file or symbolic link. If it belongs to another \
+         account, change its owner to the account running Facade Framework.",
         path.display()
     );
     Ok(())
+}
+
+/// Whether a test of a debug build asks for links in place of copies: copies of each test's
+/// programs would fill the Linux test volume, and macOS checks every new copy the first time it
+/// runs.
+fn test_links() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("FACADE_TEST_LINK_PROGRAMS").is_some()
 }
 
 /// Puts `source` at `target`. With `link`, a link to the file `source` is, never to a link on the
@@ -1052,6 +1130,31 @@ mod tests {
                 File::open(entry.path()).unwrap().set_modified(old).unwrap();
             }
         }
+    }
+
+    /// START-66: the keeper's fixed file takes a build's bytes as an install does, the same bytes
+    /// once and other bytes as a new file, and cleaning up builds leaves it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_keeper_s_file_follows_the_selected_build_and_outlives_cleanup() {
+        let folder = TestFolder::new("programs-keeper");
+        let bin = Bin(folder.join("bin"));
+        let one = sources(&folder.join("one"), "facade one");
+        let one = bin.install(&one, "0.2.0").unwrap();
+        let keeper = bin.keeper_image(&one).unwrap();
+        assert_eq!(keeper, folder.join("bin/.keeper/facade"));
+        assert_eq!(std::fs::read_to_string(&keeper).unwrap(), "facade one");
+        let first = std::fs::metadata(&keeper).unwrap().ino();
+        bin.keeper_image(&one).unwrap();
+        assert_eq!(std::fs::metadata(&keeper).unwrap().ino(), first);
+        let two = sources(&folder.join("two"), "facade two");
+        let two = bin.install(&two, "0.2.1").unwrap();
+        bin.keeper_image(&two).unwrap();
+        assert_eq!(std::fs::read_to_string(&keeper).unwrap(), "facade two");
+        assert_ne!(std::fs::metadata(&keeper).unwrap().ino(), first);
+        age(&bin.0);
+        bin.remove_builds_but(&["0.2.1"], &[]).unwrap();
+        assert_eq!(names(&bin.0), [".keeper", "0.2.1"]);
     }
 
     /// A build's programs are copied into its folder once: the same bytes again change nothing, and

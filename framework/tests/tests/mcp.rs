@@ -186,10 +186,19 @@ sleep 120
         // Recreate the v8 schema while the replacement waits before opening the store (STORE-4).
         home.wait_for_gate(startup_gate);
         let db = rusqlite::Connection::open(&database).unwrap();
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            version, 10,
+            "this turns a schema 10 store back into schema 8; when the schema moves on, undo here \
+             what each newer version adds"
+        );
         db.execute_batch(
             "DROP TABLE native_relay_bindings;
              ALTER TABLE machine DROP COLUMN legacy_relay_scope;
              ALTER TABLE machine DROP COLUMN legacy_relay_cutoff;
+             ALTER TABLE messages DROP COLUMN seen;
              PRAGMA user_version = 8;",
         )
         .unwrap();
@@ -241,8 +250,8 @@ sleep 120
         let refused = &reply["result"]["structuredContent"];
         assert_eq!(
             refused["message"],
-            "Facade restarted and no longer recognizes this MCP connection. Reopen Facade's MCP \
-             server in this CLI (in Qoder: /mcp reload), or restart the agent with \
+            "Facade Framework restarted and no longer recognizes this MCP connection. Reload its \
+             MCP server in the CLI (Qoder: /mcp reload), or restart the agent with \
              'facade stop AGENT' and 'facade resume -d AGENT'."
         );
         assert_eq!(
@@ -649,7 +658,8 @@ fn an_opencode_start_refuses_model_and_effort_together() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "OpenCode takes no explicit model or effort; leave `model` and `effort` out to use its defaults."
+        "Facade Framework cannot set model or effort for OpenCode. Omit `model` and `effort` to use \
+         the CLI's defaults."
     );
     assert!(home.listed_agent("worker").is_none());
 }
@@ -761,7 +771,7 @@ fn press_keys_checks_normalized_batches_before_typing() {
     let result = client.call("press_keys", json!({ "agent": agent.id, "keys": too_many }));
     assert_eq!(result["reason"], "invalid_argument", "{result}");
     assert!(
-        result["message"].as_str().unwrap().contains("at most 100"),
+        result["message"].as_str().unwrap().contains("maximum: 100"),
         "{result}"
     );
 
@@ -972,7 +982,7 @@ fn a_long_screen_is_complete_and_inline() {
         let refused = empty.run_facade(&["screen", "a1", "--lines", count]);
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(stdout(&refused).is_empty());
-        assert!(stderr(&refused).contains("must be between 1 and 2,000"));
+        assert!(stderr(&refused).contains("expected a whole number from 1 to 2,000"));
         assert!(!socket_exists(&empty.daemon_socket()) && empty.processes().is_empty());
     }
     let home = TestHome::new("mcp-screen-inline");
@@ -1043,7 +1053,7 @@ fn a_long_screen_is_complete_and_inline() {
         no_terminal["message"]
             .as_str()
             .unwrap()
-            .contains("Guest without a terminal"),
+            .contains("guest with no terminal"),
         "{no_terminal}"
     );
 
@@ -1426,7 +1436,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             "  ",
             "fake",
-            "the prompt cannot go as a message: text is blank",
+            "The prompt cannot be sent as a message: text must not be blank",
         ),
         (
             "hi",
@@ -1436,7 +1446,8 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             lines.as_str(),
             "fake",
-            "the prompt cannot go as a message: text has 600 lines; a message carries at most 540",
+            "The prompt cannot be sent as a message: text has 600 lines; maximum: 540. Split \
+             the message into smaller parts",
         ),
     ] {
         let refused = home.start_with_prompt("never-started", cli, prompt, &[]);
@@ -1828,7 +1839,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     assert!(
         notes.as_array().unwrap().iter().any(|note| {
             let note = note.as_str().unwrap();
-            note.contains("to skip the facade plugin") && note.contains("stays as it is")
+            note.contains("to exclude the facade plugin")
+                && note.contains("The existing plugin was left unchanged")
         }),
         "{notes}"
     );
@@ -2480,6 +2492,50 @@ fn reconnect_diagnostics(
     );
 }
 
+/// start_agent refuses a name that reads as a number or an address, and starts nothing: an agent
+/// number, a bare number, a command-line reply address, or an agent and a machine. Names that only
+/// begin like one start (LIFE-9).
+#[test]
+fn start_agent_refuses_a_name_that_reads_as_a_number_or_an_address() {
+    let home = TestHome::new("mcprefusedname");
+    let agent = home.start_named_fake("boss", &[]);
+    let mut boss = McpTestClient::open_stripped(&home, &agent.id);
+    let requested = home.folder().join("requested-folder");
+    std::fs::create_dir(&requested).unwrap();
+    let folder = facade_base::files::real_path(&requested).unwrap();
+    let start = |name: &str| json!({ "name": name, "cli": "fake", "folder": folder });
+    let own_address = agent.address.clone();
+    for (given, name) in [
+        ("a5", "a5"),
+        ("#a5", "#a5"),
+        ("5", "5"),
+        ("c174", "c174"),
+        ("#c1", "#c1"),
+        (" c1@gpu ", "c1@gpu"),
+        (own_address.as_str(), own_address.as_str()),
+        ("Nova@gpu", "Nova@gpu"),
+    ] {
+        let refused = boss.call("start_agent", start(given));
+        assert_eq!(
+            (&refused["status"], &refused["reason"], &refused["message"]),
+            (
+                &json!("failure"),
+                &json!("invalid_argument"),
+                &json!(format!(
+                    "The name {name} reads as a number or an address. Choose a different name"
+                ))
+            ),
+            "{given:?}: {refused}"
+        );
+    }
+    assert_eq!(home.agents().len(), 1, "the refused starts started nothing");
+    for name in ["c1x", "cat", "codex", "a5x", "m17"] {
+        let started = boss.call("start_agent", start(name));
+        assert_eq!(started["status"], "success", "{started}");
+        assert_eq!(started["data"]["name"], name, "{started}");
+    }
+}
+
 /// A start from facade-mcp gets its agent's environment, read from that agent's CLI, whatever the
 /// CLI gives its MCP server: here nothing but FACADE_HOME and FACADE_AGENT. A creator whose
 /// environment cannot be read starts nothing.
@@ -2970,7 +3026,7 @@ fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
         .expect("the cancelled call's answer");
     assert_eq!(
         answered["error"],
-        json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
+        json!({ "code": -32800, "message": "The client cancelled this call; nothing was sent" }),
         "{answered}"
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)
@@ -3498,7 +3554,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
             "{cli}'s guests get a run's tools"
         );
         let meta = meta_key.map_or(Value::Null, |key| json!({ key: session }));
-        assert_eq!(home.list_table().column("REFERENCE"), ["a1@golden-host"]);
+        assert_eq!(home.list_table().column("Reference"), ["a1@golden-host"]);
         let listed = server.call_in("list_agents", json!({}), meta.clone());
         assert_eq!(listed["status"], "success", "{listed}");
         let rows = listed["data"]["agents"]

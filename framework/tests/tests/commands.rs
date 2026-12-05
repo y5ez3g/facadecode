@@ -198,7 +198,7 @@ fn interactive_start_propagates_process_exit_status() {
         "a2",
         "sleep 1; kill -TERM $$",
         128 + libc::SIGTERM,
-        "exited on signal SIGTERM.",
+        "was terminated by signal SIGTERM.",
         "Ended (signal SIGTERM)",
     ));
     let sh = home.shell_cli();
@@ -260,34 +260,34 @@ fn commands_start_list_read_and_stop_agents() {
     assert_eq!(
         table.header,
         [
-            "NAME",
-            "REFERENCE",
-            "STATE",
+            "Name",
+            "Reference",
+            "State",
             "CLI",
-            "TYPE",
-            "WORKING DIRECTORY",
-            "STARTED",
-            "SESSION"
+            "Type",
+            "Working directory",
+            "Started",
+            "Session"
         ],
         "{table:?}"
     );
-    let row = table.row("NAME", "w1").expect("w1 is listed");
+    let row = table.row("Name", "w1").expect("w1 is listed");
     let address = home.agent_record("a1").expect("recorded")["address"].clone();
     let age = table
-        .cell(row, "STARTED")
+        .cell(row, "Started")
         .strip_suffix("m ago")
         .expect("a recent start");
     assert!(
-        table.cell(row, "REFERENCE") == address
-            && table.cell(row, "TYPE") == "Managed"
-            && table.cell(row, "STATE") == "Starting"
+        table.cell(row, "Reference") == address
+            && table.cell(row, "Type") == "Managed"
+            && table.cell(row, "State") == "Starting"
             && table.cell(row, "CLI") == "fake"
-            && table.cell(row, "SESSION") == "-"
+            && table.cell(row, "Session") == "-"
             && !age.is_empty()
             && age.bytes().all(|byte| byte.is_ascii_digit()),
         "{table:?}"
     );
-    let started_folder = Path::new(table.cell(row, "WORKING DIRECTORY"));
+    let started_folder = Path::new(table.cell(row, "Working directory"));
     assert_eq!(
         real_path(started_folder).unwrap(),
         real_path(&home.project).unwrap(),
@@ -318,8 +318,9 @@ fn commands_start_list_read_and_stop_agents() {
     );
     let inspected = home.run_facade_ok(&["status", "w1"]);
     assert!(
-        inspected.lines().any(|line| line.starts_with("State ")
-            && line[5..].trim() == "Ended (stopped by Facade Framework)"),
+        inspected.lines().any(
+            |line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped by Shell)"
+        ),
         "{inspected}"
     );
     assert!(home.agent_from_watch("w2").expect("w2 is recorded")["process"] == "running");
@@ -339,21 +340,21 @@ fn list_and_inspect_show_names_on_one_line_in_aligned_columns() {
     assert_eq!(lines.len(), 3, "a header and one line per agent: {list}");
     let table = Table::parse(&list);
     // The newest start first.
-    let name = table.cell(&table.rows[1], "NAME");
+    let name = table.cell(&table.rows[1], "Name");
     assert!(
-        table.cell(&table.rows[1], "REFERENCE") == address
+        table.cell(&table.rows[1], "Reference") == address
             && name.starts_with("evil [2J")
             && name.ends_with("name")
-            && table.cell(&table.rows[0], "NAME") == "w2",
+            && table.cell(&table.rows[0], "Name") == "w2",
         "{list}"
     );
     // Each column begins at the same place on every line: three spaces, then the cell.
-    let state_at = lines[0].find("STATE").unwrap();
+    let state_at = lines[0].find("State").unwrap();
     assert!(
         lines
             .iter()
             .all(|line| line[..state_at].ends_with("   ") && !line[state_at..].starts_with(' ')),
-        "every line's STATE column starts at the same place: {list}"
+        "every line's State column starts at the same place: {list}"
     );
     let inspected = home.run_facade_ok(&["status", "a1"]);
     let named = inspected.lines().next().unwrap_or_default();
@@ -407,7 +408,7 @@ fn start_takes_its_options_before_the_cli_and_forwards_every_word_after_it() {
     home.run_facade_ok(&["start", "-d", sh, "-c", "sleep 60"]);
     home.run_facade_ok(&["start", "-d", sh, "-c", "sleep 60"]);
     let table = home.list_table();
-    let listed = table.column("NAME");
+    let listed = table.column("Name");
     assert_eq!(listed.len(), 3, "{listed:?}");
     assert!(
         listed[1] != listed[2]
@@ -439,7 +440,7 @@ fn commands_resolve_agent_ids_numbers_and_names() {
     assert!(
         none.status.code() == Some(1)
             && stderr(&none)
-                == "error: No agent or guest matches \"a9\".\nRun 'facade list' to find an agent.\n",
+                == "Error: No agent or guest matches \"a9\".\n  Tip: Run 'facade list' to find an agent.\n",
         "{}",
         stderr(&none)
     );
@@ -488,10 +489,15 @@ fn no_real_cli_can_start_in_a_test() {
     } else {
         &[]
     };
-    let own = ["FACADE_HOME", "FAKECLI_LOG", "FACADE_TEST_LINK_PROGRAMS"]
-        .into_iter()
-        .chain(startup.iter().copied())
-        .chain(home.isolating_env().into_iter().map(|(name, _)| name));
+    let own = [
+        "FACADE_HOME",
+        "FAKECLI_LOG",
+        "FACADE_TEST_LINK_PROGRAMS",
+        "FACADE_TEST_START_LIMIT",
+    ]
+    .into_iter()
+    .chain(startup.iter().copied())
+    .chain(home.isolating_env().into_iter().map(|(name, _)| name));
     let allowed: Vec<&str> = own.chain(PASSED_THROUGH.iter().copied()).collect();
     let unexpected: Vec<_> = given
         .lines()
@@ -618,7 +624,8 @@ fn command_of(pid: i32) -> String {
 /// A command starts Facade Framework from its build's folder, `framework/bin/<build>/`, where it installs its
 /// programs first, and the launchers `framework/bin/facade` and `framework/bin/facade-mcp` point at them. A
 /// run's CLI is given the launchers for its MCP server and its hooks, so the current build's
-/// programs serve it, whichever that is.
+/// programs serve it, whichever that is. On macOS the keeper starts from `framework/bin/.keeper/facade`,
+/// which takes the build's `facade` first (START-66).
 #[cfg(unix)]
 #[test]
 fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
@@ -650,9 +657,19 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         .and_then(|hello| hello["pid"].as_i64())
         .expect("the daemon answers") as i32;
     let keeper = home.keeper_pid().expect("the keeper runs");
-    // The services start from the selected versioned image. Their clients use the launchers.
+    // The services start from the selected versioned image, the keeper on macOS from its fixed file,
+    // which takes that image first (START-66). Their clients use the launchers.
     let program = bin.join(&build).join("facade");
-    for (service, pid) in [("daemon", daemon), ("keeper", keeper)] {
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
+    let services = [
+        ("daemon", daemon, &program),
+        ("keeper", keeper, &keeper_program),
+    ];
+    for (service, pid, program) in services {
         let command = command_of(pid);
         assert!(
             command.starts_with(&format!("{} {service}", program.display())),
@@ -865,7 +882,8 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         wait_until(secs(10), || !alive(&ending)),
         "the daemon did not end"
     );
-    // A daemon run as the copy itself starts the keeper from its build's folder.
+    // A daemon run as the copy itself starts the keeper from its build's folder: through the
+    // launcher, or on macOS from the home's keeper file (START-66).
     let said = home.folder().join("foreground.log");
     let mut foreground = as_copy(&["daemon"])
         .stdout(std::process::Stdio::null())
@@ -885,18 +903,27 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         &[("FAKECLI_SESSION", "86da4482-2bae-4a45-b193-a5664c19826a")],
     );
     let keeper = home.keeper_pid().expect("the keeper runs");
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
     assert!(
-        command_of(keeper).starts_with(&format!("{} keeper", program.display())),
+        command_of(keeper).starts_with(&format!("{} keeper", keeper_program.display())),
         "the keeper runs {}",
         command_of(keeper)
     );
     std::fs::remove_dir_all(&copy).unwrap();
-    for path in [
+    let mut copies = vec![
         bin.clone(),
         build.clone(),
         build.join("facade"),
         build.join("facade-mcp"),
-    ] {
+    ];
+    if cfg!(target_os = "macos") {
+        copies.push(keeper_program);
+    }
+    for path in copies {
         let meta = std::fs::symlink_metadata(&path).unwrap();
         assert!(
             !meta.file_type().is_symlink() && meta.permissions().mode() & 0o777 == 0o700,

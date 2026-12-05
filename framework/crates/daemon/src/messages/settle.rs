@@ -43,12 +43,13 @@ impl Messages {
                     reason: DeliveryFailure::Ended,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
+                    seen: None,
                 }
             } else {
                 Outcome::untyped(DeliveryFailure::Ended)
             };
             self.deliveries
-                .settle_open(&mut open.agents, &[number], outcome);
+                .settle_open(&mut open.agents, &[number], outcome, true);
             anyhow::ensure!(
                 !open.agents.contains_key(&number),
                 "could not save the prompt result"
@@ -64,7 +65,7 @@ impl Messages {
 
     /// Ends the deliveries among `numbers` still open, as `outcome` says.
     pub(crate) fn settle(&self, numbers: &[u64], outcome: Outcome) {
-        self.deliveries.settle(numbers, outcome);
+        self.deliveries.settle(numbers, outcome, true);
     }
 
     /// Ends delivery `number` where nobody else has by `deadline` and a grace: as `timeout` where
@@ -88,7 +89,7 @@ impl Messages {
             {
                 let timeout = Outcome::untyped(DeliveryFailure::Timeout);
                 self.deliveries
-                    .settle_open(&mut open.agents, &[number], timeout);
+                    .settle_open(&mut open.agents, &[number], timeout, true);
                 return;
             }
         }
@@ -108,23 +109,26 @@ async fn ended_by(settled: &mut watch::Receiver<Option<Settled>>, until: Instant
 }
 
 impl Deliveries {
-    pub(super) fn settle(&self, numbers: &[u64], outcome: Outcome) -> bool {
+    pub(super) fn settle(&self, numbers: &[u64], outcome: Outcome, warns: bool) -> bool {
         if numbers.is_empty() {
             return true;
         }
         let mut open = self.lock();
-        self.settle_open(&mut open.agents, numbers, outcome)
+        self.settle_open(&mut open.agents, numbers, outcome, warns)
     }
 
     /// Ends the open deliveries among `numbers` as `outcome` says, `open` held: writes them and the
     /// results they owe in one transaction, tells their sends, and withdraws those the outcome
     /// takes back. A confirmed erase can also make a settled notice readable or withdraw a
     /// settled message. Returns false if a required store commit failed and its proof must be kept.
+    /// With `warns`, logs a warning for each message it fails (MSG-54); a typist's actor logs its
+    /// own, with what the input showed.
     pub(super) fn settle_open(
         &self,
         open: &mut OpenMap,
         numbers: &[u64],
         outcome: Outcome,
+        warns: bool,
     ) -> bool {
         let cleaned_paste = matches!(outcome, Outcome::Withdrawn { .. });
         let ending: Vec<u64> = numbers
@@ -247,6 +251,17 @@ impl Deliveries {
             if !written.settled.contains(&number) {
                 continue;
             }
+            if warns
+                && delivery.status == DeliveryStatus::Failure
+                && let Some(reason) = delivery.reason
+            {
+                warn(&super::failure_warning(
+                    &ended.message.from,
+                    number,
+                    &ended.message.to,
+                    reason,
+                ));
+            }
             let message = Message {
                 delivery: delivery.clone(),
                 ..ended.message
@@ -364,6 +379,7 @@ fn result_message(
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: Some(due.at.clone()),

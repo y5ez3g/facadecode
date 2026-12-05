@@ -41,15 +41,21 @@ pub(crate) enum Trouble {
 }
 
 impl Trouble {
-    pub(crate) fn observe(info: &ManagedAgent) -> Option<Self> {
+    /// What a started agent's creator is told about once it has lasted `WAIT_REPORT_DELAY`
+    /// (START-43, MSG-24): a wait of a known kind, a wait of any kind while the agent's start
+    /// prompt is still to be typed, or an Error.
+    pub(crate) fn observe(info: &ManagedAgent, prompt_waiting: bool) -> Option<Self> {
         if info.creator.is_none() || info.guest {
             return None;
         }
         match info.process {
             ProcessState::Running => match info.state {
                 ManagedAgentState::WaitingForYou => {
-                    let kind = info.state_detail.as_ref()?.kind?;
-                    kind.waiting_for().map(|_| Self::Waiting(kind))
+                    match info.state_detail.as_ref().and_then(|detail| detail.kind) {
+                        Some(kind) if kind.waiting_for().is_some() => Some(Self::Waiting(kind)),
+                        _ if prompt_waiting => Some(Self::Waiting(WaitKind::Unknown)),
+                        _ => None,
+                    }
                 }
                 ManagedAgentState::Error => Some(Self::Error),
                 _ => None,
@@ -60,6 +66,12 @@ impl Trouble {
 
     pub(crate) fn deadline(self, now: Instant) -> Instant {
         now + WAIT_REPORT_DELAY
+    }
+
+    /// A wait whose kind says nothing about what it waits for leaves the start prompt queued
+    /// (START-43): someone can read the screen and answer, and the prompt is typed then.
+    pub(crate) fn keeps_prompt(self) -> bool {
+        matches!(self, Self::Waiting(kind) if kind.waiting_for().is_none())
     }
 }
 
@@ -292,7 +304,7 @@ impl Daemon {
                 let label = self.notice_agent(agent, name)?;
                 let error = error_words(state_detail.as_ref(), *tools_reason);
                 format!(
-                    "{label} {error}.\nIt has been in Error for {} seconds. Use `read_screen` to decide what to do next.",
+                    "{label} {error}.\nIt has been in Error for {} seconds. Use `read_screen` to inspect its terminal.",
                     WAIT_REPORT_DELAY.as_secs()
                 )
             }
@@ -308,7 +320,7 @@ impl Daemon {
                 let next = if *resumable {
                     "Its saved session can be resumed."
                 } else {
-                    "It has no resumable saved session."
+                    "It has no saved session to resume."
                 };
                 format!("{label} {ended}.\n{next}")
             }

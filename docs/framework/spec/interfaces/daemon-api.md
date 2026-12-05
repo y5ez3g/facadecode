@@ -69,15 +69,16 @@ the agent checks permissions and runs it.
     decimal is not an agent number. A machine selector can be a name or `id:` with 8 to 32 hex digits.
 11. **DAPI-11** A name or an unqualified number searches the reachable machines. Running agents win over ended
     ones; several matches are `ambiguous_reference` with candidates; no match names the machines not searched.
-    Name searches omit runs whose stops the holder accepted. Peer records can carry the holder's optional
-    `stop_pending` field for this projection and for DAPI-13.
+    Name searches find runs whose stops the holder accepted and count them as ended. Peer records can carry the
+    holder's optional `stop_pending` field for this and for DAPI-13.
 12. **DAPI-12** The daemon where a request enters establishes the caller; the daemon holding the agent checks
     permissions before it acts. With YOLO off an agent reaches its own creation tree; with YOLO on, every agent.
     A managed agent reads YOLO at start and resume; a Guest keeps the value it read when it joined.
 13. **DAPI-13** `agent.list` defaults to the reachable scope. `local` uses no SSH; `machine` asks one machine, can
     wake it, and fails the call when that machine fails; reachable asks the machines it can reach together and
     lists each failed machine beside the records. The Shell and MCP lists hide runs whose holder accepted a
-    stop. The editor still sees those runs, as do the `agents` watch and exact `agent.inspect`.
+    stop, and `agent.inspect` shows such a run to them as ended by that stop, with its `stopped_by` (LIFE-15).
+    The editor still sees those runs as they are, as does the `agents` watch.
 14. **DAPI-14** Only some queries wake sleeping machines: a person's status, CLI list and resume list, a model's
     agent list, and any query that names one machine. A person's or an editor's agent list leaves them asleep.
 15. **DAPI-15** Only a saved `machine.connect` (the Shell's `machine add`), `agent.start` on a machine and
@@ -226,15 +227,23 @@ Each detail below belongs to the rule named at its end.
   holder gives it to a Terminal only, after a live read, and `title` still describes the terminal. (DAPI-13,
   DAPI-17)
 - `internal.agent_records` carries optional `stop_pending` on an accepted run. A newer caller uses it to omit
-  the run from public lists and name lookups. A 0.0.2 or 0.0.3 holder omits the hint and a list requested at
-  an older daemon still shows the run through exit. An older intermediary can forward the hint to a newer
-  caller. The editor keeps the real run record. (DAPI-11, DAPI-13)
+  the run from public lists and to count it as ended in name lookups. A 0.0.2 or 0.0.3 holder omits the hint
+  and a list requested at an older daemon still shows the run through exit. An older intermediary can forward
+  the hint to a newer caller. The editor keeps the real run record. A 0.0.4 holder refuses a resume of a run
+  whose stop it accepted, and the Shell says the agent is stopping; a newer holder waits for that stop and then
+  resumes the agent. (DAPI-11, DAPI-13, SHELL-14)
 - `AgentInfo.session_name` is a new optional field: it is left out while the record has no name, and decoders of
   Facade Framework 0.0.1 and 0.0.2 ignore it. Every other shape is unchanged; `AgentListEntry`,
   `AgentLookupCandidate`, `ResumeCandidate` and `InspectResult` already had the field. The holder
   fills these fields from the same committed launch details it uses to project each agent.
   Active peer records still carry the outer `AgentLookupCandidate.session_name` used by released peers.
   (DAPI-17, DAPI-22)
+- `StateDetail.stopped_by` and `InspectResult.stopped_by` are new optional fields. With `how: stopped`,
+  `stopped_by` names the stop's caller: `{kind: agent, machine_id, agent_id}`, `{kind: command_line}` or
+  `{kind: vs_code}`. `InspectResult.stopped_by` shows it as `started_by` shows the start, an agent by its address
+  as the answering machine shows it. Both are left out when the caller is not known: a stop that a replaced daemon
+  accepted, or one that Facade Framework 0.0.4 or earlier saved. Decoders of Facade Framework 0.0.1 to 0.0.4 and
+  the Facade Extension ignore them. (LIFE-15)
 - State can come from the CLI's own Program Status Protocol reports (OSC 7501) or from recognized screens. A wait's
   detail can name a permission, a question or authentication. `said` records the latest observed submission with
   its sender. (DAPI-19)
@@ -254,6 +263,10 @@ Each detail below belongs to the rule named at its end.
 - `worktree` names a new branch created from `HEAD`. Set `folder_is_default` for an implicit folder, so a remote
   start uses the executing machine's default. The result gives the agent and any prompt receipt; a worktree error
   can name a surviving branch or path in `details.kept`. (DAPI-20)
+- A start or resume result sets `outside_desktop` while the agent's machine runs Facade Framework on Windows in a
+  login without a desktop: `signed_out` where its account had no signed-in desktop session as the services
+  started, `task_failed` where the desktop task of NET-56 failed. The Shell and `start_agent` then warn
+  (START-65). A client gives no warning for a value it does not know; earlier builds leave the field out.
 - A scoped stop also reports each machine's outcome. A new Shell can return on `stop_accepted`. Older Shells
   and the editor's explicit Stop Agent command wait for the final response. On window close, Facade Extension
   waits on that connection for the complete admission result of its one request or its final response, within the
@@ -276,12 +289,13 @@ Each detail below belongs to the rule named at its end.
 - A delivery failure after inbox admission is reported as a Facade Framework message to a live, authenticated agent
   sender. A replay, and a pending send across a takeover, keep the original send's notification decision.
   A forwarding hop that only relays keeps `wait_for`. (DAPI-25, DAPI-26)
-- A command address can also be written `c42` on the recipient's machine, or with the legacy `#c` prefix; for a new
-  send a numbered command address wins over an agent name. The holder checks the original request and the replying
-  actor; an authenticated peer hands the reply to the origin with `internal.command_reply`. The reply's receipt shows
-  the canonical address in `message.to`. The waiting Shell gets `reply: {reference, text}` after confirmed
-  delivery; a wait that expires after delivery returns `reply_timeout`. A verified MCP actor waits in its own inbox
-  instead. (DAPI-27)
+- A command address can also be written `c42` on the recipient's machine, or with the legacy `#c` prefix; for a new send
+  a numbered command address wins over an agent name, so a start or rename refuses a name of that form, as it refuses
+  every name that reads as a number or an address ([LIFE-9](../lifecycle.md#rules)). The holder checks the original
+  request and the replying actor; an authenticated peer hands the reply to the origin with `internal.command_reply`. The
+  reply's receipt shows the canonical address in `message.to`. The waiting Shell gets `reply: {reference, text}` after
+  confirmed delivery; a wait that expires after delivery returns `reply_timeout`. A verified MCP actor waits in its own
+  inbox instead. (DAPI-27)
 - `from` is `command_line` or `facade` for those senders, and `from_name` shows `command line` or `Facade` where a
   display name is given; neither takes a reply. (DAPI-27)
 - A request ID outside its hour, or a different one, may run again. The Shell gives an explicit wait call the same
@@ -559,7 +573,7 @@ Each detail below belongs to the rule named at its end.
 | --- | --- | --- | --- | --- |
 | DAPI-1 | WHEN `FACADE_HOME` is unset or empty, THE Shell and relay MUST use their installation's home, else `.facade` in `HOME` or `USERPROFILE`; THE daemon MUST listen on the socket or pipe named by the home key. | `framework/crates/base/src/paths.rs` `facade_home`, `installed_facade_home`; `framework/crates/base/src/platform/socket_paths.rs` `daemon_socket_for` | `framework/tests/tests/guests.rs` `the_installed_shell_and_relay_select_their_own_facade_home` | implemented |
 | DAPI-2 | THE home key MUST be the first five bytes of SHA-256 of the home path's UTF-8 (invalid bytes as U+FFFD), as ten lowercase hex digits. | `framework/crates/base/src/paths.rs` `home_key` | `framework/tests/tests/guests.rs` `an_installed_relay_reaches_an_existing_home_with_repeated_separators` | implemented |
-| DAPI-3 | IF a peer of another user connects, THEN THE daemon MUST refuse it; WHEN a Facade Framework Windows client opens the pipe, THE client MUST refuse a server process of another user. | `framework/crates/base/src/platform/service.rs` `peer`; `framework/crates/base/src/platform/socket_paths/windows.rs` `refuse_other_user` | none | implemented |
+| DAPI-3 | IF a peer of another user connects, THEN THE daemon MUST refuse it; WHEN a Facade Framework Windows client opens the pipe, THE client MUST refuse a server process of another user. | `framework/crates/base/src/platform/socket_paths.rs` `socket_dir`; `framework/crates/base/src/platform/sockets/windows.rs` `owner_only_pipe`; `framework/crates/base/src/platform/socket_paths/windows.rs` `refuse_other_user` | `framework/crates/base/src/platform/socket_paths.rs` `tests::dapi_3_the_socket_folder_lets_in_its_own_user_alone`; Windows: `framework/crates/base/src/platform/sockets/windows.rs` `tests::sec_14_service_pipe_admits_the_account_sid_alone`, `framework/crates/base/src/platform/socket_paths/windows.rs` `tests::dapi_3_a_client_refuses_a_pipe_another_user_serves` | implemented |
 | DAPI-4 | WHEN a client starts the daemon with `facade daemon --detach`, THE daemon MUST accept connections only after recovery; WHILE no agent, client, open machine session or other work remains for 30 seconds, THE daemon MUST exit; WHILE a machine session is open, THE daemons at both ends MUST count it as work. | `framework/crates/facade/src/daemon_client.rs` `detach`; `framework/crates/daemon/src/lifecycle/mod.rs` `IDLE_EXIT_DELAY`, `Work::MachineSession`; `framework/crates/daemon/src/network/session.rs` `Peer::open`, `Peer::close` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive`; `framework/crates/daemon/src/network/session/tests.rs` `an_open_session_is_its_daemons_work_until_its_idle_close`; `framework/tests/tests/machines.rs` `a_foreground_connection_keeps_both_daemons_awake_until_it_closes` | implemented |
 | DAPI-5 | IF a request line exceeds 64 MiB with its newline, THEN THE daemon MUST answer `capacity_exceeded` with a null ID and close the connection. | `framework/crates/base/src/line.rs` `MAX_LINE_BYTES` | `framework/tests/tests/protocol.rs` `malformed_requests_get_json_rpc_errors_and_oversized_lines_close_connection` | implemented |
 | DAPI-6 | WHEN a request carries an ID, THE daemon MUST answer once with that ID and exactly one of `result` or `error`; THE daemon MUST NOT answer a notification. WHEN a stop has a complete admission result, THE daemon MUST send one `stop_accepted` notice for the outstanding call. | `framework/crates/base/src/protocol/api_v1/frame.rs` `parse_request`; `framework/crates/daemon/src/server/connection.rs` `request`; `framework/crates/daemon/src/network/session.rs` | `framework/tests/tests/protocol.rs` `calls_return_only_the_correlated_result_or_error`; `framework/crates/daemon/src/network/session/tests.rs` `dapi_6_stop_progress_only_reaches_its_outstanding_call` | implemented |
@@ -567,9 +581,9 @@ Each detail below belongs to the rule named at its end.
 | DAPI-8 | WHEN `hello` succeeds, THE daemon MUST list the operations and topics of the client kind. IF failed project configuration restores have recovery copies, THE daemon MUST report them as `project_restore_warnings` only in the local Terminal hello (STORE-16). IF a request precedes `hello` or names an unknown method, operation or topic, THEN THE daemon MUST refuse it. | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `operation_names`, `topic_names`; `framework/crates/daemon/src/service.rs` `Daemon::hello` | `framework/tests/tests/protocol.rs` `requests_require_hello_and_reject_unknown_methods_operations_and_topics`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it` | implemented |
 | DAPI-9 | IF arguments hold an unknown field or discriminant, THEN THE daemon MUST answer `invalid_argument` before the operation runs. | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `decode_call` | `framework/crates/base/tests/guide_examples.rs` `forwarded_start_receipt_has_strict_references_and_size`; `framework/tests/tests/protocol.rs` `a_start_with_no_cli_or_no_terminal_size_is_an_invalid_argument` | implemented |
 | DAPI-10 | WHEN a target is a selector, THE daemon MUST read it as an agent number before a name, MUST accept the legacy `#` prefix and MUST NOT read a bare decimal as an agent number. | `framework/crates/base/src/protocol/address/selector.rs` `parse_agent_address` | `framework/tests/tests/commands.rs` `commands_resolve_agent_ids_numbers_and_names`; `framework/crates/base/src/protocol/address.rs` `id_selectors_are_the_shortest_that_select_one_machine` | implemented |
-| DAPI-11 | WHEN a name or unqualified number matches no single eligible agent, THE daemon MUST answer `ambiguous_reference` with candidates or `not_found` naming the machines it did not search; running agents MUST win over ended ones. | `framework/crates/daemon/src/network_operations.rs` `addressed_agent`, `name_unsearched`; `framework/crates/daemon/src/records.rs` `lookup_matches` | `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_names_the_sleeping_machines_it_skipped` | implemented |
+| DAPI-11 | WHEN a name or unqualified number matches no single eligible agent, THE daemon MUST answer `ambiguous_reference` with candidates or `not_found` naming the machines it did not search; running agents MUST win over ended ones and over runs whose stop was accepted. | `framework/crates/daemon/src/network_operations.rs` `addressed_agent`, `name_unsearched`; `framework/crates/daemon/src/records.rs` `lookup_matches`, `LookupCandidate::running` | `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_names_the_sleeping_machines_it_skipped` | implemented |
 | DAPI-12 | WHEN an operation reaches the agent's holder, THE holder MUST check the caller's creation-tree root and YOLO before acting; THE daemon MUST read YOLO at each managed launch and at a Guest's first tool call. | `framework/crates/daemon/src/machine_service.rs` `agent_caller`; `framework/crates/daemon/src/service.rs` `agent_operation` | `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
-| DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query reachable machines in parallel and return their statuses; WHEN the scope is `local`, THE daemon MUST NOT use SSH; WHEN the named machine fails, THE call MUST fail. Shell and MCP lists omit accepted stops, while the editor list keeps actual run states. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones`; `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once` | implemented |
+| DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query reachable machines in parallel and return their statuses; WHEN the scope is `local`, THE daemon MUST NOT use SSH; WHEN the named machine fails, THE call MUST fail. Shell and MCP lists omit accepted stops and `agent.inspect` shows them to Shell and MCP callers as ended by that stop, with its `stopped_by`, while the editor keeps actual run states. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents`; `framework/crates/daemon/src/service.rs` `Daemon::inspect` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones`; `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`; `framework/tests/tests/resume.rs` `shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes` | implemented |
 | DAPI-14 | WHEN a query runs, THE daemon MUST wake sleeping machines only for a Terminal's status, CLI list and resume list, an MCP actor's agent list, and a query naming one machine. | `framework/crates/daemon/src/network_operations.rs` `Query::wakes` | `framework/crates/daemon/src/network_operations.rs` `a_query_wakes_the_machines_for_a_person_or_a_model_s_list` | implemented |
 | DAPI-15 | THE daemon MUST install or upgrade Facade Framework on a machine only for a saved `machine.connect`, `agent.start` there and `agent.resume` onto it, over the direct connection; a temporary `machine.connect`, a query and a repeated start's receipt read MUST only wake; IF a woken machine has no installation, THEN THE daemon MUST answer `not_found` with `unreached: not_installed`. | `framework/crates/daemon/src/machine_service.rs` `ensure_machine_route`, `ensure_route_to_run`; `framework/crates/daemon/src/network_operations.rs` `forward_start_receipt` | `framework/tests/tests/machines.rs` `status_wakes_saved_machines_without_installing`, `a_query_that_names_a_machine_installs_nothing`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it`, `a_foreground_connection_installs_nothing` | implemented |
 | DAPI-16 | WHILE an awake machine has not answered a Terminal's `cli.list` or resume list for 10 seconds, THE daemon MUST answer `unavailable` or name the machine as unanswered. | `framework/crates/daemon/src/network_operations.rs` `LIST_DEADLINE` | `framework/tests/tests/machines.rs` `resume_lists_other_machines_when_one_session_stops_answering` | implemented |
@@ -748,12 +762,7 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 
 ### Inconsistencies and open questions
 
-- DAPI-3 has no test for refusing another user's peer. Effect: a regression would expose a home to another local
-  user. Options: a Unix scenario with a second user in CI, or a unit test of `peer`.
 - DAPI-26 has no direct test of the 300 and 30 second caps. Options: a scenario with a fake clock, or a unit test of
   `terminal_send_window`.
 - DAPI-41 is a policy, not code: nothing checks the three-month window. Options: record each replaced version and
   its release date beside `SUPPORTED_API_VERSIONS`, or leave it to release review.
-- Comments in `framework/crates/relay/src/socket.rs` and `framework/crates/base/src/platform/socket_paths.rs` still
-  point at the removed `framework/protocol/DAEMON.md` and "the daemon protocol's guide". Effect: a reader is sent to a
-  missing file. Option: point them at this file.

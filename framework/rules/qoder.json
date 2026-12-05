@@ -3,7 +3,7 @@
 	"display_name": "Qoder",
 	"program": "qoder",
 	"arguments": {
-		"reserved": ["--permission-mode", "--yolo", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--continue", "-c", "--resume", "-r", "--resume-session-at", "--resume-drops-turn", "--session-id", "--fork-session", "--no-session-persistence", "--list-sessions", "--delete-session", "--cwd", "-w", "--workspace", "--worktree", "--remote", "--remote-session", "--print", "-p", "--prompt", "--prompt-interactive", "-i", "--model", "-m", "--reasoning-effort", "--mcp-config", "--strict-mcp-config", "--version", "-v", "--help", "-h"],
+		"reserved": ["--permission-mode", "--yolo", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--continue", "-c", "--resume", "-r", "--resume-session-at", "--resume-drops-turn", "--session-id", "--fork-session", "--no-session-persistence", "--list-sessions", "--delete-session", "--cwd", "-w", "--workspace", "--worktree", "--remote", "--remote-session", "--print", "-p", "--prompt", "--prompt-interactive", "-i", "--model", "-m", "--reasoning-effort", "--mcp-config", "--strict-mcp-config", "--version", "-v", "--help", "-h"], "flags": ["--continue", "-c", "--fork-session"],
 		"clusters": ["-i", "-m", "-n", "-o", "-p", "-r", "-w"],
 		"required": ["--add-dir", "--agent", "--agents", "--allowed-mcp-server-names", "--allowed-tools", "--append-system-prompt", "--attachment", "--config-dir", "--context-window", "--cwd", "--delete-session", "--disallowed-tools", "--input-format", "--max-output-tokens", "--max-turns", "--mcp-config", "--model", "--name", "--output-format", "--output-style", "--permission-mode", "--prompt-interactive", "--reasoning-effort", "--resume-drops-turn", "--resume-session-at", "--session-id", "--setting-sources", "--settings", "--system-prompt", "--tools", "--workspace", "-i", "-m", "-n", "-o", "-w"],
 		"variadic": ["--add-dir", "--allowed-mcp-server-names", "--allowed-tools", "--attachment", "--disallowed-tools", "--tools"]
@@ -39,13 +39,14 @@
 	"paste": {
 		"bracketed": true,
 		"enter_ms": 80,
+		"retry_submit_ms": 0,
 		"retry_undrawn": true,
 		"placeholders": [
 			{ "pattern": "^\\[Pasted Text: (\\d+) chars?(?: #\\d+)?\\]$", "count": "utf16", "spaced": true },
 			{ "pattern": "^\\[Pasted Text: (\\d+) lines?(?: #\\d+)?\\]$", "count": "lines", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--resume-drops-turn", "--remote-session"] },
 	"mcp": { "native_relay_chain": [] },
 	"status": {
 		"mechanism": "composer",

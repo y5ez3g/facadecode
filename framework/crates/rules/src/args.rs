@@ -13,6 +13,7 @@ use serde::Deserialize;
 /// | field | what it lists |
 /// |---|---|
 /// | `reserved` | the options Facade Framework sets or decides itself, in all their spellings |
+/// | `flags` | options that take no value, `--continue`: the next argument is never theirs |
 /// | `standalone` | options only a standalone launch takes, and what a managed run needs that they turn off |
 /// | `exits` | options the CLI looks for before its others, wherever they stand, to print and exit |
 /// | `attached` | reserved short options that take a value glued on, `-mgpt-5` |
@@ -26,6 +27,8 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub struct ArgsGrammar {
     pub reserved: Vec<String>,
+    #[serde(default)]
+    pub flags: Vec<String>,
     #[serde(default)]
     pub standalone: Option<Standalone>,
     #[serde(default)]
@@ -202,25 +205,27 @@ impl ArgsGrammar {
             Refused::Option { index, option } => (
                 index,
                 format!(
-                    "{setting}[{index}] is {option}, which Facade sets or decides itself; remove it"
+                    "{setting}[{index}] is {option}, which Facade Framework manages. Remove this argument"
                 ),
             ),
             Refused::Standalone { index, option } => (
                 index,
                 format!(
-                    "{setting}[{index}] is {option}, which is for a standalone launch: a managed \
-                     run needs {needs}; remove it"
+                    "{setting}[{index}] is {option}, which is for a standalone launch. A managed \
+                     run requires {needs}. Remove this argument"
                 ),
             ),
             Refused::Key { index, key } => (
                 index,
-                format!("{setting}[{index}] sets {key}, which Facade sets itself; remove it"),
+                format!(
+                    "{setting}[{index}] sets {key}, which Facade Framework manages. Remove this argument"
+                ),
             ),
             Refused::Positional { index } => (
                 index,
                 format!(
-                    "{setting}[{index}] is not an option: Facade gives the CLI its task and folder \
-                     itself, so args holds only options and their values"
+                    "{setting}[{index}] is not an option. Facade Framework supplies the task and \
+                     working folder; args accepts only options and their values"
                 ),
             ),
         };
@@ -374,6 +379,48 @@ impl ArgsGrammar {
             }
         }
         option.unwrap_or(config)
+    }
+
+    /// `args` without each of `options` and its value, in every spelling the CLI reads, and
+    /// without a run of short options that holds one. Where the first argument that is no option's
+    /// is one of `subcommands`, it goes too, with the next argument that is no option's. Nothing after
+    /// the end of the options goes (START-64).
+    pub fn without(
+        &self,
+        args: &[String],
+        options: &[String],
+        subcommands: &[String],
+    ) -> Vec<String> {
+        let mut kept = Vec::new();
+        let mut first = true;
+        let mut names_session = false;
+        for Piece { index, span, kind } in self.read(args) {
+            let left_out = match kind {
+                Kind::Option {
+                    written: Written::Run,
+                    ..
+                } => self.named_in_run(&args[index], options).is_some(),
+                Kind::Option { name, .. } => options.iter().any(|each| self.is_option(&name, each)),
+                Kind::Positional if names_session => {
+                    names_session = false;
+                    true
+                }
+                Kind::Positional if first => {
+                    first = false;
+                    names_session = subcommands.contains(&args[index]);
+                    names_session
+                }
+                Kind::End => {
+                    kept.extend_from_slice(&args[index..]);
+                    break;
+                }
+                Kind::Positional | Kind::Override { .. } => false,
+            };
+            if !left_out {
+                kept.extend_from_slice(&args[index..index + span]);
+            }
+        }
+        kept
     }
 
     /// The index of the `--` that ends the options of `args`, else their length.
@@ -548,10 +595,13 @@ impl ArgsGrammar {
         }
     }
 
-    /// `name`, alone in the argument at `at`, with the arguments after it that are its value: the
-    /// next one whatever it is for an option that takes any, then those that are no option, one
-    /// at most unless the option is variadic.
+    /// `name`, alone in the argument at `at`, with the arguments after it that are its value: none
+    /// for a flag, the next one whatever it is for an option that takes any, then those that are
+    /// no option, one at most unless the option is variadic.
     fn read_apart(&self, args: &[String], at: usize, name: &str) -> (usize, Kind) {
+        if self.flags.iter().any(|flag| self.is_option(name, flag)) {
+            return (1, option(name.to_string(), Written::Alone, Vec::new()));
+        }
         let limit = if self.variadic.iter().any(|each| self.is_option(name, each)) {
             usize::MAX
         } else {
@@ -849,16 +899,16 @@ mod tests {
         assert_eq!(
             problems("pi", &["--model", "m", "--no-extensions"]),
             [
-                "clis.pi.args[0] is --model, which Facade sets or decides itself; remove it",
-                "clis.pi.args[2] is --no-extensions, which is for a standalone launch: a managed \
-                 run needs its built-in MCP extension; remove it"
+                "clis.pi.args[0] is --model, which Facade Framework manages. Remove this argument",
+                "clis.pi.args[2] is --no-extensions, which is for a standalone launch. A managed \
+                 run requires its built-in MCP extension. Remove this argument"
             ]
         );
         assert_eq!(
             problems("omp", &["--trusted-extension=./mine.mjs"]),
             [
-                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch: a \
-                 managed run needs its session extension; remove it"
+                "clis.omp.args[0] is --trusted-extension, which is for a standalone launch. A \
+                 managed run requires its session extension. Remove this argument"
             ]
         );
     }
@@ -1061,6 +1111,74 @@ mod tests {
 
     /// A refused argument is said by its place and option or key, never a value that may be a
     /// secret; an empty string is an argument too: an option's value, else no option's.
+    fn replayable(cli: &str, words: &[&str]) -> Vec<String> {
+        let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        crate::find(cli).unwrap().unwrap().replayable(&words)
+    }
+
+    /// START-64: a start's words keep all but the CLI's own choice of a session, read as the CLI
+    /// reads it: an option with its value in each spelling, a flag without one, a run of short
+    /// options that holds one, and a subcommand with the session it names. After `--`, or as a
+    /// task, the same words stay.
+    #[test]
+    fn a_session_the_words_choose_is_left_out_as_its_cli_reads_it() {
+        let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let glued = format!("-r{id}");
+        let attached = format!("-s{id}");
+        let equals = format!("--resume={id}");
+        let prompt = "What did we discuss?";
+        for (cli, words, kept) in [
+            ("claude", &["--continue", prompt][..], &[prompt][..]),
+            (
+                "claude",
+                &["--resume", id, "--model", "opus"],
+                &["--model", "opus"],
+            ),
+            (
+                "claude",
+                &["--resume", "--model", "opus"],
+                &["--model", "opus"],
+            ),
+            ("claude", &[glued.as_str()], &[]),
+            ("claude", &["--fork-session", "--session-id", id], &[]),
+            ("codex", &["resume", id], &[]),
+            (
+                "codex",
+                &["-m", "gpt-5", "resume", "--last", "-c", "x=1"],
+                &["-m", "gpt-5", "-c", "x=1"],
+            ),
+            ("codex", &["resume", id, "Go on"], &["Go on"]),
+            ("codex", &["fork", "--last"], &[]),
+            (
+                "codex",
+                &["Fix the bug", "resume"],
+                &["Fix the bug", "resume"],
+            ),
+            ("codex", &["--", "resume", id], &["--", "resume", id]),
+            (
+                "muse",
+                &["--provider", "x", "resume", id],
+                &["--provider", "x"],
+            ),
+            ("agy", &["-conversation", id, "-continue"], &[]),
+            ("opencode", &[attached.as_str(), "-c"], &[]),
+            ("pi", &["--continue", prompt], &[prompt]),
+            ("pi", &["--session=x"], &["--session=x"]),
+            (
+                "kiro-cli",
+                &["--resume", "--agent", "mine"],
+                &["--agent", "mine"],
+            ),
+            ("qoder", &["-cr", id, "--model", "m"], &["--model", "m"]),
+            ("grok", &["--resume", id, "--restore-code"], &[]),
+            ("copilot", &[equals.as_str()], &[]),
+            ("omp", &["--continue", prompt], &[prompt]),
+            ("devin", &["-r", "--model", "m"], &["--model", "m"]),
+        ] {
+            assert_eq!(replayable(cli, words), kept, "{cli} {words:?}");
+        }
+    }
+
     #[test]
     fn a_refused_argument_is_said_by_its_place_never_its_value() {
         let grammar = &find("codex").unwrap().unwrap().arguments;
@@ -1073,9 +1191,9 @@ mod tests {
         assert_eq!(
             grammar.problems(&args, "clis.codex.args"),
             [
-                "clis.codex.args[0] sets model, which Facade sets itself; remove it",
-                "clis.codex.args[2] is not an option: Facade gives the CLI its task and folder \
-                 itself, so args holds only options and their values"
+                "clis.codex.args[0] sets model, which Facade Framework manages. Remove this argument",
+                "clis.codex.args[2] is not an option. Facade Framework supplies the task and \
+                 working folder; args accepts only options and their values"
             ]
         );
         assert!(refused("claude", &["--append-system-prompt", ""]).is_empty());

@@ -125,6 +125,16 @@ fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
 }
 
 impl Configured {
+    /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
+    /// session, which the CLI still gets at start (START-64).
+    pub(crate) fn saved_options(&self) -> LaunchOptions {
+        let mut options = self.options.clone();
+        if let Some(rule) = self.rule {
+            options.args = rule.replayable(&options.args);
+        }
+        options
+    }
+
     /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
     /// (a worktree it asks for: SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry
     /// or its type names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45).
@@ -222,7 +232,10 @@ pub(crate) fn check_session(configured: &Configured, session: &str) -> Result<()
     match configured.rule {
         Some(rule) if rule.resume_args(session).is_some() => Ok(()),
         _ => {
-            let message = format!("{} does not resume sessions", configured.cli);
+            let message = format!(
+                "{} does not support resuming sessions through Facade Framework",
+                configured.cli
+            );
             Err(ErrorBody::new(Reason::Unsupported, message))
         }
     }
@@ -263,7 +276,8 @@ pub(crate) fn resume_entry(
             .map(|file| facade_base::settings::shown(&file))
             .unwrap_or_default();
         let message = format!(
-            "{} is no longer in clis of {file}, so this conversation cannot be resumed with it.",
+            "{} is no longer listed under clis in {file}. This session cannot be resumed with \
+             that CLI entry.",
             quoted(cli)
         );
         return Err(ErrorBody::new(Reason::Unavailable, message));
@@ -279,7 +293,8 @@ pub(crate) fn resume_entry(
     if runs_now.is_none_or(|now| now.cli != rule.cli) {
         let now = runs_now.map_or("a program", |now| now.display_name.as_str());
         let message = format!(
-            "{} runs {now} now, but this conversation is {}'s; it cannot be resumed with it",
+            "{} now uses {now}, but this session belongs to {}. It cannot be resumed with the \
+             current CLI entry",
             entry.setting, rule.display_name
         );
         return Err(by_entry(
@@ -382,7 +397,7 @@ async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), 
         .map_err(|error| {
             ErrorBody::new(
                 Reason::Unavailable,
-                format!("could not read this machine's login environment: {error:#}"),
+                format!("Could not read this machine's login environment: {error:#}"),
             )
         })?;
     let home = facade_base::system::home_folder_in(&env)
@@ -390,7 +405,7 @@ async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), 
         .ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
-                "this machine's login environment has no user home folder",
+                "This machine's login environment has no user home folder",
             )
         })?;
     Ok((env, home))

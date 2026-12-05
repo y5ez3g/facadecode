@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 #[cfg(windows)]
-use crate::windows::{Events, OpeningStream, Stream};
+use crate::windows::{Account, Events, OpeningStream, Stream};
 #[cfg(unix)]
 use nix::unistd::Uid;
 
@@ -19,6 +19,9 @@ use crate::startup::{self, Ticket};
 
 #[cfg(unix)]
 type OpeningStream = UnixStream;
+/// The user a daemon end must run as.
+#[cfg(unix)]
+struct Account(Uid);
 
 const PRODUCT_NAME: &str = "Facade";
 const HOME_KEY_REPORT: &str = "facade-startup-home-key ";
@@ -91,6 +94,22 @@ impl OpeningLink {
         installation: Option<&Path>,
         until: Option<Instant>,
     ) -> io::Result<OpeningLink> {
+        #[cfg(unix)]
+        let account = Account(Uid::current());
+        #[cfg(windows)]
+        let account = Account::current().map_err(|err| cannot_reach(socket, &err))?;
+        Self::open_as(&account, socket, hello, startup, installation, until)
+    }
+
+    /// [`OpeningLink::open`], to a daemon end that must run as `account`: the relay's own (SEC-15).
+    fn open_as(
+        account: &Account,
+        socket: &Path,
+        hello: &RelayHelloParams,
+        startup: Option<(&Path, &Ticket)>,
+        installation: Option<&Path>,
+        until: Option<Instant>,
+    ) -> io::Result<OpeningLink> {
         let at = socket.display();
         let fail = |what: String| io::Error::other(what);
         // Its kind tells the relay whether anyone listens there.
@@ -98,15 +117,10 @@ impl OpeningLink {
         #[cfg(unix)]
         let connection = UnixStream::connect(socket);
         #[cfg(windows)]
-        let connection = OpeningStream::connect(socket, until);
-        let mut stream = connection.map_err(|err| {
-            io::Error::new(
-                err.kind(),
-                format!("cannot reach {PRODUCT_NAME} at {at}: {err}"),
-            )
-        })?;
+        let connection = OpeningStream::connect(socket, until, account);
+        let mut stream = connection.map_err(|err| cannot_reach(socket, &err))?;
         #[cfg(unix)]
-        verify_peer_user(&stream, socket)?;
+        verify_peer_user(&stream, socket, account.0)?;
         if let Some((framework, expected)) = startup {
             #[cfg(unix)]
             let pid = peer_pid(&stream)?;
@@ -115,7 +129,7 @@ impl OpeningLink {
             if !expected.lock_matches(framework, pid) {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
-                    "the daemon at the socket differs from the startup candidate",
+                    "The daemon at the socket differs from the startup candidate",
                 ));
             }
         }
@@ -140,9 +154,11 @@ impl OpeningLink {
             stream.set_write_timeout(Some(left))?;
         }
         crate::perf::perf_mark!("c4.relay.hello", crate::perf::agent());
-        stream
-            .write_all(&hello.to_line())
-            .map_err(|err| fail(format!("cannot say hello to {PRODUCT_NAME} at {at}: {err}")))?;
+        stream.write_all(&hello.to_line()).map_err(|err| {
+            fail(format!(
+                "Could not initialize the connection to {PRODUCT_NAME} at {at}: {err}"
+            ))
+        })?;
         let (lines, response) = read_hello_response(&mut stream, socket, until)?;
         crate::perf::perf_mark!("c4.relay.hello_answer", crate::perf::agent());
         if jsonrpc::read(&response)
@@ -153,7 +169,7 @@ impl OpeningLink {
         {
             let said = String::from_utf8_lossy(&response);
             return Err(fail(format!(
-                "{PRODUCT_NAME} at {at} refused the hello: {}",
+                "{PRODUCT_NAME} at {at} rejected the initial connection request: {}",
                 said.trim_end()
             )));
         }
@@ -165,7 +181,7 @@ impl OpeningLink {
             if !expected.lock_matches(framework, pid) {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
-                    "the daemon changed while the relay was saying hello",
+                    "The daemon changed during the initial connection request",
                 ));
             }
         }
@@ -204,7 +220,7 @@ impl OpeningLink {
             if !expected.lock_matches(framework, pid) || expected.expired() {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
-                    "the startup socket no longer belongs to the current candidate",
+                    "The startup socket no longer belongs to the current candidate",
                 ));
             }
         }
@@ -265,7 +281,7 @@ impl DaemonLink {
 fn installation_changed() -> io::Error {
     io::Error::new(
         io::ErrorKind::ConnectionAborted,
-        "the daemon at the socket does not hold this installation's lock",
+        "The daemon at the socket does not hold this installation's lock",
     )
 }
 
@@ -277,7 +293,11 @@ pub(crate) struct StartReport {
 /// The Shell launcher beside this relay.
 pub(crate) fn facade_program() -> io::Result<PathBuf> {
     std::env::current_exe()
-        .map_err(|err| io::Error::other(format!("cannot find facade-mcp's own folder: {err}")))
+        .map_err(|err| {
+            io::Error::other(format!(
+                "Could not locate the facade-mcp program folder: {err}"
+            ))
+        })
         .map(|program| {
             program.with_file_name(if cfg!(windows) {
                 "facade.exe"
@@ -310,20 +330,20 @@ pub(crate) fn start_facade(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|err| io::Error::other(format!("cannot run {}: {err}", program.display())))?;
+        .map_err(|err| io::Error::other(format!("Could not run {}: {err}", program.display())))?;
     let mut stdout = String::new();
     let read = child
         .stdout
         .take()
-        .ok_or_else(|| io::Error::other("missing startup output pipe"))?
+        .ok_or_else(|| io::Error::other("Missing startup output pipe"))?
         .take(16 * 1024 + 1)
         .read_to_string(&mut stdout);
     let status = child.wait().map_err(|err| {
-        io::Error::other(format!("could not wait for {}: {err}", program.display()))
+        io::Error::other(format!("Could not wait for {}: {err}", program.display()))
     })?;
     read.map_err(|err| {
         io::Error::other(format!(
-            "could not read {}'s startup report: {err}",
+            "Could not read the startup response from {}: {err}",
             program.display()
         ))
     })?;
@@ -352,7 +372,9 @@ pub(crate) fn start_facade(
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             {
-                return Err(io::Error::other("invalid Facade startup home key"));
+                return Err(io::Error::other(
+                    "Invalid Facade Framework startup home key",
+                ));
             }
             Ok(crate::socket::socket_for_key(key))
         })
@@ -370,12 +392,22 @@ fn peer_pid(stream: &UnixStream) -> io::Result<u32> {
     let pid = getsockopt(stream, sockopt::PeerCredentials)?.pid();
     #[cfg(target_os = "macos")]
     let pid = getsockopt(stream, sockopt::LocalPeerPid)?;
-    u32::try_from(pid).map_err(|_| io::Error::other("the daemon socket has no peer process"))
+    u32::try_from(pid).map_err(|_| io::Error::other("The daemon socket has no peer process"))
 }
 
-/// The relay may send its hello only to a process running as its own user.
+fn cannot_reach(socket: &Path, err: &io::Error) -> io::Error {
+    io::Error::new(
+        err.kind(),
+        format!(
+            "Could not reach {PRODUCT_NAME} at {}: {err}",
+            socket.display()
+        ),
+    )
+}
+
+/// The relay may send its hello only to a process running as `account`, its own user.
 #[cfg(unix)]
-fn verify_peer_user(stream: &UnixStream, socket: &Path) -> io::Result<()> {
+fn verify_peer_user(stream: &UnixStream, socket: &Path, account: Uid) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     let user = {
         use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
@@ -386,12 +418,12 @@ fn verify_peer_user(stream: &UnixStream, socket: &Path) -> io::Result<()> {
     let at = socket.display();
     let user = user.map_err(|err| {
         io::Error::other(format!(
-            "cannot tell whose {PRODUCT_NAME} is at {at}: {err}"
+            "Could not identify the owner of {PRODUCT_NAME} at {at}: {err}"
         ))
     })?;
-    if user != Uid::current() {
+    if user != account {
         return Err(io::Error::other(format!(
-            "the {PRODUCT_NAME} at {at} is another user's"
+            "The {PRODUCT_NAME} instance at {at} belongs to another user account"
         )));
     }
     Ok(())
@@ -400,6 +432,74 @@ fn verify_peer_user(stream: &UnixStream, socket: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::RelayHelloParams;
+
+    /// SEC-15: the relay says nothing, not even its hello with the CLI's environment, to a daemon
+    /// end that runs as another user. Naming another user as the relay's makes the test's own
+    /// listener another user's.
+    #[cfg(unix)]
+    #[test]
+    fn sec_15_the_relay_says_nothing_to_another_user_s_daemon() -> std::io::Result<()> {
+        use std::io::{self, BufRead, BufReader};
+        use std::os::unix::net::UnixListener;
+        use std::path::PathBuf;
+        use std::time::{Duration, Instant};
+
+        use nix::unistd::Uid;
+
+        use super::{Account, OpeningLink};
+
+        struct Folder(PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        // A short path: a socket's must stay within 103 bytes.
+        let folder = std::env::temp_dir().join(format!("facade-relay-{}", std::process::id()));
+        let folder = Folder(folder);
+        let _ = std::fs::remove_dir_all(&folder.0);
+        std::fs::create_dir(&folder.0)?;
+        let socket = folder.0.join("d");
+        let listener = UnixListener::bind(&socket)?;
+        // The daemon end's first line, or all it heard before the relay closed the connection.
+        // The relay's deadline bounds the wait.
+        let heard = || -> io::Result<Vec<u8>> {
+            let (stream, _) = listener.accept()?;
+            let mut line = Vec::new();
+            BufReader::new(stream).read_until(b'\n', &mut line)?;
+            Ok(line)
+        };
+        let hello = RelayHelloParams {
+            args: vec!["--guest".into(), "codex".into()],
+            env: vec![("FACADE_TEST_VALUE".into(), "kept".into())],
+            cwd: None,
+            reconnect: false,
+        };
+        let own = Uid::current();
+        let other = Uid::from_raw(own.as_raw().wrapping_add(1));
+        for (account, admitted) in [(Account(own), true), (Account(other), false)] {
+            let until = Some(Instant::now() + Duration::from_secs(10));
+            let (said, opened) = std::thread::scope(|scope| {
+                let daemon = scope.spawn(heard);
+                let opened = OpeningLink::open_as(&account, &socket, &hello, None, None, until);
+                (daemon.join(), opened)
+            });
+            let said = said.map_err(|_| io::Error::other("the daemon end panicked"))??;
+            let Err(refused) = opened else {
+                panic!("the test's daemon end sends no response, so no link opens");
+            };
+            let (said, refused) = (String::from_utf8_lossy(&said), refused.to_string());
+            if admitted {
+                assert_eq!(said, String::from_utf8_lossy(&hello.to_line()));
+                assert!(refused.contains("closed before it responded"), "{refused}");
+            } else {
+                assert_eq!(said, "", "the relay spoke to another user's daemon");
+                assert!(refused.contains("another user"), "{refused}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_relay_sends_the_v1_hello_and_reconnect_frames() {

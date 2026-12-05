@@ -115,10 +115,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     the actor finishes the old viewer frame, logs an empty screen with fresh terminal modes,
     and applies the requested size and any supplied colors before reading the new run's output.
     The native title carries across the reset.
-  - Recovery of a running record continues its replayed screen. When recovery adopts a Keeper
-    run for an ended record with a different PID, the actor clears the replayed screen before
-    reading output and uses the replacement terminal's size when available, or the replayed size.
-    The replacement run's state reading starts without evidence from the old grid.
+  - Recovery of a running record continues its replayed screen and nudges the CLI to redraw as
+    TERM-52 says. When recovery adopts a Keeper run for an ended record with a different PID, the
+    actor clears the replayed screen before reading output and uses the replacement terminal's
+    size when available, or the replayed size. The replacement run's state reading starts without
+    evidence from the old grid.
   - An admitted Attach reports its viewer name for the life of its watch. The actor reads the CLI
     title from the terminal and restores the last title from the screen log.
   - Shared Attach uses the minimum column and row counts of live viewers with a valid capacity.
@@ -213,7 +214,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 
 `StateTracker`: which of the 8 states the agent is in, from what its CLI reports and shows and from Facade Framework's own facts.
 
-- **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, the tools' connection, how the run ended, what was last said to the agent, and the file `framework/screens/<id>/state`.
+- **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, the tools' connection, how the run ended and who asked for the stop that ended it (LIFE-15), what was last said to the agent, and the file `framework/screens/<id>/state`.
 - **Keeps:**
   - `Ended` takes priority, followed by the CLI's own `WaitingForYou` or `Error`, a question in
     place of the input box (`WaitingForYou`), and unavailable tools (`Error`). Current work reads
@@ -266,8 +267,11 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     prompt can proceed when native startup is shown and no question is open, or after the existing
     native startup deadline if it fails. The typist still checks whether it can write the prompt safely.
   - Only `keep` writes the state file, through a private temporary file and a rename. What the screen shows is read again, never kept.
+  - The state file keeps who asked for the stop beside `stopped`, so the next daemon still names them (LIFE-15). A
+    file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
+    the stopper and drop it when they save the state again.
 - **Never does:** touch the terminal; change the agent's record; publish.
-- **Interface:** `new(rule, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Screen)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
+- **Interface:** `new(rule, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Screen)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
 
 #### glyph
 

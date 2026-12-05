@@ -15,11 +15,18 @@ const QUERIES: [&str; 19] = [
     "4;9;", "4;10;", "4;11;", "4;12;", "4;13;", "4;14;", "4;15;",
 ];
 const GRAPHEME_MODE_QUERY: &[u8] = b"\x1b[?2027$p";
-/// Asks for the terminal's device attributes. Every terminal answers, and after the color replies,
-/// so the answer ends the wait.
+/// Asks for the terminal's name and version (XTVERSION). macOS Terminal implements no mode query
+/// and prints the last character of the grapheme mode query; it answers no version query and
+/// prints nothing for it. So only a terminal that reports its version is asked for the mode
+/// (TERM-43).
+const VERSION_QUERY: &[u8] = b"\x1b[>0q";
+const VERSION_REPORT: &[u8] = b"\x1bP>|";
+/// Asks for the terminal's device attributes. Every terminal answers, and after the replies to the
+/// queries before it, so the answer ends the wait, and one that comes before a version report
+/// means the terminal reports none.
 const LAST_QUERY: &[u8] = b"\x1b[c";
 /// The longest a launch waits for the answers. A nearby terminal takes a few milliseconds and one
-/// at the far end of an SSH connection a round trip.
+/// at the far end of an SSH connection a round trip, or two when it reports its version.
 const RESPONSE_TIME: Duration = Duration::from_secs(1);
 const MAX_VALUE_LEN: usize = 64;
 
@@ -51,13 +58,7 @@ impl Probe {
         };
         {
             let mut out = io::stdout().lock();
-            QUERIES[..count]
-                .iter()
-                .try_for_each(|query| write!(out, "\x1b]{query}?\x1b\\"))?;
-            if grapheme_mode {
-                out.write_all(GRAPHEME_MODE_QUERY)?;
-            }
-            out.write_all(LAST_QUERY)?;
+            out.write_all(&first_queries(count, grapheme_mode))?;
             out.flush()?;
         }
         let mut probe = Self {
@@ -73,7 +74,12 @@ impl Probe {
                     probe
                         .replies
                         .take_replies(&buf[..n], &mut probe.keys, Some(&mut probe.colors));
-                    if !probe.replies.awaiting {
+                    if probe.replies.ask_grapheme_mode() {
+                        let mut out = io::stdout().lock();
+                        out.write_all(GRAPHEME_MODE_QUERY)?;
+                        out.write_all(LAST_QUERY)?;
+                        out.flush()?;
+                    } else if !probe.replies.awaiting {
                         break;
                     }
                 }
@@ -119,12 +125,31 @@ impl Probe {
     }
 }
 
+/// The queries a probe starts with: the colors, the version when it may ask for the grapheme
+/// cluster mode, and the device attributes.
+fn first_queries(count: usize, grapheme_mode: bool) -> Vec<u8> {
+    let mut queries = Vec::new();
+    for query in &QUERIES[..count] {
+        queries.extend_from_slice(format!("\x1b]{query}?\x1b\\").as_bytes());
+    }
+    if grapheme_mode {
+        queries.extend_from_slice(VERSION_QUERY);
+    }
+    queries.extend_from_slice(LAST_QUERY);
+    queries
+}
+
 #[derive(Default)]
 pub(super) struct Replies {
     /// Whether an answer can still arrive: not after the answer to the last query.
     awaiting: bool,
     unanswered: [bool; QUERIES.len()],
     pending: Vec<u8>,
+    /// Whether the version report can still arrive: it was asked, and the device attributes have
+    /// not arrived.
+    version_pending: bool,
+    /// Whether the terminal reported its version, until the grapheme cluster mode is asked.
+    version_reported: bool,
     grapheme_mode_pending: bool,
     grapheme_mode: Option<bool>,
     /// The host can report more than eight bits per channel.
@@ -132,14 +157,25 @@ pub(super) struct Replies {
 }
 
 impl Replies {
-    fn awaiting_queries(count: usize, grapheme_mode_pending: bool) -> Self {
+    fn awaiting_queries(count: usize, grapheme_mode: bool) -> Self {
         let mut replies = Self {
             awaiting: true,
-            grapheme_mode_pending,
+            version_pending: grapheme_mode,
             ..Self::default()
         };
         replies.unanswered[..count].fill(true);
         replies
+    }
+
+    /// Whether to ask for the grapheme cluster mode now: once, after the device attributes, when a
+    /// version report came before them. Then waits for the mode and the device attributes again.
+    fn ask_grapheme_mode(&mut self) -> bool {
+        if self.awaiting || !std::mem::take(&mut self.version_reported) {
+            return false;
+        }
+        self.awaiting = true;
+        self.grapheme_mode_pending = true;
+        true
     }
 
     /// Filters one Attach read without changing the launch colors.
@@ -173,7 +209,12 @@ impl Replies {
             };
             keys.extend_from_slice(&bytes[..start]);
             bytes = &bytes[start..];
-            match reply(bytes, &self.unanswered, self.grapheme_mode_pending) {
+            match reply(
+                bytes,
+                &self.unanswered,
+                self.version_pending,
+                self.grapheme_mode_pending,
+            ) {
                 Reply::Partial => {
                     let consumed = self.pending.len() - bytes.len();
                     self.pending.drain(..consumed);
@@ -185,6 +226,11 @@ impl Replies {
                 }
                 Reply::Last { len } => {
                     self.awaiting = false;
+                    bytes = &bytes[len..];
+                }
+                Reply::Version { len } => {
+                    self.version_pending = false;
+                    self.version_reported = true;
                     bytes = &bytes[len..];
                 }
                 Reply::GraphemeMode { enabled, len } => {
@@ -268,6 +314,9 @@ enum Reply<'a> {
         enabled: Option<bool>,
         len: usize,
     },
+    Version {
+        len: usize,
+    },
     /// The device attributes.
     Last {
         len: usize,
@@ -277,9 +326,20 @@ enum Reply<'a> {
 fn reply<'a>(
     bytes: &'a [u8],
     unanswered: &[bool; QUERIES.len()],
+    version_pending: bool,
     grapheme_mode_pending: bool,
 ) -> Reply<'a> {
     const MODE_REPORT: &[u8] = b"\x1b[?2027;";
+    if version_pending {
+        if VERSION_REPORT.starts_with(bytes) {
+            return Reply::Partial;
+        }
+        if let Some(text) = bytes.strip_prefix(VERSION_REPORT) {
+            return string_reply(text, |_, len| Reply::Version {
+                len: VERSION_REPORT.len() + len,
+            });
+        }
+    }
     if grapheme_mode_pending {
         if MODE_REPORT.starts_with(bytes) {
             return Reply::Partial;
@@ -325,7 +385,12 @@ fn reply<'a>(
         }
         let prefix = query.as_bytes();
         if let Some(value) = tail.strip_prefix(prefix) {
-            return reply_value(value, slot, bytes.len() - value.len());
+            let prefix_len = bytes.len() - value.len();
+            return string_reply(value, |value, len| Reply::Color {
+                slot,
+                value,
+                len: prefix_len + len,
+            });
         }
         if prefix.starts_with(tail) {
             return Reply::Partial;
@@ -334,7 +399,9 @@ fn reply<'a>(
     Reply::Other
 }
 
-fn reply_value(value: &[u8], slot: usize, prefix_len: usize) -> Reply<'_> {
+/// A reply that ends with a printable value and BEL or ST. `done` makes it from the value and the
+/// length through the terminator.
+fn string_reply<'a>(value: &'a [u8], done: impl FnOnce(&'a [u8], usize) -> Reply<'a>) -> Reply<'a> {
     let Some(end) = value
         .iter()
         .take(MAX_VALUE_LEN + 1)
@@ -352,11 +419,7 @@ fn reply_value(value: &[u8], slot: usize, prefix_len: usize) -> Reply<'_> {
         [0x1b, b'\\', ..] => 2,
         _ => return Reply::Other,
     };
-    Reply::Color {
-        slot,
-        value: &value[..end],
-        len: prefix_len + end + terminator,
-    }
+    done(&value[..end], end + terminator)
 }
 
 fn rgb_color(value: &[u8]) -> Option<[u8; 3]> {
@@ -394,6 +457,8 @@ mod tests {
         ] {
             let mut replies = Replies::awaiting_queries(NAMED_COLORS, true);
             let mut keys = Vec::new();
+            replies.take_replies(b"\x1bP>|test(1)\x1b\\\x1b[?1;2c", &mut keys, None);
+            assert!(replies.ask_grapheme_mode());
             replies.take_replies(b"a\x1b[?2027;", &mut keys, None);
             replies.take_replies(&[status, b'$'], &mut keys, None);
             replies.take_replies(b"y\x1b[?1;2cb", &mut keys, None);
@@ -402,6 +467,40 @@ mod tests {
             assert!(!replies.awaiting);
             assert_eq!(keys, b"ab");
         }
+    }
+
+    /// TERM-43: macOS Terminal prints the last character of the mode query and reports no version,
+    /// so the mode is asked only after a version report that came before the device attributes.
+    #[test]
+    fn the_grapheme_mode_is_asked_only_after_a_version_reply() {
+        let contains = |bytes: &[u8], part: &[u8]| bytes.windows(part.len()).any(|w| w == part);
+        let first = first_queries(NAMED_COLORS, true);
+        assert!(first.ends_with(&[VERSION_QUERY, LAST_QUERY].concat()));
+        assert!(!contains(&first, GRAPHEME_MODE_QUERY));
+        let colors_only = first_queries(QUERIES.len(), false);
+        assert!(!contains(&colors_only, VERSION_QUERY));
+        assert!(!contains(&colors_only, GRAPHEME_MODE_QUERY));
+
+        // macOS Terminal answers the colors and the device attributes, and no version.
+        let mut replies = Replies::awaiting_queries(NAMED_COLORS, true);
+        let mut keys = Vec::new();
+        replies.take_replies(b"\x1b]10;rgb:0000/0000/0000\x07\x1b[?1;2c", &mut keys, None);
+        assert!(!replies.awaiting);
+        assert!(!replies.ask_grapheme_mode());
+
+        // VS Code reports its version before them, here in pieces between keys.
+        let mut replies = Replies::awaiting_queries(NAMED_COLORS, true);
+        replies.take_replies(b"a\x1bP>|xterm.js(6.1", &mut keys, None);
+        assert!(!replies.ask_grapheme_mode());
+        replies.take_replies(b".0)\x1b", &mut keys, None);
+        replies.take_replies(b"\\b\x1b[?1;2c", &mut keys, None);
+        assert!(replies.ask_grapheme_mode());
+        assert!(!replies.ask_grapheme_mode());
+        replies.take_replies(b"\x1b[?2027;2$y\x1b[?1;2cc", &mut keys, None);
+        assert_eq!(replies.grapheme_mode, Some(false));
+        assert!(!replies.awaiting);
+        assert!(!replies.ask_grapheme_mode());
+        assert_eq!(keys, b"abc");
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub fn dedicated_identity(home: &Path) -> anyhow::Result<DedicatedIdentity> {
                 .context("starting ssh-keygen to create the Facade SSH identity")?;
             ensure!(
                 status.success(),
-                "ssh-keygen could not create the Facade SSH identity"
+                "ssh-keygen could not create the Facade Framework SSH key"
             );
             os::protect_private_key(&generated)?;
             let public_key = read_identity(&generated)?;
@@ -93,13 +93,13 @@ fn read_identity(path: &Path) -> anyhow::Result<String> {
     read?;
     ensure!(
         status.success() && output.len() <= MAX_KEY_BYTES,
-        "ssh-keygen could not validate the Facade SSH identity {}",
+        "ssh-keygen could not validate the Facade Framework SSH key {}",
         path.display()
     );
     let key = PublicKey::parse(std::str::from_utf8(&output)?.trim_end_matches(['\r', '\n']))?;
     ensure!(
         key.kind == "ssh-ed25519",
-        "the Facade SSH identity must be Ed25519"
+        "The Facade Framework SSH key must use Ed25519"
     );
     Ok(key.line())
 }
@@ -115,7 +115,7 @@ impl SshKeyProof {
         let key = PublicKey::parse(&identity.public_key)?;
         ensure!(
             key.kind == "ssh-ed25519",
-            "the Facade SSH identity must be Ed25519"
+            "The Facade Framework SSH key must use Ed25519"
         );
         let fingerprint = format!(
             "SHA256:{}",
@@ -186,7 +186,7 @@ impl SshKeyProof {
             }
         }
         anyhow::bail!(
-            "OpenSSH did not prove that the dedicated Facade SSH key ({}) completed public-key authentication",
+            "OpenSSH did not confirm public-key authentication with the dedicated Facade Framework SSH key ({})",
             self.fingerprint
         )
     }

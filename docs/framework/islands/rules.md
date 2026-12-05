@@ -139,17 +139,38 @@ Rust regular expressions.
 |---|---|
 | `cli`, `display_name`, `program` | the name (same as the file), the name people know, the program on `PATH` |
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
-| `arguments` | how the CLI reads its arguments, the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
+| `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
-| `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |
-| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, and for `launch` the `new` arguments that give a new session the ID Facade Framework picks |
+| `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, and visible controls and placeholders for a pasted message |
+| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), and for `launch` the options a start may hold only with a session ID (`needs_id`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
-| `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just done, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
+| `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just finished, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
 | `mcp` | the exact process chain to the CLI's native MCP host, the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
 | `yolo` | `work` controls for native permissions, `startup` controls for unattended launches with YOLO on, optional `off_args` for explicit consent mode, and the trust question to answer |
-| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, and `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits |
+| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `burst_end_key`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break |
+
+**A session the person's words choose.** A start may choose its session with the CLI's own words: an
+existing session by ID or name, the most recent, the CLI's picker, a fork, the ID of a new session, or
+how the chosen one goes on, as Grok Build's `--restore-code`. `session.options` lists those options in
+every spelling the CLI takes, and `session.subcommands` the subcommands that do it, as Codex's `resume`
+and `fork` and Muse Code's `resume`. A subcommand counts only as the first argument that is no option's,
+and the next such argument after it names the session. The CLI gets the words unchanged and reports the
+session it opened. The words saved for a resume leave out each of these options with its value, a run of
+short options that holds one, and the subcommand with the argument that names the session. A resume
+leaves them out of the saved words again, so a record from an earlier version resumes the same way
+(START-64). How an option takes its value is read as the CLI's own parser reads it: one of
+`arguments.flags` takes none, so `--continue "What did we discuss?"` keeps its prompt; one of
+`arguments.required` takes the next argument whatever it is; any other takes `=value`, a value glued to
+one of `arguments.attached`, or else the next argument unless that starts with `-`. That last way also
+reads an option whose value may be left out, as Claude Code's `--resume [id]`: alone it opens the CLI's
+picker. For Grok Build, whose session Facade Framework names at launch, a value given to one of
+`session.options`, as `--resume <id>` or `-s <id>`, names the session: the run gets no `-s` of Facade
+Framework's and records that ID. One of `session.needs_id` without a session ID as its value, as
+`--continue`, `--fork-session`, a bare `--resume` or a session's title, would open a session Facade
+Framework cannot know, so the start is refused before the CLI runs, naming the option as the person
+wrote it (LIFE-48).
 
 **Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
 is its place in `facade`'s lists. With a rule file alone, Facade Framework starts the CLI and reads its
@@ -531,13 +552,18 @@ sign-in, sessions, trust and memory with it. The run's instructions go in `--rul
 `~/.claude.json` and Cursor's `mcp.json`; where either names a `facade` server, the run turns that
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
-session's ID and gives it with `-s` (`session.capture: launch`); a resume uses `--resume`. Grok Build
+session's ID and gives it with `-s` (`session.capture: launch`), unless the person's words name the
+session; a resume uses `--resume`. Grok Build
 replaces its first MCP connection when it starts working. Its rule enables the first catalog's 500 ms
 reconnect grace (`reconnects_on_startup`, START-46).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
-session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
-provides the path for a startup diagnostic if the managed relay is never verified. Devin reads MCP
+session in that case. Qoder starts a session on `auto` when `--model` names a model it does not list,
+and it lists a custom provider's models only from its settings files, never from `--settings`. Facade
+passes the person's model choice as given (the
+[startup spec](../spec/startup.md#inconsistencies-and-open-questions), item 25). A single `facade-mcp`
+entry named `facade` in the project's `.mcp.json` provides the path for a startup diagnostic if the
+managed relay is never verified. Devin reads MCP
 servers only from its own user file and the project's files: its `--config` carries none, and on
 Windows no variable selects its configuration folder. On every system the run's server is an entry
 the runs in a folder share in that folder's `.devin/mcp_config.local.json`, and the run's settings,

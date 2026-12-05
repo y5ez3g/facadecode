@@ -32,7 +32,8 @@ to speak of, so every other crate can depend on it and it depends on none of the
   output has drained and when recovery consumes the note.
 - `framework/bin/`: each build's `facade` and `facade-mcp` in a folder named after the build, with the
   ConPTY package in its `conpty/` on Windows, and the two launchers that point at the current
-  build: symbolic links on Unix, copies on Windows.
+  build: symbolic links on Unix, copies on Windows. On macOS, `.keeper/facade` is the program
+  every keeper starts from (START-66).
   Windows starts the daemon through the published launcher when it holds the selected image's
   bytes. Base pins the launcher under the programs lock and compares the open files. Its hold
   lasts through process creation. If the launcher is unavailable or cannot start, Base tries
@@ -422,7 +423,8 @@ The daemon and keeper types and framing, and a blocking daemon client.
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
 - **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the socket paths and the client's socket
   (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
-  (`service.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
+  (`service.rs`); on macOS, starting the keeper as its own responsible process and checking that
+  it is (`responsibility.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
   `FORK_LOCK` (`unix_process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
   thread, its completion port and wait completion packets (`io_thread.rs`); keeper lines that
   carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`descriptors.rs`);
@@ -481,12 +483,16 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The managed first line gives the reply rule for an addressed message
-  in at most 250 characters for Codex. The second line covers plain Shell messages.
+  unnumbered `🔔` notices. The managed first line holds the whole reply rule in at most 250
+  characters including client tool-name prefixes, because Codex shows only that line: when a reply is needed,
+  an address in parentheses means `send_message(to, reply_to, text)`, no address means the terminal,
+  and waiting for replies ends the turn.
   A Guest repeats 30-second reads while awaiting replies and answers a new
   message using the inbox row. A managed agent copies the sender's address and the delivered
-  message number and passes its answer as `text`. It answers a plain Shell message in its terminal.
-  It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
+  message number. It answers a message without an address in its terminal. It omits `reply_to`
+  for a new message, skips acknowledgement-only and thank-you replies unless requested, and continues work
+  that does not depend on replies. It reads its inbox with timeout 0, ends its turn to wait for replies to
+  arrive as input, and does not wait for replies inside a turn. Required replies remain pending until they arrive.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.

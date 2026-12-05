@@ -158,6 +158,18 @@ fn check_cli(
         );
     }
     let folder = real(&home.project);
+    // A trust entry names the starting folder as the start gave it, which may be through a link.
+    let trusted = |entries: Option<&Value>| {
+        entries.map(|entries| {
+            let resolved: Vec<String> = entries
+                .as_array()
+                .expect("a list of folders")
+                .iter()
+                .map(|entry| real(Path::new(entry.as_str().expect("a folder"))))
+                .collect();
+            json!(resolved)
+        })
+    };
     let overrides = overrides(args);
     let config = |key| {
         overrides
@@ -214,8 +226,8 @@ fn check_cli(
                 yolo.then_some(&json!(false))
             );
             assert_eq!(
-                settings.get("trustedWorkspaces"),
-                startup.then_some(&json!([folder]))
+                trusted(settings.get("trustedWorkspaces")),
+                startup.then_some(json!([folder]))
             );
         }
         "muse" => {
@@ -300,8 +312,8 @@ fn check_cli(
                 yolo.then_some("bypass_permissions")
             );
             assert_eq!(
-                settings["permissions"].get("trustDirectories"),
-                startup.then_some(&json!([folder]))
+                trusted(settings["permissions"].get("trustDirectories")),
+                startup.then_some(json!([folder]))
             );
             assert_eq!(settings["general"]["enableAutoUpdate"], !unattended);
             assert_eq!(settings["general"]["preferredEditor"], "vim");

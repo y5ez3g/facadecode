@@ -1,5 +1,6 @@
 //! The coordinator uses the same Shell launcher and daemon connection as the ramp.
 
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -61,6 +62,7 @@ pub(super) struct Host {
     pub reader: Reader,
     pub wire: Wire,
     owned: Vec<String>,
+    environment: Option<Vec<(OsString, OsString)>>,
 }
 
 #[derive(Debug)]
@@ -79,6 +81,14 @@ impl std::error::Error for TargetWall {}
 
 impl Host {
     pub fn open(path: &Path, workdir: &Path) -> Result<Self> {
+        Self::open_with_environment(path, workdir, None)
+    }
+
+    pub fn open_with_environment(
+        path: &Path,
+        workdir: &Path,
+        environment: Option<Vec<(OsString, OsString)>>,
+    ) -> Result<Self> {
         let home = test_home(path)?;
         let workdir = workdir
             .canonicalize()
@@ -98,7 +108,16 @@ impl Host {
                 "start with no active agents in the relay test home"
             );
         }
-        let daemon = command(&home, &workdir, &["daemon", "--detach"]).output()?;
+        let command = |args: &[&str]| {
+            let active = facade_base::paths::active_installation_home(&home);
+            command_in(
+                active.as_deref().unwrap_or(&home),
+                &workdir,
+                args,
+                environment.as_deref(),
+            )
+        };
+        let daemon = command(&["daemon", "--detach"]).output()?;
         ensure!(
             daemon.status.success(),
             "start the test daemon: {}",
@@ -117,7 +136,7 @@ impl Host {
             wire.hello["machine_id"] == reader.machine,
             "the daemon and the inbox disagree on the test machine identity"
         );
-        let selected = command(&home, &workdir, &["--version"]).output()?;
+        let selected = command(&["--version"]).output()?;
         ensure!(
             selected.status.success(),
             "read the selected Facade package version"
@@ -136,6 +155,7 @@ impl Host {
             reader,
             wire,
             owned: Vec::new(),
+            environment,
         };
         host.wire
             .output
@@ -151,19 +171,42 @@ impl Host {
         machine: Option<&str>,
         workdir: &str,
     ) -> Result<Agent> {
+        let output = self
+            .start_command(name, profile, machine, workdir)
+            .output()?;
+        self.started(profile, machine, &output)
+    }
+
+    /// `facade start -d` for one agent, to run beside other starts.
+    pub fn start_command(
+        &self,
+        name: &str,
+        profile: &str,
+        machine: Option<&str>,
+        workdir: &str,
+    ) -> Command {
         let mut args = vec!["start", "-d", "--workdir", workdir, "--name", name];
         if let Some(machine) = machine {
             args.extend(["--machine", machine]);
         }
         args.push(profile);
-        let output = self.command(&args).output()?;
+        self.command(&args)
+    }
+
+    /// The agent a [`Host::start_command`] started, which the host then stops with the rest.
+    pub fn started(
+        &mut self,
+        profile: &str,
+        machine: Option<&str>,
+        output: &std::process::Output,
+    ) -> Result<Agent> {
         ensure!(
             output.status.success(),
             "{profile} on {}: {}",
             machine.unwrap_or("local"),
-            stderr(&output).trim()
+            stderr(output).trim()
         );
-        let address = started_ref(&stdout(&output)).to_owned();
+        let address = started_ref(&stdout(output)).to_owned();
         self.owned.push(address.clone());
         let agent = self.inspect(&address)?;
         let reference = &agent["reference"];
@@ -307,7 +350,12 @@ impl Host {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        command_in(&self.shell_home, &self.workdir, args)
+        command_in(
+            &self.shell_home,
+            &self.workdir,
+            args,
+            self.environment.as_deref(),
+        )
     }
 
     pub fn pid(&self, service: &str) -> Option<i32> {
@@ -380,11 +428,19 @@ impl Drop for Host {
 
 pub(super) fn command(home: &Path, workdir: &Path, args: &[&str]) -> Command {
     let active = facade_base::paths::active_installation_home(home);
-    command_in(active.as_deref().unwrap_or(home), workdir, args)
+    command_in(active.as_deref().unwrap_or(home), workdir, args, None)
 }
 
-fn command_in(home: &Path, workdir: &Path, args: &[&str]) -> Command {
+fn command_in(
+    home: &Path,
+    workdir: &Path,
+    args: &[&str],
+    environment: Option<&[(OsString, OsString)]>,
+) -> Command {
     let mut command = Command::new(&test_binaries().facade);
+    if let Some(environment) = environment {
+        command.env_clear().envs(environment.iter().cloned());
+    }
     command
         .args(args)
         .env("FACADE_HOME", home)

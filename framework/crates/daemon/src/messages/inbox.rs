@@ -81,7 +81,9 @@ impl Messages {
     ) -> Result<T, ErrorBody> {
         read.wait_until = read.wait_until.map(Due::inbox_wait);
         if read.after.is_some() && read.last.is_some() {
-            return Err(ErrorBody::invalid_argument("give after or last, not both"));
+            return Err(ErrorBody::invalid_argument(
+                "Cannot combine after with last; use only one",
+            ));
         }
         let after = read.after.as_deref().map(cursor_number).transpose()?;
         let last = read.last.map(last_limit).transpose()?.map(usize::from);
@@ -535,13 +537,13 @@ impl Deliveries {
 }
 
 fn read_cancelled() -> ErrorBody {
-    ErrorBody::new(Reason::Cancelled, "the inbox read was cancelled")
+    ErrorBody::new(Reason::Cancelled, "The inbox read was cancelled")
 }
 
 pub(crate) fn read_before_deadline() -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
-        "the inbox read expired before Facade could take it",
+        "The inbox read deadline expired before the request was accepted",
     )
 }
 
@@ -551,7 +553,7 @@ fn stored_number(id: &str) -> Option<u64> {
 
 fn cursor_number(cursor: &str) -> Result<u64, ErrorBody> {
     stored_number(cursor).ok_or_else(|| {
-        ErrorBody::invalid_argument(format!("{cursor} is not a cursor this inbox gave"))
+        ErrorBody::invalid_argument(format!("{cursor} is not a cursor returned by this inbox"))
     })
 }
 

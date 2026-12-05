@@ -106,12 +106,10 @@ pub(super) fn build(
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let inherited_count = inherited.len();
     clean_inherited(&mut inherited);
+    facade_base::programs::replace_logon_variables(&mut inherited);
     let mut notes = Vec::new();
     if inherited.len() < inherited_count {
-        notes.push(
-            "Removed inherited terminal and agent variables so the new run has its own session."
-                .into(),
-        );
+        notes.push("Removed inherited terminal and agent variables for this run.".into());
     }
     for (name, value, description) in [
         (
@@ -128,9 +126,13 @@ pub(super) fn build(
         (
             "FACADE_HOME",
             &home.to_string_lossy(),
-            "to connect to this Facade installation",
+            "to connect to this Facade Framework installation",
         ),
-        ("FACADE_AGENT", id, "to identify the agent to Facade"),
+        (
+            "FACADE_AGENT",
+            id,
+            "to identify the agent to Facade Framework",
+        ),
     ] {
         inherited.insert(name.to_owned(), value.to_owned());
         notes.push(format!("Set {name} {description}."));
@@ -309,6 +311,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn net_57_a_run_has_the_daemon_s_ssh_variables_on_windows() {
+        let inherited = BTreeMap::from([("SSH_TTY".to_owned(), "the command's".to_owned())]);
+        let (env, _) = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        let expected = match SYSTEM {
+            System::Windows => std::env::var("SSH_TTY").ok(),
+            System::Unix => Some("the command's".to_owned()),
+        };
+        assert_eq!(env.get("SSH_TTY"), expected.as_ref());
+    }
+
+    #[test]
     fn agent_environment_removes_session_state_and_preserves_user_settings() {
         let inherited: BTreeMap<String, String> = [
             ("PATH", "/usr/bin"),
@@ -319,6 +332,7 @@ mod tests {
             ("VSCODE_IPC_HOOK_CLI", "/tmp/cli.sock"),
             ("TERM_PROGRAM", "iTerm.app"),
             ("ITERM_SESSION_ID", "w0t0p0"),
+            ("WT_SESSION", "0d5e8c2a-7b3f-4c1e-9a6d-2f8b4e1c7a90"),
             ("TMUX", "/tmp/tmux-1/default,1,0"),
             ("CLAUDECODE", "1"),
             ("CODEX_SANDBOX", "seatbelt"),

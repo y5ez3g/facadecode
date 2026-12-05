@@ -30,55 +30,168 @@ fn inspected_agent(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["agent"].clone()
 }
 
-/// SHELL-14: A confirmed stop explains why this exact live run cannot resume yet.
+/// SHELL-14, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
+/// omits the agent, `facade status` and the resume list show it as stopped, and a resume by name
+/// waits for the stop and then resumes the agent in its session.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
-fn shell_14_a_numeric_resume_explains_a_pending_stop() {
+fn shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
     let home = TestHome::new("resume-pending-stop");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "painter", Some(FIRST)));
-    let original = inspected_agent(&home, &worker.address);
     let running = home.run_facade(&["resume", "-d", &worker.address]);
     assert_eq!(running.status.code(), Some(1));
     assert_eq!(
         stderr(&running),
         format!(
-            "error: painter ({address}) is already running.\nOpen it with 'facade attach {address}'.\n",
+            "Error: painter ({address}) is already running.\n  Tip: Run 'facade attach {address}' to open its terminal.\n",
             address = worker.address
         )
     );
 
-    let accepted = home.run_facade_ok(&["stop", &worker.address]);
+    let accepted = home.run_facade_ok(&["stop", "painter"]);
     assert!(accepted.starts_with("Stopping painter ("), "{accepted}");
     home.wait_for_gate("before-keeper-stop");
-    let exact = home.run_facade(&["resume", "-d", &worker.address]);
-    let numbered = home.run_facade(&["resume", "-d", &worker.id]);
-    let by_name = home.run_facade(&["resume", "-d", "painter"]);
-    let pending = inspected_agent(&home, &worker.address);
+    let listed = home.run_facade_ok(&["list", "--local"]);
+    let status = home.run_facade_ok(&["status", "painter"]);
+    let offered = home.run_facade_ok(&["resume"]);
+    let pending = inspected_agent(&home, "painter");
+    let mut resuming = home
+        .command(&test_binaries().facade)
+        .args(["resume", "-d", "painter"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(secs(1));
+    let waited = resuming.try_wait().unwrap().is_none();
     home.release_gate("before-keeper-stop");
-    home.wait_for_agent_end("painter");
+    let resumed = resuming.wait_with_output().unwrap();
 
-    assert_eq!(pending["process"], "running", "{pending}");
-    assert_eq!(pending["pid"], original["pid"], "{pending}");
-    assert_eq!(pending["started_at"], original["started_at"], "{pending}");
-    let diagnostic = format!(
-        "error: painter ({}) is stopping. Try again after the CLI exits.\n",
-        worker.address
+    assert!(!listed.contains("painter"), "{listed}");
+    assert_eq!(
+        status_field(&status, "State"),
+        Some("Ended (stopped by Shell)"),
+        "{status}"
     );
-    for result in [exact, numbered] {
-        assert_eq!(result.status.code(), Some(1));
-        assert_eq!(stderr(&result), diagnostic);
-    }
-    assert_eq!(by_name.status.code(), Some(1));
-    assert!(stderr(&by_name).starts_with("error: No agent or guest matches \"painter\"."));
-    let ended = inspected_agent(&home, &worker.address);
-    assert_eq!(ended["process"], "ended", "{ended}");
-    let resumed = home.run_facade_ok(&["resume", "-d", &worker.address]);
-    let next = home.started_agent(&resumed);
-    assert_eq!(next.id, worker.id, "{resumed}");
-    assert_ne!(next.pid, worker.pid, "{resumed}");
+    let table = Table::parse(&offered);
+    let row = table
+        .row("Reference", &worker.address)
+        .unwrap_or_else(|| panic!("the stopping agent is offered: {offered}"));
+    assert_eq!(table.cell(row, "State"), "Ended", "{offered}");
+    assert_eq!(pending["process"], "ended", "{pending}");
+    assert!(waited, "the resume did not wait: {}", stderr(&resumed));
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    let next = home.started_agent(&stdout(&resumed));
+    assert_eq!(next.id, worker.id, "{}", stdout(&resumed));
+    assert_ne!(next.pid, worker.pid, "{}", stdout(&resumed));
     assert!(records_session(&home, "painter", Some(FIRST)));
+}
+
+/// SHELL-14, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
+/// returns, `facade list` omits them and `facade status` shows them as stopped. Each agent is Idle
+/// before the stop and comes back to Idle after its resume.
+#[test]
+fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
+    const AGENTS: usize = 100;
+    // START-63: a start or a resume keeps its startup slot until its CLI has started, and the
+    // test CLI reports that it has only with FAKECLI_STATUS. A resume gives the new CLI the
+    // environment of the command that asks for it.
+    const READY: (&str, &str) = ("FAKECLI_STATUS", "1");
+    let home = TestHome::new("hundred-resume");
+    let names: Vec<String> = (0..AGENTS).map(|n| format!("worker{n}")).collect();
+    let sessions: Vec<String> = (0..AGENTS)
+        .map(|n| format!("86da4482-2bae-4a45-b193-{n:012x}"))
+        .collect();
+    // Ten starts at a time keep a slow runner's terminals within their start timeouts.
+    let mut workers: Vec<TestAgent> = Vec::new();
+    for (names, sessions) in names.chunks(10).zip(sessions.chunks(10)) {
+        workers.extend(std::thread::scope(|scope| {
+            let starts: Vec<_> = names
+                .iter()
+                .zip(sessions)
+                .map(|(name, session)| {
+                    let home = &home;
+                    scope.spawn(move || {
+                        home.start_fake_with(name, &[("FAKECLI_SESSION", session), READY])
+                    })
+                })
+                .collect();
+            starts
+                .into_iter()
+                .map(|start| start.join().unwrap())
+                .collect::<Vec<_>>()
+        }));
+    }
+    for (name, session) in names.iter().zip(&sessions) {
+        assert!(records_session(&home, name, Some(session)), "{name}");
+    }
+    let all_idle = || {
+        let table = home.list_table();
+        names.iter().all(|name| {
+            table
+                .row("Name", name)
+                .is_some_and(|row| table.cell(row, "State") == "Idle")
+        })
+    };
+    assert!(
+        wait_until(LOADED_TIMEOUT, &all_idle),
+        "{}",
+        home.run_facade_ok(&["list"])
+    );
+
+    let stopped = home.run_facade_ok(&["stop", "--local"]);
+    let receipts = stopped
+        .lines()
+        .filter(|line| line.starts_with("Stopping ") || line.starts_with("Stopped "));
+    assert_eq!(receipts.count(), AGENTS, "{stopped}");
+    let listed = home.run_facade_ok(&["list", "--local"]);
+    let words: Vec<&str> = listed.split_whitespace().collect();
+    assert!(
+        !names.iter().any(|name| words.contains(&name.as_str())),
+        "{listed}"
+    );
+    for name in names.iter().step_by(10) {
+        let status = home.run_facade_ok(&["status", name]);
+        assert_eq!(
+            status_field(&status, "State"),
+            Some("Ended (stopped by Shell)"),
+            "{name}: {status}"
+        );
+    }
+    let resumed: Vec<Output> = std::thread::scope(|scope| {
+        let resumes: Vec<_> = names
+            .iter()
+            .map(|name| {
+                let home = &home;
+                scope.spawn(move || {
+                    home.command(&test_binaries().facade)
+                        .env(READY.0, READY.1)
+                        .args(["resume", "-d", name.as_str()])
+                        .stdin(Stdio::null())
+                        .output()
+                        .expect("could not run facade")
+                })
+            })
+            .collect();
+        resumes
+            .into_iter()
+            .map(|resume| resume.join().unwrap())
+            .collect()
+    });
+    for ((worker, name), output) in workers.iter().zip(&names).zip(&resumed) {
+        assert!(output.status.success(), "{name}: {}", stderr(output));
+        let next = home.started_agent(&stdout(output));
+        assert_eq!(next.id, worker.id, "{name}: {}", stdout(output));
+        assert_ne!(next.pid, worker.pid, "{name}: {}", stdout(output));
+    }
+    assert!(
+        wait_until(LOADED_TIMEOUT, &all_idle),
+        "{}",
+        home.run_facade_ok(&["list"])
+    );
 }
 
 /// Codex runs its SessionStart command through its session's PowerShell shell on Windows.
@@ -210,9 +323,9 @@ fn a_muse_code_run_outside_the_default_facade_home_records_its_session_and_resum
     let choices = facade(&["resume"], None);
     let table = Table::parse(&choices);
     let row = table
-        .row("REFERENCE", &agent.address)
+        .row("Reference", &agent.address)
         .unwrap_or_else(|| panic!("the ended Muse Code agent is not listed: {choices}"));
-    assert_eq!(table.cell(row, "STATE"), "Ended", "{choices}");
+    assert_eq!(table.cell(row, "State"), "Ended", "{choices}");
     let status = facade(&["status", &agent.address], None);
     assert_eq!(status_field(&status, "Session ID"), Some(FIRST), "{status}");
     let resumed = home.started_agent(&facade(&["resume", "-d", &agent.address], None));
@@ -360,7 +473,7 @@ fn a_session_counts_once_its_cli_saved_it() {
         (
             String::new(),
             format!(
-                "error: unsaved ({}) has no saved session to resume.\n",
+                "Error: unsaved ({}) has no saved session to resume.\n",
                 unsaved.address
             ),
             Some(1),
@@ -699,7 +812,7 @@ fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
     let listed = home.run_facade_ok(&["resume"]);
     assert!(
         Table::parse(&listed)
-            .row("REFERENCE", &gone.address)
+            .row("Reference", &gone.address)
             .is_some(),
         "{listed}"
     );
@@ -718,7 +831,7 @@ fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
     let listed = home.run_facade_ok(&["resume"]);
     assert!(
         Table::parse(&listed)
-            .row("REFERENCE", &gone.address)
+            .row("Reference", &gone.address)
             .is_none(),
         "{listed}"
     );
@@ -726,6 +839,66 @@ fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
     assert!(!refused.status.success());
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(said.contains("is not in this build"), "{said}");
+}
+
+/// An agent an older version named like a number or an address keeps its name after an upgrade:
+/// stored names are never checked, so it is listed and resumed with it, and a rename away from it
+/// works while a rename back to it is refused (LIFE-9).
+#[test]
+fn an_agent_an_older_version_named_like_a_number_keeps_its_name() {
+    let home = TestHome::new("resume-old-name");
+    // A running agent keeps the keeper, which starts the next daemon after the kill below.
+    home.start_named_fake("worker", &[]);
+    let old = home.start_named_fake("old", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            inspected_agent(&home, &old.address)["session"] == FIRST
+        }),
+        "the session was not recorded"
+    );
+    home.run_facade_ok(&["stop", &old.address]);
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        inspected_agent(&home, &old.address)["process"] == "ended"
+    }));
+    // The name a 0.0.4 daemon could save.
+    rusqlite::Connection::open(home.path.join("framework/facade.db"))
+        .unwrap()
+        .execute(
+            "UPDATE agents SET name = 'c174' WHERE agent_id = ?1",
+            [&old.id],
+        )
+        .unwrap();
+    let killed = home.kill_daemon();
+    home.wait_for_daemon_after(killed, secs(30))
+        .expect("the keeper starts the next daemon");
+
+    let listed = Table::parse(&home.run_facade_ok(&["resume"]));
+    let row = listed
+        .row("Reference", &old.address)
+        .unwrap_or_else(|| panic!("the old agent is listed: {listed:?}"));
+    assert_eq!(listed.cell(row, "Name"), "c174");
+    home.run_facade_ok(&["resume", "-d", &old.address]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            let agent = inspected_agent(&home, &old.address);
+            agent["process"] == "running" && agent["name"] == "c174"
+        }),
+        "resumed with its name: {}",
+        inspected_agent(&home, &old.address)
+    );
+    let back = home.run_facade(&["rename", &old.address, "c174"]);
+    assert_eq!(
+        (stderr(&back), back.status.code()),
+        (
+            "Error: The name c174 reads as a number or an address. Choose a different name\n"
+                .into(),
+            Some(2)
+        )
+    );
+    assert_eq!(
+        home.run_facade_ok(&["rename", &old.address, "fresh"]),
+        format!("Renamed \"c174\" to \"fresh\" ({}).\n", old.address)
+    );
 }
 
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
@@ -788,10 +961,10 @@ fn resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
     let choices = home.run_facade_ok(&["resume"]);
     let table = Table::parse(&choices);
     let row = table
-        .row("REFERENCE", address)
+        .row("Reference", address)
         .expect("the stopped agent is listed");
-    assert_eq!(table.cell(row, "STATE"), "Ended", "{choices}");
-    assert_eq!(table.cell(row, "SESSION"), "-", "{choices}");
+    assert_eq!(table.cell(row, "State"), "Ended", "{choices}");
+    assert_eq!(table.cell(row, "Session"), "-", "{choices}");
     let status = home.run_facade_ok(&["status", address]);
     assert_eq!(
         ["Session", "Session ID"].map(|label| status_field(&status, label)),
@@ -998,7 +1171,7 @@ fn resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session()
     assert_eq!(
         refused(&home, "running"),
         format!(
-            "error: running ({0}) is already running.\nOpen it with 'facade attach {0}'.\n",
+            "Error: running ({0}) is already running.\n  Tip: Run 'facade attach {0}' to open its terminal.\n",
             running.address
         )
     );
@@ -1023,7 +1196,7 @@ fn resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session()
     );
     let said = refused(&home, "silent");
     assert!(
-        said.starts_with("error: ")
+        said.starts_with("Error: ")
             && said.contains("has no saved session to resume.")
             && !said.contains("(unavailable)"),
         "{said}"
@@ -1170,7 +1343,7 @@ fn recovery_commits_a_resume_the_interrupted_daemon_could_not_save() {
         (
             String::new(),
             format!(
-                "error: held ({0}) is already running.\nOpen it with 'facade attach {0}'.\n",
+                "Error: held ({0}) is already running.\n  Tip: Run 'facade attach {0}' to open its terminal.\n",
                 held.address
             ),
             Some(1),
@@ -1525,6 +1698,9 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
     let other = home.folder().join("another-folder");
     std::fs::create_dir(&other).unwrap();
     for (project, session) in [(&home.project, FIRST), (&other, SECOND)] {
+        // As Claude Code writes it: under its working folder with links resolved, even when the
+        // folder was given through a link.
+        let project = facade_base::files::real_path(project).unwrap();
         let project_name: String = project
             .to_string_lossy()
             .chars()
@@ -1603,13 +1779,13 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
         assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
         assert_eq!(
             stderr(&listed),
-            "Resume one with 'facade resume <REFERENCE>'.\n"
+            "  Tip: Run 'facade resume <REFERENCE>' to resume an agent or saved session.\n"
         );
         let table = Table::parse(&stdout(&listed));
-        assert_eq!(table.column("TYPE"), ["Session"]);
-        assert_eq!(table.column("REFERENCE"), [&session[..8]]);
-        assert_eq!(table.column("STATE"), ["Saved"]);
-        assert_eq!(table.column("SESSION"), ["resume this saved conversation"]);
+        assert_eq!(table.column("Type"), ["Session"]);
+        assert_eq!(table.column("Reference"), [&session[..8]]);
+        assert_eq!(table.column("State"), ["Saved"]);
+        assert_eq!(table.column("Session"), ["resume this saved conversation"]);
     }
     let started = wire.call(
         "agent.resume",
@@ -1835,7 +2011,7 @@ fn start_without_a_session_name(home: &TestHome) {
         == Some("Idle")));
     let table = home.list_table();
     assert_eq!(
-        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        table.cell(table.row("Name", "worker").unwrap(), "Session"),
         "-"
     );
 }
@@ -1859,7 +2035,7 @@ fn the_first_accepted_message_fills_the_name_before_the_turn_ends() {
     }));
     let table = home.list_table();
     assert_eq!(
-        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        table.cell(table.row("Name", "worker").unwrap(), "Session"),
         name
     );
 }
@@ -1887,7 +2063,7 @@ fn entering_error_fills_the_missing_name() {
     }));
     let table = home.list_table();
     assert_eq!(
-        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        table.cell(table.row("Name", "worker").unwrap(), "Session"),
         name
     );
 }
@@ -1895,12 +2071,7 @@ fn entering_error_fills_the_missing_name() {
 #[test]
 fn claude_and_pi_show_current_native_names_through_resume() {
     for (cli, resume_flag, ended_state, status_state) in [
-        (
-            "claude",
-            "--resume",
-            "Ended",
-            "Ended (stopped by Facade Framework)",
-        ),
+        ("claude", "--resume", "Ended", "Ended (stopped by Shell)"),
         ("pi", "--session", "Ended", "Ended (code 0)"),
     ] {
         let home = TestHome::new("native-session-name");
@@ -1964,10 +2135,10 @@ fn claude_and_pi_show_current_native_names_through_resume() {
             let text = home.run_facade_ok(&["resume", "--local"]);
             let table = Table::parse(&text);
             let row = table
-                .row("REFERENCE", reference)
+                .row("Reference", reference)
                 .unwrap_or_else(|| panic!("{cli}: {text}"));
-            assert_eq!(table.cell(row, "STATE"), state, "{cli}: {text}");
-            assert_eq!(table.cell(row, "SESSION"), label, "{cli}: {text}");
+            assert_eq!(table.cell(row, "State"), state, "{cli}: {text}");
+            assert_eq!(table.cell(row, "Session"), label, "{cli}: {text}");
         };
         resume_cell(first_ref, "Saved", "what is 2+2");
         resume_cell(empty_ref, "Saved", "-");
@@ -2024,16 +2195,16 @@ fn claude_and_pi_show_current_native_names_through_resume() {
         let row = active
             .row("CLI", cli)
             .unwrap_or_else(|| panic!("{active:?}"));
-        let reference = active.cell(row, "REFERENCE").to_string();
+        let reference = active.cell(row, "Reference").to_string();
         // The record's name follows the CLI's at the session's capture and each turn end
         // (DAPI-17), so a check waits for it.
         let list_cell = |reference, label| {
             let cell = || {
                 let table = home.list_table();
                 let row = table
-                    .row("REFERENCE", reference)
+                    .row("Reference", reference)
                     .unwrap_or_else(|| panic!("{cli}: {table:?}"));
-                table.cell(row, "SESSION").to_string()
+                table.cell(row, "Session").to_string()
             };
             wait_until(LOADED_TIMEOUT, || cell() == label);
             assert_eq!(cell(), label, "{cli}");
@@ -2064,7 +2235,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
         session(&reference, "First native name", FIRST);
         assert!(
             Table::parse(&home.run_facade_ok(&["resume", "--local"]))
-                .row("REFERENCE", first_ref)
+                .row("Reference", first_ref)
                 .is_none()
         );
 
@@ -2083,7 +2254,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
             &home, &reference
         )["process"]
             == "ended"));
-        assert!(home.list_table().row("REFERENCE", &reference).is_none());
+        assert!(home.list_table().row("Reference", &reference).is_none());
         resume_cell(&reference, ended_state, "Latest native name");
         status(&reference, "State", status_state);
         session(&reference, "Latest native name", FIRST);
@@ -2095,7 +2266,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
         start_session(empty_ref, SECOND, "unnamed-args");
         let active = home.list_table();
         let unnamed = active
-            .column("REFERENCE")
+            .column("Reference")
             .into_iter()
             .find(|other| *other != reference)
             .unwrap_or_else(|| panic!("{cli}: {active:?}"));
@@ -2110,7 +2281,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
     }
 }
 
-/// A `Saved` row's `REFERENCE` selects its session alone among every saved session of the folder,
+/// A `Saved` row's `Reference` selects its session alone among every saved session of the folder,
 /// the ones managed agents use included: a prefix one of them shares gives the full ID, and an
 /// unshared one stays eight characters. Either value, copied into `facade resume -d`, resumes
 /// that session, and no managed session is listed twice.
@@ -2164,8 +2335,8 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
             wait_until(LOADED_TIMEOUT, || {
                 let active = home.list_table();
                 reference = active
-                    .row("SESSION", label)
-                    .map(|row| active.cell(row, "REFERENCE").to_string());
+                    .row("Session", label)
+                    .map(|row| active.cell(row, "Reference").to_string());
                 reference.is_some()
             }),
             "{label}: {:?}",
@@ -2191,9 +2362,9 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
         .iter()
         .map(|row| {
             [
-                table.cell(row, "SESSION"),
-                table.cell(row, "STATE"),
-                table.cell(row, "REFERENCE"),
+                table.cell(row, "Session"),
+                table.cell(row, "State"),
+                table.cell(row, "Reference"),
             ]
         })
         .collect();
@@ -2211,8 +2382,8 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
         ("the visible conversation", VISIBLE, "visible.args"),
         ("the unique conversation", FIRST, "unique.args"),
     ] {
-        let row = table.row("SESSION", label).unwrap();
-        resume_in_background(table.cell(row, "REFERENCE"), session, args);
+        let row = table.row("Session", label).unwrap();
+        resume_in_background(table.cell(row, "Reference"), session, args);
     }
 }
 

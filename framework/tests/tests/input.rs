@@ -328,8 +328,9 @@ fn type_pastes_text_and_presses_keys() {
             (
                 String::new(),
                 format!(
-                    "error: Text contains the control character {control}. Use '-k' or '--key' to press a key.\n\
-                     Example: facade type Nova --key Enter\n"
+                    "Error: Text contains the control character {control}.\n  \
+                     Tip: Use '-k' or '--key' to press a key.\n\
+                     Example: facade type Nova -k Enter\n"
                 ),
                 Some(2),
             )
@@ -366,7 +367,7 @@ fn type_pastes_text_and_presses_keys() {
         assert!(
             ended.status.code() == Some(1)
                 && stderr(&ended)
-                    == format!("error: worker ({address}) has stopped and cannot accept input.\n"),
+                    == format!("Error: worker ({address}) has stopped and cannot accept input.\n"),
             "{given}: {}",
             stderr(&ended)
         );
@@ -437,7 +438,7 @@ fn public_keys_have_a_limit_and_api_v1_keeps_its_existing_keys() {
     too_many.extend(std::iter::repeat_n(["-k", "z"], 101).flatten());
     let refused = home.run_facade(&too_many);
     assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
-    assert!(stderr(&refused).contains("accepts at most 100 keys, got 101"));
+    assert!(stderr(&refused).contains("accepts at most 100 keys, but received 101"));
     for old in [
         "Escape",
         "Return",
@@ -451,7 +452,7 @@ fn public_keys_have_a_limit_and_api_v1_keeps_its_existing_keys() {
         assert_eq!(refused.status.code(), Some(2), "{message}");
         assert!(
             message.contains(&format!("Unknown key {old:?}."))
-                && message.contains("Supported keys: Enter, Esc"),
+                && message.contains("Tip: Use one of these keys: Enter, Esc"),
             "{message}"
         );
     }
@@ -625,7 +626,7 @@ fn mixed_typing_keeps_all_five_steps_ahead_of_following_input() {
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(
             stderr(&refused).contains(&format!(
-                "Unknown option '{spelling}'. Use '-k' or '--key'."
+                "Unknown option '{spelling}'.\n  Tip: Use '-k' or '--key' to press a key."
             )),
             "{}",
             stderr(&refused)
@@ -666,7 +667,7 @@ fn one_typed_call_carries_at_most_1_mib() {
     );
     assert_eq!(error_reason(&over), "capacity_exceeded", "{over}");
     assert_eq!(
-        over["error"]["message"], "input is limited to 1 MiB a call",
+        over["error"]["message"], "Input is limited to 1 MiB per call",
         "{over}"
     );
     let at_limit = wire.call(

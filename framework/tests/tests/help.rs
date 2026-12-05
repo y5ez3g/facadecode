@@ -103,9 +103,9 @@ impl Pages {
             let machine = facade_base::address::default_machine_name(
                 &facade_base::system::hostname().unwrap_or_default(),
             );
-            let default = format!("Run on this machine (default: {machine})");
+            let default = format!("Machine to run on (default: {machine})");
             assert!(page.contains(&default), "{page}");
-            page = page.replace(&default, "Run on this machine (default: {machine})");
+            page = page.replace(&default, "Machine to run on (default: {machine})");
         }
         let file = golden(name);
         if std::env::var_os("FACADE_REGENERATE").is_some() {

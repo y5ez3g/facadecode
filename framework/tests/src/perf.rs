@@ -394,8 +394,8 @@ fn binomial_cdf(n: usize, p: f64) -> Vec<f64> {
         .collect()
 }
 
-/// p50, p95, p99, mean, min, max and the intervals of p50 and p95.
-fn distribution(mut values: Vec<f64>) -> Value {
+/// p50, p95, p99, mean, min, max and the intervals of p50 and p95 of the finite `values`.
+pub fn distribution(mut values: Vec<f64>) -> Value {
     values.retain(|value| value.is_finite());
     values.sort_by(f64::total_cmp);
     if values.is_empty() {
@@ -932,6 +932,27 @@ pub fn machine() -> Machine {
     platform::machine()
 }
 
+/// What the kernel reports about memory: whether macOS's memory pressure has reached its warning
+/// level, and how much the machine has swapped out since it started (MB), from macOS's and
+/// Linux's swap-out counters. Windows reports neither.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MemoryPressure {
+    pub warned: bool,
+    pub swapped_out_mb: Option<f64>,
+}
+
+pub fn memory_pressure() -> MemoryPressure {
+    platform::memory_pressure()
+}
+
+/// `pages` of the operating system's page size, in MB.
+#[cfg(unix)]
+fn pages_mb(pages: f64) -> Option<f64> {
+    // SAFETY: sysconf reads the operating system's page size.
+    let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    (size > 0).then(|| pages * size as f64 / (1024.0 * 1024.0))
+}
+
 /// The file name of a process's program, such as `facade-mcp` or `OpenConsole.exe`.
 pub fn process_name(pid: i32) -> Option<String> {
     platform::process_name(pid)
@@ -1072,6 +1093,14 @@ mod platform {
         macos::paging(macos::vm_stats().as_ref())
     }
 
+    pub fn memory_pressure() -> super::MemoryPressure {
+        super::MemoryPressure {
+            // The kernel reports 1 for normal, 2 for a warning and 4 for critical.
+            warned: macos::pressure_level().is_some_and(|level| level >= 2),
+            swapped_out_mb: macos::vm_stats().and_then(|vm| super::pages_mb(vm.swapouts as f64)),
+        }
+    }
+
     pub fn machine() -> super::Machine {
         macos::machine(macos::vm_stats().as_ref())
     }
@@ -1201,6 +1230,18 @@ mod platform {
             }
         }
         counters
+    }
+
+    pub fn memory_pressure() -> super::MemoryPressure {
+        let vmstat = std::fs::read_to_string("/proc/vmstat").unwrap_or_default();
+        let pages = vmstat
+            .lines()
+            .find_map(|line| line.strip_prefix("pswpout "))
+            .and_then(|n| n.trim().parse::<f64>().ok());
+        super::MemoryPressure {
+            warned: false,
+            swapped_out_mb: pages.and_then(super::pages_mb),
+        }
     }
 
     pub fn process_name(pid: i32) -> Option<String> {
@@ -1347,6 +1388,10 @@ mod platform {
         counters
     }
 
+    pub fn memory_pressure() -> super::MemoryPressure {
+        super::MemoryPressure::default()
+    }
+
     pub fn process_parents() -> std::collections::HashMap<i32, i32> {
         let mut parents = std::collections::HashMap::new();
         windows::walk(|entry| {
@@ -1404,6 +1449,18 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn memory_pressure_reads_the_swap_out_counter() {
+        let pressure = memory_pressure();
+        assert!(
+            pressure.swapped_out_mb.is_some_and(|mb| mb >= 0.0),
+            "{pressure:?}"
+        );
+        #[cfg(target_os = "macos")]
+        assert!(matches!(process::macos::pressure_level(), Some(1 | 2 | 4)));
+    }
 
     fn timed(cell: &str, batch: u32, t: f64, l: Option<f64>) -> Sample {
         let sample = Sample::new("core", cell, batch, 0).total(t);

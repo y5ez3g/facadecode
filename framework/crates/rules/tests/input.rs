@@ -13,9 +13,10 @@ use facade_base::model::{
     terminal::{HiddenRows, InputState},
 };
 use facade_rules::{
-    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
-    is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing, read_draft,
-    read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken, verdict_of,
+    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, UnknownCause, find,
+    is_full_draft, is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing,
+    read_draft, read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken,
+    verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -352,7 +353,15 @@ fn claude_focus_out_keeps_the_complete_input_frame_readable() {
     assert_eq!(draft.info.state, InputState::Draft);
     assert_eq!(draft.draft.as_deref(), Some("person's draft"));
 
+    // MSG-53. Without its lower rule, the hidden cursor on the prompt row still places the frame,
+    // and the draft still reads as a draft.
     screen.feed(b"\x1b[23;1H\x1b[2K\x1b[22;3H");
+    let cut = read_box(input, &screen.view());
+    assert_eq!(cut.info.state, InputState::Draft);
+    assert_eq!(cut.draft.as_deref(), Some("person's draft"));
+
+    // A hidden cursor off the prompt row places no frame that misses a rule.
+    screen.feed(b"\x1b[24;3H");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
 
@@ -587,6 +596,14 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
     screen.feed(b"\x1b[?25l\x1b[15;1H Session only. Copilot Fusion chooses a model;");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
     screen.feed("\x1b[30;1H ctrl+x → m manage · enter to select · esc to cancel".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+    // MSG-53. Copilot wraps its footer itself, at a point that moves with the status before
+    // it, so `esc to cancel` can break at either space.
+    screen.feed("\x1b[29;1H ctrl+x → m manage · enter to select · esc".as_bytes());
+    screen.feed("\x1b[30;1H\x1b[2K to cancel".as_bytes());
     assert_eq!(
         read_input(input, &screen.view()).state,
         InputState::Interaction
@@ -1106,7 +1123,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     ];
     let pending = read_input(&rule.input, &pi_provisioning_view(80, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 
     notices.extend([
         "\x1b[22mWarning: Failed to down",
@@ -1118,7 +1135,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     notices.extend(["fd not found. Downloading...", "fd installed to"]);
     let pending = read_input(&rule.input, &pi_provisioning_view(120, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 }
 
 #[test]
@@ -2279,6 +2296,110 @@ fn a_painted_unicode_tail_can_finish_a_draft_cut_at_the_top() {
     );
 }
 
+/// An unknown input says why: the CLI is still drawing or getting ready, no cursor places the
+/// input, its only text may be a hint or a draft, or the screen shows none of the CLI's layout.
+#[test]
+fn an_unknown_input_says_why() {
+    for (cli, label, cause) in [
+        ("grok", "grok-2.0.6/starting", UnknownCause::Starting),
+        ("qoder", "qoder-1.1.98/resuming-43", UnknownCause::Starting),
+        ("pi", "pi-1.5.1/provisioning", UnknownCause::Starting),
+        (
+            "kiro-cli",
+            "kiro-3.6.2/initializing",
+            UnknownCause::Starting,
+        ),
+        ("codex", "codex-0.166.0/selection", UnknownCause::NoCursor),
+        ("muse", "muse-1.4.20/at-start", UnknownCause::HintOrDraft),
+        (
+            "codex",
+            "codex-0.166.0/transcript-search",
+            UnknownCause::Layout,
+        ),
+        (
+            "opencode",
+            "opencode-2.2.4-40cols-15rows/empty",
+            UnknownCause::Layout,
+        ),
+    ] {
+        let rule = find(cli).unwrap().unwrap();
+        let read = read_box(&rule.input, &view_of(&screen_of(cli, label)));
+        assert_eq!(read.info.state, InputState::Unknown, "{label}: {read:?}");
+        assert_eq!(
+            read.unknown_cause,
+            Some(cause),
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed("\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H".as_bytes());
+    let mut view = screen.view();
+    let read = read_box(&rule.input, &view);
+    assert_eq!(read.info.state, InputState::Usable, "{read:?}");
+    assert_eq!(
+        read.unknown_cause, None,
+        "only an unknown input has a cause"
+    );
+    view.synchronized_update = true;
+    let read = read_box(&rule.input, &view);
+    assert_eq!(
+        read.unknown_cause,
+        Some(UnknownCause::Redrawing),
+        "{read:?}"
+    );
+}
+
+/// MSG-36, MSG-37. Where Codex takes Enter as a line break, its prompt input grows a blank last
+/// row with the caret at its start. The count proves that row only where the CLI printed the
+/// input's rows again after the write.
+#[test]
+fn codex_counts_the_blank_rows_after_its_draft_through_the_caret() {
+    let rule = find("codex").unwrap().unwrap();
+    let layout = "\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H";
+    let line_break = "\x1b[?2026h\x1b[26;1H› hello\x1b[27;1H\x1b[2K\x1b[27;3H\x1b[?2026l";
+    let blank_rows = |screen: &Screen| {
+        let read = read_box_for_screen(&rule.input, screen, false);
+        assert_eq!(read.info.state, InputState::Draft, "{read:?}");
+        assert_eq!(read.draft.as_deref(), Some("hello"));
+        read.trailing_blank_rows
+    };
+
+    // The paste and then Enter each start what the reading watches, as the daemon writes them.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.observe_paint(true);
+    screen.mark_pending_frame_earlier();
+    screen.feed(b"\x1b[27;3Hhello");
+    assert_eq!(blank_rows(&screen), Some(0), "the caret ends the text");
+    screen.mark_pending_frame_earlier();
+    screen.feed(line_break.as_bytes());
+    assert_eq!(blank_rows(&screen), Some(1), "Enter added a line break");
+    screen.feed(b"\x1b[27;4H");
+    assert_eq!(
+        blank_rows(&screen),
+        None,
+        "the caret is not at the row's start"
+    );
+
+    // A blank row the CLI drew before the write proves nothing.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.feed("\x1b[26;1H› hello\x1b[27;1H\x1b[2K".as_bytes());
+    screen.observe_paint(true);
+    screen.mark_pending_frame_earlier();
+    screen.feed(b"\x1b[27;3H");
+    assert_eq!(blank_rows(&screen), None);
+
+    // Where Facade Framework does not watch the input's painting, nothing proves the rows.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.feed(b"\x1b[27;3Hhello");
+    screen.feed(line_break.as_bytes());
+    assert_eq!(blank_rows(&screen), None);
+}
+
 #[test]
 fn a_positioned_console_redraw_can_skip_the_blanks_between_fresh_words() {
     let rule = find("codex").unwrap().unwrap();
@@ -2939,7 +3060,7 @@ fn an_open_synchronized_update_reads_unknown() {
     );
     assert_eq!(half.info.state, InputState::Unknown);
     assert!(
-        half.info.evidence.contains("synchronized update"),
+        half.info.evidence.contains("synchronized screen update"),
         "{}",
         half.info.evidence
     );
@@ -2955,13 +3076,13 @@ fn the_fake_cli_s_prompt_row_reads_empty_or_a_draft() {
     );
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Usable, "the prompt row at row 3 is empty"),
+        (InputState::Usable, "the prompt at row 3 is empty"),
         "the last prompt row counts"
     );
     let read = read_input(fake, &screen_after("────\r\n❯ hello\r\n────".as_bytes()));
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Draft, "the prompt row at row 2 holds text")
+        (InputState::Draft, "the prompt at row 2 contains text")
     );
     assert_eq!(
         read_input(fake, &screen_after(b"no prompt here")).state,
@@ -3710,4 +3831,39 @@ fn drawn_cursor_screen(empty: bool) -> ScreenView {
     };
     screen.feed(format!("\x1b[?25l\x1b[5;3HTip: a line above{input}\x1b[16;1H").as_bytes());
     screen.view()
+}
+
+/// MSG-34. Codex 0.174.0 on Windows folds a message typed key by key after its first character:
+/// its box shows that character and `[Pasted Content 3340 chars]`, before Enter and after it with
+/// a blank row. Both are the message's own draft when the rest of the message has 3,340
+/// characters, and neither is when it has one more or one fewer.
+#[test]
+fn codex_on_windows_folds_a_message_typed_key_by_key_after_its_first_character() {
+    let rule = find("codex").unwrap().unwrap();
+    let screens = recorded("codex");
+    let message = |rest: usize| format!("📨{}{}", "word ".repeat(rest / 5), "x".repeat(rest % 5));
+    for label in [
+        "codex-0.174.0-win32/folded-message",
+        "codex-0.174.0-win32/folded-message-after-enter",
+    ] {
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label)
+            .unwrap();
+        let reading = read_box(&rule.input, &view_of(screen));
+        assert_eq!(reading.info.state, InputState::Draft, "{label}");
+        let draft = reading.draft.as_deref().unwrap();
+        assert!(
+            is_own_draft(&rule.paste, draft, &message(3340), None),
+            "{label}"
+        );
+        assert!(
+            !is_own_draft(&rule.paste, draft, &message(3339), None),
+            "{label}"
+        );
+        assert!(
+            !is_own_draft(&rule.paste, draft, &message(3341), None),
+            "{label}"
+        );
+    }
 }

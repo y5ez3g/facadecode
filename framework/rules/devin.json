@@ -4,7 +4,7 @@
 	"program": "devin",
 	"launch": { "args": ["--process-model", "in-process"] },
 	"arguments": {
-		"reserved": ["--config", "--process-model", "--permission-mode", "--respect-workspace-trust", "--cloud", "--continue", "-c", "--resume", "-r", "--print", "-p", "--prompt-file", "--model", "--version", "-V", "--help", "-h"],
+		"reserved": ["--config", "--process-model", "--permission-mode", "--respect-workspace-trust", "--cloud", "--continue", "-c", "--resume", "-r", "--print", "-p", "--prompt-file", "--model", "--version", "-V", "--help", "-h"], "flags": ["--continue", "-c"],
 		"required": ["--config", "--process-model", "--permission-mode", "--prompt-file", "--model"]
 	},
 	"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model"] } },
@@ -31,7 +31,7 @@
 			},
 			{
 				"selected": "^/ (?:Type to search|\\S.*)$",
-				"hint": { "pattern": "^↑↓ select · (?:shift\\+←/→ move cursor · )?opt\\+p pin · ↵ confirm · opt\\+↵ this session only · esc cancel$", "within": 20 }
+				"hint": { "pattern": "^↑↓ select · (?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · ↵ confirm · (?:opt|alt)\\+↵ this session only · esc cancel$" }
 			},
 			{ "selected": "^ *[›>] +[0-9]+\\.? +\\S", "next": "^ +[0-9]+\\.? +\\S" },
 			{ "selected": "^ *[○●] /\\S", "next": "^ +/\\S" }
@@ -45,7 +45,7 @@
 			{ "pattern": "^\\[Pasted text #\\d+ \\((\\d+) chars?\\)\\]$", "count": "utf8_bytes", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c"] },
 	"mcp": { "native_relay_chain": ["managed_executable"], "deferred_tool_list": true },
 	"status": {
 		"mechanism": "composer",

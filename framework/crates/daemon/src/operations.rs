@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::instructions::{self, Creator, ManagedRun};
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
@@ -41,8 +42,8 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a resume waits for the ended run's exit to be saved and its session read.
 const PREVIOUS_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 /// The launch note of a child kept at YOLO off by the agent that started it (SEC-9).
-const YOLO_OFF_FOR_CREATOR: &str = "Kept YOLO off for this run, though this machine's \
-    setting is on, because the agent that started it has YOLO off.";
+const YOLO_OFF_FOR_CREATOR: &str = "YOLO is off for this run because the agent that started it \
+    has YOLO off, overriding this machine's setting.";
 struct RunInstructions<'a> {
     address: String,
     folder: &'a str,
@@ -180,7 +181,6 @@ pub(crate) struct StopResult {
 
 pub(crate) struct RestartRequest {
     pub(crate) env: BTreeMap<String, String>,
-    pub(crate) report_pending_stop: bool,
     /// `env` came from this machine's login shell rather than from a terminal.
     pub(crate) from_login_shell: bool,
     pub(crate) unattended: bool,
@@ -253,7 +253,7 @@ pub(crate) fn check_request_id(request_id: &str) -> Result<(), ErrorBody> {
         return Ok(());
     }
     Err(ErrorBody::invalid_argument(format!(
-        "request_id must be 1 to 200 characters, not {count}"
+        "request_id must contain 1 to 200 characters; received {count}"
     )))
 }
 
@@ -261,7 +261,7 @@ pub(crate) fn check_request_id(request_id: &str) -> Result<(), ErrorBody> {
 pub(crate) fn agent_stopped(id: &str) -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
-        format!("agent {id} is unavailable: its actor stopped"),
+        format!("Agent {id} is unavailable: its internal actor stopped"),
     )
 }
 
@@ -375,7 +375,7 @@ impl Daemon {
             Ok(answer) => answer.clone().expect("an answered start"),
             Err(_) => Err(ErrorBody::new(
                 Reason::Internal,
-                "the start this call repeats ended without an answer; start it again",
+                "The original start ended without a result. Check the destination's agent list before starting another agent",
             )),
         };
         if let Ok(answer) = &answer {
@@ -459,7 +459,7 @@ impl Daemon {
         let Some(_starting) = self.lifecycle.begin(Work::Start) else {
             return Err(ErrorBody::new(
                 Reason::Unavailable,
-                "Facade is exiting; start the agent again",
+                "Facade Framework is shutting down; start the agent again after it is available",
             ));
         };
         let admitted = AdmittedStart { origin, slot };
@@ -484,7 +484,7 @@ impl Daemon {
         };
         start.await.map_err(|mut error| {
             error.message.push_str(&format!(
-                "; the worktree {} on branch {branch} was created and stays",
+                "; worktree {} on branch {branch} was created and remains",
                 made.path
             ));
             error.data.kept = Some(facade_base::model::machine::Kept {
@@ -512,13 +512,15 @@ impl Daemon {
         let folder = args
             .folder
             .as_deref()
-            .ok_or_else(|| ErrorBody::internal("start folder was not resolved"))?;
+            .ok_or_else(|| ErrorBody::internal("Could not resolve the starting folder"))?;
         crate::service::check_size(args.cols, args.rows)?;
         let settings = command_line::read_settings()?;
         let mut configured = command_line::configure(&settings, args, folder, by_model)?;
         if let Some(prompt) = args.prompt.as_deref() {
             facade_base::model::message::check_message_text(prompt).map_err(|why| {
-                ErrorBody::invalid_argument(format!("the prompt cannot go as a message: {why}"))
+                ErrorBody::invalid_argument(format!(
+                    "The prompt cannot be sent as a message: {why}"
+                ))
             })?;
             if configured.rule.is_none() {
                 return Err(ErrorBody::new(
@@ -733,7 +735,7 @@ impl Daemon {
         // it; its delivery time begins once the CLI's tools connected or will not.
         let store = self.store.clone();
         let source = origin.source();
-        let options = configured.options;
+        let options = configured.saved_options();
         let launch_command = prepared.launch_command.clone();
         let relay = RelayRunRecord {
             process: started.process.clone(),
@@ -840,7 +842,7 @@ impl Daemon {
                     let _ = blocking(move || store.delete(&removed, an_hour_ago)).await;
                     self.runs.abandon(&id);
                     return Err(ErrorBody::internal(format!(
-                        "could not read agent {id}'s terminal: {err}"
+                        "Could not read agent {id}'s terminal: {err}"
                     )));
                 }
             };
@@ -943,18 +945,21 @@ impl Daemon {
         let unreadable = |why: String| {
             ErrorBody::new(
                 Reason::Unavailable,
-                format!("{id}'s environment is unavailable: {why}; nothing was started"),
+                format!("{id}'s environment is unavailable: {why}; no agent was started"),
             )
         };
         let agent = self.get_agent(id).ok_or_else(|| {
             ErrorBody::new(
                 Reason::NotFound,
-                format!("{id}, the agent this start acts for, is not listed"),
+                format!("The agent this start acts for, {id}, is not listed"),
             )
         })?;
         if agent.is_guest() {
             return self.guests.environment(id).ok_or_else(|| {
-                unreadable("its CLI has not given it yet: its session-start hook gives it".into())
+                unreadable(
+                    "its CLI has not supplied the environment through its session-start hook yet"
+                        .into(),
+                )
             });
         }
         if agent.exit().borrow().is_some() {
@@ -977,7 +982,7 @@ impl Daemon {
     pub(crate) async fn stop_run(
         &self,
         agent: &AgentHandle,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     ) -> Result<StopResult, ErrorBody> {
         let id = agent.id().to_string();
         let mut exit = agent.exit();
@@ -989,7 +994,7 @@ impl Daemon {
         }
         if agent.is_closed() {
             return Err(ErrorBody::internal(format!(
-                "agent {id} cannot be stopped: its actor stopped; nothing was sent"
+                "Agent {id} cannot be stopped: its internal actor stopped; no stop request was sent"
             )));
         }
         // The console hangs up only once every copy of its signal pipe is closed: the actor's
@@ -999,7 +1004,9 @@ impl Daemon {
             return Err(agent_stopped(&id));
         }
         let (run, info) = agent.installed_record();
-        let by_creator = stopped_by.is_some() && stopped_by == info.creator_ref();
+        let by_creator = info.creator_ref().is_some_and(|creator| {
+            stopped_by.as_ref().and_then(Stopper::agent_ref) == Some(creator)
+        });
         let exit_by = tokio::time::Instant::now() + STOP_TIMEOUT;
         let running = match self.runs.stop(&id, run, stopped_by, by_creator).await {
             Ok(running) => running,
@@ -1019,7 +1026,7 @@ impl Daemon {
             Err(_) => Err(ErrorBody::new(
                 Reason::Unavailable,
                 format!(
-                    "agent {id} did not end within the {}-second stop wait",
+                    "Agent {id} did not exit within the {}-second stop wait",
                     STOP_TIMEOUT.as_secs()
                 ),
             )),
@@ -1134,14 +1141,18 @@ impl Daemon {
         }
     }
 
-    /// Removes an agent: stops it first, then deletes its record with its inbox in one transaction,
-    /// then its actor, run, screen and run folders.
-    pub(crate) async fn remove(self: &Arc<Self>, agent: &AgentHandle) -> Result<(), ErrorBody> {
+    /// Removes an agent: stops it first, as `caller` asked, then deletes its record with its inbox
+    /// in one transaction, then its actor, run, screen and run folders.
+    pub(crate) async fn remove(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        caller: &Caller,
+    ) -> Result<(), ErrorBody> {
         let changing = agent.lock_run_change().await;
         if agent.info().exit.is_some() {
             return self.remove_stopped(agent, RemovalCause::Removed).await;
         }
-        let stop = match self.accept_stop(agent, None, &Cancel::default(), None) {
+        let stop = match self.accept_stop(agent, Some(caller), &Cancel::default(), None) {
             Ok((stop, _)) => stop,
             Err(error) if error.data.reason == Reason::Ended && agent.info().exit.is_some() => {
                 return self.remove_stopped(agent, RemovalCause::Removed).await;
@@ -1194,7 +1205,7 @@ impl Daemon {
         {
             return Err(ErrorBody::new(
                 Reason::Unavailable,
-                format!("{id}'s ended run is still being saved; try again"),
+                format!("{id}'s ended run is still being saved; retry after it is saved"),
             ));
         }
         self.runs.end_session_following(&id).await;
@@ -1259,7 +1270,9 @@ impl Daemon {
                         ),
                     )
                 });
-                format!("{rule} session {session} is in use by {address}; stop it before resuming")
+                format!(
+                    "{rule} session {session} is in use by {address}; stop that agent before resuming the session"
+                )
             } else {
                 format!("{rule} session {session} is already in use")
             };
@@ -1294,29 +1307,23 @@ impl Daemon {
     ) -> Result<ManagedAgent, ErrorBody> {
         let id = agent.id().to_string();
         let unavailable = |message: String| ErrorBody::new(Reason::Unavailable, message);
-        let busy = || unavailable(format!("agent {id} is running or already resuming"));
-        let (when_called, then) = agent.installed_record();
+        let busy = || unavailable(format!("Agent {id} is running or already resuming"));
+        let (mut when_called, mut then) = agent.installed_record();
+        // SHELL-14: a resume right after an accepted stop waits until that stop settles.
+        if then.process == ProcessState::Running
+            && let Some(stop) = agent.pending_stop(when_called)
+        {
+            let _ = stop.wait().await;
+            (when_called, then) = agent.installed_record();
+        }
         if then.process == ProcessState::Running {
-            let mut error = busy();
-            // SHELL-14: Take the label and the accepted stop from the same live generation.
-            if args.report_pending_stop
-                && let Some(record) = agent.pending_stop_record(when_called)
-                && let Ok(address) = self.agent_address(&record.reference())
-            {
-                error.data.stop_pending = true;
-                error.data.agents.push(crate::service::agent_label_of(
-                    record,
-                    address,
-                    agent.rule().is_some(),
-                ));
-            }
-            return Err(error);
+            return Err(busy());
         }
         let _changing = agent.lock_run_change().await;
         if self.get_agent(&id).is_none() {
             return Err(ErrorBody::new(
                 Reason::NotFound,
-                format!("agent {id} is no longer listed"),
+                format!("Agent {id} is no longer listed"),
             ));
         }
         let (installed, info) = agent.installed_record();
@@ -1325,12 +1332,12 @@ impl Daemon {
         }
         let Some(_starting) = self.lifecycle.begin(Work::Start) else {
             return Err(unavailable(
-                "Facade is exiting; resume the agent again".into(),
+                "Facade Framework is shutting down; resume the agent after it is available".into(),
             ));
         };
         let Some(rule_name) = agent.rule() else {
             return Err(unavailable(format!(
-                "{id} was not started by a CLI rule, so Facade cannot resume it"
+                "{id} was not started by a CLI rule, so Facade Framework cannot resume it"
             )));
         };
         let rule = facade_rules::find(rule_name)
@@ -1340,7 +1347,7 @@ impl Daemon {
             })?;
         let no_saved_session = || {
             unavailable(format!(
-                "{id} has no session to resume yet: its CLI has not saved one, as when no turn has run"
+                "{id} has no session to resume yet; the CLI has not saved one, which can happen before its first turn"
             ))
         };
         let Some(session) = info.session.clone() else {
@@ -1354,7 +1361,7 @@ impl Daemon {
         let _session_claim = self.claim_session(&id, rule_name, &session, true)?;
         if !std::path::Path::new(&info.cwd).is_dir() {
             return Err(unavailable(format!(
-                "the folder {} no longer exists",
+                "The folder {} no longer exists",
                 info.cwd
             )));
         }
@@ -1365,7 +1372,7 @@ impl Daemon {
         let details = crate::blocking_in_place(|| self.store.launch_details(&id))
             .map_err(ErrorBody::internal)?;
         let options = details.options.ok_or_else(|| {
-            ErrorBody::internal(format!("the saved launch options for {id} are unavailable"))
+            ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
         let resumed = command_line::resume_entry(
             &settings,
@@ -1420,7 +1427,7 @@ impl Daemon {
             .await
         {
             return Err(unavailable(format!(
-                "{id}'s ended run is still being saved; try again"
+                "{id}'s ended run is still being saved; retry after it is saved"
             )));
         }
         let reservation = self.runs.reserve_start();
@@ -1632,7 +1639,7 @@ impl Daemon {
         if agent.is_guest() {
             let renamed = crate::blocking_in_place(|| {
                 let agents = self.agents.lock().unwrap();
-                let gone = || ErrorBody::new(Reason::NotFound, "the guest is no longer connected");
+                let gone = || ErrorBody::new(Reason::NotFound, "The guest is no longer connected");
                 let guest = agents.get(&id).ok_or_else(gone)?;
                 let previous = guest.info().name;
                 if !self

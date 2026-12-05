@@ -55,7 +55,7 @@ pub(super) fn tools(
         };
         if !runs_facade_mcp(server) {
             return Err(format!(
-                "{} names a {SERVER} server that is not Facade's",
+                "{} defines a {SERVER} server that does not belong to Facade Framework",
                 file.display()
             ));
         }
@@ -69,17 +69,17 @@ pub(super) fn tools(
             tools_config = Some(file);
         }
     }
-    let mut settings =
-        flag_settings(rule, words, server.cwd).ok_or("Facade could not read Qoder's --settings")?;
+    let mut settings = flag_settings(rule, words, server.cwd)
+        .ok_or("Facade Framework could not read Qoder's --settings")?;
     let settings_server = settings["mcpServers"].get(SERVER);
     if settings_server.is_some_and(|entry| !runs_facade_mcp(entry)) {
         return Err(format!(
-            "its --settings names a {SERVER} server that is not Facade's"
+            "its --settings defines a {SERVER} server that does not belong to Facade Framework"
         ));
     }
     let tools_config = tools_config.filter(|_| configured_files == 1 && settings_server.is_none());
     event_hooks(&mut settings, "SessionStart")
-        .ok_or("Qoder's --settings has invalid SessionStart hooks")?;
+        .ok_or("Qoder's --settings contains invalid SessionStart hooks")?;
 
     let mut entry = claude_entry(entry);
     entry["trust"] = json!(true);

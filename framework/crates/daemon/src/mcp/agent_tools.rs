@@ -8,8 +8,9 @@ use serde_json::{Map, Value, json};
 
 use super::{Problems, envelope};
 
-/// Refuses a start's prompt as Facade Framework refuses a message's text, and a model or an effort that is
-/// blank: a start leaves either out for its CLI's own.
+/// Refuses a model, an effort or a prompt that is blank: a start leaves the first two out to use
+/// the configured default and the prompt out to start without a first message. Refuses any other
+/// prompt Facade Framework could not send as a message, naming the prompt.
 pub(super) fn check_start(arguments: &Map<String, Value>, problems: &mut Problems) {
     for field in ["model", "effort"] {
         let blank = arguments
@@ -18,13 +19,15 @@ pub(super) fn check_start(arguments: &Map<String, Value>, problems: &mut Problem
             .is_some_and(|value| value.chars().all(facade_base::settings::is_space));
         if blank {
             problems.add(format!(
-                "{field} must not be blank; leave it out for the CLI's own"
+                "{field} must not be blank; omit it to use the configured default"
             ));
         }
     }
     let prompt = arguments.get("prompt").and_then(Value::as_str);
-    if let Some(Err(problem)) = prompt.map(check_message_text) {
-        problems.add(problem);
+    if prompt.is_some_and(|prompt| prompt.trim().is_empty()) {
+        problems.add("prompt must not be blank. Omit it to start without a first message.");
+    } else if let Some(Err(problem)) = prompt.map(check_message_text) {
+        problems.add(format!("The prompt cannot be sent as a message: {problem}"));
     }
 }
 
@@ -55,7 +58,7 @@ pub(super) fn start_daemon_refused(error: &api_v1::ErrorBody) -> Value {
             kept.insert("folder".to_string(), json!(folder));
         }
         refused["message"] = json!(format!(
-            "{}; the worktree it made stays at {folder}",
+            "{}; the created worktree remains at {folder}",
             error.message
         ));
     }
@@ -85,7 +88,7 @@ mod tests {
         );
         assert_eq!(
             refused["message"],
-            "Git failed; the worktree it made stays at /work/review"
+            "Git failed; the created worktree remains at /work/review"
         );
         assert_eq!(error.data.details.unwrap()["kept"]["path"], "/work/review");
     }

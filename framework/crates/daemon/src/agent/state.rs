@@ -9,8 +9,8 @@ use facade_base::process::ProcessExit;
 use facade_base::{
     model::agent::error_words,
     model::agent::{
-        HowEnded, ManagedAgentState, Said, StateDetail, StateReason, ToolsReason, ToolsState,
-        WaitKind,
+        HowEnded, ManagedAgentState, Said, StateDetail, StateReason, Stopper, ToolsReason,
+        ToolsState, WaitKind,
     },
     model::terminal::{display_line, display_name},
 };
@@ -40,9 +40,12 @@ pub(crate) struct Kept {
     just_done: bool,
     #[serde(default)]
     counts_turns: bool,
-    /// Whether Facade Framework stopped the run.
+    /// Whether a stop ended the run.
     #[serde(default)]
     pub(crate) stopped: bool,
+    /// Who asked for that stop, where known (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stopped_by: Option<Stopper>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     said: Option<Said>,
     #[serde(default)]
@@ -127,6 +130,7 @@ impl StateTracker {
         if let Some(how) = self.end {
             reading.detail = how.map(|how| StateDetail {
                 how: Some(how),
+                stopped_by: self.saved.stopped_by.clone(),
                 ..Default::default()
             });
             return reading;
@@ -153,6 +157,11 @@ impl StateTracker {
         .into_iter()
         .flatten()
         .min();
+        // START-44, START-46: a CLI starts its servers as it finishes starting, so tools that miss
+        // their deadline before the CLI shows a state its rule recognizes leave it not ready.
+        let unstarted = self.rule.is_some()
+            && !self.evidence.shown
+            && tools_reason == Some(ToolsReason::NotConnected);
 
         let result = if let Some((state, detail)) = urgent(current) {
             (state, detail)
@@ -164,7 +173,7 @@ impl StateTracker {
                     ..Default::default()
                 }),
             )
-        } else if tools == ToolsState::Unavailable {
+        } else if tools == ToolsState::Unavailable && !unstarted {
             (
                 ManagedAgentState::Error,
                 Some(StateDetail {
@@ -234,7 +243,8 @@ impl StateTracker {
         }
         value.progress.previous = Turn::from(value.evidence.current());
         if let Some(exit) = exit {
-            value.ended(exit, value.saved.stopped);
+            let stopped_by = value.saved.stopped_by.clone();
+            value.ended(exit, value.saved.stopped, stopped_by);
         }
         value
     }
@@ -246,9 +256,10 @@ impl StateTracker {
         *self = Self::new(self.rule, started, facts, None, None);
     }
 
-    /// Records an exit and whether Facade Framework requested the stop.
-    pub(crate) fn ended(&mut self, exit: &ProcessExit, stopped: bool) {
+    /// Records an exit, whether a stop ended it and who asked for that stop.
+    pub(crate) fn ended(&mut self, exit: &ProcessExit, stopped: bool, stopped_by: Option<Stopper>) {
         self.saved.stopped = stopped;
+        self.saved.stopped_by = stopped_by.filter(|_| stopped);
         let how = if stopped {
             Some(HowEnded::Stopped)
         } else if exit.code == Some(0) {
@@ -1056,6 +1067,7 @@ mod tests {
             text: text.map(Into::into),
             how,
             reason,
+            stopped_by: None,
         })
     }
 
@@ -1185,6 +1197,7 @@ mod tests {
                 at: "t".into(),
             },
             false,
+            None,
         );
         assert_eq!(
             state(&mut agent, later),
@@ -1508,8 +1521,8 @@ mod tests {
         assert_eq!(
             entered_error(before.state, &reading).as_deref(),
             Some(
-                "is in Error because its Facade tools did not connect within 30 seconds of its \
-                 start. Its CLI keeps running"
+                "is in Error: its Facade Framework tools did not connect within 30 seconds of \
+                 startup. Its CLI keeps running"
             )
         );
         assert_eq!(
@@ -1547,6 +1560,47 @@ mod tests {
         );
     }
 
+    /// START-44, START-46: a4, a Codex 0.172.0 run among 100 CLIs started at once on six cores,
+    /// still showed its loading screen when its startup and its tools' deadline passed together,
+    /// and reported that it was ready 46 seconds after its start. Its Error says that its CLI had
+    /// not finished starting, and its tools read as unavailable until its relay lists them.
+    #[test]
+    fn start_46_tools_that_miss_the_bound_of_a_cli_still_starting_leave_it_not_ready() {
+        let start = Instant::now();
+        let mut a4 = tracker(Some("codex"), start);
+        a4.restarted(start, ToolsGiven::Injected);
+        let before = a4.read(start, Viewing::Unwatched);
+        assert_eq!(before.state, ManagedAgentState::Starting);
+
+        let reading = a4.read(start + START_TIMEOUT, Viewing::Unwatched);
+        assert_eq!(
+            (
+                reading.state,
+                reading.detail.as_ref().and_then(|detail| detail.reason),
+                reading.tools,
+                reading.tools_reason,
+            ),
+            (
+                ManagedAgentState::Error,
+                Some(StateReason::NotReady),
+                ToolsState::Unavailable,
+                Some(ToolsReason::NotConnected),
+            )
+        );
+        assert_eq!(
+            entered_error(before.state, &reading).as_deref(),
+            Some(
+                "is in Error: its CLI's activity could not be determined within 30 seconds of \
+                 startup. Its CLI keeps running"
+            )
+        );
+
+        let ready = start + Duration::from_millis(46_400);
+        a4.take(vec![report("state=idle")]);
+        a4.tools_connection(true);
+        assert_eq!(state(&mut a4, ready).0, ManagedAgentState::Idle);
+    }
+
     /// START-44: one CPU interval and one interval of output buy time, then silence expires.
     #[test]
     fn startup_progress_buys_five_seconds_and_stops_when_progress_stops() {
@@ -1572,7 +1626,7 @@ mod tests {
         assert_eq!(
             entered_error(ManagedAgentState::Starting, &reading).as_deref(),
             Some(
-                "is in Error because its CLI stopped showing what it is doing 34 seconds after its start. Its CLI keeps running"
+                "is in Error: its CLI last showed startup progress 34 seconds after it started. Its CLI keeps running"
             )
         );
         agent.startup_wrote(at(41), 1_024);
@@ -1670,14 +1724,14 @@ mod tests {
                 .unwrap()
                 .text
                 .as_deref(),
-            Some("its CLI did not finish starting within 150 seconds of its start")
+            Some("its CLI did not finish starting within 150 seconds")
         );
         for now in [cap, cap + Duration::from_secs(20)] {
             let reading = tools.read(now, Viewing::Unwatched);
             assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
             assert_eq!(
                 reading.detail.unwrap().text.as_deref(),
-                Some("its Facade tools did not connect within 150 seconds of its start")
+                Some("its Facade Framework tools did not connect within 150 seconds of startup")
             );
         }
     }
@@ -1828,6 +1882,7 @@ mod tests {
                 at: "t".into(),
             },
             false,
+            None,
         );
         assert_eq!(
             tools(&mut recovered, later),
@@ -2408,6 +2463,10 @@ mod tests {
         };
         let now = Instant::now();
         let mut agent = tracker(None, now);
+        let stopper = Stopper::Agent {
+            machine_id: "m".into(),
+            agent_id: "a7".into(),
+        };
         for (exit, stopped, how) in [
             (exit(Some(3), None), false, Some(HowEnded::Crashed)),
             (exit(None, Some("SIGSEGV")), false, Some(HowEnded::Crashed)),
@@ -2415,14 +2474,39 @@ mod tests {
             (exit(None, None), true, Some(HowEnded::Stopped)),
             (exit(None, None), false, None),
         ] {
-            agent.ended(&exit, stopped);
+            agent.ended(&exit, stopped, Some(stopper.clone()));
+            let detail = agent.read(now, Viewing::Unwatched).detail;
             assert_eq!(
-                agent
-                    .read(now, Viewing::Unwatched)
-                    .detail
-                    .and_then(|detail| detail.how),
+                detail.as_ref().and_then(|detail| detail.how),
                 how,
                 "{exit:?}, stopped {stopped}"
+            );
+            // LIFE-15: only a stop says who asked for it.
+            assert_eq!(
+                detail.and_then(|detail| detail.stopped_by),
+                stopped.then(|| stopper.clone()),
+                "{exit:?}, stopped {stopped}"
+            );
+        }
+        // The facts kept beside the screen bring the stopper back to the next daemon; facts an
+        // earlier build kept say only that a stop ended the run.
+        let hangup = exit(None, Some("SIGHUP"));
+        agent.ended(&hangup, true, Some(Stopper::CommandLine));
+        let file = serde_json::to_vec(&agent.kept()).unwrap();
+        for (kept, stopped_by) in [
+            (
+                serde_json::from_slice(&file).unwrap(),
+                Some(Stopper::CommandLine),
+            ),
+            (serde_json::from_str(r#"{"stopped":true}"#).unwrap(), None),
+        ] {
+            let detail = StateTracker::new(None, now, kept, Some(&hangup), None)
+                .read(now, Viewing::Unwatched)
+                .detail
+                .unwrap();
+            assert_eq!(
+                (detail.how, detail.stopped_by),
+                (Some(HowEnded::Stopped), stopped_by)
             );
         }
         let nova = Sender {
@@ -2440,6 +2524,11 @@ mod tests {
         agent.take(vec![report("state=idle")]);
         agent.restarted(now, ToolsGiven::NotInjected);
         assert_eq!(state(&mut agent, now).0, ManagedAgentState::Starting);
+        assert_eq!(
+            agent.kept().stopped_by,
+            None,
+            "a resumed run was not stopped"
+        );
         let said = agent.said_line().unwrap();
         assert_eq!(
             (

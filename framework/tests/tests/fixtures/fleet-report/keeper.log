@@ -1,0 +1,39 @@
+2026-12-05T06:14:19.864Z keeper[48936] info: started a23's CLI (62705)
+2026-12-05T06:14:19.979Z keeper[48936] info: a20's CLI ended
+2026-12-05T06:14:25.523Z keeper[48936] info: started a24's CLI (62882)
+2026-12-05T06:14:28.343Z keeper[48936] info: started a25's CLI (63011)
+2026-12-05T06:14:31.378Z keeper[48936] info: started a26's CLI (63098)
+2026-12-05T06:14:36.268Z keeper[48936] info: started a27's CLI (63231)
+2026-12-05T06:14:41.711Z keeper[48936] info: started a28's CLI (63328)
+2026-12-05T06:14:44.609Z keeper[48936] info: started a29's CLI (63378)
+2026-12-05T06:14:47.172Z keeper[48936] info: started a30's CLI (63447)
+2026-12-05T06:14:49.805Z keeper[48936] info: started a31's CLI (63587)
+2026-12-05T06:14:52.809Z keeper[48936] info: started a32's CLI (63812)
+2026-12-05T06:14:55.325Z keeper[48936] info: started a33's CLI (63928)
+2026-12-05T06:14:58.186Z keeper[48936] info: started a34's CLI (64006)
+2026-12-05T06:16:25.320Z keeper[48936] info: sent SIGHUP to the process group of run a24
+2026-12-05T06:16:25.694Z keeper[48936] info: a24's CLI ended
+2026-12-05T06:16:27.503Z keeper[48936] info: sent SIGHUP to the process group of run a25
+2026-12-05T06:16:27.508Z keeper[48936] info: a25's CLI ended
+2026-12-05T06:16:29.458Z keeper[48936] info: sent SIGHUP to the process group of run a26
+2026-12-05T06:16:29.706Z keeper[48936] info: a26's CLI ended
+2026-12-05T06:16:32.287Z keeper[48936] info: sent SIGHUP to the process group of run a27
+2026-12-05T06:16:32.299Z keeper[48936] info: a27's CLI ended
+2026-12-05T06:16:34.095Z keeper[48936] info: sent SIGHUP to the process group of run a28
+2026-12-05T06:16:34.178Z keeper[48936] info: a28's CLI ended
+2026-12-05T06:16:36.271Z keeper[48936] info: sent SIGHUP to the process group of run a29
+2026-12-05T06:16:36.333Z keeper[48936] info: a29's CLI ended
+2026-12-05T06:16:38.101Z keeper[48936] info: sent SIGHUP to the process group of run a30
+2026-12-05T06:16:38.104Z keeper[48936] warn: run a30: could not send SIGKILL: Operation not permitted (os error 1)
+2026-12-05T06:16:38.105Z keeper[48936] info: a30's CLI ended
+2026-12-05T06:16:40.361Z keeper[48936] info: sent SIGHUP to the process group of run a31
+2026-12-05T06:16:41.204Z keeper[48936] info: a31's CLI ended
+2026-12-05T06:16:42.272Z keeper[48936] info: sent SIGHUP to the process group of run a32
+2026-12-05T06:16:42.365Z keeper[48936] info: a32's CLI ended
+2026-12-05T06:16:44.855Z keeper[48936] info: sent SIGHUP to the process group of run a33
+2026-12-05T06:16:44.879Z keeper[48936] info: a33's CLI ended
+2026-12-05T06:16:45.161Z keeper[48936] info: sent SIGHUP to the process group of run a34
+2026-12-05T06:16:45.498Z keeper[48936] info: a34's CLI ended
+2026-12-05T06:16:52.895Z keeper[48936] info: sent SIGHUP to the process group of run a23
+2026-12-05T06:16:53.324Z keeper[48936] info: a23's CLI ended
+2026-12-05T06:17:23.333Z keeper[48936] info: exiting: daemon 48937 ended with code 0 and no CLI is held

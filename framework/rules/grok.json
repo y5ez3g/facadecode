@@ -4,7 +4,7 @@
 	"program": "grok",
 	"launch": { "unattended_args": ["--no-auto-update"], "env": { "GROK_PROMPT_SUGGESTIONS": "0" } },
 	"arguments": {
-		"reserved": ["--resume", "-r", "--continue", "-c", "--session-id", "-s", "--fork-session", "--restore-code", "--single", "-p", "--prompt-file", "--prompt-json", "--output-format", "--always-approve", "--yolo", "--dangerously-skip-permissions", "--permission-mode", "--trust", "--cwd", "--worktree", "-w", "--worktree-ref", "--ref", "--model", "-m", "--reasoning-effort", "--effort"],
+		"reserved": ["--resume", "-r", "--continue", "-c", "--session-id", "-s", "--fork-session", "--restore-code", "--single", "-p", "--prompt-file", "--prompt-json", "--output-format", "--always-approve", "--yolo", "--dangerously-skip-permissions", "--permission-mode", "--trust", "--cwd", "--worktree", "-w", "--worktree-ref", "--ref", "--model", "-m", "--reasoning-effort", "--effort"], "flags": ["--continue", "-c", "--fork-session", "--restore-code"],
 		"required": ["--add-dir", "--agent", "--agents", "--allow", "--allowedTools", "--allowed-tools", "--deny", "--disallowedTools", "--disallowed-tools", "--debug-file", "--json-schema", "--leader-socket", "--max-turns", "--model", "-m", "--output-format", "--permission-mode", "--prompt-file", "--prompt-json", "--reasoning-effort", "--effort", "--rules", "--append-system-prompt", "--session-id", "-s", "--sandbox", "--system-prompt", "--system-prompt-file", "--system-prompt-override", "--tools", "--worktree-ref", "--ref", "--cwd", "--plugin-dir"],
 		"clusters": ["-m", "-s"]
 	},
@@ -19,7 +19,7 @@
 		"upper": "^  [╭┌]─+[╮┐] *$",
 		"lower": "^  [╰└]─+ .+ ─[╯┘] *$",
 		"scrolled": { "position": "scrollbar", "thumb": ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"], "inset": 2 },
-		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$", "^$"],
+		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$"],
 		"menus": [
 			{
 				"selected": "^ +Do you trust the contents of this directory\\?$",
@@ -51,7 +51,7 @@
 		]
 	},
 	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "alt_enter" },
-	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true },
+	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--restore-code", "--session-id", "-s"], "needs_id": ["--resume", "-r", "--continue", "-c", "--fork-session"] },
 	"mcp": { "native_relay_chain": [], "reconnects_on_startup": true },
 	"status": {
 		"mechanism": "composer",

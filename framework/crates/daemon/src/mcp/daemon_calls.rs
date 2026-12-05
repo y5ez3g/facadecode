@@ -46,7 +46,7 @@ pub(super) async fn query(
         .map_err(|_| {
             crate::api::error(
                 "unavailable",
-                "Facade did not answer the query within its time",
+                "Facade Framework did not respond to the query before the deadline",
             )
         })?
 }
@@ -61,7 +61,7 @@ macro_rules! result {
             }
             Ok(_) => Err(crate::api::error(
                 "internal",
-                "Facade returned the result of a different operation",
+                "Facade Framework returned the result of a different operation",
             )),
             Err(error) => Err(error),
         }

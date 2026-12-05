@@ -205,14 +205,14 @@ fn command_program(
     let path = env_var(env, "PATH").unwrap_or_default();
     which(named, path, pathext, cwd).ok_or_else(|| {
         format!(
-            "{named} was not found on the PATH of a terminal in {}",
+            "{named} was not found on the terminal's PATH in {}",
             cwd.display()
         )
     })
 }
 
 /// The system's own folder, where its cmd.exe is.
-fn system_folder() -> Result<PathBuf, String> {
+pub(super) fn system_folder() -> Result<PathBuf, String> {
     let mut buffer = [0u16; 260];
     // SAFETY: the buffer holds the length given.
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };

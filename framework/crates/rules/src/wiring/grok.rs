@@ -137,7 +137,10 @@ mod tests {
         let why = tools(&server, Some("run-token"), &environment)
             .map(|_| ())
             .unwrap_err();
-        assert!(why.contains("not Facade's"), "{why}");
+        assert!(
+            why.contains("does not match this Facade Framework installation"),
+            "{why}"
+        );
         assert_eq!(
             std::fs::read_to_string(cwd.join(PROJECT_ENTRY_FILE)).unwrap(),
             theirs

@@ -5,8 +5,8 @@ use facade_base::model::error::Reason;
 use facade_base::{
     model::agent::ManagedAgent,
     model::message::{
-        DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, MAX_MESSAGES_LIMIT, Message,
-        MessagesSnapshot, MessagesWatchArgs, TextWritten,
+        DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, MAX_MESSAGES_LIMIT,
+        Message, MessagesSnapshot, MessagesWatchArgs, TextWritten,
     },
 };
 use tokio::sync::watch;
@@ -63,6 +63,7 @@ pub(crate) fn message(number: u64, to: &str) -> Message {
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: Some("2026-11-10T00:00:29.500Z".into()),
@@ -164,6 +165,54 @@ fn a_request_id_posts_one_message_found_while_delivered_and_once_settled() {
     assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
 }
 
+/// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, with
+/// what Facade Framework saw of the input, also from a daemon that opens the store again.
+#[test]
+fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
+    let folder = TestFolder::new("messages-request-seen");
+    let (post, store) = messages_on_disk(&folder);
+    let machine_id = post.deliveries.machine_id.clone();
+    let fresh = || Message {
+        at: facade_base::time::iso_now(),
+        from: HUMAN.into(),
+        ..message(0, "a2")
+    };
+    let Posted::New(..) = post
+        .post(fresh(), Some("r1"), Some("win-1"), false)
+        .unwrap()
+    else {
+        panic!("a new message")
+    };
+    post.settle(
+        &[1],
+        Outcome::Failed {
+            reason: DeliveryFailure::SubmissionUnconfirmed,
+            text_written: TextWritten::Full,
+            enter_written: Some(true),
+            seen: Some(DeliverySeen::LineBreak),
+        },
+    );
+    let Some(Earlier::Settled(first)) = post
+        .find_request(&machine_id, HUMAN, "a2", "r1", None)
+        .unwrap()
+    else {
+        panic!("settled")
+    };
+    assert_eq!(first.delivery.seen, Some(DeliverySeen::LineBreak));
+    let again = |post: &Messages| match post
+        .post(fresh(), Some("r1"), Some("win-1"), false)
+        .unwrap()
+    {
+        Posted::Earlier(Earlier::Settled(message)) => message,
+        _ => panic!("not the first send's result"),
+    };
+    assert_eq!(again(&post), first);
+    // The messages table keeps it, so a daemon that opens the store again answers the same.
+    drop((post, store));
+    let (reopened, _store) = messages_on_disk(&folder);
+    assert_eq!(again(&reopened), first);
+}
+
 /// A cancellation takes a message out of the inbox and keeps its receipt for a repeated send.
 /// A send cannot cancel a begun paste. Its typist can withdraw it after confirming cleanup.
 #[test]
@@ -222,6 +271,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
             reason: DeliveryFailure::Timeout,
             text_written: TextWritten::Full,
             enter_written: Some(false),
+            seen: None,
         },
     );
     let receipt = withdrawn(&pasting).delivery;
@@ -394,6 +444,7 @@ fn a_read_during_typing_delivers_the_message_with_its_effects_unknown() {
             reason: DeliveryFailure::SubmissionUnconfirmed,
             text_written: TextWritten::Full,
             enter_written: Some(true),
+            seen: None,
         },
     );
     let read = post.read("a2", &MessagesWatchArgs::default()).unwrap();
@@ -449,7 +500,7 @@ fn a_read_takes_ids_or_a_page_and_a_limit_from_1_to_200() {
             cursor: Some("next".into()),
             ..MessagesWatchArgs::default()
         }),
-        "next is not a cursor this inbox gave"
+        "next is not a cursor returned by this inbox"
     );
     assert!(
         refused(MessagesWatchArgs {
@@ -996,6 +1047,7 @@ fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_r
         reason: DeliveryFailure::Ended,
         text_written: TextWritten::Unknown,
         enter_written: None,
+        seen: None,
     };
     assert_eq!(
         decide(&soon, Some(4), Recipient::Ended, now),

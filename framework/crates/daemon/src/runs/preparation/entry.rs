@@ -318,8 +318,8 @@ impl Entries {
             return;
         }
         let warning = format!(
-            "Could not restore the project configuration at {}: {error}. \
-             The original is saved in {}; copy it back to restore it.",
+            "Could not restore the project configuration at {}: {error}. The original is saved at \
+             {}. Please copy it back to restore the configuration.",
             file.display(),
             backup.display(),
         );
@@ -432,7 +432,7 @@ fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<S
     let before = match fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+        Err(error) => return Err(format!("Could not read {}: {error}", file.display())),
     };
     let text = entry.add(file, before.as_deref())?;
     Ok((before, text))
@@ -775,7 +775,10 @@ mod tests {
             for theirs in [format.their_facade, format.unreadable] {
                 fs::write(&file, theirs).unwrap();
                 let why = entries.hold("a1", &cwd, entry).unwrap_err();
-                assert!(why.contains("the run has no Facade tools"), "{why}");
+                assert!(
+                    why.contains("Facade Framework tools are unavailable for this run"),
+                    "{why}"
+                );
                 assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
             }
             entries.released("a1");
@@ -917,7 +920,10 @@ mod tests {
             std::os::unix::fs::symlink(&theirs, &file).unwrap();
             let why = entries.hold("a2", &cwd, entry).unwrap_err();
             assert!(why.contains("is a symbolic link"), "{why}");
-            assert!(why.contains("the run has no Facade tools"), "{why}");
+            assert!(
+                why.contains("Facade Framework tools are unavailable for this run"),
+                "{why}"
+            );
             entries.released("a2");
             assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
             assert_eq!(fs::read_to_string(&theirs).unwrap(), format.held[2]);

@@ -41,8 +41,9 @@ pub struct Cut;
 impl std::fmt::Display for Cut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
-            "the daemon disconnected before responding; the outcome is unknown; check \
-             `facade list`",
+            "The service disconnected before responding. The result is unknown.\n  \
+             Tip: Run 'facade list' to check the current state. Confirm the result of the operation \
+             before trying again.",
         )
     }
 }
@@ -132,11 +133,16 @@ impl DaemonClient {
 
         let response = match read_frame(&mut reader, &mut line, until)? {
             Some(ServerMessage::Response(response)) if answers(&response, HELLO_ID) => response,
-            Some(_) => anyhow::bail!("Facade did not respond to hello"),
+            Some(_) => {
+                anyhow::bail!("Facade Framework did not respond to the initial connection request")
+            }
             None => {
-                return Err(
-                    io::Error::new(ErrorKind::UnexpectedEof, "Facade closed before hello").into(),
-                );
+                return Err(io::Error::new(
+                    ErrorKind::UnexpectedEof,
+                    "Facade Framework closed the connection before responding to the initial \
+                         connection request",
+                )
+                .into());
             }
         };
         let result = response_result(response)?;
@@ -361,7 +367,7 @@ impl DaemonClient {
                     .is_some_and(|error| error.kind() == ErrorKind::TimedOut) =>
             {
                 anyhow::bail!(
-                    "Facade did not respond within {} seconds of a newer build taking over",
+                    "Facade Framework did not respond within {} seconds after a newer version took over",
                     timeout.as_secs()
                 );
             }
@@ -694,7 +700,7 @@ fn connect_transport(
 ) -> anyhow::Result<Option<ClientSocket>> {
     let stream = match connect_client_until(socket, until) {
         Err(error) if transient_transport(&error) => return Ok(None),
-        Err(error) => anyhow::bail!("cannot connect to {}: {error}", socket.display()),
+        Err(error) => anyhow::bail!("Could not connect to {}: {error}", socket.display()),
         Ok(stream) => stream,
     };
     Ok(opening(&stream).then_some(stream))

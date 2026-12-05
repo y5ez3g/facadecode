@@ -261,7 +261,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         refused["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("the command line has no inbox"),
+            .contains("The command line has no inbox"),
         "{refused}"
     );
     let refused = ada_relay.call(
@@ -272,8 +272,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
     assert_eq!(refused["reason"], "invalid_argument", "{refused}");
     assert!(
         refused["message"].as_str().unwrap().contains(
-            "the original message came from the command line, which has no reply address; \
-                 omit reply_to to send a new message"
+            "The original command-line message has no reply address; reply in your terminal"
         ),
         "{refused}"
     );
@@ -283,7 +282,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         stderr(&output)
     };
     assert!(
-        refused(home.run_facade(&["send", "ada", " \t"])).contains("Message text cannot be empty.")
+        refused(home.run_facade(&["send", "ada", " \t"])).contains("Message text cannot be blank.")
     );
     assert!(
         refused(home.run_facade(&["send", "ada", "a\u{7}b"])).contains("control character U+0007")
@@ -293,7 +292,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         assert_eq!(error_reason(&failure), "not_found", "{failure}");
         assert_eq!(
             failure["error"]["message"],
-            format!("no agent {missing:?} was found")
+            format!("No agent {missing:?} was found")
         );
     }
     home.run_facade_ok(&["stop", &bob_address]);
@@ -363,6 +362,50 @@ fn a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
     assert!(home.submitted_messages().is_empty());
 }
 
+/// MSG-52. A CLI answers Enter, without synchronized output, first with a part of a frame and
+/// 10 ms later with the rest, which still holds the text: it took no message. The first part reads
+/// as a menu, or as an empty input, which alone would prove the Enter (MSG-35). The daemon takes
+/// neither part for the whole frame: it presses Enter again, and the send fails as unconfirmed.
+/// The daemon holds a frame for 1 second here, so that the result does not depend on how soon
+/// the CLI gets to draw the rest; the 30 and 150 ms of a release build are the actor's to test.
+#[test]
+fn a_send_waits_for_the_whole_frame_its_cli_draws_after_enter() {
+    for (half, logged_as) in [
+        ("FAKECLI_ENTER_MENU_MS", "Enter answered with a menu"),
+        (
+            "FAKECLI_ENTER_BLANK_MS",
+            "Enter answered with an empty input",
+        ),
+    ] {
+        let home = TestHome::new("split-after-enter");
+        home.start_facade_with(&[
+            ("FACADE_TEST_DELIVERY_MS", "10000"),
+            ("FACADE_TEST_FRAME_HELD_MS", "1000"),
+        ]);
+        home.start_named_fake(
+            "worker",
+            &[
+                ("FAKECLI_SYNC", "0"),
+                ("FAKECLI_IGNORE_ENTER", "1"),
+                (half, "10"),
+            ],
+        );
+        let receipt = begin_send(&home, "worker", "still in the input", None).receipt();
+        let delivery = &receipt["message"]["delivery"];
+        assert_eq!(delivery["status"], "failure", "{half}: {receipt}");
+        assert_eq!(
+            delivery["reason"], "submission_unconfirmed",
+            "{half}: {receipt}"
+        );
+        assert_eq!(delivery["enter_written"], true, "{half}: {receipt}");
+        let logged = home.submitted_messages();
+        assert!(
+            logged.len() > 1 && logged.iter().all(|text| text == logged_as),
+            "{half}: {logged:?}"
+        );
+    }
+}
+
 /// The CLI ignores its first Enter and takes the same paste on a later one.
 #[test]
 fn a_send_repeats_enter_when_its_cli_keeps_the_same_draft() {
@@ -401,7 +444,7 @@ fn a_send_a_draft_held_until_its_deadline_says_so() {
     let said = stderr(&sent);
     assert!(
         said.starts_with(&format!(
-            "error: Could not deliver {} to worker ({}). ",
+            "Error: Could not deliver {} to worker ({}). ",
             receipt_id(&home, &worker.id, "m1"),
             worker.address
         )) && said.contains("Its terminal has an unfinished draft.")
@@ -772,8 +815,8 @@ fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "read_messages cannot wait in this managed run. This call did not check your inbox. \
-         End this turn so Facade can deliver incoming messages to your input."
+        "read_messages cannot wait for a managed agent. This call did not check your inbox. \
+         End your turn to receive messages as input."
     );
     let read = read_messages(&mut tools, json!({}));
     assert_eq!(
@@ -844,8 +887,8 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     let table = home.list_table();
     assert!(
         table
-            .row("NAME", "Neo")
-            .is_some_and(|row| table.cell(row, "REFERENCE") == worker_address),
+            .row("Name", "Neo")
+            .is_some_and(|row| table.cell(row, "Reference") == worker_address),
         "{table:?}"
     );
     let shell_readback = home.run_facade_ok(&["status", &worker_address]);
@@ -866,7 +909,7 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     assert_eq!(blank.status.code(), Some(2));
     assert!(blank.stdout.is_empty());
     assert!(
-        stderr(&blank).contains("Agent name cannot be empty."),
+        stderr(&blank).contains("The agent name cannot be blank."),
         "{}",
         stderr(&blank)
     );
@@ -902,7 +945,7 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     assert!(
         unknown.status.code() == Some(1)
             && stderr(&unknown)
-                == "error: No agent or guest matches \"nobody\".\nRun 'facade list' to find an agent.\n",
+                == "Error: No agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n",
         "{}",
         stderr(&unknown)
     );
@@ -1016,7 +1059,7 @@ fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
 fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     let home = TestHome::new("shell-send-managed-reply");
     let worker = home.start_named_fake("worker", &[]);
-    let other = home.start_named_fake("c1", &[]);
+    let other = home.start_named_fake("other", &[]);
     let machine = home.hello_result().unwrap()["machine_id"]
         .as_str()
         .unwrap()
@@ -1058,7 +1101,7 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     assert_eq!(wrong_actor["status"], "failure", "{wrong_actor}");
     let without_link = worker_tools.call(
         "send_message",
-        json!({"to": original["from"], "text": "must not reach the agent named c1"}),
+        json!({"to": original["from"], "text": "must not reach another agent"}),
     );
     assert_eq!(without_link["reason"], "invalid_argument", "{without_link}");
     assert!(read_messages(&mut other_tools, json!({"last": 1})).is_empty());
@@ -1156,7 +1199,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     assert!(output.stdout.is_empty(), "{}", stdout(&output));
     assert_eq!(
         stderr(&output),
-        "error: No reply to m3@desk within 6 seconds. The message was delivered.\n"
+        "Error: No reply to m3@desk was received within 6 seconds. The message was delivered.\n"
     );
     let late = guest.call(
         "send_message",
@@ -1381,8 +1424,10 @@ fn a_late_paste_is_erased_before_the_next_message() {
     );
 }
 
-/// MSG-23, MSG-29 and SHELL-18. An unreadable composer can hold more than one send. The
+/// MSG-23, MSG-29, MSG-54 and SHELL-18. An unreadable composer can hold more than one send. The
 /// sender and the person viewing status can see the cause, and delivery resumes when it opens.
+/// The sender also learns what Facade Framework saw, the CLI hiding its cursor, and the daemon
+/// logs it.
 #[test]
 fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     let home = TestHome::new("unrecognized-composer");
@@ -1412,9 +1457,25 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     let shell = home.run_facade(&["send", "-w", "-t", "2", "worker", "a Shell send"]);
     assert!(!shell.status.success());
     assert!(
-        stderr(&shell).contains("Facade could not recognize its message input."),
+        stderr(&shell).contains(
+            "Facade Framework could not recognize its message input: the CLI showed no cursor.\n  \
+             Tip: "
+        ),
         "{}",
         stderr(&shell)
+    );
+    // MSG-54: the daemon logs the failure with what the input showed, the CLI and the screen
+    // record to look at.
+    let warning = format!(
+        "failed (input_unknown): input {}; cli fake; screen ",
+        input["evidence"].as_str().unwrap()
+    );
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home.daemon_log().lines().any(
+            |line| line.contains("#command_line m1 to #") && line.contains(&warning)
+        )),
+        "{}",
+        home.daemon_log()
     );
 
     let mut guest = McpTestClient::open_guest(&home, "claude", &[]);
@@ -1430,8 +1491,10 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
             inbox["data"]["messages"].as_array().is_some_and(|rows| {
                 rows.iter().any(|row| {
                     row["text"].as_str().is_some_and(|text| {
-                        text.contains("input was not recognized as empty")
-                            && text.contains("Check the recipient's terminal before resending.")
+                        text.contains(
+                            "input could not be confirmed as empty before the deadline \
+                             (the CLI showed no cursor)",
+                        ) && text.contains("Check the recipient's terminal before resending.")
                     })
                 })
             })
@@ -1500,7 +1563,7 @@ fn a_message_too_long_for_any_cli_is_refused_before_it_is_kept() {
         assert_eq!(refused.status.code(), Some(2), "{}", stdout(&refused));
         assert!(
             stderr(&refused).contains(
-                "Message is too long (1,081 characters, 541 lines). Maximum is 8,000 characters and 540 lines."
+                "The message is too long (1,081 characters, 541 lines).\n  Tip: Limit the message to 8,000 characters and 540 lines."
             ),
             "{}",
             stderr(&refused)
@@ -2121,7 +2184,7 @@ fn the_relay_reports_the_interrupted_read_and_leaves_the_rest_unread() {
         interrupted["message"]
             .as_str()
             .unwrap()
-            .contains("use last")
+            .contains("Use read_messages with last")
     );
     let history = read_messages(&mut relay, json!({"last": 1}));
     assert_eq!(history[0]["text"], "committed before interruption");
@@ -2279,9 +2342,9 @@ fn send_takes_its_options_before_or_after_the_text() {
         (refused.status.code(), stderr(&refused)),
         (
             Some(2),
-            "error: Unknown option '--bogus'.\n\
-             Usage: facade send [OPTIONS] <RECIPIENT> <TEXT>\n\
-             Run 'facade send --help' for all options.\n"
+            "Error: Unknown option '--bogus'.\n\
+             Usage: facade send [OPTIONS] <RECIPIENT> <TEXT>\n  \
+             Tip: Run 'facade send --help' for examples and options.\n"
                 .into()
         )
     );

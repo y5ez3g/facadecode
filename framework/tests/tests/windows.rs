@@ -342,9 +342,9 @@ fn two_editors_attach_to_one_running_agent_at_once() {
         .and_then(|agent| agent["id"].as_str())
         .unwrap_or_else(|| panic!("the connection is no guest: {roster}"))
         .to_string();
-    let terminal = "is a Guest without a terminal";
+    let terminal = "is a guest with no terminal";
     let check = |operation: &str, refused: Value, why: &str| {
-        let message = format!("agent {address} {why}");
+        let message = format!("Agent {address} {why}");
         assert_eq!(
             (error_reason(&refused), refused["error"]["message"].as_str()),
             ("unsupported", Some(message.as_str())),
@@ -366,12 +366,12 @@ fn two_editors_attach_to_one_running_agent_at_once() {
         (
             "agent.resume",
             json!({ "target": { "kind": "selector", "selector": address }, "size": { "cols": 80, "rows": 24 } }),
-            "is a Guest and cannot be resumed",
+            "is a guest and cannot be resumed",
         ),
         (
             "agent.remove",
             json!({ "target": address }),
-            "is a Guest and cannot be removed",
+            "is a guest and cannot be removed",
         ),
     ] {
         check(operation, second.call(operation, args), why);
@@ -384,7 +384,7 @@ fn two_editors_attach_to_one_running_agent_at_once() {
     check(
         "agent.stop",
         json!({ "error": stopped["items"][0]["error"] }),
-        "is a Guest and cannot be stopped by Facade Framework",
+        "is a guest and cannot be stopped by Facade Framework",
     );
     let inspected = second.call("agent.inspect", json!({ "target": address }));
     assert_eq!(
@@ -453,7 +453,7 @@ fn two_creations_of_one_branch_never_claim_the_other_s_branch() {
     let refused = refused[0];
     assert_eq!(error_reason(refused), "invalid_argument", "{refused}");
     assert_eq!(
-        refused["error"]["message"], "a branch named review already exists",
+        refused["error"]["message"], "Branch review already exists; use a new branch name",
         "{refused}"
     );
     assert!(

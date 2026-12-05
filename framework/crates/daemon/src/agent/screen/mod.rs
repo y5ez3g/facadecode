@@ -57,6 +57,8 @@ pub(crate) struct ScreenLog {
     published: u64,
     file: Option<File>,
     log_bytes: u64,
+    /// Records in the current screen log, so that the latest is that number.
+    records: u64,
     pending: Option<Arc<Checkpoint>>,
     writer: Option<JoinHandle<io::Result<Cleanup>>>,
     output_since_capture: u64,
@@ -82,6 +84,7 @@ impl ScreenLog {
             published: generation,
             file,
             log_bytes,
+            records: 0,
             pending: None,
             writer: None,
             output_since_capture: 0,
@@ -187,6 +190,7 @@ impl ScreenLog {
             Ok((handle, bytes)) => {
                 self.file = Some(handle);
                 self.log_bytes = bytes;
+                self.records = 0;
                 self.generation = next;
                 self.follows_gap = gap;
                 self.pending = Some(Arc::new(captured));
@@ -224,7 +228,10 @@ impl ScreenLog {
                 .map_err(|e| format!("could not write screen log {}: {e}", self.generation))
         };
         match result {
-            Ok(()) => self.log_bytes = length,
+            Ok(()) => {
+                self.log_bytes = length;
+                self.records += 1;
+            }
             Err(message) => {
                 self.seal();
                 self.log_failure(&message);
@@ -234,6 +241,11 @@ impl ScreenLog {
     fn seal(&mut self) {
         self.file.take();
         self.output_since_capture = 0;
+    }
+    /// The current screen log's number and its latest record's: where to look for what the screen
+    /// showed last.
+    fn place(&self) -> (u64, u64) {
+        (self.generation, self.records)
     }
     fn log_failure(&mut self, detail: &str) {
         let sealed = self.file.is_none();
@@ -377,10 +389,11 @@ impl LoggedScreen {
     pub(crate) fn recovered(
         folder: PathBuf,
         agent_id: &str,
-        screen: Screen,
+        mut screen: Screen,
         mut log: Option<ScreenLog>,
     ) -> LoggedScreen {
         let title = log.as_mut().and_then(|log| log.recovered_title.take());
+        screen.hold_frame_ends();
         Self {
             folder,
             id: agent_id.into(),
@@ -408,6 +421,10 @@ impl LoggedScreen {
             admission: None,
             optional_checkpoints: true,
         }
+    }
+    /// The current screen log's number and its latest record's, while the screen keeps a log.
+    pub(crate) fn log_place(&self) -> Option<(u64, u64)> {
+        self.log.as_ref().map(ScreenLog::place)
     }
     /// The terminal colors for the screen's query replies.
     pub(crate) fn colors(&self) -> TerminalColors {
@@ -445,6 +462,7 @@ impl LoggedScreen {
         self.screen.get_or_insert_with(|| {
             let mut screen = Screen::new(2, 1, 0);
             screen.set_colors(colors);
+            screen.hold_frame_ends();
             Box::new(screen)
         })
     }
@@ -482,6 +500,15 @@ impl LoggedScreen {
         let parsed = self.mutable_screen().feed_observing(bytes, Some(observe));
         self.record_title(&parsed);
         parsed
+    }
+
+    /// MSG-52. Lets the reader see the frame held at the last read, which the CLI has not
+    /// changed since. Logs nothing, as no output came, and a released screen holds no frame.
+    pub(crate) fn settle_frame(&mut self, observe: &mut dyn FnMut(InputEvent<'_>)) -> ParsedOutput {
+        match self.screen.as_mut() {
+            Some(screen) => screen.settle_frame(observe),
+            None => ParsedOutput::default(),
+        }
     }
 
     fn append_output(&mut self, bytes: &[u8]) {
@@ -730,6 +757,7 @@ impl LoggedScreen {
 
     fn keep_screen(&mut self, mut screen: Screen) {
         screen.set_colors(self.colors);
+        screen.hold_frame_ends();
         self.screen = Some(Box::new(screen));
         self.held = true;
     }

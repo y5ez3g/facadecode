@@ -34,9 +34,9 @@ const UPGRADE_DIALER: &str = "The machine opening this saved connection runs an 
 
 fn missing_installation(machine: &str) -> String {
     format!(
-        "Facade Framework is not installed on {machine}, and nothing was installed. \
-         Starting an agent there over a direct connection installs it, as does \
-         adding the machine directly with 'facade machine add'."
+        "Facade Framework is not installed on {machine}; nothing was installed. Start an agent \
+         there over a direct connection, or use the CLI command 'facade machine add' to install \
+         it."
     )
 }
 
@@ -129,7 +129,7 @@ impl FailedAttempt {
         }
         self.interaction.as_ref().map(|_| {
             format!(
-                "{} Run 'facade machine add' again with the saved SSH options and remote Facade home.",
+                "{} Run 'facade machine add' again with the saved SSH options and remote data folder.",
                 self.error.message
             )
         })
@@ -195,7 +195,7 @@ impl FailedAttempt {
         let mut message = format!("Could not connect to {machine} at {address}: ");
 
         if recognized {
-            message.push_str("Facade Framework did not answer");
+            message.push_str("Facade Framework did not respond");
             if timed_out {
                 message.push_str(&format!(" within {seconds} seconds"));
             }
@@ -208,7 +208,7 @@ impl FailedAttempt {
             }
         } else if timed_out && !interaction {
             message.push_str(&format!(
-                "the login did not respond within {seconds} seconds."
+                "the SSH login did not respond within {seconds} seconds."
             ));
         } else {
             message.push_str(cause.person_reason());
@@ -579,7 +579,7 @@ impl Pipes {
                     REMOTE_CSH_LOGIN => Some(false),
                     _ => None,
                 },
-                "SSH closed before the remote Facade bootstrap began.",
+                "SSH closed before Facade Framework startup began on the remote machine.",
             )
             .await?;
             facade_base::perf_mark!("c6.bootstrap.early.marker", machine);
@@ -625,7 +625,7 @@ impl Pipes {
         find_login_line(
             &mut self.read,
             |line| (line == REMOTE_BOOTSTRAP_BEGIN).then_some(()),
-            "SSH closed before the remote Facade bootstrap began.",
+            "SSH closed before Facade Framework startup began on the remote machine.",
         )
         .await?;
         facade_base::perf_mark!("c6.bootstrap.begun", machine);
@@ -641,7 +641,7 @@ impl Pipes {
         let line = read_control(&mut self.read).await?.ok_or_else(|| {
             wire::error(
                 "unavailable",
-                "SSH closed before reporting the remote Facade home.",
+                "SSH closed before reporting the remote Facade Framework data folder.",
             )
         })?;
         let home = parse_remote_home(system, &line)
@@ -675,11 +675,11 @@ impl Pipes {
         match read_control(&mut self.read).await? {
             Some(line) if line == BOOTSTRAP_READY.as_bytes() => Ok(()),
             Some(_) => Err(ErrorBody::invalid_argument(
-                "Expected the remote Facade bootstrap to report ready.",
+                "The remote Facade Framework startup did not report that it was ready.",
             )),
             None => Err(wire::error(
                 "unavailable",
-                "SSH closed before the remote Facade bootstrap was ready.",
+                "SSH closed before Facade Framework was ready on the remote machine.",
             )),
         }
     }
@@ -723,7 +723,7 @@ async fn read_control(read: &mut BufReader<ChildStdout>) -> Result<Option<Vec<u8
     }
     if line.pop() != Some(b'\n') {
         return Err(ErrorBody::invalid_argument(
-            "Incomplete remote Facade bootstrap line.",
+            "Incomplete Facade Framework startup response from the remote machine.",
         ));
     }
     if line.last() == Some(&b'\r') {
@@ -976,12 +976,12 @@ impl SshCause {
         match self {
             Self::Timeout => "the connection timed out.",
             Self::Refused => "the connection was refused.",
-            Self::NoIdentification => "the SSH server did not send a valid greeting.",
-            Self::HostKey => "could not verify the SSH host key.",
-            Self::Authentication => "SSH rejected the login.",
-            Self::HostNotFound => "SSH could not find that host name.",
-            Self::Configuration => "OpenSSH could not read its settings.",
-            Self::Other => "the SSH login failed.",
+            Self::NoIdentification => "the SSH server did not send valid identification.",
+            Self::HostKey => "the SSH host key could not be verified.",
+            Self::Authentication => "SSH authentication failed.",
+            Self::HostNotFound => "the SSH host name could not be resolved.",
+            Self::Configuration => "OpenSSH could not read its configuration.",
+            Self::Other => "SSH login failed.",
         }
     }
 }
@@ -1028,7 +1028,7 @@ mod tests {
         assert_eq!(agent.message, "SSH authentication failed.");
         assert!(agent.data.details.is_none());
         assert!(person.message.contains("saved-peer"));
-        assert!(person.message.contains("SSH rejected the login."));
+        assert!(person.message.contains("SSH authentication failed."));
         assert!(person.message.contains("facade machine add"));
         for value in [agent, person] {
             let response = serde_json::to_string(&value).unwrap();
@@ -1047,7 +1047,7 @@ mod tests {
         let cause = "The SSH connection timed out.";
         assert_eq!(failure.for_caller(false), wire::error("unavailable", cause));
         assert_eq!(failure.ssh_error().as_deref(), Some(cause));
-        let diagnostic = "Could not connect to lab-peer at user@192.0.2.7: the login did not respond within 10 seconds. \
+        let diagnostic = "Could not connect to lab-peer at user@192.0.2.7: the SSH login did not respond within 10 seconds. \
                           If its address changed, run 'facade machine add' again with the new address.";
         assert_eq!(failure.person_diagnostic().as_deref(), Some(diagnostic));
         assert_eq!(failure.for_caller(true).message, diagnostic);
@@ -1082,7 +1082,7 @@ mod tests {
                 false,
                 false,
                 "The SSH server did not send valid identification.",
-                "the SSH server did not send a valid greeting.",
+                "the SSH server did not send valid identification.",
                 update,
             ),
             (
@@ -1090,7 +1090,7 @@ mod tests {
                 false,
                 false,
                 "The SSH host key could not be verified.",
-                "could not verify the SSH host key.",
+                "the SSH host key could not be verified.",
                 repair,
             ),
             (
@@ -1098,7 +1098,7 @@ mod tests {
                 false,
                 false,
                 "SSH authentication failed.",
-                "SSH rejected the login.",
+                "SSH authentication failed.",
                 repair,
             ),
             (
@@ -1106,7 +1106,7 @@ mod tests {
                 false,
                 false,
                 "The SSH host name could not be resolved.",
-                "SSH could not find that host name.",
+                "the SSH host name could not be resolved.",
                 update,
             ),
             (
@@ -1114,7 +1114,7 @@ mod tests {
                 false,
                 false,
                 "OpenSSH could not read its configuration.",
-                "OpenSSH could not read its settings.",
+                "OpenSSH could not read its configuration.",
                 update,
             ),
             (
@@ -1122,7 +1122,7 @@ mod tests {
                 false,
                 false,
                 "The SSH connection failed.",
-                "the SSH login failed.",
+                "SSH login failed.",
                 update,
             ),
             (
@@ -1130,7 +1130,7 @@ mod tests {
                 true,
                 true,
                 "The SSH connection timed out.",
-                "Facade Framework did not answer within 10 seconds.",
+                "Facade Framework did not respond within 10 seconds.",
                 "",
             ),
             (
@@ -1138,7 +1138,7 @@ mod tests {
                 true,
                 false,
                 "The SSH connection failed.",
-                "Facade Framework did not answer.",
+                "Facade Framework did not respond.",
                 "",
             ),
             (
@@ -1146,7 +1146,7 @@ mod tests {
                 true,
                 false,
                 "The SSH connection was refused.",
-                "Facade Framework did not answer. The connection was refused.",
+                "Facade Framework did not respond. The connection was refused.",
                 "",
             ),
             (
@@ -1154,7 +1154,7 @@ mod tests {
                 false,
                 true,
                 "SSH authentication failed.",
-                "SSH rejected the login. The login did not finish within 10 seconds.",
+                "SSH authentication failed. The login did not finish within 10 seconds.",
                 repair,
             ),
             (
@@ -1162,7 +1162,7 @@ mod tests {
                 true,
                 true,
                 "The SSH host key could not be verified.",
-                "Facade Framework did not answer within 10 seconds. Could not verify the SSH host key.",
+                "Facade Framework did not respond within 10 seconds. The SSH host key could not be verified.",
                 repair,
             ),
         ];
@@ -1195,7 +1195,7 @@ mod tests {
         let diagnostics = Diagnostics::new(Some(exit_255()), "A note from /test/private-config-7");
         let error = wire::error(
             "invalid_argument",
-            "Expected the remote Facade bootstrap to report ready.",
+            "The remote Facade Framework startup did not report that it was ready.",
         );
         let failure = FailedAttempt::from_ssh(diagnostics, error.clone(), false);
         assert_eq!(failure.error, error);
@@ -1255,9 +1255,9 @@ mod tests {
         assert_eq!(missing.data.reason, "not_found");
         assert_eq!(
             missing.message,
-            "Facade Framework is not installed on lab-peer, and nothing was installed. \
-             Starting an agent there over a direct connection installs it, as does \
-             adding the machine directly with 'facade machine add'."
+            "Facade Framework is not installed on lab-peer; nothing was installed. Start an \
+             agent there over a direct connection, or use the CLI command 'facade machine add' \
+             to install it."
         );
     }
 }

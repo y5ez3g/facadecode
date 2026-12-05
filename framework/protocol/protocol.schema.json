@@ -441,6 +441,51 @@
       ],
       "description": "The agent's current state."
     },
+    "AgentStopper": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "address": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "address"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command_line"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "vs_code"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "description": "Who asked for an agent's stop, as displayed to the caller."
+    },
     "AgentSyncState": {
       "type": "string",
       "enum": [
@@ -1832,6 +1877,10 @@
           "description": "Why it was not delivered. Omitted unless it failed.",
           "$ref": "#/$defs/DeliveryFailure"
         },
+        "seen": {
+          "description": "What Facade Framework saw of the recipient's input: why it could not recognize the input,\nor what the input showed after Enter. Omitted when there is nothing to add.",
+          "$ref": "#/$defs/DeliverySeen"
+        },
         "text_written": {
           "$ref": "#/$defs/TextWritten",
           "description": "How much of the message reached the recipient's terminal."
@@ -1903,6 +1952,46 @@
         }
       ],
       "description": "Why a message was not delivered."
+    },
+    "DeliverySeen": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "cli_starting",
+          "description": "The CLI was still starting."
+        },
+        {
+          "type": "string",
+          "const": "redrawing",
+          "description": "The CLI was still redrawing its screen."
+        },
+        {
+          "type": "string",
+          "const": "no_cursor",
+          "description": "The CLI showed no cursor."
+        },
+        {
+          "type": "string",
+          "const": "hint_or_draft",
+          "description": "The text in the input could have been a hint or a draft."
+        },
+        {
+          "type": "string",
+          "const": "unknown_layout",
+          "description": "The input looked different from the CLI's usual input."
+        },
+        {
+          "type": "string",
+          "const": "line_break",
+          "description": "The CLI took Enter as a line break."
+        },
+        {
+          "type": "string",
+          "const": "draft_kept",
+          "description": "The input still showed the message after Enter."
+        }
+      ],
+      "description": "What Facade Framework saw of a recipient's input when a delivery failed or waits."
     },
     "DeliveryStatus": {
       "oneOf": [
@@ -2240,7 +2329,7 @@
         {
           "type": "string",
           "const": "stopped",
-          "description": "Facade Framework stopped it."
+          "description": "A stop that a person or an agent asked for ended it; `stopped_by` says who, where known."
         },
         {
           "type": "string",
@@ -2391,6 +2480,10 @@
         },
         "started_by": {
           "$ref": "#/$defs/AgentCreator"
+        },
+        "stopped_by": {
+          "description": "Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless\n`agent.state_detail.stopped_by` names it (LIFE-15).",
+          "$ref": "#/$defs/AgentStopper"
         },
         "attachments": {
           "type": "array",
@@ -5025,6 +5118,14 @@
         "params"
       ]
     },
+    "OutsideDesktop": {
+      "type": "string",
+      "enum": [
+        "signed_out",
+        "task_failed"
+      ],
+      "description": "Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where\nsome CLIs cannot find their programs or sign-ins (START-65)."
+    },
     "Overrides": {
       "type": "object",
       "properties": {
@@ -5531,6 +5632,9 @@
         },
         "from_saved_session": {
           "type": "boolean"
+        },
+        "outside_desktop": {
+          "$ref": "#/$defs/OutsideDesktop"
         }
       },
       "required": [
@@ -6216,6 +6320,9 @@
         },
         "repeated": {
           "type": "boolean"
+        },
+        "outside_desktop": {
+          "$ref": "#/$defs/OutsideDesktop"
         }
       },
       "required": [
@@ -6234,8 +6341,12 @@
           "description": "The CLI's words on a wait or error, or Facade's explanation of its startup error.\nUntrusted text on one line."
         },
         "how": {
-          "description": "How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework\ndid not stop it; `exit.reason` says what is known.",
+          "description": "How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop\nended it; `exit.reason` says what is known.",
           "$ref": "#/$defs/HowEnded"
+        },
+        "stopped_by": {
+          "description": "Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop\naccepted before the daemon was replaced, or one saved by an earlier build (LIFE-15).",
+          "$ref": "#/$defs/Stopper"
         },
         "reason": {
           "description": "Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an\n`error` it found: a start that showed nothing, or tools the CLI cannot use.",
@@ -6552,6 +6663,55 @@
           ]
         }
       ]
+    },
+    "Stopper": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "machine_id": {
+              "type": "string"
+            },
+            "agent_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "machine_id",
+            "agent_id"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "command_line"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "vs_code"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ],
+      "description": "Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade\nExtension (LIFE-15)."
     },
     "SuccessResponse": {
       "type": "object",

@@ -116,7 +116,7 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
     assert_eq!(refused["reason"], "unavailable");
     assert_eq!(
         refused["message"],
-        "This machine is already starting 2 agents. No agent was started; try again when one of them has started.",
+        "This machine is already starting 2 agents. No agent was started.\nTry again after one of them finishes starting.",
         "{refused}"
     );
     assert!(home.listed_agent("refused-model").is_none());
@@ -197,7 +197,7 @@ fn an_old_shell_finishes_a_start_queued_by_the_current_daemon() {
     let answer = shell.wait_with_output().unwrap();
     assert!(answer.status.success(), "{}", stderr(&answer));
     assert!(stdout(&answer).starts_with("Started older-shell "));
-    assert!(!stderr(&answer).contains("Waiting to start:"));
+    assert!(!stderr(&answer).contains("Waiting to start"));
     assert_eq!(
         daemon_identity(),
         initial_daemon,
@@ -330,9 +330,9 @@ fn prompt(host: &str) -> String {
 /// The delivery facts in the result of a prompt the child ended before receiving.
 fn ended_result_prefix(host: &str) -> String {
     format!(
-        "🔔 Facade (cannot reply) · child (a2@{host}) has started.\nIts Facade tools are unavailable: its CLI \
-         ended.\nYour prompt m1@{host} could not be delivered. Nothing was entered in the \
-         terminal.\na2@{host} ended before the message was delivered."
+        "🔔 Facade (cannot reply) · child (a2@{host}) has started.\nIts Facade Framework tools are \
+         unavailable: its CLI ended.\nYour prompt m1@{host} could not be delivered. Nothing was \
+         entered in the terminal.\na2@{host} ended before the message was delivered."
     )
 }
 
@@ -600,7 +600,7 @@ fn a_prompt_settled_while_a_guest_s_inbox_goes_writes_it_no_result() {
     assert!(
         wait_until(secs(10), || !home
             .list_table()
-            .column("REFERENCE")
+            .column("Reference")
             .contains(&address.as_str())),
         "the guest's end goes on"
     );
@@ -699,7 +699,7 @@ fn a_failure_result_read_before_it_is_typed_is_never_typed() {
     assert!(text.contains("Nothing was entered"), "{read}");
     assert!(text.contains("no recorded session to resume"), "{read}");
     assert!(
-        text.contains("Read its screen before starting it again"),
+        text.contains("Use `read_screen` to inspect its terminal before starting a new agent"),
         "{read}"
     );
     home.release_gate("before-result-delivery");

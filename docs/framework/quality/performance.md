@@ -90,6 +90,14 @@ The public route completed 32 pairs per build in each direction at a ping median
 Wall-clock list medians were 1,591.7 and 1,573.1 ms in the first direction and 1,600.2 and 1,614.2 ms in
 reverse. The 95% intervals for the median paired savings spanned zero in both directions.
 
+### 100 agents starting at once in 0.0.4
+
+On 2026-12-04 the final 0.0.4 package started 100 agents together, 25 each of Claude Code 2.1.335, Codex 0.172.0,
+OpenCode 2.1.4 and Pi 1.6.1, on a six-core, 32 GB Linux VM in four runs. All 100 were ready in 44 to 52 seconds,
+and 47 to 57 of them within 30 seconds. FW-196 in the [0.0.4 change register](../changes/0.0.4.md) records these
+runs and the limiter trials that set the queue at 32 starts (START-63). A start-only flower plan repeats the
+measurement: [Many agents starting at once](#many-agents-starting-at-once).
+
 ### Real-CLI ramps and soaks
 
 The macOS, Windows and Asia ramps on 2026-12-02 used build `6013b95b7` in isolated Facade homes. The Windows
@@ -316,7 +324,7 @@ cargo run --release -p facade-scenarios --bin facade-stress -- --suite core --bi
 cargo run --release -p facade-scenarios --bin facade-stress -- --suite scale --bin-dir <install>/framework/bin --out <dir> --r3-cooldown 600
 cargo run --release -p facade-scenarios --bin facade-stress -- --suite stress --bin-dir <install>/framework/bin --out <dir>
 # Remote and cold-connect cells, from a manifest of routes
-cargo run --release -p facade-scenarios --bin facade-perf-remote -- <manifest.json> --out <dir>
+cargo run --release -p facade-scenarios --bin facade-perf-remote -- --manifest <manifest.json> --out <dir> --cells <cells>
 # Lab machines: users, builds, installs, fixed-delay routes
 sh scripts/perf/lab.sh <lab.env> <command>
 ```
@@ -324,6 +332,27 @@ sh scripts/perf/lab.sh <lab.env> <command>
 Each run writes `samples.jsonl`, `summary.json`, `table.md` and `manifest.json` (build, package hash, machine
 role, hardware, load, round trips, CLI versions). `--summarize <dir>` and `--compare <summary> <baseline>`
 recompute and compare.
+
+#### Cold connect against a baseline
+
+`facade-perf-remote --cells s4-empty` repeats the comparison in
+[Saved Unix cold connect in 0.0.4](#saved-unix-cold-connect-in-004). Each route of the manifest runs one build,
+and the first route is the baseline; `framework/scripts/perf/cold-connect.example.json` compares two. A route's
+initiating home and the remote home it reaches run the same build and no agent: install each build in its own
+test home with `lab.sh install` or `lab.sh install-release`, then save the route in it with
+`facade machine add --home <remote home>`, which installs that build there (SHELL-19). The cell runs alone. Each
+round takes one pair on every route, and every other round reverses their order, so the builds share each period of
+the network.
+
+On the fixed-delay route, `lab.sh delay setup` creates the namespace and `lab.sh delay <rtt>` sets each round trip.
+The routes give the same value as `delay_rtt_ms`, and the run refuses to start unless the measured round trip
+matches it. A public route uses the same manifest without `delay_rtt_ms`, run once from each end.
+
+The run writes `cold.json` and `cold.md` beside its samples. For each build they give the extra time over the
+control at p50 and p95 with their 95% intervals, the extra less the session's TCP round trip, and the medians of
+the control and the listing. For each later build they give the saving against the baseline over the pairs of
+the same round, as the median and its 95% interval. These are the columns of the 0.0.4 tables.
+`facade-perf-remote --summarize <dir>` writes both files again from a finished run.
 
 #### Real-CLI relay
 
@@ -420,6 +449,125 @@ RTT observations. `relay-network.json` gives three source-local and three cross-
 `send -w` samples per logical direction on the same source clock (SHELL-17). It reports the
 cross-site time above the source-local median plus the measured SSH path. Real baton delivery
 uses the recipient's clock.
+
+#### Real-CLI flower
+
+`--suite flower` has real agents pass messages to random peers and reports Facade's side of each pass. Build
+`facade-stress` and `facade-fakecli` as for the relay and keep them together; Python 3.12 runs the model gateway,
+`framework/scripts/perf/flower_gateway.py`. Put the provider key in a file only the operator can read and name it
+in `FACADE_FLOWER_KEY_FILE`: only the gateway reads it, and the CLIs get a placeholder.
+
+```sh
+FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \
+  --flower <plan.json> --out <new-results-directory>
+```
+
+The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`. `model`, `upstreams` and
+`request_cap` have no default.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `agents` | `[100]` | The seats of each level, increasing |
+| `flowers` | 10 | Flowers put into random seats from the command line |
+| `seconds` | 600 | The load |
+| `drain_seconds` | 60 | Time after the load for accepted messages to be delivered |
+| `sample_seconds` | 5 | How often the processes are sampled |
+| `ready_seconds` | 300 | The limit for the seats to be ready, then for their opening turn |
+| `stop_seconds` | 120 | The limit for the seats' processes to end after the stop, then for the services |
+| `min_available_mb` | 3072 | The memory guard: the level stops early below this much available host memory; 0 turns the guard off |
+| `mix` | one each | The shares of `claude`, `codex`, `opencode` and `pi` |
+| `model` | | The one model every seat uses |
+| `upstreams` | | `anthropic`, a base as `ANTHROPIC_BASE_URL` takes it; `openai`, a base that ends in its version |
+| `request_cap` | | The most model calls the gateway forwards in the whole run |
+| `root` | `<out>/homes` | A new or empty folder for the levels' homes |
+| `python` | `python3` | The gateway's interpreter |
+| `seed` | the start time | Chooses the seats that get the flowers |
+| `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
+| `start_only` | false | Ends each level once its seats are ready, with no opening and no flowers |
+
+Each level runs in a new Facade home with YOLO on and the entries `flower-claude`, `flower-codex`, `flower-opencode`
+and `flower-pi`. Each seat starts with `facade start -d` from its own `HOME`, which holds its CLI's settings and
+sessions, and the CLI gets that environment (START-1) with the operator's `PATH`, user, shell, locale, `TMPDIR` and
+`TZ`. A CLI whose launcher looks for its runtime under `HOME`, as Pi's managed install does for its Node, needs that
+runtime on the operator's `PATH`. The settings turn off each CLI's web tools: Claude Code's `WebFetch` and
+`WebSearch`, Codex's web search, and OpenCode's `webfetch` and `websearch`; Pi has none. All seats start at once;
+the daemon queues the excess (START-63). A seat is ready once it is idle with Facade's tools available, and a
+seat whose CLI ends before then fails the level. A question or an error on its screen can pass: the daemon answers a
+folder trust question for these unattended starts (SEC-4), a CLI can recover from an error, and `ready_seconds`
+bounds the wait. The gateway gives each seat its own route: Claude Code uses Anthropic Messages, Codex uses
+Responses, and OpenCode and Pi use Chat Completions. It refuses any other model, records every request, and stops
+the round at the request cap or at the provider's first rate limit or refusal. Each request's outcome says how its
+stream ended: `complete`, `incomplete` with the provider's reason, `stream_error` for an error event,
+`invalid_stream`, `client_closed` when the CLI closed the connection first, as Codex does when a message arrives
+during its turn and it sends the request again with it, or `stream_interrupted` without an end. The first time a CLI
+offers the model a list of tools, `events.jsonl` keeps that list as the CLI sent it, with the CLI's whole first
+request, and `summary.json` keeps its names, so a run shows the tools each model could call.
+
+A level checks that `agent.list` holds the seats alone, asks each seat to call `list_agents` and waits until that
+turn ends (MSG-49). The text gives the rule for flowers first, says that each message arrives by itself once the
+turn has ended, so a model does not wait or poll for one, and asks for no message now; a seat that sends one starts
+flowers the level did not put in, as a model may, so the level stops at once as inconclusive, and the outcome names
+the seat, its CLI and the text. A turn that ends on the CLI's error, such as a provider's incomplete reply, has
+ended too, and the report counts it. Then the level puts the flowers `FLOWER <run> <n>` into random seats. A seat
+that receives one sends the same text to another seat with MCP `send_message`. After `seconds`, or when the gateway
+stops, the gateway refuses new calls, the accepted messages get `drain_seconds`, and one `facade stop --all` ends
+the seats (SHELL-12). Each process of the home is watched by PID and birth until it ends. The daemon and the keeper
+end on their own (LIFE-39, LIFE-40); what still runs after `stop_seconds` is ended by PID and counted. While the
+seats start, open, pass flowers and drain, the host's memory is checked several times a second. The level adds no
+more load and goes straight to the stop when the available memory, as the samples measure it, falls below
+`min_available_mb`, when macOS reports memory pressure at its warning level, or when the machine has swapped out
+more than 256 MB since the level began, by the swap-out counters of macOS and Linux; on Windows, only the available
+memory counts. So the system never has to end processes for memory, and no level goes on while the machine swaps;
+the outcome gives the reason, the time and the phase. A `min_available_mb` of 0 turns the whole guard off.
+
+Facade's counts cover every message of the load: the flowers put in from the command line and the seats' sends. Each
+message ID is matched between the receiving daemon's `sent m<n>` log line and its store receipt (MCP-11, MSG-9).
+Confirmed means a terminal submission with a `delivered_at`; lost means withdrawn, or failed before Enter was
+written; the rest is unconfirmed. The handoff runs from `at` to `delivered_at` on the recipient's clock, with p50,
+p95 and the maximum, and passes per minute count confirmed flowers by the minute of their confirmation. Each
+recipient's own session shows how many inputs carried each receipt header (MSG-11), which finds double deliveries
+and messages not seen, and a header in the inputs of a seat it was not sent to counts as delivered to another agent;
+a session that cannot be read counts as unknown. The table names each CLI's kinds of input record, such as Claude
+Code's `user`, and its `attachment/queued_command` for an input that waited while it worked. A message whose header
+is only in records that are not inputs, such as Claude Code's `queue-operation`, is counted apart, which shows an
+input record the reader does not know. Sends that were not a flower, sends to oneself, sends of a flower never sent
+to the seat and how many flowers moved at all are the model's behaviour and are reported apart. So are flowers that
+stopped: a flower confirmed at a seat that never sent it on, more than 30 s before the load ended. The report lists
+each with the seat's CLI, the end of that seat's next model call that did not end cleanly, and the daemon's Error
+line for it, and counts the turns that ended on a CLI's error. A stop whose message is not in the seat's session
+never reached its model and counts as not seen; Facade's counts do not include the other stops. A flower moves from
+the load's start until it stops; when the flowers kept moving for less than 80% of the load's flower time, the level
+is inconclusive instead of complete. Resources sum the daemon, the keeper and every seat's `facade-mcp` in the same
+sample, with service replacements, the lowest available memory and, on Linux, CPU pressure.
+
+The results folder holds `manifest.json` (the build, the package's hash, the plan without local paths and the CLI
+versions), `events.jsonl` (each sample, model call, delivery and process), `summary.json`, `summary.txt` (four
+lines: what ran, what it looked for, when it finished, and the result) and `table.md` (environment, scenario,
+metric and value). Published numbers come from the release package CI built.
+
+#### Many agents starting at once
+
+A flower plan with `"start_only": true` times the cold start alone. Each level starts its seats as above and, once
+all are ready, stops them, with no opening and no flowers. `framework/scripts/perf/start.example.json` is the level
+of the [0.0.4 measurement](#100-agents-starting-at-once-in-004): 100 seats, 25 of each CLI. `--bin-dir` names the
+package, so two builds take turns with the same plan:
+
+```sh
+FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \
+  --flower framework/scripts/perf/start.example.json --out <new-results-directory>
+```
+
+The seats get no prompt. A CLI that calls the model while it starts goes through the gateway, and the level's
+gateway count shows it.
+
+Every level times its start this way. The clock starts just before the first `facade start -d`. A queued start
+(START-63) returns only once its CLI runs, so the seats are watched from the first start on: each round lists the home's
+agents once with `agent.list` and inspects the seats that list as idle, and a seat is ready at the round that finds
+it idle with Facade's tools available. Rounds are 200 ms apart. `summary.json` gives, for the level and for each
+CLI, the time to ready from the request and from the CLI's start, the agent's `started_at`, which leaves out the
+wait in the queue. It also gives the seats ready within 30 seconds on each clock, the most seats between their CLI's
+start and ready at the same time, and the seats that went into Error before they were ready (START-44, START-46),
+each with the time and words of its first daemon log line in Error.
 
 ### Measurement records
 

@@ -4,7 +4,7 @@
 	"program": "kiro-cli",
 	"launch": { "args": ["chat", "--v3"], "agent_env": { "KIRO_NO_AUTO_UPDATE": "1" } },
 	"arguments": {
-		"reserved": ["--v1", "--v2", "--v3", "--agent-engine", "--classic", "--legacy-ui", "--resume", "-r", "--resume-picker", "--resume-id", "--sessions", "--list-sessions", "--cloud", "--repo", "--no-interactive", "--non-interactive", "--output-format", "--trust-workspace", "--trust-all-tools", "-a", "--trust-tools", "--sandbox", "--model", "--effort"],
+		"reserved": ["--v1", "--v2", "--v3", "--agent-engine", "--classic", "--legacy-ui", "--resume", "-r", "--resume-picker", "--resume-id", "--sessions", "--list-sessions", "--cloud", "--repo", "--no-interactive", "--non-interactive", "--output-format", "--trust-workspace", "--trust-all-tools", "-a", "--trust-tools", "--sandbox", "--model", "--effort"], "flags": ["--resume", "-r", "--resume-picker", "--sessions"],
 		"required": ["--agent", "--profile", "--model", "--effort", "--mode", "--wrap"],
 		"clusters": []
 	},
@@ -34,7 +34,7 @@
 			},
 			{
 				"selected": "^\\s*❯ \\S",
-				"hint": { "pattern": "^\\s*esc to go back · ↑↓ to navigate · ↵ to select · ↑ at top for controls · tab to switch panels$", "within": 16 }
+				"hint": { "pattern": "^\\s*esc to go back · ↑↓ to navigate · ↵ to select · ↑ at top for controls(?: · tab to switch panels)?$", "within": 16 }
 			},
 			{
 				"selected": "^ {2}You are not logged in\\. Login now\\?$",
@@ -51,7 +51,7 @@
 			{ "pattern": "^\\[paste #\\d+ (\\d+) chars\\]$", "count": "chars", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume-id", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["--resume-id", "${session_id}"], "options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"] },
 	"mcp": { "native_relay_chain": [{ "executable": "bun" }, { "executable": "node" }] },
 	"status": {
 		"mechanism": "composer",

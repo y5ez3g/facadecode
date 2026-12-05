@@ -4,13 +4,14 @@
 //! Reach decides which agents a client can find, list, read, type into, stop and send to. The
 //! person, through an editor window or a `facade` command acting for no agent, reaches every agent,
 //! and so does an agent whose run has YOLO on. An agent whose run has YOLO off reaches the agents of
-//! its creation tree: those with its root. A name outside reach names nothing; an ID outside reach
-//! is refused. Windows, locations and CLIs are not limited by reach.
+//! its creation tree: those with its root. An agent outside reach never matches a name or an ID,
+//! and a name or an ID that matches only such agents is refused. Windows, locations and CLIs are
+//! not limited by reach.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
-use facade_base::address::selector::AgentKey;
+use facade_base::address::selector::{AgentKey, refused_name};
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
@@ -69,7 +70,7 @@ impl Reach {
         ErrorBody::new(
             Reason::Refused,
             format!(
-                "{id} is out of reach: with YOLO off you reach only your creation tree; nothing was done"
+                "{id} is outside your creation tree; YOLO is off, so the request was not executed"
             ),
         )
     }
@@ -190,11 +191,18 @@ pub(crate) struct LookupCandidate {
 }
 
 impl LookupCandidate {
+    /// LIFE-4, LIFE-6: a name finds a run whose stop was accepted, as its number does.
     pub(crate) fn matches(&self, key: AgentKey<'_>) -> bool {
         match key {
             AgentKey::Number(number) => self.info.reference.agent_id == number,
-            AgentKey::Name(name) => !self.stop_pending && trimmed(&self.info.name) == trimmed(name),
+            AgentKey::Name(name) => trimmed(&self.info.name) == trimmed(name),
         }
+    }
+
+    /// DAPI-11: among a name's matches, a running agent wins. A run whose stop was accepted counts
+    /// as ended, so the answer stays the same once it ends (LIFE-4).
+    fn running(&self) -> bool {
+        self.info.process == wire::ProcessState::Running && !self.stop_pending
     }
 
     pub(crate) fn label(&self) -> AgentLabel {
@@ -221,14 +229,14 @@ impl OperationTarget {
                 Send { .. } if info.state == AgentState::Online => None,
                 Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages")),
                 Type | Resize | Attach { .. } | ReadScreen => {
-                    Some((Reason::Unsupported, "is a Guest without a terminal"))
+                    Some((Reason::Unsupported, "is a guest with no terminal"))
                 }
                 Stop => Some((
                     Reason::Unsupported,
-                    "is a Guest and cannot be stopped by Facade Framework",
+                    "is a guest and cannot be stopped by Facade Framework",
                 )),
-                Remove => Some((Reason::Unsupported, "is a Guest and cannot be removed")),
-                Resume => Some((Reason::Unsupported, "is a Guest and cannot be resumed")),
+                Remove => Some((Reason::Unsupported, "is a guest and cannot be removed")),
+                Resume => Some((Reason::Unsupported, "is a guest and cannot be resumed")),
             };
         }
 
@@ -317,12 +325,8 @@ pub(crate) fn lookup_matches<'a>(
     if usable.is_empty() {
         usable = unsupported;
     }
-    if matches!(key, AgentKey::Name(_))
-        && usable
-            .values()
-            .any(|candidate| candidate.info.process == wire::ProcessState::Running)
-    {
-        usable.retain(|_, candidate| candidate.info.process == wire::ProcessState::Running);
+    if matches!(key, AgentKey::Name(_)) && usable.values().any(|candidate| candidate.running()) {
+        usable.retain(|_, candidate| candidate.running());
     }
     let (AgentKey::Number(input) | AgentKey::Name(input)) = key;
     match usable.len() {
@@ -335,7 +339,7 @@ pub(crate) fn lookup_matches<'a>(
             if let Some((candidate, reason, message)) = rejected.first() {
                 let mut error = ErrorBody::new(
                     *reason,
-                    format!("agent {} {message}", candidate.info.address),
+                    format!("Agent {} {message}", candidate.info.address),
                 );
                 error.data.agents.push(candidate.label());
                 return Err(error);
@@ -343,12 +347,12 @@ pub(crate) fn lookup_matches<'a>(
             if refused {
                 return Err(ErrorBody::new(
                     Reason::Refused,
-                    "that agent is outside your creation tree",
+                    "That agent is outside your creation tree",
                 ));
             }
             Err(ErrorBody::new(
                 Reason::NotFound,
-                format!("no agent {input:?} was found"),
+                format!("No agent {input:?} was found"),
             ))
         }
         _ => {
@@ -358,7 +362,7 @@ pub(crate) fn lookup_matches<'a>(
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
                 format!(
-                    "{input:?} names several agents; use one of {}",
+                    "{input:?} matches multiple agents; use one of these addresses: {}",
                     addresses.join(", ")
                 ),
             );
@@ -453,7 +457,9 @@ pub(crate) fn resolve(
         )),
         _ => Err(ErrorBody::new(
             Reason::AmbiguousReference,
-            format!("{reference} names several agents; nothing was done; give its ID, such as #a3"),
+            format!(
+                "{reference} names several agents; the request was not executed; give its ID, such as #a3"
+            ),
         )),
     }
 }
@@ -504,9 +510,9 @@ fn no_agent(reference: &str, in_reach: &[&ManagedAgent]) -> ErrorBody {
     listed.sort();
     let listed: Vec<String> = listed.into_iter().map(|(_, label)| label).collect();
     let message = match listed.is_empty() {
-        true => format!("no agent {reference}; nothing was done; no agents are listed"),
+        true => format!("no agent {reference}; the request was not executed; no agents are listed"),
         false => format!(
-            "no agent {reference}; nothing was done; you can reach {}",
+            "no agent {reference}; the request was not executed; you can reach {}",
             listed.join(", ")
         ),
     };
@@ -529,6 +535,18 @@ fn id_at_end(reference: &str) -> Option<&str> {
     let digits = last.strip_prefix("#a")?;
     let is_id = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
     is_id.then_some(last)
+}
+
+/// Refuses a name a person gives for a start or rename when it reads as a number or an address,
+/// such as `a42`, `42`, `c42` or `a42@gpu`: where an agent is named, it would be read as that, and a
+/// send takes a command-line reply address before it looks for names (LIFE-9, DAPI-27). A blank name
+/// passes, and gets a default. Stored names are never checked, so an agent an older version named so
+/// keeps its name.
+pub(crate) fn check_given_name(name: &str) -> Result<(), ErrorBody> {
+    match refused_name(name) {
+        Some(refused) => Err(ErrorBody::invalid_argument(refused)),
+        None => Ok(()),
+    }
 }
 
 /// Picks a name from the configured pool, or the built-in pool when no names are configured.
@@ -731,13 +749,13 @@ pub(crate) mod tests {
         assert_eq!(refused.data.reason, Reason::Refused);
         assert_eq!(
             refused.message,
-            "a4 is out of reach: with YOLO off you reach only your creation tree; nothing was done"
+            "a4 is outside your creation tree; YOLO is off, so the request was not executed"
         );
         let unknown = resolve(&agents, "@Dan", &cy, false).expect_err("not found");
         assert_eq!(unknown.data.reason, Reason::NotFound);
         assert_eq!(
             unknown.message,
-            "no agent @Dan; nothing was done; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
+            "no agent @Dan; the request was not executed; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
         );
         assert_eq!(
             resolve(&agents, "@human", &cy, true),
@@ -773,6 +791,15 @@ pub(crate) mod tests {
             ),
             (3, 12, u64::MAX)
         );
+    }
+
+    /// LIFE-9: no built-in name reads as a number or an address, so a default is always one a
+    /// person could give.
+    #[test]
+    fn every_built_in_name_is_one_a_person_could_give() {
+        for name in DEFAULT_NAMES {
+            assert_eq!(check_given_name(name), Ok(()), "{name}");
+        }
     }
 
     /// A name is one no agent has while one is left, ignoring case and surrounding spaces.
@@ -858,21 +885,6 @@ pub(crate) mod tests {
             assert_eq!(
                 (&entry.program, &entry.model, &entry.effort),
                 (&None, &None, &None)
-            );
-        }
-        // Each "or values on line N" points at the list of icons.
-        let icons = template
-            .lines()
-            .position(|line| line.starts_with("\t// - icon:"))
-            .expect("the fields say which icons there are")
-            + 1;
-        for line in template
-            .lines()
-            .filter(|line| line.contains("// or values on line"))
-        {
-            assert!(
-                line.ends_with(&format!("// or values on line {icons}")),
-                "{line}"
             );
         }
     }

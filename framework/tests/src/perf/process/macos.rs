@@ -167,6 +167,23 @@ pub(in crate::perf) fn physical_bytes() -> Option<u64> {
     (ok == 0 && size == std::mem::size_of_val(&bytes)).then_some(bytes)
 }
 
+/// The kernel's memory pressure level, as dispatch reports it: 1 normal, 2 warning, 4 critical.
+pub(in crate::perf) fn pressure_level() -> Option<i32> {
+    let mut level = 0i32;
+    let mut size = std::mem::size_of_val(&level);
+    // SAFETY: the key is NUL-terminated, the output has the given size, and no input is set.
+    let ok = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (ok == 0 && size == std::mem::size_of_val(&level)).then_some(level)
+}
+
 pub(in crate::perf) fn machine(vm: Option<&libc::vm_statistics64>) -> Machine {
     // SAFETY: plain data with the count expected by HOST_CPU_LOAD_INFO.
     let mut load: libc::host_cpu_load_info = unsafe { std::mem::zeroed() };

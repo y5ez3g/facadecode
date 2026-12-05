@@ -94,13 +94,13 @@ impl fmt::Display for AddressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidMachine => {
-                "expected a machine name, an eight-digit hex ID, a full machine UUID, or id: followed by 8 to 32 hex digits"
+                "Expected a machine name, an eight-digit hex ID, a full machine UUID, or id: followed by 8 to 32 hex digits"
             }
-            Self::InvalidMessage => "expected a message ID such as m42 or m42@gpu",
-            Self::EmptyAgent => "an agent reference cannot be empty",
-            Self::BareAgentNumber => "expected an agent ID such as a42 or an agent name",
+            Self::InvalidMessage => "Expected a message ID such as m42 or m42@gpu",
+            Self::EmptyAgent => "An agent reference cannot be empty",
+            Self::BareAgentNumber => "Expected an agent ID such as a42 or an agent name",
             Self::NoUniqueMachineSelector => {
-                "no unique machine selector is available. Rename a conflicting machine and try again."
+                "No unique machine selector is available. Use 'facade machine rename' to rename a conflicting machine, then retry."
             }
         })
     }
@@ -202,6 +202,22 @@ pub fn parse_command_reply_address(
     }
     let machine = machine.map(parse_machine_selector).transpose()?;
     Ok(Some(CommandReplyAddress { number, machine }))
+}
+
+/// Why a person cannot give `name` to an agent: where an agent is named, it reads as a number or
+/// an address, such as `a42`, `#a42`, `42`, `c42`, `#c42`, `c42@gpu`, `a42@gpu` or `Pixel@gpu`, so
+/// it would not name that agent (LIFE-9). None for any other name, a blank one included. The two
+/// parsers above decide, so a refused name is exactly one they read as something else.
+pub fn refused_name(name: &str) -> Option<String> {
+    let name = name.trim_matches(is_space);
+    let named = matches!(parse_command_reply_address(name), Ok(None))
+        && matches!(
+            parse_agent_address(name),
+            Ok(AgentAddress::Local(AgentKey::Name(_))) | Err(AddressError::EmptyAgent)
+        );
+    (!named).then(|| {
+        format!("The name {name} reads as a number or an address. Choose a different name")
+    })
 }
 
 pub fn format_agent_address(agent_id: &str, machine: &str) -> String {

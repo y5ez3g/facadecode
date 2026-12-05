@@ -1,19 +1,19 @@
-// Facade Framework settings. A saved change applies to agents started afterwards; running agents keep
-// the settings they started with.
+// Facade Framework settings. Saved changes apply to agents started afterwards.
+// Running agents keep the settings they started with.
 {
-	// Choose how much approval agents require, and how far their tools can reach:
-	// - When set to true, each CLI runs in its no-approval mode. An agent's Facade Framework tools can reach
-	//   every agent on this computer.
-	// - When set to false, each CLI keeps its normal approval prompts and sandbox. An agent's Facade Framework
-	//   tools can reach only its own family: the agent you started, and every agent started from it,
-	//   directly or through other agents. That includes the agent that started it and its siblings,
-	//   while agents from your other starts remain out of reach.
+	// Control approval prompts and which agents the tools can reach:
+	// - true: each CLI uses its no-approval mode. Facade Framework tools can reach agents
+	//   on all reachable machines.
+	// - false: each CLI keeps its normal approval prompts and sandbox. Facade Framework
+	//   tools can reach only the same creation tree: the first agent you started and all
+	//   agents started under it. This includes parents and siblings, but excludes agents
+	//   from separate starts.
 	"yolo": true,
 
-	// Choose the names suggested when starting an agent, or resuming a conversation with no name:
-	// - A start without a name takes a random name from this list that no running agent uses.
-	// - Edit the list to remove names, or add your own. If every name in the list is in use,
-	//   or the list is empty, the agent is named by its ID, such as a1.
+	// Names assigned when an agent or guest has no name:
+	// - A random name is chosen from this list, preferring names not in use.
+	// - Names may repeat when every name in the list is in use.
+	// - Add or remove names as needed. An empty list uses the built-in names.
 	"names": [
 		"Abacus", "Alloy", "Anvil", "Arc", "Atom", "Axle", "Baud", "Beacon", "Bit", "Blip", "Bolt",
 		"Boson", "Brace", "Buzz", "Byte", "Cable", "Caliper", "Cam", "Capstan", "Chassis", "Chip",
@@ -32,9 +32,9 @@
 		"Yoke", "Zap", "Zener", "Zinc"
 	],
 
-	// Every entry takes eight fields. A field left out or commented out takes its default:
+	// Each entry supports eight fields. Omitted or commented-out fields use their defaults:
 	// - type: CLI to run (claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp,
-	//   copilot, custom). Needed if you add one.
+	//   copilot, custom). Required for added entries.
 	// - icon: the entry's icon in the panel, New Agent and terminal tab. Two kinds of values:
 	//   A CLI's own icon: claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder,
 	//     omp, or copilot.
@@ -45,9 +45,8 @@
 	// - program: program to run; custom requires it. Default: the CLI's own on PATH, like claude.
 	// - args: command-line options for the CLI. Default: none.
 	// - env: environment variables for the CLI; one set to null is removed. Default: none.
-	// - model: default model for CLIs that take one. A custom entry or OpenCode cannot set it.
-	// - effort: default effort for CLIs that take it. A custom entry, OpenCode, Devin or Grok Build
-	//   cannot set it.
+	// - model: default model for CLIs that take one. Not supported for custom entries or OpenCode.
+	// - effort: default effort for CLIs that take it. Not supported for custom entries, OpenCode, Devin, or Grok Build.
 	// - enabled: false hides the entry from New Agent and from the CLIs that facade status lists.
 	//   Default: true.
 	//
@@ -63,20 +62,20 @@
 	// - Unattended launches: MCP start_agent and Shell start -d and resume -d use the CLI's per-run
 	//   update control where available. With YOLO on, Facade Framework also handles supported native startup
 	//   trust questions for those launches.
-	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade home. On macOS and
+	// - Privacy: Facade Framework writes a run's files in its own folder in the Facade Framework data folder. On macOS and
 	//   Linux, only your account can read them.
-	// - Only this run: everything Facade Framework adds applies strictly to that single run. Three CLIs read
-	//   part of it from the workspace folder: Antigravity from Facade Framework's plugin in
-	//   .agents/plugins/facade, which the Antigravity agents in that folder share, Kiro from a profile of the
-	//   run's own in .kiro/agents, and Grok Build from a facade server in .grok/config.toml. Facade Framework
-	//   removes the Kiro profile and the Grok Build server when the run ends. Facade Framework never changes
-	//   the CLIs' own settings files.
+	// - Run configuration: most generated files are kept in the run's folder. Some integrations
+	//   use the workspace: Antigravity's shared plugin in .agents/plugins/facade, Devin's shared
+	//   server in .devin/mcp_config.local.json, Kiro's per-run profile in .kiro/agents, and Grok
+	//   Build's server in .grok/config.toml. The Kiro profile is removed when its run ends.
+	//   Devin and Grok Build restore or remove their temporary entries after the last run
+	//   using them ends. See each CLI's section for the details.
 	//
 	// Shared rules for all twelve CLIs, with YOLO on or off:
 	//
 	// Variables that Facade Framework sets:
 	// Facade Framework sets these variables for every agent, and your own "env" cannot override them:
-	// - FACADE_HOME names the Facade home, and FACADE_AGENT the agent's ID, such as a1, so that
+	// - FACADE_HOME names the Facade Framework data folder, and FACADE_AGENT the agent's ID, such as a1, so that
 	//   Facade Framework's tools know which agent is calling.
 	// - TERM=xterm-256color and COLORTERM=truecolor describe the terminal Facade Framework shows the CLI in.
 	// - Variables of the terminal app the agent was started from, such as ITERM_ or KITTY_, are
@@ -90,7 +89,7 @@
 	// setting one in their entry is an error, and you configure it in the CLI's own configuration.
 	//
 	// Your custom arguments ("args"):
-	// Facade Framework keeps each of your arguments as written. Facade Framework refuses options that it controls
+	// Facade Framework preserves your arguments, but rejects options that it controls
 	// itself, reporting an error that names the option and where it was set. Refused options
 	// include approval and YOLO options, model, effort, the session, the folder, where the session
 	// runs, and print modes.
@@ -131,7 +130,7 @@
 		// - If you pass --settings, Facade Framework merges it with its own.
 		"claude": {
 			"type": "claude",
-			"icon": "claude", // or values on line 38
+			"icon": "claude", // or another icon listed above
 			// "program": "/path/to/claude",
 			"args": [],
 			"env": {},
@@ -170,7 +169,7 @@
 		// - Facade Framework merges your custom -c hooks with its own.
 		"codex": {
 			"type": "codex",
-			"icon": "codex", // or values on line 38
+			"icon": "codex", // or another icon listed above
 			// "program": "/path/to/codex",
 			"args": [],
 			"env": {},
@@ -204,7 +203,7 @@
 		// - If you pass --settings, Facade Framework merges it with its own.
 		"agy": {
 			"type": "agy",
-			"icon": "agy", // or values on line 38
+			"icon": "agy", // or another icon listed above
 			// "program": "/path/to/agy",
 			"args": [],
 			"env": {},
@@ -236,7 +235,7 @@
 		// - Facade Framework merges your custom -c hooks with its own.
 		"muse": {
 			"type": "muse",
-			"icon": "muse", // or values on line 38
+			"icon": "muse", // or another icon listed above
 			// "program": "/path/to/muse",
 			"args": [],
 			"env": {},
@@ -266,7 +265,7 @@
 		//   Configure them in OpenCode's own configuration instead.
 		"opencode": {
 			"type": "opencode",
-			"icon": "opencode", // or values on line 38
+			"icon": "opencode", // or another icon listed above
 			// "program": "/path/to/opencode",
 			"args": [],
 			"env": {},
@@ -292,7 +291,7 @@
 		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
 		"pi": {
 			"type": "pi",
-			"icon": "pi", // or values on line 38
+			"icon": "pi", // or another icon listed above
 			// "program": "/path/to/pi",
 			"args": [],
 			"env": {},
@@ -322,7 +321,7 @@
 		//   an error.
 		"devin": {
 			"type": "devin",
-			"icon": "devin", // or values on line 38
+			"icon": "devin", // or another icon listed above
 			// "program": "/path/to/devin",
 			"args": [],
 			"env": {},
@@ -346,8 +345,8 @@
 		// - Facade Framework passes --no-auto-update for unattended launches.
 		//
 		// Approvals and sandboxing:
-		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch, Facade
-		//   Framework also passes --trust.
+		// - When YOLO is on, Facade Framework passes --always-approve. For an unattended launch,
+		//   Facade Framework also passes --trust.
 		// - When YOLO is off, Facade Framework passes --permission-mode default and allows its own tools with
 		//   --allow; Grok Build asks for approval of everything else normally.
 		//
@@ -356,7 +355,7 @@
 		//   is an error.
 		"grok": {
 			"type": "grok",
-			"icon": "grok", // or values on line 38
+			"icon": "grok", // or another icon listed above
 			// "program": "/path/to/grok",
 			"args": [],
 			"env": {},
@@ -377,7 +376,7 @@
 		//
 		// Approvals and sandboxing:
 		// - When YOLO is on, Facade Framework passes --trust-all-tools. Kiro then asks you to accept that mode;
-		//   For an unattended launch, Facade Framework answers that question and passes --trust-workspace.
+		//   for an unattended launch, Facade Framework answers that question and passes --trust-workspace.
 		// - When YOLO is off, Facade Framework adds no options, and Kiro asks for approval normally.
 		//
 		// Model and effort:
@@ -388,7 +387,7 @@
 		//   of Facade Framework's profile: the agent then has no Facade Framework tools.
 		"kiro-cli": {
 			"type": "kiro-cli",
-			"icon": "kiro-cli", // or values on line 38
+			"icon": "kiro-cli", // or another icon listed above
 			// "program": "/path/to/kiro-cli",
 			"args": [],
 			"env": {},
@@ -416,7 +415,7 @@
 		//   --reasoning-effort.
 		"qoder": {
 			"type": "qoder",
-			"icon": "qoder", // or values on line 38
+			"icon": "qoder", // or another icon listed above
 			// "program": "/path/to/qoder",
 			"args": [],
 			"env": {},
@@ -443,7 +442,7 @@
 		// - Facade Framework passes your chosen model with --model and your reasoning effort with --thinking.
 		"omp": {
 			"type": "omp",
-			"icon": "omp", // or values on line 38
+			"icon": "omp", // or another icon listed above
 			// "program": "/path/to/omp",
 			"args": [],
 			"env": {},
@@ -471,7 +470,7 @@
 		//   --reasoning-effort.
 		"copilot": {
 			"type": "copilot",
-			"icon": "copilot", // or values on line 38
+			"icon": "copilot", // or another icon listed above
 			// "program": "/path/to/copilot",
 			"args": [],
 			"env": {},
@@ -503,7 +502,7 @@
 		// endpoint. The values below use DeepSeek V4.1 Flash as the example model.
 		// "Claude · Other": {
 		// 	"type": "claude",
-		// 	"icon": "facade-blue", // or values on line 38
+		// 	"icon": "facade-blue", // or another icon listed above
 		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
 		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
 		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
@@ -540,7 +539,7 @@
 		// model.
 		// "Codex · Other": {
 		// 	"type": "codex",
-		// 	"icon": "facade-lime", // or values on line 38
+		// 	"icon": "facade-lime", // or another icon listed above
 		// 	// The model the agent starts with. Facade Framework passes it as --model; a model chosen when
 		// 	// the agent is started wins. Use a model the provider serves; DeepSeek V4.1 Flash is
 		// 	// deepseek/deepseek-v4.1-flash on OpenRouter and deepseek-v4.1-flash on Qwen Cloud:
@@ -580,7 +579,7 @@
 		// and follows the shared "env" rules.
 		// "Aider": {
 		// 	"type": "custom",
-		// 	"icon": "facade-pink", // or values on line 38
+		// 	"icon": "facade-pink", // or another icon listed above
 		// 	// Required. A program name looked up on PATH, or a full path. It must be a single
 		// 	// program, not a shell command line: pipes and && are not allowed:
 		// 	"program": "aider",

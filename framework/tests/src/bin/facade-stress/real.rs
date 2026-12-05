@@ -293,34 +293,38 @@ fn error_detail(wire: &mut Wire, id: &str) -> String {
 }
 
 /// What a screen that is not ready says.
-fn classify(screen: &str) -> &'static str {
+pub(super) fn classify(screen: &str) -> &'static str {
     let text = screen.to_lowercase();
     let any = |words: &[&str]| words.iter().any(|word| text.contains(word));
     // Only what says a limit was hit: CLIs also show tips and footers about their limits, such
-    // as Codex's `/usage` tip that a "usage limit resets" at some time.
-    if any(&[
-        "rate limit exceeded",
-        "rate limit reached",
-        "rate limited",
-        "rate-limited",
-        "hit your usage limit",
-        "hit the usage limit",
-        "usage limit reached",
-        "usage limit exceeded",
-        "reached your usage limit",
-        "quota exceeded",
-        "exceeded your",
-        "exceeded the quota",
-        "insufficient_quota",
-        "too many requests",
-        "out of credits",
-        "insufficient balance",
-        "throttled",
-        // Not a bare 429: message numbers such as m429 show in every header.
-        "error 429",
-        "status 429",
-        "429 too many",
-    ]) {
+    // as Codex's `/usage` tip that a "usage limit resets" at some time. A line may name the limit
+    // between the words, as Kiro's "You've reached your monthly usage limit" does.
+    let reached = text.lines().any(|line| {
+        (line.contains("reached your") || line.contains("hit your")) && line.contains("limit")
+    });
+    if reached
+        || any(&[
+            "rate limit exceeded",
+            "rate limit reached",
+            "rate limited",
+            "rate-limited",
+            "hit the usage limit",
+            "usage limit reached",
+            "usage limit exceeded",
+            "quota exceeded",
+            "exceeded your",
+            "exceeded the quota",
+            "insufficient_quota",
+            "too many requests",
+            "out of credits",
+            "insufficient balance",
+            "throttled",
+            // Not a bare 429: message numbers such as m429 show in every header.
+            "error 429",
+            "status 429",
+            "429 too many",
+        ])
+    {
         "rate limit"
     } else if any(&[
         "sign in",
@@ -1643,6 +1647,9 @@ mod tests {
     fn a_limit_hit_is_one() {
         for screen in [
             "■ You've hit your usage limit. Upgrade to Pro or try again at 18:00.",
+            // Kiro, under the Trust All Tools footer that would otherwise read as a trust question.
+            "You've reached your monthly usage limit. Please return next month to continue \
+             building.\nTrust All Tools active, confirmations are off",
             "API Error: 429 Too Many Requests",
             "Error: rate limit exceeded, retry in 20s",
             "insufficient_quota: You exceeded your current quota",

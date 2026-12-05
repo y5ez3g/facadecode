@@ -10,8 +10,8 @@ use super::super::frame::{
     size_input, size_input_schema,
 };
 use super::{
-    AgentCreator, AgentKind, AgentRemoval, AgentState, AttachmentInfo, CreatorKind, Delivery,
-    InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
+    AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
+    Delivery, InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
     ToolsState,
 };
 use crate::key_input::{Key, paste_bytes};
@@ -364,6 +364,22 @@ pub struct ResumeResult {
     pub agent: AgentInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_saved_session: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside_desktop: Option<OutsideDesktop>,
+}
+
+/// Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+/// some CLIs cannot find their programs or sign-ins (START-65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutsideDesktop {
+    // Its account had no signed-in desktop session when it started.
+    SignedOut,
+    // The scheduled task that would have started it in the desktop failed.
+    TaskFailed,
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -569,6 +585,8 @@ pub struct StartResult {
     pub result_message_machine_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repeated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside_desktop: Option<OutsideDesktop>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -880,6 +898,10 @@ pub struct InspectResult {
     pub rule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_by: Option<AgentCreator>,
+    /// Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless
+    /// `agent.state_detail.stopped_by` names it (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<AgentStopper>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<AttachmentInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]

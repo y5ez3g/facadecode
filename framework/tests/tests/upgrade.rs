@@ -453,7 +453,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stderr(&output),
                 format!(
-                    "error: Could not check for updates from GitHub or facadecode.com: {GITHUB}/latest: {detail}\n"
+                    "Error: Could not check for updates from GitHub or facadecode.com: {GITHUB}/latest: {detail}\n"
                 )
             );
             let mut requests = sources.requests();
@@ -557,7 +557,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(
             stderr(&output),
             format!(
-                "error: Could not upgrade Facade Framework to {version}: there is no such release on GitHub or facadecode.com (HTTP 404). Check the version, or run 'facade upgrade' for the latest release.\n"
+                "Error: Could not update Facade Framework to {version}. The release was not found on GitHub or facadecode.com (HTTP 404).\n  Tip: Check the version, or run 'facade upgrade' to install the latest release.\n"
             )
         );
         let mut expected = fixed_marker_requests(&version);
@@ -663,9 +663,9 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(output.status.code(), Some(1), "{error}");
         assert!(stdout(&output).is_empty(), "{}", stdout(&output));
         assert!(
-            error.contains("Installer temporary directory")
-                && error.contains("inside the selected Facade home")
-                && error.contains("outside it and retry"),
+            error.contains("The installer temporary folder")
+                && error.contains("is inside the Facade Framework data folder")
+                && error.contains("outside the data folder, then try again"),
             "{error}"
         );
         assert!(
@@ -693,7 +693,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(
             stderr(&output),
             format!(
-                "error: Could not upgrade Facade Framework to {version}: {asset} returned HTTP 404.\n"
+                "Error: Could not update Facade Framework to {version}. The download of {asset} returned HTTP 404.\n"
             )
         );
         assert_eq!(
@@ -764,7 +764,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
             assert_eq!(
                 stderr(&output),
                 format!(
-                    "error: Could not upgrade Facade Framework to {version}: {missing} returned HTTP 404.\n"
+                    "Error: Could not update Facade Framework to {version}. The download of {missing} returned HTTP 404.\n"
                 )
             );
             let mut expected = fixed_marker_requests(&version);
@@ -813,13 +813,11 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
                 assert_eq!(
                     error,
                     format!(
-                        "error: Could not upgrade Facade Framework to {version}: SHA256SUMS returned HTTP 404.\n"
+                        "Error: Could not update Facade Framework to {version}. The download of SHA256SUMS returned HTTP 404.\n"
                     )
                 );
             } else {
-                assert!(
-                    error.contains(&format!("Could not upgrade Facade Framework to {version}"))
-                );
+                assert!(error.contains(&format!("Could not update Facade Framework to {version}")));
                 assert!(error.contains("SHA256SUMS"), "{error}");
                 assert_eq!(error.lines().filter(|line| *line == transport).count(), 1);
                 assert_eq!(error.lines().filter(|line| *line == detail).count(), 1);
@@ -841,7 +839,7 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert!(output.stdout.is_empty(), "{}", stdout(&output));
         assert!(
             stderr(&output)
-                .starts_with("error: Could not check for updates from GitHub or facadecode.com: "),
+                .starts_with("Error: Could not check for updates from GitHub or facadecode.com: "),
             "{}",
             stderr(&output)
         );
@@ -1413,13 +1411,13 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
     );
     assert!(
         said.starts_with(&format!(
-            "note: upgraded Facade Framework {CURRENT_BUILD} to {}. 2 agents kept running",
+            "Note: Updated Facade Framework from {CURRENT_BUILD} to {}. 2 agents kept running.",
             newer()
         )),
         "{said}"
     );
     assert!(
-        Table::parse(&stdout(&listed)).column("NAME") == ["w2", "w1"],
+        Table::parse(&stdout(&listed)).column("Name") == ["w2", "w1"],
         "{}",
         stdout(&listed)
     );
@@ -1570,7 +1568,9 @@ fn a_call_made_while_the_daemon_before_drains_is_refused_and_repeated_at_the_nex
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1633,7 +1633,9 @@ fn a_message_entered_as_a_newer_facade_takes_over_is_settled_by_the_daemon_befor
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1730,7 +1732,9 @@ fn a_message_waiting_as_the_daemon_before_drains_is_typed_by_the_next_daemon_alo
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1823,7 +1827,9 @@ fn an_agent_asking_from_its_screen_still_waits_for_the_person_after_a_takeover()
         .unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -1892,7 +1898,9 @@ fn an_agent_that_goes_quiet_too_late_leaves_no_clean_end() {
     let listed = asking.wait_with_output().unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -2014,7 +2022,7 @@ fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_
         .output()
         .unwrap();
     assert!(
-        listed.status.success() && stderr(&listed).contains("upgraded Facade Framework "),
+        listed.status.success() && stderr(&listed).contains("Updated Facade Framework from "),
         "{}",
         stderr(&listed)
     );
@@ -2088,8 +2096,9 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
         .unwrap();
     assert!(
         upgraded.status.success()
-            && stderr(&upgraded)
-                .contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&upgraded).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}\n{}\n{}",
         stderr(&upgraded),
         home.daemon_log(),
@@ -2128,7 +2137,7 @@ fn a_pending_inbox_send_keeps_its_failure_notice_through_takeover() {
             assert!(text.contains(fact), "missing {fact:?}: {text}");
         }
         assert!(
-            text.contains("resend") || text.contains("terminal before retrying"),
+            text.contains("resend") || text.contains("terminal before resending"),
             "{text}"
         );
     }
@@ -2185,7 +2194,9 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         .unwrap();
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -2266,7 +2277,7 @@ fn machine_list_shows_the_version_and_the_api_keeps_the_build() {
         .unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     let table = stdout(&output);
-    assert_eq!(Table::parse(&table).column("VERSION"), [CURRENT], "{table}");
+    assert_eq!(Table::parse(&table).column("Version"), [CURRENT], "{table}");
 
     let listed = connect(&home).call_ok("machine.list", json!({}));
     assert_eq!(listed["machines"][0]["build"], build);
@@ -2361,12 +2372,13 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
     assert!(deferred.status.success(), "{}", stderr(&deferred));
     let notice = stderr(&deferred);
     assert!(
-        notice.starts_with("Could not check the earlier Facade for running agents")
-            && notice.trim_end().ends_with(&format!(
-                "Its launchers in {} still start it. Let its agents finish or stop them, then \
-                 run the installer again.",
-                bin.display()
-            )),
+        notice.starts_with(
+            "Could not check the previous version of Facade Framework for running agents"
+        ) && notice.trim_end().ends_with(&format!(
+            "The launchers in {} still start that version.\n  Tip: Let its agents finish or \
+                 stop them, then run the installer again.",
+            bin.display()
+        )),
         "{notice}"
     );
     for name in ["facade", "facade-mcp"] {
@@ -2388,7 +2400,10 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
         diagnostic.contains(launcher.to_str().unwrap()),
         "{diagnostic}"
     );
-    assert!(diagnostic.contains("rerun the installer"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("then run the installer again"),
+        "{diagnostic}"
+    );
     let cause = std::io::Error::from_raw_os_error(libc::EINVAL).to_string();
     assert!(diagnostic.contains(cause.as_str()), "{diagnostic}");
     assert_eq!(std::fs::read(&launcher).unwrap(), b"previous build");
@@ -2979,7 +2994,7 @@ fn an_attached_terminal_reconnects_through_a_takeover_and_its_keys_arrive_once()
     assert!(
         listed.status.success()
             && stderr(&listed).contains(&format!(
-                "upgraded Facade Framework {CURRENT_BUILD} to {}. 1 agent kept running",
+                "Updated Facade Framework from {CURRENT_BUILD} to {}. 1 agent kept running.",
                 newer()
             )),
         "{}",
@@ -3029,7 +3044,7 @@ fn an_older_build_s_command_and_server_work_with_the_running_facade() {
         .unwrap();
     assert!(
         listed.status.success()
-            && Table::parse(&stdout(&listed)).column("NAME") == ["w1"]
+            && Table::parse(&stdout(&listed)).column("Name") == ["w1"]
             && stderr(&listed).is_empty(),
         "{}{}",
         stdout(&listed),
@@ -3513,7 +3528,9 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     });
     assert!(
         listed.status.success()
-            && stderr(&listed).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&listed).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&listed)
     );
@@ -3694,7 +3711,9 @@ fn a_start_a_stop_and_a_type_under_way_finish_before_the_takeover_ends() {
     let asked = asking.wait_with_output().unwrap();
     assert!(
         asked.status.success()
-            && stderr(&asked).contains(&format!("upgraded Facade Framework {CURRENT_BUILD} to ")),
+            && stderr(&asked).contains(&format!(
+                "Updated Facade Framework from {CURRENT_BUILD} to "
+            )),
         "{}",
         stderr(&asked)
     );
@@ -3842,7 +3861,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         .output()
         .unwrap();
     assert!(
-        listed.status.success() && stderr(&listed).contains("upgraded Facade Framework "),
+        listed.status.success() && stderr(&listed).contains("Updated Facade Framework from "),
         "{}",
         stderr(&listed)
     );

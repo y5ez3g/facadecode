@@ -91,6 +91,7 @@ guide says.
 | | `agent_id` | `string` | yes |  |
 | <a id="agentremoval"></a>`AgentRemoval` | | `'expired' \| 'removed'` | | The recorded cause of an agent record's removal. |
 | <a id="agentstate"></a>`AgentState` | | `'starting' \| 'working' \| 'waiting_for_you' \| 'just_done' \| 'idle' \| 'error' \| 'ended' \| 'unknown' \| 'online'` | | The agent's current state. |
+| <a id="agentstopper"></a>`AgentStopper` | | `{ readonly kind: 'agent'; readonly address: string } \| { readonly kind: 'command_line' } \| { readonly kind: 'vs_code' }` | | Who asked for an agent's stop, as displayed to the caller. |
 | <a id="agentsyncstate"></a>`AgentSyncState` | | `'synced' \| 'pending' \| 'unreachable'` | |  |
 | <a id="agenttarget"></a>`AgentTarget` | | `string \| { readonly machine_id: string; readonly agent_id: string }` | |  |
 | <a id="agenttargetargs"></a>`AgentTargetArgs` | | object | |  |
@@ -190,12 +191,14 @@ guide says.
 | <a id="delivery"></a>`Delivery` | | object | | What became of a message. |
 | | `status` | `DeliveryStatus` | yes | `pending` while the message is being delivered, then `success` or `failure`. |
 | | `reason` | `DeliveryFailure` | no | Why it was not delivered. Omitted unless it failed. |
+| | `seen` | `DeliverySeen` | no | What Facade Framework saw of the recipient's input: why it could not recognize the input, or what the input showed after Enter. Omitted when there is nothing to add. |
 | | `text_written` | `TextWritten` | yes | How much of the message reached the recipient's terminal. |
 | | `enter_written` | `boolean` | no | Whether the message's submission key (Enter or Tab) reached the recipient's terminal. Omitted when the write outcome is unknown, for example when the key was still queued at the deadline or a restart interrupted delivery. |
 | | `deadline` | `string` | no | When a pending delivery fails if the message is not delivered by then. Omitted once it is settled. |
 | | `delivered_via` | `DeliveredVia` | no | How the message was delivered. Omitted unless it was. |
 | | `delivered_at` | `string` | no | When the message was delivered. Omitted unless it was. |
 | <a id="deliveryfailure"></a>`DeliveryFailure` | | `'ended' \| 'input_draft' \| 'input_interaction' \| 'input_unknown' \| 'timeout' \| 'submission_unconfirmed' \| 'interaction_after_write' \| 'unsupported'` | | Why a message was not delivered. |
+| <a id="deliveryseen"></a>`DeliverySeen` | | `'cli_starting' \| 'redrawing' \| 'no_cursor' \| 'hint_or_draft' \| 'unknown_layout' \| 'line_break' \| 'draft_kept'` | | What Facade Framework saw of a recipient's input when a delivery failed or waits. |
 | <a id="deliverystatus"></a>`DeliveryStatus` | | `'pending' \| 'success' \| 'failure'` | | The state of a message's delivery. |
 | <a id="emptyresult"></a>`EmptyResult` | | `Record<string, never>` | | An empty success result: `{}`. |
 | <a id="endreason"></a>`EndReason` | | `'terminal_closed'` | | Why an exit has no code or signal. |
@@ -248,6 +251,7 @@ guide says.
 | | `viewers` | `string[]` | yes |  |
 | | `rule` | `string` | no |  |
 | | `started_by` | `AgentCreator` | no |  |
+| | `stopped_by` | `AgentStopper` | no | Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless `agent.state_detail.stopped_by` names it (LIFE-15). |
 | | `attachments` | `AttachmentInfo[]` | no |  |
 | | `launch_command` | `string` | no |  |
 | | `launch_notes` | `string[]` | no | Facade's launch changes and configuration notices for this run, one item per line. |
@@ -384,6 +388,7 @@ guide says.
 | | `jsonrpc` | `JsonRpc` | yes |  |
 | | `method` | `string` | yes |  |
 | | `params` | `unknown` | yes |  |
+| <a id="outsidedesktop"></a>`OutsideDesktop` | | `'signed_out' \| 'task_failed'` | | Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where some CLIs cannot find their programs or sign-ins (START-65). |
 | <a id="overrides"></a>`Overrides` | | object | | Whether a start can choose a CLI's model and its effort. |
 | | `model` | `boolean` | yes |  |
 | | `effort` | `boolean` | yes |  |
@@ -445,6 +450,7 @@ guide says.
 | <a id="resumeresult"></a>`ResumeResult` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `from_saved_session` | `boolean` | no |  |
+| | `outside_desktop` | `OutsideDesktop` | no |  |
 | <a id="resumetarget"></a>`ResumeTarget` | | `{ readonly kind: 'agent'; readonly reference: { readonly machine_id: string; readonly agent_id: string } } \| { readonly kind: 'session'; readonly machine_id: string; readonly cli: string; readonly session: string; readonly folder: string } \| { readonly kind: 'selector'; readonly selector: string; readonly scope?: SingleMachineScope; readonly folder?: string }` | |  |
 | <a id="said"></a>`Said` | | object | | The latest submission through an agent's terminal, from a person, an `agent.type` call with `enter`, or a message Facade Framework delivered. |
 | | `text` | `string` | yes | The text on one line, at most 1,024 characters. |
@@ -535,10 +541,12 @@ guide says.
 | | `result_message_id` | `string` | no |  |
 | | `result_message_machine_id` | `string` | no |  |
 | | `repeated` | `boolean` | no |  |
+| | `outside_desktop` | `OutsideDesktop` | no |  |
 | <a id="statedetail"></a>`StateDetail` | | object | | More about an agent's state. |
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
 | | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |
-| | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework did not stop it; `exit.reason` says what is known. |
+| | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop ended it; `exit.reason` says what is known. |
+| | `stopped_by` | `Stopper` | no | Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop accepted before the daemon was replaced, or one saved by an earlier build (LIFE-15). |
 | | `reason` | `StateReason` | no | Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an `error` it found: a start that showed nothing, or tools the CLI cannot use. |
 | <a id="statereason"></a>`StateReason` | | `'not_shown' \| 'asked' \| 'taken_back' \| 'unrecognized' \| 'not_ready' \| 'tools_unavailable'` | | Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it. |
 | <a id="statusargs"></a>`StatusArgs` | | object | |  |
@@ -559,6 +567,7 @@ guide says.
 | | `selection` | `StopSelection` | yes |  |
 | <a id="stopitem"></a>`StopItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
 | <a id="stopselection"></a>`StopSelection` | | `{ readonly kind: 'targets'; readonly targets: AgentTarget[] } \| { readonly kind: 'all'; readonly scope: Scope }` | |  |
+| <a id="stopper"></a>`Stopper` | | `{ readonly kind: 'agent'; readonly machine_id: string; readonly agent_id: string } \| { readonly kind: 'command_line' } \| { readonly kind: 'vs_code' }` | | Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade Extension (LIFE-15). |
 | <a id="terminalcolors"></a>`TerminalColors` | | object | |  |
 | | `foreground` | `string` | no |  |
 | | `background` | `string` | no |  |

@@ -625,9 +625,11 @@ fn the_pastes_before_an_enter_go_with_it_within_the_input_limit() {
 }
 
 /// Input is counted as the CLI's terminal takes it. Codex on Windows takes each line break as a
-/// press of Shift+Enter, two records of 18 bytes, so a text of 28,339 lines of one character,
-/// 1,048,555 bytes in its paste brackets, fits the 1 MiB that may wait, and one more line never
-/// does: it is refused, not queued. The same text goes to a CLI that takes it as it is.
+/// press of Shift+Enter, two records of 18 bytes, and its paste ends with a press of the right
+/// arrow, two more records of 18 bytes (MSG-33). So a text of 28,338 lines of one character,
+/// 1,048,554 bytes with its paste brackets and that press, fits the 1 MiB that may wait, and one
+/// more line never does: it is refused, not queued (TERM-17). The same text goes to a CLI that
+/// takes it as it is.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn input_that_takes_more_of_a_console_than_all_the_room_is_refused() {
@@ -640,14 +642,14 @@ async fn input_that_takes_more_of_a_console_than_all_the_room_is_refused() {
         Some("codex"),
         ScreenStart::New,
     );
-    for (count, bytes) in [(30_000, 1_110_012), (28_340, 1_048_592)] {
+    for (count, bytes) in [(30_000, 1_110_048), (28_339, 1_048_591)] {
         let refused = codex.type_call(lines(count)).await.err();
         assert!(
             matches!(refused, Some(InputRejection::TooLarge(taken)) if taken == bytes),
             "{count} lines: {refused:?}"
         );
     }
-    assert!(codex.type_call(lines(28_339)).await.is_ok());
+    assert!(codex.type_call(lines(28_338)).await.is_ok());
     codex.stop().await;
 
     let home = self::home("plainroom");
@@ -1222,7 +1224,7 @@ async fn a_recovered_agent_s_input_reads_unknown_until_its_cli_writes() {
         (read.state, read.evidence.as_str()),
         (
             InputState::Unknown,
-            "the CLI has not written since Facade recovered it"
+            "the CLI has not produced any output since Facade Framework recovered it"
         ),
         "a timer alone does not count"
     );

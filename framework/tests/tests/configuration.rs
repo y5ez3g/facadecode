@@ -20,9 +20,9 @@ fn settings(home: &TestHome, settings: &Value) {
 }
 
 /// Asserts that `message` says `problem` at its place in the settings file, then the CLIs that
-/// can start: the test CLI alone.
+/// can start: the test CLI alone. The file is named as the Facade home is written, links and all.
 fn assert_settings_problem(home: &TestHome, message: &Value, problem: &str) {
-    let file = facade_base::files::real_path(&home.path.join("facade.json")).unwrap();
+    let file = home.path.join("facade.json");
     let said = message
         .as_str()
         .and_then(|message| message.strip_prefix(&format!("{}:", file.display())))
@@ -154,7 +154,8 @@ fn an_added_cli_of_a_built_in_s_type_starts_as_its_entry_says() {
     assert_eq!(rule["result"]["rule"], "fake", "{rule}");
     assert!(refused(&home, "missing").contains("clis.missing.type is missing"));
     assert!(
-        refused(&home, "claude").contains("clis.claude.type cannot change the claude entry's type")
+        refused(&home, "claude")
+            .contains("clis.claude.type cannot change the built-in claude entry for Claude Code")
     );
     assert_eq!(home.agents().len(), 1, "invalid type entries start nothing");
 }
@@ -313,9 +314,9 @@ fn an_entry_wrong_or_turned_off_refuses_its_own_starts_alone() {
     });
     settings(&home, &json!({ "clis": clis }));
     assert!(refused(&home, "fake").contains("clis.fake.args[0] must be a string; received 42"));
-    assert!(refused(&home, "off").contains("off is turned off by clis.off.enabled"));
-    let said = "clis.reads.env.A reads ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is not in the \
-                environment it starts with; set it there, or write the value";
+    assert!(refused(&home, "off").contains("off is disabled by clis.off.enabled"));
+    let said = "clis.reads.env.A references ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is not set \
+                in the launch environment. Set the environment variable or specify the value directly";
     assert!(refused(&home, "reads").contains(said));
     start(&home, "fine", "fine", &[]);
     assert_eq!(
@@ -367,7 +368,8 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     assert_eq!(info("oc")["overrides"]["effort"], false);
     let bad_row = info("bad");
     assert_eq!(bad_row["available"], false, "{bad_row}");
-    let settings_file = facade_base::files::real_path(&home.path.join("facade.json")).unwrap();
+    // Named as the Facade home is written, links and all.
+    let settings_file = home.path.join("facade.json");
     let prefix = format!("{}:", settings_file.display());
     let size = std::fs::read_to_string(&settings_file)
         .unwrap()
@@ -411,10 +413,10 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     );
     let oc = ada.call("start_agent", start("oc", json!({ "effort": "high" })));
     assert!(
-        oc["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("oc takes no explicit effort; leave `effort` out to use its default."),
+        oc["message"].as_str().unwrap().starts_with(
+            "Facade Framework cannot set oc's effort for this run. Omit `effort` to use the \
+                 CLI's default."
+        ),
         "{oc}"
     );
     let bad = ada.call("start_agent", start("bad", json!({})));
@@ -424,7 +426,7 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     assert_eq!(off["reason"], "unavailable", "{off}");
     let off = off["message"].as_str().unwrap_or_default();
     assert!(
-        off.contains("off is turned off by clis.off.enabled")
+        off.contains("off is disabled by clis.off.enabled")
             && off.ends_with("\nAvailable CLIs: fake, fake work, oc."),
         "refused, with the CLIs that can start: {off}"
     );
@@ -473,8 +475,8 @@ fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
         &json!({ "clis": { "fake work": { "type": "custom", "command": program } } }),
     );
     let retyped = facade(&home, &["resume", "-d", "worker"], &[]);
-    let said = "clis[\"fake work\"] runs a program now, but this conversation is Fake CLI's; it \
-                cannot be resumed with it";
+    let said = "clis[\"fake work\"] now uses a program, but this session belongs to Fake CLI. It \
+                cannot be resumed with the current CLI entry";
     assert!(
         !retyped.status.success() && stderr(&retyped).contains(said),
         "{}",
@@ -482,11 +484,11 @@ fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
     );
     settings(&home, &json!({}));
     let gone = facade(&home, &["resume", "-d", "worker"], &[]);
-    let said = "\"fake work\" is no longer in clis of ";
+    let said = "\"fake work\" is no longer listed under clis in ";
     assert!(
         !gone.status.success()
             && stderr(&gone).contains(said)
-            && stderr(&gone).contains("so this conversation cannot be resumed with it."),
+            && stderr(&gone).contains("This session cannot be resumed with that CLI entry."),
         "{}",
         stderr(&gone)
     );
@@ -523,6 +525,59 @@ fn an_agent_started_without_a_name_is_named_from_names() {
             .any(|name| fallback == name.trim().trim_matches('"')),
         "the Facade Framework falls back to a built-in name: {fallback}"
     );
+}
+
+/// A `names` entry that reads as a number or an address is a problem of the whole settings file,
+/// said with its line and column, as a blank one is: it stops every start, from the Shell and from
+/// MCP. A name that only begins like one is taken from the pool (LIFE-9, SET-4, SET-5).
+#[test]
+fn a_names_entry_that_reads_as_a_number_or_an_address_stops_every_start() {
+    let home = TestHome::new("confignamerefs");
+    let boss = home.start_named_fake("boss", &[]);
+    let mut tools = McpTestClient::open(&home, &boss.id);
+    let cwd = home.listed_agent("boss").unwrap()["folder"].clone();
+    // Named as the Facade home is written, links and all.
+    let file = home.path.join("facade.json");
+    for (given, name) in [
+        ("a5", "a5"),
+        ("#a5", "#a5"),
+        ("5", "5"),
+        ("c174", "c174"),
+        ("#c1", "#c1"),
+        (" c1@gpu ", "c1@gpu"),
+        ("a1@gpu", "a1@gpu"),
+        ("Nova@gpu", "Nova@gpu"),
+    ] {
+        let text = format!("{{\"names\": [{}]}}", json!(given));
+        std::fs::write(&file, &text).unwrap();
+        let column = text.find('[').unwrap() + 2;
+        let problem = format!(
+            "{}:1:{column}: The name {name} reads as a number or an address. Choose a different name",
+            file.display()
+        );
+        let shell = refused(&home, "fake");
+        assert!(
+            shell.contains(&problem) && shell.matches("reads as a number").count() == 1,
+            "{given:?}: {shell}"
+        );
+        let mcp = tools.call(
+            "start_agent",
+            json!({ "name": "w", "cli": "fake", "folder": cwd }),
+        );
+        let message = mcp["message"].as_str().unwrap_or_default();
+        assert!(
+            mcp["reason"] == "invalid_settings"
+                && message.contains(&problem)
+                && message.matches("reads as a number").count() == 1,
+            "{given:?}: {mcp}"
+        );
+    }
+    assert_eq!(home.agents().len(), 1, "the refused starts started nothing");
+    settings(&home, &json!({ "names": ["c1x"] }));
+    let started = facade(&home, &["start", "-d", "fake"], &[]);
+    assert!(started.status.success(), "{}", stderr(&started));
+    let id = started_id(&stdout(&started));
+    assert_eq!(home.agent_record(&id).unwrap()["name"], "c1x");
 }
 
 #[test]
@@ -730,7 +785,7 @@ fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
     );
     let message = stderr(&refused);
     assert!(
-        !refused.status.success() && message.contains("leave --effort out"),
+        !refused.status.success() && message.contains("omit --effort"),
         "{message}"
     );
     assert!(message.contains("muse --effort low"), "{message}");
@@ -859,24 +914,24 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
         (
             "oc",
             format!(
-                "opencode was not found on the PATH of a terminal in {folder}, and clis.oc.program \
-                 does not name its location"
+                "opencode was not found on the terminal's PATH in {folder}, and clis.oc.program \
+                 does not specify its location"
             ),
             "opencode was not found on PATH.".to_string(),
         ),
         (
             "named",
             format!(
-                "clis.named.command is \"no-such-cli\", which was not found on the PATH of a \
-                 terminal in {folder}"
+                "clis.named.command is set to \"no-such-cli\", which was not found on the \
+                 terminal's PATH in {folder}"
             ),
             "no-such-cli was not found on PATH.".to_string(),
         ),
         (
             "canonical",
             format!(
-                "clis.canonical.program is \"no-such-cli\", which was not found on the PATH of a \
-                 terminal in {folder}"
+                "clis.canonical.program is set to \"no-such-cli\", which was not found on the \
+                 terminal's PATH in {folder}"
             ),
             "no-such-cli was not found on PATH.".to_string(),
         ),
@@ -899,7 +954,7 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
             (stdout(&refused), stderr(&refused), refused.status.code()),
             (
                 String::new(),
-                format!("error: Could not start {cli:?} on {machine}. {shell_detail}\n"),
+                format!("Error: Could not start {cli:?} on {machine}. {shell_detail}\n"),
                 Some(1),
             ),
             "{cli}"
@@ -926,8 +981,9 @@ fn a_turned_off_entry_that_is_wrong_is_listed_with_what_is_wrong() {
         "start_agent",
         json!({ "name": "w", "cli": "off reads", "folder": cwd }),
     );
-    let said = "clis[\"off reads\"].env.A reads ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS is \
-                not in the environment it starts with; set it there, or write the value";
+    let said = "clis[\"off reads\"].env.A references ${env:NOT_SET_FOR_THIS}, but NOT_SET_FOR_THIS \
+                is not set in the launch environment. Set the environment variable or specify the \
+                value directly";
     assert_eq!(refused["reason"], "invalid_settings", "{refused}");
     assert_settings_problem(&home, &refused["message"], said);
 }
@@ -1010,8 +1066,8 @@ fn start_agent_refuses_a_blank_model_or_effort() {
             "effort": "\u{feff}",
         }),
     );
-    let said = "model must not be blank; leave it out for the CLI's own; effort must not be \
-                blank; leave it out for the CLI's own; nothing was done";
+    let said = "model must not be blank; omit it to use the configured default; effort must not \
+                be blank; omit it to use the configured default; The request was not executed";
     assert_eq!(
         (&refused["reason"], &refused["message"]),
         (&json!("invalid_argument"), &json!(said)),
@@ -1024,7 +1080,10 @@ fn start_agent_refuses_a_blank_model_or_effort() {
         assert_eq!(outcome["reason"], "unsupported", "{outcome}");
         assert_eq!(
             outcome["message"],
-            format!("custom takes no explicit {field}; leave `{field}` out to use its default."),
+            format!(
+                "Facade Framework cannot set custom's {field} for this run. Omit `{field}` to use \
+                 the CLI's default."
+            ),
             "{outcome}"
         );
     }
@@ -1068,7 +1127,7 @@ fn a_resume_refuses_an_entry_turned_off_or_wrong() {
     for (more, said) in [
         (
             json!({ "enabled": false }),
-            "fake work is turned off by clis[\"fake work\"].enabled",
+            "fake work is disabled by clis[\"fake work\"].enabled",
         ),
         (
             json!({ "args": [42] }),
@@ -1171,7 +1230,7 @@ fn rename_blank_through_api(home: &TestHome, agent: &str, blank: &str) {
         ),
         (
             "",
-            "error: Agent name cannot be empty.\n\
+            "Error: The agent name cannot be blank.\n\
              Usage: facade rename <AGENT> <NAME>\n\
              Example: facade rename Nova review\n",
             Some(2),
@@ -1310,15 +1369,13 @@ fn a_start_its_settings_refuse_makes_no_worktree() {
     );
     settings(&home, &json!({ "yolo": "no" }));
     assert_eq!(start("fake", json!({}))["reason"], "invalid_settings");
-    let shown = facade_base::files::real_path(&file).unwrap();
+    // Named as the Facade home is written, links and all.
+    let shown = &file;
     for (content, location) in [
-        (
-            "{\"yolo\": true,,}",
-            "1:15: this is not valid JSON with comments",
-        ),
+        ("{\"yolo\": true,,}", "1:15: Invalid JSON with comments"),
         (
             "{\n  \"yolo\": true,\n  \"yolo\": false\n}",
-            "3:3: \"yolo\" appears twice in the same object",
+            "3:3: Duplicate key \"yolo\" in the same object",
         ),
     ] {
         std::fs::write(&file, content).unwrap();
@@ -1452,7 +1509,7 @@ fn an_agent_starts_agents_with_its_own_environment() {
     );
     assert_eq!(refused["reason"], "invalid_settings", "{refused}");
     let message = refused["message"].as_str().unwrap();
-    assert!(message.contains("clis.missing.env.COPY reads"));
+    assert!(message.contains("clis.missing.env.COPY references"));
     assert!(message.contains("FACADE_CI_MISSING_ENV") && !message.contains("sk-work"));
     assert_eq!(home.agents(), before, "missing expansion starts nothing");
 }

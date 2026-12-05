@@ -14,10 +14,12 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::terminal::{key_down_records, key_down_records_len};
 use facade_base::{
     model::agent::WaitKind,
-    model::message::{DeliveryFailure, TextWritten},
+    model::message::{DeliveryFailure, DeliverySeen, TextWritten},
     model::terminal::{HiddenRows, InputInfo, InputState, first_control},
 };
-use facade_rules::{BoxReading, ConsoleTyping, LineCell, PasteRule, ProbeVerdict, Rule};
+use facade_rules::{
+    BoxReading, ConsoleTyping, LineCell, PasteRule, ProbeVerdict, Rule, UnknownCause,
+};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -33,11 +35,10 @@ use crate::store::{CleanupProgress, DraftDigest, DraftProof};
 const MAX_SUBMISSIONS: u8 = 3;
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
-const KNOWN_KEYS: &str = "keys are Enter (or Return), Escape (or Esc), Tab, Shift+Tab, Backspace, \
-                          Delete, Up, Down, Left, Right (or ArrowUp, \
-                          ArrowDown, ArrowLeft, ArrowRight), Home, End, PageUp, PageDown, Space, \
-                          and Ctrl+A to Ctrl+Z, in any letter case, or any one \
-                          character other than a control character";
+const KNOWN_KEYS: &str = "Supported keys: Enter (Return), Escape (Esc), Tab, Shift+Tab, Backspace, \
+                          Delete, Up, Down, Left, Right (ArrowUp, ArrowDown, ArrowLeft, \
+                          ArrowRight), Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z, or \
+                          one non-control Unicode character. Key names are case-insensitive";
 
 /// Terminal modes and compose controls sampled by the actor.
 #[derive(Clone, Copy, Debug, Default)]
@@ -161,7 +162,9 @@ impl Typing {
     ) -> Result<(Typing, TypingAnswer), String> {
         Self::validate_text(&text)?;
         if text.is_empty() && !enter {
-            return Err("text is empty and enter is false: there is nothing to type".into());
+            return Err(
+                "text is empty and enter is false; provide text or set enter to true".into(),
+            );
         }
         let submission = if enter && !text.is_empty() {
             Some(Box::new(Submission {
@@ -186,7 +189,7 @@ impl Typing {
     /// Resolves names into ordered keys synchronously, without locks.
     pub(crate) fn keys(names: &[String]) -> Result<(Typing, TypingAnswer), String> {
         if names.is_empty() {
-            return Err("keys is empty; give at least one key".into());
+            return Err("keys is empty; provide at least one key".into());
         }
         let mut strokes = VecDeque::new();
         let mut unknown = Vec::new();
@@ -200,7 +203,7 @@ impl Typing {
             Ok(Self::new(strokes, CallKind::Keys(names.len())))
         } else {
             Err(format!(
-                "unknown keys: {}; {KNOWN_KEYS}",
+                "Unknown keys: {}; {KNOWN_KEYS}",
                 unknown.join(", ")
             ))
         }
@@ -209,7 +212,7 @@ impl Typing {
     /// Validates the complete ordered batch before it can be queued.
     pub(crate) fn sequence(steps: Vec<InputStep>) -> Result<(Typing, TypingAnswer), String> {
         if steps.is_empty() {
-            return Err("Sequence is empty. Give at least one step.".into());
+            return Err("sequence is empty; provide at least one step".into());
         }
         let total = steps.len();
         let mut strokes = VecDeque::new();
@@ -240,7 +243,7 @@ impl Typing {
         }
         if keys > MAX_KEYS {
             return Err(format!(
-                "sequence allows at most {MAX_KEYS} keys, got {keys}"
+                "sequence accepts at most {MAX_KEYS} keys; received {keys}"
             ));
         }
         let (call, reply) = Self::new(strokes, CallKind::Sequence(total));
@@ -249,7 +252,7 @@ impl Typing {
         let bytes = call.most_bytes(None);
         if bytes > MAX_INPUT_BYTES {
             return Err(format!(
-                "sequence uses {bytes} input bytes; the limit is {MAX_INPUT_BYTES}"
+                "sequence uses {bytes} input bytes; maximum: {MAX_INPUT_BYTES}"
             ));
         }
         Ok((call, reply))
@@ -276,7 +279,7 @@ impl Typing {
     fn validate_text(text: &str) -> Result<(), String> {
         match first_control(text) {
             Some(problem) => Err(format!(
-                "{problem}; send Escape and other control keys as keys"
+                "{problem}; pass Escape and other control keys as keys, not text"
             )),
             None => Ok(()),
         }
@@ -330,7 +333,10 @@ impl Typing {
                 let (detail, written) = if done == 0 {
                     ("part of the text was typed", TextWritten::Partial)
                 } else {
-                    ("the text was typed but not its Enter", TextWritten::Full)
+                    (
+                        "the text was typed, but Enter was not pressed",
+                        TextWritten::Full,
+                    )
                 };
                 let mut error = interrupted(detail);
                 error.data.enter_written = Some(false);
@@ -339,7 +345,7 @@ impl Typing {
             }
             CallKind::Keys(total) => {
                 let detail = if partial {
-                    format!("{done} of {total} keys and part of the next were pressed")
+                    format!("{done} of {total} keys were pressed, plus part of the next key")
                 } else {
                     format!("{done} of {total} keys were pressed")
                 };
@@ -349,9 +355,9 @@ impl Typing {
             }
             CallKind::Sequence(total) => {
                 let detail = if partial {
-                    format!("{done} of {total} sequence steps were written, plus part of the next")
+                    format!("{done} of {total} input steps were written, plus part of the next")
                 } else {
-                    format!("{done} of {total} sequence steps were written")
+                    format!("{done} of {total} input steps were written")
                 };
                 ErrorBody::new(Reason::PartialInput, format!("{why}. {detail}."))
             }
@@ -479,6 +485,8 @@ struct Batch {
     /// The batch already tried to erase a changed draft and paste the original again.
     replaced: bool,
     erase: Option<EraseTail>,
+    /// What the input showed after the last Enter while it still held the paste.
+    after_enter: Option<DeliverySeen>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -937,7 +945,7 @@ impl Batch {
     /// the draft. Keep the actual terminal write facts.
     fn outcome(&self, outcome: Outcome) -> Outcome {
         if self.evidence != DeliveryEvidence::InteractionAfterWrite {
-            return outcome;
+            return self.with_after_enter(outcome);
         }
         let (text_written, enter_written) = match outcome {
             Outcome::Typed => (TextWritten::Full, Some(self.submissions > 0)),
@@ -956,6 +964,37 @@ impl Batch {
             reason: DeliveryFailure::InteractionAfterWrite,
             text_written,
             enter_written,
+            seen: None,
+        }
+    }
+
+    /// An Enter that reached the terminal and was not confirmed says what the input showed after
+    /// it.
+    fn with_after_enter(&self, outcome: Outcome) -> Outcome {
+        match outcome {
+            Outcome::Failed {
+                reason: DeliveryFailure::SubmissionUnconfirmed,
+                enter_written: Some(true),
+                seen: None,
+                ..
+            } => outcome.with_seen(self.after_enter),
+            _ => outcome,
+        }
+    }
+
+    /// What the input shows of this paste after an Enter, where it still holds it: the paste and a
+    /// line break the Enter added, or the paste as it was.
+    fn seen_after_enter(&self, rule: &PasteRule, reading: &BoxReading) -> Option<DeliverySeen> {
+        if !self
+            .draft
+            .paste
+            .matches(rule, reading, self.draft.recovered)
+        {
+            None
+        } else if reading.trailing_blank_rows.is_some_and(|rows| rows > 0) {
+            Some(DeliverySeen::LineBreak)
+        } else {
+            Some(DeliverySeen::DraftKept)
         }
     }
 
@@ -1008,6 +1047,101 @@ pub(crate) struct Typist {
     /// The per-line wait a measurement build sets for the current delivery.
     #[cfg(feature = "perf")]
     line_ms: Option<u64>,
+    /// Messages that failed since the actor last took them, for the daemon's log.
+    failed: Vec<FailureNote>,
+}
+
+/// A message the typist settled as failed (MSG-54).
+pub(crate) struct FailureNote {
+    /// Who sent it: an agent ID, or `human`.
+    pub(crate) from: String,
+    pub(crate) number: u64,
+    pub(crate) outcome: Outcome,
+}
+
+impl FailureNote {
+    /// The daemon's warning for this message, sent to agent `to`: why it failed, what the input
+    /// showed, what it showed after an Enter that was not confirmed, the CLI and where in the
+    /// screen log to look.
+    pub(crate) fn line(
+        &self,
+        to: &str,
+        evidence: &str,
+        cli: &str,
+        screen: Option<(u64, u64)>,
+    ) -> String {
+        let (reason, enter_written, seen) = match self.outcome {
+            Outcome::Withdrawn {
+                reason,
+                enter_written,
+                seen,
+                ..
+            }
+            | Outcome::Failed {
+                reason,
+                enter_written,
+                seen,
+                ..
+            } => (reason, enter_written, seen),
+            Outcome::Typed => (DeliveryFailure::Unknown, None, None),
+        };
+        let mut line = format!(
+            "{}: input {evidence}",
+            crate::messages::failure_warning(&self.from, self.number, to, reason)
+        );
+        if reason == DeliveryFailure::SubmissionUnconfirmed
+            && enter_written == Some(true)
+            && let Some(after) = seen
+        {
+            line.push_str(&format!("; after Enter {}", wire_word(after)));
+        }
+        line.push_str(&format!("; cli {cli}"));
+        if let Some((generation, record)) = screen {
+            line.push_str(&format!("; screen {to}/{generation}.log record {record}"));
+        }
+        line
+    }
+}
+
+/// A value's word on the wire, such as `input_unknown`.
+fn wire_word(value: impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Settles `numbers` as `outcome` says, and notes each of them still open that fails.
+fn settle_noting(
+    deliveries: &DeliveryHandle,
+    failed: &mut Vec<FailureNote>,
+    numbers: &[u64],
+    outcome: Outcome,
+) -> bool {
+    if outcome != Outcome::Typed {
+        failed.extend(
+            deliveries
+                .open_senders(numbers)
+                .into_iter()
+                .map(|(number, from)| FailureNote {
+                    from,
+                    number,
+                    outcome,
+                }),
+        );
+    }
+    deliveries.settle_noted(numbers, outcome)
+}
+
+/// What a sender's reason says of an input read as unknown for `cause`.
+fn unknown_seen(cause: UnknownCause) -> DeliverySeen {
+    match cause {
+        UnknownCause::Redrawing => DeliverySeen::Redrawing,
+        UnknownCause::Starting => DeliverySeen::CliStarting,
+        UnknownCause::NoCursor => DeliverySeen::NoCursor,
+        UnknownCause::HintOrDraft => DeliverySeen::HintOrDraft,
+        UnknownCause::Layout => DeliverySeen::UnknownLayout,
+    }
 }
 
 impl Typist {
@@ -1039,7 +1173,18 @@ impl Typist {
             enter_ms: None,
             #[cfg(feature = "perf")]
             line_ms: None,
+            failed: Vec::new(),
         }
+    }
+
+    /// The messages that failed since the last call, for the daemon's log.
+    pub(crate) fn take_failures(&mut self) -> Vec<FailureNote> {
+        std::mem::take(&mut self.failed)
+    }
+
+    /// The name of the CLI whose input this typist types into, where it has a rule.
+    pub(crate) fn cli(&self) -> Option<&'static str> {
+        self.rule.map(|rule| rule.cli.as_str())
     }
 
     /// A new run of the CLI starts: what the last run's probes found no longer holds, and a probe
@@ -1126,7 +1271,9 @@ impl Typist {
         {
             let info = &mut reading.info;
             info.state = InputState::Unknown;
-            info.evidence.push_str(", awaiting probe restoration");
+            info.evidence
+                .push_str(", waiting for the input to be restored after probing");
+            reading.unknown_cause = Some(UnknownCause::Redrawing);
             return reading;
         }
         let verdict = reading
@@ -1142,10 +1289,11 @@ impl Typist {
         BoxReading {
             info: InputInfo {
                 state,
-                evidence: format!("{}; a probe found it {what}", reading.info.evidence),
+                evidence: format!("{}; a probe identified it as {what}", reading.info.evidence),
                 ..reading.info
             },
             unsure: false,
+            unknown_cause: None,
             ..reading
         }
     }
@@ -1421,12 +1569,17 @@ impl Typist {
                 reason: DeliveryFailure::Ended,
                 text_written,
                 enter_written,
+                seen: None,
             };
             self.settle_delivery(&batch.messages, batch.outcome(outcome));
         }
         let pending: Vec<_> = self.inbox.drain(..).collect();
-        self.deliveries
-            .settle(&numbers(&pending), Outcome::untyped(DeliveryFailure::Ended));
+        settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(&pending),
+            Outcome::untyped(DeliveryFailure::Ended),
+        );
         self.receipt = None;
         self.probing = None;
     }
@@ -1468,6 +1621,7 @@ impl Typist {
                     evidence: DeliveryEvidence::Pending,
                     replaced: false,
                     erase: None,
+                    after_enter: None,
                 });
             }
             _ => {
@@ -1486,7 +1640,12 @@ impl Typist {
             && let DeliveryPhase::Clearing(cleanup) = &batch.phase
         {
             if let Some((_, outcome)) = cleanup.report {
-                self.deliveries.settle(&numbers(&batch.messages), outcome);
+                settle_noting(
+                    &self.deliveries,
+                    &mut self.failed,
+                    &numbers(&batch.messages),
+                    outcome,
+                );
             }
             self.batch = None;
         }
@@ -1521,7 +1680,7 @@ impl Typist {
     fn complete_cleanup(&mut self, numbers: &[u64], outcome: Outcome) -> bool {
         if matches!(outcome, Outcome::Withdrawn { .. }) {
             // Settlement stores the confirmed erase together with retiring its saved proof.
-            if !self.deliveries.settle(numbers, outcome) {
+            if !settle_noting(&self.deliveries, &mut self.failed, numbers, outcome) {
                 return false;
             }
             self.draft_proof = None;
@@ -1529,7 +1688,7 @@ impl Typist {
             if !self.revoke_paste_observation() {
                 return false;
             }
-            self.deliveries.settle(numbers, outcome);
+            settle_noting(&self.deliveries, &mut self.failed, numbers, outcome);
         }
         true
     }
@@ -1657,7 +1816,8 @@ impl Typist {
         self.inbox.push_front(prompt);
     }
 
-    /// Settles a prompt the run cannot take; persistence may block, no typist lock.
+    /// Settles a prompt the run cannot take; persistence may block, no typist lock. The settle
+    /// logs its warning itself (MSG-54).
     pub(super) fn fail_prompt(&self, prompt: MessageTyping, reason: DeliveryFailure) {
         self.deliveries
             .settle(&[prompt.number], Outcome::untyped(reason));
@@ -2241,7 +2401,12 @@ impl Typist {
         }) = &mut self.batch
         {
             if let Some(outcome) = cleanup.report_due(now) {
-                self.deliveries.settle(&numbers(messages), outcome);
+                settle_noting(
+                    &self.deliveries,
+                    &mut self.failed,
+                    &numbers(messages),
+                    outcome,
+                );
             }
             return Step::wait(cleanup.report.map(|(until, _)| until));
         }
@@ -2263,12 +2428,13 @@ impl Typist {
         let outcome = match batch.phase {
             DeliveryPhase::AwaitingPaste => {
                 let batch = self.batch.take().expect("the reserved paste");
-                return self.expire_reserved_paste(batch, now, DeliveryFailure::Timeout);
+                return self.expire_reserved_paste(batch, now, DeliveryFailure::Timeout, None);
             }
             DeliveryPhase::Submitting => Outcome::Failed {
                 reason: DeliveryFailure::SubmissionUnconfirmed,
                 text_written: TextWritten::Full,
                 enter_written: (batch.submissions > 0).then_some(true),
+                seen: None,
             },
             DeliveryPhase::Draft if batch.draft.reveal == PasteReveal::Attempted => {
                 Self::uncleared(false)
@@ -2282,6 +2448,7 @@ impl Typist {
                 reason: DeliveryFailure::InteractionAfterWrite,
                 text_written,
                 enter_written,
+                seen: None,
             }
         } else {
             outcome
@@ -2294,13 +2461,19 @@ impl Typist {
             return self.settle_delivery(&batch.messages, batch.outcome(outcome));
         }
         let batch = self.batch.as_mut().expect("stalled delivery");
+        let outcome = batch.with_after_enter(outcome);
         // Follow the late draft for cleanup without keeping the sender waiting.
         batch.phase = DeliveryPhase::Clearing(Cleanup {
             report: None,
             queued_after: None,
             replace_until: None,
         });
-        self.deliveries.settle(&numbers(&batch.messages), outcome);
+        settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(&batch.messages),
+            outcome,
+        );
         Step::default()
     }
 
@@ -2344,7 +2517,12 @@ impl Typist {
         {
             self.submitted = Some((*last.submission).clone());
         }
-        self.deliveries.settle(&numbers(messages), outcome);
+        settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(messages),
+            outcome,
+        );
         self.after_batch()
     }
 
@@ -2363,7 +2541,9 @@ impl Typist {
     ) -> Step {
         let Some(rule) = self.paste_rule() else {
             let messages: Vec<_> = self.inbox.drain(..).collect();
-            self.deliveries.settle(
+            settle_noting(
+                &self.deliveries,
+                &mut self.failed,
                 &numbers(&messages),
                 Outcome::untyped(DeliveryFailure::Unsupported),
             );
@@ -2416,7 +2596,8 @@ impl Typist {
         let seen = observe();
         let reading = seen.current.clone();
         let info = self.recall(reading.clone()).info;
-        self.expire_inbox(now, self.unpasted_reason(&seen));
+        let (reason, shown) = self.unpasted_reason(&seen);
+        self.expire_inbox(now, reason, shown);
         if self.inbox.is_empty() {
             return Step::wait(follows);
         }
@@ -2470,6 +2651,7 @@ impl Typist {
                     evidence: DeliveryEvidence::Pending,
                     replaced: false,
                     erase: None,
+                    after_enter: None,
                 };
                 return self.write_delivery_paste(batch, rule, now);
             }
@@ -2483,7 +2665,7 @@ impl Typist {
         )
     }
 
-    fn expire_inbox(&mut self, now: Instant, reason: DeliveryFailure) {
+    fn expire_inbox(&mut self, now: Instant, reason: DeliveryFailure, seen: Option<DeliverySeen>) {
         let mut expired = Vec::new();
         self.inbox.retain(|message| {
             if !self.deliveries.still_to_type(message.number) {
@@ -2495,22 +2677,32 @@ impl Typist {
             }
             true
         });
-        self.deliveries.settle(&expired, Outcome::untyped(reason));
+        let outcome = Outcome::untyped(reason).with_seen(seen);
+        settle_noting(&self.deliveries, &mut self.failed, &expired, outcome);
     }
 
-    fn unpasted_reason(&self, seen: &InputObservation<'_>) -> DeliveryFailure {
-        let info = self.recall(seen.current.clone()).info;
-        match (seen.native_wait, info.state) {
-            (Some(_), _) | (_, InputState::Interaction) => DeliveryFailure::InputInteraction,
-            (_, InputState::Draft) if seen.draft_after_menu => DeliveryFailure::InputDraft,
-            (_, _) if seen.waits_for_frame => DeliveryFailure::InputUnknown,
-            // MSG-19, MSG-32. Only a usable reading lacks proof while Backspace is pending.
-            (_, InputState::Usable) if self.watches_late_probe_restore() => {
-                DeliveryFailure::InputUnknown
+    /// Why a message whose paste did not begin by its deadline was not delivered, and, for an
+    /// input that was not recognized, what the input showed (MSG-54).
+    fn unpasted_reason(
+        &self,
+        seen: &InputObservation<'_>,
+    ) -> (DeliveryFailure, Option<DeliverySeen>) {
+        let reading = self.recall(seen.current.clone());
+        let redrawing = (DeliveryFailure::InputUnknown, Some(DeliverySeen::Redrawing));
+        match (seen.native_wait, reading.info.state) {
+            (Some(_), _) | (_, InputState::Interaction) => {
+                (DeliveryFailure::InputInteraction, None)
             }
-            (_, InputState::Usable) => DeliveryFailure::Timeout,
-            (_, InputState::Draft) => DeliveryFailure::InputDraft,
-            _ => DeliveryFailure::InputUnknown,
+            (_, InputState::Draft) if seen.draft_after_menu => (DeliveryFailure::InputDraft, None),
+            (_, _) if seen.waits_for_frame => redrawing,
+            // MSG-19, MSG-32. Only a usable reading lacks proof while Backspace is pending.
+            (_, InputState::Usable) if self.watches_late_probe_restore() => redrawing,
+            (_, InputState::Usable) => (DeliveryFailure::Timeout, None),
+            (_, InputState::Draft) => (DeliveryFailure::InputDraft, None),
+            _ => (
+                DeliveryFailure::InputUnknown,
+                reading.unknown_cause.map(unknown_seen),
+            ),
         }
     }
 
@@ -2526,8 +2718,8 @@ impl Typist {
         let may_write = writes == BoxWrites::Allowed;
         let deadline = batch.deadline().expect("reserved paste");
         if now >= deadline {
-            let reason = self.unpasted_reason(&seen);
-            return self.expire_reserved_paste(batch, now, reason);
+            let (reason, shown) = self.unpasted_reason(&seen);
+            return self.expire_reserved_paste(batch, now, reason, shown);
         }
         // MSG-29, MSG-31. The output checked before a paste can change an empty editor to an
         // unsure one. Probe it under the existing reservation, before any paste bytes go in.
@@ -2555,14 +2747,21 @@ impl Typist {
         batch: Batch,
         now: Instant,
         reason: DeliveryFailure,
+        shown: Option<DeliverySeen>,
     ) -> Step {
         // The paste reservation is durable, and AwaitingPaste proves zero bytes went out.
         let outcome = Outcome::Withdrawn {
             reason,
             text_written: TextWritten::None,
             enter_written: Some(false),
+            seen: shown,
         };
-        if self.deliveries.settle(&numbers(&batch.messages), outcome) {
+        if settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(&batch.messages),
+            outcome,
+        ) {
             self.after_batch()
         } else {
             self.batch = Some(batch);
@@ -2850,7 +3049,7 @@ impl Typist {
                         .trim_end_matches([' ', '\t'])
                         .ends_with(['\r', '\n']);
             }
-            return self.send_submission(batch);
+            return self.send_submission(batch, 0);
         }
         self.batch = Some(batch);
         // Where someone else's keys go first, the next output or their end looks again.
@@ -2871,8 +3070,9 @@ impl Typist {
         }
     }
 
-    fn send_submission(&mut self, batch: Batch) -> Step {
-        let mut write = Vec::new();
+    /// MSG-36: the submission key, after a Backspace for each line break earlier ones left.
+    fn send_submission(&mut self, batch: Batch, breaks: usize) -> Step {
+        let mut write = vec![0x7f; breaks];
         Key::Enter.write(false, &mut write);
         self.batch = Some(batch);
         crate::gate_for_test("message-enter");
@@ -2906,6 +3106,12 @@ impl Typist {
             }
             return self.settle_delivery(&batch.messages, outcome);
         }
+        if seen.after_write
+            && batch.submissions > 0
+            && let Some(shown) = batch.seen_after_enter(rule, reading)
+        {
+            batch.after_enter = Some(shown);
+        }
         if now < deadline
             && seen.after_write
             && (batch.interrupted || batch.evidence == DeliveryEvidence::InteractionAfterWrite)
@@ -2930,8 +3136,8 @@ impl Typist {
         let retry = if (!batch.draft.edited || restored) && batch.submissions < MAX_SUBMISSIONS {
             self.receipt
                 .as_ref()
-                .and_then(|receipt| receipt.arrived.zip(rule.retry_submit_time()))
-                .map(|(sent, time)| sent + time)
+                .and_then(|receipt| receipt.arrived)
+                .map(|sent| sent + rule.retry_submit_time())
         } else {
             None
         };
@@ -2952,19 +3158,20 @@ impl Typist {
                 }))
         {
             if batch.draft.is_same(reading) {
+                // An Enter that the CLI took as a line break left a blank row after the draft, with
+                // the caret at its start: Backspaces remove what the Enters added before the next.
+                let breaks = batch
+                    .draft
+                    .added_final_line_breaks(rule, reading, batch.submissions);
                 if retry.is_some_and(|retry| now >= retry)
+                    && (breaks.is_some() || rule.retries_unchanged_draft())
                     && (restored
+                        || breaks.is_some()
                         || !self.checks_paste_end(rule)
-                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven)
-                        || (batch.submissions == 1
-                            && batch.draft.added_final_line_breaks(
-                                rule,
-                                reading,
-                                batch.submissions,
-                            ) == Some(1)))
+                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven))
                 {
                     facade_base::perf_count!("typist.retry_submit", 1);
-                    return self.send_submission(batch);
+                    return self.send_submission(batch, breaks.unwrap_or_default());
                 }
             } else if !guarded && !batch.replaced && seen.after_write {
                 let until = now + RESPONSE_GRACE;
@@ -3014,7 +3221,12 @@ impl Typist {
             cleanup.report = Some((until, batch.outcome(Self::uncleared(batch.submissions > 0))));
         }
         if let Some(outcome) = cleanup.report_due(now) {
-            self.deliveries.settle(&numbers(&batch.messages), outcome);
+            settle_noting(
+                &self.deliveries,
+                &mut self.failed,
+                &numbers(&batch.messages),
+                outcome,
+            );
         }
         let until = cleanup
             .replace_until
@@ -3239,6 +3451,7 @@ impl Typist {
                 reason: DeliveryFailure::Timeout,
                 text_written: TextWritten::Full,
                 enter_written: (!recovered).then_some(false),
+                seen: None,
             }
         } else {
             Outcome::UNCONFIRMED
@@ -3253,7 +3466,12 @@ impl Typist {
         now: Instant,
     ) -> Step {
         if let Some(outcome) = cleanup.report_due(now) {
-            self.deliveries.settle(&numbers(&batch.messages), outcome);
+            settle_noting(
+                &self.deliveries,
+                &mut self.failed,
+                &numbers(&batch.messages),
+                outcome,
+            );
         }
         self.expire_inbox(
             now,
@@ -3263,6 +3481,7 @@ impl Typist {
                 InputState::Interaction => DeliveryFailure::InputInteraction,
                 _ => DeliveryFailure::InputUnknown,
             },
+            None,
         );
         let ready_for_call = cleanup.report.is_none() && !self.calls.is_empty();
         let wake = cleanup
@@ -3282,6 +3501,7 @@ impl Typist {
             reason: DeliveryFailure::SubmissionUnconfirmed,
             text_written: TextWritten::Full,
             enter_written: Some(enter_written),
+            seen: None,
         }
     }
 }
@@ -3433,8 +3653,20 @@ impl Stroke {
 
 /// A paste of `text`, between the paste brackets when `bracketed`. Its line breaks go
 /// as the `console`'s line break key where it has one. Otherwise they go as returns between the
-/// brackets, and as they are without brackets.
+/// brackets, and as they are without brackets. The console's burst end key follows the text.
 fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
+    write_paste_text(text, bracketed, console, bytes);
+    if let Some(key) = console.and_then(|console| console.burst_end_key) {
+        key.write_press(bytes);
+    }
+}
+
+fn write_paste_text(
+    text: &str,
+    bracketed: bool,
+    console: Option<ConsoleTyping>,
+    bytes: &mut Vec<u8>,
+) {
     let records = records_above_bmp(console);
     let line_break = console.and_then(|console| console.line_break);
     if !bracketed && line_break.is_none() {
@@ -3462,7 +3694,10 @@ fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, byte
 /// `console` takes it.
 fn paste_size(text: &str, console: Option<ConsoleTyping>) -> usize {
     let brackets = PASTE_START.len() + PASTE_END.len();
-    let size = brackets + text_size(text, records_above_bmp(console));
+    let burst_end = console
+        .and_then(|console| console.burst_end_key)
+        .map_or(0, |key| key.press_len());
+    let size = brackets + burst_end + text_size(text, records_above_bmp(console));
     let Some(key) = console.and_then(|console| console.line_break) else {
         // A line break goes as it is, or as one return between the brackets.
         return size;
@@ -3812,6 +4047,7 @@ mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+        burst_end_key: None,
     };
     #[test]
     fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
@@ -3919,6 +4155,7 @@ mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
+        burst_end_key: None,
     };
     /// Alt+Enter pressed: going down, then up.
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
@@ -4022,6 +4259,29 @@ mod tests {
         assert_eq!(terminal.write_all(), b"\r", "the whole message shows");
     }
 
+    /// MSG-33: a console rule's burst end key goes once, pressed, after the whole text and
+    /// its paste brackets, so the CLI ends its paste burst before Enter.
+    #[test]
+    fn the_burst_end_key_follows_the_text_as_one_press() {
+        let console = ConsoleTyping {
+            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+            ..CONSOLE
+        };
+        let right = b"\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_";
+        for bracketed in [true, false] {
+            let mut out = Vec::new();
+            write_paste("one\ntwo", bracketed, Some(console), &mut out);
+            assert!(
+                out.ends_with(right),
+                "{bracketed}: {:?}",
+                String::from_utf8_lossy(&out)
+            );
+            let mut without = Vec::new();
+            write_paste("one\ntwo", bracketed, Some(CONSOLE), &mut without);
+            assert_eq!(out[..out.len() - right.len()], without[..], "{bracketed}");
+        }
+    }
+
     /// The bytes a paste is counted are never fewer than it writes, with the paste brackets or
     /// without, for a CLI that reads console input records or not: line breaks alone, of each
     /// kind and together, blank lines, characters above U+FFFF alone and among the rest. Where a
@@ -4036,6 +4296,10 @@ mod tests {
             records_above_bmp: false,
             ..CONSOLE
         };
+        let burst_end = ConsoleTyping {
+            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+            ..CONSOLE
+        };
         let texts = [
             String::new(),
             "plain".into(),
@@ -4047,7 +4311,13 @@ mod tests {
             "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n".repeat(100),
         ];
         for text in &texts {
-            for console in [None, Some(CONSOLE), Some(records_only), Some(key_only)] {
+            for console in [
+                None,
+                Some(CONSOLE),
+                Some(records_only),
+                Some(key_only),
+                Some(burst_end),
+            ] {
                 let counted = paste_size(text, console);
                 for bracketed in [true, false] {
                     let mut out = Vec::new();
@@ -4118,7 +4388,7 @@ mod tests {
         let escape = Typing::text("ab\u{1b}[A".into(), false, Sender::person()).unwrap_err();
         assert!(
             escape.starts_with("text contains the control character U+001B at character 3;")
-                && escape.ends_with("as keys"),
+                && escape.ends_with("as keys, not text"),
             "{escape}"
         );
         assert!(
@@ -4129,7 +4399,7 @@ mod tests {
         );
         assert_eq!(
             Typing::text(String::new(), false, Sender::person()).unwrap_err(),
-            "text is empty and enter is false: there is nothing to type"
+            "text is empty and enter is false; provide text or set enter to true"
         );
         let (enter_alone, _) = Typing::text(String::new(), true, Sender::person()).unwrap();
         assert!(
@@ -4138,11 +4408,11 @@ mod tests {
         );
         assert_eq!(
             Typing::keys(&[]).unwrap_err(),
-            "keys is empty; give at least one key"
+            "keys is empty; provide at least one key"
         );
         let unknown = Typing::keys(&names(&["Esc", "F13", "yes"])).unwrap_err();
         assert!(
-            unknown.starts_with("unknown keys: \"F13\", \"yes\"; keys are Enter (or Return)"),
+            unknown.starts_with("Unknown keys: \"F13\", \"yes\"; Supported keys: Enter (Return)"),
             "{unknown}"
         );
     }
@@ -4451,11 +4721,17 @@ mod tests {
         );
         assert_eq!(
             stopped(text(), 0, 0),
-            failed("the text was typed but not its Enter", TextWritten::Full)
+            failed(
+                "the text was typed, but Enter was not pressed",
+                TextWritten::Full
+            )
         );
         assert_eq!(
             stopped(text(), 1, 1),
-            failed("the text was typed but not its Enter", TextWritten::Full)
+            failed(
+                "the text was typed, but Enter was not pressed",
+                TextWritten::Full
+            )
         );
         assert_eq!(stopped(text(), 1, 0), Ok(()));
         // Up and Escape go together, then Down and Enter after the pause.
@@ -4466,7 +4742,7 @@ mod tests {
         );
         assert_eq!(
             stopped(keys(), 0, 2),
-            pressed("0 of 4 keys and part of the next were pressed", 0)
+            pressed("0 of 4 keys were pressed, plus part of the next key", 0)
         );
         assert_eq!(
             stopped(keys(), 0, 1),
@@ -5510,6 +5786,156 @@ mod tests {
         assert!(terminal.write_all().is_empty());
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, first + Duration::from_secs(3), ANY);
+        assert_eq!(became(&post, number), TYPED);
+    }
+
+    /// MSG-36, MSG-37: an Enter that the CLI took as a line break is removed before the next one,
+    /// also for Qoder, which presses Enter only once over a draft left as it was. Three Enters go
+    /// at most, the deadline erases the draft with the blank row the last one added, and the
+    /// sender learns that the CLI took Enter as a line break (MSG-54).
+    #[test]
+    fn an_enter_taken_as_a_line_break_is_removed_before_the_next() {
+        for cli in ["fake", "qoder"] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let mut typist = typist_for(cli, &post);
+            let start = Instant::now();
+            let deadline = start + Duration::from_secs(30);
+            let (typing, number) = message(&post, "hello", deadline);
+            typist.deliver(typing);
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, start, ANY);
+            assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+            terminal.step(&mut typist, start, ANY);
+            let mut reading = input(InputState::Draft, Some("hello"));
+            reading.trailing_blank_rows = Some(0);
+            terminal.reading = reading.clone();
+            let mut entered =
+                terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+            terminal.step(&mut typist, entered, ANY);
+            reading.trailing_blank_rows = Some(1);
+            terminal.reading = reading;
+            let retry = facade_rules::find(cli)
+                .unwrap()
+                .unwrap()
+                .paste
+                .retry_submit_time();
+            for _ in 0..2 {
+                terminal.step(&mut typist, entered + retry - Duration::from_millis(1), ANY);
+                assert!(terminal.write_all().is_empty(), "{cli}");
+                entered += retry;
+                terminal.step(&mut typist, entered, ANY);
+                assert_eq!(terminal.write_all(), b"\x7f\r", "{cli}");
+                terminal.step(&mut typist, entered, ANY);
+                assert_eq!(became(&post, number), PENDING);
+            }
+            terminal.step(&mut typist, entered + retry, ANY);
+            assert!(
+                terminal.write_all().is_empty(),
+                "{cli}: three Enters at most"
+            );
+            terminal.step(&mut typist, deadline, ANY);
+            assert_eq!(
+                terminal.write_all(),
+                vec![0x7f; "hello ".len() + 1],
+                "{cli}"
+            );
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+            let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+            assert_eq!(
+                (delivery.reason, delivery.seen),
+                (
+                    Some(DeliveryFailure::SubmissionUnconfirmed),
+                    Some(DeliverySeen::LineBreak)
+                ),
+                "{cli}"
+            );
+        }
+    }
+
+    /// MSG-35, MSG-36, MSG-37: after Enter the draft shows a blank row that the reading cannot
+    /// prove to be a line break, as Codex 0.174.0 drew one on a Windows console. Nothing removes
+    /// it, the message is never recorded as delivered, and at the deadline the typist erases its
+    /// own draft and the sender learns that its submission was not confirmed.
+    #[test]
+    fn an_unproved_blank_row_after_enter_fails_the_delivery_and_never_delivers_it() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let mut typist = typist_for("codex", &post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let (typing, number) = message(&post, "hello", deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        let mut reading = input(InputState::Draft, Some("hello"));
+        reading.trailing_blank_rows = Some(0);
+        terminal.reading = reading.clone();
+        let entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, entered, ANY);
+        reading.trailing_blank_rows = None;
+        terminal.reading = reading;
+        let mut now = entered;
+        while now + Duration::from_millis(100) < deadline {
+            now += Duration::from_millis(100);
+            terminal.step(&mut typist, now, ANY);
+            let wrote = terminal.write_all();
+            assert!(!wrote.contains(&0x7f), "nothing is removed: {wrote:?}");
+            assert_eq!(became(&post, number), PENDING);
+        }
+        terminal.step(&mut typist, deadline, ANY);
+        let erase = terminal.write_all();
+        assert!(
+            !erase.is_empty() && erase.iter().all(|&key| key == 0x7f),
+            "{erase:?}"
+        );
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+        let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+        assert_eq!(
+            (delivery.status, delivery.reason),
+            (
+                DeliveryStatus::Failure,
+                Some(DeliveryFailure::SubmissionUnconfirmed)
+            ),
+            "{delivery:?}"
+        );
+    }
+
+    /// MSG-36: a CLI whose rule sets no retry time gets Enter again over its unchanged draft after
+    /// the default wait, and nothing is removed.
+    #[test]
+    fn a_rule_without_a_retry_time_presses_enter_again_after_the_default_wait() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let mut typist = typist_for("omp", &post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let (typing, number) = message(&post, "hello", deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = input(InputState::Draft, Some("hello"));
+        let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, first, ANY);
+        let retry = facade_rules::find("omp")
+            .unwrap()
+            .unwrap()
+            .paste
+            .retry_submit_time();
+        assert_eq!(retry, Duration::from_secs(1));
+        terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
+        assert!(terminal.write_all().is_empty());
+        terminal.step(&mut typist, first + retry, ANY);
+        assert_eq!(terminal.write_all(), b"\r");
+        terminal.step(&mut typist, first + retry, ANY);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, first + retry + Duration::from_millis(10), ANY);
         assert_eq!(became(&post, number), TYPED);
     }
 
@@ -7444,6 +7870,50 @@ mod tests {
         }
     }
 
+    /// MSG-54: a message that failed because the input read unknown says why it read so, and the
+    /// typist notes it for its actor's warning.
+    #[test]
+    fn an_unrecognized_input_s_failure_says_what_facade_saw() {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let post = test_messages();
+        for (cause, seen) in [
+            (UnknownCause::Redrawing, DeliverySeen::Redrawing),
+            (UnknownCause::Starting, DeliverySeen::CliStarting),
+            (UnknownCause::NoCursor, DeliverySeen::NoCursor),
+            (UnknownCause::HintOrDraft, DeliverySeen::HintOrDraft),
+            (UnknownCause::Layout, DeliverySeen::UnknownLayout),
+        ] {
+            let mut typist = typist_for("fake", &post);
+            let mut terminal = Terminal::default();
+            let (typing, number, told) = message_told(&post, "hello", deadline);
+            typist.deliver(typing);
+            terminal.reading = input(InputState::Unknown, None);
+            terminal.reading.unknown_cause = Some(cause);
+            terminal.step(&mut typist, deadline - Duration::from_millis(100), ANY);
+            assert!(typist.take_failures().is_empty());
+            terminal.step(&mut typist, deadline, ANY);
+            assert!(terminal.write_all().is_empty());
+            let Some(crate::messages::Settled::Withdrawn(message)) = told.borrow().clone() else {
+                panic!("#m{number}'s send was told nothing");
+            };
+            assert_eq!(
+                (message.delivery.reason, message.delivery.seen),
+                (Some(DeliveryFailure::InputUnknown), Some(seen)),
+                "{cause:?}"
+            );
+            let failures = typist.take_failures();
+            assert_eq!(failures.len(), 1, "{cause:?}");
+            assert_eq!(
+                failures[0].line("a1", "no cursor", "fake", Some((1, 7))),
+                format!(
+                    "#a1 m{number} to #a1 failed (input_unknown): input no cursor; cli fake; \
+                     screen a1/1.log record 7"
+                )
+            );
+        }
+    }
+
     #[test]
     fn a_message_read_before_its_paste_is_never_typed() {
         let post = test_messages();
@@ -9343,7 +9813,7 @@ mod tests {
         let mut terminal = Terminal::default();
         let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
         let retry = facade_rules::find("grok").unwrap().unwrap();
-        let retry = retry.paste.retry_submit_time().expect("Grok Build retries");
+        let retry = retry.paste.retry_submit_time();
         terminal.after_write = false;
         terminal.undrawn = true;
         terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
@@ -9368,7 +9838,7 @@ mod tests {
         let mut terminal = Terminal::default();
         let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
         let rule = facade_rules::find("grok").unwrap().unwrap();
-        let retry = rule.paste.retry_submit_time().unwrap();
+        let retry = rule.paste.retry_submit_time();
         terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
         terminal.step(&mut typist, first + Duration::from_millis(30), ANY);
         assert_eq!(became(&post, number), TYPED);
@@ -9476,12 +9946,24 @@ mod tests {
             .expect("kept, not withdrawn")
             .delivery;
         let said = facade_base::model::message::send_failure_text("m24", "#a1", &delivery, false);
-        assert_eq!(
-            said,
-            "Message m24 to #a1 failed.\nThe full message was entered. The submission key was \
-             pressed. Facade could not confirm the recipient submitted the message. Check the \
-             recipient's terminal before resending."
-        );
+        let facts = "The full message was entered. The submission key was pressed.";
+        // MSG-54: what the input showed after Enter, where it is known, makes the reason.
+        match delivery.seen.and_then(DeliverySeen::words) {
+            Some(seen) => assert!(
+                said.starts_with(&format!(
+                    "Message m24 to #a1 failed.\nDelivery failed because submission to #a1's CLI \
+                     was not confirmed before the deadline ({seen}). {facts} "
+                )),
+                "{said}"
+            ),
+            None => assert_eq!(
+                said,
+                format!(
+                    "Message m24 to #a1 failed.\n{facts} Facade Framework could not confirm that \
+                     the message was submitted. Check the recipient's terminal before resending."
+                )
+            ),
+        }
     }
 
     /// MSG-37. When every Enter was swallowed and Grok Build drew nothing since, the deadline

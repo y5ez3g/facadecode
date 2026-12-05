@@ -19,7 +19,7 @@ flowchart LR
 | Layer | What it proves | Where | When it runs |
 | --- | --- | --- | --- |
 | Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
-| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/` | The workspace suite |
+| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI, each input screen read again under variations of its look | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/`, `tests/input_variants.rs` | The workspace suite |
 | Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
 | Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
 | Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
@@ -35,8 +35,18 @@ entry point a person uses. The test rules every agent keeps are [ENG-16 to ENG-2
 engineering: no new tests while code is being written, isolated `TMPDIR` and Facade homes, scenario tests through the
 protocol and programs only, and a failing test run again alone. The [CI policy](../../process/ci.md) defines the automated lanes.
 
-The `resume` scenarios verify that the native session name reaches `SESSION` during the first turn and that
+The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
+
+Every input screen in `framework/crates/rules/tests/input/` is read again with its look varied as a CLI's next
+version, a terminal or a notice can vary it: a rule line more or fewer, a background band in place of a blank row, an
+animation's dots, lost dim attributes and a notice above the box (`input_variants.rs`, MSG-53). A variation changes
+nothing in the box, so its reading is known in advance, and one wrong reading fails the test. Each screen itself reads
+as the state it records, and is probed only where it records that it is unsure (MSG-31). Each built-in CLI needs
+recorded screens of an empty box and of another state. Recorded screens are scrubbed before they enter the
+repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
+width, and each screen reads the same before and after. When a built-in CLI releases a new version, one real agent of
+it receives one message with and without the terminal's colors, and any new look joins the recorded screens.
 
 #### Checking a regression fix
 
@@ -121,7 +131,7 @@ where every commit must build.
 
 | Script | What it does |
 | --- | --- |
-| `scripts/test-all.sh [<log>]` | Clears inherited Facade Framework variables and runs the workspace suite with a temporary `HOME` and fallback `FACADE_HOME`. Scenarios set their own homes. Writes a summary and Cargo output, and fails on a test failure, a fallback write or a leftover process. |
+| `scripts/test-all.sh [<log>]` | Clears inherited Facade Framework variables, and the Git variables that `git rev-parse --local-env-vars` lists, such as `GIT_DIR`, so that a test's Git acts only on the repositories it makes. Runs the workspace suite with a temporary `HOME` and fallback `FACADE_HOME`. Scenarios set their own homes. Writes a summary and Cargo output, and fails on a test failure, a fallback write or a leftover process. |
 | `scripts/leftovers.sh <TMPDIR> [<framework folder>]` | Lists the processes a test run left behind: those working in its `TMPDIR` or naming a Facade home inside it, and those working in `framework/` that outlived their parent |
 | `scripts\test-all.ps1 [<log>]` | The same on Windows, its temporary folder in `.test-temp\` beside the checkout, outside every checkout so that no test's Git reaches the repository. It builds first with the person's own folders, as any build does, then runs the tests with `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA` in its temporary folder, and lists only the processes started after the tests began |
 | `scripts\leftovers.ps1 <temporary folder> [<framework folder>] [-Since <time>]` | The same on Windows: reads each process's working folder and environment, and ends nothing. With `-Since`, a UTC file time, it counts only processes started since then |

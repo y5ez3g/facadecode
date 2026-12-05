@@ -111,8 +111,8 @@ fn a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent() {
         "fix the build",
         "text without Enter says nothing"
     );
-    // The list's table says the states in the words of the protocol.
-    assert_eq!(home.list_state("w1").as_deref(), Some("Just done"));
+    // The list's table names the state in a person's words.
+    assert_eq!(home.list_state("w1").as_deref(), Some("Just finished"));
     let _term = attach(&home, "w1");
     reaches(&home, "w1", "idle");
 }
@@ -189,14 +189,18 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
         ("stopped", "stopped"),
     ] {
         let ended = reaches(&home, name, "ended");
-        assert_eq!(ended["state_detail"], json!({ "how": how }), "{name}");
+        let mut detail = json!({ "how": how });
+        if how == "stopped" {
+            detail["stopped_by"] = json!({ "kind": "command_line" });
+        }
+        assert_eq!(ended["state_detail"], detail, "{name}");
     }
     // The list shows running agents alone; inspect says how each ended.
     assert!(home.list_table().rows.is_empty(), "{:?}", home.list_table());
     for (name, said) in [
         ("normal", "Ended (code 0)"),
         ("crashed", "Ended (code 3)"),
-        ("stopped", "Ended (stopped by Facade Framework)"),
+        ("stopped", "Ended (stopped by Shell)"),
     ] {
         let inspected = home.run_facade_ok(&["status", name]);
         assert!(
@@ -206,6 +210,67 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
             "{name}: {inspected}"
         );
     }
+}
+
+#[test]
+fn life_15_a_stopped_agent_names_who_stopped_it_after_the_daemon_restarts() {
+    let home = TestHome::new("stoppers");
+    let boss = home.start_named_fake("boss", &[]);
+    let by_agent = reporting(&home, "by_agent", &[]);
+    reporting(&home, "by_shell", &[]);
+    let mut stopper = McpTestClient::open(&home, &boss.id);
+    let stopped = stopper.call("stop_agent", json!({ "agent": by_agent.id }));
+    assert_eq!(stopped["status"], "success", "{stopped}");
+    home.run_facade_ok(&["stop", "by_shell"]);
+    let machine_id = home.agent_from_watch("boss").unwrap()["reference"]["machine_id"].clone();
+    let by_agent_words = format!("Ended (stopped by {})", boss.address);
+    let cases = [
+        (
+            "by_agent",
+            json!({ "kind": "agent", "machine_id": machine_id, "agent_id": boss.id }),
+            by_agent_words.as_str(),
+        ),
+        (
+            "by_shell",
+            json!({ "kind": "command_line" }),
+            "Ended (stopped by Shell)",
+        ),
+    ];
+    let shows_its_stopper = |home: &TestHome| {
+        for (name, stopper, words) in &cases {
+            let ended = reaches(home, name, "ended");
+            assert_eq!(
+                ended["state_detail"],
+                json!({ "how": "stopped", "stopped_by": stopper }),
+                "{name}"
+            );
+            let status = home.run_facade_ok(&["status", name]);
+            assert_eq!(status_field(&status, "State"), Some(*words), "{status}");
+        }
+    };
+    shows_its_stopper(&home);
+    // The stopper is kept beside the screen with the rest of the state; wait until it landed.
+    for (name, stopper, _) in &cases {
+        let agent = home.agent_from_watch(name).unwrap();
+        let file = home
+            .path
+            .join("framework/screens")
+            .join(agent["reference"]["agent_id"].as_str().unwrap())
+            .join("state");
+        assert!(
+            wait_until(secs(10), || std::fs::read_to_string(&file).is_ok_and(
+                |facts| {
+                    serde_json::from_str::<Value>(&facts)
+                        .is_ok_and(|facts| facts["stopped_by"] == *stopper)
+                }
+            )),
+            "{name} keeps its stopper"
+        );
+    }
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(20))
+        .expect("a new daemon answers");
+    shows_its_stopper(&home);
 }
 
 #[test]

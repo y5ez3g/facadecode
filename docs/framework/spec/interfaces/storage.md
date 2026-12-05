@@ -13,7 +13,7 @@ here is a published contract change.
 flowchart TD
   H["Facade home"] --> S["facade.json (settings)"]
   H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 9"]
+  F --> DB["facade.db: SQLite, WAL, user_version 10"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
   F --> LO["logs/daemon.log, logs/keeper.log"]
@@ -31,11 +31,11 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
    machines while no daemon runs. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 9. It is independent of the daemon and
+3. **STORE-3** The store's format version is SQLite's `user_version`, now 10. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
    migration rolls back and the store does not open.
-5. **STORE-5** A store at version 9 or later opens without migration. A row this build cannot read stays as it is,
+5. **STORE-5** A store at version 10 or later opens without migration. A row this build cannot read stays as it is,
    and its agent ID stays reserved. Earlier releases read the tables and columns they understand.
 6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
    its database and WAL are left as they were.
@@ -81,7 +81,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
 | `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
-| `framework/bin/` | Installer | Installed builds and the `facade` and `facade-mcp` launchers |
+| `framework/bin/` | Installer | Installed builds, the `facade` and `facade-mcp` launchers and, on macOS, `.keeper/facade`, which every keeper starts from (START-66) |
 
 Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
 pipes on Windows (DAPI-1).
@@ -163,16 +163,18 @@ authenticated table for the hop in question.
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
 | below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
 | below 9 | `native_relay_bindings` and the nullable `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. A version 8 home with a surviving keeper run saves the new daemon's process-birth cutoff for old relays (SEC-25). |
+| below 10 | `messages.seen`, nullable: what Facade Framework saw of the recipient's input, which a delivery's `seen` gives |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 9.
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 10.
 A new store creates the first tables and then runs the same steps, so a new store and a migrated
 one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
 null until the daemon reads the name again.
 Facade Framework 0.0.1 through 0.0.3 skip that transaction for a store at or above their own
 `user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
 name the columns they use, and they read agent rows by column name. Use a backup of the stopped home for
-rollback. A native relay binding serves a daemon that understands schema 9. (NET-54, DAPI-17, STORE-4,
-STORE-5, STORE-15)
+rollback. A native relay binding serves a daemon that understands schema 9. Facade Framework 0.0.4 also
+skips the transaction at a higher `user_version`; its statements on `messages` name the columns they use, so it
+neither reads nor writes `messages.seen`. (NET-54, DAPI-17, STORE-4, STORE-5, STORE-15)
 
 ### Scenarios
 

@@ -37,13 +37,13 @@ pub use compose::{
 };
 pub use formats::shell_word;
 pub use input::{
-    BoxReading, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict, canonical_text,
-    could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
-    is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    moved_input, read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing,
-    read_box_with_redraw, read_draft, read_input, restored, settle_time, settle_time_with,
-    shape_of, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
-    space_taken, verdict_of, with_paste_text,
+    BoxReading, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict, UnknownCause,
+    canonical_text, could_be_paste_prefix, draft_backspace_count, is_full_draft,
+    is_legacy_split_paste, is_own_draft, is_own_paste_tail, is_own_recovered_draft,
+    is_paste_placeholder, is_same_draft, moved_input, read_box, read_box_after_paint,
+    read_box_for_screen, read_box_for_typing, read_box_with_redraw, read_draft, read_input,
+    restored, settle_time, settle_time_with, shape_of, shows_original_text, shows_paste_end,
+    shows_paste_placeholder, shows_whole, space_taken, verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -64,6 +64,10 @@ pub use wrappers::direct_command;
 
 /// The argument that precedes the credential for a managed run's MCP relay.
 pub const RUN_CREDENTIAL_ARG: &str = "--run-credential";
+
+/// MSG-36: the wait after a submission key before another over the same draft, where the CLI's
+/// rule sets none. It is the middle of the built-in rules' times, Grok Build's measured 1000 ms.
+const DEFAULT_RETRY_SUBMIT: Duration = Duration::from_millis(1000);
 
 /// The MCP server for one managed run, with the relay's arguments kept separately
 /// from the CLI's arguments and environment.
@@ -213,6 +217,26 @@ pub struct ConsoleRule {
     /// where the CLI submits on Enter and tells a pasted Enter from a typed one only by time.
     #[serde(default)]
     line_break: Option<LineBreakKey>,
+    /// The key pressed after the text and before Enter, for a CLI that holds fast typing as a
+    /// paste burst until a key that types no character ends it, and takes an Enter during the
+    /// burst as a line break.
+    #[serde(default)]
+    burst_end_key: Option<BurstEndKey>,
+}
+
+/// A key that types no character, which ends a CLI's paste burst.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum BurstEndKey {
+    Right,
+}
+
+impl BurstEndKey {
+    fn record(self) -> KeyRecord {
+        match self {
+            Self::Right => KeyRecord::RIGHT,
+        }
+    }
 }
 
 /// A key that puts a line break in a CLI's input.
@@ -242,6 +266,8 @@ pub struct ConsoleTyping {
     pub records_above_bmp: bool,
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
+    /// The key pressed after the text, which ends the CLI's paste burst before Enter.
+    pub burst_end_key: Option<KeyRecord>,
 }
 
 /// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
@@ -293,7 +319,33 @@ pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
         per_char: Duration::from_millis(console.per_char_ms),
         records_above_bmp: console.records_above_bmp,
         line_break: console.line_break.map(LineBreakKey::record),
+        burst_end_key: perf_burst_end_key(&rule.cli)
+            .unwrap_or(console.burst_end_key)
+            .map(BurstEndKey::record),
     })
+}
+
+/// In a measurement build, the key that replaces the rule's `burst_end_key` for CLI `cli`:
+/// `<FACADE_HOME>/perf/burst-end-key-<cli>` holding `right`, or `none` for no key. None where the
+/// file is absent or holds neither, and in every other build.
+fn perf_burst_end_key(cli: &str) -> Option<Option<BurstEndKey>> {
+    #[cfg(feature = "perf")]
+    {
+        let folder = facade_base::paths::facade_home().ok()?.join("perf");
+        match std::fs::read_to_string(folder.join(format!("burst-end-key-{cli}")))
+            .ok()?
+            .trim()
+        {
+            "right" => Some(Some(BurstEndKey::Right)),
+            "none" => Some(None),
+            _ => None,
+        }
+    }
+    #[cfg(not(feature = "perf"))]
+    {
+        let _ = cli;
+        None
+    }
 }
 
 /// How the CLI takes a pasted message: its terminal mode, what its input shows, and how long
@@ -313,7 +365,9 @@ pub struct PasteRule {
     /// The measured upper bound from the submission key to an empty input, in milliseconds.
     #[serde(default)]
     submit_clear_ms: Option<u64>,
-    /// Delay before repeating a submission key proven harmless on an empty input.
+    /// Delay before repeating a submission key over a draft the CLI still shows (MSG-36). Without
+    /// it the typist waits `DEFAULT_RETRY_SUBMIT`. With 0 it presses another only after removing a
+    /// line break that the key left.
     #[serde(default)]
     retry_submit_ms: Option<u64>,
     /// The CLI was seen to swallow a submission key without drawing anything: an input it never
@@ -356,13 +410,32 @@ pub struct PastePlaceholder {
     /// true. A numbered count has one capture for the size shown. An unmeasured form has none.
     pub pattern: Pattern,
     pub count: PasteCount,
-    /// The CLI types a paste's first character itself where it is not ASCII, and shows the
-    /// placeholder for the rest after it.
+    /// The placeholder can stand among text of the paste the CLI shows as typed: the CLI folds
+    /// each run of the paste it takes at once and types the rest itself, such as a first
+    /// character it takes alone. Its count is of characters, and its pattern, without its `^` and
+    /// `$`, finds it among that text (MSG-34).
     #[serde(default)]
-    pub after_first_character: bool,
+    pub amid_text: bool,
     /// Runs of spaces in the placeholder stay as one space rather than going.
     #[serde(default)]
     pub spaced: bool,
+    /// The pattern without its anchors, made once where it is needed.
+    #[serde(skip)]
+    among: std::sync::OnceLock<Regex>,
+}
+
+impl PastePlaceholder {
+    /// The pattern that finds the placeholder among other text, for `amid_text`.
+    pub(crate) fn among_text(&self) -> &Regex {
+        self.among.get_or_init(|| {
+            let source = self.pattern.as_str();
+            let inner = source
+                .strip_prefix('^')
+                .and_then(|rest| rest.strip_suffix('$'))
+                .unwrap_or(source);
+            Regex::new(inner).expect("checked when the rule was read")
+        })
+    }
 }
 
 /// How a paste's size is shown in its placeholder.
@@ -410,6 +483,18 @@ impl PasteCount {
             Self::SingleLine | Self::Unmeasured | Self::Kilobytes | Self::Megabytes
         )
     }
+
+    /// What each character of a paste adds to a count that counts its characters one by one,
+    /// after CRLF became one line ending; `None` for any other count.
+    pub(crate) fn weight(self) -> Option<fn(char) -> usize> {
+        match self {
+            Self::UnicodeScalars => Some(|_| 1),
+            Self::TabExpandedScalars => Some(|c| if c == '\t' { 4 } else { 1 }),
+            Self::Utf16 => Some(char::len_utf16),
+            Self::Utf8Bytes => Some(char::len_utf8),
+            _ => None,
+        }
+    }
 }
 
 /// What every command line of the CLI adds.
@@ -449,6 +534,21 @@ pub struct SessionRule {
     /// A stopped managed run can resume only if the CLI has saved the session in its history.
     #[serde(default)]
     pub resume_requires_saved_session: bool,
+    /// The CLI's own options that choose a session at start, in every spelling it takes: an
+    /// existing session, the most recent, a picker, a fork, a new session's ID, or how the chosen
+    /// one goes on (START-64).
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The CLI's own subcommands that choose a session at start, as Codex's `resume`: the first
+    /// argument that is no option's, with the next such argument naming the session (START-64).
+    #[serde(default)]
+    pub subcommands: Vec<String>,
+    /// For a CLI whose session Facade Framework names at launch: options a start may hold only
+    /// with a session ID as their value. Without one, as `--continue`, `--fork-session`, a bare
+    /// `--resume` or a session's title, Facade Framework cannot tell which session the CLI opens,
+    /// and the start is refused (LIFE-48).
+    #[serde(default)]
+    pub needs_id: Vec<String>,
 }
 
 /// How a running CLI reports its session.
@@ -543,7 +643,8 @@ pub struct Frame {
     /// box does. The reader blanks them before it reads the frame.
     #[serde(default)]
     pub(crate) sides: Option<FrameSides>,
-    /// Whole rows immediately above the upper rule while the CLI is preparing the input.
+    /// Whole rows above the upper rule while the CLI is still preparing the input: the first is
+    /// the CLI's mark, the others the CLI's own rows between it and the upper rule.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
     /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
@@ -731,22 +832,14 @@ pub(crate) struct EditorRail {
     pub(crate) live_notice: Option<EditorLiveNotice>,
 }
 
+/// A notice the CLI keeps above its editor while it waits for the person, on whole rows anywhere
+/// above the upper rule: on one row, or wrapped at word breaks over the rows right above.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorLiveNotice {
     pub(crate) text: String,
     #[serde(default)]
     pub(crate) wait_kind: Option<WaitKind>,
-    pub(crate) rows_above_upper: std::num::NonZeroUsize,
-    #[serde(default)]
-    pub(crate) wrapped_context: Option<EditorNoticeContext>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorNoticeContext {
-    pub(crate) max_rows: std::num::NonZeroUsize,
-    pub(crate) last: Pattern,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1121,6 +1214,46 @@ impl Rule {
         Some(command_line::resume_args(resume, session))
     }
 
+    /// The words of a start that a resume can replay: `words` without the CLI's own choice of a
+    /// session, which a resume makes with `session.resume` (START-64).
+    pub fn replayable(&self, words: &[String]) -> Vec<String> {
+        self.arguments
+            .without(words, &self.session.options, &self.session.subcommands)
+    }
+
+    /// The first option of `session.needs_id` in `words` without a session ID as its value, as
+    /// written: Facade Framework could not tell which session the CLI opens (LIFE-48).
+    pub fn untold_session(&self, words: &[String]) -> Option<&str> {
+        self.session
+            .needs_id
+            .iter()
+            .flat_map(|option| {
+                let found = self.arguments.found(words, option);
+                found.into_iter().map(move |found| (found, option.as_str()))
+            })
+            .filter(|(found, _)| {
+                found
+                    .value
+                    .as_deref()
+                    .and_then(sessions::parse_session_id)
+                    .is_none()
+            })
+            .min_by_key(|(found, _)| found.index)
+            .map(|(_, option)| option)
+    }
+
+    /// The session `words` name with a value given to one of `session.options`, the last one
+    /// given, as Grok Build's `--resume <id>` or `-s <id>` (LIFE-48).
+    pub fn named_session(&self, words: &[String]) -> Option<String> {
+        self.session
+            .options
+            .iter()
+            .flat_map(|option| self.arguments.found(words, option))
+            .filter(|found| found.value.is_some())
+            .max_by_key(|found| found.index)
+            .and_then(|found| found.value)
+    }
+
     /// Takes out of `env`, the environment a run of this CLI started with, what Facade Framework added to
     /// wire it: its session-start hook and Facade Framework's tools. What the person set stays, so an agent
     /// this run starts gets the person's environment without this run's wiring.
@@ -1152,9 +1285,17 @@ impl PasteRule {
         self.submit_clear_ms.map(Duration::from_millis)
     }
 
-    /// How long to wait before repeating a submission key over the same draft.
-    pub fn retry_submit_time(&self) -> Option<Duration> {
-        self.retry_submit_ms.map(Duration::from_millis)
+    /// How long to wait after a submission key before repeating it over the same draft (MSG-36).
+    pub fn retry_submit_time(&self) -> Duration {
+        self.retry_submit_ms
+            .filter(|ms| *ms != 0)
+            .map_or(DEFAULT_RETRY_SUBMIT, Duration::from_millis)
+    }
+
+    /// Whether a draft the CLI still shows as it was after a submission key gets another (MSG-36).
+    /// A draft with a line break that the key left gets one either way, once the break is removed.
+    pub fn retries_unchanged_draft(&self) -> bool {
+        self.retry_submit_ms != Some(0)
     }
 
     /// Whether an input the CLI never redrew after the submission key still shows its draft.
@@ -1175,6 +1316,25 @@ impl PasteRule {
                     "paste.placeholders[{index}].pattern must have {expected} captures for {:?}",
                     each.count
                 ));
+            }
+            if each.amid_text {
+                if each.count.weight().is_none() {
+                    return Err(format!(
+                        "paste.placeholders[{index}].amid_text needs a character count, not {:?}",
+                        each.count
+                    ));
+                }
+                let source = each.pattern.as_str();
+                if !source.starts_with('^') || !source.ends_with('$') {
+                    return Err(format!(
+                        "paste.placeholders[{index}].pattern must start with ^ and end with $"
+                    ));
+                }
+                if Regex::new(&source[1..source.len() - 1]).is_err() {
+                    return Err(format!(
+                        "paste.placeholders[{index}].pattern must stay valid without ^ and $"
+                    ));
+                }
             }
         }
         Ok(())
@@ -2169,7 +2329,9 @@ mod tests {
         let with = |session: &str| {
             claude().replacen(
                 "\"session\": { \"capture\": \"session_start\", \"resume\": [\"--resume\", \
-                 \"${session_id}\"] }",
+                 \"${session_id}\"], \"options\": [\"--resume\", \"-r\", \"--continue\", \"-c\", \
+                 \"--fork-session\", \"--session-id\", \"--resume-session-at\", \"--from-pr\", \
+                 \"--teleport\"] }",
                 session,
                 1,
             )
@@ -2233,7 +2395,8 @@ mod tests {
     fn rules_that_share_a_program_are_refused_and_a_broken_catalog_never_runs_a_rule_s_name_as_a_program()
      {
         let session = "\"session\": { \"capture\": \"session_start\", \"resume\": \
-                       [\"--conversation\", \"${session_id}\"] }";
+                       [\"--conversation\", \"${session_id}\"], \"options\": [\"--conversation\", \
+                       \"--resume\", \"-r\", \"--continue\", \"-c\"] }";
         let twin = FILES[2]
             .1
             .replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1)

@@ -80,7 +80,12 @@ pub(super) fn connect_or_start_for_ssh() -> anyhow::Result<DaemonClient> {
 }
 
 fn shell_connection(deadline: Option<Instant>) -> anyhow::Result<DaemonClient> {
-    let client = first_connection(deadline).map_err(unreachable)?;
+    let client = first_connection(deadline);
+    // NET-56: this command started the services in its own login; say why the desktop did not.
+    if let Some(why) = DESKTOP_FAILURE.get() {
+        eprintln!("{}", errors::desktop_start_failed(why));
+    }
+    let client = client.map_err(unreachable)?;
     report_project_restore_warnings(&client);
     Ok(client)
 }
@@ -358,7 +363,8 @@ fn ask_to_take_over(
             && let Ok(home) = facade_base::paths::facade_home()
         {
             message.push_str(&format!(
-                ". Let agents finish and stop the daemon and keeper for {} before retrying",
+                "\n  Tip: Let the agents finish, then stop the daemon and keeper for {} before \
+                 trying again.",
                 home.display()
             ));
         }
@@ -432,7 +438,7 @@ fn takeover_versions(supported: &[ApiVersion]) -> ApiVersions {
 /// The keeper one attempt started, if any, and its startup report.
 #[derive(Default)]
 struct StartedKeeper {
-    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<Option<Candidate>>>>,
+    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<programs::KeeperLaunch>>>,
     candidate: Option<Candidate>,
     retry: Option<Instant>,
 }
@@ -451,8 +457,10 @@ impl StartedKeeper {
         std::thread::Builder::new()
             .name("start-keeper".into())
             .spawn(move || {
-                if let Err(std::sync::mpsc::SendError(Ok(Some(candidate)))) =
-                    project.send(programs::start_keeper())
+                if let Err(std::sync::mpsc::SendError(Ok(programs::KeeperLaunch {
+                    candidate: Some(candidate),
+                    ..
+                }))) = project.send(programs::start_keeper())
                 {
                     candidate.into_process().reap_in_background();
                 }
@@ -467,7 +475,11 @@ impl StartedKeeper {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    self.candidate = result.map_err(permanent)?;
+                    let launch = result.map_err(permanent)?;
+                    if let Some(why) = launch.desktop_failure {
+                        let _ = DESKTOP_FAILURE.set(why);
+                    }
+                    self.candidate = launch.candidate;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -591,6 +603,11 @@ fn startup_timeout(logs: &Path, why: String) -> ConnectFailure {
 
 static DISPATCHED_FAILURE: OnceLock<startup::DispatchedFailure> = OnceLock::new();
 
+/// Why the desktop did not start the services that this command then started in its own login
+/// (NET-56). Only the commands a person reads print it: what `machine serve` and SSH
+/// administration write to stderr goes to the machine that dialed.
+static DESKTOP_FAILURE: OnceLock<String> = OnceLock::new();
+
 /// Records a completed diagnostic after the command has written it to stderr.
 pub(super) fn acknowledge_startup_failure() {
     if let Some(dispatch) = DISPATCHED_FAILURE.get()
@@ -649,7 +666,7 @@ fn reach_daemon<T>(
     let mut notice_at = first + Duration::from_secs(10);
     let within_call = |deadline| overall_deadline.map_or(deadline, |until| until.min(deadline));
     let caller_expired = || overall_deadline.is_some_and(|until| Instant::now() >= until);
-    let caller_timeout = "the command deadline elapsed while Facade was starting";
+    let caller_timeout = "The command timed out while Facade Framework was starting";
     let mut deadline = within_call(fixed);
     loop {
         if cancelled() {
@@ -822,7 +839,7 @@ fn reach_daemon<T>(
             return Err(startup_timeout(&logs, why));
         }
         if mode.observes() && now >= notice_at {
-            eprintln!("facade: Facade is still starting ({stage})");
+            eprintln!("Facade Framework is still starting ({stage}).");
             notice_at = now + Duration::from_secs(10);
         }
         let wait_for_startup = mode.observes() && overall_deadline.is_none();
@@ -914,7 +931,7 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
         let deadline = budget.deadline();
         if budget.exhausted() {
             anyhow::bail!(
-                "{} ({stage})\nSee {}",
+                "{} ({stage})\n  Tip: Check {} for details.",
                 budget.limit_reason(),
                 home.join("logs/daemon.log").display()
             );
@@ -937,13 +954,13 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
             && !attempt.daemon_ready(&original)
         {
             anyhow::bail!(
-                "daemon {} exited before becoming ready ({stage})\nSee {}",
+                "Daemon {} exited before it was ready ({stage}).\n  Tip: Check {} for details.",
                 original.pid,
                 home.join("logs/daemon.log").display()
             );
         }
         if Instant::now() >= notice_at {
-            eprintln!("facade: Facade is still starting ({stage})");
+            eprintln!("Facade Framework is still starting ({stage}).");
             notice_at = Instant::now() + Duration::from_secs(10);
         }
         std::thread::sleep(
@@ -1067,14 +1084,14 @@ fn legacy_notice(upgrade: &programs::LegacyUpgrade) -> Option<String> {
     let reason = match &upgrade.status {
         programs::LegacyStatus::Migrated => return None,
         programs::LegacyStatus::Active(agents) => format!(
-            "The earlier Facade still has agents running: {}.",
+            "The previous version of Facade Framework still has running agents: {}.",
             agents.join(", ")
         ),
         programs::LegacyStatus::Deferred(reason) => reason.clone(),
     };
     Some(format!(
-        "{reason} Its launchers in {} still start it. Let its agents finish or stop them, then \
-         run the installer again.",
+        "{reason} The launchers in {} still start that version.\n  \
+         Tip: Let its agents finish or stop them, then run the installer again.",
         upgrade.bin.display()
     ))
 }
@@ -1095,7 +1112,8 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
             if body.code == -32602 && body.data.reason == "invalid_argument" {
                 body.data.reason = "protocol_incompatible".into();
                 body.message = format!(
-                    "The running Facade Framework did not accept daemon API v1. Use compatible Facade Framework builds for the editor, Shell and participating SSH endpoints. {}",
+                    "The running version of Facade Framework does not support daemon API v1.\n  \
+                     Tip: Please use compatible versions of Facade Framework in the editor, CLI, and connected SSH machines. {}",
                     body.message
                 );
             }
@@ -1130,17 +1148,20 @@ mod tests {
             })
         };
         assert_eq!(notice(programs::LegacyStatus::Migrated), None);
-        let advice = "Its launchers in /home/me/.facade/core/bin still start it. Let its agents \
-                      finish or stop them, then run the installer again.";
+        let advice = "The launchers in /home/me/.facade/core/bin still start that version.\n  \
+                      Tip: Let its agents finish or stop them, then run the installer again.";
         assert_eq!(
             notice(programs::LegacyStatus::Active(vec![
                 "a1".into(),
                 "a4".into()
             ]))
             .unwrap(),
-            format!("The earlier Facade still has agents running: a1, a4. {advice}")
+            format!(
+                "The previous version of Facade Framework still has running agents: a1, a4. {advice}"
+            )
         );
-        let reason = "Could not stop the earlier Facade's idle daemon: Operation not permitted.";
+        let reason = "Could not stop the idle daemon for the previous version of Facade Framework: \
+                      Operation not permitted.";
         assert_eq!(
             notice(programs::LegacyStatus::Deferred(reason.into())).unwrap(),
             format!("{reason} {advice}")
