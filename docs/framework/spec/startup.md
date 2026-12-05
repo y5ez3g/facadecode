@@ -120,7 +120,10 @@ flowchart TD
     agent's access to protected folders, such as Desktop, by the keeper, whatever started Facade Framework, and asks the
     person where it needs consent. The keeper runs from one file per Facade home, `<home>/framework/bin/.keeper/facade`,
     which takes the selected build before a keeper starts, so an access the person allowed is kept after an upgrade. When
-    macOS does not make a new keeper responsible for itself, the start fails with an error.
+    Facade Framework cannot verify that the keeper can request folder access for itself, the error says that startup
+    was stopped and gives one Tip to update Facade Framework or report the error with the macOS version. This also
+    describes a failure while preparing the start, before a keeper exists. A running keeper that fails the check is
+    still stopped and waited for before the start fails.
 
 ### Per-CLI tables
 
