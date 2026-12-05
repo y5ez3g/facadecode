@@ -40,6 +40,7 @@
 //! the selected session at start and for each message `/session <id>` (`/session none` selects
 //! none), waiting for each hook to end before going on, as a CLI runs its hooks. On Windows it runs
 //! the hook as Muse Code does (`stand_in_shell`). The screen shows `session <id>` for each.
+//! `/fake nested-session <id>` runs the native shell hook from a nested copy of this CLI.
 //! `FAKECLI_LOOK=claude` uses Claude Code's prompt gap and reads its SessionStart hook from `--settings` JSON.
 //! `FAKECLI_RELAY=1` forwards numbered batons through the managed run's MCP connection.
 //! `FAKECLI_FLOWER=1` calls `list_agents` when a message names it, and sends each line
@@ -879,6 +880,29 @@ impl FakeCli {
         {
             self.queries
                 .push(format!("\x1b]2;{}\x07", title.trim_start()));
+            return;
+        }
+        if let Some(id) = first.trim().strip_prefix("/fake nested-session ") {
+            if let Some(SessionHook {
+                native: Some((_, Reporter::Shell(commands))),
+                ..
+            }) = &self.hook
+            {
+                let input =
+                    serde_json::json!({ "hook_event_name": "SessionStart", "session_id": id });
+                for command in commands {
+                    if let Ok(program) = std::env::current_exe() {
+                        let _ = Command::new(program)
+                            .env("FAKECLI_HOOKS", "1")
+                            .args([command.as_str(), &input.to_string()])
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status();
+                    }
+                }
+            }
+            self.transcript.push("nested session hook finished".into());
             return;
         }
         if first.trim() == "/fake colors" {
