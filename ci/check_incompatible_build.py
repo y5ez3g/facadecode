@@ -234,6 +234,7 @@ def exercise(scope, output_dir, fake, sockets, processes, receipt):
     def confirm_refusal(result):
         builds = f"{lower_build} to {higher_build}:"
         assert any(f"could not upgrade {product} {builds}" in result.stderr
+                   or f"Could not update {product} from {builds}" in result.stderr
                    for product in ("Facade Framework", "Facade Code Framework", "Orchestrator")), result
         # The running lower build words this refusal: older builds join its clauses with ", and" and
         # end with "and try again", later builds use ";" and ", then retry".

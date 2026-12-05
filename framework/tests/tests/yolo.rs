@@ -94,8 +94,8 @@ fn each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run() {
     let yolo = |agent: &str| {
         status_field(&home.run_facade_ok(&["status", agent]), "YOLO").map(str::to_string)
     };
-    assert_eq!(yolo("after-restart").as_deref(), Some("off"));
-    assert_eq!(yolo("on").as_deref(), Some("on"));
+    assert_eq!(yolo("after-restart").as_deref(), Some("Off"));
+    assert_eq!(yolo("on").as_deref(), Some("On"));
 }
 
 /// A settings file Facade Framework cannot read as it must refuses every start that uses what is wrong:
@@ -992,7 +992,7 @@ fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
     let status = home.run_facade_ok(&["status", "background"]);
     assert_eq!(status_field(&status, "Started by"), Some("Shell"));
     assert_eq!(status.matches(note).count(), 1);
-    assert!(status.contains("Facade added"));
+    assert!(status.contains("Added by Facade Framework"));
     assert!(record(&home, "background").get("creator").is_none());
 }
 

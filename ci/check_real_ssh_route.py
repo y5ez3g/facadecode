@@ -31,7 +31,7 @@ PROGRAMS = ('facade', 'facade-mcp', 'facade-fakecli')
 INPUT = '界\r'.encode()
 SSHD = '/usr/sbin/sshd'
 SUCCESS_MARKER = 'Facade native SSH route test '
-REFUSE_UNKNOWN_MACHINE = 'error: No machine matches "qa-absent".'
+REFUSE_UNKNOWN_MACHINE = 'Error: No machine matches "qa-absent".'
 
 
 def program_files(bin_dir):
