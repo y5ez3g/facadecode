@@ -135,7 +135,8 @@ def shell_snapshots(session: str) -> list:
     """Codex's shell snapshots of a session, by name only: with snapshots off there are none."""
     if not SESSION_ID.fullmatch(session):
         raise ValueError(f"not a whole session ID: {session!r}")
-    return sorted((Path.home() / ".codex" / "shell_snapshots").glob(f"{session}.*.sh"))
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return sorted((home / "shell_snapshots").glob(f"{session}.*.sh"))
 
 
 def process_tree(root: int) -> list:
