@@ -150,7 +150,7 @@ impl Cli {
         }
         if snapshot.birth != process.birth {
             return Err(ErrorBody::invalid_argument(format!(
-                "birth does not match process {} for {agent}",
+                "The saved start identifier for {agent}'s CLI does not match process {}",
                 process.pid
             )));
         }
