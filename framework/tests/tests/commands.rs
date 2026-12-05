@@ -354,7 +354,7 @@ fn list_and_inspect_show_names_on_one_line_in_aligned_columns() {
         lines
             .iter()
             .all(|line| line[..state_at].ends_with("   ") && !line[state_at..].starts_with(' ')),
-        "every line's STATE column starts at the same place: {list}"
+        "every line's State column starts at the same place: {list}"
     );
     let inspected = home.run_facade_ok(&["status", "a1"]);
     let named = inspected.lines().next().unwrap_or_default();
