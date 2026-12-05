@@ -619,7 +619,8 @@ fn command_of(pid: i32) -> String {
 /// A command starts Facade Framework from its build's folder, `framework/bin/<build>/`, where it installs its
 /// programs first, and the launchers `framework/bin/facade` and `framework/bin/facade-mcp` point at them. A
 /// run's CLI is given the launchers for its MCP server and its hooks, so the current build's
-/// programs serve it, whichever that is.
+/// programs serve it, whichever that is. On macOS the keeper starts from `framework/bin/.keeper/facade`,
+/// which takes the build's `facade` first (START-66).
 #[cfg(unix)]
 #[test]
 fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
@@ -651,9 +652,19 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         .and_then(|hello| hello["pid"].as_i64())
         .expect("the daemon answers") as i32;
     let keeper = home.keeper_pid().expect("the keeper runs");
-    // The services start from the selected versioned image. Their clients use the launchers.
+    // The services start from the selected versioned image, the keeper on macOS from its fixed file,
+    // which takes that image first (START-66). Their clients use the launchers.
     let program = bin.join(&build).join("facade");
-    for (service, pid) in [("daemon", daemon), ("keeper", keeper)] {
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
+    let services = [
+        ("daemon", daemon, &program),
+        ("keeper", keeper, &keeper_program),
+    ];
+    for (service, pid, program) in services {
         let command = command_of(pid);
         assert!(
             command.starts_with(&format!("{} {service}", program.display())),
