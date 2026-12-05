@@ -353,7 +353,15 @@ fn claude_focus_out_keeps_the_complete_input_frame_readable() {
     assert_eq!(draft.info.state, InputState::Draft);
     assert_eq!(draft.draft.as_deref(), Some("person's draft"));
 
+    // MSG-52. Without its lower rule, the hidden cursor on the prompt row still places the frame,
+    // and the draft still reads as a draft.
     screen.feed(b"\x1b[23;1H\x1b[2K\x1b[22;3H");
+    let cut = read_box(input, &screen.view());
+    assert_eq!(cut.info.state, InputState::Draft);
+    assert_eq!(cut.draft.as_deref(), Some("person's draft"));
+
+    // A hidden cursor off the prompt row places no frame that misses a rule.
+    screen.feed(b"\x1b[24;3H");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
 

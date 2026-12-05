@@ -21,8 +21,8 @@ use regex::Regex;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
-    BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorNoticeContext, EditorRail,
-    Frame, FrameSides, InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
+    BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorRail, Frame, FrameSides,
+    InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
 };
 
 pub use paste::{
@@ -539,6 +539,8 @@ fn read_box_in_frame(
         _ => None,
     };
     let view = sided.as_ref().map_or(view, |(view, _)| view);
+    let undotted = without_animation_dots(view);
+    let view = undotted.as_ref().unwrap_or(view);
     let mut screen = Screen::new(view, rule.menus());
     if let Some((_, scrollbars)) = &sided {
         screen.scrollbars.clone_from(scrollbars);
@@ -702,11 +704,12 @@ struct Scrollbar {
     hidden: HiddenRows,
 }
 
-/// `view` with the sides of each complete sided frame blanked, as the reader of a frame without
-/// sides would see it, and the frames whose scrollbar shows. A frame runs from a row the `upper`
-/// rule matches down to the next row the `lower` rule matches, every row between them drawing the
-/// left side where the upper rule starts and the right side where it ends. A scrollbar's thumb is
-/// blanked too.
+/// `view` with the sides of each sided frame blanked, as the reader of a frame without sides would
+/// see it, and the frames whose scrollbar shows. A frame runs from a row the `upper` rule matches
+/// down to the next row the `lower` rule matches, every row between them drawing the left side
+/// where the upper rule starts and the right side where it ends. A frame that misses one of its
+/// rules runs from the other one over the rows that draw both sides. A scrollbar's thumb is blanked
+/// in a complete frame.
 fn without_sides(
     view: &ScreenView,
     sides: &FrameSides,
@@ -717,6 +720,16 @@ fn without_sides(
     let mut view = view.clone();
     let mut scrollbars = Vec::new();
     let at = |row: &[VisibleCell], column: usize| row.iter().position(|cell| cell.column == column);
+    // The columns where a rule row starts and ends.
+    let ends = |row: &[VisibleCell]| {
+        let mut drawn = row.iter().filter(|cell| draws(cell));
+        Some((drawn.next()?.column, drawn.next_back()?.column))
+    };
+    let sided = |row: &[VisibleCell], (left, right): (usize, usize)| {
+        let side = |column, glyph: &str| at(row, column).is_some_and(|i| row[i].text() == glyph);
+        side(left, &sides.left) && side(right, &sides.right)
+    };
+    let mut closed = Vec::new();
     let mut y = 0;
     while y < view.rows.len() {
         let top = y;
@@ -724,22 +737,20 @@ fn without_sides(
         if !upper.is_match(&joined(&view.rows[top])) {
             continue;
         }
-        let drawn = || view.rows[top].iter().filter(|cell| draws(cell));
-        let (Some(left), Some(right)) = (drawn().next(), drawn().next_back()) else {
+        let Some((left, right)) = ends(&view.rows[top]) else {
             continue;
         };
-        let (left, right) = (left.column, right.column);
-        let Some(bottom) = (top + 1..view.rows.len()).find(|&row| {
-            let side = |column, glyph: &str| {
-                at(&view.rows[row], column).is_some_and(|i| view.rows[row][i].text() == glyph)
-            };
-            lower.is_match(&joined(&view.rows[row]))
-                || !(side(left, &sides.left) && side(right, &sides.right))
-        }) else {
+        let bottom = (top + 1..view.rows.len())
+            .find(|&row| {
+                lower.is_match(&joined(&view.rows[row])) || !sided(&view.rows[row], (left, right))
+            })
+            .unwrap_or(view.rows.len());
+        if bottom == top + 1 {
             continue;
-        };
-        if bottom == top + 1 || !lower.is_match(&joined(&view.rows[bottom])) {
-            continue;
+        }
+        let complete = bottom < view.rows.len() && lower.is_match(&joined(&view.rows[bottom]));
+        if complete {
+            closed.push(bottom);
         }
         let mut thumb = Vec::new();
         for row in top + 1..bottom {
@@ -749,10 +760,11 @@ fn without_sides(
                     cells[i] = VisibleCell::new(" ", column, false, false, false, false);
                 }
             }
-            if let Scrolled::Scrollbar {
-                thumb: glyphs,
-                inset,
-            } = scrolled
+            if complete
+                && let Scrolled::Scrollbar {
+                    thumb: glyphs,
+                    inset,
+                } = scrolled
                 && let Some(column) = right.checked_sub(*inset)
                 && let Some(i) = at(cells, column)
                 && glyphs.iter().any(|glyph| glyph == cells[i].text())
@@ -771,7 +783,28 @@ fn without_sides(
                 scrollbars.push(Scrollbar { upper: top, hidden });
             }
         }
-        y = bottom + 1;
+        y = bottom;
+    }
+    // A frame without its upper rule: up from its lower rule over the rows that draw both sides.
+    for bottom in 0..view.rows.len() {
+        if closed.contains(&bottom) || !lower.is_match(&joined(&view.rows[bottom])) {
+            continue;
+        }
+        let Some((left, right)) = ends(&view.rows[bottom]) else {
+            continue;
+        };
+        let first = (0..bottom)
+            .rev()
+            .find(|&row| !sided(&view.rows[row], (left, right)))
+            .map_or(0, |row| row + 1);
+        for row in first..bottom {
+            let cells = &mut view.rows[row];
+            for column in [left, right] {
+                if let Some(i) = at(cells, column) {
+                    cells[i] = VisibleCell::new(" ", column, false, false, false, false);
+                }
+            }
+        }
     }
     (view, scrollbars)
 }
@@ -1171,6 +1204,100 @@ fn all_space(cells: &Cells) -> bool {
     cells.iter().all(|cell| !draws(cell))
 }
 
+/// The fewest glyphs a rule across the screen has.
+const RULE_GLYPHS: usize = 8;
+
+/// A glyph of a rule a CLI draws across its screen: a horizontal line or a block element.
+fn rule_glyph(glyph: char) -> bool {
+    matches!(
+        glyph,
+        '─' | '━'
+            | '┄'
+            | '┅'
+            | '┈'
+            | '┉'
+            | '╌'
+            | '╍'
+            | '═'
+            | '╴'
+            | '╶'
+            | '╸'
+            | '╺'
+            | '╼'
+            | '╾'
+            | '⎯'
+    ) || ('\u{2580}'..='\u{259f}').contains(&glyph)
+}
+
+/// A dot of an animation, dim or colored: Codex 0.174.0 scatters such dots over its input band
+/// while its startup animation runs.
+fn animation_dot(cell: &VisibleCell) -> bool {
+    styled(cell) && matches!(cell.text(), "·" | "." | "•" | "∙" | "⋅")
+}
+
+/// A row of decoration only: one rule, or animation dots apart from each other. It shows nothing
+/// a person or the CLI wrote, so it parts an input from what is around it as a blank row does.
+/// Where its terminal's colors are unknown, Codex 0.174.0 draws a rule above and one below its
+/// prompt row in place of the blank rows it draws otherwise (MSG-52).
+fn decoration(cells: &Cells) -> bool {
+    let drawn: Vec<&VisibleCell> = cells.iter().filter(|cell| draws(cell)).collect();
+    if drawn.is_empty() {
+        return false;
+    }
+    let rule =
+        drawn.len() >= RULE_GLYPHS && drawn.iter().all(|cell| cell.text().chars().all(rule_glyph));
+    let dots = drawn.iter().all(|cell| animation_dot(cell))
+        && drawn
+            .windows(2)
+            .all(|pair| pair[1].column > pair[0].column + 1);
+    rule || dots
+}
+
+/// The most rows a notice can take that a CLI shows among its own rows.
+const NOTICE_ROWS: usize = 2;
+
+/// The fewest blank cells on each side of an animation dot. A dot that parts words, as in
+/// `Initializing · type to queue a message`, has one.
+const DOT_GAP: usize = 2;
+
+/// The screen without the animation dots a CLI scatters over the cursor's row after the cursor,
+/// each at least `DOT_GAP` blank cells from any other glyph; `None` where it shows none. A
+/// person's text stands before the cursor. Where neither the terminal nor the CLI draws the
+/// cursor, its place says nothing, and the dots stay.
+fn without_animation_dots(view: &ScreenView) -> Option<ScreenView> {
+    let (column, row) = view.cursor;
+    let cells = view.rows.get(row)?;
+    let own_cursor = || {
+        cells
+            .iter()
+            .any(|cell| cell.column == column && cell.inverse)
+    };
+    if !view.cursor_visible && !own_cursor() {
+        return None;
+    }
+    let apart = |index: usize| {
+        let near = index.saturating_sub(DOT_GAP)..(index + DOT_GAP + 1).min(cells.len());
+        near.filter(|&other| other != index)
+            .all(|other| !draws(&cells[other]))
+    };
+    let scattered: Vec<usize> = (0..cells.len())
+        .filter(|&index| {
+            cells[index].column > column && animation_dot(&cells[index]) && apart(index)
+        })
+        .collect();
+    if scattered.is_empty() {
+        return None;
+    }
+    let mut undotted = view.clone();
+    for index in scattered {
+        let cell = &mut undotted.rows[row][index];
+        let background = cell.background;
+        *cell = VisibleCell::new(" ", cell.column, false, false, false, false);
+        cell.background = background;
+    }
+    Some(undotted)
+}
+
 /// Text a person or the CLI wrote, as opposed to a dim hint.
 fn written(cell: &VisibleCell) -> bool {
     draws(cell) && !cell.dim
@@ -1350,6 +1477,15 @@ impl<'a> Screen<'a> {
         self.cells.len()
     }
 
+    /// Whether the screen shows any dim text. Where it shows none, the CLI's dim text came out
+    /// plain, and plainness tells nothing.
+    fn shows_dim(&self) -> bool {
+        self.cells
+            .iter()
+            .flatten()
+            .any(|cell| draws(cell) && cell.dim)
+    }
+
     fn row(&self, y: usize) -> &'a Cells {
         &self.cells[y]
     }
@@ -1368,8 +1504,10 @@ impl<'a> Screen<'a> {
         }
     }
 
+    /// Row `y` shows nothing written: only spaces, a background, or decoration.
     fn blank(&self, y: usize) -> bool {
-        all_space(self.row(y))
+        let row = self.row(y);
+        all_space(row) || decoration(row)
     }
 
     /// A wrapped row of input: two blank columns, under the prompt and its gap.
@@ -1592,7 +1730,8 @@ impl<'a> Screen<'a> {
         probe_unstyled_hint: bool,
         column: usize,
     ) -> Reading {
-        let rest_blank = (prompt + 1..end).all(|y| self.blank(y));
+        // The input's own rows hold nothing at all: a rule a person typed is text.
+        let rest_blank = (prompt + 1..end).all(|y| all_space(self.row(y)));
         let line = line_of(self.row(prompt), prompt, column, !rest_blank, self.cursor);
         self.prompt_reading(prompt, end, what, scrolled, probe_unstyled_hint, column)
             .with_line(line)
@@ -1611,7 +1750,7 @@ impl<'a> Screen<'a> {
         // Wrapped rows start under the first input cell.
         let lines: Vec<&Cells> = (prompt..end).map(|y| self.from(y, column)).collect();
         let first = self.from(prompt, column);
-        let rest_blank = (prompt + 1..end).all(|y| self.blank(y));
+        let rest_blank = (prompt + 1..end).all(|y| all_space(self.row(y)));
         let at_start = self.cursor_at(column, prompt);
         let first_holds_writing = first.iter().any(written);
         if at_start
@@ -1753,6 +1892,11 @@ impl<'a> Screen<'a> {
         }
         let upper_at = frame.upper.is_match(&self.lines[upper]);
         let prompt_in_frame = upper_at && prompt_at(first);
+        // MSG-52. A frame can miss one of its rules where the cursor places it: a caret that shows,
+        // or the hidden cursor on the prompt row of a CLI that keeps it where typing goes. A blank
+        // or decorated row then stands over the prompt row, and the lower rule bounds the input.
+        let anchored = !hidden_hardware_caret || cursor_row == first;
+        let open_top = !upper_at && anchored && prompt_at(first) && self.blank(upper);
         let above = rule_marks.and_then(|marks| counted(&marks.above, &self.lines[upper]));
         // A complete frame must identify both rules and its prompt when the CLI hides the caret.
         let unmarked = !hidden_hardware_caret
@@ -1760,7 +1904,8 @@ impl<'a> Screen<'a> {
             && above.is_none()
             && upper_at
             && !prompt_in_frame;
-        if !(prompt_in_frame || !hidden_hardware_caret && (above.is_some() || unmarked)) {
+        if !(prompt_in_frame || open_top || !hidden_hardware_caret && (above.is_some() || unmarked))
+        {
             return missing();
         }
         // Down over wrapped rows to the lower rule.
@@ -1772,11 +1917,24 @@ impl<'a> Screen<'a> {
         let lower = (first + 1..self.height())
             .find(|&y| lower_at(y) || !wrapped(y))
             .filter(|&y| lower_at(y));
-        let Some(lower) = lower else {
+        // Without the lower rule, the input runs from the prompt row over the set-in rows that hold
+        // text. The first blank or not set-in row stands for the rule, and only the CLI's footer
+        // may stand from there down.
+        let open_end = || {
+            (first + 1..self.height())
+                .find(|&y| self.blank(y) || !wrapped(y))
+                .filter(|&end| self.footer_only(end))
+        };
+        let open_bottom = lower.is_none() && prompt_in_frame && anchored;
+        let Some(lower) = lower.or_else(|| open_bottom.then(open_end).flatten()) else {
             return missing();
         };
         if hidden_hardware_caret && cursor_row >= lower {
             return missing();
+        }
+        let partial = open_top || open_bottom;
+        if partial && let Some(menu) = self.read_menu("the input frame is missing a line") {
+            return menu;
         }
         // Claude Code 2.1.332 ends its footer with the notice, or the row above the frame when the
         // footer has no room.
@@ -1880,19 +2038,34 @@ impl<'a> Screen<'a> {
             untouched_input && frame.probe_unstyled_hint,
             column,
         );
-        let waiting = &frame.waiting_above;
-        if (input.unsure || input.state == InputState::Usable)
-            && !waiting.is_empty()
-            && let Some(start) = upper.checked_sub(waiting.len())
-            && self
-                .continues
-                .get(start..=upper)
-                .is_some_and(|rows| rows.iter().all(|&wrapped| !wrapped))
-            && waiting
-                .iter()
-                .zip(&self.lines[start..upper])
-                .all(|(pattern, row)| pattern.is_match(row.trim_end_matches(' ')))
-        {
+        // The CLI shows over the box that it is still preparing the input: its mark on a whole
+        // row, then its own rows down to the upper rule. Blank and decorated rows, and a notice
+        // of up to `NOTICE_ROWS` rows, may stand among them; a mark further up is the
+        // transcript's.
+        let whole = |y: usize| {
+            self.continues.get(y) != Some(&true) && self.continues.get(y + 1) != Some(&true)
+        };
+        let preparing = || {
+            let Some((mark, own)) = frame.waiting_above.split_first() else {
+                return false;
+            };
+            let mut others = 0;
+            for y in (0..upper).rev() {
+                let row = self.lines[y].trim_end_matches(' ');
+                if whole(y) && mark.is_match(row) {
+                    return true;
+                }
+                if self.blank(y) || whole(y) && own.iter().any(|pattern| pattern.is_match(row)) {
+                    continue;
+                }
+                others += 1;
+                if others > NOTICE_ROWS {
+                    return false;
+                }
+            }
+            false
+        };
+        if (input.unsure || input.state == InputState::Usable) && preparing() {
             return unknown_for(
                 UnknownCause::Starting,
                 "the CLI is still preparing the input frame",
@@ -1943,7 +2116,7 @@ impl<'a> Screen<'a> {
         let start = cursor_row.min(last);
         let prompt = (0..=start)
             .rev()
-            .find(|&y| prompt_at(y) || !(self.wrapped(y) || self.blank(y)))
+            .find(|&y| prompt_at(y) || !(self.wrapped(y) || all_space(self.row(y))))
             .filter(|&y| prompt_at(y));
         let Some(prompt) = prompt else {
             if model.is_none() {
@@ -1981,7 +2154,7 @@ impl<'a> Screen<'a> {
                 missing_model()
             };
         }
-        let stranger = (cursor_row + 1..end).find(|&y| !self.wrapped(y) && !self.blank(y));
+        let stranger = (cursor_row + 1..end).find(|&y| !self.wrapped(y) && !all_space(self.row(y)));
         if let Some(y) = stranger {
             return self.elsewhere(format!(
                 "row {} under the cursor is not part of the input",
@@ -2061,20 +2234,34 @@ impl<'a> Screen<'a> {
         }
         let tallest = (self.height() as f64 * rule.most_share).floor() as usize;
         let tallest = limit.unwrap_or_else(|| tallest.max(rule.most_rows));
+        // The rule that closes a notice in the transcript is not the editor's.
         let upper = (0..cursor_row)
             .rev()
-            .find(|&y| rule.upper.is_match(&self.lines[y]));
+            .find(|&y| rule.upper.is_match(&self.lines[y]))
+            .filter(|&y| {
+                rule.question
+                    .as_ref()
+                    .is_none_or(|question| !self.closes_transcript_notice(question, y))
+            });
         let lower = (cursor_row..self.height()).find(|&y| rule.lower.is_match(&self.lines[y]));
         let rules = upper
             .zip(lower)
             .filter(|(upper, lower)| (1..=tallest).contains(&(lower - upper - 1)));
-        let Some((upper, lower)) = rules else {
+        let open = match rules {
+            Some(_) => None,
+            None => self.open_editor(rule, upper, cursor_row),
+        };
+        let Some((upper, lower)) = rules.or(open) else {
             let none = self.elsewhere(format!(
                 "no editor between two rules around the cursor at row {}",
                 cursor_row + 1
             ));
             return self.cut_editor(rule, upper, lower, none);
         };
+        let partial = open.is_some();
+        if partial && let Some(menu) = self.read_menu("the editor is missing a line") {
+            return menu;
+        }
         let place = format!("the editor at {}", row_span(upper + 2, lower));
         if let Some(question) = &rule.question
             && let Some((row, certain)) = self.question_row(question, upper, lower)
@@ -2125,6 +2312,56 @@ impl<'a> Screen<'a> {
         self.editor_reading(upper + 1, 0, &lines, &place, marks, column <= 3)
     }
 
+    /// The rows of an editor that misses one of its rules, a blank row standing in its place. With
+    /// no upper rule, the editor is the cursor's row right over the lower rule, under blank rows up
+    /// to what the CLI drew itself: a rule, styled text, text set in from the editor's first column
+    /// as the transcript is, or the screen's top. With no lower rule, only an empty editor reads:
+    /// the cursor's empty row right under the upper rule, over a blank row and only the CLI's
+    /// footer. A draft's rows there are no different from the footer's.
+    fn open_editor(
+        &self,
+        rule: &Editor,
+        upper: Option<usize>,
+        cursor_row: usize,
+    ) -> Option<(usize, usize)> {
+        let above = cursor_row.checked_sub(1)?;
+        let under = cursor_row + 1;
+        if under < self.height()
+            && rule.lower.is_match(&self.lines[under])
+            && all_space(self.row(above))
+        {
+            let own = (0..above)
+                .rev()
+                .find(|&y| !all_space(self.row(y)))
+                .is_none_or(|y| {
+                    let row = self.row(y);
+                    decoration(row)
+                        || styled_only(row)
+                        || row
+                            .iter()
+                            .find(|cell| draws(cell))
+                            .is_some_and(|cell| cell.column > 0)
+                });
+            return own.then_some((above, under));
+        }
+        (upper == Some(above)
+            && all_space(self.row(cursor_row))
+            && under < self.height()
+            && all_space(self.row(under))
+            && self.footer_only(under))
+        .then_some((above, under))
+    }
+
+    /// Whether only the CLI's footer stands from row `from` down, under an input that misses its
+    /// lower rule: at most one block of rows that show something, with blank rows around it. More
+    /// blocks could hold the rest of a draft whose next line is empty.
+    fn footer_only(&self, from: usize) -> bool {
+        let blocks = (from..self.height())
+            .filter(|&y| !self.blank(y) && (y == from || self.blank(y - 1)))
+            .count();
+        blocks <= 1
+    }
+
     fn editor_is_provisioning(&self, rule: &Editor, upper: usize) -> bool {
         if rule.provisioning.is_empty() {
             return false;
@@ -2144,9 +2381,7 @@ impl<'a> Screen<'a> {
                 (self
                     .provisioning_suffix(notice, &tool.downloading)
                     .is_some_and(|(_, suffix)| suffix.is_empty())
-                    && self
-                        .logical_text_cells(&lines[index])
-                        .all(|cell| cell.dim || cell.colored))
+                    && (!self.shows_dim() || self.logical_text_cells(&lines[index]).all(styled)))
                 .then_some(true)
             }) == Some(true)
         })
@@ -2256,7 +2491,9 @@ impl<'a> Screen<'a> {
                 self.cols.saturating_sub(3),
             )
         };
-        let Some((upper, lower)) = bounds else {
+        // MSG-52. A box that misses a border reads only where the caret shows.
+        let bounds = bounds.filter(|&(_, _, partial)| !partial || cursor_visible);
+        let Some((upper, lower, partial)) = bounds else {
             return missing();
         };
         let first = upper + 1;
@@ -2283,8 +2520,10 @@ impl<'a> Screen<'a> {
         {
             return missing();
         }
-        if !cursor_visible
-            && let Some(menu) = self.read_menu("the CLI has hidden its terminal cursor")
+        let hidden = (!cursor_visible).then_some("the CLI has hidden its terminal cursor");
+        let open = partial.then_some("the input box is missing a border");
+        if let Some(why) = hidden.or(open)
+            && let Some(menu) = self.read_menu(why)
         {
             return menu;
         }
@@ -2320,15 +2559,9 @@ impl<'a> Screen<'a> {
         self.editor_reading(first, start, &lines, &place, (None, None), column == start)
     }
 
+    /// The notice on whole rows anywhere above the upper rule, however many rows stand between.
     fn editor_live_notice(&self, notice: &EditorLiveNotice, upper: usize) -> bool {
-        let single_row = upper
-            .checked_sub(notice.rows_above_upper.get())
-            .and_then(|row| self.editor_notice_text(row));
-        single_row == Some(notice.text.as_str())
-            || notice
-                .wrapped_context
-                .as_ref()
-                .is_some_and(|context| self.editor_notice_with_context(notice, context, upper))
+        (0..upper).any(|bottom| self.editor_notice_ends_at(&notice.text, bottom))
     }
 
     fn editor_notice_text(&self, row: usize) -> Option<&str> {
@@ -2347,43 +2580,15 @@ impl<'a> Screen<'a> {
         .then(|| self.lines[row].trim_end_matches(' '))
     }
 
-    fn editor_notice_with_context(
-        &self,
-        notice: &EditorLiveNotice,
-        context: &EditorNoticeContext,
-        upper: usize,
-    ) -> bool {
-        let Some(last) = upper.checked_sub(1) else {
-            return false;
-        };
-        let is_context = |row| {
-            self.editor_notice_row_complete(row)
-                && self.lines[row].starts_with(' ')
-                && !self.lines[row].trim().is_empty()
-        };
-        if !is_context(last)
-            || !context
-                .last
-                .is_match(self.lines[last].trim_end_matches(' '))
-        {
-            return false;
-        }
-        let preceding = (0..last)
-            .rev()
-            .take(context.max_rows.get() - 1)
-            .take_while(|&row| is_context(row))
-            .count();
-        let Some(bottom) = last.checked_sub(preceding + 1) else {
-            return false;
-        };
-
-        // Each adjacent row must consume whole words from the end of the literal.
-        let mut remaining = notice.text.as_str();
+    /// The notice's text ends on row `bottom`: all of it there, or its last words there and the
+    /// words before them on the rows right above, each row holding whole words.
+    fn editor_notice_ends_at(&self, text: &str, bottom: usize) -> bool {
+        let mut remaining = text;
         for row in (0..=bottom).rev() {
-            let Some(text) = self.editor_notice_text(row) else {
+            let Some(shown) = self.editor_notice_text(row) else {
                 return false;
             };
-            let Some(prefix) = remaining.strip_suffix(text) else {
+            let Some(prefix) = remaining.strip_suffix(shown) else {
                 return false;
             };
             if prefix.is_empty() {
@@ -2403,7 +2608,9 @@ impl<'a> Screen<'a> {
             .is_some_and(|wraps| wraps == [false, false])
     }
 
-    fn editor_rail_bounds(&self, cursor_row: usize) -> Option<(usize, usize)> {
+    /// The rows of the rail's box around the cursor row, between its two caps, and whether one cap
+    /// is missing. A blank row then stands in its place (MSG-52).
+    fn editor_rail_bounds(&self, cursor_row: usize) -> Option<(usize, usize, bool)> {
         let interior = |row| {
             self.row(row).first().is_some_and(|cell| {
                 cell.column == 0 && cell.text() == "┃" && cell.colored && self.char(row, 1) == " "
@@ -2423,16 +2630,24 @@ impl<'a> Screen<'a> {
                         && cell.text() == if column == 0 { glyph } else { fill }
                 })
         };
-        (cap(upper, "╻", "▄") && cap(lower, "╹", "▀")).then_some((upper, lower))
+        match (cap(upper, "╻", "▄"), cap(lower, "╹", "▀")) {
+            (true, true) => Some((upper, lower, false)),
+            (true, false) => self.blank(lower).then_some((upper, lower, true)),
+            (false, true) => self.blank(upper).then_some((upper, lower, true)),
+            (false, false) => None,
+        }
     }
 
+    /// The rows of the input box around the prompt row, between its two borders, and whether one
+    /// border is missing. A blank row then stands in its place; the prompt row bounds the input
+    /// from above, and the input's rows from below where the lower border is missing.
     fn editor_fallback_bounds(
         &self,
         rule: &Editor,
         rail: &EditorRail,
         cursor_row: usize,
         start: usize,
-    ) -> Option<(usize, usize)> {
+    ) -> Option<(usize, usize, bool)> {
         let border = |row, pattern: &Regex| {
             self.row(row)
                 .iter()
@@ -2440,11 +2655,6 @@ impl<'a> Screen<'a> {
                 .eq(0..self.cols)
                 && pattern.is_match(&self.lines[row])
         };
-        let upper = (0..cursor_row)
-            .rev()
-            .find(|&row| border(row, &rule.upper))?;
-        let lower = (cursor_row + 1..self.height()).find(|&row| border(row, &rule.lower))?;
-        let first = upper + 1;
         let wrapped = |row| {
             self.row(row).get(..start).is_some_and(|cells| {
                 cells
@@ -2453,8 +2663,26 @@ impl<'a> Screen<'a> {
                     .all(|(column, cell)| cell.column == column && cell.text() == " ")
             })
         };
-        (self.lines[first].starts_with(&rail.fallback_prompt) && (first + 1..lower).all(wrapped))
-            .then_some((upper, lower))
+        // Up from the cursor over wrapped rows to the prompt row, and down from it.
+        let first = (0..=cursor_row).rev().find(|&row| !wrapped(row))?;
+        if !self.lines[first].starts_with(&rail.fallback_prompt) {
+            return None;
+        }
+        let upper = first.checked_sub(1)?;
+        let below = (first + 1..self.height()).find(|&row| !wrapped(row));
+        match (
+            border(upper, &rule.upper),
+            below.filter(|&row| border(row, &rule.lower)),
+        ) {
+            (true, Some(lower)) => Some((upper, lower, false)),
+            (false, Some(lower)) => self.blank(upper).then_some((upper, lower, true)),
+            (true, None) => {
+                let end = below.unwrap_or(self.height());
+                let last = (first..end).rev().find(|&row| !self.blank(row))?;
+                (last + 1 < end).then_some((upper, last + 1, true))
+            }
+            (false, None) => None,
+        }
     }
 
     /// Once the status and prompt identify a band, declines any incomplete input box there.
@@ -2497,11 +2725,12 @@ impl<'a> Screen<'a> {
                     || !gutter.iter().all(|cell| cell.colored && cell.text() == " ")
             })
             .unwrap_or_else(|| self.height());
-        if cursor_row >= end
-            || end - first > limit
-            || (end..self.height())
-                .any(|row| !self.blank(row) || split_row(row).0.iter().any(|cell| cell.colored))
-        {
+        // Under the band: decoration, or blank rows without the painted margin.
+        let under_band = |row: usize| {
+            decoration(self.row(row))
+                || all_space(self.row(row)) && !split_row(row).0.iter().any(|cell| cell.colored)
+        };
+        if cursor_row >= end || end - first > limit || !(end..self.height()).all(under_band) {
             return incomplete();
         }
 
@@ -2566,27 +2795,34 @@ impl<'a> Screen<'a> {
         if !shown(lower + 1) && shown(keys) && question.keys.is_match(&self.lines[keys]) {
             return Some((keys, true));
         }
-        // The screen's first row is the transcript's.
-        let top = (1..upper)
+        // The rule over the question, a blank row, then the question. Rows that a notice or a rule
+        // adds between the question and the editor are passed over.
+        let asked = |top: usize| top + 2 < upper && !shown(top + 1) && shown(top + 2);
+        let top = (0..upper)
             .rev()
-            .find(|&y| question.top.is_match(&self.lines[y]))?;
-        let asked = top + 2 < upper - 1 && !shown(top + 1) && shown(top + 2) && !shown(upper - 1);
-        if !asked {
+            .filter(|&y| question.top.is_match(&self.lines[y]))
+            .find(|&y| asked(y))?;
+        if self.closes_transcript_notice(question, top) {
             return None;
         }
-        // TERM-56, MSG-29. Pi's package notice can leave its closing rule above a reply
-        // even after the heading scrolls out of view.
-        if let Some(notice) = &question.transcript_notice {
-            let first = (0..top)
-                .rev()
-                .find(|&y| question.top.is_match(&self.lines[y]))
-                .unwrap_or(0);
-            if notice.is_match(&self.lines[first..top].join("\n")) {
-                return None;
-            }
-        }
         let footer = (1..=question.footer_rows).all(|row| shown(lower + row));
-        Some((top, !footer))
+        // A rule on the screen's first row may close something above the screen.
+        Some((top, !footer && top > 0))
+    }
+
+    /// Whether the rule at `rule_row` closes a notice in the CLI's transcript: the rows from the
+    /// rule before it, or from the screen's first row, match `transcript_notice` (TERM-56, MSG-29).
+    /// Pi's package notice can leave its closing rule above a reply even after its first rows
+    /// scroll out of view.
+    fn closes_transcript_notice(&self, question: &Question, rule_row: usize) -> bool {
+        let Some(notice) = &question.transcript_notice else {
+            return false;
+        };
+        let first = (0..rule_row)
+            .rev()
+            .find(|&y| question.top.is_match(&self.lines[y]))
+            .unwrap_or(0);
+        notice.is_match(&self.lines[first..rule_row].join("\n"))
     }
 
     /// A draft in an editor the screen has no room for, otherwise `none`. The CLI keeps the cursor's
@@ -2730,12 +2966,13 @@ impl<'a> Screen<'a> {
             return missing();
         }
         // Under the text, a blank box row, then the box's last row over the border. Where the screen
-        // ends within the box, the blank row is the last thing looked for.
+        // ends within the box, the blank row is the last thing looked for. The bar on every row
+        // bounds the box, so a blank row may stand where the border is missing.
         let under = cursor_row + 1;
         let pad = match border {
             Some(border) => border.checked_sub(2).filter(|&pad| {
-                self.char(border, bar) == rule.corner
-                    && self.char(border, bar + 1) == rule.edge
+                (self.char(border, bar) == rule.corner && self.char(border, bar + 1) == rule.edge
+                    || self.blank(border))
                     && pad > cursor_row
                     && gap(pad)
                     && inside(border - 1)
@@ -2927,10 +3164,13 @@ impl<'a> Screen<'a> {
     }
 
     fn prompt_rows_end(&self, row: usize, start: usize) -> usize {
+        // A row of decoration shows nothing a person wrote, so it ends the input as a blank row does
+        // (MSG-52).
         (row + 1..self.height())
             .find(|&next| {
                 !self.wrapped_under_prompt(next, start)
                     || !self.from(next, start).iter().any(written)
+                    || decoration(self.row(next))
             })
             .unwrap_or_else(|| self.height())
     }
