@@ -105,7 +105,7 @@ mod tests {
             assert_eq!(
                 selector::refused_name(name),
                 Some(format!(
-                    "the name {} reads as a number or an address; choose another name",
+                    "The name {} reads as a number or an address. Choose a different name",
                     name.trim()
                 )),
                 "{name:?}"

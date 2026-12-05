@@ -831,16 +831,16 @@ mod tests {
             said(r#"{"names": ["c1x", "c1", " #a5 ", "5", "Nova@gpu", "cat"]}"#),
             [
                 format!(
-                    "{FILE}:1:19: the name c1 reads as a number or an address; choose another name"
+                    "{FILE}:1:19: The name c1 reads as a number or an address. Choose a different name"
                 ),
                 format!(
-                    "{FILE}:1:25: the name #a5 reads as a number or an address; choose another name"
+                    "{FILE}:1:25: The name #a5 reads as a number or an address. Choose a different name"
                 ),
                 format!(
-                    "{FILE}:1:34: the name 5 reads as a number or an address; choose another name"
+                    "{FILE}:1:34: The name 5 reads as a number or an address. Choose a different name"
                 ),
                 format!(
-                    "{FILE}:1:39: the name Nova@gpu reads as a number or an address; choose another name"
+                    "{FILE}:1:39: The name Nova@gpu reads as a number or an address. Choose a different name"
                 )
             ]
         );
