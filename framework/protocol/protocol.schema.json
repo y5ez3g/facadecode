@@ -2240,7 +2240,7 @@
         {
           "type": "string",
           "const": "stopped",
-          "description": "Facade Framework stopped it."
+          "description": "A stop that a person or an agent asked for ended it."
         },
         {
           "type": "string",
@@ -6234,7 +6234,7 @@
           "description": "The CLI's words on a wait or error, or Facade's explanation of its startup error.\nUntrusted text on one line."
         },
         "how": {
-          "description": "How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework\ndid not stop it; `exit.reason` says what is known.",
+          "description": "How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop\nended it; `exit.reason` says what is known.",
           "$ref": "#/$defs/HowEnded"
         },
         "reason": {

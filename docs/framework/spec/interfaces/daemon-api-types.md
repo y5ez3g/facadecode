@@ -538,7 +538,7 @@ guide says.
 | <a id="statedetail"></a>`StateDetail` | | object | | More about an agent's state. |
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
 | | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |
-| | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework did not stop it; `exit.reason` says what is known. |
+| | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop ended it; `exit.reason` says what is known. |
 | | `reason` | `StateReason` | no | Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an `error` it found: a start that showed nothing, or tools the CLI cannot use. |
 | <a id="statereason"></a>`StateReason` | | `'not_shown' \| 'asked' \| 'taken_back' \| 'unrecognized' \| 'not_ready' \| 'tools_unavailable'` | | Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it. |
 | <a id="statusargs"></a>`StatusArgs` | | object | |  |
