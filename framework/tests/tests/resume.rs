@@ -2281,7 +2281,7 @@ fn claude_and_pi_show_current_native_names_through_resume() {
     }
 }
 
-/// A `Saved` row's `REFERENCE` selects its session alone among every saved session of the folder,
+/// A `Saved` row's `Reference` selects its session alone among every saved session of the folder,
 /// the ones managed agents use included: a prefix one of them shares gives the full ID, and an
 /// unshared one stays eight characters. Either value, copied into `facade resume -d`, resumes
 /// that session, and no managed session is listed twice.
