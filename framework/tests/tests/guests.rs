@@ -879,7 +879,7 @@ fn a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest() {
             refused["message"]
                 .as_str()
                 .unwrap()
-                .starts_with("this relay's run credential matches no run"),
+                .starts_with("This relay credential matches no run"),
             "{refused}"
         );
     }

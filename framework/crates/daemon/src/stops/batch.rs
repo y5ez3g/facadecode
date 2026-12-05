@@ -88,7 +88,7 @@ impl Daemon {
                 if reference.machine_id == self.machine_id)))
         {
             return Err(ErrorBody::invalid_argument(
-                "a forwarded stop needs exact references on this machine",
+                "A forwarded stop needs exact references on this machine",
             ));
         }
         let request = StopRequest {
@@ -100,7 +100,7 @@ impl Daemon {
         let waiting = self.run_stop_batch(request, selection, notice);
         tokio::select! {
             biased;
-            () = cancel.requested() => Err(ErrorBody::new(Reason::Cancelled, "the client cancelled this call")),
+            () = cancel.requested() => Err(ErrorBody::new(Reason::Cancelled, "The client cancelled this call")),
             result = waiting => result,
         }
     }
@@ -180,7 +180,7 @@ impl Daemon {
             wire::StopSelection::Targets { targets } => {
                 if targets.is_empty() {
                     return Err(ErrorBody::invalid_argument(
-                        "give at least one agent to stop",
+                        "Specify at least one agent to stop",
                     ));
                 }
                 let mut seen = BTreeSet::new();
@@ -381,7 +381,7 @@ impl Daemon {
             if request.cancel.is_requested() {
                 return Err(ErrorBody::new(
                     Reason::Cancelled,
-                    "the stop was cancelled before it ran",
+                    "The stop was cancelled before execution",
                 ));
             }
             effect_time_left(request.deadline)
@@ -428,7 +428,7 @@ impl Daemon {
         mut fields: impl FnMut(&mut T) -> (&mut wire::AgentTarget, &mut Option<wire::AgentLabel>),
     ) -> Result<Vec<T>, ErrorBody> {
         if targets.len() != items.len() {
-            return Err(ErrorBody::refused("the machine reported a different agent"));
+            return Err(ErrorBody::refused("The machine reported a different agent"));
         }
         for (target, item) in targets.iter().zip(&mut items) {
             let (reference, label) = fields(item);
@@ -438,7 +438,7 @@ impl Daemon {
                     .as_ref()
                     .is_some_and(|agent| agent.reference != expected)
             {
-                return Err(ErrorBody::refused("the machine reported a different agent"));
+                return Err(ErrorBody::refused("The machine reported a different agent"));
             }
             *reference = target.target.clone();
             if let Some(agent) = label {

@@ -235,9 +235,11 @@ def exercise(scope, output_dir, fake, sockets, processes, receipt):
         builds = f"{lower_build} to {higher_build}:"
         assert any(f"could not upgrade {product} {builds}" in result.stderr
                    for product in ("Facade Framework", "Facade Code Framework", "Orchestrator")), result
-        assert (f"{higher_build} supports keeper API versions [2], and the running keeper negotiated version 1"
-                in result.stderr
-                and f"Stop the running agents {address} and try again" in result.stderr), result
+        # The running lower build words this refusal: older builds join its clauses with ", and" and
+        # end with "and try again", later builds use ";" and ", then retry".
+        assert any(f"{higher_build} supports keeper API versions [2]{joint} the running keeper negotiated version 1"
+                   in result.stderr and f"Stop the running agents {address}{end}" in result.stderr
+                   for joint, end in ((", and", " and try again"), (";", ", then retry"))), result
         marker = "facade-upgrade-blockers "
         blockers = [json.loads(line.removeprefix(marker)) for line in result.stdout.splitlines()
                     if line.startswith(marker)]

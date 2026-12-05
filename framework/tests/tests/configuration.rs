@@ -474,8 +474,8 @@ fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
         &json!({ "clis": { "fake work": { "type": "custom", "command": program } } }),
     );
     let retyped = facade(&home, &["resume", "-d", "worker"], &[]);
-    let said = "clis[\"fake work\"] runs a program now, but this conversation is Fake CLI's; it \
-                cannot be resumed with it";
+    let said = "clis[\"fake work\"] now uses a program, but this session belongs to Fake CLI. It \
+                cannot be resumed with the current CLI entry";
     assert!(
         !retyped.status.success() && stderr(&retyped).contains(said),
         "{}",
@@ -483,11 +483,11 @@ fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
     );
     settings(&home, &json!({}));
     let gone = facade(&home, &["resume", "-d", "worker"], &[]);
-    let said = "\"fake work\" is no longer in clis of ";
+    let said = "\"fake work\" is no longer listed under clis in ";
     assert!(
         !gone.status.success()
             && stderr(&gone).contains(said)
-            && stderr(&gone).contains("so this conversation cannot be resumed with it."),
+            && stderr(&gone).contains("This session cannot be resumed with that CLI entry."),
         "{}",
         stderr(&gone)
     );

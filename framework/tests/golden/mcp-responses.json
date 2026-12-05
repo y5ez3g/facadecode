@@ -469,7 +469,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "no agent \"a99@golden-host\" was found"
+      "message": "No agent matches \"a99@golden-host\""
     }
   },
   "send_message to the retired human recipient": {
@@ -483,7 +483,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "no agent \"#human\" was found"
+      "message": "No agent \"#human\" was found"
     }
   },
   "read_messages with nothing new": {
@@ -629,7 +629,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "no agent \"a99@golden-host\" was found"
+      "message": "No agent matches \"a99@golden-host\""
     }
   },
   "type_text with empty text and enter": {
@@ -826,7 +826,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "no agent \"a99@golden-host\" was found"
+      "message": "No agent matches \"a99@golden-host\""
     }
   },
   "stop_agent": {
@@ -854,7 +854,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "no agent \"a99@golden-host\" was found"
+      "message": "No agent matches \"a99@golden-host\""
     }
   },
   "stop_agent of a stopped agent": {
@@ -867,7 +867,7 @@
     "response": {
       "status": "failure",
       "reason": "ended",
-      "message": "agent a3@golden-host has ended"
+      "message": "Agent a3@golden-host has ended"
     }
   },
   "type_text of a stopped agent": {
@@ -881,7 +881,7 @@
     "response": {
       "status": "failure",
       "reason": "ended",
-      "message": "agent a3@golden-host has ended"
+      "message": "Agent a3@golden-host has ended"
     }
   },
   "press_keys of a stopped agent": {
@@ -897,7 +897,7 @@
     "response": {
       "status": "failure",
       "reason": "ended",
-      "message": "agent a3@golden-host has ended"
+      "message": "Agent a3@golden-host has ended"
     }
   },
   "read_screen of a stopped agent": {

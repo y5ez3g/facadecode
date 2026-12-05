@@ -71,7 +71,7 @@ impl RelayDrain {
             .ok_or_else(|| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    "MCP relays did not finish the handover. Facade is still running this build",
+                    "MCP relays did not complete the handover; Facade Framework is still running this version",
                 )
             })
     }
@@ -151,5 +151,8 @@ impl RelayLink {
 }
 
 fn upgrading() -> ErrorBody {
-    ErrorBody::new(Reason::Upgrading, "this relay is handing over its requests")
+    ErrorBody::new(
+        Reason::Upgrading,
+        "The relay is transferring its pending requests",
+    )
 }

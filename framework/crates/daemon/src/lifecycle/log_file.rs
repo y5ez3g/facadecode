@@ -31,7 +31,7 @@ pub(crate) fn prune(now: SystemTime) -> anyhow::Result<()> {
 pub(crate) fn last_lines(lines: u32) -> Result<Vec<String>, ErrorBody> {
     if lines > MAX_LOG_LINES {
         return Err(ErrorBody::invalid_argument(format!(
-            "daemon.log gives at most {MAX_LOG_LINES} lines, not {lines}"
+            "daemon.log returns at most {MAX_LOG_LINES} lines; requested {lines}"
         )));
     }
     let file = log_file().map_err(ErrorBody::internal)?;

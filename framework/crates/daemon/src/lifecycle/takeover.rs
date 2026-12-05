@@ -45,12 +45,12 @@ pub(crate) fn handed_over_cleanly() -> bool {
     HANDED_OVER_CLEANLY.load(Ordering::SeqCst)
 }
 
-/// The refusal of a call that comes while a newer Facade Framework takes over: nothing was done.
+/// The refusal of a call that comes while a newer Facade Framework takes over: the request was not executed.
 fn upgrading() -> ErrorBody {
     operation_error(
         Reason::Upgrading,
-        "a newer Facade is taking over; nothing was done; repeat the call once Facade \
-         answers again",
+        "A newer Facade Framework version is taking over; the request was not executed. Retry \
+         after the service responds again",
     )
 }
 
@@ -124,8 +124,9 @@ impl Lifecycle {
         if highest_common(&args.daemon_api_versions, SUPPORTED_API_VERSIONS).is_none() {
             return Err(ErrorBody::protocol_incompatible(
                 format!(
-                    "{} supports daemon API versions {:?}, and the running build, {ours}, \
-                     supports {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Framework before switching builds",
+                    "{} supports daemon API versions {:?}; the running version {ours} supports \
+                     {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Framework before \
+                     switching versions",
                     args.build,
                     args.daemon_api_versions.as_slice()
                 ),
@@ -143,7 +144,7 @@ impl Lifecycle {
             let keeper_version = activity.keeper_api_version().ok_or_else(|| {
                 operation_error(
                     Reason::Unavailable,
-                    "the running keeper's API version is unconfirmed. Try again after the keeper reconnects",
+                    "The running keeper's API version is unconfirmed; retry after the keeper reconnects",
                 )
             })?;
             if !args.keeper_api_versions.contains(keeper_version) {
@@ -155,8 +156,8 @@ impl Lifecycle {
                     .join(", ");
                 return Err(ErrorBody::protocol_incompatible(
                     format!(
-                        "{} supports keeper API versions {:?}, and the running keeper negotiated \
-                         version {keeper_version}. Stop the running agents {addresses} and try again",
+                        "{} supports keeper API versions {:?}; the running keeper negotiated \
+                         version {keeper_version}. Stop the running agents {addresses}, then retry",
                         args.build,
                         args.keeper_api_versions.as_slice()
                     ),
@@ -255,6 +256,6 @@ fn install_error(
 ) -> ErrorBody {
     operation_error(
         Reason::Unavailable,
-        format!("could not install {}: {}", args.program, error.message),
+        format!("Could not install {}: {}", args.program, error.message),
     )
 }

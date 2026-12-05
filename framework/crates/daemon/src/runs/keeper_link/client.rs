@@ -63,8 +63,8 @@ pub(super) enum ConnectError {
 impl ConnectError {
     pub fn refusal(pid: u32) -> String {
         format!(
-            "keeper {pid} uses an incompatible Keeper API; end that process and stop the running \
-                 Facade Framework before switching builds"
+            "Keeper {pid} uses an incompatible Keeper API; stop that process and the running \
+                 Facade Framework before switching versions"
         )
     }
 }
@@ -153,8 +153,8 @@ impl Transport {
                 ErrorBody::new(
                     reason,
                     format!(
-                        "keeper connection failed while awaiting {} request {number}: {failure:#}; \
-                         the outcome is unknown; check `facade list`",
+                        "Keeper connection failed while waiting for {} request {number}: \
+                         {failure:#}. The result is unknown; check 'facade list' before retrying",
                         waiting.expected.name()
                     ),
                 )
@@ -206,12 +206,12 @@ pub(super) struct KeeperClient {
 fn disconnected() -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
-        "the keeper disconnected before responding; the outcome is unknown; check `facade list`",
+        "The keeper disconnected before responding. The result is unknown; check 'facade list' before retrying",
     )
 }
 
 fn connection_io(error: std::io::Error) -> ConnectError {
-    ConnectError::Unreachable(format!("could not use the keeper connection: {error}"))
+    ConnectError::Unreachable(format!("Could not use the keeper connection: {error}"))
 }
 
 fn refusal(error: WireError) -> ErrorBody {
@@ -339,7 +339,7 @@ impl Session {
                 TrySendError::Disconnected(_) => disconnected(),
                 TrySendError::Full(_) => ErrorBody::new(
                     Reason::Unavailable,
-                    format!("keeper request queue is full: {OUTBOX_LIMIT} requests are waiting"),
+                    format!("Keeper request queue is full: {OUTBOX_LIMIT} requests are waiting"),
                 ),
             };
             return Err(CallError::Unsent(body));
@@ -355,8 +355,8 @@ impl Session {
             // Keep the expectation until the reply arrives or the connection closes.
             Err(_) => Err(CallError::Unknown(ErrorBody::new(
                 Reason::Unavailable,
-                "the keeper did not respond within 10 seconds; the outcome is unknown; check \
-                 `facade list`",
+                "The keeper did not respond within 10 seconds. The result is unknown; check \
+                 'facade list' before retrying",
             ))),
         }
     }
@@ -446,14 +446,14 @@ impl KeeperClient {
             None => ClientSocket::connect(address),
         }
         .map_err(|error| {
-            ConnectError::Unreachable(format!("could not connect to the keeper: {error}"))
+            ConnectError::Unreachable(format!("Could not connect to the keeper: {error}"))
         })?;
         let identity = service::authenticate_server(&socket, framework, Service::Keeper)
             .map_err(ConnectError::NotTheKeeper)?;
         let pid = identity.pid;
         if expected != &identity {
             return Err(ConnectError::NotTheKeeper(format!(
-                "keeper {pid} is not the keeper this daemon was following"
+                "Keeper {pid} does not match the keeper this daemon was connected to"
             )));
         }
         if let Some(startup) = startup {
@@ -507,7 +507,7 @@ impl KeeperClient {
                     ConnectError::Incompatible { pid }
                 } else {
                     ConnectError::Unreachable(format!(
-                        "keeper {pid} did not accept this daemon: {}",
+                        "Keeper {pid} did not accept this daemon: {}",
                         body.message
                     ))
                 }
@@ -578,7 +578,7 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
                         };
                         Ok(waiting.expected.decode(value, terminal).with_context(|| {
                             format!(
-                                "invalid keeper {} response for request {number}",
+                                "Invalid keeper {} response for request {number}",
                                 waiting.expected.name()
                             )
                         })?)

@@ -220,7 +220,7 @@ pub(crate) enum ToolsGiven {
 pub(crate) fn effect_deadline_passed() -> ErrorBody {
     ErrorBody::new(
         Reason::OperationTimeout,
-        "the call's deadline passed before it could take effect",
+        "The request deadline passed before execution",
     )
 }
 
@@ -464,17 +464,17 @@ pub fn unsearched_machines(input: &str, machines: &[Unsearched<'_>]) -> Option<S
     let skipped = match sleeping[..] {
         [] => None,
         [machine] => Some(format!(
-            "{machine} is sleeping and was not searched; use {input}@{machine}"
+            "{machine} is sleeping and was not searched; use {input}@{machine} to target it"
         )),
         [first, .., last] => Some(format!(
-            "{} and {last} are sleeping and were not searched; use an address such as \
-             {input}@{first}",
+            "{} and {last} are sleeping and were not searched; use a machine-qualified address, \
+             e.g. {input}@{first}",
             sleeping[..sleeping.len() - 1].join(", ")
         )),
     };
     if let Some(skipped) = skipped {
         parts.push(format!(
-            "{skipped}, or run 'facade resume' to list the agents you can resume there"
+            "{skipped}, or run 'facade resume' to list resumable agents and sessions there"
         ));
     }
     for machine in machines.iter().filter(|machine| !machine.sleeping) {

@@ -231,7 +231,7 @@ async fn an_idless_closing_ends_the_stream_before_the_fallback() {
         let rejected = receive(&mut unacknowledged);
         assert_eq!(rejected["id"], 2, "{rejected}");
         assert_eq!(
-            rejected["error"]["message"], "closing is a notification",
+            rejected["error"]["message"], "closing must be sent as a notification",
             "{rejected}"
         );
         assert_eq!(tokio::time::Instant::now(), before_fallback);

@@ -154,14 +154,14 @@ impl RunRegistry {
                 None | Some(CredentialState::Ended) => {
                     return Err(ErrorBody::new(
                         Reason::Unavailable,
-                        "the run for this relay credential is no longer available",
+                        "The run for this relay credential is no longer available",
                     ));
                 }
             }
             if tokio::time::timeout_at(deadline, changed).await.is_err() {
                 return Err(ErrorBody::new(
                     Reason::Unavailable,
-                    "the run for this relay credential is still starting; try again",
+                    "The run for this relay credential is still starting; retry after startup",
                 ));
             }
         }
@@ -246,7 +246,7 @@ impl RunRegistry {
             let run = runs.get_mut(id).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::NotFound,
-                    format!("agent {id} has no terminal to stop; nothing was sent"),
+                    format!("Agent {id} has no terminal to stop; no stop request was sent"),
                 )
             })?;
             if run.exit.is_some() || run.number != number {
@@ -465,7 +465,7 @@ impl RunRegistry {
                     return Err(ErrorBody::new(
                         Reason::Internal,
                         format!(
-                            "keeper {keeper} holds {} for another process",
+                            "Keeper {keeper} holds {} for another process",
                             held.agent_id
                         ),
                     ));
@@ -506,7 +506,7 @@ impl RunRegistry {
             let master = run.master.try_clone().map_err(|error| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    format!("could not copy the terminal of {id}: {error}"),
+                    format!("Could not duplicate the terminal for {id}: {error}"),
                 )
             })?;
             terminals.push((
