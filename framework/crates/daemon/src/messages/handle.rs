@@ -28,6 +28,11 @@ impl DeliveryHandle {
             .is_some_and(|delivery| !delivery.pasted)
     }
 
+    /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
+    pub(crate) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
+        self.still_to_type(prompt.number)
+    }
+
     /// Writes that a paste of `numbers` begins, in that order and named by the first, and returns
     /// those it may type: the ones still to be typed. Returns None where the table could not write
     /// it: nothing may be typed then, or a restart could type it again.

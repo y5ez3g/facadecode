@@ -123,6 +123,138 @@ fn a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice() {
     );
 }
 
+/// A child that waits for input of no known kind while its start prompt is still to be typed tells
+/// its creator once after 30 seconds, in the approved words, and keeps the prompt: the prompt is
+/// typed once the wait is answered (START-43, MSG-24).
+#[test]
+fn a_child_at_a_menu_of_no_kind_before_its_first_prompt_is_reported_once_and_keeps_the_prompt() {
+    let home = TestHome::new("notice-nokind");
+    // The child inherits the delayed tools startup, so its start prompt is still to be typed
+    // while it waits.
+    let boss = home.start_named_fake(
+        "boss",
+        &[("FAKECLI_STATUS", "1"), ("FAKECLI_MCP_DELAY_MS", "45000")],
+    );
+    let mut tools = McpTestClient::open(&home, &boss.id);
+    let started = start_child(&home, &mut tools, "child", Some("initial instruction"));
+    let address = started["id"].as_str().unwrap();
+    assert!(wait_for_screen_text(&home, address, "❯"));
+    let since = Instant::now();
+    // The CLI reports a wait without a kind, as a first-start menu that no rule knows.
+    submit(&home, address, "/fake block menu Which theme?");
+    let waiting = reaches(&home, "child", "waiting_for_you");
+    assert_eq!(waiting["tools_state"], "connecting", "{waiting}");
+    let kind = waiting["state_detail"]["kind"].as_str().unwrap_or("");
+    assert!(
+        !["permission", "question", "auth"].contains(&kind),
+        "{waiting}"
+    );
+    // A draft keeps delivery waiting, so the start prompt stays queued while the wait lasts.
+    home.run_facade_ok(&["type", address, "theme dialog draft"]);
+    assert!(wait_for_screen_text(&home, address, "theme dialog draft"));
+
+    let waits = || -> Vec<String> {
+        notices(&home)
+            .into_iter()
+            .filter(|text| text.contains("waits for"))
+            .collect()
+    };
+    assert!(
+        wait_until(secs(40), || !waits().is_empty()),
+        "{}",
+        home.daemon_log()
+    );
+    assert!(
+        since.elapsed() >= secs(30),
+        "reported too soon: {:?}",
+        waits()
+    );
+    let told = waits();
+    assert_eq!(told.len(), 1, "{told:?}");
+    let heading = format!(
+        "🔔 Facade (cannot reply) · child ({address}), which you started, waits for the person."
+    );
+    assert_eq!(told[0].lines().next(), Some(heading.as_str()), "{told:?}");
+    assert!(
+        told[0].contains(
+            "It has waited 30 seconds. Use `read_screen` to read its screen, then `press_keys` or \
+             `type_text` to respond."
+        ),
+        "{told:?}"
+    );
+
+    // Answered, the CLI takes input again, and the start prompt it kept is typed.
+    home.run_facade_ok(&["type", address, "--key", "Ctrl+C"]);
+    submit(&home, address, "/fake status idle");
+    assert!(
+        wait_until(secs(40), || {
+            home.submitted_messages()
+                .iter()
+                .any(|text| text.contains("initial instruction"))
+        }),
+        "{:?} {}",
+        home.submitted_messages(),
+        home.daemon_log()
+    );
+    assert_eq!(waits(), told);
+}
+
+/// A child idle at its own prompt is not waiting, and a wait of no known kind after the child's
+/// start prompt was typed notifies nobody (START-43).
+#[test]
+fn an_idle_child_and_a_menu_of_no_kind_after_the_first_prompt_notify_nobody() {
+    let home = TestHome::new("notice-nokind-later");
+    let boss = home.start_named_fake("boss", &[("FAKECLI_STATUS", "1")]);
+    let mut tools = McpTestClient::open(&home, &boss.id);
+    start_child(&home, &mut tools, "resting", Some("first task"));
+    let asking = start_child(&home, &mut tools, "asking", Some("first task"));
+    let typed = || {
+        home.submitted_messages()
+            .iter()
+            .filter(|text| text.contains("first task"))
+            .count()
+    };
+    assert!(
+        wait_until(LOADED_TIMEOUT, || typed() == 2),
+        "{:?}",
+        home.submitted_messages()
+    );
+    // At its own prompt after its turn, a child shows Done until it is looked at, then Idle.
+    let at_prompt = |name: &str| {
+        home.agent_from_watch(name)
+            .is_some_and(|agent| agent["state"] == "idle" || agent["state"] == "just_done")
+    };
+    for name in ["resting", "asking"] {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || at_prompt(name)),
+            "{:?}",
+            home.agent_from_watch(name)
+        );
+    }
+    submit(
+        &home,
+        asking["id"].as_str().unwrap(),
+        "/fake block menu Which branch?",
+    );
+    reaches(&home, "asking", "waiting_for_you");
+    let waits = || {
+        notices(&home)
+            .into_iter()
+            .filter(|text| text.contains("waits for"))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        !wait_until(secs(35), || !waits().is_empty()),
+        "{:?}",
+        waits()
+    );
+    assert!(
+        at_prompt("resting"),
+        "{:?}",
+        home.agent_from_watch("resting")
+    );
+}
+
 #[test]
 fn an_inbox_send_failure_reaches_the_managed_senders_inbox() {
     let home = TestHome::new("notice-sends");
