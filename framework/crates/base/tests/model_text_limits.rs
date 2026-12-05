@@ -60,10 +60,10 @@ fn model_texts_fit_client_limits() {
             let first = qualified.lines().next().unwrap();
             assert!(first.chars().count() <= 250, "{prefix}: {first}");
             assert!(first.contains(&format!(
-                "{prefix}send_message(to=<address>, reply_to=<message number>, text=<reply>)"
+                "{prefix}send_message(to=<address>, reply_to=its message number)"
             )));
-            assert!(first.contains("no address → reply in your terminal"));
-            assert!(first.ends_with("To wait for replies, end your turn."));
+            assert!(first.contains("with no address, reply in your terminal"));
+            assert!(first.ends_with("After sending, end your turn."));
         }
 
         let long = instructions::for_managed(
