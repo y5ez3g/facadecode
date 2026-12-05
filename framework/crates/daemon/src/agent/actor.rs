@@ -4720,6 +4720,7 @@ mod tests {
             per_char: Duration::from_millis(1),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            burst_end_key: None,
         };
         actor.typist = Typist::new(
             &actor.id,
@@ -4753,10 +4754,11 @@ mod tests {
         (actor, cli, settled)
     }
 
-    /// MSG-36, MSG-37: both Enters add a blank row. The erase includes both breaks and the next
+    /// MSG-36, MSG-37: Muse takes each Enter as a line break. A Backspace removes it before the next
+    /// Enter, three Enters go at most, the erase includes the last one's blank row, and the next
     /// message gets the empty composer.
     #[tokio::test(start_paused = true)]
-    async fn muse_retries_once_and_clears_both_added_blank_rows() {
+    async fn muse_removes_each_line_break_before_enter_and_erases_the_last() {
         // The PTY uses the real clock. Hold Tokio's clock until the test advances it.
         let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
         let blocked = tokio::task::spawn_blocking(move || {
@@ -4791,16 +4793,21 @@ mod tests {
         tokio::time::advance(Duration::from_millis(1781)).await;
         actor.type_next();
         assert!(actor.pending_delivery.is_none());
+        // A Backspace removes the line break before Enter goes again, which Muse also takes as a
+        // line break: the redraw shows the draft with one blank row again.
+        for _ in 0..2 {
+            tokio::time::advance(Duration::from_millis(1)).await;
+            actor.type_next();
+            issue_delivery(&mut actor).await;
+            expect_cli_input(&mut cli, b"\x7f\r");
+            replay_muse_output(&mut actor, &mut cli, &frames[123..124]).await;
+            assert_eq!(actor.read_screen_input().trailing_blank_rows, Some(1));
+            tokio::time::advance(Duration::from_millis(1781)).await;
+            actor.type_next();
+            assert!(actor.pending_delivery.is_none());
+        }
+        // Three Enters went.
         tokio::time::advance(Duration::from_millis(1)).await;
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-
-        // The retry adds a second blank row and puts the caret at its start.
-        let second_break = two_blank_rows.replace("\x1b[8;3H", "\x1b[9;3H");
-        replay_muse_output(&mut actor, &mut cli, &[second_break.as_bytes()]).await;
-        assert_eq!(actor.read_screen_input().trailing_blank_rows, Some(2));
-        tokio::time::advance(Duration::from_millis(1782)).await;
         actor.type_next();
         assert!(actor.pending_delivery.is_none());
         assert!(first.borrow().is_none());
@@ -4812,9 +4819,9 @@ mod tests {
             .as_ref()
             .expect("the draft is erasable");
         assert!(matches!(erase.kind, DeliveryWrite::Erase { .. }));
-        assert_eq!(erase.write.len(), 145);
+        assert_eq!(erase.write.len(), 144);
         issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &[0x7f; 145]);
+        expect_cli_input(&mut cli, &[0x7f; 144]);
         assert!(matches!(
             first.borrow().as_ref(),
             Some(Settled::Kept(message))
@@ -4827,8 +4834,7 @@ mod tests {
             &messages,
             Instant::now() + Duration::from_secs(5),
         );
-        // The first Backspace restores the recorded frame with a single blank row.
-        replay_muse_output(&mut actor, &mut cli, &frames[123..124]).await;
+        // The first Backspace removes the blank row, as recorded.
         replay_muse_output(&mut actor, &mut cli, &frames[153..]).await;
         assert_eq!(actor.read_screen_input().draft.as_deref(), Some("📨"));
         assert!(actor.pending_delivery.is_none() && next.borrow().is_none());
@@ -6097,6 +6103,7 @@ mod tests {
                 per_char: Duration::from_millis(console.per_char_ms),
                 records_above_bmp: console.records_above_bmp,
                 line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+                burst_end_key: None,
             }),
             messages.delivery_handle(),
         );
@@ -12462,12 +12469,7 @@ mod tests {
         write_automatic_submission(&mut actor, &mut cli).await;
 
         let before = actor.terminal.written();
-        let retry = actor
-            .typist
-            .paste_rule()
-            .unwrap()
-            .retry_submit_time()
-            .unwrap();
+        let retry = actor.typist.paste_rule().unwrap().retry_submit_time();
         tokio::time::pause();
         tokio::time::advance(retry + Duration::from_millis(10)).await;
         actor.type_next();
@@ -12514,12 +12516,7 @@ mod tests {
                 .original_is_current(&actor.terminal, &reading)
         );
         assert!(!actor.terminal.paste_is_last_composer_write());
-        let retry = actor
-            .typist
-            .paste_rule()
-            .unwrap()
-            .retry_submit_time()
-            .unwrap();
+        let retry = actor.typist.paste_rule().unwrap().retry_submit_time();
         tokio::time::pause();
         tokio::time::advance(retry + Duration::from_millis(10)).await;
         actor.type_next();

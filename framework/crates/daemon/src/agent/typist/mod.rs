@@ -3049,7 +3049,7 @@ impl Typist {
                         .trim_end_matches([' ', '\t'])
                         .ends_with(['\r', '\n']);
             }
-            return self.send_submission(batch);
+            return self.send_submission(batch, 0);
         }
         self.batch = Some(batch);
         // Where someone else's keys go first, the next output or their end looks again.
@@ -3070,8 +3070,9 @@ impl Typist {
         }
     }
 
-    fn send_submission(&mut self, batch: Batch) -> Step {
-        let mut write = Vec::new();
+    /// MSG-36: the submission key, after a Backspace for each line break earlier ones left.
+    fn send_submission(&mut self, batch: Batch, breaks: usize) -> Step {
+        let mut write = vec![0x7f; breaks];
         Key::Enter.write(false, &mut write);
         self.batch = Some(batch);
         crate::gate_for_test("message-enter");
@@ -3135,8 +3136,8 @@ impl Typist {
         let retry = if (!batch.draft.edited || restored) && batch.submissions < MAX_SUBMISSIONS {
             self.receipt
                 .as_ref()
-                .and_then(|receipt| receipt.arrived.zip(rule.retry_submit_time()))
-                .map(|(sent, time)| sent + time)
+                .and_then(|receipt| receipt.arrived)
+                .map(|sent| sent + rule.retry_submit_time())
         } else {
             None
         };
@@ -3157,19 +3158,20 @@ impl Typist {
                 }))
         {
             if batch.draft.is_same(reading) {
+                // An Enter that the CLI took as a line break left a blank row after the draft, with
+                // the caret at its start: Backspaces remove what the Enters added before the next.
+                let breaks = batch
+                    .draft
+                    .added_final_line_breaks(rule, reading, batch.submissions);
                 if retry.is_some_and(|retry| now >= retry)
+                    && (breaks.is_some() || rule.retries_unchanged_draft())
                     && (restored
+                        || breaks.is_some()
                         || !self.checks_paste_end(rule)
-                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven)
-                        || (batch.submissions == 1
-                            && batch.draft.added_final_line_breaks(
-                                rule,
-                                reading,
-                                batch.submissions,
-                            ) == Some(1)))
+                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven))
                 {
                     facade_base::perf_count!("typist.retry_submit", 1);
-                    return self.send_submission(batch);
+                    return self.send_submission(batch, breaks.unwrap_or_default());
                 }
             } else if !guarded && !batch.replaced && seen.after_write {
                 let until = now + RESPONSE_GRACE;
@@ -3651,8 +3653,20 @@ impl Stroke {
 
 /// A paste of `text`, between the paste brackets when `bracketed`. Its line breaks go
 /// as the `console`'s line break key where it has one. Otherwise they go as returns between the
-/// brackets, and as they are without brackets.
+/// brackets, and as they are without brackets. The console's burst end key follows the text.
 fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
+    write_paste_text(text, bracketed, console, bytes);
+    if let Some(key) = console.and_then(|console| console.burst_end_key) {
+        key.write_press(bytes);
+    }
+}
+
+fn write_paste_text(
+    text: &str,
+    bracketed: bool,
+    console: Option<ConsoleTyping>,
+    bytes: &mut Vec<u8>,
+) {
     let records = records_above_bmp(console);
     let line_break = console.and_then(|console| console.line_break);
     if !bracketed && line_break.is_none() {
@@ -3680,7 +3694,10 @@ fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, byte
 /// `console` takes it.
 fn paste_size(text: &str, console: Option<ConsoleTyping>) -> usize {
     let brackets = PASTE_START.len() + PASTE_END.len();
-    let size = brackets + text_size(text, records_above_bmp(console));
+    let burst_end = console
+        .and_then(|console| console.burst_end_key)
+        .map_or(0, |key| key.press_len());
+    let size = brackets + burst_end + text_size(text, records_above_bmp(console));
     let Some(key) = console.and_then(|console| console.line_break) else {
         // A line break goes as it is, or as one return between the brackets.
         return size;
@@ -4030,6 +4047,7 @@ mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+        burst_end_key: None,
     };
     #[test]
     fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
@@ -4137,6 +4155,7 @@ mod tests {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
+        burst_end_key: None,
     };
     /// Alt+Enter pressed: going down, then up.
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
@@ -4240,6 +4259,29 @@ mod tests {
         assert_eq!(terminal.write_all(), b"\r", "the whole message shows");
     }
 
+    /// MSG-33: a console rule's burst end key goes once, pressed, after the whole text and
+    /// its paste brackets, so the CLI ends its paste burst before Enter.
+    #[test]
+    fn the_burst_end_key_follows_the_text_as_one_press() {
+        let console = ConsoleTyping {
+            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+            ..CONSOLE
+        };
+        let right = b"\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_";
+        for bracketed in [true, false] {
+            let mut out = Vec::new();
+            write_paste("one\ntwo", bracketed, Some(console), &mut out);
+            assert!(
+                out.ends_with(right),
+                "{bracketed}: {:?}",
+                String::from_utf8_lossy(&out)
+            );
+            let mut without = Vec::new();
+            write_paste("one\ntwo", bracketed, Some(CONSOLE), &mut without);
+            assert_eq!(out[..out.len() - right.len()], without[..], "{bracketed}");
+        }
+    }
+
     /// The bytes a paste is counted are never fewer than it writes, with the paste brackets or
     /// without, for a CLI that reads console input records or not: line breaks alone, of each
     /// kind and together, blank lines, characters above U+FFFF alone and among the rest. Where a
@@ -4254,6 +4296,10 @@ mod tests {
             records_above_bmp: false,
             ..CONSOLE
         };
+        let burst_end = ConsoleTyping {
+            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+            ..CONSOLE
+        };
         let texts = [
             String::new(),
             "plain".into(),
@@ -4265,7 +4311,13 @@ mod tests {
             "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n".repeat(100),
         ];
         for text in &texts {
-            for console in [None, Some(CONSOLE), Some(records_only), Some(key_only)] {
+            for console in [
+                None,
+                Some(CONSOLE),
+                Some(records_only),
+                Some(key_only),
+                Some(burst_end),
+            ] {
                 let counted = paste_size(text, console);
                 for bracketed in [true, false] {
                     let mut out = Vec::new();
@@ -5734,6 +5786,105 @@ mod tests {
         assert!(terminal.write_all().is_empty());
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, first + Duration::from_secs(3), ANY);
+        assert_eq!(became(&post, number), TYPED);
+    }
+
+    /// MSG-36, MSG-37: an Enter that the CLI took as a line break is removed before the next one,
+    /// also for Qoder, which presses Enter only once over a draft left as it was. Three Enters go
+    /// at most, the deadline erases the draft with the blank row the last one added, and the
+    /// sender learns that the CLI took Enter as a line break (MSG-54).
+    #[test]
+    fn an_enter_taken_as_a_line_break_is_removed_before_the_next() {
+        for cli in ["fake", "qoder"] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let mut typist = typist_for(cli, &post);
+            let start = Instant::now();
+            let deadline = start + Duration::from_secs(30);
+            let (typing, number) = message(&post, "hello", deadline);
+            typist.deliver(typing);
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, start, ANY);
+            assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+            terminal.step(&mut typist, start, ANY);
+            let mut reading = input(InputState::Draft, Some("hello"));
+            reading.trailing_blank_rows = Some(0);
+            terminal.reading = reading.clone();
+            let mut entered =
+                terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+            terminal.step(&mut typist, entered, ANY);
+            reading.trailing_blank_rows = Some(1);
+            terminal.reading = reading;
+            let retry = facade_rules::find(cli)
+                .unwrap()
+                .unwrap()
+                .paste
+                .retry_submit_time();
+            for _ in 0..2 {
+                terminal.step(&mut typist, entered + retry - Duration::from_millis(1), ANY);
+                assert!(terminal.write_all().is_empty(), "{cli}");
+                entered += retry;
+                terminal.step(&mut typist, entered, ANY);
+                assert_eq!(terminal.write_all(), b"\x7f\r", "{cli}");
+                terminal.step(&mut typist, entered, ANY);
+                assert_eq!(became(&post, number), PENDING);
+            }
+            terminal.step(&mut typist, entered + retry, ANY);
+            assert!(
+                terminal.write_all().is_empty(),
+                "{cli}: three Enters at most"
+            );
+            terminal.step(&mut typist, deadline, ANY);
+            assert_eq!(
+                terminal.write_all(),
+                vec![0x7f; "hello ".len() + 1],
+                "{cli}"
+            );
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+            let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+            assert_eq!(
+                (delivery.reason, delivery.seen),
+                (
+                    Some(DeliveryFailure::SubmissionUnconfirmed),
+                    Some(DeliverySeen::LineBreak)
+                ),
+                "{cli}"
+            );
+        }
+    }
+
+    /// MSG-36: a CLI whose rule sets no retry time gets Enter again over its unchanged draft after
+    /// the default wait, and nothing is removed.
+    #[test]
+    fn a_rule_without_a_retry_time_presses_enter_again_after_the_default_wait() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let mut typist = typist_for("omp", &post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let (typing, number) = message(&post, "hello", deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = input(InputState::Draft, Some("hello"));
+        let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, first, ANY);
+        let retry = facade_rules::find("omp")
+            .unwrap()
+            .unwrap()
+            .paste
+            .retry_submit_time();
+        assert_eq!(retry, Duration::from_secs(1));
+        terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
+        assert!(terminal.write_all().is_empty());
+        terminal.step(&mut typist, first + retry, ANY);
+        assert_eq!(terminal.write_all(), b"\r");
+        terminal.step(&mut typist, first + retry, ANY);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, first + retry + Duration::from_millis(10), ANY);
         assert_eq!(became(&post, number), TYPED);
     }
 
@@ -9611,7 +9762,7 @@ mod tests {
         let mut terminal = Terminal::default();
         let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
         let retry = facade_rules::find("grok").unwrap().unwrap();
-        let retry = retry.paste.retry_submit_time().expect("Grok Build retries");
+        let retry = retry.paste.retry_submit_time();
         terminal.after_write = false;
         terminal.undrawn = true;
         terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
@@ -9636,7 +9787,7 @@ mod tests {
         let mut terminal = Terminal::default();
         let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
         let rule = facade_rules::find("grok").unwrap().unwrap();
-        let retry = rule.paste.retry_submit_time().unwrap();
+        let retry = rule.paste.retry_submit_time();
         terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
         terminal.step(&mut typist, first + Duration::from_millis(30), ANY);
         assert_eq!(became(&post, number), TYPED);
@@ -9744,12 +9895,24 @@ mod tests {
             .expect("kept, not withdrawn")
             .delivery;
         let said = facade_base::model::message::send_failure_text("m24", "#a1", &delivery, false);
-        assert_eq!(
-            said,
-            "Message m24 to #a1 failed.\nThe full message was entered. The submission key was \
-             pressed. Facade Framework could not confirm that the message was submitted. Check the \
-             recipient's terminal before resending."
-        );
+        let facts = "The full message was entered. The submission key was pressed.";
+        // MSG-54: what the input showed after Enter, where it is known, makes the reason.
+        match delivery.seen.and_then(DeliverySeen::words) {
+            Some(seen) => assert!(
+                said.starts_with(&format!(
+                    "Message m24 to #a1 failed.\nDelivery failed because submission to #a1's CLI \
+                     was not confirmed before the deadline ({seen}). {facts} "
+                )),
+                "{said}"
+            ),
+            None => assert_eq!(
+                said,
+                format!(
+                    "Message m24 to #a1 failed.\n{facts} Facade Framework could not confirm that \
+                     the message was submitted. Check the recipient's terminal before resending."
+                )
+            ),
+        }
     }
 
     /// MSG-37. When every Enter was swallowed and Grok Build drew nothing since, the deadline
