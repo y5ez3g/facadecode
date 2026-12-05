@@ -106,6 +106,7 @@ pub(super) fn build(
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let inherited_count = inherited.len();
     clean_inherited(&mut inherited);
+    facade_base::programs::replace_logon_variables(&mut inherited);
     let mut notes = Vec::new();
     if inherited.len() < inherited_count {
         notes.push(
@@ -307,6 +308,17 @@ fn remove(env: &mut BTreeMap<String, String>, name: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn net_57_a_run_has_the_daemon_s_ssh_variables_on_windows() {
+        let inherited = BTreeMap::from([("SSH_TTY".to_owned(), "the command's".to_owned())]);
+        let (env, _) = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        let expected = match SYSTEM {
+            System::Windows => std::env::var("SSH_TTY").ok(),
+            System::Unix => Some("the command's".to_owned()),
+        };
+        assert_eq!(env.get("SSH_TTY"), expected.as_ref());
+    }
 
     #[test]
     fn agent_environment_removes_session_state_and_preserves_user_settings() {
