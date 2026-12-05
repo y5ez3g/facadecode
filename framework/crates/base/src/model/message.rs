@@ -248,9 +248,12 @@ pub fn start_result_text_at(
         "{} ({agent_address}) has started.",
         display_name(&agent.name)
     )];
+    // START-44: for a CLI that has not finished starting, the agent's Error says why.
+    let not_ready =
+        agent.state_detail.as_ref().and_then(|detail| detail.reason) == Some(StateReason::NotReady);
     match (agent.tools_state, agent.tools_reason) {
         (ToolsState::Connecting, _) => lines.push("Its Facade tools are still connecting.".into()),
-        (ToolsState::Unavailable, Some(reason)) => lines.push(format!(
+        (ToolsState::Unavailable, Some(reason)) if !not_ready => lines.push(format!(
             "Its Facade tools are unavailable: {}.",
             agent
                 .state_detail
@@ -720,7 +723,7 @@ pub struct AgentDeliverStartResultArgs {
 
 #[cfg(test)]
 mod tests {
-    use super::super::agent::ToolsReason;
+    use super::super::agent::{StateDetail, ToolsReason};
     use super::*;
     use serde_json::json;
 
@@ -991,6 +994,31 @@ mod tests {
                  30 seconds of its start."
             )
         );
+        // START-44: an agent whose CLI has not finished starting says that, not its tools.
+        let not_started = ManagedAgent {
+            state: ManagedAgentState::Error,
+            state_detail: Some(StateDetail {
+                reason: Some(StateReason::NotReady),
+                ..Default::default()
+            }),
+            ..unavailable.clone()
+        };
+        let not_taken = delivery(
+            DeliveryStatus::Failure,
+            Some(DeliveryFailure::SubmissionUnconfirmed),
+            TextWritten::Full,
+            Some(false),
+            None,
+        );
+        let text = words(&not_started, not_taken);
+        assert_eq!(
+            text.lines().nth(1),
+            Some("Its Facade tools are unavailable.")
+        );
+        assert!(text.ends_with(
+            "The agent is in Error because its CLI showed nothing of what it is doing within \
+             30 seconds of its start. Read its screen to decide what to do next."
+        ));
         let result = Message {
             message_ref: None,
             from_machine_id: None,
