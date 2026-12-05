@@ -781,7 +781,7 @@ impl Reader<'_> {
         match (get("program"), get("command")) {
             (Some(_), Some(_)) => self.say_at(
                 field("program").map(|member| member.at),
-                "program conflicts with command. Keep program.".into(),
+                "program and command are both set. Remove command and keep program.".into(),
             ),
             (Some(value), None) => entry.program = self.text("program", Some(value)),
             (None, Some(value)) => {
@@ -1515,7 +1515,7 @@ mod tests {
                 conflict.problems,
                 [at(
                     column,
-                    "clis.tool.program conflicts with command. Keep program."
+                    "clis.tool.program and command are both set. Remove command and keep program."
                 )]
             );
         }

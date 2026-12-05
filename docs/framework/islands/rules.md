@@ -211,6 +211,8 @@ read every rule file, so a release never carries one that fails its checks.
   These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
+  A `program`/`command` conflict names the entry's `program` field and asks to remove `command`,
+  keeping `program`. Its existing source location precedes the field path when available.
   `Entry::resolve_program` uses its effective environment and working folder.
   `Entry::resolve_program_from_login_shell` takes what the login shell reads when that
   environment came from it, so a program not on its PATH says so and then that hint. Either one
