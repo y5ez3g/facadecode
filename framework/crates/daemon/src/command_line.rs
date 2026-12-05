@@ -125,6 +125,16 @@ fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
 }
 
 impl Configured {
+    /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
+    /// session, which the CLI still gets at start (START-64).
+    pub(crate) fn saved_options(&self) -> LaunchOptions {
+        let mut options = self.options.clone();
+        if let Some(rule) = self.rule {
+            options.args = rule.replayable(&options.args);
+        }
+        options
+    }
+
     /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
     /// (a worktree it asks for: SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry
     /// or its type names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45).

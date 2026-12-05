@@ -235,7 +235,9 @@ pub fn start_managed_launch_command(
 /// The command line that resumes session `id` of `rule`'s CLI, in order: the program, the resume
 /// arguments, the rule's arguments, YOLO's, the arguments that have the CLI report its session,
 /// those that give Facade Framework's tools and carry what the tools and YOLO add to its settings, then the
-/// person's saved `words`, which join Facade Framework's hooks and settings as a start's do.
+/// person's saved `words`, which join Facade Framework's hooks and settings as a start's do. The
+/// saved words leave out the CLI's own choice of a session, as an earlier version saved it
+/// (START-64).
 /// See [`start_managed_launch_command`] for `session`, `server`, `environment` and `policy`.
 /// Returns `None` for a rule that does not resume sessions.
 pub fn resume_managed_launch_command(
@@ -248,6 +250,7 @@ pub fn resume_managed_launch_command(
     policy: LaunchPolicy<'_>,
 ) -> Option<CommandLine> {
     let resume = rule.resume_args(id)?;
+    let words = &rule.replayable(words);
     let mut notes = Notes::new(rule, environment, policy);
     let (mut wiring, launch_env, tools, uses_run_credential) =
         wire(rule, words, server, environment, policy, Some(id));
