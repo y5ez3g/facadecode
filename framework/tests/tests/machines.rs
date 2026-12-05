@@ -4434,6 +4434,66 @@ mod authorization {
         );
     }
 
+    /// SEC-36: a default remove of a machine that an add with a password gave this machine's key
+    /// says that the key stays there and names the command that revokes it; run there, that
+    /// command revokes it.
+    #[test]
+    fn sec_36_a_default_remove_names_the_command_that_revokes_this_machine_s_key_there() {
+        let local = TestHome::new("key-note-laptop");
+        let remote = TestHome::new("key-note-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        let added = local
+            .command(&test_binaries().facade)
+            .env(
+                "FACADE_TEST_SSH_HOST_KEYS",
+                local.folder().join("ssh-host-keys"),
+            )
+            .args([
+                "machine",
+                "add",
+                "--home",
+                remote.path.to_str().unwrap(),
+                "devbox",
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "Removed the saved connection to devbox.\n"
+        );
+        let warning = stderr(&removed);
+        assert_eq!(
+            warning,
+            format!(
+                "Warning: devbox still has SSH authorization for this machine.\n  Tip: Run \
+                 'facade machine remove {local_id}' on devbox to revoke it.\n"
+            )
+        );
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let command: Vec<_> = warning
+            .split_once("Run 'facade ")
+            .and_then(|(_, rest)| rest.split_once("' on devbox"))
+            .unwrap()
+            .0
+            .split(' ')
+            .collect();
+        let revoked = remote.run_facade(&command);
+        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
+        assert_eq!(stdout(&revoked), "No saved connection to laptop.\n");
+        assert!(revoked.stderr.is_empty(), "{}", stderr(&revoked));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
     #[test]
     fn bidirectional_remove_confirms_peer_identity_before_revoking_remote_authorization() {
         let local = TestHome::new("remove-laptop");
