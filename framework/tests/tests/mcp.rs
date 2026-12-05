@@ -241,8 +241,8 @@ sleep 120
         let refused = &reply["result"]["structuredContent"];
         assert_eq!(
             refused["message"],
-            "Facade restarted and no longer recognizes this MCP connection. Reopen Facade's MCP \
-             server in this CLI (in Qoder: /mcp reload), or restart the agent with \
+            "Facade Framework restarted and no longer recognizes this MCP connection. Reload its \
+             MCP server in the CLI (Qoder: /mcp reload), or restart the agent with \
              'facade stop AGENT' and 'facade resume -d AGENT'."
         );
         assert_eq!(
@@ -1043,7 +1043,7 @@ fn a_long_screen_is_complete_and_inline() {
         no_terminal["message"]
             .as_str()
             .unwrap()
-            .contains("Guest without a terminal"),
+            .contains("guest with no terminal"),
         "{no_terminal}"
     );
 
@@ -1426,7 +1426,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             "  ",
             "fake",
-            "the prompt cannot go as a message: text is blank",
+            "The prompt cannot be sent as a message: text is blank",
         ),
         (
             "hi",
@@ -1436,7 +1436,8 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             lines.as_str(),
             "fake",
-            "the prompt cannot go as a message: text has 600 lines; a message carries at most 540",
+            "The prompt cannot be sent as a message: text has 600 lines; a message carries at \
+             most 540",
         ),
     ] {
         let refused = home.start_with_prompt("never-started", cli, prompt, &[]);

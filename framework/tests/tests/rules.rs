@@ -100,7 +100,7 @@ fn a_program_or_folder_that_cannot_be_used_is_refused_and_a_relative_folder_too(
         no_folder.as_str(),
         &home.path_with_test_programs(),
     );
-    let gone = format!("the folder {no_folder} does not exist");
+    let gone = format!("The folder {no_folder} does not exist");
     for refused in [program, named] {
         assert_eq!(
             (error_reason(&refused), refused["error"]["message"].as_str()),

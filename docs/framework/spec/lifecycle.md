@@ -462,15 +462,11 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    `framework/crates/daemon/src/operations.rs` `Daemon::rename` gives the Facade Extension a default name. Effect:
    the Shell cannot ask for a new default name. Options: pass blank names through; or keep the refusal and say so
    in help.
-4. **Refusal wording.** A scope stop and a resume refuse a model with "only a person can change machine
+4. **Refusal wording.** A scope stop and a resume refuse a model with "Only a person can change machine
    connections" (`framework/crates/daemon/src/network_operations.rs` `require_person`, called by
    `framework/crates/daemon/src/service.rs` `Daemon::stop_selection` and `framework/crates/daemon/src/resume.rs`
    `Daemon::api_resume`). The MCP tools never send these calls, so only raw API clients see it. Options: a message
    per operation.
-5. **"Facade" in error text.** `framework/crates/daemon/src/lifecycle/takeover.rs` `upgrading` ("a newer Facade is
-   taking over ... once Facade answers again") and `framework/crates/daemon/src/operations.rs` `Daemon::resume`
-   ("Facade is exiting", "so Facade cannot resume it") and `Daemon::start_in` ("Facade is exiting") use the old
-   name. Options: say Facade Framework, as #125 did elsewhere.
 6. **Data kept with no end.** `agents-*.json` result files (`framework/crates/daemon/src/mcp/result_files.rs`
    `clean_results`), `agent_removals` rows (`framework/crates/daemon/src/store/mod.rs` `Store::delete_listed`) and
    the generation folders of `framework/startup/` (`framework/crates/base/src/platform/startup.rs` removes only a

@@ -944,7 +944,8 @@ fn reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones() {
     let stopped_error = stderr(&stopped);
     assert!(
         stopped_error.starts_with("error: Could not connect to machine \"gpu\": ")
-            && stopped_error.contains("Could not connect to gpu at gpu: SSH rejected the login.")
+            && stopped_error
+                .contains("Could not connect to gpu at gpu: SSH authentication failed.")
             && stopped_error.ends_with("Run 'facade machine list' to check machine status.\n"),
         "{stopped_error}"
     );
@@ -1129,7 +1130,7 @@ fn list_agents_answers_in_time_when_a_machine_never_answers() {
     assert_eq!(row("gpu")["status"], "timed_out", "{listed}");
     assert_eq!(
         row("gpu")["error"],
-        "the machine did not answer within the call's time",
+        "The machine did not respond before the request deadline",
         "{listed}"
     );
 }
@@ -1257,8 +1258,8 @@ fn status_wakes_saved_machines_without_installing() {
 
 /// What a refusal says installs Facade Framework on a machine that has none.
 #[cfg(unix)]
-const INSTALLS_IT: &str = "Starting an agent there over a direct connection installs it, as does \
-                           adding the machine directly with 'facade machine add'.";
+const INSTALLS_IT: &str = "Start an agent there over a direct connection, or use the CLI command \
+                           'facade machine add' to install it.";
 
 /// A query that names a machine wakes it with the Facade Framework it has and installs nothing:
 /// `list --machine` and `resume --machine` list an older build as it is, and for a machine
@@ -1345,7 +1346,7 @@ fn a_query_that_names_a_machine_installs_nothing() {
         assert_eq!(refused.status.code(), Some(1), "{command:?}: {said}");
         assert!(
             said.starts_with("error: Facade Framework is not installed on ")
-                && said.ends_with(&format!(", and nothing was installed. {INSTALLS_IT}\n")),
+                && said.ends_with(&format!("; nothing was installed. {INSTALLS_IT}\n")),
             "{command:?}: {said}"
         );
         assert!(missing.hello_result().is_none());
@@ -1473,7 +1474,7 @@ fn a_start_through_another_machine_installs_nothing_behind_it() {
     assert!(
         said.starts_with(
             "error: Could not start \"fake\" on provider. Facade Framework is not installed on "
-        ) && said.contains(&format!(", and nothing was installed. {INSTALLS_IT}"))
+        ) && said.contains(&format!("; nothing was installed. {INSTALLS_IT}"))
             && !said.contains("download"),
         "{said}"
     );
@@ -5889,7 +5890,7 @@ fn a_remote_childs_first_prompt_result_reaches_its_creator_once() {
     assert_eq!(error_reason(&refused), "refused", "{refused}");
     assert_eq!(
         refused["error"]["message"],
-        "the start result does not belong to the forwarding machine and local recipient",
+        "The start result does not belong to the forwarding machine and local recipient",
         "{refused}"
     );
 
@@ -6255,7 +6256,10 @@ fn a_forwarded_attach_maps_live_peer_changes_and_watch_end() {
         .read_message()
         .expect("the unadmitted session is refused");
     assert_eq!(refused["id"], 8, "{refused}");
-    assert_eq!(refused["error"]["message"], "send hello first", "{refused}");
+    assert_eq!(
+        refused["error"]["message"], "Send hello before other requests",
+        "{refused}"
+    );
     drop(invalid);
     wait_for_route(&middle, &origin_id, &[&origin_id]);
     println!(
@@ -7714,7 +7718,7 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
     assert_eq!(repair["message"], "SSH authentication failed.");
     assert_eq!(
         needs_login["ssh_error"],
-        "Could not connect to lookout-host at third: SSH rejected the login. \
+        "Could not connect to lookout-host at third: SSH authentication failed. \
          Run 'facade machine add' again with the same address and SSH options. \
          If you used '--home' the first time, use it again.",
     );

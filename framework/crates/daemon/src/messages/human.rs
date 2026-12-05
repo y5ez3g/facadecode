@@ -15,7 +15,7 @@ pub(crate) fn human_result(send: SendOutcome) -> Result<SendOutcome, SendFailure
     }
     let mut error = ErrorBody::new(
         Reason::Unavailable,
-        "the message was kept and its window delivery outcome is unknown",
+        "The message was saved, but delivery to the window is unconfirmed",
     );
     error.data.unavailable = Some(Unavailable {
         execution: ExecutionOutcome::OutcomeUnknown,

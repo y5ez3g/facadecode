@@ -338,7 +338,7 @@ impl Reason {
     }
 }
 
-/// Formats the message and reason: `no agent a9; nothing was done; no agents are listed (not_found)`.
+/// Formats the message and reason: `no agent a9; the request was not executed; no agents are listed (not_found)`.
 impl fmt::Display for ErrorBody {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ErrorBody { message, data, .. } = self;

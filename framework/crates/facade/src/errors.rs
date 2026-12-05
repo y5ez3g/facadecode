@@ -27,7 +27,7 @@ use serde::de::DeserializeOwned;
 use crate::single_line;
 
 /// The service's refusal of a machine reference that names no machine.
-const NO_MACHINE: &str = "no machine matches that address";
+const NO_MACHINE: &str = "No machine matches that address";
 
 /// How the service begins its refusal where SSH found no `facade` on the other machine.
 const NO_FACADE: &str = "SSH could not find facade on ";
@@ -455,7 +455,9 @@ pub(crate) fn start_failed(
     let reason = body.map(|body| body.data.reason.as_str());
     let (operation, detail) = match (branch, reason) {
         (Some(branch), Some(reason)) if is_worktree_failure(branch, reason, &diagnostic) => {
-            let detail = if diagnostic == format!("a branch named {branch} already exists") {
+            let detail = if diagnostic
+                == format!("Branch {branch} already exists; use a new branch name")
+            {
                 format!("Branch {} already exists.", quoted(branch))
             } else if let Some(folder) = diagnostic.strip_suffix(" is not in a Git repository") {
                 format!("{folder} is not a Git repository.")
@@ -479,11 +481,11 @@ pub(crate) fn start_failed(
 fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
     reason == "worktree_failed"
         || (reason == "invalid_argument"
-            && (diagnostic == format!("a branch named {branch} already exists")
+            && (diagnostic == format!("Branch {branch} already exists; use a new branch name")
                 || diagnostic.ends_with(" is not in a Git repository")
                 || diagnostic.ends_with(" has no commits yet")
-                || diagnostic.starts_with("invalid branch name ")
-                || diagnostic.ends_with(" must name the new branch directly")))
+                || diagnostic.starts_with("Invalid branch name ")
+                || diagnostic.ends_with(" must be the literal name of the new branch")))
 }
 
 /// A start's program missing from the PATH, and where that PATH came from the login shell, which
@@ -498,7 +500,7 @@ fn not_on_path(missing: ProgramNotOnPath) -> String {
 
 fn start_detail(diagnostic: &str) -> String {
     if let Some(folder) = diagnostic
-        .strip_prefix("the folder ")
+        .strip_prefix("The folder ")
         .and_then(|text| text.strip_suffix(" does not exist"))
     {
         return format!("Working directory {} does not exist.", quoted(folder));
@@ -791,7 +793,7 @@ fn agent_refusal(
             if !agent.resumable
                 && (diagnostic.contains("no recorded session")
                     || diagnostic.contains("no session to resume")
-                    || diagnostic.contains("no saved session")
+                    || diagnostic.contains("No saved session")
                     || diagnostic.contains("was not started by a CLI rule")
                     || diagnostic.contains("is a custom program")) =>
         {
@@ -1220,11 +1222,16 @@ fn settings(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// A service's message without the clause meant for models: "nothing was done".
+/// The clause a service adds for models when it refuses a request, in its words and in an older
+/// build's.
+const NOT_EXECUTED: [&str; 2] = ["the request was not executed", "nothing was done"];
+
+/// A service's message without the clause meant for models.
 pub(crate) fn service_words(message: &str) -> String {
     message
+        .replace("; the request was not executed. ", ". ")
         .split("; ")
-        .filter(|clause| *clause != "nothing was done")
+        .filter(|clause| !NOT_EXECUTED.contains(clause))
         .collect::<Vec<_>>()
         .join("; ")
 }

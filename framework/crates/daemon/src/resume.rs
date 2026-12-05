@@ -119,7 +119,7 @@ impl ResumeCandidate {
             wire::ResumeTarget::Session { cli, session, .. } => format!("{cli}:{session}"),
             wire::ResumeTarget::Selector { .. } => {
                 return Err(ErrorBody::invalid_argument(
-                    "expected an exact resume candidate",
+                    "Expected an exact resume target",
                 ));
             }
         };
@@ -169,7 +169,7 @@ impl Daemon {
         };
         if forwarded && (reachable || machine.is_some()) {
             return Err(ErrorBody::invalid_argument(
-                "a forwarded resume list needs local scope",
+                "A forwarded resume list needs local scope",
             ));
         }
         let named_records = machine.is_some() && request.folder.is_none();
@@ -566,7 +566,7 @@ impl Daemon {
         if let Some(id) = exact_machine.as_ref().filter(|id| *id != &self.machine_id) {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded resume needs this machine",
+                    "A forwarded resume needs this machine",
                 ));
             }
             if !crate::network::is_uuid_v4(id) {
@@ -616,7 +616,7 @@ impl Daemon {
                     || !Path::new(&folder).is_absolute()
                 {
                     return Err(ErrorBody::invalid_argument(
-                        "resume needs a full session ID and an absolute folder",
+                        "resume requires a full session ID and an absolute folder path",
                     ));
                 }
                 (
@@ -678,7 +678,7 @@ impl Daemon {
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded resume needs this machine",
+                    "A forwarded resume needs this machine",
                 ));
             }
             let target = self.remote_resume_target(caller, id, &args.target).await?;
@@ -731,7 +731,7 @@ impl Daemon {
                 }
             }
         } else {
-            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
+            Err(ErrorBody::new(Reason::NotFound, "Expected a saved session"))
         };
         let session_selector = exact_session
             .as_ref()
@@ -795,7 +795,7 @@ impl Daemon {
             if matches.len() > 1 {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    format!("{input} names several saved sessions"),
+                    format!("{input} matches multiple saved sessions"),
                 );
                 for (_, item) in matches {
                     error.data.candidates.push(item.address.clone());
@@ -815,7 +815,7 @@ impl Daemon {
             (Ok(agent), Some(session)) => {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    format!("{input} names an agent and a saved session"),
+                    format!("{input} matches both an agent and a saved session"),
                 );
                 error.data.sessions.push(session_match(&session));
                 error.data.candidates = vec![self.agent_address(&agent)?, session.address];
@@ -871,7 +871,7 @@ impl Daemon {
             {
                 return Err(ErrorBody::new(
                     Reason::SessionNotFound,
-                    format!("no saved session {input} is in that folder"),
+                    format!("No saved session {input} was found in that folder"),
                 ));
             }
             (Err(error), _) => return Err(error),
@@ -941,7 +941,7 @@ impl Daemon {
                 Ok(agent)
             }
             AgentAddress::Qualified { .. } => Err(ErrorBody::invalid_argument(
-                "the agent address names a different machine",
+                "The agent address names a different machine",
             )),
         }
     }
@@ -1022,7 +1022,7 @@ impl Daemon {
         if sessions.len() > 1 || (agent.is_ok() && !sessions.is_empty()) {
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
-                format!("{input} names multiple resume targets"),
+                format!("{input} matches multiple resume targets"),
             );
             if let Ok(agent) = agent {
                 error.data.candidates.push(self.agent_address(&agent)?);
@@ -1049,7 +1049,7 @@ impl Daemon {
                 if error.data.reason == Reason::NotFound {
                     ErrorBody::new(
                         Reason::SessionNotFound,
-                        format!("no saved session {input} is in that folder"),
+                        format!("No saved session {input} was found in that folder"),
                     )
                 } else {
                     error
@@ -1093,7 +1093,7 @@ impl Daemon {
         let reply = tokio::select! {
             biased;
             () = wait.cancel.requested() => {
-                return Err(ErrorBody::new(Reason::Cancelled, "the resume call was cancelled"));
+                return Err(ErrorBody::new(Reason::Cancelled, "The resume call was cancelled"));
             }
             result = forwarding => result?,
         };
@@ -1102,7 +1102,7 @@ impl Daemon {
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)
         {
             return Err(ErrorBody::refused(
-                "the machine returned a different resume target",
+                "The machine returned a different resume target",
             ));
         }
         result.agent.address =

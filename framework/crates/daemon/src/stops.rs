@@ -125,16 +125,15 @@ impl Daemon {
         if cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
-                "the stop was cancelled before it ran",
+                "The stop was cancelled before execution",
             ));
         }
         if agent.is_closed() {
             return Err(agent_stopped(agent.id()));
         }
-        let work = self
-            .lifecycle
-            .begin(Work::Stop)
-            .ok_or_else(|| ErrorBody::new(Reason::Unavailable, "Facade is exiting"))?;
+        let work = self.lifecycle.begin(Work::Stop).ok_or_else(|| {
+            ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
+        })?;
         let Some((ticket, accepted, new)) = agent.accept_stop() else {
             let address = self.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(

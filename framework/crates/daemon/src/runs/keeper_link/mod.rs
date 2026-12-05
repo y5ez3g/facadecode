@@ -93,7 +93,7 @@ impl StartReservation {
         let keeper = self.link.wait_ready(true).await.ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
-                "the keeper did not become ready within 10 seconds; the agent was not started",
+                "The keeper was not ready within 10 seconds; the agent was not started",
             )
         })?;
         *self.keeper.lock().unwrap() = Some(keeper);
@@ -194,7 +194,7 @@ impl KeeperLink {
                     keeper.fence();
                     Err(ErrorBody::new(
                         Reason::Unavailable,
-                        format!("could not keep {id}'s terminal: {error}"),
+                        format!("Could not keep {id}'s terminal: {error}"),
                     ))
                 }
                 Ok(copy) => {
@@ -254,9 +254,7 @@ impl KeeperLink {
         let keeper = self.wait_ready(false).await.ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
-                format!(
-                    "the keeper did not become ready within 10 seconds; {id} was not stopped yet"
-                ),
+                format!("The keeper was not ready within 10 seconds; {id} was not stopped"),
             )
         })?;
         let Some((was_stopping, process)) = self.runs.request_stop(id, run)? else {
@@ -624,7 +622,7 @@ impl KeeperLink {
                 Phase::Ready(keeper) => Some(Arc::clone(keeper)),
                 _ => None,
             })
-            .ok_or_else(|| ErrorBody::new(Reason::Unavailable, "the keeper is not connected"))
+            .ok_or_else(|| ErrorBody::new(Reason::Unavailable, "The keeper is not connected"))
     }
 
     async fn terminal(keeper: &KeeperClient, held: &HeldAgent) -> Result<PtyMaster, ErrorBody> {

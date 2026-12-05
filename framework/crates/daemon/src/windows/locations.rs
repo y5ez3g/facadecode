@@ -122,7 +122,7 @@ async fn look_at(folder: &str) -> (Vec<WorkingLocation>, Option<String>) {
     if !Path::new(&opened).is_dir() {
         return (
             Vec::new(),
-            Some(format!("the folder {folder} cannot be read")),
+            Some(format!("The folder {folder} cannot be read")),
         );
     }
     let as_folder = plain_folder(&opened);
@@ -132,7 +132,7 @@ async fn look_at(folder: &str) -> (Vec<WorkingLocation>, Option<String>) {
         Err(error) => (
             vec![as_folder],
             Some(format!(
-                "could not read the Git worktrees of {folder}: {error}"
+                "Could not read the Git worktrees of {folder}: {error}"
             )),
         ),
     }
@@ -282,7 +282,7 @@ impl std::fmt::Display for GitError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Missing => f.write_str("Git is not installed"),
-            Self::NotARepository => f.write_str("it is not in a Git repository"),
+            Self::NotARepository => f.write_str("The folder is not in a Git repository"),
             Self::Failed(words) => f.write_str(words),
             Self::TimedOut(limit) => {
                 write!(f, "Git did not answer within {} seconds", limit.as_secs())
@@ -323,7 +323,7 @@ impl<'a> Git<'a> {
                 return Err(GitError::Missing);
             }
             Ok(Err(error)) => {
-                return Err(GitError::Failed(format!("could not run Git: {error}")));
+                return Err(GitError::Failed(format!("Could not run Git: {error}")));
             }
             Err(_) => return Err(GitError::TimedOut(limit)),
         };
@@ -368,7 +368,7 @@ impl<'a> Git<'a> {
     async fn require_new_branch(self, branch: &str) -> Result<(), ErrorBody> {
         if self.has_branch(branch).await {
             return Err(ErrorBody::invalid_argument(format!(
-                "a branch named {branch} already exists"
+                "Branch {branch} already exists; use a new branch name"
             )));
         }
         Ok(())
@@ -398,7 +398,7 @@ impl Creations {
             .await
             .map_err(|_| {
                 worktree_failed(format!(
-                    "another worktree was being created in {} for {} seconds",
+                    "Another worktree is being created in {}; the {}-second wait expired",
                     parent.display(),
                     TURN_LIMIT.as_secs()
                 ))
@@ -443,10 +443,10 @@ async fn check_source_folder(source: &Path) -> Result<(), ErrorBody> {
             "{shown} is not a folder"
         ))),
         Err(error) if error.kind() == ErrorKind::NotFound => Err(ErrorBody::invalid_argument(
-            format!("the folder {shown} does not exist"),
+            format!("The folder {shown} does not exist"),
         )),
         Err(error) => Err(ErrorBody::invalid_argument(format!(
-            "could not read the folder {shown}: {error}"
+            "Could not read the folder {shown}: {error}"
         ))),
     }
 }
@@ -469,7 +469,7 @@ impl<'a> Repository<'a> {
             Err(GitError::NotARepository) => return Err(outside()),
             Err(error) => {
                 return Err(worktree_failed(format!(
-                    "could not create a worktree from {shown}: {error}"
+                    "Could not create a worktree from {shown}: {error}"
                 )));
             }
         };
@@ -495,17 +495,17 @@ impl<'a> Repository<'a> {
             .run(&["check-ref-format", "--branch", branch], READ_LIMIT)
             .await
             .map_err(|error| {
-                ErrorBody::invalid_argument(format!("invalid branch name {branch:?}: {error}"))
+                ErrorBody::invalid_argument(format!("Invalid branch name {branch:?}: {error}"))
             })?;
         if name.lines().next() != Some(branch) {
             return Err(ErrorBody::invalid_argument(format!(
-                "{branch:?} must name the new branch directly"
+                "{branch:?} must be the literal name of the new branch"
             )));
         }
         let destination = self.parent.join(branch);
         if !branch.split('/').all(facade_base::files::valid_folder_name) {
             return Err(worktree_failed(format!(
-                "the worktree path {} contains a folder name this machine does not support",
+                "The worktree path {} contains a folder name this machine does not support",
                 destination.display()
             )));
         }
@@ -515,7 +515,7 @@ impl<'a> Repository<'a> {
     async fn check_available(&self, branch: &str, destination: &Path) -> Result<(), ErrorBody> {
         self.git.require_new_branch(branch).await?;
         let shown = destination.display();
-        let taken = || worktree_failed(format!("the worktree path {shown} is already in use"));
+        let taken = || worktree_failed(format!("The worktree path {shown} is already in use"));
         if registered_at(destination, &self.registered) {
             return Err(taken());
         }
@@ -524,7 +524,7 @@ impl<'a> Repository<'a> {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(worktree_failed(format!(
-                    "could not use the worktree path {shown}: {error}"
+                    "Could not use the worktree path {shown}: {error}"
                 )));
             }
         }
@@ -543,7 +543,7 @@ impl<'a> Repository<'a> {
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => {
                     return Err(worktree_failed(format!(
-                        "could not use the worktree parent {shown}: {error}"
+                        "Could not use the worktree parent {shown}: {error}"
                     )));
                 }
             }
@@ -676,7 +676,7 @@ fn partial_failure(destination: &str, error: &GitError, kept: Kept) -> ErrorBody
         }
     };
     let mut failure = worktree_failed(format!(
-        "could not create the worktree {destination}: {error}{left}"
+        "Could not create worktree {destination}: {error}{left}"
     ));
     if kept.branch.is_some() || kept.path.is_some() {
         failure.data.kept = Some(kept);
@@ -955,7 +955,7 @@ mod tests {
             (again.data.reason, again.message.as_str()),
             (
                 Reason::InvalidArgument,
-                "a branch named aaron/review-api already exists"
+                "Branch aaron/review-api already exists; use a new branch name"
             )
         );
         // The legacy prefix produced this folder for a different branch. A new start keeps its
