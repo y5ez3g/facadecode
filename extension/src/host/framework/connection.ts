@@ -290,7 +290,7 @@ class Link implements FrameworkLink {
 				return { kind: 'wait', reason: error.english };
 			}
 			if (error instanceof DaemonError && error.reason === 'invalid_argument' && error.code === -32602) {
-				throw incompatible('The running Facade Framework did not accept daemon API v1. Use compatible Facade Framework builds for the editor, Shell and participating SSH endpoints. ' + error.english, error);
+				throw incompatible('The running version of Facade Framework does not support daemon API v1. Please use compatible versions of Facade Framework in the editor, CLI, and connected SSH machines. ' + error.english, error);
 			}
 			throw error;
 		} finally {

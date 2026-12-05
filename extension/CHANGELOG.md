@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Explain each `facade.json` setting more clearly when you hover over it.
+  ([#137](https://github.com/y5ez3g/facadecode/pull/137))
 - Show what went wrong and what to do next in error messages. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
 
 - **Auto** shows the agents working in this workspace's folders and their worktrees, and the agents pinned in it.
