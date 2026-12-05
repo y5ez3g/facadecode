@@ -316,7 +316,7 @@ cargo run --release -p facade-scenarios --bin facade-stress -- --suite core --bi
 cargo run --release -p facade-scenarios --bin facade-stress -- --suite scale --bin-dir <install>/framework/bin --out <dir> --r3-cooldown 600
 cargo run --release -p facade-scenarios --bin facade-stress -- --suite stress --bin-dir <install>/framework/bin --out <dir>
 # Remote and cold-connect cells, from a manifest of routes
-cargo run --release -p facade-scenarios --bin facade-perf-remote -- <manifest.json> --out <dir>
+cargo run --release -p facade-scenarios --bin facade-perf-remote -- --manifest <manifest.json> --out <dir> --cells <cells>
 # Lab machines: users, builds, installs, fixed-delay routes
 sh scripts/perf/lab.sh <lab.env> <command>
 ```
@@ -324,6 +324,27 @@ sh scripts/perf/lab.sh <lab.env> <command>
 Each run writes `samples.jsonl`, `summary.json`, `table.md` and `manifest.json` (build, package hash, machine
 role, hardware, load, round trips, CLI versions). `--summarize <dir>` and `--compare <summary> <baseline>`
 recompute and compare.
+
+#### Cold connect against a baseline
+
+`facade-perf-remote --cells s4-empty` repeats the comparison in
+[Saved Unix cold connect in 0.0.4](#saved-unix-cold-connect-in-004). Each route of the manifest runs one build,
+and the first route is the baseline; `framework/scripts/perf/cold-connect.example.json` compares two. A route's
+initiating home and the remote home it reaches run the same build and no agent: install each build in its own
+test home with `lab.sh install` or `lab.sh install-release`, then save the route in it with
+`facade machine add --home <remote home>`, which installs that build there (SHELL-19). The cell runs alone. Each
+round takes one pair on every route, and every other round reverses their order, so the builds share each period of
+the network.
+
+On the fixed-delay route, `lab.sh delay setup` creates the namespace and `lab.sh delay <rtt>` sets each round trip.
+The routes give the same value as `delay_rtt_ms`, and the run refuses to start unless the measured round trip
+matches it. A public route uses the same manifest without `delay_rtt_ms`, run once from each end.
+
+The run writes `cold.json` and `cold.md` beside its samples. For each build they give the extra time over the
+control at p50 and p95 with their 95% intervals, the extra less the session's TCP round trip, and the medians of
+the control and the listing. For each later build they give the saving against the baseline over the pairs of
+the same round, as the median and its 95% interval. These are the columns of the 0.0.4 tables.
+`facade-perf-remote --summarize <dir>` writes both files again from a finished run.
 
 #### Real-CLI relay
 

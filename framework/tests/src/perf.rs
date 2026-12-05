@@ -394,8 +394,8 @@ fn binomial_cdf(n: usize, p: f64) -> Vec<f64> {
         .collect()
 }
 
-/// p50, p95, p99, mean, min, max and the intervals of p50 and p95.
-fn distribution(mut values: Vec<f64>) -> Value {
+/// p50, p95, p99, mean, min, max and the intervals of p50 and p95 of the finite `values`.
+pub fn distribution(mut values: Vec<f64>) -> Value {
     values.retain(|value| value.is_finite());
     values.sort_by(f64::total_cmp);
     if values.is_empty() {
