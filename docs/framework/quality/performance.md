@@ -483,9 +483,12 @@ that receives one sends the same text to another seat with MCP `send_message`. A
 stops, the gateway refuses new calls, the accepted messages get `drain_seconds`, and one `facade stop --all` ends
 the seats (SHELL-12). Each process of the home is watched by PID and birth until it ends. The daemon and the keeper
 end on their own (LIFE-39, LIFE-40); what still runs after `stop_seconds` is ended by PID and counted. While the
-seats start, open, pass flowers and drain, the host's available memory, as the samples measure it, is checked
-several times a second. Below `min_available_mb`, the level adds no more load and goes straight to the stop, so the
-system never has to end processes for memory; the outcome gives the memory, the time and the phase.
+seats start, open, pass flowers and drain, the host's memory is checked several times a second. The level adds no
+more load and goes straight to the stop when the available memory, as the samples measure it, falls below
+`min_available_mb`, when macOS reports memory pressure at its warning level, or when the machine has swapped out
+more than 256 MB since the level began, by the swap-out counters of macOS and Linux; on Windows, only the available
+memory counts. So the system never has to end processes for memory, and no level goes on while the machine swaps;
+the outcome gives the reason, the time and the phase.
 
 Facade's counts cover every message of the load: the flowers put in from the command line and the seats' sends. Each
 message ID is matched between the receiving daemon's `sent m<n>` log line and its store receipt (MCP-11, MSG-9).
