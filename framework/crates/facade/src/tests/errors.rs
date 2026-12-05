@@ -360,7 +360,7 @@ fn a_reply_timeout_names_the_message_by_its_machine() {
     };
     let addressed = refusal(
         "reply_timeout",
-        "No reply to m51@ssh-eu before the deadline. The message was delivered.",
+        "No reply to m51@ssh-eu was received before the deadline. The message was delivered.",
         json!({ "message_ref": message_ref, "message_address": "m51@ssh-eu" }),
     );
     let named = send_failed(SendWait::Result, "worker", 8, addressed.into());

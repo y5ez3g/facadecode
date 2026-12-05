@@ -1222,7 +1222,7 @@ async fn a_recovered_agent_s_input_reads_unknown_until_its_cli_writes() {
         (read.state, read.evidence.as_str()),
         (
             InputState::Unknown,
-            "the CLI has not written since Facade recovered it"
+            "the CLI has not produced any output since Facade Framework recovered it"
         ),
         "a timer alone does not count"
     );

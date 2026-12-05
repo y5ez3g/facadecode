@@ -157,14 +157,11 @@ pub(super) fn launch_notes(run: &Path) -> Vec<String> {
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
     if run.join(AUTOMATIC_TRUST).is_file() {
-        notes.push(
-            "Answered the workspace trust prompt because YOLO was on for this unattended launch."
-                .into(),
-        );
+        notes.push("Answered the workspace trust prompt because YOLO was on.".into());
     }
     if let Ok(why) = std::fs::read_to_string(run.join(ENTRY_REFUSED)) {
         notes.push(format!(
-            "Could not give this run Facade's tools because {why}."
+            "Could not configure Facade Framework tools for this run: {why}."
         ));
     }
     notes
@@ -230,12 +227,16 @@ mod tests {
         let run = crate::test_folder::TestFolder::new("run-entry-refused");
         std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
         assert_eq!(launch_notes(&run), ["Uses the facade server."]);
-        note_entry_refused(&run, "the file is not a JSON object Facade can read").unwrap();
+        note_entry_refused(
+            &run,
+            "the file is not a JSON object that Facade Framework can read",
+        )
+        .unwrap();
         assert_eq!(
             launch_notes(&run),
             [
                 "Uses the facade server.",
-                "Could not give this run Facade's tools because the file is not a JSON object Facade can read."
+                "Could not configure Facade Framework tools for this run: the file is not a JSON object that Facade Framework can read."
             ]
         );
     }
