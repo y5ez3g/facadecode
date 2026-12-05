@@ -14,10 +14,12 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::terminal::{key_down_records, key_down_records_len};
 use facade_base::{
     model::agent::WaitKind,
-    model::message::{DeliveryFailure, TextWritten},
+    model::message::{DeliveryFailure, DeliverySeen, TextWritten},
     model::terminal::{HiddenRows, InputInfo, InputState, first_control},
 };
-use facade_rules::{BoxReading, ConsoleTyping, LineCell, PasteRule, ProbeVerdict, Rule};
+use facade_rules::{
+    BoxReading, ConsoleTyping, LineCell, PasteRule, ProbeVerdict, Rule, UnknownCause,
+};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -483,6 +485,8 @@ struct Batch {
     /// The batch already tried to erase a changed draft and paste the original again.
     replaced: bool,
     erase: Option<EraseTail>,
+    /// What the input showed after the last Enter while it still held the paste.
+    after_enter: Option<DeliverySeen>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -941,7 +945,7 @@ impl Batch {
     /// the draft. Keep the actual terminal write facts.
     fn outcome(&self, outcome: Outcome) -> Outcome {
         if self.evidence != DeliveryEvidence::InteractionAfterWrite {
-            return outcome;
+            return self.with_after_enter(outcome);
         }
         let (text_written, enter_written) = match outcome {
             Outcome::Typed => (TextWritten::Full, Some(self.submissions > 0)),
@@ -960,6 +964,37 @@ impl Batch {
             reason: DeliveryFailure::InteractionAfterWrite,
             text_written,
             enter_written,
+            seen: None,
+        }
+    }
+
+    /// An Enter that reached the terminal and was not confirmed says what the input showed after
+    /// it.
+    fn with_after_enter(&self, outcome: Outcome) -> Outcome {
+        match outcome {
+            Outcome::Failed {
+                reason: DeliveryFailure::SubmissionUnconfirmed,
+                enter_written: Some(true),
+                seen: None,
+                ..
+            } => outcome.with_seen(self.after_enter),
+            _ => outcome,
+        }
+    }
+
+    /// What the input shows of this paste after an Enter, where it still holds it: the paste and a
+    /// line break the Enter added, or the paste as it was.
+    fn seen_after_enter(&self, rule: &PasteRule, reading: &BoxReading) -> Option<DeliverySeen> {
+        if !self
+            .draft
+            .paste
+            .matches(rule, reading, self.draft.recovered)
+        {
+            None
+        } else if reading.trailing_blank_rows.is_some_and(|rows| rows > 0) {
+            Some(DeliverySeen::LineBreak)
+        } else {
+            Some(DeliverySeen::DraftKept)
         }
     }
 
@@ -1012,6 +1047,101 @@ pub(crate) struct Typist {
     /// The per-line wait a measurement build sets for the current delivery.
     #[cfg(feature = "perf")]
     line_ms: Option<u64>,
+    /// Messages that failed since the actor last took them, for the daemon's log.
+    failed: Vec<FailureNote>,
+}
+
+/// A message the typist settled as failed (MSG-54).
+pub(crate) struct FailureNote {
+    /// Who sent it: an agent ID, or `human`.
+    pub(crate) from: String,
+    pub(crate) number: u64,
+    pub(crate) outcome: Outcome,
+}
+
+impl FailureNote {
+    /// The daemon's warning for this message, sent to agent `to`: why it failed, what the input
+    /// showed, what it showed after an Enter that was not confirmed, the CLI and where in the
+    /// screen log to look.
+    pub(crate) fn line(
+        &self,
+        to: &str,
+        evidence: &str,
+        cli: &str,
+        screen: Option<(u64, u64)>,
+    ) -> String {
+        let (reason, enter_written, seen) = match self.outcome {
+            Outcome::Withdrawn {
+                reason,
+                enter_written,
+                seen,
+                ..
+            }
+            | Outcome::Failed {
+                reason,
+                enter_written,
+                seen,
+                ..
+            } => (reason, enter_written, seen),
+            Outcome::Typed => (DeliveryFailure::Unknown, None, None),
+        };
+        let mut line = format!(
+            "{}: input {evidence}",
+            crate::messages::failure_warning(&self.from, self.number, to, reason)
+        );
+        if reason == DeliveryFailure::SubmissionUnconfirmed
+            && enter_written == Some(true)
+            && let Some(after) = seen
+        {
+            line.push_str(&format!("; after Enter {}", wire_word(after)));
+        }
+        line.push_str(&format!("; cli {cli}"));
+        if let Some((generation, record)) = screen {
+            line.push_str(&format!("; screen {to}/{generation}.log record {record}"));
+        }
+        line
+    }
+}
+
+/// A value's word on the wire, such as `input_unknown`.
+fn wire_word(value: impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|word| word.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// Settles `numbers` as `outcome` says, and notes each of them still open that fails.
+fn settle_noting(
+    deliveries: &DeliveryHandle,
+    failed: &mut Vec<FailureNote>,
+    numbers: &[u64],
+    outcome: Outcome,
+) -> bool {
+    if outcome != Outcome::Typed {
+        failed.extend(
+            deliveries
+                .open_senders(numbers)
+                .into_iter()
+                .map(|(number, from)| FailureNote {
+                    from,
+                    number,
+                    outcome,
+                }),
+        );
+    }
+    deliveries.settle_noted(numbers, outcome)
+}
+
+/// What a sender's reason says of an input read as unknown for `cause`.
+fn unknown_seen(cause: UnknownCause) -> DeliverySeen {
+    match cause {
+        UnknownCause::Redrawing => DeliverySeen::Redrawing,
+        UnknownCause::Starting => DeliverySeen::CliStarting,
+        UnknownCause::NoCursor => DeliverySeen::NoCursor,
+        UnknownCause::HintOrDraft => DeliverySeen::HintOrDraft,
+        UnknownCause::Layout => DeliverySeen::UnknownLayout,
+    }
 }
 
 impl Typist {
@@ -1043,7 +1173,18 @@ impl Typist {
             enter_ms: None,
             #[cfg(feature = "perf")]
             line_ms: None,
+            failed: Vec::new(),
         }
+    }
+
+    /// The messages that failed since the last call, for the daemon's log.
+    pub(crate) fn take_failures(&mut self) -> Vec<FailureNote> {
+        std::mem::take(&mut self.failed)
+    }
+
+    /// The name of the CLI whose input this typist types into, where it has a rule.
+    pub(crate) fn cli(&self) -> Option<&'static str> {
+        self.rule.map(|rule| rule.cli.as_str())
     }
 
     /// A new run of the CLI starts: what the last run's probes found no longer holds, and a probe
@@ -1132,6 +1273,7 @@ impl Typist {
             info.state = InputState::Unknown;
             info.evidence
                 .push_str(", waiting for the input to be restored after probing");
+            reading.unknown_cause = Some(UnknownCause::Redrawing);
             return reading;
         }
         let verdict = reading
@@ -1151,6 +1293,7 @@ impl Typist {
                 ..reading.info
             },
             unsure: false,
+            unknown_cause: None,
             ..reading
         }
     }
@@ -1426,12 +1569,17 @@ impl Typist {
                 reason: DeliveryFailure::Ended,
                 text_written,
                 enter_written,
+                seen: None,
             };
             self.settle_delivery(&batch.messages, batch.outcome(outcome));
         }
         let pending: Vec<_> = self.inbox.drain(..).collect();
-        self.deliveries
-            .settle(&numbers(&pending), Outcome::untyped(DeliveryFailure::Ended));
+        settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(&pending),
+            Outcome::untyped(DeliveryFailure::Ended),
+        );
         self.receipt = None;
         self.probing = None;
     }
@@ -1473,6 +1621,7 @@ impl Typist {
                     evidence: DeliveryEvidence::Pending,
                     replaced: false,
                     erase: None,
+                    after_enter: None,
                 });
             }
             _ => {
@@ -1491,7 +1640,12 @@ impl Typist {
             && let DeliveryPhase::Clearing(cleanup) = &batch.phase
         {
             if let Some((_, outcome)) = cleanup.report {
-                self.deliveries.settle(&numbers(&batch.messages), outcome);
+                settle_noting(
+                    &self.deliveries,
+                    &mut self.failed,
+                    &numbers(&batch.messages),
+                    outcome,
+                );
             }
             self.batch = None;
         }
@@ -1526,7 +1680,7 @@ impl Typist {
     fn complete_cleanup(&mut self, numbers: &[u64], outcome: Outcome) -> bool {
         if matches!(outcome, Outcome::Withdrawn { .. }) {
             // Settlement stores the confirmed erase together with retiring its saved proof.
-            if !self.deliveries.settle(numbers, outcome) {
+            if !settle_noting(&self.deliveries, &mut self.failed, numbers, outcome) {
                 return false;
             }
             self.draft_proof = None;
@@ -1534,7 +1688,7 @@ impl Typist {
             if !self.revoke_paste_observation() {
                 return false;
             }
-            self.deliveries.settle(numbers, outcome);
+            settle_noting(&self.deliveries, &mut self.failed, numbers, outcome);
         }
         true
     }
@@ -1662,7 +1816,8 @@ impl Typist {
         self.inbox.push_front(prompt);
     }
 
-    /// Settles a prompt the run cannot take; persistence may block, no typist lock.
+    /// Settles a prompt the run cannot take; persistence may block, no typist lock. The settle
+    /// logs its warning itself (MSG-54).
     pub(super) fn fail_prompt(&self, prompt: MessageTyping, reason: DeliveryFailure) {
         self.deliveries
             .settle(&[prompt.number], Outcome::untyped(reason));
@@ -2246,7 +2401,12 @@ impl Typist {
         }) = &mut self.batch
         {
             if let Some(outcome) = cleanup.report_due(now) {
-                self.deliveries.settle(&numbers(messages), outcome);
+                settle_noting(
+                    &self.deliveries,
+                    &mut self.failed,
+                    &numbers(messages),
+                    outcome,
+                );
             }
             return Step::wait(cleanup.report.map(|(until, _)| until));
         }
@@ -2268,12 +2428,13 @@ impl Typist {
         let outcome = match batch.phase {
             DeliveryPhase::AwaitingPaste => {
                 let batch = self.batch.take().expect("the reserved paste");
-                return self.expire_reserved_paste(batch, now, DeliveryFailure::Timeout);
+                return self.expire_reserved_paste(batch, now, DeliveryFailure::Timeout, None);
             }
             DeliveryPhase::Submitting => Outcome::Failed {
                 reason: DeliveryFailure::SubmissionUnconfirmed,
                 text_written: TextWritten::Full,
                 enter_written: (batch.submissions > 0).then_some(true),
+                seen: None,
             },
             DeliveryPhase::Draft if batch.draft.reveal == PasteReveal::Attempted => {
                 Self::uncleared(false)
@@ -2287,6 +2448,7 @@ impl Typist {
                 reason: DeliveryFailure::InteractionAfterWrite,
                 text_written,
                 enter_written,
+                seen: None,
             }
         } else {
             outcome
@@ -2299,13 +2461,19 @@ impl Typist {
             return self.settle_delivery(&batch.messages, batch.outcome(outcome));
         }
         let batch = self.batch.as_mut().expect("stalled delivery");
+        let outcome = batch.with_after_enter(outcome);
         // Follow the late draft for cleanup without keeping the sender waiting.
         batch.phase = DeliveryPhase::Clearing(Cleanup {
             report: None,
             queued_after: None,
             replace_until: None,
         });
-        self.deliveries.settle(&numbers(&batch.messages), outcome);
+        settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(&batch.messages),
+            outcome,
+        );
         Step::default()
     }
 
@@ -2349,7 +2517,12 @@ impl Typist {
         {
             self.submitted = Some((*last.submission).clone());
         }
-        self.deliveries.settle(&numbers(messages), outcome);
+        settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(messages),
+            outcome,
+        );
         self.after_batch()
     }
 
@@ -2368,7 +2541,9 @@ impl Typist {
     ) -> Step {
         let Some(rule) = self.paste_rule() else {
             let messages: Vec<_> = self.inbox.drain(..).collect();
-            self.deliveries.settle(
+            settle_noting(
+                &self.deliveries,
+                &mut self.failed,
                 &numbers(&messages),
                 Outcome::untyped(DeliveryFailure::Unsupported),
             );
@@ -2421,7 +2596,8 @@ impl Typist {
         let seen = observe();
         let reading = seen.current.clone();
         let info = self.recall(reading.clone()).info;
-        self.expire_inbox(now, self.unpasted_reason(&seen));
+        let (reason, shown) = self.unpasted_reason(&seen);
+        self.expire_inbox(now, reason, shown);
         if self.inbox.is_empty() {
             return Step::wait(follows);
         }
@@ -2475,6 +2651,7 @@ impl Typist {
                     evidence: DeliveryEvidence::Pending,
                     replaced: false,
                     erase: None,
+                    after_enter: None,
                 };
                 return self.write_delivery_paste(batch, rule, now);
             }
@@ -2488,7 +2665,7 @@ impl Typist {
         )
     }
 
-    fn expire_inbox(&mut self, now: Instant, reason: DeliveryFailure) {
+    fn expire_inbox(&mut self, now: Instant, reason: DeliveryFailure, seen: Option<DeliverySeen>) {
         let mut expired = Vec::new();
         self.inbox.retain(|message| {
             if !self.deliveries.still_to_type(message.number) {
@@ -2500,22 +2677,32 @@ impl Typist {
             }
             true
         });
-        self.deliveries.settle(&expired, Outcome::untyped(reason));
+        let outcome = Outcome::untyped(reason).with_seen(seen);
+        settle_noting(&self.deliveries, &mut self.failed, &expired, outcome);
     }
 
-    fn unpasted_reason(&self, seen: &InputObservation<'_>) -> DeliveryFailure {
-        let info = self.recall(seen.current.clone()).info;
-        match (seen.native_wait, info.state) {
-            (Some(_), _) | (_, InputState::Interaction) => DeliveryFailure::InputInteraction,
-            (_, InputState::Draft) if seen.draft_after_menu => DeliveryFailure::InputDraft,
-            (_, _) if seen.waits_for_frame => DeliveryFailure::InputUnknown,
-            // MSG-19, MSG-32. Only a usable reading lacks proof while Backspace is pending.
-            (_, InputState::Usable) if self.watches_late_probe_restore() => {
-                DeliveryFailure::InputUnknown
+    /// Why a message whose paste did not begin by its deadline was not delivered, and, for an
+    /// input that was not recognized, what the input showed (MSG-54).
+    fn unpasted_reason(
+        &self,
+        seen: &InputObservation<'_>,
+    ) -> (DeliveryFailure, Option<DeliverySeen>) {
+        let reading = self.recall(seen.current.clone());
+        let redrawing = (DeliveryFailure::InputUnknown, Some(DeliverySeen::Redrawing));
+        match (seen.native_wait, reading.info.state) {
+            (Some(_), _) | (_, InputState::Interaction) => {
+                (DeliveryFailure::InputInteraction, None)
             }
-            (_, InputState::Usable) => DeliveryFailure::Timeout,
-            (_, InputState::Draft) => DeliveryFailure::InputDraft,
-            _ => DeliveryFailure::InputUnknown,
+            (_, InputState::Draft) if seen.draft_after_menu => (DeliveryFailure::InputDraft, None),
+            (_, _) if seen.waits_for_frame => redrawing,
+            // MSG-19, MSG-32. Only a usable reading lacks proof while Backspace is pending.
+            (_, InputState::Usable) if self.watches_late_probe_restore() => redrawing,
+            (_, InputState::Usable) => (DeliveryFailure::Timeout, None),
+            (_, InputState::Draft) => (DeliveryFailure::InputDraft, None),
+            _ => (
+                DeliveryFailure::InputUnknown,
+                reading.unknown_cause.map(unknown_seen),
+            ),
         }
     }
 
@@ -2531,8 +2718,8 @@ impl Typist {
         let may_write = writes == BoxWrites::Allowed;
         let deadline = batch.deadline().expect("reserved paste");
         if now >= deadline {
-            let reason = self.unpasted_reason(&seen);
-            return self.expire_reserved_paste(batch, now, reason);
+            let (reason, shown) = self.unpasted_reason(&seen);
+            return self.expire_reserved_paste(batch, now, reason, shown);
         }
         // MSG-29, MSG-31. The output checked before a paste can change an empty editor to an
         // unsure one. Probe it under the existing reservation, before any paste bytes go in.
@@ -2560,14 +2747,21 @@ impl Typist {
         batch: Batch,
         now: Instant,
         reason: DeliveryFailure,
+        shown: Option<DeliverySeen>,
     ) -> Step {
         // The paste reservation is durable, and AwaitingPaste proves zero bytes went out.
         let outcome = Outcome::Withdrawn {
             reason,
             text_written: TextWritten::None,
             enter_written: Some(false),
+            seen: shown,
         };
-        if self.deliveries.settle(&numbers(&batch.messages), outcome) {
+        if settle_noting(
+            &self.deliveries,
+            &mut self.failed,
+            &numbers(&batch.messages),
+            outcome,
+        ) {
             self.after_batch()
         } else {
             self.batch = Some(batch);
@@ -2911,6 +3105,12 @@ impl Typist {
             }
             return self.settle_delivery(&batch.messages, outcome);
         }
+        if seen.after_write
+            && batch.submissions > 0
+            && let Some(shown) = batch.seen_after_enter(rule, reading)
+        {
+            batch.after_enter = Some(shown);
+        }
         if now < deadline
             && seen.after_write
             && (batch.interrupted || batch.evidence == DeliveryEvidence::InteractionAfterWrite)
@@ -3019,7 +3219,12 @@ impl Typist {
             cleanup.report = Some((until, batch.outcome(Self::uncleared(batch.submissions > 0))));
         }
         if let Some(outcome) = cleanup.report_due(now) {
-            self.deliveries.settle(&numbers(&batch.messages), outcome);
+            settle_noting(
+                &self.deliveries,
+                &mut self.failed,
+                &numbers(&batch.messages),
+                outcome,
+            );
         }
         let until = cleanup
             .replace_until
@@ -3244,6 +3449,7 @@ impl Typist {
                 reason: DeliveryFailure::Timeout,
                 text_written: TextWritten::Full,
                 enter_written: (!recovered).then_some(false),
+                seen: None,
             }
         } else {
             Outcome::UNCONFIRMED
@@ -3258,7 +3464,12 @@ impl Typist {
         now: Instant,
     ) -> Step {
         if let Some(outcome) = cleanup.report_due(now) {
-            self.deliveries.settle(&numbers(&batch.messages), outcome);
+            settle_noting(
+                &self.deliveries,
+                &mut self.failed,
+                &numbers(&batch.messages),
+                outcome,
+            );
         }
         self.expire_inbox(
             now,
@@ -3268,6 +3479,7 @@ impl Typist {
                 InputState::Interaction => DeliveryFailure::InputInteraction,
                 _ => DeliveryFailure::InputUnknown,
             },
+            None,
         );
         let ready_for_call = cleanup.report.is_none() && !self.calls.is_empty();
         let wake = cleanup
@@ -3287,6 +3499,7 @@ impl Typist {
             reason: DeliveryFailure::SubmissionUnconfirmed,
             text_written: TextWritten::Full,
             enter_written: Some(enter_written),
+            seen: None,
         }
     }
 }
@@ -7451,6 +7664,50 @@ mod tests {
                 withdrawn(&post, number, &told),
                 failed(reason, TextWritten::None, false),
                 "{state:?}"
+            );
+        }
+    }
+
+    /// MSG-54: a message that failed because the input read unknown says why it read so, and the
+    /// typist notes it for its actor's warning.
+    #[test]
+    fn an_unrecognized_input_s_failure_says_what_facade_saw() {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(5);
+        let post = test_messages();
+        for (cause, seen) in [
+            (UnknownCause::Redrawing, DeliverySeen::Redrawing),
+            (UnknownCause::Starting, DeliverySeen::CliStarting),
+            (UnknownCause::NoCursor, DeliverySeen::NoCursor),
+            (UnknownCause::HintOrDraft, DeliverySeen::HintOrDraft),
+            (UnknownCause::Layout, DeliverySeen::UnknownLayout),
+        ] {
+            let mut typist = typist_for("fake", &post);
+            let mut terminal = Terminal::default();
+            let (typing, number, told) = message_told(&post, "hello", deadline);
+            typist.deliver(typing);
+            terminal.reading = input(InputState::Unknown, None);
+            terminal.reading.unknown_cause = Some(cause);
+            terminal.step(&mut typist, deadline - Duration::from_millis(100), ANY);
+            assert!(typist.take_failures().is_empty());
+            terminal.step(&mut typist, deadline, ANY);
+            assert!(terminal.write_all().is_empty());
+            let Some(crate::messages::Settled::Withdrawn(message)) = told.borrow().clone() else {
+                panic!("#m{number}'s send was told nothing");
+            };
+            assert_eq!(
+                (message.delivery.reason, message.delivery.seen),
+                (Some(DeliveryFailure::InputUnknown), Some(seen)),
+                "{cause:?}"
+            );
+            let failures = typist.take_failures();
+            assert_eq!(failures.len(), 1, "{cause:?}");
+            assert_eq!(
+                failures[0].line("a1", "no cursor", "fake", Some((1, 7))),
+                format!(
+                    "#a1 m{number} to #a1 failed (input_unknown): input no cursor; cli fake; \
+                     screen a1/1.log record 7"
+                )
             );
         }
     }
