@@ -536,7 +536,7 @@ fn start_detail(diagnostic: &str) -> String {
     if let Some(text) = diagnostic.strip_suffix(" is not a program that can be run")
         && let Some((_, program)) = text.split_once(", and ")
     {
-        return format!("{program} was not found.");
+        return format!("{program} cannot be run.");
     }
     sentence(diagnostic)
 }

@@ -944,7 +944,7 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
                 "clis.gone.command is \"/nope/facade-fakecli\", and {gone} is not a program that \
                  can be run"
             ),
-            format!("{gone} was not found."),
+            format!("{gone} cannot be run."),
         ),
     ];
     for (cli, problem, shell_detail) in said {
