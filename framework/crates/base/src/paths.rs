@@ -42,7 +42,7 @@ pub(crate) fn home_from(
         Some(named) if named.as_os_str().is_empty() => {}
         Some(named) if named.is_absolute() => return Ok(named),
         Some(named) => anyhow::bail!(
-            "FACADE_HOME must be an absolute path, but was set to {}.",
+            "FACADE_HOME must be an absolute path; received {}",
             named.display()
         ),
         None => {}
