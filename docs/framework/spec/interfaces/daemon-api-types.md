@@ -91,6 +91,7 @@ guide says.
 | | `agent_id` | `string` | yes |  |
 | <a id="agentremoval"></a>`AgentRemoval` | | `'expired' \| 'removed'` | | The recorded cause of an agent record's removal. |
 | <a id="agentstate"></a>`AgentState` | | `'starting' \| 'working' \| 'waiting_for_you' \| 'just_done' \| 'idle' \| 'error' \| 'ended' \| 'unknown' \| 'online'` | | The agent's current state. |
+| <a id="agentstopper"></a>`AgentStopper` | | `{ readonly kind: 'agent'; readonly address: string } \| { readonly kind: 'command_line' } \| { readonly kind: 'vs_code' }` | | Who asked for an agent's stop, as displayed to the caller. |
 | <a id="agentsyncstate"></a>`AgentSyncState` | | `'synced' \| 'pending' \| 'unreachable'` | |  |
 | <a id="agenttarget"></a>`AgentTarget` | | `string \| { readonly machine_id: string; readonly agent_id: string }` | |  |
 | <a id="agenttargetargs"></a>`AgentTargetArgs` | | object | |  |
@@ -248,6 +249,7 @@ guide says.
 | | `viewers` | `string[]` | yes |  |
 | | `rule` | `string` | no |  |
 | | `started_by` | `AgentCreator` | no |  |
+| | `stopped_by` | `AgentStopper` | no | Who asked for the stop that ended the agent, as `started_by` shows its start. Omitted unless `agent.state_detail.stopped_by` names it (LIFE-15). |
 | | `attachments` | `AttachmentInfo[]` | no |  |
 | | `launch_command` | `string` | no |  |
 | | `launch_notes` | `string[]` | no | Facade's launch changes and configuration notices for this run, one item per line. |
@@ -539,6 +541,7 @@ guide says.
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
 | | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |
 | | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop ended it; `exit.reason` says what is known. |
+| | `stopped_by` | `Stopper` | no | Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop accepted before the daemon was replaced, or one saved by an earlier build (LIFE-15). |
 | | `reason` | `StateReason` | no | Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an `error` it found: a start that showed nothing, or tools the CLI cannot use. |
 | <a id="statereason"></a>`StateReason` | | `'not_shown' \| 'asked' \| 'taken_back' \| 'unrecognized' \| 'not_ready' \| 'tools_unavailable'` | | Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it. |
 | <a id="statusargs"></a>`StatusArgs` | | object | |  |
@@ -559,6 +562,7 @@ guide says.
 | | `selection` | `StopSelection` | yes |  |
 | <a id="stopitem"></a>`StopItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
 | <a id="stopselection"></a>`StopSelection` | | `{ readonly kind: 'targets'; readonly targets: AgentTarget[] } \| { readonly kind: 'all'; readonly scope: Scope }` | |  |
+| <a id="stopper"></a>`Stopper` | | `{ readonly kind: 'agent'; readonly machine_id: string; readonly agent_id: string } \| { readonly kind: 'command_line' } \| { readonly kind: 'vs_code' }` | | Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade Extension (LIFE-15). |
 | <a id="terminalcolors"></a>`TerminalColors` | | object | |  |
 | | `foreground` | `string` | no |  |
 | | `background` | `string` | no |  |

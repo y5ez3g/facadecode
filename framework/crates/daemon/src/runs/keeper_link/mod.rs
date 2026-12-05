@@ -12,7 +12,7 @@ use anyhow::Context;
 use facade_base::api_v1::ApiVersion;
 use facade_base::api_v1::daemon::KeeperInfo;
 use facade_base::api_v1::keeper::{HeldAgent, StartArgs, StopArgs, SyncArgs};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::service::{self, Report, RestartBackoff, Service};
@@ -248,7 +248,7 @@ impl KeeperLink {
         &self,
         id: &str,
         run: u64,
-        caller: Option<AgentRef>,
+        caller: Option<Stopper>,
         by_creator: bool,
     ) -> Result<bool, ErrorBody> {
         let keeper = self.wait_ready(false).await.ok_or_else(|| {
@@ -391,7 +391,7 @@ impl KeeperLink {
         exit: Option<ProcessExit>,
         number: u64,
         exits: ExitSink,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let copy = master.try_clone()?;
         self.runs.recovered(

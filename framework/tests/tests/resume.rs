@@ -1895,7 +1895,7 @@ fn entering_error_fills_the_missing_name() {
 #[test]
 fn claude_and_pi_show_current_native_names_through_resume() {
     for (cli, resume_flag, ended_state, status_state) in [
-        ("claude", "--resume", "Ended", "Ended (stopped)"),
+        ("claude", "--resume", "Ended", "Ended (stopped by Shell)"),
         ("pi", "--session", "Ended", "Ended (code 0)"),
     ] {
         let home = TestHome::new("native-session-name");
