@@ -61,6 +61,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     wait. Grok Build's `Choose a sign-in method` reads as an interaction with an `auth` wait, and its
     folder trust question, with `Yes, proceed` within ten rows below it, and its tool approval cards
     read as interactions with a permission wait.
+    Its AskQuestion form reads as a question wait when a numbered radio-option row and the form's
+    `Enter:submit` footer both appear. A form quoted above an ordinary composer does not override that composer.
     Kiro trust and Devin's `✱` trust question are also interactions. Devin's startup theme choice
     reads as an interaction when its question and confirmation footer are visible.
     Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.

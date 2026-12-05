@@ -3451,6 +3451,59 @@ fn grok_screens_read_as_recorded() {
     reads_as_recorded("grok");
 }
 
+/// MSG-48, MSG-51. Grok Build 2.0.13 replaces its composer with this AskQuestion form.
+/// The captured text is neutralized; matching needs both its choices and its submit hint.
+#[test]
+fn grok_question_form_waits_for_an_answer() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let captured: serde_json::Value =
+        serde_json::from_str(include_str!("input/grok-2.0.13-question.json")).unwrap();
+    let form = view_of(&captured);
+    let reading = read_box(rule, &form);
+    assert_eq!(reading.info.state, InputState::Interaction);
+    assert_eq!(reading.wait_kind, Some(WaitKind::Question));
+
+    for missing in ["choices", "submit hint"] {
+        let mut partial = captured.clone();
+        for row in partial["rows"].as_array_mut().unwrap() {
+            let text = row["cells"].as_str().unwrap();
+            if missing == "choices" && text.contains("(○)")
+                || missing == "submit hint" && text.contains("Enter:submit")
+            {
+                row["cells"] = "".into();
+            }
+        }
+        let reading = read_box(rule, &view_of(&partial));
+        assert_eq!(reading.info.state, InputState::Unknown, "missing {missing}");
+        assert_eq!(reading.wait_kind, None, "missing {missing}");
+    }
+
+    let empty = grok_screen("empty-after-erase");
+    let mut quoted = empty.clone();
+    let quoted_rows: Vec<_> = form
+        .rows
+        .iter()
+        .filter(|row| {
+            row.iter()
+                .map(|cell| cell.text())
+                .collect::<String>()
+                .starts_with("  ┃")
+        })
+        .cloned()
+        .collect();
+    for (target, row) in quoted.rows.iter_mut().skip(10).zip(quoted_rows) {
+        *target = row;
+    }
+    for (label, view) in [
+        ("empty composer", empty),
+        ("quoted form above composer", quoted),
+    ] {
+        let reading = read_box(rule, &view);
+        assert_eq!(reading.info.state, InputState::Usable, "{label}");
+        assert_eq!(reading.wait_kind, None, "{label}");
+    }
+}
+
 /// The rounded box's sides are no part of the input: a draft reads without them, and a box with a
 /// side missing is no input box.
 #[test]
