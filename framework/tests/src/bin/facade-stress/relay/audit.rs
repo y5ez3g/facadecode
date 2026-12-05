@@ -1,8 +1,6 @@
 //! Check duplicate and stalled receipts in their isolated native sessions.
 
-use std::collections::{BTreeMap, HashSet};
-#[cfg(unix)]
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,6 +15,10 @@ use super::ledger::{Delivery, Reader};
 #[path = "audit/tools.rs"]
 mod tools;
 use tools::{Calls, Outcome};
+
+#[cfg(test)]
+#[path = "audit/receipt_fixtures.rs"]
+mod receipt_fixtures;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Audit {
@@ -119,7 +121,6 @@ impl NativeSession {
 
     /// Where this session holds the receipt headers of `numbers` (MSG-11): in its inputs, by the
     /// kind of record that holds each input, and anywhere else.
-    #[cfg(unix)]
     pub fn receipts(&self, numbers: &HashSet<i64>) -> Result<Receipts> {
         let mut found = Receipts::default();
         match self {
@@ -188,7 +189,6 @@ impl NativeSession {
 }
 
 /// Where one session holds the receipt headers it was sent (MSG-11).
-#[cfg(unix)]
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Receipts {
     /// The inputs that carry each header, one input with several counting once for each.
@@ -204,7 +204,6 @@ pub(super) struct Receipts {
     pub pending_inputs: BTreeMap<i64, Vec<Value>>,
 }
 
-#[cfg(unix)]
 fn copied_open_code(file: &Path) -> Result<Connection> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SERIAL: AtomicU64 = AtomicU64::new(0);
@@ -230,7 +229,6 @@ fn copied_open_code(file: &Path) -> Result<Connection> {
         .context("open the native store copy")
 }
 
-#[cfg(unix)]
 fn open_code_inbox(
     db: &Connection,
     session: &str,
@@ -270,7 +268,6 @@ fn open_code_inbox(
     Ok(())
 }
 
-#[cfg(unix)]
 impl Receipts {
     /// Counts one record's headers: those in `input`, the record's input when it is one, under
     /// `kind` among the inputs, and the rest of the record's among the others. Returns the
@@ -309,7 +306,6 @@ impl Receipts {
     }
 }
 
-#[cfg(unix)]
 fn tally(text: &str, numbers: &HashSet<i64>, counts: &mut HashMap<i64, usize>) {
     for number in text.lines().filter_map(receipt_number) {
         if numbers.contains(&number) {
@@ -320,7 +316,6 @@ fn tally(text: &str, numbers: &HashSet<i64>, counts: &mut HashMap<i64, usize>) {
 
 /// A JSONL record's kind: its type, then its subtype and its role where it has them, such as
 /// `attachment/queued_command`, `queue-operation/enqueue` or `response_item/message/user`.
-#[cfg(unix)]
 fn record_kind(record: &Value) -> String {
     let kind = record["type"].as_str().unwrap_or("untyped");
     let subtype = [
@@ -342,7 +337,6 @@ fn record_kind(record: &Value) -> String {
 }
 
 /// Every string in `data`, at any depth.
-#[cfg(unix)]
 fn visit_strings(data: &Value, visit: &mut impl FnMut(&str)) {
     match data {
         Value::String(text) => visit(text),
@@ -352,7 +346,6 @@ fn visit_strings(data: &Value, visit: &mut impl FnMut(&str)) {
     }
 }
 
-#[cfg(unix)]
 fn receipt_number(line: &str) -> Option<i64> {
     let header = line.strip_prefix("📨 Message ")?;
     let number = |part: &str| {
@@ -516,8 +509,7 @@ fn open_code(
 struct OpenCodeRow {
     in_part: bool,
     message: String,
-    /// The message's role, which only the receipt reader uses, on Unix.
-    #[cfg(unix)]
+    /// The message's role, used by the receipt reader.
     role: String,
     data: Value,
 }
@@ -526,7 +518,6 @@ fn open_code_row(in_part: bool, row: &rusqlite::Row) -> Result<OpenCodeRow> {
     Ok(OpenCodeRow {
         in_part,
         message: row.get(0)?,
-        #[cfg(unix)]
         role: row
             .get::<_, Option<String>>(1)?
             .unwrap_or_else(|| "unknown".into()),
@@ -683,7 +674,6 @@ mod tests {
     const INBOUND: &str = "📨 Message m22 from a1\nBaton fixture-1-f number 6";
     const OUTBOUND: &str = "Baton fixture-1-f number 7";
 
-    #[cfg(unix)]
     #[test]
     fn fw265_opencode_inbox_is_pending_and_body_parts_count_once() -> Result<()> {
         let home = TestHome::new("flower-inbox-audit");
@@ -786,7 +776,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_queued_claude_input_counts_once_and_a_header_outside_inputs_is_listed() -> Result<()> {
         // Synthetic Claude JSONL using the records Claude Code 2.1.335 writes for an input that

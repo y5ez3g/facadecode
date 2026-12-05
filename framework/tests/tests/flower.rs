@@ -1,12 +1,12 @@
 //! The flower suite (FW-253) on this machine alone: its gateway against a fake upstream, and a
 //! whole run with test CLIs. No real CLI runs and no provider is called.
 
-#![cfg(all(unix, debug_assertions))]
+#![cfg(debug_assertions)]
 
 use std::io::{BufRead, BufReader, Lines, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +21,14 @@ const KEY: &str = "sk-flower-test-5f0c2a91d7";
 /// In a scripted reply, a pause of 100 ms before the rest is written.
 const PAUSE: &str = "\u{0}";
 const MODEL: &str = "flower-test-model";
+
+/// Resolve before TestHome narrows PATH; Windows runners use their installed python.exe.
+fn python() -> PathBuf {
+    let name = if cfg!(windows) { "python" } else { "python3" };
+    let path = std::env::var("PATH").ok();
+    facade_base::programs::on_path(name, path.as_deref(), &std::env::current_dir().unwrap())
+        .expect("the flower tests need an installed Python interpreter")
+}
 
 /// A provider on this machine: each connection gets the next scripted reply, and each request's
 /// head is kept. It serves one connection at a time.
@@ -105,13 +113,13 @@ struct Gateway {
 }
 
 impl Gateway {
-    fn start(folder: &Path, upstream: u16, cap: u64) -> Self {
+    fn start(home: &TestHome, upstream: u16, cap: u64) -> Self {
+        let folder = home.folder();
         let key = folder.join("provider.key");
         std::fs::write(&key, format!("{KEY}\n")).unwrap();
-        let mut child = Command::new("python3")
+        let mut child = home
+            .command(python())
             .args(["-I", "-B", GATEWAY])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
             .env("FACADE_FLOWER_KEY_FILE", &key)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -216,7 +224,7 @@ fn flower_gateway_meters_each_stream_and_forwards_only_the_plan_model() {
             r#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"output_tokens":57,"output_tokens_details":{"reasoning_tokens":55}}}}"#,
         ]),
     ]);
-    let gateway = Gateway::start(home.folder(), provider.port, 10);
+    let gateway = Gateway::start(&home, provider.port, 10);
     // The CLI hangs up while the provider is still sending. The provider serves one connection at
     // a time, so the next request is answered only after the gateway has given this one up.
     gateway.hang_up_after_first_event("/seat-007/codex/v1/responses");
@@ -355,7 +363,7 @@ fn flower_gateway_meters_each_stream_and_forwards_only_the_plan_model() {
 fn flower_gateway_stops_at_its_cap_and_at_the_first_rate_limit() {
     let home = TestHome::new("flower-gateway-stops");
     let provider = upstream(vec![stream(&["[DONE]"])]);
-    let gateway = Gateway::start(home.folder(), provider.port, 1);
+    let gateway = Gateway::start(&home, provider.port, 1);
     assert_eq!(
         gateway.post("/seat-001/pi/v1/chat/completions", MODEL).0,
         200
@@ -371,7 +379,7 @@ fn flower_gateway_stops_at_its_cap_and_at_the_first_rate_limit() {
         429,
         r#"{"error":{"code":"Throttling.RateQuota"}}"#,
     )]);
-    let gateway = Gateway::start(home.folder(), limited.port, 10);
+    let gateway = Gateway::start(&home, limited.port, 10);
     assert_eq!(gateway.post("/seat-001/codex/v1/responses", MODEL).0, 429);
     let (status, reply) = gateway.post("/seat-002/codex/v1/responses", MODEL);
     assert_eq!(status, 503);
@@ -384,6 +392,14 @@ fn flower_gateway_stops_at_its_cap_and_at_the_first_rate_limit() {
 /// One run of the suite with test CLIs, its plan's fields replaced by `changes`; returns the
 /// program's output and the results folder.
 fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::path::PathBuf) {
+    run_suite_from(home, changes, test_binaries().facade.parent().unwrap())
+}
+
+fn run_suite_from(
+    home: &TestHome,
+    changes: Value,
+    package: &Path,
+) -> (std::process::Output, PathBuf) {
     let bins = test_binaries();
     let folder = home.folder();
     let key = folder.join("provider.key");
@@ -398,7 +414,7 @@ fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::pat
     let mut plan = json!({
         "agents": [4], "flowers": 3, "seconds": 8, "drain_seconds": 4, "sample_seconds": 1,
         "ready_seconds": 120, "stop_seconds": 60, "model": MODEL, "request_cap": 10, "seed": 7,
-        "min_available_mb": 0,
+        "min_available_mb": 0, "python": python(),
         "upstreams": {"anthropic": "http://127.0.0.1:9/a", "openai": "http://127.0.0.1:9/v1"},
         "clis": {"claude": test_cli, "codex": test_cli, "opencode": test_cli, "pi": test_cli},
     });
@@ -415,9 +431,10 @@ fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::pat
         .arg("--out")
         .arg(&out)
         .arg("--bin-dir")
-        .arg(bins.facade.parent().unwrap())
+        .arg(package)
         .env("FACADE_FLOWER_KEY_FILE", &key)
         .env_remove("CARGO")
+        .env("FLOWER_OWNER_CONFIG", "must-not-reach-a-seat")
         .output()
         .unwrap();
     (output, out)
@@ -790,4 +807,209 @@ fn flower_two_sites_stop_both_owned_shares_when_either_guard_fires() {
         assert_two_clean_stops(&level, &homes);
         assert_eq!(level["gateway"]["requests"], 0);
     }
+}
+
+/// ENG-23: duplicate profiles must still give each native process its own writable state.
+#[test]
+fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
+    let home = TestHome::new("flower-state");
+    let fake = json!({
+        "type": "fake", "program": test_binaries().fakecli,
+        "env": {
+            "FAKECLI_STATUS": "1", "FAKECLI_ENV": "${env:HOME}/observed.json",
+            "FAKECLI_ENV_KEYS": "HOME,USERPROFILE,APPDATA,LOCALAPPDATA,ProgramData,TEMP,TMP,TMPDIR,FACADE_HOME,CLAUDE_CONFIG_DIR,CODEX_HOME,OPENCODE_CONFIG,XDG_DATA_HOME,PI_CODING_AGENT_DIR,SystemRoot,ComSpec,PATHEXT,FLOWER_OWNER_CONFIG"
+        }
+    });
+    let root = home.folder().join("flower state");
+    let (output, out) = run_suite(
+        &home,
+        json!({
+            "root": root, "agents": [8], "start_only": true,
+            "clis": {"claude": fake, "codex": fake, "opencode": fake, "pi": fake},
+        }),
+    );
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let root = root.canonicalize().unwrap();
+    for index in 1..=8 {
+        let stage = root.join("L8/seats").join(format!("seat-{index:03}"));
+        let variables: Value =
+            serde_json::from_slice(&std::fs::read(stage.join("observed.json")).unwrap()).unwrap();
+        assert_eq!(variables["FLOWER_OWNER_CONFIG"], Value::Null);
+        for key in ["HOME", "TEMP", "TMP", "TMPDIR"] {
+            let path = Path::new(variables[key].as_str().unwrap());
+            assert!(path.starts_with(&stage), "{key}: {variables:#}");
+        }
+        let expected = root.join("L8/home");
+        assert_eq!(
+            Path::new(variables["FACADE_HOME"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            expected
+        );
+        #[cfg(windows)]
+        {
+            for key in ["USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData"] {
+                assert!(
+                    Path::new(variables[key].as_str().unwrap()).starts_with(&stage),
+                    "{key}: {variables:#}"
+                );
+            }
+            for key in ["SystemRoot", "ComSpec", "PATHEXT"] {
+                assert!(
+                    !variables[key].as_str().unwrap().is_empty(),
+                    "{key}: {variables:#}"
+                );
+            }
+        }
+        let key = [
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "OPENCODE_CONFIG",
+            "PI_CODING_AGENT_DIR",
+        ][(index - 1) % 4];
+        assert!(
+            Path::new(variables[key].as_str().unwrap()).starts_with(&stage),
+            "{key}: {variables:#}"
+        );
+    }
+    let summary: Value =
+        serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["levels"][0]["stop"]["still_running"], 0);
+    assert!(
+        home.processes().is_empty(),
+        "the run left owned processes behind"
+    );
+}
+
+/// ENG-23: reject the daily home before a version probe or gateway creates writable state.
+#[test]
+fn flower_suite_rejects_a_daily_root_before_starting_any_program() {
+    let home = TestHome::new("flower-root");
+    let login = home.folder().join("fake login");
+    let root = login.join(".facade/flower");
+    std::fs::create_dir_all(&root).unwrap();
+    let fake = json!({"type":"fake", "program":test_binaries().fakecli});
+    let plan = json!({
+        "agents":[4], "model":MODEL, "request_cap":10, "root":root,
+        "python":home.folder().join("must-not-be-looked-up"),
+        "upstreams":{"anthropic":"http://127.0.0.1:9/a", "openai":"http://127.0.0.1:9/v1"},
+        "clis":{"claude":fake, "codex":fake, "opencode":fake, "pi":fake},
+    });
+    let file = home.folder().join("plan.json");
+    std::fs::write(&file, plan.to_string()).unwrap();
+    let out = home.folder().join("out");
+    let output = home
+        .command(env!("CARGO_BIN_EXE_facade-stress"))
+        .args(["--suite", "flower", "--flower"])
+        .arg(&file)
+        .arg("--out")
+        .arg(&out)
+        .arg("--bin-dir")
+        .arg(test_binaries().facade.parent().unwrap())
+        .env("HOME", &login)
+        .env("USERPROFILE", &login)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("flower needs a separate test root"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(std::fs::read_dir(&root).unwrap().next().is_none());
+    assert!(!out.join("manifest.json").exists());
+    assert!(home.processes().is_empty());
+}
+
+/// ENG-25: a failed seat must not prevent the other accepted starts from being stopped.
+#[test]
+fn flower_suite_cleans_up_when_one_fake_program_is_missing() {
+    let home = TestHome::new("flower-partial-start");
+    let fake = json!({"type": "fake", "program": test_binaries().fakecli,
+        "env": {"FAKECLI_STATUS": "1"}});
+    let missing = json!({"type": "fake", "program": home.folder().join("absent-fake")});
+    let (output, out) = run_suite(
+        &home,
+        json!({
+            "start_only": true,
+            "clis": {"claude": fake, "codex": missing, "opencode": fake, "pi": fake},
+        }),
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let summary: Value =
+        serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
+    let level = &summary["levels"][0];
+    assert!(
+        level["outcome"].as_str().unwrap().starts_with("failed:"),
+        "{level:#}"
+    );
+    assert!(
+        level["stop"]["processes"].as_u64().unwrap() > 0,
+        "{level:#}"
+    );
+    assert_eq!(level["stop"]["still_running"], 0, "{level:#}");
+    assert_eq!(level["stop"]["errors"], json!([]), "{level:#}");
+    assert!(
+        home.processes().is_empty(),
+        "the failed run left owned processes behind"
+    );
+}
+
+/// ENG-25: the fixture rejects the selected-version check after the real isolated daemon starts.
+/// It changes only this test's launcher, not a production failure switch.
+#[test]
+fn flower_suite_reports_and_cleans_services_when_host_validation_fails() {
+    let home = TestHome::new("flower-host-error");
+    let bins = test_binaries();
+    let package = home.folder().join("package");
+    facade_scenarios::install_script(
+        &package,
+        "facade",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then exit 7; fi\nexec {} \"$@\"\n",
+            facade_rules::shell_word(&bins.facade.to_string_lossy()),
+        ),
+    );
+    facade_scenarios::install_program(&package, "facade-mcp", &bins.mcp);
+    #[cfg(windows)]
+    {
+        let conpty = package.join("conpty");
+        std::fs::create_dir_all(&conpty).unwrap();
+        for file in std::fs::read_dir(bins.facade.parent().unwrap().join("conpty")).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), conpty.join(file.file_name())).unwrap();
+        }
+    }
+    let (output, out) = run_suite_from(&home, json!({"start_only": true}), &package);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let summary: Value =
+        serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
+    let level = &summary["levels"][0];
+    assert!(
+        level["outcome"]
+            .as_str()
+            .unwrap()
+            .contains("read the selected Facade package version"),
+        "{level:#}"
+    );
+    assert!(
+        level["stop"]["processes"]
+            .as_u64()
+            .is_some_and(|count| count >= 1),
+        "{level:#}"
+    );
+    assert_eq!(level["stop"]["still_running"], 0, "{level:#}");
+    assert_eq!(level["stop"]["errors"], json!([]), "{level:#}");
+    assert_eq!(level["stop"]["exit_status"], Value::Null, "{level:#}");
+    assert_eq!(level["gateway"]["requests"], 0, "{level:#}");
+    assert!(level["resources"].is_object(), "{level:#}");
+    assert!(
+        home.processes().is_empty(),
+        "the failed host left owned services behind"
+    );
 }

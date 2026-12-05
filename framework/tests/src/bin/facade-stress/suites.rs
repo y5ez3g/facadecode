@@ -101,7 +101,6 @@ pub struct SuiteOptions {
 }
 
 /// The flower suite writes its own manifest and reports, and exits 1 unless every level completes.
-#[cfg(unix)]
 fn flower(options: &SuiteOptions) {
     match relay::flower::run(options) {
         Ok(true) => {}
@@ -111,11 +110,6 @@ fn flower(options: &SuiteOptions) {
             std::process::exit(1);
         }
     }
-}
-
-#[cfg(not(unix))]
-fn flower(_: &SuiteOptions) {
-    panic!("the flower suite runs on macOS and Linux");
 }
 
 const BATCHES: u32 = 3;

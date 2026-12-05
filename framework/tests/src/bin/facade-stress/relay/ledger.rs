@@ -171,7 +171,6 @@ impl Reader {
         )?)
     }
 
-    #[cfg(unix)]
     pub fn connection(&self) -> &Connection {
         &self.db
     }
