@@ -172,6 +172,7 @@ pub(crate) fn pending_message(
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline,
@@ -994,6 +995,7 @@ impl Daemon {
             delivery: Delivery {
                 status: DeliveryStatus::Success,
                 reason: None,
+                seen: None,
                 text_written: TextWritten::None,
                 enter_written: Some(false),
                 deadline: None,
@@ -1488,6 +1490,7 @@ impl Daemon {
                 Delivery {
                     status: DeliveryStatus::Failure,
                     reason: Some(DeliveryFailure::Ended),
+                    seen: None,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
                     deadline: None,

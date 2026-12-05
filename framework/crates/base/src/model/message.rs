@@ -477,6 +477,10 @@ pub struct Delivery {
     /// Why it was not delivered. Omitted unless it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<DeliveryFailure>,
+    /// What Facade Framework saw of the recipient's input: why it could not recognize the input,
+    /// or what the input showed after Enter. Omitted when there is nothing to add.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<DeliverySeen>,
     /// How much of the message reached the recipient's terminal.
     pub text_written: TextWritten,
     /// Whether the message's submission key (Enter or Tab) reached the recipient's terminal.
@@ -536,15 +540,18 @@ impl Delivery {
             DeliveryFailure::InputInteraction => format!(
                 "a menu, sign-in prompt, or question blocked {to}'s input until the deadline"
             ),
-            DeliveryFailure::InputUnknown => {
-                format!("{to}'s input could not be confirmed as empty before the deadline")
-            }
+            // MSG-54: what Facade Framework saw completes the reason.
+            DeliveryFailure::InputUnknown => format!(
+                "{to}'s input could not be confirmed as empty before the deadline{}",
+                self.seen_words()
+            ),
             DeliveryFailure::Timeout => {
                 format!("the delivery deadline passed before {to} received the message")
             }
-            DeliveryFailure::SubmissionUnconfirmed => {
-                format!("submission to {to}'s CLI was not confirmed before the deadline")
-            }
+            DeliveryFailure::SubmissionUnconfirmed => format!(
+                "submission to {to}'s CLI was not confirmed before the deadline{}",
+                self.seen_words()
+            ),
             DeliveryFailure::InteractionAfterWrite => format!(
                 "{to}'s CLI opened a question or menu after Facade Framework sent input for the \
                  message. The pasted text or submission key may have been treated as an answer"
@@ -554,6 +561,54 @@ impl Delivery {
             ),
             DeliveryFailure::Unknown => format!("the message was not delivered to {to}"),
         }
+    }
+
+    /// What Facade Framework saw, as ` (the CLI was still starting)`, or nothing.
+    fn seen_words(&self) -> String {
+        self.seen
+            .and_then(DeliverySeen::words)
+            .map(|words| format!(" ({words})"))
+            .unwrap_or_default()
+    }
+}
+
+/// What Facade Framework saw of a recipient's input when a delivery failed or waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliverySeen {
+    /// The CLI was still starting.
+    CliStarting,
+    /// The CLI was still redrawing its screen.
+    Redrawing,
+    /// The CLI showed no cursor.
+    NoCursor,
+    /// The text in the input could have been a hint or a draft.
+    HintOrDraft,
+    /// The input looked different from the CLI's usual input.
+    UnknownLayout,
+    /// The CLI took Enter as a line break.
+    LineBreak,
+    /// The input still showed the message after Enter.
+    DraftKept,
+    /// A value this build does not recognize. The daemon never sends it.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+impl DeliverySeen {
+    /// Its words in a sender's reason, or None for a value this build does not recognize.
+    pub fn words(self) -> Option<&'static str> {
+        Some(match self {
+            Self::CliStarting => "the CLI was still starting",
+            Self::Redrawing => "the CLI was still redrawing its screen",
+            Self::NoCursor => "the CLI showed no cursor",
+            Self::HintOrDraft => "the text in it could have been a hint or a draft",
+            Self::UnknownLayout => "it looked different from this CLI's usual input",
+            Self::LineBreak => "it took Enter as a line break",
+            Self::DraftKept => "its input still showed the message",
+            Self::Unknown => return None,
+        })
     }
 }
 
@@ -771,6 +826,7 @@ mod tests {
         let delivery = Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: None,
@@ -874,6 +930,7 @@ mod tests {
         let delivery = |status, reason, text_written, enter_written, delivered_via| Delivery {
             status,
             reason,
+            seen: None,
             text_written,
             enter_written,
             deadline: None,
@@ -1062,6 +1119,7 @@ mod tests {
             let delivery = Delivery {
                 status: DeliveryStatus::Failure,
                 reason: Some(reason),
+                seen: None,
                 text_written,
                 enter_written,
                 deadline: None,
@@ -1116,11 +1174,78 @@ mod tests {
         );
     }
 
+    /// MSG-54: a reason for an input that was not recognized, or for an Enter that was not
+    /// confirmed, adds what Facade Framework saw; a value this build does not know adds nothing.
+    #[test]
+    fn a_failed_delivery_adds_what_facade_saw_to_its_reason() {
+        let failed = |reason, seen| Delivery {
+            status: DeliveryStatus::Failure,
+            reason: Some(reason),
+            seen,
+            text_written: TextWritten::Full,
+            enter_written: Some(true),
+            deadline: None,
+            delivered_via: None,
+            delivered_at: None,
+        };
+        use DeliveryFailure::{InputUnknown, SubmissionUnconfirmed};
+        for (seen, words) in [
+            (DeliverySeen::CliStarting, "the CLI was still starting"),
+            (
+                DeliverySeen::Redrawing,
+                "the CLI was still redrawing its screen",
+            ),
+            (DeliverySeen::NoCursor, "the CLI showed no cursor"),
+            (
+                DeliverySeen::HintOrDraft,
+                "the text in it could have been a hint or a draft",
+            ),
+            (
+                DeliverySeen::UnknownLayout,
+                "it looked different from this CLI's usual input",
+            ),
+        ] {
+            assert_eq!(
+                failed(InputUnknown, Some(seen)).failure_reason("#a2"),
+                format!(
+                    "#a2's input could not be confirmed as empty before the deadline ({words})"
+                )
+            );
+        }
+        for (seen, words) in [
+            (DeliverySeen::LineBreak, "it took Enter as a line break"),
+            (
+                DeliverySeen::DraftKept,
+                "its input still showed the message",
+            ),
+        ] {
+            assert_eq!(
+                failed(SubmissionUnconfirmed, Some(seen)).failure_reason("#a2"),
+                format!("submission to #a2's CLI was not confirmed before the deadline ({words})")
+            );
+        }
+        assert_eq!(
+            failed(InputUnknown, None).failure_reason("#a2"),
+            "#a2's input could not be confirmed as empty before the deadline"
+        );
+        let unknown: Delivery = serde_json::from_value(serde_json::json!({
+            "status": "failure", "reason": "input_unknown", "seen": "a_later_value",
+            "text_written": "none", "enter_written": false
+        }))
+        .unwrap();
+        assert_eq!(unknown.seen, Some(DeliverySeen::Unknown));
+        assert_eq!(
+            unknown.failure_reason("#a2"),
+            "#a2's input could not be confirmed as empty before the deadline"
+        );
+    }
+
     #[test]
     fn a_question_after_delivery_input_warns_the_sender_what_may_have_happened() {
         let delivery = Delivery {
             status: DeliveryStatus::Failure,
             reason: Some(DeliveryFailure::InteractionAfterWrite),
+            seen: None,
             text_written: TextWritten::Full,
             enter_written: Some(false),
             deadline: None,
