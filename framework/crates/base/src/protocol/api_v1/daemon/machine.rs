@@ -346,7 +346,9 @@ pub struct LogArgs {
 fn log_lines<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
     let lines = u32::deserialize(deserializer)?;
     if lines > 200 {
-        return Err(de::Error::custom("daemon.log gives at most 200 lines"));
+        return Err(de::Error::custom(format!(
+            "daemon.log returns at most 200 lines; requested {lines}"
+        )));
     }
     Ok(Some(lines))
 }

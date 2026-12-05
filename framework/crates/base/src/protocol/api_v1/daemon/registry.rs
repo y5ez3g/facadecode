@@ -265,6 +265,19 @@ mod tests {
 
     #[test]
     fn typed_calls_have_the_same_access_and_decoded_argument_checks() {
+        assert_eq!(
+            decode_call(
+                CallParams {
+                    op: DaemonLog::NAME.into(),
+                    args: serde_json::json!({ "lines": 201 }),
+                },
+                ClientKind::Terminal,
+            )
+            .err(),
+            Some(ErrorBody::invalid_argument(
+                "daemon.log returns at most 200 lines; requested 201"
+            ))
+        );
         let log = LogArgs { lines: None };
         let raw = AgentTypeArgs {
             target: AgentTarget::Selector("a1".into()),
