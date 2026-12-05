@@ -30,15 +30,18 @@ pub(crate) struct StoppedRun {
 
 pub(crate) struct StopTicket {
     pub(crate) run: u64,
+    /// LIFE-15: who asked for the stop, for the run's state.
+    pub(crate) stopper: Option<Stopper>,
     // The actor can record a queued run's exit and then install a different run.
     ended: OnceLock<ManagedAgent>,
     reply: watch::Sender<Option<StopAnswer>>,
 }
 
 impl StopTicket {
-    pub(crate) fn new(run: u64) -> Self {
+    pub(crate) fn new(run: u64, stopper: Option<Stopper>) -> Self {
         Self {
             run,
+            stopper,
             ended: OnceLock::new(),
             reply: watch::channel(None).0,
         }
@@ -61,6 +64,15 @@ impl StopTicket {
             .as_ref()
             .expect("the stop has settled")
             .clone()
+    }
+}
+
+/// LIFE-15: who asks for a stop, as the run's state keeps it.
+fn stopper(caller: &Caller) -> Stopper {
+    match caller {
+        Caller::Agent { agent, .. } => Stopper::agent(&crate::api::agent_ref(agent.clone())),
+        Caller::Terminal { .. } => Stopper::CommandLine,
+        Caller::Ide { .. } => Stopper::VsCode,
     }
 }
 
@@ -134,7 +146,7 @@ impl Daemon {
         let work = self.lifecycle.begin(Work::Stop).ok_or_else(|| {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
         })?;
-        let Some((ticket, accepted, new)) = agent.accept_stop() else {
+        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper)) else {
             let address = self.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(
                 Reason::Ended,
@@ -192,14 +204,8 @@ impl Daemon {
         if job.agent.run() != job.ticket.run {
             return Err(agent_stopped(job.agent.id()));
         }
-        // LIFE-15: the run's state keeps who asked for its stop.
-        let stopped_by = job.caller.as_ref().map(|caller| match caller {
-            Caller::Agent { agent, .. } => Stopper::agent(&crate::api::agent_ref(agent.clone())),
-            Caller::Terminal { .. } => Stopper::CommandLine,
-            Caller::Ide { .. } => Stopper::VsCode,
-        });
         let result = self
-            .stop_run(&job.agent, stopped_by)
+            .stop_run(&job.agent, job.ticket.stopper.clone())
             .await
             .map_err(|error| self.with_agent_error(&job.agent, error))?;
         if !result.already_ended
