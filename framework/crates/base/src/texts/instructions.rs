@@ -4,11 +4,11 @@ use crate::model::terminal::display_name;
 
 // MSG-11, MCP-2, MCP-11: Codex shows only the first line, cut at 250 characters, when it defers the
 // tool group, so that line holds the whole reply rule.
-const MANAGED: &str = r#"Facade Framework managed agent. If a 📨 needs a reply: sender address in parentheses → send_message(to=<address>, reply_to=<message number>, text=<reply>); no address → reply in your terminal. To wait for replies, end your turn.
-Omit reply_to to start a new conversation. Skip acknowledgement-only and thank-you replies unless requested.
+const MANAGED: &str = r#"Facade Framework: reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number); with no address, reply in your terminal. After sending, end your turn.
+Omit reply_to to start a new conversation.
 🔔 is a notice, not a message to answer. It reports delivery failure or that an agent you started needs input, is in Error, or ended. For an ended agent, assess its work instead of waiting for another reply.
-send_message returns when queued, not when delivered; start_agent returns at launch. Continue work that does not depend on replies. End your turn to wait; incoming messages resume the same task. Track required replies; do not mark the task complete while any are pending.
-Do not wait for replies within a turn, including by polling the inbox, agent list, or screen, sleeping, or setting timers. If tool search is available, load the Facade Framework tools you need in one search."#;
+send_message returns when queued, not when delivered; start_agent returns at launch. When you need a reply, end your turn; incoming messages resume the same task. Track required replies; do not complete the task while any are pending.
+Do not wait within a turn in any way, such as rereading your inbox, listing agents, rereading a screen, sleeping, or setting a timer. If tool search is available, load the Facade Framework tools you need in one search."#;
 
 /// MCP-2, MCP-12: The instructions for a Guest at initialization.
 pub fn for_connection() -> String {
@@ -87,9 +87,9 @@ mod tests {
         let first = MANAGED.lines().next().unwrap();
         assert!(first.chars().count() <= 250, "{first}");
         for rule in [
-            "If a 📨 needs a reply: sender address in parentheses → send_message(to=<address>, reply_to=<message number>, text=<reply>)",
-            "no address → reply in your terminal",
-            "To wait for replies, end your turn.",
+            "reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number)",
+            "with no address, reply in your terminal",
+            "After sending, end your turn.",
         ] {
             assert!(first.contains(rule), "{rule}");
         }
@@ -122,7 +122,7 @@ mod tests {
         let instructions = format!("{MANAGED}\nThe working directory is /tmp/send_message.");
         let text = qualify_managed_tools(&instructions, "mcp__facade_managed__");
         assert!(text.contains(
-            "mcp__facade_managed__send_message(to=<address>, reply_to=<message number>, text=<reply>)"
+            "mcp__facade_managed__send_message(to=<address>, reply_to=its message number)"
         ));
         assert!(text.contains("mcp__facade_managed__start_agent"));
         assert!(text.ends_with("The working directory is /tmp/send_message."));
