@@ -118,7 +118,8 @@ read. Nothing rewrites an existing file.
 - You write `{"yolo": false, "clis": {"pi": {"enabled": false}}}`. New agents use each CLI's own approvals, and Pi
   no longer appears among the CLIs you can start.
 - You write `{"clis": {"aider": {"type": "custom", "program": "aider", "args": ["--model", "sonnet"]}}}` and run
-  `facade start aider`. Facade Framework runs `aider --model sonnet` in a terminal and adds nothing of its own.
+  `facade start aider`. Facade Framework runs `aider --model sonnet` in a terminal and adds only the environment
+  every run gets (START-1).
 - Your file still has `{"clis": {"tool": {"type": "custom", "command": "my tool"}}}` from Facade Extension 0.1.5.
   `facade start tool` runs `my tool`.
 - You write `{"yolo": "false"}`. Every start fails with `facade.json` line 1's problem: `yolo must be true or false;

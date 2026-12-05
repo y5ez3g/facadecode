@@ -2,7 +2,8 @@
 //! to run them, with the fields `type`, `icon`, `program`, `args`, `env`, `model`, `effort` and
 //! `enabled`. The key of a built-in edits that built-in; whatever it leaves out keeps the
 //! built-in's default. Any other key adds a CLI, which runs either like the built-in named by its
-//! `type` or, with type `custom`, as a bare program in a terminal with nothing from Facade Framework.
+//! `type` or, with type `custom`, as a bare program in a terminal that gets only the environment
+//! every run gets (START-1).
 //!
 //! Entries never borrow from each other: a CLI added with type `codex` ignores the `codex` entry.
 //! A mistake therefore disables only the entry it is in. It is reported by setting path and the
@@ -23,8 +24,8 @@ use regex::{Captures, Regex};
 
 use crate::{FILES, Rule, rules};
 
-/// The `type` of a bare program: Facade Framework runs it in a terminal and adds nothing to it
-/// (SET-6, START-24).
+/// The `type` of a bare program: Facade Framework runs it in a terminal and adds only the
+/// environment every run gets (SET-6, START-1, START-24).
 pub const PROGRAM_TYPE: &str = "custom";
 
 /// Every field an entry may have. Problems with an entry come in this order

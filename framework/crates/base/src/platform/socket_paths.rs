@@ -1,5 +1,6 @@
 //! Each home's two sockets, and the client's end of one. On Unix a socket lives in this user's
-//! socket folder; on Windows it is a named pipe, whose name the daemon protocol's guide gives.
+//! socket folder; on Windows it is a named pipe. `docs/framework/spec/interfaces/daemon-api.md`
+//! names both (DAPI-1).
 
 use std::io;
 use std::path::{Path, PathBuf};

@@ -8,9 +8,9 @@
 //! 3. Drain: new calls answer `upgrading`; an attached terminal's keys go on; calls under way get
 //!    up to [`DRAIN_TIME`], but sends do not wait, as the store keeps their messages for the next
 //!    daemon; a message whose paste began is settled first.
-//! 4. Note the clean end, so that the next daemon asks no CLI to redraw; say `closing` on every
-//!    connection past hello; exit. The keeper starts the daemon again from the launcher, which is
-//!    the new build now.
+//! 4. Note the clean end, so that the next daemon nudges a CLI to redraw only when its input box
+//!    needs a whole redraw (TERM-52); say `closing` on every connection past hello; exit. The
+//!    keeper starts the daemon again from the launcher, which is the new build now.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -32,7 +32,8 @@ use crate::log;
 static HANDED_OVER_CLEANLY: AtomicBool = AtomicBool::new(false);
 
 /// Takes the clean-end note of the daemon before, if it left one: each screen log is then whole,
-/// so recovery asks no CLI to redraw, and what the CLIs wrote meanwhile waits in their terminals.
+/// so recovery nudges a CLI to redraw only when its input box needs a whole redraw (TERM-52), and
+/// what the CLIs wrote meanwhile waits in their terminals.
 pub(crate) fn take_clean_end(framework: &Path) {
     if facade_base::programs::take_clean_end(framework) {
         HANDED_OVER_CLEANLY.store(true, Ordering::SeqCst);
