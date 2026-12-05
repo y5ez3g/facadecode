@@ -50,6 +50,26 @@ impl TokenUserSid {
     }
 }
 
+#[cfg(test)]
+impl TokenUserSid {
+    /// This process's account with the next relative ID: another account of the same machine or
+    /// domain.
+    pub(super) fn another() -> io::Result<Self> {
+        use windows_sys::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount};
+        let mut account = Self::current()?;
+        // SAFETY: the buffer holds a TOKEN_USER and the SID it points to, whose last
+        // sub-authority is the account's relative ID.
+        unsafe {
+            let sid = (*account.0.as_mut_ptr().cast::<TOKEN_USER>()).User.Sid;
+            let count = *GetSidSubAuthorityCount(sid);
+            assert!(count > 0, "an account's SID ends with its relative ID");
+            let id = GetSidSubAuthority(sid, u32::from(count) - 1);
+            *id = (*id).wrapping_add(1);
+        }
+        Ok(account)
+    }
+}
+
 /// Whether Windows records `account` as owner of the connected pipe.
 ///
 /// # Safety
