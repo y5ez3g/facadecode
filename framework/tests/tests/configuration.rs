@@ -154,7 +154,8 @@ fn an_added_cli_of_a_built_in_s_type_starts_as_its_entry_says() {
     assert_eq!(rule["result"]["rule"], "fake", "{rule}");
     assert!(refused(&home, "missing").contains("clis.missing.type is missing"));
     assert!(
-        refused(&home, "claude").contains("clis.claude.type cannot change the claude entry's type")
+        refused(&home, "claude")
+            .contains("clis.claude.type cannot change the built-in claude entry for Claude Code")
     );
     assert_eq!(home.agents().len(), 1, "invalid type entries start nothing");
 }
@@ -784,7 +785,7 @@ fn a_muse_effort_without_a_saved_choice_leaves_its_cli_unstarted() {
     );
     let message = stderr(&refused);
     assert!(
-        !refused.status.success() && message.contains("leave --effort out"),
+        !refused.status.success() && message.contains("omit --effort"),
         "{message}"
     );
     assert!(message.contains("muse --effort low"), "{message}");
@@ -1508,7 +1509,7 @@ fn an_agent_starts_agents_with_its_own_environment() {
     );
     assert_eq!(refused["reason"], "invalid_settings", "{refused}");
     let message = refused["message"].as_str().unwrap();
-    assert!(message.contains("clis.missing.env.COPY reads"));
+    assert!(message.contains("clis.missing.env.COPY references"));
     assert!(message.contains("FACADE_CI_MISSING_ENV") && !message.contains("sk-work"));
     assert_eq!(home.agents(), before, "missing expansion starts nothing");
 }

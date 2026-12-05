@@ -1830,7 +1830,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     assert!(
         notes.as_array().unwrap().iter().any(|note| {
             let note = note.as_str().unwrap();
-            note.contains("to skip the facade plugin") && note.contains("stays as it is")
+            note.contains("to exclude the facade plugin")
+                && note.contains("The existing plugin was left unchanged")
         }),
         "{notes}"
     );

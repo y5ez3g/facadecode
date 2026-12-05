@@ -481,7 +481,8 @@ mod tests {
                 .add(&file, Some(their_facade(format).as_bytes()))
                 .unwrap_err();
             assert!(
-                why.contains("not Facade's") && why.contains("no Facade tools"),
+                why.contains("does not match this Facade Framework installation")
+                    && why.contains("Facade Framework tools are unavailable"),
                 "{format:?}: {why}"
             );
             for unread in unreadable(format) {
@@ -510,7 +511,10 @@ mod tests {
         assert!(!entry.is_in(theirs));
         assert_eq!(entry.take_out(theirs), None);
         let why = entry.add(file, Some(theirs)).unwrap_err();
-        assert!(why.contains("person's own Kiro agent") && why.contains("no Facade tools"));
+        assert!(
+            why.contains("existing Kiro agent profile")
+                && why.contains("Facade Framework tools are unavailable")
+        );
     }
 
     /// The TOML entry lists the variables its launcher and relay read as references to the CLI's

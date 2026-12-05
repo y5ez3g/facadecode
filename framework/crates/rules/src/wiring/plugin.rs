@@ -289,7 +289,7 @@ mod tests {
             }));
             let permissions = &read("settings.json")["permissions"];
             let skips = launch.launch_notes.iter().any(|note| {
-                note.contains("to skip the facade plugin")
+                note.contains("to exclude the facade plugin")
                     && note.contains(&project_plugin.to_string_lossy().to_string())
             });
             if theirs {
