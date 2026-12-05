@@ -9,8 +9,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code,
-    query_failed, send_failed, start_failed, stop_diagnostic, stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, desktop_start_failed,
+    exit_code, query_failed, send_failed, start_failed, stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -493,6 +493,33 @@ fn a_start_s_unnamed_session_refusal_separates_the_shell_tip() {
              or run 'facade resume' to choose a saved session."
         );
         assert_eq!(exit_code(&error), 1);
+    }
+}
+
+/// NET-56: the cold-start warning keeps the recorded reason and ends it with one period.
+#[test]
+fn net_56_desktop_start_warning_keeps_the_reason_and_two_lines() {
+    for (why, reason) in [
+        ("OpenConsole.exe is missing", "OpenConsole.exe is missing"),
+        (
+            "schtasks.exe /create reported: ERROR: Access is denied.",
+            "schtasks.exe /create reported: ERROR: Access is denied",
+        ),
+        (
+            "schtasks.exe /run failed with exit code 1",
+            "schtasks.exe /run failed with exit code 1",
+        ),
+        ("schtasks.exe /run failed", "schtasks.exe /run failed"),
+    ] {
+        assert_eq!(
+            desktop_start_failed(why),
+            format!(
+                "Warning: Facade Framework started in this SSH session, not in the Windows \
+                 desktop session, because {reason}.\n  Tip: After Facade Framework's agents on this \
+                 machine end, open a terminal on the Windows desktop using the same account as \
+                 this SSH session, then run 'facade status'."
+            )
+        );
     }
 }
 
