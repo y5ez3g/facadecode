@@ -422,7 +422,8 @@ The daemon and keeper types and framing, and a blocking daemon client.
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
 - **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the socket paths and the client's socket
   (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
-  (`service.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
+  (`service.rs`); on macOS, starting the keeper as its own responsible process and checking that
+  it is (`responsibility.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
   `FORK_LOCK` (`unix_process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
   thread, its completion port and wait completion packets (`io_thread.rs`); keeper lines that
   carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`descriptors.rs`);
