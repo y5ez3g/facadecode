@@ -362,6 +362,50 @@ fn a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
     assert!(home.submitted_messages().is_empty());
 }
 
+/// MSG-52. A CLI answers Enter, without synchronized output, first with a part of a frame and
+/// 10 ms later with the rest, which still holds the text: it took no message. The first part reads
+/// as a menu, or as an empty input, which alone would prove the Enter (MSG-35). The daemon takes
+/// neither part for the whole frame: it presses Enter again, and the send fails as unconfirmed.
+/// The daemon holds a frame for 1 second here, so that the result does not depend on how soon
+/// the CLI gets to draw the rest; the 30 and 150 ms of a release build are the actor's to test.
+#[test]
+fn a_send_waits_for_the_whole_frame_its_cli_draws_after_enter() {
+    for (half, logged_as) in [
+        ("FAKECLI_ENTER_MENU_MS", "Enter answered with a menu"),
+        (
+            "FAKECLI_ENTER_BLANK_MS",
+            "Enter answered with an empty input",
+        ),
+    ] {
+        let home = TestHome::new("split-after-enter");
+        home.start_facade_with(&[
+            ("FACADE_TEST_DELIVERY_MS", "10000"),
+            ("FACADE_TEST_FRAME_HELD_MS", "1000"),
+        ]);
+        home.start_named_fake(
+            "worker",
+            &[
+                ("FAKECLI_SYNC", "0"),
+                ("FAKECLI_IGNORE_ENTER", "1"),
+                (half, "10"),
+            ],
+        );
+        let receipt = begin_send(&home, "worker", "still in the input", None).receipt();
+        let delivery = &receipt["message"]["delivery"];
+        assert_eq!(delivery["status"], "failure", "{half}: {receipt}");
+        assert_eq!(
+            delivery["reason"], "submission_unconfirmed",
+            "{half}: {receipt}"
+        );
+        assert_eq!(delivery["enter_written"], true, "{half}: {receipt}");
+        let logged = home.submitted_messages();
+        assert!(
+            logged.len() > 1 && logged.iter().all(|text| text == logged_as),
+            "{half}: {logged:?}"
+        );
+    }
+}
+
 /// The CLI ignores its first Enter and takes the same paste on a later one.
 #[test]
 fn a_send_repeats_enter_when_its_cli_keeps_the_same_draft() {
