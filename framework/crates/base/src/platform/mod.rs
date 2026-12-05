@@ -13,6 +13,8 @@ pub mod files;
 pub mod install;
 pub mod limits;
 pub mod programs;
+#[cfg(target_os = "macos")]
+pub mod responsibility;
 pub mod service;
 pub mod sockets;
 pub mod ssh;
@@ -42,6 +44,8 @@ fn over_ssh() -> bool {
 pub mod modules {
     #[cfg(unix)]
     pub use super::descriptors;
+    #[cfg(target_os = "macos")]
+    pub use super::responsibility;
     pub use super::{
         clipboard, console, desktop, files, install, limits, programs, service, sockets, ssh,
         startup, system, terminal, terminal_lines, unix_process,
