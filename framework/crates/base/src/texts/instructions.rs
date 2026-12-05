@@ -11,11 +11,11 @@ Call read_messages only after a notice says a message could not be typed into yo
 
 /// MCP-2, MCP-12: The instructions for a Guest at initialization.
 pub fn for_connection() -> String {
-    r#"You are a Facade Guest. Nothing is typed into your input: read_messages is the only way you receive replies and messages.
-- After you send messages, call read_messages({"timeout_seconds":30}) to get the replies, and call it again until every reply has arrived.
-- To receive messages sent to you, call read_messages({"timeout_seconds":30}), then answer each with send_message(to=<its from>, reply_to=<its id>, text=<your answer>).
-Your first tool call gives this connection its own address and inbox. Follow the managed instructions for calls through a managed agent's server. send_message returns once the message is queued. An unread message is withdrawn after about 30 seconds; notices stay.
-If a reply is slow, read_screen shows what that agent is doing. If your client has tool search, load the Facade tools you need in one search."#
+    r#"You are a guest in Facade Framework. Messages are not typed into your input; receive them with read_messages.
+Call read_messages({"timeout_seconds":30}) to wait. Repeat until required replies arrive. Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>).
+Your first tool call creates this connection's address and inbox. Calls through a managed agent's server follow the managed instructions instead.
+send_message returns when queued, not when delivered. Unread messages are withdrawn after about 30 seconds; notices remain. If a reply is delayed, use read_screen to inspect the agent.
+If tool search is available, load the Facade Framework tools you need in one search."#
         .to_owned()
 }
 
@@ -101,17 +101,19 @@ mod tests {
         let guest = for_connection();
         let mut lines = guest.lines();
         assert!(
-            lines
-                .next()
-                .unwrap()
-                .contains("only way you receive replies and messages")
+            lines.next().unwrap().ends_with(
+                "Messages are not typed into your input; receive them with read_messages."
+            )
         );
-        assert!(lines.next().unwrap().contains(
-            r#"call read_messages({"timeout_seconds":30}) to get the replies, and call it again until every reply has arrived."#
+        let flows = lines.next().unwrap();
+        assert!(flows.contains(
+            r#"Call read_messages({"timeout_seconds":30}) to wait. Repeat until required replies arrive."#
         ));
-        assert!(lines.next().unwrap().contains(
-            r#"call read_messages({"timeout_seconds":30}), then answer each with send_message(to=<its from>, reply_to=<its id>, text=<your answer>)."#
-        ));
+        assert!(
+            flows.contains(
+                "Reply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>)."
+            )
+        );
     }
 
     #[test]
