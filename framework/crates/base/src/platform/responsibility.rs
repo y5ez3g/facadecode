@@ -21,12 +21,12 @@ type ResponsibleFor = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 const SET_DISCLAIM: &CStr = c"responsibility_spawnattrs_setdisclaim";
 const RESPONSIBLE_FOR: &CStr = c"responsibility_get_pid_responsible_for_pid";
 
-/// The start error where macOS did not make a new keeper responsible for itself (START-66): the
-/// cause, then on its own line what to do.
-const NOT_OWN: &str = "macOS did not let the Facade Framework keeper ask for folder access, such \
-                       as to Desktop, on its own behalf, so Facade Framework stopped it.\n  Tip: \
-                       Update Facade Framework. If it is already the newest version, report this \
-                       error with your macOS version.";
+/// The start error where the keeper's ability to request folder access for itself cannot be
+/// verified (START-66), including preparation before spawn: the cause, then what to do.
+const NOT_OWN: &str = "Facade Framework could not verify that the keeper can request folder access \
+                       for itself on macOS. Startup was stopped.\n  Tip: Please update Facade \
+                       Framework. If you already have the latest version, report this error to \
+                       the Facade Framework maintainers and include your macOS version.";
 
 /// The process macOS holds responsible for `pid`, or None where macOS does not say.
 pub fn responsible_for(pid: u32) -> Option<u32> {
@@ -162,7 +162,11 @@ fn lookup(name: &CStr) -> Option<*mut c_void> {
 }
 
 fn c_string(bytes: &[u8]) -> io::Result<CString> {
-    CString::new(bytes).map_err(|_| io::Error::other("an argument holds a NUL character"))
+    CString::new(bytes).map_err(|_| {
+        io::Error::other(
+            "The program path, an argument, or an environment variable contains a NUL character",
+        )
+    })
 }
 
 fn pointers(strings: &[CString]) -> Vec<*mut c_char> {
@@ -216,7 +220,13 @@ mod tests {
         let _ = inherited.wait();
         assert_eq!(
             refused.map_err(|error| error.to_string()),
-            Err(NOT_OWN.into())
+            Err(
+                "Facade Framework could not verify that the keeper can request folder access for \
+                 itself on macOS. Startup was stopped.\n  Tip: Please update Facade Framework. If \
+                 you already have the latest version, report this error to the Facade Framework \
+                 maintainers and include your macOS version."
+                    .into()
+            )
         );
         let mut quick = Command::new("/usr/bin/true").spawn().unwrap();
         let started = std::time::Instant::now();
@@ -225,5 +235,20 @@ mod tests {
         }
         check_own(quick.id()).expect("an ended keeper fails its start on its own");
         assert!(quick.wait().unwrap().success());
+    }
+
+    /// START-66: the nested NUL reason names no offending value and adds no Shell formatting.
+    #[test]
+    fn start_66_nul_inputs_have_the_same_nested_reason() {
+        for bytes in [
+            b"/tmp/program\0private".as_slice(),
+            b"--argument=\0private".as_slice(),
+            b"NAME=value\0private".as_slice(),
+        ] {
+            assert_eq!(
+                c_string(bytes).unwrap_err().to_string(),
+                "The program path, an argument, or an environment variable contains a NUL character"
+            );
+        }
     }
 }

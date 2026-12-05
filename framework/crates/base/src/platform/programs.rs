@@ -794,7 +794,7 @@ impl Bin {
         self.make_private(&folder)?;
         if let Err(err) = place(image, &keeper, test_links()) {
             let (image, keeper) = (image.display(), keeper.display());
-            anyhow::bail!("could not copy {image} to {keeper}: {err}");
+            anyhow::bail!("Could not copy {image} to {keeper}: {err}");
         }
         if cfg!(debug_assertions) {
             carry_test_build(image, &keeper)?;
@@ -1155,6 +1155,26 @@ mod tests {
         age(&bin.0);
         bin.remove_builds_but(&["0.2.1"], &[]).unwrap();
         assert_eq!(names(&bin.0), [".keeper", "0.2.1"]);
+    }
+
+    /// START-66: a copy failure names both files and keeps the system's reason without a prefix.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn start_66_a_keeper_copy_failure_has_the_nested_reason() {
+        let folder = TestFolder::new("keeper-copy-error");
+        let bin = Bin(folder.join("bin"));
+        let image = folder.join("missing-image");
+        let keeper = bin.0.join(KEEPER_FOLDER).join(PROGRAMS[0]);
+        let cause = File::open(&image).unwrap_err();
+        let error = bin.keeper_image(&image).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Could not copy {} to {}: {cause}",
+                image.display(),
+                keeper.display()
+            )
+        );
     }
 
     /// A build's programs are copied into its folder once: the same bytes again change nothing, and
