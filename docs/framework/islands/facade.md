@@ -293,8 +293,10 @@ At the end of an attachment, Attach leaves the alternate screen if it entered it
 cursor and scrollback. Before the receipt, it restores the terminal modes and any measured foreground, background
 or cursor colors that forwarded CLI output set or reset. It preserves the channel values reported by the host,
 including values with more than eight bits. Attach also disables color scheme notifications (DEC mode 2031) when
-its forwarded output left them enabled, including after a daemon reconnect. Attach asks the host for its grapheme
-cluster mode (DEC mode 2027) before viewing. It restores a reported set or reset mode when forwarded output changed it.
+its forwarded output left them enabled, including after a daemon reconnect. Before viewing, Attach asks the host for
+its grapheme cluster mode (DEC mode 2027) only after the host reported its version (XTVERSION): macOS Terminal reports
+none and would print the request's last character. It restores a reported set or reset mode when forwarded output
+changed it.
 The receipt and any unsent-input warning follow the opening line.
 A normal exit returns the status in the daemon's final event or exact ended snapshot. The daemon
 lets an active dedicated watcher receive the final output and exit in order, then closes that connection within its
