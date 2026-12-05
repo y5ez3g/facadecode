@@ -52,7 +52,7 @@ pub(crate) fn run(destination: Destination, hello: RelayHelloParams) -> ExitCode
     let input = match io::stdin().as_fd().try_clone_to_owned() {
         Ok(input) => File::from(input),
         Err(err) => {
-            log("error", &format!("cannot open its standard input: {err}"));
+            log("error", &format!("Could not open standard input: {err}"));
             return ExitCode::FAILURE;
         }
     };
@@ -60,7 +60,7 @@ pub(crate) fn run(destination: Destination, hello: RelayHelloParams) -> ExitCode
     let (events, input) = match Events::new() {
         Ok(pair) => pair,
         Err(err) => {
-            log("error", &format!("cannot open its standard input: {err}"));
+            log("error", &format!("Could not open standard input: {err}"));
             return ExitCode::FAILURE;
         }
     };
@@ -95,7 +95,7 @@ pub(crate) fn run(destination: Destination, hello: RelayHelloParams) -> ExitCode
             Ok(ready) => ready,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err) => {
-                log("error", &format!("cannot wait for input: {err}"));
+                log("error", &format!("Could not wait for input: {err}"));
                 return ExitCode::FAILURE;
             }
         };
@@ -343,7 +343,7 @@ impl Relay {
                     }
                     self.startup = report.ticket;
                 }
-                Err(why) => log("warn", &format!("{why}; trying again")),
+                Err(why) => log("warn", &format!("{why}; retrying")),
             }
         } else if self.opening.is_none() && Instant::now() < next_try {
             return;
@@ -410,7 +410,7 @@ impl Relay {
             }
         };
         if logged {
-            log("info", "connected to Facade");
+            log("info", "Connected to Facade Framework");
         }
         self.startup = None;
         self.hello.reconnect = true;
@@ -432,7 +432,7 @@ impl Relay {
             .filter(|view| view.status == "failed")
             .map(|view| view.detail.as_str())
             .or(latest.as_deref())
-            .unwrap_or("waiting for the daemon lock owner");
+            .unwrap_or("Waiting for the daemon lock owner");
         let failed = observation
             .as_ref()
             .is_some_and(|view| view.status == "failed");
@@ -443,7 +443,7 @@ impl Relay {
                 } else {
                     log(
                         "warn",
-                        &format!("Facade startup deadline elapsed ({detail})"),
+                        &format!("Facade Framework startup timed out ({detail})"),
                     );
                 }
                 ticket.diagnosed = true;
@@ -458,7 +458,10 @@ impl Relay {
             return Some(StartupReadiness::Waiting(again));
         }
         if now >= self.notice_at && ticket.ten_seconds_in() {
-            log("info", &format!("Facade is still starting ({detail})"));
+            log(
+                "info",
+                &format!("Facade Framework is still starting ({detail})"),
+            );
             self.notice_at = now + Duration::from_secs(10);
         }
         if observation.is_none_or(|view| view.status == "ready") {
@@ -487,7 +490,7 @@ impl Relay {
             return;
         }
         if !logged {
-            log("warn", &format!("{err}; trying again"));
+            log("warn", &format!("{err}; retrying"));
         }
         let may_launch = matches!(
             err.kind(),
@@ -523,7 +526,7 @@ impl Relay {
                     }
                     Err(why) => log(
                         "warn",
-                        &format!("could not start Facade: {why}; trying again"),
+                        &format!("Could not start Facade Framework: {why}; retrying"),
                     ),
                 }
             }
@@ -557,7 +560,7 @@ impl Relay {
                 pending.lost(Replay::Interrupted);
             }
             return Err(io::Error::other(format!(
-                "Facade closed as it took the pending requests: {error}"
+                "Facade Framework disconnected while accepting pending requests: {error}"
             )));
         }
         Ok(link)
@@ -616,13 +619,13 @@ impl Relay {
                     )
                 {
                     // A reply with the duplicate ID would also retire the original request.
-                    let answer = b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"a request with this ID is still in flight\"}}\n";
+                    let answer = b"{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"A request with this ID is still pending\"}}\n";
                     if let Err(error) = self
                         .output
                         .write_all(answer)
                         .and_then(|()| self.output.flush())
                     {
-                        log("warn", &format!("cannot answer the CLI: {error}"));
+                        log("warn", &format!("Could not respond to the CLI: {error}"));
                         self.input = None;
                     }
                     return;
