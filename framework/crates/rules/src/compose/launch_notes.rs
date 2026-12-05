@@ -64,11 +64,11 @@ impl<'a> Notes<'a> {
                 self.push("This run's facade MCP server takes precedence over a same-name entry in the project or a parent folder.");
             }
         } else if command.tools == Tools::Injected {
-            self.push("Used the existing Facade MCP server from the CLI configuration.");
+            self.push("Used the existing Facade Framework MCP server from the CLI configuration.");
         }
         self.hooks(&command, settings_applied);
         if asked_to_capture && !command.captures {
-            self.push("Left the CLI's settings in effect because Facade could not add native conversation reporting.");
+            self.push("Kept the CLI's settings because Facade Framework could not add CLI session reporting.");
         }
         self.files(&command);
         self.configuration(&command, settings_applied);
@@ -101,21 +101,21 @@ impl<'a> Notes<'a> {
                 "OPENCODE_CONFIG_CONTENT" => "to supply the run's MCP server and tool permissions",
                 "OPENCODE_CLI_CONFIG_CONTENT" => "to load the run's session reporting plugin",
                 "COPILOT_CUSTOM_INSTRUCTIONS_DIRS" => {
-                    "to load Facade's managed instructions from the run's private folder"
+                    "to load Facade Framework instructions for managed agents from this run's private folder"
                 }
                 "FACADE_RUN_TOKEN" => "to authenticate the run's relay with a private credential",
                 "FAKECLI_SESSION_HOOK" => "to record the test CLI's native session",
                 "GROK_PROMPT_SUGGESTIONS" => {
-                    "to turn off Grok Build's suggested prompts, which it draws in the input box"
+                    "to disable Grok Build's suggested prompts in the input box"
                 }
                 "GROK_CLAUDE_MCPS_ENABLED" => {
-                    "because ~/.claude.json names a facade server, which Grok Build would otherwise import and start beside the run's. Grok Build imports none of the servers in ~/.claude.json for this run"
+                    "to prevent Grok Build from importing a second facade server from ~/.claude.json. All MCP server imports from ~/.claude.json are disabled for this run"
                 }
                 "GROK_CURSOR_MCPS_ENABLED" => {
-                    "because Cursor's mcp.json names a facade server, which Grok Build would otherwise import and start beside the run's. Grok Build imports none of the servers in Cursor's mcp.json for this run"
+                    "to prevent Grok Build from importing a second facade server from Cursor's mcp.json. All MCP server imports from Cursor's mcp.json are disabled for this run"
                 }
                 "PI_SKIP_VERSION_CHECK" => {
-                    "to skip Pi's own version check for this unattended launch. Pi may still check configured extension packages for updates"
+                    "to skip Pi's version check for this run. Pi may still check configured extension packages for updates"
                 }
                 "AGY_CLI_DISABLE_AUTO_UPDATE"
                 | "DISABLE_AUTOUPDATER"
@@ -123,7 +123,7 @@ impl<'a> Notes<'a> {
                 | "KIRO_NO_AUTO_UPDATE"
                 | "MUSE_NO_AUTO_UPDATE"
                 | "OPENCODE_DISABLE_AUTOUPDATE" => {
-                    "to suppress startup updates or version checks for an unattended launch"
+                    "to disable startup updates or version checks for this run"
                 }
                 _ => "for the run's CLI configuration",
             };
@@ -135,34 +135,36 @@ impl<'a> Notes<'a> {
         let cli = self.rule.cli.as_str();
         let has_tools = command.tools == Tools::Injected;
         if cli == "pi" && has_tools {
-            self.push("Added a before_agent_start hook to give the model Facade's instructions.");
+            self.push("Added a before_agent_start hook to provide Facade Framework instructions to the model.");
         }
         if cli == "muse" && has_tools && settings_applied {
-            self.push("Added a SessionStart hook to give the model Facade's instructions.");
-            self.push("Added a PermissionRequest hook to approve Facade's own tools.");
+            self.push(
+                "Added a SessionStart hook to provide Facade Framework instructions to the model.",
+            );
+            self.push("Added a PermissionRequest hook to approve Facade Framework tools.");
         }
         if !command.captures {
             return;
         }
         match cli {
-            "agy" => self.push("Added a title command to record the native conversation."),
-            "grok" if command.new_session.is_some() => self.push("Started a new Grok Build session with an ID Facade picked, to record the native conversation."),
+            "agy" => self.push("Added a title command to track the CLI session."),
+            "grok" if command.new_session.is_some() => self.push("Started a new Grok Build session with an ID assigned by Facade Framework to track the CLI session."),
             "grok" => (),
-            "opencode" => self.push("Added a session plugin to record the native conversation."),
-            "pi" => self.push("Added a session_start hook to record the native conversation."),
+            "opencode" => self.push("Added a session plugin to track the CLI session."),
+            "pi" => self.push("Added a session_start hook to track the CLI session."),
             "fake" => self.push("Added a test hook to record the native conversation."),
             "omp" => {
-                self.push("Added session_start, session_switch and session_branch hooks to record the native conversation.");
+                self.push("Added session_start, session_switch and session_branch hooks to track the CLI session.");
                 self.push(
-                    "Added agent and tool approval hooks to report work and permission prompts.",
+                    "Added agent and tool approval hooks to report activity and permission requests.",
                 );
                 if has_tools {
                     self.push(
-                        "Added an MCP connection hook to quiet notices for the managed server.",
+                        "Added an MCP connection hook to suppress notices for the managed server.",
                     );
                 }
             }
-            _ => self.push("Added a SessionStart hook to record the native conversation."),
+            _ => self.push("Added a SessionStart hook to track the CLI session."),
         }
         if cli == "qoder"
             && command.files.iter().any(|(name, contents)| {
@@ -172,13 +174,13 @@ impl<'a> Notes<'a> {
                     })
             })
         {
-            self.push("Added a UserPromptSubmit hook to record the native conversation after workspace trust.");
+            self.push("Added a UserPromptSubmit hook to track the CLI session after workspace trust is accepted.");
         }
     }
 
     fn files(&mut self, command: &CommandLine) {
         for (name, _) in &command.files {
-            self.push(format!("Wrote {name} in the run's private folder. Facade removes it when the agent resumes or is removed."));
+            self.push(format!("Wrote {name} in this run's private folder. Facade Framework removes it when the agent resumes or is removed."));
         }
     }
 
@@ -186,7 +188,7 @@ impl<'a> Notes<'a> {
         let cli = self.rule.cli.as_str();
         if command.tools == Tools::Injected {
             if cli == "claude" && settings_applied {
-                self.push("Set disabledMcpjsonServers in the run settings so Claude uses the managed facade entry.");
+                self.push("Set disabledMcpjsonServers for this run so Claude Code uses the managed facade entry.");
             }
             let permission_applied = match cli {
                 "agy" | "devin" | "omp" => settings_applied,
@@ -196,31 +198,30 @@ impl<'a> Notes<'a> {
                 _ => false,
             };
             if permission_applied {
-                self.push("Configured the CLI to allow Facade's own tools for this run.");
+                self.push("Configured the CLI to allow Facade Framework tools for this run.");
             }
         }
         if cli == "kiro-cli" && command.project_entry.is_some() {
-            self.push("Added the shared Kiro agent in .kiro/agents/facade.json where it is missing. Kiro reads agents from its own folder and the project's. A Kiro session you start there yourself can see the facade agent, whose server starts only inside a Facade run. Facade removes the file it added after its last run in this folder.");
+            self.push("Added the shared facade agent profile at .kiro/agents/facade.json where it was missing. Kiro reads agent profiles from its own and the project's folders. Sessions launched outside Facade Framework can see this profile, but its MCP server starts only in a Facade Framework run. After the last run using it in this folder ends, Facade Framework removes the file it added if it has not been changed.");
         } else if let Some(entry) = &command.project_entry {
             self.push(format!(
-                "Added Facade's facade server to {} in the workspace where it is missing. The runs of this CLI in this folder share it, because the CLI reads MCP servers only from its own and the project's files. It holds no run's identity, so a session you start there yourself sees a facade server that does not start. Facade takes it out after the last of those runs, and puts back what the file held.",
+                "Added the facade MCP server to {} where it was missing. Runs of this CLI in this folder share the entry because the CLI reads MCP servers only from its own and the project's configuration files. The entry contains no run credentials, so its server does not start in sessions launched outside Facade Framework. After the last run using it ends, Facade Framework restores the original file if it is unchanged, or removes only its own entry from an edited file.",
                 entry.file.display()
             ));
         }
         if settings_applied && cli == "omp" {
-            self.push("Set mcp.shared to false so MCP servers run inside this OMP process.");
+            self.push("Set mcp.shared to false so MCP servers run inside this Oh My Pi process.");
             self.push(concat!(
-                "Set mcp.idleStopMinutes to 0 to disable MCP idle shutdown for this OMP run only. ",
-                "All MCP servers in this process stay running while idle, including servers ",
-                "you configured and servers OMP imported."
+                "Set mcp.idleStopMinutes to 0 for this Oh My Pi run. All MCP servers in this process ",
+                "stay running while idle, including configured and imported servers."
             ));
-            self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the OMP editor as attachments.");
+            self.push("Set paste.largeMenuThreshold to 0 so long pastes go directly into the Oh My Pi editor as attachments.");
         }
         self.lines.append(&mut self.settings);
         if settings_applied && self.policy.unattended {
             match cli {
-                "omp" => self.push("Disabled OMP's update check, automatic updates, and marketplace plugin updates for this unattended launch."),
-                "devin" | "qoder" => self.push("Disabled the CLI's automatic updates in the run settings for this unattended launch."),
+                "omp" => self.push("Disabled Oh My Pi's update check, automatic updates, and marketplace plugin updates for this run."),
+                "devin" | "qoder" => self.push("Disabled automatic CLI updates for this run."),
                 _ => (),
             }
         }
@@ -231,16 +232,16 @@ impl<'a> Notes<'a> {
             return;
         }
         match cli {
-            "claude" if settings_applied => self.push("Configured Claude to skip the dangerous mode confirmation because YOLO is on for this unattended launch."),
-            "grok" => self.push("Configured Grok Build to trust the starting folder because YOLO is on for this unattended launch. Grok Build saves the folder in trusted_folders.toml in its home folder. Later Grok Build sessions there inherit that trust."),
-            "codex" | "kiro-cli" | "muse" => self.push("Configured the CLI to trust the starting folder because YOLO is on for this unattended launch."),
-            "devin" => self.push("Bypassed Devin's workspace trust check because YOLO is on for this unattended launch."),
-            "agy" | "qoder" if settings_applied => self.push("Configured the CLI to trust the starting folder in the run settings because YOLO is on for this unattended launch."),
-            "pi" => self.push("Enabled Pi's startup approval option because YOLO is on for this unattended launch."),
+            "claude" if settings_applied => self.push("Configured Claude Code to skip the dangerous mode confirmation because YOLO is on."),
+            "grok" => self.push("Configured Grok Build to trust the starting folder because YOLO is on. Grok Build saves this trust in trusted_folders.toml in its home folder, and future sessions in the starting folder inherit it."),
+            "codex" | "kiro-cli" | "muse" => self.push("Configured the CLI to trust the starting folder because YOLO is on."),
+            "devin" => self.push("Bypassed Devin's workspace trust check because YOLO is on."),
+            "agy" | "qoder" if settings_applied => self.push("Configured the CLI to trust the starting folder for this run because YOLO is on."),
+            "pi" => self.push("Enabled Pi's startup approval option because YOLO is on."),
             _ => (),
         }
         if cli == "codex" {
-            self.push("Set the model migration notice overrides for this unattended YOLO launch.");
+            self.push("Set the model migration notice overrides for this run because YOLO is on.");
         }
     }
 }

@@ -34,17 +34,19 @@ pub(super) fn selected_profile(
         &["--agent".into(), "--profile".into(), "--mode".into()],
         None,
     ) {
-        return Err("Kiro is using the agent or mode selected in its launch options".into());
+        return Err(
+            "Kiro is using the agent profile or mode selected in its launch options".into(),
+        );
     }
     if resume.is_some() {
         // START-60: Kiro can resume an old Facade session under the shared agent name.
         return saved()
             .filter(|name| managed_profile(name))
             .map(|_| PROFILE)
-            .ok_or_else(|| "Kiro resumes with its saved agent profile".into());
+            .ok_or_else(|| "Kiro is resuming with its saved agent profile".into());
     }
     if env_var(environment, "KIRO_MODE").is_some_and(|mode| !mode.is_empty()) {
-        return Err("Kiro is using the agent selected by KIRO_MODE".into());
+        return Err("Kiro is using the agent profile selected by KIRO_MODE".into());
     }
     let home = home_folder_in(environment).map(|home| cwd.join(home));
     let workspace = cwd.join(".kiro/settings/cli.json");
@@ -53,7 +55,7 @@ pub(super) fn selected_profile(
     for file in std::iter::once(workspace).chain(user) {
         if let Some(agent) = configured_agent(&file)? {
             if agent.as_str().is_some_and(|name| !name.is_empty()) {
-                return Err("Kiro is using its configured default agent".into());
+                return Err("Kiro is using its configured default agent profile".into());
             }
             // An explicit empty setting overrides the less specific setting.
             break;
@@ -63,12 +65,7 @@ pub(super) fn selected_profile(
 }
 
 fn configured_agent(file: &Path) -> Result<Option<Value>, String> {
-    let unreadable = || {
-        format!(
-            "Kiro's CLI settings could not be read at {}",
-            file.display()
-        )
-    };
+    let unreadable = || format!("Could not read Kiro's CLI settings at {}", file.display());
     match std::fs::read_to_string(file) {
         Ok(text) if text.trim().is_empty() => Ok(None),
         Ok(text) => parse_jsonc(&text)

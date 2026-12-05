@@ -205,7 +205,7 @@ fn command_program(
     let path = env_var(env, "PATH").unwrap_or_default();
     which(named, path, pathext, cwd).ok_or_else(|| {
         format!(
-            "{named} was not found on the PATH of a terminal in {}",
+            "{named} was not found on the terminal's PATH in {}",
             cwd.display()
         )
     })

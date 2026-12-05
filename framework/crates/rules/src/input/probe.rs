@@ -134,6 +134,6 @@ pub fn shape_of(line: Option<&InputLine>) -> String {
         line.row + 1,
         line.cells.len(),
         line.cursor.0 + 1,
-        if line.rest { ", rows under it" } else { "" }
+        if line.rest { ", with rows below" } else { "" }
     )
 }

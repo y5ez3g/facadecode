@@ -426,7 +426,10 @@ fn opencode_gets_the_server_in_the_person_s_own_inline_configuration_after_their
     let unreadable = launch("opencode", &[], &[("OPENCODE_CONFIG_CONTENT", "{not json")]);
     assert_eq!(
         unreadable.tools,
-        Tools::NotGiven("its OPENCODE_CONFIG_CONTENT is not a JSON object Facade can read".into())
+        Tools::NotGiven(
+            "its OPENCODE_CONFIG_CONTENT is not a JSON object that Facade Framework can read"
+                .into()
+        )
     );
     assert!(
         !unreadable
@@ -998,14 +1001,14 @@ fn muse_code_gives_the_run_its_own_server_when_user_settings_point_elsewhere() {
         .find(|(path, _)| path == INSTRUCTIONS_FILE)
         .unwrap()
         .1;
-    assert!(
-        instructions.contains("Use only the Facade tools from the `facade_managed_2` MCP server")
-    );
-    assert!(instructions.contains("`mcp__facade__` tools belong to another Facade installation"));
+    assert!(instructions.contains(
+        "Use only the `facade_managed_2` MCP server for Facade Framework tools in this run"
+    ));
+    assert!(instructions.contains("`mcp__facade__` tools belong to another installation"));
     assert!(instructions.contains("`mcp__facade_managed_2__send_message`"));
     assert!(instructions.contains("`mcp__facade_managed_2__read_messages`"));
     assert!(run.launch_notes.iter().any(|note| {
-        note.contains("another Facade installation") && note.contains("settings.json")
+        note.contains("another Facade Framework installation") && note.contains("settings.json")
     }));
     assert!(!run.launch_notes.join("\n").contains(RUN_TOKEN));
     assert!(run.env.is_empty());
@@ -1071,31 +1074,39 @@ fn muse_code_is_not_given_the_tools_beside_a_facade_server_of_its_own_or_a_proje
         home.join(".config/muse/settings.json"),
         &format!("// mine\n{server}"),
     );
-    refused("settings.json names a facade server");
+    refused("settings.json defines a facade server");
     std::fs::remove_file(home.join(".config/muse/settings.json")).unwrap();
     for (file, text, expected) in [
-        (cwd.join(".mcp.json"), server, "names a facade server"),
+        (cwd.join(".mcp.json"), server, "defines a facade server"),
         (
             repository.join(".mcp.json"),
             server,
-            "names a facade server",
+            "defines a facade server",
         ),
         (
             cwd.join(".mcp.json"),
             "{ \"mcpServers\": {}, }",
-            "is not plain JSON",
+            "is not valid plain JSON",
         ),
-        (cwd.join(".mcp.json"), "\u{feff}{}", "is not plain JSON"),
-        (cwd.join(".mcp.json"), "[]", "holds no JSON object"),
+        (
+            cwd.join(".mcp.json"),
+            "\u{feff}{}",
+            "is not valid plain JSON",
+        ),
+        (
+            cwd.join(".mcp.json"),
+            "[]",
+            "does not have a JSON object at the root",
+        ),
         (
             cwd.join(".mcp.json"),
             r#"{ "mcpServers": [] }"#,
-            "has an mcpServers that is not a JSON object",
+            "has an mcpServers value that is not a JSON object",
         ),
         (
             cwd.join(".mcp.json"),
             r#"{ "mcpServers": { "mine": { "args": [] } } }"#,
-            "names a server \"mine\" with neither a command nor a url",
+            "defines server \"mine\" without a command string or a url string",
         ),
     ] {
         write(file.clone(), text);
@@ -1145,7 +1156,7 @@ fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts()
             Tools::NotGiven(why) => assert!(
                 why.replace('\\', "/")
                     .contains(&expected.replace('\\', "/"))
-                    && why.ends_with("the run has no Facade tools"),
+                    && why.ends_with("Facade Framework tools are unavailable for this run"),
                 "{cli}: {why}"
             ),
             other => panic!("{cli} given the tools beside {expected}: {other:?}"),
@@ -1313,8 +1324,8 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
         "[mcp_servers.facade]\ncommand = \"mine\"\n",
     );
     let refusal = format!(
-        "{} names a facade server that is not Facade's; Facade leaves it as it is, and the run \
-         has no Facade tools",
+        "{} defines a facade server that does not belong to Facade Framework. The configuration was \
+         left unchanged. Facade Framework tools are unavailable for this run",
         profile.display()
     );
     for given in [&["--profile", "work"][..], &["-p", "work"]] {
@@ -1353,8 +1364,8 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
     assert_eq!(
         codex_tools(&cwd, &[], &home),
         Tools::NotGiven(format!(
-            "{} names a facade server that is not Facade's; Facade leaves it as it is, and the \
-             run has no Facade tools",
+            "{} defines a facade server that does not belong to Facade Framework. The configuration \
+             was left unchanged. Facade Framework tools are unavailable for this run",
             project.display()
         ))
     );
@@ -1938,7 +1949,7 @@ fn devin_skips_a_conflicting_import_with_other_servers_and_reports_the_source() 
         assert!(note.contains(&format!(
             "Other {label} MCP servers and rules are unavailable"
         )));
-        assert!(note.contains("Update or remove that facade entry"));
+        assert!(note.contains("Please update or remove that facade entry"));
         assert_eq!(std::fs::read_to_string(config).unwrap(), original);
     }
 }
@@ -2173,7 +2184,7 @@ fn every_builtin_describes_the_launch_it_composes() {
             "copilot-mcp.json",
         ),
         ("devin", "--config", "SessionStart", "devin-settings.json"),
-        ("grok", "--rules", "an ID Facade picked", ""),
+        ("grok", "--rules", "an ID assigned by Facade Framework", ""),
         ("kiro-cli", "--agent", "SessionStart", ""),
         ("muse", "-c", "PermissionRequest", INSTRUCTIONS_FILE),
         ("omp", "--config", "session_switch", "omp-settings.yaml"),
@@ -2235,12 +2246,12 @@ fn every_builtin_describes_the_launch_it_composes() {
             }
             assert!(notes.contains(hook), "{cli}: {notes}");
             if cli == "agy" {
-                assert!(notes.contains("Configured the CLI to allow Facade's own tools"));
+                assert!(notes.contains("Configured the CLI to allow Facade Framework tools"));
             }
             if cli == "copilot" {
                 assert!(
                     notes.contains(
-                        "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade's managed instructions from the run's private folder."
+                        "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade Framework instructions for managed agents from this run's private folder."
                     ),
                     "{notes}"
                 );
@@ -2272,7 +2283,10 @@ fn every_builtin_describes_the_launch_it_composes() {
             let mcp = match cli {
                 "kiro-cli" => {
                     let entry = launch.project_entry.as_ref().unwrap();
-                    assert!(notes.contains("Added the shared Kiro agent"), "{notes}");
+                    assert!(
+                        notes.contains("Added the shared facade agent profile"),
+                        "{notes}"
+                    );
                     let content = entry.add(&entry.file, None).unwrap().unwrap();
                     let profile: Value = serde_json::from_str(&content).unwrap();
                     let name = profile["name"].as_str().unwrap();
@@ -2363,9 +2377,9 @@ fn resume_describes_its_own_options_without_disclosing_the_session_or_returning_
             .iter()
             .find(|note| note.starts_with("Set mcp.idleStopMinutes to 0"))
             .unwrap();
-        assert!(idle_note.contains("disable MCP idle shutdown for this OMP run only"));
+        assert!(idle_note.contains("for this Oh My Pi run"));
         assert!(idle_note.contains("All MCP servers in this process stay running while idle"));
-        assert!(idle_note.contains("including servers you configured and servers OMP imported"));
+        assert!(idle_note.contains("including configured and imported servers"));
     }
 }
 
@@ -2376,8 +2390,8 @@ fn notes_do_not_claim_hooks_for_unreadable_settings() {
     assert!(!launch.captures);
     assert!(!notes.contains("Added --settings."));
     assert!(!notes.contains("title command"));
-    assert!(!notes.contains("Configured the CLI to allow Facade's own tools"));
-    assert!(notes.contains("could not add native conversation reporting"));
+    assert!(!notes.contains("Configured the CLI to allow Facade Framework tools"));
+    assert!(notes.contains("could not add CLI session reporting"));
 }
 
 #[test]
@@ -2395,7 +2409,7 @@ fn oh_my_pi_names_the_codex_facade_entry_it_reads_in_the_home_folder() {
     let why = crate::project_guest_reply("omp", &home, &run_home)
         .expect("a Codex facade entry without FACADE_HOME uses the run's home");
     assert!(
-        why.starts_with(&format!("{} names a facade server.", codex.display())),
+        why.starts_with(&format!("{} defines a facade server.", codex.display())),
         "{why}"
     );
     assert!(
@@ -2479,7 +2493,7 @@ fn oh_my_pi_does_not_start_the_codex_facade_entry_it_imports_in_the_home_folder(
     let notes = launch.launch_notes.join("\n");
     assert!(notes.contains(note), "{notes}");
     assert!(
-        notes.contains("This run's list replaces a disabledExtensions list in your OMP settings."),
+        notes.contains("For this run, this list replaces any disabledExtensions list in your Oh My Pi settings."),
         "{notes}"
     );
 }

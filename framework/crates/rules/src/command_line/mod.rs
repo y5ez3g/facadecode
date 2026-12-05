@@ -28,8 +28,8 @@ impl crate::Rule {
             .find(|option| !self.arguments.found(args, option).is_empty())
         {
             Some(option) => Err(format!(
-                "{option} is for a standalone launch. Managed {} needs {}. Run {} directly with \
-                 this option.",
+                "{option} is for a standalone launch. A managed {} run requires {}. Run {} directly \
+                 with this option.",
                 self.display_name, standalone.needs, self.program
             )),
             None => Ok(()),
@@ -76,8 +76,8 @@ mod tests {
     /// after the end of the options is not that option. A rule without the list refuses nothing.
     #[test]
     fn managed_options_refuse_what_only_a_standalone_launch_takes() {
-        let pi = "is for a standalone launch. Managed Pi needs its built-in MCP extension. Run pi \
-                  directly with this option.";
+        let pi = "is for a standalone launch. A managed Pi run requires its built-in MCP extension. \
+                  Run pi directly with this option.";
         assert_eq!(
             check("pi", &["--no-extensions"]),
             Err(format!("--no-extensions {pi}"))
@@ -89,8 +89,8 @@ mod tests {
         assert_eq!(
             check("omp", &["--trusted-extension", "./mine.mjs"]),
             Err(
-                "--trusted-extension is for a standalone launch. Managed Oh My Pi needs its \
-                 session extension. Run omp directly with this option."
+                "--trusted-extension is for a standalone launch. A managed Oh My Pi run requires \
+                 its session extension. Run omp directly with this option."
                     .into()
             )
         );

@@ -45,17 +45,17 @@ pub fn isolate_agy_plugin(rule: &Rule, launch: &mut CommandLine, project: &Path,
         ["--add-dir".into(), root.to_string_lossy().into_owned()],
     );
     launch.launch_notes.push(format!(
-        "Added --add-dir {} so Antigravity loads this run's Facade plugin from the run's private folder.",
+        "Added --add-dir {} so Antigravity loads the Facade Framework plugin from this run's private folder.",
         root.display()
     ));
-    launch
-        .launch_notes
-        .push("Added a PreInvocation hook to give the model Facade's instructions.".into());
+    launch.launch_notes.push(
+        "Added a PreInvocation hook to provide Facade Framework instructions to the model.".into(),
+    );
     let theirs = project.join(PLUGIN_FOLDER);
     let (name, folder) = if theirs.exists() {
         let filter = format!("{AGY_PLUGIN_ROOT}/.agents/plugins.json");
         launch.launch_notes.push(format!(
-            "Wrote {filter} in the run's private folder to skip the facade plugin at {}, which stays as it is. Facade removes it when the run ends.",
+            "Wrote {filter} in this run's private folder to exclude the facade plugin at {}. The existing plugin was left unchanged. Facade Framework removes the filter when the run ends.",
             theirs.display()
         ));
         launch
@@ -74,7 +74,7 @@ pub fn isolate_agy_plugin(rule: &Rule, launch: &mut CommandLine, project: &Path,
         }
         let relative = format!("{AGY_PLUGIN_ROOT}/{folder}/{file}");
         launch.launch_notes.push(format!(
-            "Wrote {relative} in the run's private folder to supply this run's plugin. Facade removes it when the run ends."
+            "Wrote {relative} in this run's private folder for the plugin. Facade Framework removes this file when the run ends."
         ));
         launch.files.push((relative, text));
     }
@@ -106,13 +106,13 @@ pub fn isolate_agy_plugin(rule: &Rule, launch: &mut CommandLine, project: &Path,
                 }
             }
             if applied {
-                launch.launch_notes.push(format!("Applied this launch's Facade MCP permission rules to the {name}_facade server in its private settings."));
+                launch.launch_notes.push(format!("Applied this run's Facade Framework MCP permissions to the {name}_facade server in its private settings."));
             }
         }
         *settings = pretty(document);
     }
     launch.launch_notes.push(format!(
-        "Added the {name}_facade MCP server for this run's Facade tools: Antigravity reads MCP servers only from plugins and its global configuration, and names a plugin's server after the plugin."
+        "Added the {name}_facade MCP server for this run's Facade Framework tools. Antigravity reads MCP servers only from plugins and global configuration. It prefixes a plugin's server name with the plugin name."
     ));
 }
 
@@ -285,11 +285,11 @@ mod tests {
             let server = format!("{name}_facade");
             assert!(launch.launch_notes.iter().any(|note| {
                 note.contains(&format!("Added the {server} MCP server"))
-                    && note.contains("only from plugins and its global configuration")
+                    && note.contains("only from plugins and global configuration")
             }));
             let permissions = &read("settings.json")["permissions"];
             let skips = launch.launch_notes.iter().any(|note| {
-                note.contains("to skip the facade plugin")
+                note.contains("to exclude the facade plugin")
                     && note.contains(&project_plugin.to_string_lossy().to_string())
             });
             if theirs {
