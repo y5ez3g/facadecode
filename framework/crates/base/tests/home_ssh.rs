@@ -1,8 +1,10 @@
 use base64::prelude::*;
 use facade_base::ssh::{
-    RemoteLoginShell, RemoteSystem, SshAdminMode, remote_bootstrap_command,
-    remote_login_admin_command,
+    RemoteLoginShell, RemoteSystem, SshAdminMode, cold_unix_bootstrap_command,
+    remote_bootstrap_command, remote_login_admin_command,
 };
+
+const COLD_BUILD: &str = concat!(env!("CARGO_PKG_VERSION"), "+framework.1700000000.cafe");
 
 #[test]
 fn ssh_install_routes_by_version_and_pins_the_complete_build() {
@@ -92,8 +94,8 @@ fn windows_login_keeps_a_long_bootstrap_inside_cmds_line_limit() {
 #[test]
 fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
     use facade_base::ssh::{
-        REMOTE_COLD_UNIX_LOGIN_COMMAND, REMOTE_UNIX_LOGIN_COMMAND, SshMode,
-        ssh_cold_unix_login_args, ssh_login_args, system_for_home,
+        REMOTE_UNIX_LOGIN_COMMAND, SshMode, ssh_cold_unix_login_args, ssh_login_args,
+        system_for_home,
     };
 
     let input = ["-p".to_owned(), "22043".to_owned(), "qa@host".to_owned()];
@@ -104,9 +106,12 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
         unix.strip_suffix(&[REMOTE_UNIX_LOGIN_COMMAND.into()]),
         Some(windows.as_slice())
     );
-    let cold = ssh_cold_unix_login_args(&input, None).unwrap();
+    let command = cold_unix_bootstrap_command(None, COLD_BUILD, true, true)
+        .unwrap()
+        .unwrap();
+    let cold = ssh_cold_unix_login_args(&input, None, &command).unwrap();
     assert_eq!(
-        cold.strip_suffix(&[REMOTE_COLD_UNIX_LOGIN_COMMAND.into()]),
+        cold.strip_suffix(&[command.into()]),
         Some(windows.as_slice())
     );
     assert_eq!(system_for_home("C:\\Facades\\one"), RemoteSystem::Windows);
@@ -115,6 +120,16 @@ fn ssh_opens_a_native_windows_shell_and_only_unix_gets_an_exec_reader() {
         RemoteSystem::Windows
     );
     assert_eq!(system_for_home("/home/qa/.facade"), RemoteSystem::Unix);
+}
+
+#[test]
+fn an_oversize_unix_bootstrap_uses_the_sequential_login() {
+    let path = format!("/{}", "å".repeat(1_000));
+    assert!(
+        cold_unix_bootstrap_command(Some(&path), COLD_BUILD, true, false)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[cfg(windows)]
@@ -145,8 +160,13 @@ fn windows_login_keeps_its_native_shell_on_the_open_stream() {
     }
 
     let command = b"echo facade-ssh-open-stream\n";
-    check_open_login_stream(&mut cmd, RemoteLoginShell::Cmd, command);
-    check_open_login_stream(&mut powershell, RemoteLoginShell::PowerShell, command);
+    check_open_login_stream(&mut cmd, RemoteLoginShell::Cmd, command, false);
+    check_open_login_stream(
+        &mut powershell,
+        RemoteLoginShell::PowerShell,
+        command,
+        false,
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -161,24 +181,29 @@ fn c_shell_login_keeps_its_profile_on_the_open_stream() {
         "setenv FACADE_QA_SSH_PROFILE facade-ssh-open-stream\n",
     )
     .unwrap();
+    let cold = cold_unix_bootstrap_command(None, COLD_BUILD, false, false)
+        .unwrap()
+        .unwrap();
     for shell in ["/bin/csh", "/bin/tcsh"] {
-        let mut command = Command::new(shell);
-        command
-            .args(["-c", REMOTE_UNIX_LOGIN_COMMAND])
-            .env_clear()
-            .env("HOME", &home.0)
-            .env("SHELL", shell)
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(&home.0);
-        let multiline = b"sh -c 'echo \"$FACADE_QA_SSH_PROFILE\"\n:'\n";
-        check_open_login_stream(&mut command, RemoteLoginShell::Unix, multiline);
+        for (remote, cold) in [(REMOTE_UNIX_LOGIN_COMMAND, false), (cold.as_str(), true)] {
+            let mut command = Command::new(shell);
+            command
+                .args(["-c", remote])
+                .env_clear()
+                .env("HOME", &home.0)
+                .env("SHELL", shell)
+                .env("PATH", "/usr/bin:/bin")
+                .current_dir(&home.0);
+            let multiline = b"sh -c 'echo \"$FACADE_QA_SSH_PROFILE\"\n:'\n";
+            check_open_login_stream(&mut command, RemoteLoginShell::Unix, multiline, cold);
+        }
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(unix, windows))]
 struct LoginHome(std::path::PathBuf);
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(unix, windows))]
 impl LoginHome {
     fn new() -> Self {
         let path =
@@ -188,7 +213,7 @@ impl LoginHome {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(unix, windows))]
 impl Drop for LoginHome {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -200,8 +225,9 @@ fn check_open_login_stream(
     command: &mut std::process::Command,
     expected: RemoteLoginShell,
     late_command: &[u8],
+    cold: bool,
 ) {
-    use facade_base::ssh::{parse_remote_platform, remote_platform_probe};
+    use facade_base::ssh::{REMOTE_CSH_LOGIN, parse_remote_platform, remote_platform_probe};
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
     use std::sync::mpsc;
@@ -218,6 +244,10 @@ fn check_open_login_stream(
     let (send_late, receive_late) = mpsc::channel();
     let reader = std::thread::spawn(move || {
         let mut lines = BufReader::new(output).split(b'\n').map_while(Result::ok);
+        if cold && !lines.by_ref().any(|line| line == REMOTE_CSH_LOGIN) {
+            let _ = send.send(None);
+            return;
+        }
         let report = lines.find_map(|line| parse_remote_platform(&line));
         let _ = send.send(report);
         let seen = lines
@@ -225,7 +255,14 @@ fn check_open_login_stream(
         let _ = send_late.send(seen);
     });
 
-    let written = input.write_all(remote_platform_probe(expected.system()));
+    let early: &[u8] = if cold {
+        b"expected-id\nhello\ntable\n"
+    } else {
+        b""
+    };
+    let written = input
+        .write_all(early)
+        .and_then(|()| input.write_all(remote_platform_probe(expected.system())));
     let report = receive.recv_timeout(Duration::from_secs(10)).ok().flatten();
     let late_arrived = report == Some(expected)
         && input.write_all(late_command).is_ok()
@@ -283,13 +320,85 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
     let from_server = after_login(REMOTE_UNIX_LOGIN_COMMAND, locale, "en_US.UTF-8", "");
     let profile = "LC_ALL=de_DE.UTF-8; export LC_ALL\n";
     let from_profile = after_login(REMOTE_UNIX_LOGIN_COMMAND, locale, "C", profile);
-    // NET-53: the login shell runs the escaped bootstrap with the remaining stdin untouched.
-    let initial =
-        b"exec /bin/sh -c 'echo \"${LC_ALL-unset} $LANG\"\\nexec /bin/cat'\nhello\nadvertise\n";
-    let preloaded = after_login(REMOTE_COLD_UNIX_LOGIN_COMMAND, initial, "C", profile);
+    // NET-53: the login shell runs the bootstrap with the prefetched stdin untouched.
+    let cold = format!(
+        "{REMOTE_COLD_UNIX_LOGIN_COMMAND}'echo \"${{LC_ALL-unset}} $LANG\"; exec /bin/cat'"
+    );
+    let initial = b"expected-id\nhello\nadvertise\n";
+    let preloaded = after_login(&cold, initial, "C", profile);
     let _ = std::fs::remove_dir_all(&home);
     assert_eq!(dropped, "unset C.UTF-8");
     assert_eq!(from_server, "en_US.UTF-8 C.UTF-8");
     assert_eq!(from_profile, "de_DE.UTF-8 C.UTF-8");
-    assert_eq!(preloaded, "de_DE.UTF-8 C.UTF-8\nhello\nadvertise");
+    assert_eq!(
+        preloaded,
+        "de_DE.UTF-8 C.UTF-8\nexpected-id\nhello\nadvertise"
+    );
+}
+
+/// NET-53: the remote probes the selected home without waiting for the prefetched input.
+#[cfg(unix)]
+#[test]
+fn a_cold_unix_bootstrap_reports_before_receiving_stdin() {
+    use facade_base::ssh::{REMOTE_BOOTSTRAP_BEGIN, parse_remote_home};
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let login = LoginHome::new();
+    let remote = login
+        .0
+        .join("a quote' ! a backslash\\ and snow 雪\nnew line");
+    let home = remote.to_str().unwrap();
+    let command = cold_unix_bootstrap_command(Some(home), COLD_BUILD, false, false)
+        .unwrap()
+        .unwrap();
+    assert!(!command.contains('\n'));
+
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", &command])
+        .env_clear()
+        .env("HOME", &login.0)
+        .env("SHELL", "/bin/sh")
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(&login.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let output = child.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut lines = BufReader::new(output).split(b'\n').map_while(Result::ok);
+        let report = lines
+            .by_ref()
+            .find(|line| line == REMOTE_BOOTSTRAP_BEGIN)
+            .map(|_| lines.take(2).collect::<Vec<_>>());
+        let _ = send.send(report);
+    });
+    let report = receive.recv_timeout(Duration::from_secs(10)).ok().flatten();
+    let written = input.write_all(b"expected-id\nhello\ntable\ninstall\n");
+    drop(input);
+    if report.is_none() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output().unwrap();
+    reader.join().unwrap();
+
+    let report = report.expect("the bootstrap must report before the client writes stdin");
+    assert_eq!(
+        parse_remote_home(RemoteSystem::Unix, &report[0]).unwrap(),
+        home
+    );
+    assert_eq!(report[1], b"missing");
+    written.unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("This connection does not permit Facade Framework installation."),
+        "{stderr}"
+    );
 }

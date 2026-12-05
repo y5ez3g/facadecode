@@ -110,7 +110,7 @@ struct ShellAttach {
     supervisor: JoinHandle<()>,
 }
 
-struct SendCall {
+struct CancellableCall {
     signal: watch::Sender<bool>,
     cancel_on_disconnect: bool,
 }
@@ -125,8 +125,8 @@ pub(super) struct Connection<S: Service> {
     hold: Option<S::Hold>,
     lanes: Lanes,
     call_slots: Arc<Semaphore>,
-    /// Sends with a request ID under way, which `cancel` can name on this connection.
-    calls: Arc<Mutex<HashMap<u64, SendCall>>>,
+    /// Sends and stops under way, which `cancel` can name on this connection.
+    calls: Arc<Mutex<HashMap<u64, CancellableCall>>>,
     watches: HashMap<u64, Watching>,
     last_watch: u64,
     operation_seen: bool,
@@ -500,23 +500,35 @@ impl<S: Service> Connection<S> {
     }
 
     async fn start_call(&mut self, client: Arc<Client>, id: u64, call: DaemonCall) {
+        use crate::service::CallProgress;
+        use facade_base::api_v1::daemon::{StartQueuedParams, StopAcceptedParams};
+
+        let send_arrived = matches!(call, DaemonCall::AgentSend(_)).then(std::time::Instant::now);
+        let launch = matches!(call, DaemonCall::AgentStart(_) | DaemonCall::AgentResume(_))
+            && matches!(client.kind, ClientKind::Terminal | ClientKind::Ide);
+        let stop = matches!(call, DaemonCall::AgentStop(_));
+        let cancellable = send_arrived.is_some() || stop;
         let Ok(slot) = self.call_slots.clone().acquire_owned().await else {
             return;
         };
-        let cancellable = matches!(call, DaemonCall::AgentSend(_));
-        let (cancel, disconnect) = if let DaemonCall::AgentSend(args) = &call {
-            let cancel_on_disconnect =
-                client.kind == ClientKind::Terminal && args.wait_for == Some(SendWait::Result);
+        let (cancel, disconnect) = if cancellable {
+            let cancel_on_disconnect = stop
+                || matches!(&call,
+                DaemonCall::AgentSend(args)
+                    if client.kind == ClientKind::Terminal && args.wait_for == Some(SendWait::Result));
             let (named, cancel) = watch::channel(false);
             let disconnect = cancel_on_disconnect.then(|| (self.peer.clone(), named.clone()));
             self.calls.lock().unwrap().insert(
                 id,
-                SendCall {
+                CancellableCall {
                     signal: named,
                     cancel_on_disconnect,
                 },
             );
             (Cancel::of(cancel), disconnect)
+        } else if launch {
+            let (signal, cancel) = watch::channel(false);
+            (Cancel::of(cancel), Some((self.peer.clone(), signal)))
         } else {
             (Cancel::default(), None)
         };
@@ -526,19 +538,55 @@ impl<S: Service> Connection<S> {
             self.calls.clone(),
         );
         tokio::spawn(async move {
-            let calling = service.call(&client, call, WhenFull::Refuse, cancel);
-            let result = if let Some((peer, signal)) = disconnect {
-                tokio::pin!(calling);
-                tokio::select! {
-                    result = &mut calling => result,
-                    () = peer.socket.closed() => {
-                        signal.send_replace(true);
-                        calling.await
-                    }
-                }
+            let (progress, notification) = if launch || stop {
+                let (send, notification) = tokio::sync::oneshot::channel();
+                let progress = if launch {
+                    CallProgress::StartupQueued(Box::new(move |limit| {
+                        let _ = send.send(encode_line(&Notification::new(
+                            methods::START_QUEUED,
+                            StartQueuedParams { id, limit },
+                        )));
+                    }))
+                } else {
+                    CallProgress::StopAccepted(Box::new(move |result| {
+                        let _ = send.send(encode_line(&Notification::new(
+                            methods::STOP_ACCEPTED,
+                            StopAcceptedParams { id, result },
+                        )));
+                    }))
+                };
+                (Some(progress), Some(notification))
             } else {
-                calling.await
+                (None, None)
             };
+            let status = super::CallStatus {
+                send_arrived,
+                progress,
+            };
+            let calling = service.call(&client, call, WhenFull::Refuse, cancel, status);
+            let call = async {
+                if let Some((peer, signal)) = disconnect {
+                    tokio::pin!(calling);
+                    tokio::select! {
+                        result = &mut calling => result,
+                        () = peer.socket.closed() => {
+                            signal.send_replace(true);
+                            calling.await
+                        }
+                    }
+                } else {
+                    calling.await
+                }
+            };
+            let notice = async {
+                if let Some(notification) = notification
+                    && let Ok(frame) = notification.await
+                {
+                    outbox.send(frame).await;
+                }
+            };
+            // DAPI-6: Progress precedes the final reply, even when the outbox waits for room.
+            let (result, ()) = tokio::join!(call, notice);
             if cancellable {
                 calls.lock().unwrap().remove(&id);
             }

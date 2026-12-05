@@ -2,6 +2,8 @@
 //! The actor owns terminal I/O; byte receipts anchor every delay to actual writes.
 
 mod probe;
+#[cfg(test)]
+mod probe_interleavings;
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
@@ -20,7 +22,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use self::probe::{Next, PROBE_READ, Probe};
+use self::probe::{LateRestoration, Next, PROBE_READ, Probe};
+use super::person::{ComposerKey, PersonKeys};
+use super::terminal::ProbeKey;
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
 use crate::Sender;
 use crate::messages::{DeliveryHandle, Outcome, RESPONSE_GRACE};
@@ -54,6 +58,8 @@ pub(crate) enum BoxWrites {
     ProbeOnly,
     /// Someone else's keys go first: receipts, readings and deadlines are still followed.
     ObserveOnly,
+    /// A later edit still has to draw. It blocks writes, but an older draft can settle.
+    SettleOnly,
     /// An escape sequence in the box is unclassified. Probe writes also wait.
     AwaitingEscape,
 }
@@ -69,6 +75,10 @@ pub(crate) struct InputObservation<'a> {
     pub(crate) draft_after_menu: bool,
     /// The current frame includes output read after the terminal acknowledged its last write.
     pub(crate) after_write: bool,
+    /// A complete current composer frame drawn after the last input byte was written.
+    pub(super) original_frame: bool,
+    /// The whole paste reached the terminal and still ends its composer input.
+    pub(super) untouched_paste: bool,
     /// The CLI has drawn no input since the last submission key was issued, so the input still
     /// shows the frame from before it (MSG-36).
     pub(crate) undrawn_since_write: bool,
@@ -99,6 +109,7 @@ pub(crate) struct Step {
     pub(crate) wake: Option<Instant>,
     pub(super) delivery: Option<DeliveryWrite>,
     pub(super) tool_start_deadline: Option<Instant>,
+    pub(super) composer: Vec<ComposerKey>,
 }
 
 impl Step {
@@ -356,6 +367,7 @@ pub(crate) struct MessageTyping {
     submission: Box<Submission>,
     deadline: Instant,
     prompt: bool,
+    pub(super) needs_original_draft: bool,
 }
 
 impl MessageTyping {
@@ -372,6 +384,7 @@ impl MessageTyping {
             submission: Box::new(submission),
             deadline,
             prompt: false,
+            needs_original_draft: false,
         }
     }
 
@@ -542,6 +555,8 @@ struct DraftCheck {
     recovered: bool,
     /// Keys that can change the input went into it since the paste began.
     edited: bool,
+    /// A complete frame showed the edit, and the next Backspace can restore the literal draft.
+    restoring_literal: bool,
     /// The input showed this paste, or a draft that may hold it.
     observed: bool,
     /// Since when the input shows this paste as `Some` draft, or, once it showed one, nothing.
@@ -642,6 +657,7 @@ impl DraftCheck {
             previous: None,
             recovered: false,
             edited: false,
+            restoring_literal: false,
             observed: false,
             stable: None,
             shown: None,
@@ -764,7 +780,12 @@ impl DraftCheck {
 
     /// A live paste owns the readable draft in the empty box it took until someone edits it.
     /// A CLI's paste marker also has to match the size and the marker already seen for this paste.
-    fn owns_draft(&mut self, rule: &PasteRule, reading: &BoxReading) -> bool {
+    fn owns_draft(
+        &mut self,
+        rule: &PasteRule,
+        reading: &BoxReading,
+        unmeasured_proven: bool,
+    ) -> bool {
         if self.edited || reading.info.state != InputState::Draft {
             return false;
         }
@@ -783,7 +804,9 @@ impl DraftCheck {
             .shown
             .as_deref()
             .is_some_and(|before| facade_rules::is_paste_placeholder(rule, before));
-        (!is_marker || facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text))
+        (!is_marker
+            || unmeasured_proven
+            || facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text))
             && (!saw_marker || self.is_same(reading))
     }
 
@@ -808,10 +831,16 @@ impl DraftCheck {
             && !facade_rules::is_paste_placeholder(rule, part)
     }
 
-    fn sees_paste_end(&self, rule: &PasteRule, reading: &BoxReading) -> bool {
+    fn sees_paste_end(
+        &self,
+        rule: &PasteRule,
+        reading: &BoxReading,
+        unmeasured_proven: bool,
+    ) -> bool {
         reading.paste_drawing.is_some()
             && reading.draft.as_deref().is_some_and(|shown| {
                 facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
+                    || (unmeasured_proven && facade_rules::is_paste_placeholder(rule, shown))
                     || facade_rules::shows_paste_end(reading, &self.paste.text)
             })
     }
@@ -823,14 +852,14 @@ impl DraftCheck {
         reading: &BoxReading,
         checks_end: bool,
     ) -> Option<usize> {
-        if !self.owns_draft(rule, reading) {
+        if !self.owns_draft(rule, reading, false) {
             return None;
         }
         if self.shows_own(rule, reading) {
             return self.cleanup_count(rule);
         }
         if self.recovered
-            || (checks_end && self.shown.is_none() && !self.sees_paste_end(rule, reading))
+            || (checks_end && self.shown.is_none() && !self.sees_paste_end(rule, reading, false))
         {
             return None;
         }
@@ -849,6 +878,47 @@ impl DraftCheck {
 }
 
 impl Batch {
+    fn needs_original_draft(&self) -> bool {
+        self.messages
+            .iter()
+            .any(|message| message.needs_original_draft)
+    }
+
+    /// MSG-34, MSG-39. A batch exposed to outside edits needs its own draft before any automatic
+    /// Enter. Keep the predicate shared with the actor's write check.
+    fn permits_submission(
+        &self,
+        rule: &PasteRule,
+        reading: &BoxReading,
+        original_frame: bool,
+        untouched_paste: bool,
+    ) -> bool {
+        if !self.needs_original_draft() {
+            return true;
+        }
+        original_frame
+            && reading.info.state == InputState::Draft
+            && !reading.unsure
+            && !reading.cursor_inferred
+            && reading.draft_hidden().is_none()
+            && !rule.shows_tab_to_expand(reading)
+            && reading.draft_cursor.is_some()
+            && if self.draft.edited {
+                self.draft.restoring_literal
+                    && reading
+                        .draft
+                        .as_deref()
+                        .is_some_and(|shown| !facade_rules::is_paste_placeholder(rule, shown))
+                    && reading.matches_literal_draft(&self.draft.paste.text)
+            } else {
+                reading.matches_delivery_draft(rule, &self.draft.paste.text, untouched_paste)
+                    || (self.submissions == 0
+                        && !self.draft.recovered
+                        && untouched_paste
+                        && reading.matches_draft_ignoring_whitespace(rule, &self.draft.paste.text))
+            }
+    }
+
     fn confirmed_submission(
         &self,
         seen: &InputObservation<'_>,
@@ -926,9 +996,8 @@ pub(crate) struct Typist {
     agent: String,
     /// A probe under way: nothing else is typed until it is done.
     probing: Option<Probe>,
-    /// The last probe, whose space did not show by its deadline: it takes the space back if the
-    /// space shows later. The row is not probed again this run.
-    unechoed: Option<Probe>,
+    /// The last probe awaiting a late echo, without holding other input.
+    late_probe: Option<Probe>,
     /// What each row this run's probes tried was found to be: a row is tried once a run.
     probed: HashMap<Vec<LineCell>, ProbeVerdict>,
     /// The run's start waits on an input a probe may tell.
@@ -964,7 +1033,7 @@ impl Typist {
             paste_held: false,
             agent: agent.to_string(),
             probing: None,
-            unechoed: None,
+            late_probe: None,
             probed: HashMap::new(),
             probe_wanted: false,
             enter_ms: None,
@@ -978,7 +1047,7 @@ impl Typist {
     pub(crate) fn clear_probes(&mut self) {
         self.probed.clear();
         self.probing = None;
-        self.unechoed = None;
+        self.late_probe = None;
         self.probe_wanted = false;
     }
 
@@ -1029,10 +1098,11 @@ impl Typist {
         }
     }
 
-    /// Keys other than a probe's go into the input: the person's, or a call's. A probe space that
-    /// has not shown may sit before or after them, so no Backspace goes for it.
+    /// MSG-29, MSG-31. The person's keys or a call can change what the same row represents.
+    /// A probe space that has not shown may sit before or after them, so no Backspace goes for it.
     pub(crate) fn others_write(&mut self) {
-        self.unechoed = None;
+        self.late_probe = None;
+        self.probed.clear();
         if let Some(probe) = &mut self.probing {
             probe.followed();
         }
@@ -1044,9 +1114,21 @@ impl Typist {
         self.probe_wanted = true;
     }
 
-    /// `reading` as this run's probes found its row, where one tried it: a hint reads as an empty
-    /// input, a draft as a draft. Nothing is typed to find out.
-    pub(crate) fn recall(&self, reading: BoxReading) -> BoxReading {
+    /// `reading` as its row was probed since the last external edit. A hint reads as an empty
+    /// input, a draft as a draft.
+    pub(crate) fn recall(&self, mut reading: BoxReading) -> BoxReading {
+        if reading.info.state == InputState::Usable
+            && self
+                .probing
+                .as_ref()
+                .or(self.late_probe.as_ref())
+                .is_some_and(|probe| probe.shows_blank_space(&reading))
+        {
+            let info = &mut reading.info;
+            info.state = InputState::Unknown;
+            info.evidence.push_str(", awaiting probe restoration");
+            return reading;
+        }
         let verdict = reading
             .line
             .as_ref()
@@ -1074,7 +1156,7 @@ impl Typist {
         self.probed.insert(cells, verdict);
     }
 
-    /// Whether `reading` is unsure of a row no probe of this run tried.
+    /// Whether `reading` is unsure of a row no probe has tried since the last external edit.
     fn unprobed(&self, reading: &BoxReading) -> bool {
         reading.unsure
             && reading
@@ -1091,7 +1173,7 @@ impl Typist {
         let line = reading.line.clone().expect("an unprobed reading has a row");
         self.probed.insert(line.cells.clone(), ProbeVerdict::Other);
         self.probing = Some(Probe::new(line, now));
-        self.unechoed = None;
+        self.late_probe = None;
         self.record_write(offset, 1);
         Step {
             write: b" ".to_vec(),
@@ -1100,7 +1182,7 @@ impl Typist {
         }
     }
 
-    /// One step of the probe under way; none once it is done, what it found kept for the run.
+    /// One step of the probe under way. A later external edit invalidates its verdict.
     fn continue_probe(
         &mut self,
         mut probe: Probe,
@@ -1125,14 +1207,44 @@ impl Typist {
                 })
             }
             Next::Done(verdict) => {
-                self.probed.insert(probe.row().to_vec(), verdict);
+                if probe.can_keep_verdict() {
+                    self.probed.insert(probe.row().to_vec(), verdict);
+                }
                 None
             }
-            Next::Unechoed => {
-                self.unechoed = Some(probe);
-                None
+            Next::LateEcho => {
+                let read_again = probe.restoration_reread_at().map(|at| at.max(now));
+                self.late_probe = Some(probe);
+                read_again.map(|at| Step::wait(Some(at)))
             }
         }
+    }
+
+    fn observe_late_probe<'a>(
+        &mut self,
+        now: Instant,
+        observe: &dyn Fn() -> InputObservation<'a>,
+    ) -> Option<Instant> {
+        let mut probe = self.late_probe.take()?;
+        let seen = observe();
+        let mut read_again = None;
+        if seen.can_probe {
+            if probe.erasing() {
+                match probe.late_restoration(now, &seen.current) {
+                    Some(LateRestoration::Confirmed(verdict)) => {
+                        self.probed.insert(probe.row().to_vec(), verdict);
+                        return None;
+                    }
+                    Some(LateRestoration::ReadAgain(at)) => read_again = Some(at),
+                    None => {}
+                }
+            } else if probe.echoed_late(now, &seen.current) {
+                self.probing = Some(probe);
+                return None;
+            }
+        }
+        self.late_probe = Some(probe);
+        read_again
     }
 
     /// Advances receipt accounting, then a probe, one call or delivery; persistence may block, no
@@ -1209,23 +1321,21 @@ impl Typist {
             .receipt
             .as_ref()
             .and_then(|receipt| receipt.paused(now));
+        let mut late_read = None;
         match writes {
             BoxWrites::AwaitingEscape if self.probing.is_some() => {
                 return self.advance_delivery(now, queued, modes, writes, observe, pause);
             }
             BoxWrites::AwaitingEscape => {}
-            BoxWrites::Allowed | BoxWrites::ProbeOnly | BoxWrites::ObserveOnly => {
-                if writes != BoxWrites::ObserveOnly
+            BoxWrites::Allowed
+            | BoxWrites::ProbeOnly
+            | BoxWrites::ObserveOnly
+            | BoxWrites::SettleOnly => {
+                if matches!(writes, BoxWrites::Allowed | BoxWrites::ProbeOnly)
                     && pause.is_none()
                     && self.probing.is_none()
-                    && let Some(mut probe) = self.unechoed.take()
                 {
-                    let seen = observe();
-                    if seen.can_probe && probe.echoed_late(now, &seen.current) {
-                        self.probing = Some(probe);
-                    } else {
-                        self.unechoed = Some(probe);
-                    }
+                    late_read = self.observe_late_probe(now, observe);
                 }
                 if let Some(probe) = self.probing.take()
                     && let Some(mut step) = self.continue_probe(probe, now, queued, &read_screen)
@@ -1260,7 +1370,7 @@ impl Typist {
         if self.current.is_none() && !self.pasting() {
             self.current = self.calls.pop_front();
         }
-        if self.current.is_some() {
+        let mut step = if self.current.is_some() {
             match pause {
                 Some(at) => Step::wait(Some(at)),
                 None if !self.forget_paste_draft() => Step::wait(Some(now + READ_INTERVAL)),
@@ -1268,12 +1378,16 @@ impl Typist {
             }
         } else {
             self.advance_delivery(now, queued, modes, writes, observe, pause)
+        };
+        if let Some(at) = late_read {
+            step.wake = Some(step.wake.map_or(at, |wake| at.min(wake)));
         }
+        step
     }
 
     /// Stops every call and delivery with its actual write progress; delivery persistence may block.
     pub(crate) fn fail_all(&mut self, written: u64, why: &str) {
-        (self.probing, self.unechoed, self.probe_wanted) = (None, None, false);
+        (self.probing, self.late_probe, self.probe_wanted) = (None, None, false);
         if let Some(mut call) = self.current.take() {
             let mut remaining = call.strokes.len();
             let mut partial = false;
@@ -1557,6 +1671,53 @@ impl Typist {
     pub(crate) fn deliver(&mut self, message: MessageTyping) {
         self.inbox.push_back(message);
     }
+    /// Latches the edit on each delivery already waiting or in a batch, through its retries.
+    pub(super) fn guard_waiting_deliveries(&mut self) {
+        for message in self
+            .inbox
+            .iter_mut()
+            .chain(self.batch.iter_mut().flat_map(|batch| &mut batch.messages))
+        {
+            message.needs_original_draft = true;
+        }
+    }
+
+    pub(super) fn guards_current_delivery(&self) -> bool {
+        self.batch.as_ref().is_some_and(Batch::needs_original_draft)
+    }
+
+    pub(super) fn shows_draft_before_restore(&self, reading: &BoxReading) -> bool {
+        self.batch
+            .as_ref()
+            .zip(self.paste_rule())
+            .is_some_and(|(batch, rule)| {
+                batch.needs_original_draft()
+                    && batch.draft.edited
+                    && !batch.draft.recovered
+                    && reading.shows_draft_before_restore(rule, &batch.draft.paste.text)
+            })
+    }
+
+    pub(super) fn note_paste_restoration(&mut self, restoring: bool) {
+        if let Some(batch) = &mut self.batch {
+            batch.draft.restoring_literal = restoring;
+        }
+    }
+
+    pub(super) fn can_submit_original(
+        &self,
+        reading: &BoxReading,
+        original_frame: bool,
+        untouched_paste: bool,
+    ) -> bool {
+        self.batch
+            .as_ref()
+            .zip(self.paste_rule())
+            .is_some_and(|(batch, rule)| {
+                batch.permits_submission(rule, reading, original_frame, untouched_paste)
+            })
+    }
+
     /// Suspends new pastes during takeover and tells the actor to withdraw an unissued first
     /// paste. Reopens its messages for the next daemon if the reservation can be released.
     pub(crate) fn hold_pastes(&mut self) -> bool {
@@ -1621,6 +1782,20 @@ impl Typist {
         self.probing.is_some()
     }
 
+    /// Whether a late Backspace can still be confirmed from output after its write.
+    pub(super) fn watches_late_probe_restore(&self) -> bool {
+        self.late_probe.as_ref().is_some_and(Probe::erasing)
+    }
+
+    pub(super) fn has_late_probe(&self) -> bool {
+        self.late_probe.is_some()
+    }
+
+    pub(super) fn can_keep_probe_restore_frame(&self) -> bool {
+        self.probing.as_ref().is_some_and(Probe::can_watch_restore)
+            || self.watches_late_probe_restore()
+    }
+
     pub(super) fn probe_is_erasing(&self) -> bool {
         self.probing.as_ref().is_some_and(Probe::erasing)
     }
@@ -1653,12 +1828,21 @@ impl Typist {
 
     pub(super) fn observe_probe_frame(
         &mut self,
+        key: ProbeKey,
         reading: BoxReading,
         input_written: bool,
         complete: bool,
+        synchronized: bool,
     ) {
-        if let (Some(probe), Some(rule)) = (&mut self.probing, self.rule) {
-            probe.saw_frame(&rule.input, reading, input_written, complete);
+        let active = self.probing.is_some();
+        let probe = self.probing.as_mut().or(self.late_probe.as_mut());
+        if let (Some(probe), Some(rule)) = (probe, self.rule) {
+            if complete {
+                probe.observe_space_evidence(key, &reading, input_written, synchronized);
+            }
+            if active || probe.erasing() {
+                probe.saw_frame(&rule.input, reading, input_written, complete, synchronized);
+            }
         }
     }
 
@@ -1782,6 +1966,9 @@ impl Typist {
         if let Some(probe) = &mut self.probing {
             probe.interrupt_redraws();
         }
+        if let Some(probe) = self.late_probe.as_mut().filter(|p| p.erasing()) {
+            probe.interrupt_late_restoration();
+        }
         if let Some(batch) = &mut self.batch {
             batch.interrupted |= matches!(batch.phase, DeliveryPhase::Submitting);
         }
@@ -1862,6 +2049,7 @@ impl Typist {
     pub(crate) fn input_edited(&mut self) {
         if let Some(batch) = &mut self.batch {
             batch.draft.edited = true;
+            batch.draft.restoring_literal = false;
             batch.interrupted |= matches!(batch.phase, DeliveryPhase::Submitting);
         }
     }
@@ -2001,7 +2189,24 @@ impl Typist {
         };
         let mut result = Step::default();
         while let Some(stroke) = call.strokes.pop_front() {
+            let before = result.write.len();
             stroke.write(modes, self.console, &mut result.write);
+            match &stroke {
+                Stroke::Paste(text) => {
+                    ComposerKey::append_text(&mut result.composer, text.as_bytes())
+                }
+                Stroke::Key(key) => {
+                    // A console can take a logical character as two UTF-16 records.
+                    let mut utf8 = [0; 4];
+                    let bytes = match key {
+                        Key::Character(ch) => ch.encode_utf8(&mut utf8).as_bytes(),
+                        _ => &result.write[before..],
+                    };
+                    for key in PersonKeys::written_key(bytes) {
+                        ComposerKey::append(&mut result.composer, key);
+                    }
+                }
+            }
             self.entered |= matches!(stroke, Stroke::Key(Key::Enter));
             receipt.boundaries.push(offset + result.write.len() as u64);
             receipt.delay = stroke.delay(paste_rule, self.console);
@@ -2081,8 +2286,9 @@ impl Typist {
         } else {
             outcome
         };
-        if matches!(batch.phase, DeliveryPhase::Draft)
-            && batch.draft.reveal == PasteReveal::Attempted
+        if batch.needs_original_draft()
+            || (matches!(batch.phase, DeliveryPhase::Draft)
+                && batch.draft.reveal == PasteReveal::Attempted)
         {
             let batch = self.batch.take().expect("the unconfirmed reveal's paste");
             return self.settle_delivery(&batch.messages, batch.outcome(outcome));
@@ -2163,6 +2369,13 @@ impl Typist {
             );
             return Step::default();
         };
+        // MSG-29, MSG-32. The probe has released the person's keys, but its space may still
+        // occupy what the input reader calls an empty row.
+        let writes = if self.watches_late_probe_restore() {
+            BoxWrites::ObserveOnly
+        } else {
+            writes
+        };
         let may_write = writes == BoxWrites::Allowed;
         let mut follows = None;
         if let Some(batch) = self.batch.take() {
@@ -2175,10 +2388,15 @@ impl Typist {
             }
             let step = match batch.phase {
                 DeliveryPhase::AwaitingPaste => {
-                    self.await_paste(batch, rule, now, may_write && paused.is_none(), seen)
+                    let writes = if paused.is_some() {
+                        BoxWrites::ObserveOnly
+                    } else {
+                        writes
+                    };
+                    self.await_paste(batch, rule, now, offset, writes, seen)
                 }
                 DeliveryPhase::Draft => {
-                    self.check_draft(batch, rule, now, offset, modes, may_write, paused, seen)
+                    self.check_draft(batch, rule, now, offset, modes, writes, paused, seen)
                 }
                 DeliveryPhase::Submitting => {
                     self.check_submitted(batch, rule, now, may_write, seen)
@@ -2198,7 +2416,7 @@ impl Typist {
         let seen = observe();
         let reading = seen.current.clone();
         let info = self.recall(reading.clone()).info;
-        self.expire_inbox(now, self.unpasted_reason(&seen, may_write));
+        self.expire_inbox(now, self.unpasted_reason(&seen));
         if self.inbox.is_empty() {
             return Step::wait(follows);
         }
@@ -2280,14 +2498,18 @@ impl Typist {
         self.deliveries.settle(&expired, Outcome::untyped(reason));
     }
 
-    fn unpasted_reason(&self, seen: &InputObservation<'_>, may_write: bool) -> DeliveryFailure {
+    fn unpasted_reason(&self, seen: &InputObservation<'_>) -> DeliveryFailure {
         let info = self.recall(seen.current.clone()).info;
         match (seen.native_wait, info.state) {
             (Some(_), _) | (_, InputState::Interaction) => DeliveryFailure::InputInteraction,
             (_, InputState::Draft) if seen.draft_after_menu => DeliveryFailure::InputDraft,
             (_, _) if seen.waits_for_frame => DeliveryFailure::InputUnknown,
-            (_, InputState::Usable) if may_write => DeliveryFailure::Timeout,
-            (_, InputState::Usable | InputState::Draft) => DeliveryFailure::InputDraft,
+            // MSG-19, MSG-32. Only a usable reading lacks proof while Backspace is pending.
+            (_, InputState::Usable) if self.watches_late_probe_restore() => {
+                DeliveryFailure::InputUnknown
+            }
+            (_, InputState::Usable) => DeliveryFailure::Timeout,
+            (_, InputState::Draft) => DeliveryFailure::InputDraft,
             _ => DeliveryFailure::InputUnknown,
         }
     }
@@ -2297,13 +2519,25 @@ impl Typist {
         batch: Batch,
         rule: &PasteRule,
         now: Instant,
-        may_write: bool,
+        offset: u64,
+        writes: BoxWrites,
         seen: InputObservation<'_>,
     ) -> Step {
+        let may_write = writes == BoxWrites::Allowed;
         let deadline = batch.deadline().expect("reserved paste");
         if now >= deadline {
-            let reason = self.unpasted_reason(&seen, may_write);
+            let reason = self.unpasted_reason(&seen);
             return self.expire_reserved_paste(batch, now, reason);
+        }
+        // MSG-29, MSG-31. The output checked before a paste can change an empty editor to an
+        // unsure one. Probe it under the existing reservation, before any paste bytes go in.
+        if !self.paste_held
+            && matches!(writes, BoxWrites::Allowed | BoxWrites::ProbeOnly)
+            && seen.can_probe
+            && self.unprobed(&seen.current)
+        {
+            self.batch = Some(batch);
+            return self.begin_probe(&seen.current, now, offset);
         }
         if may_write
             && !self.paste_held
@@ -2434,8 +2668,8 @@ impl Typist {
         self.console.is_some() || rule.checks_paste_end()
     }
 
-    /// One step of a paste whose submission key has not gone. The key goes over the paste's own
-    /// draft, where a step `may_write`; at the deadline none goes any more.
+    /// One step of a paste whose submission key has not gone. Only an allowed write can send
+    /// it over the paste's own draft. At the deadline none goes any more.
     #[allow(clippy::too_many_arguments)]
     fn check_draft(
         &mut self,
@@ -2444,14 +2678,20 @@ impl Typist {
         now: Instant,
         queued: u64,
         modes: Modes,
-        may_write: bool,
+        writes: BoxWrites,
         paused: Option<Instant>,
         seen: InputObservation<'_>,
     ) -> Step {
+        let may_write = writes == BoxWrites::Allowed;
         let reading = &seen.current;
         let awaiting_after_interaction = seen.awaiting_after_interaction;
         let deadline = batch.deadline().expect("started paste");
+        let guarded = batch.needs_original_draft();
+        let unmeasured_proven = guarded && seen.untouched_paste;
+        let may_submit =
+            batch.permits_submission(rule, reading, seen.original_frame, seen.untouched_paste);
         let draft = &mut batch.draft;
+        let restored = may_submit && draft.restoring_literal;
         if draft.person_submitted(&seen, deadline) {
             return self.settle_delivery(&batch.messages, batch.outcome(Outcome::Typed));
         }
@@ -2485,7 +2725,9 @@ impl Typist {
             );
         }
         let owns_box = !draft.recovered;
-        let owned = !collapsed && draft.owns_draft(rule, reading);
+        let owned = may_submit
+            && !collapsed
+            && (restored || draft.owns_draft(rule, reading, unmeasured_proven));
         let own = owned
             && if revealed {
                 may_reveal
@@ -2498,7 +2740,9 @@ impl Typist {
                         )
                     })
             } else if owns_box {
-                !self.checks_paste_end(rule) || draft.sees_paste_end(rule, reading)
+                restored
+                    || !self.checks_paste_end(rule)
+                    || draft.sees_paste_end(rule, reading, unmeasured_proven)
             } else {
                 self.draft_proof.is_some_and(|(number, proof)| {
                     number == batch.messages[0].number
@@ -2509,7 +2753,8 @@ impl Typist {
             self.observe_live_draft(batch.messages[0].number, reading, &draft.paste.text);
         }
         if now >= deadline {
-            if draft.edited
+            if guarded
+                || draft.edited
                 || collapsed
                 || matches!(draft.reveal, PasteReveal::Offered | PasteReveal::Attempted)
                 || (draft.recovered && self.draft_proof.is_none())
@@ -2583,12 +2828,14 @@ impl Typist {
         let since = draft.stable.as_ref().map_or(now, |(since, _)| *since);
         let settled = since + self.settle_time(rule, &draft.paste.text);
         let settled = settled.max(paused.unwrap_or(now));
-        // Pending person input can still prove submission (MSG-35, MSG-39).
-        if now >= settled && may_write {
-            if !submit {
-                let outcome = draft.unsubmitted(batch.submissions > 0);
-                return self.settle_delivery(&batch.messages, batch.outcome(outcome));
-            }
+        // Pending person input can still prove submission (MSG-35, MSG-39). Once its Enter
+        // has been considered, settling the disappeared draft does not write another key.
+        if now >= settled && !submit && matches!(writes, BoxWrites::Allowed | BoxWrites::SettleOnly)
+        {
+            let outcome = draft.unsubmitted(batch.submissions > 0);
+            return self.settle_delivery(&batch.messages, batch.outcome(outcome));
+        }
+        if now >= settled && submit && may_write {
             #[cfg(debug_assertions)]
             if crate::store::failing_for_test("hold-message-enter") {
                 self.batch = Some(batch);
@@ -2644,6 +2891,11 @@ impl Typist {
     ) -> Step {
         let deadline = batch.deadline().expect("unconfirmed submission");
         let reading = &seen.current;
+        let guarded = batch.needs_original_draft();
+        let unmeasured_proven = guarded && seen.untouched_paste;
+        let may_submit =
+            batch.permits_submission(rule, reading, seen.original_frame, seen.untouched_paste);
+        let restored = may_submit && batch.draft.restoring_literal;
         if let Some(outcome) = batch.confirmed_submission(&seen, deadline) {
             if let Some(message) = batch.messages.first() {
                 facade_base::perf_mark!(
@@ -2663,7 +2915,7 @@ impl Typist {
         }
         if now >= deadline {
             facade_base::perf_count!("typist.submit_failed", 1);
-            if batch.draft.reveal == PasteReveal::Attempted {
+            if guarded || batch.draft.reveal == PasteReveal::Attempted {
                 return self.settle_delivery(&batch.messages, batch.outcome(Self::uncleared(true)));
             }
             let until = if reading.is_unread() {
@@ -2675,7 +2927,7 @@ impl Typist {
             cleanup.report = Some((until, batch.outcome(Self::uncleared(batch.submissions > 0))));
             return self.check_cleanup(batch, cleanup, rule, seen, now, may_write);
         }
-        let retry = if !batch.draft.edited && batch.submissions < MAX_SUBMISSIONS {
+        let retry = if (!batch.draft.edited || restored) && batch.submissions < MAX_SUBMISSIONS {
             self.receipt
                 .as_ref()
                 .and_then(|receipt| receipt.arrived.zip(rule.retry_submit_time()))
@@ -2687,11 +2939,12 @@ impl Typist {
         // draft from before the key; the retry waits longer than the CLI takes to clear (MSG-36).
         let undrawn = seen.undrawn_since_write && rule.trusts_undrawn_input();
         if may_write
-            && (seen.after_write || undrawn)
+            && may_submit
+            && (seen.after_write || !guarded && undrawn)
             && batch.submissions < MAX_SUBMISSIONS
             && !rule.shows_tab_to_expand(reading)
             && (batch.draft.reveal != PasteReveal::Attempted || batch.draft.is_original_in(reading))
-            && batch.draft.owns_draft(rule, reading)
+            && (restored || batch.draft.owns_draft(rule, reading, unmeasured_proven))
             && (!batch.draft.recovered
                 || self.draft_proof.is_some_and(|(number, proof)| {
                     number == batch.messages[0].number
@@ -2700,8 +2953,9 @@ impl Typist {
         {
             if batch.draft.is_same(reading) {
                 if retry.is_some_and(|retry| now >= retry)
-                    && (!self.checks_paste_end(rule)
-                        || batch.draft.sees_paste_end(rule, reading)
+                    && (restored
+                        || !self.checks_paste_end(rule)
+                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven)
                         || (batch.submissions == 1
                             && batch.draft.added_final_line_breaks(
                                 rule,
@@ -2712,7 +2966,7 @@ impl Typist {
                     facade_base::perf_count!("typist.retry_submit", 1);
                     return self.send_submission(batch);
                 }
-            } else if !batch.replaced && seen.after_write {
+            } else if !guarded && !batch.replaced && seen.after_write {
                 let until = now + RESPONSE_GRACE;
                 let text = &batch.draft.paste.text;
                 if until + console_time(self.console, text) + self.settle_time(rule, text)
@@ -2794,6 +3048,10 @@ impl Typist {
         now: Instant,
         may_write: bool,
     ) -> Step {
+        if batch.needs_original_draft() {
+            let outcome = batch.outcome(Self::uncleared(batch.submissions > 0));
+            return self.settle_delivery(&batch.messages, outcome);
+        }
         let reading = &seen.current;
         let state = self.recall(reading.clone()).info.state;
         let number = batch.messages.first().map(|message| message.number);
@@ -2874,7 +3132,7 @@ impl Typist {
             && !rule.shows_tab_to_expand(reading)
             && let Some(number) = number
         {
-            let own = fresh && draft.owns_draft(rule, reading);
+            let own = fresh && draft.owns_draft(rule, reading, false);
             if may_write && own && !draft.recovered && cleanup.queued_after.is_none() {
                 self.observe_live_draft(number, reading, &draft.paste.text);
             }
@@ -3289,6 +3547,8 @@ mod tests {
         written: usize,
         reading: BoxReading,
         after_write: bool,
+        /// The frame follows the last actual terminal input byte.
+        original_frame: bool,
         /// The CLI drew no input since the last submission key.
         undrawn: bool,
         observed_at: Option<Instant>,
@@ -3301,10 +3561,35 @@ mod tests {
                 written: 0,
                 reading: input(InputState::Unknown, None),
                 after_write: true,
+                original_frame: false,
                 undrawn: false,
                 observed_at: None,
             }
         }
+    }
+
+    #[test]
+    fn omp_graphical_chip_keeps_normal_live_ownership_and_cannot_prove_recovery() {
+        // MSG-29, MSG-39. A live paste in the empty composer can use the readable draft. A
+        // recovery still has to identify the original text or a marker with an exact size.
+        let rule = facade_rules::find("omp").unwrap().unwrap();
+        let mut screen = facade_screen::Screen::new(120, 30, 0);
+        screen.feed(include_bytes!(
+            "../../../../rules/tests/input/omp-19.2.1-one-preview.vt"
+        ));
+        let reading = facade_rules::read_box(&rule.input, &screen.view());
+        assert!(reading.has_paste_preview());
+        let text = (0..11)
+            .map(|row| format!("FW{row:04}qqqqqqqq"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut draft = DraftCheck::new(text, Instant::now(), false);
+        assert!(draft.owns_draft(&rule.paste, &reading, false));
+        draft.recovered = true;
+        assert!(!draft.owns_draft(&rule.paste, &reading, false));
+        draft.recovered = false;
+        draft.edited = true;
+        assert!(!draft.owns_draft(&rule.paste, &reading, false));
     }
 
     /// An input reading: its state and a draft's text.
@@ -3377,7 +3662,12 @@ mod tests {
                 .as_ref()
                 .is_none_or(|receipt| receipt.complete(self.written as u64))
             {
-                typist.observe_probe_frame(reading.clone(), true, true);
+                let key = if typist.probe_is_erasing() {
+                    ProbeKey::Backspace
+                } else {
+                    ProbeKey::Space
+                };
+                typist.observe_probe_frame(key, reading.clone(), true, true, false);
             }
             let observed_at = self.observed_at.unwrap_or(now);
             let empty_after_write = (self.after_write
@@ -3392,6 +3682,8 @@ mod tests {
                 modes,
                 writes,
                 &|| InputObservation {
+                    original_frame: self.original_frame,
+                    untouched_paste: false,
                     current: reading.clone(),
                     native_wait: None,
                     waits_for_frame: false,
@@ -3521,14 +3813,50 @@ mod tests {
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
     };
+    #[test]
+    fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
+        let post = test_messages();
+        let now = Instant::now();
+        let mut typist = Typist::new(
+            "a1",
+            Some(facade_rules::find("claude").unwrap().unwrap()),
+            Some(CONSOLE),
+            post.delivery_handle(),
+        );
+        let mut terminal = Terminal {
+            reading: input(InputState::Usable, None),
+            ..Terminal::default()
+        };
+        let (typing, mut reply) = Typing::keys(&["🙂".into()]).unwrap();
+        typist.push(typing);
+        let step = terminal.offer_step(&mut typist, now, ANY, BoxWrites::ObserveOnly, None);
+        let bytes = key_down_records("🙂");
+        assert_eq!(step.write, bytes);
+        assert_eq!(
+            step.composer,
+            [ComposerKey::Text(Some("🙂".as_bytes().to_vec()))]
+        );
+        assert!(reply.try_recv().is_err());
+        terminal.written = bytes.len() - 1;
+        terminal.offer_step(&mut typist, now, ANY, BoxWrites::ObserveOnly, None);
+        assert!(reply.try_recv().is_err());
+        terminal.written = bytes.len();
+        terminal.offer_step(&mut typist, now, ANY, BoxWrites::ObserveOnly, None);
+        assert!(matches!(reply.try_recv(), Ok(Ok(()))));
+    }
+
     /// Shift+Enter pressed: going down, then up.
     const SHIFT_ENTER: &[u8] = b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_";
 
     #[test]
     fn a_line_break_of_a_paste_goes_as_the_console_s_line_break_key_and_never_as_a_return() {
-        let text = "📨 Message m1 from s01 (a2@desk) · only send_message reaches the sender: answer with send_message(to=\"a2@desk\", reply_to=\"m1\", text=…)\none\r\ntwo\rthree\n\nfour";
+        let text = "📨 Message m1 from s01 (a2@desk)\none\r\ntwo\rthree\n\nfour";
         let lines = [
-            [key_down_records("📨"), b" Message m1 from s01 (a2@desk) \xc2\xb7 only send_message reaches the sender: answer with send_message(to=\"a2@desk\", reply_to=\"m1\", text=\xe2\x80\xa6)".to_vec()].concat(),
+            [
+                key_down_records("📨"),
+                b" Message m1 from s01 (a2@desk)".to_vec(),
+            ]
+            .concat(),
             b"one".to_vec(),
             b"two".to_vec(),
             b"three".to_vec(),
@@ -4762,6 +5090,56 @@ mod tests {
     }
 
     #[test]
+    fn guarded_submission_requires_literal_text_or_one_exact_placeholder() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let text = "first line\nsecond line";
+        let (mut typist, number, _) = pasted(&post, &mut terminal, text, (start, deadline));
+        typist.guard_waiting_deliveries();
+        terminal.original_frame = true;
+        let rule = typist.paste_rule().unwrap();
+        let [_, placeholder, hidden] = drafts_of_two_lines();
+        assert!(facade_rules::shows_paste_placeholder(
+            rule,
+            placeholder.draft.as_deref().unwrap(),
+            text,
+        ));
+        assert!(hidden.draft_hidden().is_some());
+        let mut at = start;
+        for reading in [
+            hidden,
+            input(InputState::Draft, Some("first\nline\nsecond line")),
+            input(InputState::Draft, Some("firstline\nsecond line")),
+            input(InputState::Draft, Some("[Pasted text #1 +1 lines]x")),
+            input(
+                InputState::Draft,
+                Some("[Pasted text #1 +1 lines]\n[Pasted text #2 +1 lines]"),
+            ),
+            input(InputState::Draft, Some("[Pasted text #1 +2 lines]")),
+        ] {
+            terminal.reading = reading;
+            for _ in 0..2 {
+                at += Duration::from_millis(400);
+                terminal.step(&mut typist, at, ANY);
+            }
+            assert_eq!(terminal.write_all(), b"", "{:?}", terminal.reading);
+            assert!(post.paste_messages(number).unwrap().draft.is_none());
+        }
+        assert!(typist.can_submit_original(&input(InputState::Draft, Some(text)), true, false));
+        terminal.original_frame = false;
+        terminal.reading = placeholder;
+        at += Duration::from_millis(400);
+        terminal.step(&mut typist, at, ANY);
+        terminal.step(&mut typist, at + Duration::from_millis(400), ANY);
+        assert!(terminal.write_all().is_empty());
+
+        terminal.original_frame = true;
+        terminal.submit_draft(&mut typist, at + Duration::from_millis(800));
+    }
+
+    #[test]
     fn cleanup_waits_for_a_real_caret_in_the_pasted_draft() {
         let post = test_messages();
         let mut terminal = Terminal::default();
@@ -5133,6 +5511,70 @@ mod tests {
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, first + Duration::from_secs(3), ANY);
         assert_eq!(became(&post, number), TYPED);
+    }
+
+    fn qoder_after_first_enter(
+        terminal: &mut Terminal,
+        post: &Arc<Messages>,
+    ) -> (Typist, u64, Instant, Instant) {
+        let mut typist = typist_for("qoder", post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let text = "hello @file";
+        let (typing, number) = message(post, text, deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = input(InputState::Draft, Some(text));
+        let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, first, ANY);
+        (typist, number, first, deadline)
+    }
+
+    #[test]
+    fn qoder_msg_36_submits_once_and_msg_37_still_clears_a_proved_draft() {
+        for fresh in [true, false] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let (mut typist, number, first, deadline) =
+                qoder_after_first_enter(&mut terminal, &post);
+            terminal.after_write = fresh;
+            terminal.undrawn = !fresh;
+            terminal.step(&mut typist, first + Duration::from_secs(2), ANY);
+            assert!(terminal.write_all().is_empty(), "fresh frame: {fresh}");
+            assert_eq!(became(&post, number), PENDING);
+            terminal.step(&mut typist, deadline, ANY);
+            let erase = terminal.write_all();
+            assert!(!erase.is_empty() && erase.iter().all(|key| *key == 0x7f));
+            terminal.after_write = true;
+            terminal.undrawn = false;
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+            reported_unconfirmed(&post, number);
+        }
+    }
+
+    #[test]
+    fn qoder_msg_39_leaves_the_persons_draft_after_a_written_enter() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let (mut typist, number, first, deadline) = qoder_after_first_enter(&mut terminal, &post);
+        typist.guard_waiting_deliveries();
+        typist.input_edited();
+        terminal.after_write = false;
+        terminal.original_frame = false;
+        terminal.undrawn = true;
+        terminal.step(&mut typist, first + Duration::from_secs(2), ANY);
+        assert!(terminal.write_all().is_empty());
+        terminal.after_write = true;
+        terminal.undrawn = false;
+        terminal.original_frame = true;
+        terminal.reading = input(InputState::Draft, Some("xhello @file"));
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(terminal.write_all().is_empty());
+        reported_unconfirmed(&post, number);
     }
 
     /// After a key changes the draft, erase the complete changed text and wait for a fresh empty
@@ -6309,7 +6751,7 @@ mod tests {
     }
 
     /// While someone else's keys go first, a message neither goes into the input nor is submitted or
-    /// erased there. One that waits until its deadline says that they held the input.
+    /// erased there. With a usable box, it times out at its deadline.
     #[test]
     fn a_message_waits_while_somebody_else_s_keys_go_first() {
         let start = Instant::now();
@@ -6328,7 +6770,7 @@ mod tests {
         assert!(terminal.write_all().is_empty());
         assert_eq!(
             withdrawn(&post, number, &told),
-            failed(DeliveryFailure::InputDraft, TextWritten::None, false)
+            failed(DeliveryFailure::Timeout, TextWritten::None, false)
         );
 
         let times = (start, start + Duration::from_secs(30));
@@ -6617,6 +7059,33 @@ mod tests {
         typist
     }
 
+    /// MSG-29, MSG-31. Only the blank at an issued probe's Space is held.
+    #[test]
+    fn a_probe_waits_for_its_written_space_without_holding_other_empty_boxes() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let mut typist = typist_for("omp", &post);
+        let (typing, _) = message(&post, "hello", start + Duration::from_secs(30));
+        typist.deliver(typing);
+        terminal.reading = row("Try it", 2, true);
+        terminal.step(&mut typist, start, ANY);
+
+        let mut space = row("", 3, false);
+        space.info.state = InputState::Usable;
+        let state = |typist: &Typist, reading| typist.recall(reading).info.state;
+        assert_eq!(state(&typist, space.clone()), InputState::Usable);
+        assert_eq!(terminal.write_all(), b" ");
+        terminal.step(&mut typist, start, ANY);
+        assert_eq!(state(&typist, space.clone()), InputState::Unknown);
+        assert_eq!(state(&typist, moved(space.clone(), 1)), InputState::Usable);
+        let mut restored = space.clone();
+        restored.line.as_mut().unwrap().cursor.0 -= 1;
+        assert_eq!(state(&typist, restored), InputState::Usable);
+        typist.others_write();
+        assert_eq!(state(&typist, space), InputState::Usable);
+    }
+
     /// A probe compares whole frames alone: one that the CLI is still drawing takes no part in it.
     #[test]
     fn a_probe_of_a_cli_that_redraws_without_a_pause_takes_its_space_back() {
@@ -6754,8 +7223,11 @@ mod tests {
             let deadline = typist.probing.as_ref().unwrap().echo_deadline();
             if during {
                 typist.others_write();
+                // The person's key still takes priority while its output is pending.
+                terminal.step_after(&mut typist, deadline, ANY, BoxWrites::ObserveOnly, None);
+            } else {
+                terminal.step(&mut typist, deadline, ANY);
             }
-            terminal.step(&mut typist, deadline, ANY);
             assert!(!typist.probing());
             if !during {
                 typist.others_write();
@@ -7007,6 +7479,8 @@ mod tests {
         let read_by_the_agent = || {
             post.read("a1", &Default::default()).unwrap();
             InputObservation {
+                original_frame: false,
+                untouched_paste: false,
                 current: input(InputState::Usable, None),
                 native_wait: None,
                 waits_for_frame: false,
@@ -7181,14 +7655,14 @@ mod tests {
         let start = Instant::now();
         let (typing, number) = message(
             &post,
-            "📨 Message m5 from command line · no reply address: answer in your terminal\nhi",
+            "📨 Message m5 from command line\nhi",
             start + Duration::from_secs(30),
         );
         typist.deliver(typing);
         terminal.step(&mut typist, start, ANY);
         assert_eq!(
             terminal.write_all(),
-            "\x1b[200~📨 Message m5 from command line · no reply address: answer in your terminal\rhi \x1b[201~".as_bytes()
+            "\x1b[200~📨 Message m5 from command line\rhi \x1b[201~".as_bytes()
         );
         terminal.step(&mut typist, start + Duration::from_millis(10), ANY);
         terminal.reading = input(InputState::Draft, Some("[Pasted text #1 +1 lines]"));
@@ -8605,13 +9079,18 @@ mod tests {
 
     #[test]
     fn an_expired_draft_can_be_erased_after_an_unissued_cleanup_crashes() {
-        recover_interrupted_cleanup(0);
+        recover_interrupted_cleanup(0, false);
     }
 
     #[test]
     fn recovery_does_not_repeat_backspaces_already_written() {
-        recover_interrupted_cleanup(2);
-        recover_interrupted_cleanup(5);
+        recover_interrupted_cleanup(2, false);
+        recover_interrupted_cleanup(5, false);
+    }
+
+    #[test]
+    fn a_confirmed_partial_cleanup_survives_the_receipt_grace() {
+        recover_interrupted_cleanup(2, true);
     }
 
     fn fake_draft(row: usize, text: &str) -> BoxReading {
@@ -8702,7 +9181,7 @@ mod tests {
         assert_eq!(terminal.write_all(), vec![0x7f; text.len()]);
     }
 
-    fn recover_interrupted_cleanup(written: usize) {
+    fn recover_interrupted_cleanup(written: usize, redraw_after_grace: bool) {
         let post = test_messages();
         let text = "hello";
         let deadline = Instant::now();
@@ -8727,7 +9206,7 @@ mod tests {
             first.wrote(written as u64);
         }
         terminal.written = written;
-        terminal.reading = if written == text.len() {
+        let redrawn = if written == text.len() {
             input(InputState::Usable, None)
         } else {
             fake_draft(4, &text[..text.len() - written])
@@ -8752,11 +9231,36 @@ mod tests {
             None,
             post.paste_messages(number).unwrap().draft,
         );
-        terminal.step(&mut second, deadline, ANY);
+        let receipt_at = deadline + RESPONSE_GRACE;
+        let redraw_at = if redraw_after_grace {
+            // MSG-37. Without a new composer frame, the receipt can settle while cleanup waits.
+            terminal.reading = input(InputState::Unknown, None);
+            let before_receipt = receipt_at - Duration::from_millis(1);
+            assert_eq!(
+                terminal.step(&mut second, before_receipt, ANY),
+                Some(receipt_at)
+            );
+            assert_eq!(became(&post, number), PENDING);
+            assert!(terminal.write_all().is_empty());
+
+            terminal.step(&mut second, receipt_at, ANY);
+            assert_eq!(became(&post, number), NOT_KNOWN);
+            assert!(terminal.write_all().is_empty());
+            receipt_at
+        } else {
+            deadline
+        };
+        terminal.reading = redrawn;
+        terminal.step(&mut second, redraw_at, ANY);
         assert_eq!(terminal.write_all(), vec![0x7f; text.len() - written]);
         terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut second, deadline + RESPONSE_GRACE, ANY);
-        assert!(post.message(&format!("m{number}")).is_none());
+        terminal.step(&mut second, receipt_at, ANY);
+        assert!(post.paste_messages(number).unwrap().draft.is_none());
+        if redraw_after_grace {
+            assert_eq!(became(&post, number), NOT_KNOWN);
+        } else {
+            assert!(post.message(&format!("m{number}")).is_none());
+        }
         assert!(!second.busy());
     }
 

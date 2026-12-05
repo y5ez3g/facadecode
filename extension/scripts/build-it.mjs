@@ -4,6 +4,7 @@
 // --framework-package DIRECTORY --framework-package-evidence-sha256 DIGEST stages Facade Framework from a verified native package artifact.
 // DIGEST is the independently verified SHA-256 of the artifact's native-package-evidence.json.
 import * as esbuild from 'esbuild';
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -61,3 +62,26 @@ await Promise.all([
 	esbuild.build({ ...common, entryPoints: { webview: path.join(root, 'src', 'webview', 'panel.ts') }, outdir: path.join(stage, 'dist', 'webview'), platform: 'browser', format: 'iife', target: 'es2022',
 		inject: [path.join(root, 'src', 'test', 'integration', 'panelGenerationFixture.ts')] })
 ]);
+
+// DEV-27. Both editor runners use the same prepared cleanup tool from their test output.
+if (process.platform === 'win32') {
+	const compiler = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+	const source = path.join(root, 'scripts', 'stop-test-processes.cs');
+	const directory = path.join(root, 'build', 'out', 'test', 'integration');
+	const program = path.join(directory, 'stop-test-processes.exe');
+	fs.mkdirSync(directory, { recursive: true });
+	const temporary = fs.mkdtempSync(path.join(directory, 'cleanup-'));
+	const prepared = path.join(temporary, 'stop-test-processes.exe');
+	try {
+		console.info('Building the Windows editor test process cleanup helper.');
+		const started = performance.now();
+		execFileSync(compiler, ['/nologo', '/target:exe', `/out:${prepared}`, source], {
+			stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true
+		});
+		const milliseconds = Math.round(performance.now() - started);
+		fs.renameSync(prepared, program);
+		console.info(`Built the Windows editor test process cleanup helper in ${milliseconds} ms.`);
+	} finally {
+		fs.rmSync(temporary, { recursive: true, force: true });
+	}
+}

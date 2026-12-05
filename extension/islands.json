@@ -70,7 +70,7 @@
 			"Agent operations": ["AgentRef", "DaemonOperations", "DaemonTopics"],
 			"Agent pickers": ["DaemonOperations", "MachineInfo", "MachineState"],
 			"Card model and filtering": ["AgentState"],
-			"Connection and reconnect": ["ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "WatchEndedParams", "WatchResult"],
+			"Connection and reconnect": ["AgentRef", "BatchStopAccepted", "BatchStopResult", "ChangedParams", "DAEMON_API_VERSIONS", "DaemonHelloParams", "DaemonHelloResult", "DaemonTopics", "ErrorBody", "ErrorData", "StartQueuedParams", "WatchEndedParams", "WatchResult"],
 			"Directory catalog and history": ["DaemonOperations"],
 			"Editor tabs": ["AgentRef", "DaemonTopics"],
 			"Legacy migration": ["AgentRef", "ResumeCandidate"],
@@ -81,6 +81,7 @@
 			"Shared contracts": ["AgentRef", "AgentState", "LocationKind"]
 		},
 		"base/json.ts": {
+			"Connection and reconnect": ["isJsonObject"],
 			"Legacy migration": ["isJsonObject"],
 			"New Agent flow": ["isJsonObject", "setOwn"],
 			"Roster and Pins": ["isJsonObject"],
@@ -187,7 +188,7 @@
 		},
 		"host/framework/rpc.ts": {
 			"Agent operations": ["errorOf", "isConnectionError"],
-			"Root": ["startDaemon", "startupFailureOf"]
+			"Root": ["responseTimeout", "startDaemon", "startupFailureOf"]
 		},
 		"host/framework/settings.ts": {
 			"Root": ["entryIcon", "frameworkSettings", "openFacadeSettings", "openSettingsOf"]
@@ -197,8 +198,8 @@
 			"Root": ["FrameworkTerminals"]
 		},
 		"host/framework/types.ts": {
-			"Agent operations": ["DaemonError", "FrameworkLink"],
-			"Connection and reconnect": ["AttachListener", "AttachWatchArgs", "DaemonError", "EditorCalls", "EditorTopic", "FrameworkLink", "RawInputArgs", "ResizeAttach", "WatchListener"],
+			"Agent operations": ["DaemonError", "FrameworkLink", "StartupNotice"],
+			"Connection and reconnect": ["AttachListener", "AttachWatchArgs", "DaemonError", "EditorCalls", "EditorTopic", "FrameworkLink", "RawInputArgs", "ResizeAttach", "StartupNotice", "WatchListener", "WindowStopArgs"],
 			"Editor tabs": ["FrameworkLink", "ResizeAttach", "encodeTerminalInput"],
 			"Pin recovery": ["DaemonError", "FrameworkLink"],
 			"Root": ["DaemonError"]

@@ -58,6 +58,38 @@ signed packages. Facade's own time counts Grok Build's measured 80 ms wait befor
 | R3 100 printing agents, 12 minutes, send p95 range across three runs | Windows | 125.1–126.2 ms | 124.4–124.6 ms |
 | R4 Accelerated load | three systems | not measured | TBD |
 
+### Saved Unix cold connect in 0.0.4
+
+The released Linux x64 musl 0.0.3 package (`05c12ec94`) and the CI candidate from run `46962183480`
+(`67a0a8468`) were checked against their package checksums and build stamps. Each pair compares a cold
+`facade list --machine` with awake daemons and an empty roster against a fresh system SSH login using the
+same options and login profile. The runs alternate which command starts first and compare the builds in the
+same period. The extra time is the difference between commands within a pair.
+
+The fixed-delay route ran between namespaces on a two-vCPU Linux host. Each build completed 24 pairs at each
+delay. The measurement build used the candidate's source and musl target with `facade/perf,facade-relay/perf`.
+
+| RTT setting | 0.0.3 extra p50 / p95 | Candidate extra p50 / p95 | Measurement build extra p50 / p95 | Candidate extra less TCP RTT, p50 |
+| ---: | ---: | ---: | ---: | ---: |
+| 30 ms | 54.9 / 60.0 ms | 50.6 / 57.3 ms | 53.0 / 56.7 ms | 20.6 ms |
+| 120 ms | 191.3 / 195.6 ms | 131.1 / 134.8 ms | 133.0 / 137.0 ms | 11.0 ms |
+| 150 ms | 220.5 / 227.4 ms | 161.3 / 166.2 ms | 162.7 / 168.9 ms | 11.1 ms |
+
+The median savings across interleaved rounds were 3.7, 59.7 and 59.0 ms. Their 95% intervals were −1.1 to
+6.7 ms, 57.9 to 61.3 ms and 57.4 to 62.5 ms. The shorter route gives the profile and version probe less time
+to run before stdin arrives. In the measurement build, the bootstrap reported its version about 22 ms and
+51 ms ahead of `ready` at 120 and 150 ms. At 30 ms, the version report and `ready` arrived together.
+
+The public route completed 32 pairs per build in each direction at a ping median of 104–105 ms.
+
+| Direction | 0.0.3 extra p50 / p95 | Candidate extra p50 / p95 | Candidate extra less TCP RTT p50 |
+| --- | ---: | ---: | ---: |
+| Toward the two-vCPU host | 169.9 / 282.2 ms | 115.3 / 220.2 ms | 13.9 ms |
+| Reverse | 132.7 / 432.7 ms | 114.1 / 406.3 ms | 12.4 ms |
+
+Wall-clock list medians were 1,591.7 and 1,573.1 ms in the first direction and 1,600.2 and 1,614.2 ms in
+reverse. The 95% intervals for the median paired savings spanned zero in both directions.
+
 ### Real-CLI ramps and soaks
 
 The macOS, Windows and Asia ramps on 2026-12-02 used build `6013b95b7` in isolated Facade homes. The Windows
@@ -121,9 +153,13 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   and one Enter per message required, on quiet and on busy machines: Claude Code, Codex, OpenCode, Pi, Antigravity,
   Devin, Kiro and Oh My Pi need no wait; Qoder 80 ms; Muse 120 ms (Windows needs more than 80); Grok Build keeps
   80 ms (its stable build on Windows swallowed or repeated a submission at 40 ms or less).
-- **Cold connect.** The bootstrap and the first machine-protocol frames go with the first SSH input; a peer
-  running the same build serves at once; the remote login reader is remembered, so a machine added without
-  `--home` no longer needs a separate SSH connection to identify its system.
+- **Cold connect.** The first SSH stdin carries the machine hello and initial table, and an exact-build peer
+  serves immediately. The remembered login reader lets a saved machine added without `--home` use one SSH
+  login. In 0.0.4 the saved Unix bootstrap goes in the SSH exec command. The remote login profile and
+  version probe can run while OpenSSH waits for the channel window to allow stdin. In the 150 ms baseline,
+  Facade queued stdin 0.64 ms after spawning SSH. OpenSSH started with a zero send window and received its
+  update 151.5 ms after sending exec. The remote reader began the login profile after 152.0 ms, followed by
+  14.7 ms in the profile and 7.2 ms from bootstrap start to the `machine serve` exec.
 - **Agent start.** A CLI whose state is read from its screen is Idle as soon as its rule sees a usable input,
   instead of 200 ms later.
 - **Local send.** Four commits per message instead of six: a draft's revocation joins the next paste grant, and a
@@ -131,8 +167,8 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
 - **Cold connect on machines with history.** A new route's agents watch starts after the first foreground reply,
   or after 500 ms when nothing is waiting, so a large snapshot of ended agents no longer delays the first command;
   with a reply still pending, the watch waits for it, at most 3 seconds.
-- **Many printing agents.** At most two screen checkpoints are written at once, and the daemon's blocking pool is
-  64 threads with idle threads retired after a second on every platform. 0.0.2's Linux package fell to about a
+- **Many printing agents.** At most two optional screen checkpoints are written at once, and the daemon's blocking
+  pool is 64 threads with idle threads retired after a second on every platform. 0.0.2's Linux package fell to about a
   dozen messages a minute, each 1.5-3.6 s, when 100 printing agents checkpointed together; the candidate kept
   message p99 under 170 ms with 71 threads instead of 302.
 - **Resuming saved sessions.** `facade resume --local` reads a Claude Code transcript's title records without
@@ -142,26 +178,75 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
   typed key by key with Alt+Enter line breaks instead of a paste it could split; a failed delivery whose input box
   is already empty releases the next message, and Facade's own unsent text no longer blocks the next one.
 
+### Daemon sizing in 0.0.4
+
+The daemon uses two Tokio workers on macOS, Linux and Windows. In a 720-second Linux scale test
+with 100 agents printing, the workers were busy for 14.73% and 14.78% of the steady interval.
+A linear extrapolation of the busier worker reaches saturation at about 677 agents at the same
+work per agent. Total daemon CPU includes terminal I/O and blocking work.
+
+To recheck, run `facade-stress --suite scale --only r3 --flooders 100 --flood-seconds 720`.
+For each worker, sample Tokio's `RuntimeMetrics::worker_total_busy_duration` after the first
+15 seconds of the flood and again at its end. Divide the difference by elapsed wall time. Record
+total daemon CPU, memory, and the send and echo tails in the same window.
+
+The daemon uses a 2,000 KiB SQLite page-cache target on macOS, Linux and Windows. Each daemon has
+one write connection and one cache shared by its agents. The paired scale trials change the cache
+target with the worker count and blocking policy held fixed. [Storage](../spec/interfaces/storage.md#rules)
+
+Each platform's sizing trials held its native I/O and startup mechanisms fixed. The architecture records the
+parameters for those mechanisms. [Native process and I/O parameters](../islands/architecture.md#native-process-and-io-parameters)
+
+### SQLite writes during local delivery
+
+A successful local delivery writes four times. Each transaction records facts the daemon knows
+at that point.
+
+| Write | When the transaction commits | Linux filesystem sync p50 / p95 (ms) |
+| --- | --- | ---: |
+| Inbox | The daemon saves the message and its number before it acknowledges the inbox. The transaction also records the route for a send with a request ID. | 5.50 / 9.89 |
+| Paste reservation | The typist selects the message when the input is usable and saves the reservation before writing to the terminal. It revokes earlier draft proof in the same transaction. | 4.70 / 7.81 |
+| Draft proof | Once the text renders, the daemon saves the observed draft so recovery can identify the message's own paste. | 4.88 / 9.47 |
+| Settlement | Once the CLI confirms submission, or delivery ends in failure, the daemon saves the outcome before returning a settled receipt. It records any owed result or withdrawal in the same transaction. | 5.25 / 8.56 |
+
+These timings come from 348 deliveries in a Linux test with 100 synthetic flooders at six times
+the standard output per turn. The slowest inbox sync took 247 ms. SQLite's file-lock calls took
+at most 0.051 ms at p95 across the four stages. A follow-up with 284 deliveries found that
+waiting for the Store connection mutex took at most 0.7 µs at p95 across the four stages.
+[Messaging](../spec/messaging.md#rules) · [Storage](../spec/interfaces/storage.md#rules)
+
 ### Known limits
 
-- A cold connect is still about 0.3 round trips over the target of ssh + one round trip, spread over the remote
-  shell's start and process starts.
-- `list_agents` from MCP takes about 18 ms on Linux: each call reads the CLI inventory through a login shell. It is
-  not on a core flow and stays as it is.
+- An exact-build saved Unix cold connect includes a round trip for the first forwarded query after both peers
+  confirm their initial tables (NET-53). At 150 ms, the measurement build spent 4.6 ms from local command start
+  to SSH spawn, 3.7 ms from bootstrap `ready` to the machine hello answer, and 0.3 ms confirming the tables and
+  activating the route. The list returned 154.3 ms after activation, including the query round trip and the work
+  to handle and return it.
+- The first Unix CLI inventory lookup in a daemon waits for the login shell. Warm lookups check executable files
+  and settings using the saved environment, triggering a background refresh on demand at most once per second per
+  daemon. An install or removal on the current search path appears on the next lookup. Changes to the login
+  configuration appear after the refresh reads them. Windows discovery uses the daemon process environment.
 - Grok Build 1.0.97 on Windows reads typed keys about 50 ms apart on a fully loaded machine, so a message longer
   than about 500 characters cannot be typed within the 29.5-second delivery limit there; the delivery fails clearly
   and Facade clears its own unsent text.
-- Under heavy load Facade sometimes cannot read a recipient's input line (one Oh My Pi agent of 100 on a busy
-  6 vCPU machine). It then types nothing and withdraws the message at its deadline, so the sender is told it was
-  not delivered and nothing is duplicated; the sender is not told why.
-- Agent start on Windows stays about 270 ms over the CLI's own start: most of it passes before the CLI starts
-  Facade's relay, in Windows process creation.
+- The PR4 Linux ramp and soak each withdrew one Oh My Pi message whose input remained ambiguous.
+  A waiting Shell send and an MCP failure notice explain when Facade cannot recognize the input
+  (MSG-19, MSG-23). The stress driver now includes the receipt's reason, text written and Enter
+  written when it records a withdrawal.
+- **Windows shared MCP startup.** With signed 0.0.3 packages, PowerShell took 189.5 ms p50 from its own
+  creation to the relay's creation across 16 Grok stand-in starts. The same interval was 201.7 ms p50 in
+  two real Devin starts. In 12 paired component trials on the same host, the signed relay took 187.2 ms
+  to return the tool list through PowerShell and 21.8 ms when started directly. This version starts the
+  Windows shared relay directly (SEC-21, SEC-43).
 - **Linux file-watch limit.** Each Linux user may open 128 inotify instances by default
   (`fs.inotify.max_user_instances`). Idle real CLIs hold 0-6 each (Antigravity 6, Copilot 4, OpenCode 3, Grok
   Build 3, Codex 2, Kiro 2, Claude Code 1, Qoder 1; Pi, Oh My Pi, Devin and Muse Code none), so about 78 agents of
-  the mix used here fit on a default system. Past that, a CLI that cannot open one may never draw; Facade reports
-  that its tools did not connect within 30 seconds of its start. To run more, raise the limit, for example
-  `sysctl fs.inotify.max_user_instances=1024`.
+  the mix used here fit on a default system. Past that, a CLI that cannot open one may never draw. At its startup
+  deadline Facade asks the kernel whether the account has room for another instance. When the limit is full, the
+  startup error gives the limit and the number of visible inotify file descriptors. Duplicated descriptors and
+  restricted processes can make that count differ from the kernel's instance count. To run more, an administrator
+  can run `sudo sysctl -w fs.inotify.max_user_instances=1024`. To keep the setting after reboot, run
+  `sudoedit /etc/sysctl.d/90-facade-inotify.conf` and set `fs.inotify.max_user_instances = 1024`.
 - **Oh My Pi started many at once.** Oh My Pi keeps its own SQLite database in the user's home. When several of
   its agents start in the same moment, it can report "database is locked" while loading its MCP servers, so it runs
   without Facade's tools; Facade then shows the agent in Error because its tools did not connect. Restarting that
@@ -174,8 +259,8 @@ flood. In the three pairs above, send p95 fell by 1.3, 0.5 and 1.6 ms.
 | Role | Machine |
 | --- | --- |
 | Linux reference | Cloud VM, 4 vCPU (shared-core family), 16 GB, Ubuntu 24.04 |
-| Remote initiator and fixed-delay routes | Cloud VM, 6 vCPU, 32 GB, Ubuntu 24.04; a network namespace with its own sshd and netem delays of 30, 120 and 150 ms round trip |
-| Remote target, real network | Cloud VM, 2 vCPU, 8 GB, CentOS Stream 10, about 100 ms from the initiator |
+| Remote initiator and PR4 fixed-delay routes | Cloud VM, 6 vCPU, 32 GB, Ubuntu 24.04; a network namespace with its own sshd and netem delays of 30, 120 and 150 ms round trip |
+| Remote target and 0.0.4 S4 fixed-delay comparison | Cloud VM, 2 vCPU, 8 GB, CentOS Stream 10, about 100 ms from the initiator; a separate sshd and netem in the local fixed-delay test |
 | Windows | Windows 11, 8 cores and 16 threads, 40 GB, on the LAN, signed packages |
 | macOS | Apple M5, 32 GB |
 
@@ -196,6 +281,28 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   route's round trip.
 - **Samples.** 100-200 per cell where the spread is small, more where p95 is noisy; three interleaved batches;
   failures and timeouts kept. Percentiles are nearest rank with exact order-statistic 95% intervals.
+- **Process resources.** Each machine samples its own process table during real-CLI load and idle. The sampler
+  assigns each process once to the daemon, keeper, relays, Windows console hosts, a CLI's process trees, or other
+  processes. `facade_mb` covers the daemon, keeper and relays. `cli_<name>_mb` is a CLI's total and
+  `agent_<name>_mb` is its median per-agent memory. The memory measure is physical footprint on macOS, PSS
+  on Linux and private working set with private commit on Windows. macOS host memory uses active, wired and
+  compressor pages. The Mach reply must include those counters and the paging counters and fit the supplied buffer.
+  Process CPU counters are converted from Mach ticks using the macOS timebase, from ticks at `_SC_CLK_TCK` on Linux,
+  and from 100 ns units on Windows. Each interval matches the PID and creation time at both ends.
+  `*_cpu_percent` is relative to one logical core, and
+  `*_cpu_host_percent` divides that result by the number of online logical cores. The whole-machine CPU reading
+  uses the newest baseline at least 1.5 seconds earlier and reports the window in `host_cpu_window_s`. Linux counts
+  iowait as idle and checks every CPU field for a decrease. An invalid host window records a null percentage and
+  a `host_cpu_error` reason. Before sampling, read each service identity from its lock and every agent identity,
+  including the echo probe, from the daemon's launch record. Verify the PID and birth value at registration and from
+  the first snapshot. The probe contributes resources and the load level counts the agents that carry the workload.
+  A missing, shared or reused root PID makes its group's resources null and records the reason in `*_root_errors`.
+  Group CPU needs every registered root at both ends of the interval. Ramp cooldown registers the daemon and keeper
+  again after stopping the agents. It continues reporting host counters after the services exit on idle (LIFE-39, LIFE-40).
+  A failed table read is a failed sample. The process counts show the coverage of the other-process totals.
+  The summary and table report p50, p95, peak and the number of complete and attempted samples for each resource.
+  CPU baseline samples supply no CPU attempt.
+  [Native counter verification](../../../framework/tests/tests/process_sampler.rs)
 - **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
   homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures
   one-to-all fanout and simultaneous senders. Configuration files are compared before and after, and only what
@@ -218,10 +325,112 @@ Each run writes `samples.jsonl`, `summary.json`, `table.md` and `manifest.json` 
 role, hardware, load, round trips, CLI versions). `--summarize <dir>` and `--compare <summary> <baseline>`
 recompute and compare.
 
+#### Real-CLI relay
+
+Build `facade-stress` and `facade-fakecli` from `facade-scenarios` and keep them together. Supply the
+release package under test and an exclusive prepared test home with YOLO enabled (ENG-23, MSG-6).
+Configure `relay-claude`, `relay-codex`, `relay-opencode` and `relay-pi` as built-in CLI
+entries with their test accounts and models. `--relay-profiles` can select four other configured
+names in the same order. The Pi entry also runs a separate attach probe on the same daemon.
+
+```sh
+facade-stress --suite relay --role local --bin-dir <package> --home <test-home> \
+  --workdir <workspace> --out <new-results-directory> --levels 10,25,50,100
+```
+
+The default ramp starts at 10, 25 and 50 and adds 50 per level after 50. It starts agents in
+waves of ten, distributes the four profiles as evenly as possible and sends one baton per ring
+member. Every forwarding turn increments the carried number and calls MCP `send_message`.
+The default loaded interval is 1,800 seconds and the same processes are sampled idle for
+600 seconds after the stop controls. Set `--relay-seconds`, `--relay-idle-seconds` and
+`--relay-stall-seconds` to change those intervals or the default 120-second model stall period.
+`--relay-batons` caps concurrent baton slots. `--relay-fresh-sessions` starts new agents at each
+level. `--relay-step-ms` adds a pacing instruction to the agents. The timestamps show what the
+agents actually did. For the idle delivery distribution, start with one baton per four ring
+members. Keep the actual sample count with the result.
+
+MCP acknowledges admission to the inbox (MCP-11). The receiving daemon's stored `at` and
+`delivered_at` give the interval through confirmed terminal submission. To report the idle
+distribution, use samples whose preceding native turn ended before admission, or whose receiving
+station observed completion (DAPI-19) earlier than admission by more than the reviewed p99
+observation delay. Their delivery time is the full interval.
+
+The busy distribution gives the full interval for arrivals during a known native turn. The
+split uses that turn's calibrated native end. Facade time runs from the native end through
+confirmation, including the time Facade takes to detect completion. The level report gives
+idle, busy, busy split and unclassified counts by direction. `--relay-calibration <file.json>`
+takes reviewed entries keyed by station role and CLI profile. Each entry can provide
+`idle_observer_p99_ms` and `native_turn_end`, using the signal name from the calibration file.
+Without approved evidence the harness retains the total and counts the arrival as unclassified.
+The harness uses each timestamp's recorded precision as a half-open interval. Native evidence
+proves the recipient was idle if admission starts at or after the turn end interval's upper bound.
+Overlapping intervals and a recipient's stop control arriving before confirmation leave the
+sample unclassified. Timing samples include the duration bounds and midpoint estimates.
+`relay-L<n>.turn-calibration.json` gives pairs, sample counts and signed delay distributions
+per station and CLI, with the native signal and timestamp precision for each pair. The model step
+runs from a confirmed receipt to the same agent's onward `send_routes.at`, joined by the request ID
+on the two sides of the send (MSG-9, MSG-44). Unmatched or unordered times have no step sample.
+The table includes p50, p95, p99 and maximum. Resource cells give median, p95, peak and an idle
+slope when the observation window is long enough.
+The resource sampler registers both services, every ring member and the dedicated probe for
+the level. The probe is included in process resources and reported separately from ring size.
+
+`relay-L<n>.receipts.jsonl` preserves incremental inbox, route and agent subscription records. The level's JSON
+report gives confirmed, failed, withdrawn and outstanding receipts, stall replacements and
+each agent's observed onward sends. A clean level includes a confirmed forwarding hop.
+A pending receipt keeps its baton slot while Facade is delivering it. A stalled baton is
+replaced after saving its last confirmed receipt for a native-session audit. A native user turn
+with the receipt records a model stall where no onward tool failure is evidenced. An explicit
+`send_message` error for the next baton in Claude, Codex, OpenCode or Pi records a Facade send
+failure. A recorded call with no readable result has a separate count, even when a different
+call for the same baton was accepted. A readable native session with no matching user turn records
+`confirmed_not_received`. Missing or unreadable evidence has a separate count. Confirmed loss,
+failed sends and unresolved audits prevent a clean level.
+Duplicate baton numbers
+use the same audit. The expected isolated
+stores sit beside the Facade home in `claude/projects`, `codex/sessions`,
+`opencode/data/opencode/opencode.db` and `pi/sessions`. The report separates repeated terminal
+submissions, separate sends and cases with incomplete transcript evidence.
+
+Add `--relay-zigzag <plan.json>` to interleave the local site with one or two remote sites.
+The levels are per site. Half of the batons move in each direction, with one extra forward
+baton for odd counts. Each site's observer reads the test inbox and samples the processes
+locally. A wall records the level, site and reason. With three sites, the two remaining sites
+can continue after scoped cleanup when the coordinator still reaches them.
+
+The coordinator plan has an ordered `sites` array. Each remote entry supplies `role`,
+`machine` (the selector in the coordinator's test roster), `workdir` and `worker`. The
+`worker` array is an executable and its arguments and must invoke
+`facade-stress --relay-station <site.json>` on that station, forwarding the remaining words and
+the station's stdout. The site file supplies `role`, `home`, `workdir` and `bin_dir` with
+paths on that station. The coordinator verifies that the worker's database identity matches
+the selected Facade machine route before starting agents.
+Keep the configured Facade connections open through the measurement.
+
+An `ssh_rtt` map in the plan or site file supplies an SSH command array for each destination
+that site dials. Each command opens a bidirectional stream to the destination's
+`facade-stress --relay-ssh-echo`. Use approved test routes and noninteractive authentication.
+The default measures one physical link per pair, dialed by the earlier site in the plan.
+Both logical directions share that physical RTT. Set the plan's `ssh_links` to explicit
+`[source, destination]` pairs for a routed comparison. A direction through a third site
+reports both physical legs and the sum of their medians.
+
+The first exchange warms the stream. Eight subsequent exchanges provide same-source-clock
+RTT observations. `relay-network.json` gives three source-local and three cross-site Shell
+`send -w` samples per logical direction on the same source clock (SHELL-17). It reports the
+cross-site time above the source-local median plus the measured SSH path. Real baton delivery
+uses the recipient's clock.
+
 ### Measurement records
 
 The breakdowns cited on this page (commits per message, where start and cold-connect time goes, threads under
 load) come from measurement builds' marks and counters, summarized in each run's `summary.json`.
+
+The real-CLI attach probe records the key's monotonic time in `at_ns` and the time the complete draft first
+appears in `parts.echo.shown_ns`. The matching frame index points into the `frames_ns` array in the probe's
+`.echo.frames` sample. The probe observes for two more seconds after its deadline. A late echo retains its time
+and counts as a deadline failure. An echo with no observed match retains the last observation time.
+[Terminal frame rules](../spec/terminals.md#rules)
 
 ### Earlier baseline: the 0.0.2 acceptance round
 

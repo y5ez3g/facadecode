@@ -16,7 +16,7 @@ import { showNotification } from '../notify';
 import { stopLegacyAgents } from '../implementation';
 import type { LegacyMigrationSource } from '../legacyPins';
 import { FacadeCommand, facadeInTerminals, startEnvironment } from './environment';
-import { startDaemon } from './rpc';
+import { responseTimeout, startDaemon } from './rpc';
 import { entryIcon, frameworkSettings, openSettingsOf } from './settings';
 import { FACADE_PROGRAM } from './daemonTypes';
 import { optionalTerminalOwner } from '../windowComponent';
@@ -70,11 +70,28 @@ function panelPreferences(state: vscode.Memento): FrameworkUiDeps['workspaceStat
 	};
 }
 
+/** VS Code shares its five-second shutdown allowance across all extensions. */
+const DEACTIVATION_MS = 5_000;
+
+/** WIN-21: pending Pin recovery and the one stop batch share the deadline set at deactivation entry. */
+export async function stopWithinDeactivation(deadline: number, recovery: Promise<unknown> | undefined,
+	stop: () => Promise<void>): Promise<void> {
+	const expired = Promise.withResolvers<never>();
+	const timer = setTimeout(() => expired.reject(responseTimeout(DEACTIVATION_MS)), Math.max(0, deadline - performance.now()));
+	try {
+		await Promise.race([recovery, expired.promise]);
+		if (performance.now() >= deadline) { throw responseTimeout(DEACTIVATION_MS); }
+		await Promise.race([stop(), expired.promise]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** The extension host connects to its own Facade Framework, including in Remote SSH windows (EXT-6). */
 export async function activateFramework(context: vscode.ExtensionContext, deps: FrameworkDeps): Promise<() => Promise<void>> {
 	const log: LogPort = { event: text => deps.output.info(text) };
 	const disposables: vscode.Disposable[] = [];
-	let stopAgents: (() => Promise<unknown> | undefined) | undefined;
+	let stopAgents: ((deadline: number) => Promise<void>) | undefined;
 	// The step that failed goes to the log alone: the person sees the innermost reason (WIN-15)
 	let step = 'connect to Facade Framework';
 	try {
@@ -199,11 +216,11 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			const facts = change.kind === 'added' ? agents.get(change.run) : undefined;
 			if (facts?.framework) { void locations.agentAt(facts.framework.reference.machine_id, facts.cwd).catch(logLocationError); }
 		}));
-		stopAgents = async () => {
+		stopAgents = async deadline => {
 			const setting = vscode.workspace.getConfiguration('facade').get('stopAgentsOnWindowClose', 'workspaceanddescendants');
 			agents.dispose();
-			await agents.pendingPinRecovery()?.catch(error => log.event(messageOf(error)));
-			await agents.stopOnClose(setting);
+			const recovery = agents.pendingPinRecovery()?.catch(error => log.event(messageOf(error)));
+			await stopWithinDeactivation(deadline, recovery, () => agents.stopOnClose(setting));
 		};
 		void locations.refresh().catch(logLocationError);
 		const ready = agents.loadWorkspace();
@@ -284,7 +301,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 		throw error instanceof ActivationError ? error : new Error(`Could not ${step}.`, { cause: error });
 	}
 	return async () => {
-		const recovery = stopAgents?.();
+		const recovery = stopAgents?.(performance.now() + DEACTIVATION_MS);
 		if (recovery) {
 			await recovery.catch(error => log.event(messageOf(error)));
 		}

@@ -164,6 +164,40 @@ pub fn started_at(identity: &ProcessIdentity) -> io::Result<Option<SystemTime>> 
     Ok(while_same(identity, || Ok(os::started_at(&identity.birth)))?.flatten())
 }
 
+/// The scope for persisted process identities. Linux birth ticks start at boot and PIDs are
+/// local to their namespace. The other platforms record absolute process creation times.
+pub fn birth_scope() -> io::Result<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        let namespace = std::fs::read_link("/proc/self/ns/pid")?;
+        let boot = boot.trim();
+        if boot.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty boot ID"));
+        }
+        Ok(format!("linux:{boot}:{}", namespace.display()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok(std::env::consts::OS.to_owned())
+}
+
+/// Whether one kernel birth value strictly precedes another in the same scope. Linux can
+/// compare its ticks directly, without converting either value through the wall clock.
+pub fn born_before(birth: &str, cutoff: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    let at = |value: &str| value.parse::<u64>().ok();
+    #[cfg(not(target_os = "linux"))]
+    let at = os::started_at;
+    at(birth)
+        .zip(at(cutoff))
+        .is_some_and(|(birth, cut)| birth < cut)
+}
+
+/// Cumulative user and system CPU time for this process, with its birth checked.
+pub fn cpu_time(identity: &ProcessIdentity) -> io::Result<Option<Duration>> {
+    os::cpu_time(identity)
+}
+
 /// This process's identity.
 pub fn own_identity() -> io::Result<ProcessIdentity> {
     let pid = std::process::id();
@@ -789,6 +823,21 @@ mod os {
         from_stat(pid, |stat| stat.snapshot())
     }
 
+    pub(super) fn cpu_time(identity: &ProcessIdentity) -> io::Result<Option<Duration>> {
+        let read = from_stat(identity.pid, |stat| {
+            // The counters for user time and system time in proc(5).
+            let user = stat.field(14)?.parse::<u64>().ok()?;
+            let system = stat.field(15)?.parse::<u64>().ok()?;
+            Some((
+                stat.field(22)? == identity.birth,
+                user.saturating_add(system),
+            ))
+        })?;
+        Ok(read
+            .filter(|(same, _)| *same)
+            .and_then(|(_, ticks)| ticks_as_duration(ticks)))
+    }
+
     pub(super) fn parent(pid: u32) -> io::Result<Option<u32>> {
         from_stat(pid, |stat| stat.parent())
     }
@@ -825,13 +874,18 @@ mod os {
         Some(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
     }
 
-    pub(super) fn started_at(birth: &str) -> Option<SystemTime> {
-        let ticks: u64 = birth.parse().ok()?;
+    fn ticks_as_duration(ticks: u64) -> Option<Duration> {
         // SAFETY: sysconf takes a configuration name and does not use pointers.
         let frequency = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
         let frequency = u64::try_from(frequency).ok().filter(|&rate| rate > 0)?;
-        let start = Duration::from_secs(ticks / frequency)
-            + Duration::from_nanos(ticks % frequency * 1_000_000_000 / frequency);
+        Some(
+            Duration::from_secs(ticks / frequency)
+                + Duration::from_nanos(ticks % frequency * 1_000_000_000 / frequency),
+        )
+    }
+
+    pub(super) fn started_at(birth: &str) -> Option<SystemTime> {
+        let start = ticks_as_duration(birth.parse().ok()?)?;
         // /proc/stat reports boot time only to the second. The boot clock preserves the
         // resolution of the process's start ticks and includes time spent suspended.
         let mut clock = libc::timespec {
@@ -1078,6 +1132,43 @@ mod os {
 
     pub(super) fn snapshot(pid: u32) -> io::Result<Option<ProcessSnapshot>> {
         Ok(checked(pid)?.map(|record| record.snapshot()))
+    }
+
+    #[allow(
+        deprecated,
+        reason = "One Mach timebase query needs no additional dependency"
+    )]
+    pub(super) fn cpu_time(identity: &ProcessIdentity) -> io::Result<Option<Duration>> {
+        super::while_same(identity, || {
+            let mut task = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+            let bytes = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+            // SAFETY: the buffer is writable and holds one proc_taskinfo.
+            let read = unsafe {
+                libc::proc_pidinfo(
+                    identity.pid as libc::c_int,
+                    libc::PROC_PIDTASKINFO,
+                    0,
+                    task.as_mut_ptr().cast(),
+                    bytes,
+                )
+            };
+            if read != bytes {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: proc_pidinfo reported writing the whole structure.
+            let task = unsafe { task.assume_init() };
+            let mut timebase = libc::mach_timebase_info { numer: 0, denom: 0 };
+            // SAFETY: timebase is writable for one mach_timebase_info.
+            let read = unsafe { libc::mach_timebase_info(&mut timebase) };
+            if read != libc::KERN_SUCCESS || timebase.denom == 0 {
+                return Err(io::Error::other("could not read the Mach timebase"));
+            }
+            let ticks = u128::from(task.pti_total_user) + u128::from(task.pti_total_system);
+            let nanos = ticks * u128::from(timebase.numer) / u128::from(timebase.denom);
+            Ok(Duration::from_nanos(
+                u64::try_from(nanos).unwrap_or(u64::MAX),
+            ))
+        })
     }
 
     pub(super) fn started_at(birth: &str) -> Option<SystemTime> {

@@ -10,7 +10,7 @@ use crate::Rule;
 use crate::config_dirs::kiro_config_root;
 use crate::formats::{facade_hook, parse_jsonc};
 
-use super::project_entry::{ProjectEntry, shared_server};
+use super::project_entry::{EntryFormat, ProjectEntry};
 use super::servers::{RUN_TOKEN, SERVER};
 use super::{Server, Wiring};
 
@@ -87,15 +87,14 @@ fn configured_agent(file: &Path) -> Result<Option<Value>, String> {
 /// reads the run's credential from its environment. Kiro gives the model the relay's instructions.
 pub(super) fn project_entry(program: &str, facade: &str) -> ProjectEntry {
     let hook = facade_hook("kiro-cli", facade, "session-start", &[], []);
-    ProjectEntry::whole(
-        PROJECT_ENTRY_FILE,
+    ProjectEntry::shared(PROJECT_ENTRY_FILE, EntryFormat::Whole, program, |server| {
         json!({
             "name": PROFILE,
             "description": "Facade",
             "tools": ["@builtin", "@mcp"],
             "includeMcpJson": true,
             "includePowers": true,
-            "mcpServers": { SERVER: shared_server(program) },
+            "mcpServers": { SERVER: server },
             "permissions": { "rules": [
                 { "capability": "mcp", "match": ["facade/*"], "effect": "allow" },
             ] },
@@ -104,8 +103,8 @@ pub(super) fn project_entry(program: &str, facade: &str) -> ProjectEntry {
                 "trigger": "SessionStart",
                 "action": { "type": "command", "command": hook },
             }],
-        }),
-    )
+        })
+    })
 }
 
 /// START-36: Kiro reads the entry in its project, including when the starting folder is home.

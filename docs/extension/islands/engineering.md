@@ -133,14 +133,16 @@ flowchart LR
     `framework/<version>`, in three modes: the tag's push runs `prepare`, and a mode can be run by hand on the tag.
     - `prepare` builds on the six native runners and signs. An Extension tag needs its section in `CHANGELOG.md` and
       runs the full checks, unless an `Extension checks` run of this repository passed them on the same source tree; a
-      Framework tag builds its programs from the tag's source. The files go on a draft, are downloaded again and
+      Framework tag must point to its release branch head ([REL-18](../../framework/release/process.md#pre-release))
+      and builds its programs from the tag's source. The files go on a draft, are downloaded again and
       checked against `SHA256SUMS`, and the draft opens as a Pre-release titled `Facade Extension <version>` or
       `Facade Framework <version>`, without notes. A file already there with other bytes stops it, and a Release with
       only some of its files is completed by re-running the failed `GitHub Pre-release` job, which reuses that run's
       signed files.
     - `mirror` copies the same files to the website ([The website mirror](#the-website-mirror)) and leaves the stable
       Facade Framework as it is.
-    - `publish` first checks that the owner has written the release's notes, then mirrors again. For an Extension tag
+    - `publish` checks that the owner has written the release's notes and that a Framework tag is reachable from
+      `main` ([REL-23](../../framework/release/process.md#acceptance-and-publish)), then mirrors again. For an Extension tag
       it then, after the owner's approval in the `extension-stores` environment, gives VS Code Marketplace and Open VSX
       the Window Component first and then the six packages, refusing a file either store already holds with other
       bytes; waits, up to 15 minutes, until both stores serve every file byte for byte; and makes the tag a stable
@@ -223,8 +225,9 @@ flowchart LR
     `ANTIGRAVITY_*`, `MUSE_*`, `OPENCODE_*`, `PI_*`, `ANTHROPIC_*`, `OPENAI_*`, `QWEN_*`, `FACADE_*`,
     `ELECTRON_RUN_AS_NODE`, `GIT_ASKPASS` and `SSH_ASKPASS`.
 27. **DEV-27** A run ends only the processes it started: those whose command line names a path inside its temporary
-    folder, with `pkill -f` on macOS and Linux and, on Windows, with `scripts/stop-test-processes.cs`, which the run
-    compiles first ([ENG-25](../../framework/islands/engineering.md)).
+    folder, with `pkill -f` on macOS and Linux and with the helper built from `scripts/stop-test-processes.cs` on
+    Windows ([ENG-25](../../framework/islands/engineering.md)). The Windows fixture build prepares the helper once
+    for the local and remote runners to share.
 28. **DEV-28** The product never runs the editor's command line, and nobody runs an installed editor against the
     owner's profile, not even for its version: a test reads the editor's own files instead
     ([ENG-23](../../framework/islands/engineering.md)).
@@ -339,7 +342,7 @@ The test commands are in [testing](../quality/testing.md).
 | `scripts/postinstall.mjs` | Makes node-pty's `spawn-helper` executable after an install (DEV-6) |
 | `scripts/robot-icons.py`, `scripts/agent-icons.py` | The icon fonts (DEV-4) |
 | `scripts/test-agent-icons.mjs` | Opens a tab for each logo and robot in an isolated VS Code, to look at the icons |
-| `scripts/stop-test-processes.cs` | Ends a Windows run's own processes (DEV-27) |
+| `scripts/stop-test-processes.cs` | Ends a Windows run's own processes. `scripts/build-it.mjs` builds it with the test fixtures (DEV-27) |
 
 ### Release files
 

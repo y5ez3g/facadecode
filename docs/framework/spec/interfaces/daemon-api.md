@@ -43,11 +43,25 @@ the agent checks permissions and runs it.
    oversized request gets `capacity_exceeded` with a null ID, and the connection closes.
 6. **DAPI-6** Outstanding requests have distinct IDs from 0 to the largest unsigned 64-bit integer. Each response
    echoes its ID and has `result` or `error`. Notifications have no ID and get no reply.
+   For a Shell or editor `agent.start` or `agent.resume` that waits for a startup slot (START-63),
+   the daemon sends one `start_queued` notification to the requesting connection. Its params carry
+   the original call's `id` and the destination's simultaneous startup `limit`. The final reply is
+   the ordinary call response. An older daemon can finish the call without a progress notification.
+   Between machines, each hop sends the same progress as a `start_queued` request with a separate
+   RPC ID. The next hop acknowledges it with an empty result and relays it only for the named
+   outstanding call. A hop that answers `method_not_found` can still finish the original start.
+   For `agent.stop`, the daemon sends one `stop_accepted` notification after the entire batch has an
+   admission result. Its params carry the original call's `id` and the complete `result` (DAPI-21).
+   Between machines it is a request with a separate RPC ID. A compatible hop answers with an empty result
+   and forwards progress for the named outstanding stop. An older hop can answer `method_not_found` and
+   continue to the original final response.
+
 7. **DAPI-7** `hello` comes first. The daemon picks the highest version in the client's `api_versions` that it
    supports. A malformed offer gets `-32602 invalid_argument`; an offer with nothing in common gets `-32000
    protocol_incompatible` with `details.supported_api_versions`. The selected version holds for the connection.
-8. **DAPI-8** `hello.result.ops` and `topics` list what this client kind may call and watch. A request before
-   `hello`, or an unknown method, operation or topic, is refused.
+8. **DAPI-8** `hello.result.ops` and `topics` list what this client kind may call and watch. A local Terminal
+   hello can include `project_restore_warnings`, the diagnostics for failed project configuration restores
+   with recovery copies (STORE-16). A request before `hello`, or an unknown method, operation or topic, is refused.
 9. **DAPI-9** `args` is always an object (`{}` when empty). Unknown input fields and discriminants fail before
    the operation runs. Clients ignore output fields and event kinds they do not know.
 10. **DAPI-10** A target is a selector string or an exact `{machine_id, agent_id}`. A selector is a name, an agent
@@ -55,12 +69,15 @@ the agent checks permissions and runs it.
     decimal is not an agent number. A machine selector can be a name or `id:` with 8 to 32 hex digits.
 11. **DAPI-11** A name or an unqualified number searches the reachable machines. Running agents win over ended
     ones; several matches are `ambiguous_reference` with candidates; no match names the machines not searched.
+    Name searches omit runs whose stops the holder accepted. Peer records can carry the holder's optional
+    `stop_pending` field for this projection and for DAPI-13.
 12. **DAPI-12** The daemon where a request enters establishes the caller; the daemon holding the agent checks
     permissions before it acts. With YOLO off an agent reaches its own creation tree; with YOLO on, every agent.
     A managed agent reads YOLO at start and resume; a Guest keeps the value it read when it joined.
 13. **DAPI-13** `agent.list` defaults to the reachable scope. `local` uses no SSH; `machine` asks one machine, can
     wake it, and fails the call when that machine fails; reachable asks the machines it can reach together and
-    lists each failed machine beside the records.
+    lists each failed machine beside the records. The Shell and MCP lists hide runs whose holder accepted a
+    stop. The editor still sees those runs, as do the `agents` watch and exact `agent.inspect`.
 14. **DAPI-14** Only some queries wake sleeping machines: a person's status, CLI list and resume list, a model's
     agent list, and any query that names one machine. A person's or an editor's agent list leaves them asleep.
 15. **DAPI-15** Only a saved `machine.connect` (the Shell's `machine add`), `agent.start` on a machine and
@@ -72,11 +89,12 @@ the agent checks permissions and runs it.
     `cli.list` then fails as `unavailable`, and the resume list names the machine that did not answer. Waking has
     no time limit.
 17. **DAPI-17** `agent.inspect` gives the agent, its input observation, session tracking, viewers and, for a
-    managed run, the launch command with the run credential redacted. The daemon writes a managed agent's native
-    session name into its record when the session is captured, at each turn end and when the agent ends.
+    managed run, the launch command with the run credential redacted. The daemon reads the native session name at
+    capture, each turn end and agent exit. It also tries to fill a missing name once after the CLI accepts the first
+    recorded submission and once each time the agent enters Error. A name is saved only for the session read.
     `agent.list` rows, `AgentInfo` in the agents subscription's snapshot and changes, and inspect results give
     `session_name` from that record to every caller, also one forwarded from another machine; it is absent until
-    the daemon has read a name. A rename in the CLI shows at the next of those moments.
+    the daemon has read a name. A rename in the CLI shows at the next regular refresh.
 18. **DAPI-18** `agent.screen` returns the last 1–2,000 logical lines (50 by default) of screen and scrollback,
     also for ended agents. `[[…]]` marks inverse text, `{{…}}` dim text, and a backslash escapes those marks
     when they are on the screen itself.
@@ -84,12 +102,20 @@ the agent checks permissions and runs it.
     `error` or `unknown`. An ended one is `ended`. A connected Guest is `online`. Waits and errors are published
     at once on an established watch, other changes coalesced. `watch agents` sends a snapshot, then ordered
     changes. A remote machine can appear `pending` while its first watch waits for a foreground reply or
-    the activation grace (NET-55). Its `synced` records include all visible ended agents.
+    the activation grace (NET-55). Its `synced` records include all visible ended agents. When the machine
+    view changes a selector, the watch publishes the affected local and remote records with their current
+    addresses (LIFE-2).
 20. **DAPI-20** `agent.start` checks settings, permissions, the CLI and the folder before it creates a worktree
     or a process. A forwarded start uses the executing machine's environment and default folder.
 21. **DAPI-21** `agent.stop` takes targets or one scope, deduplicates by exact reference in first-seen order and
     reports each target. Scope stops never wake a machine and skip Guests; an explicit Guest is `unsupported`. A
     stopped agent keeps its record and final screen. `agent.remove` stops first and keeps the record if that fails.
+    Each holder checks reach, the target and its run before it accepts a stop. The complete `stop_accepted`
+    notice gives an `accepted`, `ended`, `failed` or `skipped` item for each target, plus scope machine outcomes.
+    `ended` includes an exit already confirmed by a branch that sends only the final response. The original
+    `stopped` or `failed` final response still follows actual exits and failures. Its label describes the same
+    run at settlement. The acceptance notice uses the label at admission. Closing a connection,
+    cancelling or timing out on a route stops the wait, and the holder still owns its accepted stops (LIFE-12).
 22. **DAPI-22** `agent.resume_list` defaults to local. Its `target` goes unchanged to `agent.resume`. A saved
     session's `session_selector` is the first eight characters of its ID when they select it alone in that
     folder, and the full ID otherwise. An ended agent's row gives `session_name` from the agent's record
@@ -102,8 +128,10 @@ the agent checks permissions and runs it.
     the message is saved, `delivery` once the terminal submitted it or the Guest read it, and `result` once the
     recipient's first linked reply arrives.
 26. **DAPI-26** An explicit wait spends `time_left_ms`, capped at 300 seconds for a Terminal and 30 seconds for an
-    MCP actor. Each forward carries only what is left. An older decoder refuses `wait_for`; the daemon never
-    downgrades the request.
+    MCP actor. This time runs from receipt of the decoded local call or machine forward, including the wait
+    for admission. MCP keeps its deadline from receipt at the relay. Each forward carries only what is left
+    of the peer exchange budget, and a forwarded send's inner budget is also capped by that exchange deadline.
+    An older decoder refuses `wait_for`; the daemon never downgrades the request.
 27. **DAPI-27** A Shell result wait gives the recipient a command address such as `c42@devbox`. The recipient
     replies with `to` set to that address and `reply_to` to the original `m42`; the first linked reply returns to
     the waiting command (`returned_to_request`), and a reply after the wait ends gets `ended`.
@@ -115,9 +143,12 @@ the agent checks permissions and runs it.
 30. **DAPI-30** The relay connects with its own `hello` (`relay: 1`) before daemon API admission, then carries MCP
     lines. A direct `kind: "mcp"` hello is refused.
 31. **DAPI-31** `agent.type` takes text (with optional Enter), named keys, raw Base64 bytes for an exact
-    reference, or a `sequence` of text and key steps checked and admitted as one batch of at most 1 MiB.
+    reference, or a `sequence` of text and key steps checked and admitted as one batch of at most 1 MiB. A run
+    whose stop was accepted refuses terminal input as `ended` (LIFE-7).
 32. **DAPI-32** `watch attach` gives a snapshot and then ordered `output` and `redraw` changes; `allow_ended` with
     an exact reference reads a final snapshot. `attach.shell` dedicates a fresh Terminal connection to one view.
+    An accepted stop refuses new Shell Attach views as `ended`. Editor Attach and resize keep using the real
+    terminal until the run ends.
 33. **DAPI-33** Views share one grid: the smallest columns and rows among active views. `unwatch` releases a view;
     `watch_ended` reports a lost remote subscription.
 34. **DAPI-34** A connection runs at most 16 calls at once and buffers 8 MiB of output; each view queues 1 MiB of
@@ -132,8 +163,9 @@ the agent checks permissions and runs it.
     machine ID is checked against the verified peer, and a saved connection is committed before `connected`. A
     temporary connect installs nothing: an older build connects as it is, a newer one is refused, and a home without
     Facade Framework fails with the `facade machine add` command that installs it.
-38. **DAPI-38** `machine.list` and `machine.remove` use no SSH. Saved SSH details go only to the local person. An
-    SSH entry that needs a login gives a message and the command to run.
+38. **DAPI-38** `machine.list` and `machine.remove` use no SSH. Saved SSH details go only to the local person,
+    including in an error receipt after revocation fails. An SSH entry that needs a login gives the local person a
+    reason and names the repair command.
 39. **DAPI-39** Every error is `{code, message, data: {reason, details?}}`. Clients branch on reasons they know and
     keep the message and details of others.
 40. **DAPI-40** A failed send can carry `details.message_ref`, `delivered_via` and `message_address`; a failed
@@ -193,9 +225,16 @@ Each detail below belongs to the rule named at its end.
   holder gives `session_name` from its records through `internal.agent_records` with `active: true`; an older
   holder gives it to a Terminal only, after a live read, and `title` still describes the terminal. (DAPI-13,
   DAPI-17)
+- `internal.agent_records` carries optional `stop_pending` on an accepted run. A newer caller uses it to omit
+  the run from public lists and name lookups. A 0.0.2 or 0.0.3 holder omits the hint and a list requested at
+  an older daemon still shows the run through exit. An older intermediary can forward the hint to a newer
+  caller. The editor keeps the real run record. (DAPI-11, DAPI-13)
 - `AgentInfo.session_name` is a new optional field: it is left out while the record has no name, and decoders of
   Facade Framework 0.0.1 and 0.0.2 ignore it. Every other shape is unchanged; `AgentListEntry`,
-  `AgentLookupCandidate`, `ResumeCandidate` and `InspectResult` already had the field. (DAPI-17)
+  `AgentLookupCandidate`, `ResumeCandidate` and `InspectResult` already had the field. The holder
+  fills these fields from the same committed launch details it uses to project each agent.
+  Active peer records still carry the outer `AgentLookupCandidate.session_name` used by released peers.
+  (DAPI-17, DAPI-22)
 - State can come from the CLI's own Program Status Protocol reports (OSC 7501) or from recognized screens. A wait's
   detail can name a permission, a question or authentication. `said` records the latest observed submission with
   its sender. (DAPI-19)
@@ -205,16 +244,20 @@ Each detail below belongs to the rule named at its end.
   a pinned record also accepts `not_found` with
   `details.record_removal` of `expired` or `removed`. (DAPI-19)
 - `location.list`, `cli.list` and `daemon.status` select one machine and default to local. Locations are known work
-  folders; CLI discovery uses the given folder and environment; status gives the home, settings path, build,
-  process IDs and local agent count, and for a Terminal every saved machine it tried, with the reason for each that
-  did not answer. (DAPI-14, DAPI-16)
+  folders. CLI discovery uses the given folder and environment. A Unix lookup without an environment uses the
+  same login defaults and background refresh as [MCP discovery](mcp.md#rules) (MCP-9). Status gives the home,
+  settings path, build, process IDs and local agent count, and for a Terminal every saved machine it tried, with
+  the reason for each that did not answer. (DAPI-14, DAPI-16)
 
 **Starts, stops and resumes**
 
 - `worktree` names a new branch created from `HEAD`. Set `folder_is_default` for an implicit folder, so a remote
   start uses the executing machine's default. The result gives the agent and any prompt receipt; a worktree error
   can name a surviving branch or path in `details.kept`. (DAPI-20)
-- A scoped stop also reports each machine's outcome. (DAPI-21)
+- A scoped stop also reports each machine's outcome. A new Shell can return on `stop_accepted`. Older Shells
+  and the editor's explicit Stop Agent command wait for the final response. On window close, Facade Extension
+  waits on that connection for the complete admission result of its one request or its final response, within the
+  host’s deactivation deadline ([WIN-21](../../../extension/spec/window.md#rules)). (DAPI-21)
 - A keyed start repeated after its deadline only reads the original start's receipt: it wakes the machine and
   installs nothing. (DAPI-15, DAPI-28)
 - `folder_scope` chooses the current folder or all managed record folders; it does not widen the CLI's saved-session
@@ -315,7 +358,7 @@ Each detail below belongs to the rule named at its end.
   `machine.ssh_cleans_processes`, the peer's observed logout cleanup, which the Shell uses for its warning. (DAPI-37)
 - `machine.remove` can return the full saved configuration; with `expected_machine_id` it removes only that record
   and answers `not_found` when it is missing. A two-way removal gives the authenticated peer ID on each side.
-  `ssh_interaction.command` is an argument array. (DAPI-38)
+  `ssh_interaction.command` names the repair command without its saved SSH arguments. (DAPI-38)
 
 **Errors, retries and takeover**
 
@@ -356,6 +399,7 @@ Each detail below belongs to the rule named at its end.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":50,"method":"call","params":{"op":"agent.stop","args":{"selection":{"kind":"targets","targets":["a2@devbox","missing"]}}}}
+{"jsonrpc":"2.0","method":"stop_accepted","params":{"id":50,"result":{"items":[{"target":"a2@devbox","agent":{"reference":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"address":"a2@devbox","type":"managed","name":"Nova","cli":"codex","state":"idle","resumable":true},"status":"accepted"},{"target":"missing","status":"failed","error":{"code":-32000,"message":"No active agent matches missing.","data":{"reason":"not_found"}}}]}}}
 {"jsonrpc":"2.0","id":50,"result":{"items":[{"target":"a2@devbox","agent":{"reference":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"address":"a2@devbox","type":"managed","name":"Nova","cli":"codex","state":"ended","resumable":true},"status":"stopped","exit":{"signal":"SIGHUP","at":"2026-11-20T17:03:00.000Z"}},{"target":"missing","status":"failed","error":{"code":-32000,"message":"No active agent matches missing.","data":{"reason":"not_found"}}}]}}
 ```
 
@@ -425,6 +469,24 @@ Each detail below belongs to the rule named at its end.
 {"jsonrpc":"2.0","id":74,"result":{}}
 ```
 
+- A forwarded stop sends its admission on a separate request ID and later returns its final response.
+
+```jsonl daemon-machine
+{"jsonrpc":"2.0","id":75,"method":"forward","params":{"route":["22222222-2222-4222-8222-222222222222"],"caller":{"kind":"terminal","machine_id":"11111111-1111-4111-8111-111111111111"},"method":"call","params":{"op":"agent.stop","args":{"selection":{"kind":"targets","targets":[{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"}]}}}}}
+{"jsonrpc":"2.0","id":101,"method":"stop_accepted","params":{"id":75,"result":{"items":[{"target":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"agent":{"reference":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"address":"a2@devbox","type":"managed","name":"Nova","cli":"codex","state":"idle","resumable":true},"status":"accepted"}]}}}
+{"jsonrpc":"2.0","id":101,"result":{}}
+{"jsonrpc":"2.0","id":75,"result":{"items":[{"target":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"agent":{"reference":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"address":"a2@devbox","type":"managed","name":"Nova","cli":"codex","state":"ended","resumable":true},"status":"stopped","exit":{"signal":"SIGHUP","at":"2026-11-20T17:03:00.000Z"}}]}}
+```
+
+- An older intermediary refuses the progress request and continues waiting for the original stop.
+
+```jsonl daemon-machine
+{"jsonrpc":"2.0","id":76,"method":"forward","params":{"route":["22222222-2222-4222-8222-222222222222"],"caller":{"kind":"terminal","machine_id":"11111111-1111-4111-8111-111111111111"},"method":"call","params":{"op":"agent.stop","args":{"selection":{"kind":"targets","targets":[{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"}]}}}}}
+{"jsonrpc":"2.0","id":102,"method":"stop_accepted","params":{"id":76,"result":{"items":[{"target":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"agent":{"reference":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"address":"a2@devbox","type":"managed","name":"Nova","cli":"codex","state":"idle","resumable":true},"status":"accepted"}]}}}
+{"jsonrpc":"2.0","id":102,"error":{"code":-32601,"message":"Unexpected machine request.","data":{"reason":"method_not_found"}}}
+{"jsonrpc":"2.0","id":76,"result":{"items":[{"target":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"agent":{"reference":{"machine_id":"22222222-2222-4222-8222-222222222222","agent_id":"a2"},"address":"a2@devbox","type":"managed","name":"Nova","cli":"codex","state":"ended","resumable":true},"status":"stopped","exit":{"signal":"SIGHUP","at":"2026-11-20T17:03:00.000Z"}}]}}
+```
+
 - You run `facade machine add alice@devbox`. The Shell authorizes the stream and saves it.
 
 ```jsonl daemon-local
@@ -433,14 +495,18 @@ Each detail below belongs to the rule named at its end.
 {"jsonrpc":"2.0","method":"connected","params":{"machine":{"machine_id":"22222222-2222-4222-8222-222222222222","boot_id":"55555555-5555-4555-8555-555555555555","name":"devbox","build":"1.0.1+example","ssh_cleans_processes":true},"first_connection":true}}
 ```
 
-- A saved machine needs an interactive login; `machine.list` says so and gives the command.
+- A saved machine needs an interactive login. The local person's `machine.list` names the repair command.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":32,"method":"call","params":{"op":"machine.list","args":{}}}
-{"jsonrpc":"2.0","id":32,"result":{"machines":[{"machine_id":"22222222-2222-4222-8222-222222222222","short_id":"22222222","name":"devbox","selector":"devbox","state":"ssh_interaction_required","connections":[{"machine_id":"22222222-2222-4222-8222-222222222222","initiator_machine_id":"11111111-1111-4111-8111-111111111111","kind":"saved","state":"ssh_interaction_required","ssh_interaction":{"message":"Host key verification failed.","command":["facade","machine","add","alice@devbox"]}}]}]}}
+{"jsonrpc":"2.0","id":32,"result":{"machines":[{"machine_id":"22222222-2222-4222-8222-222222222222","short_id":"22222222","name":"devbox","selector":"devbox","state":"ssh_interaction_required","connections":[{"machine_id":"22222222-2222-4222-8222-222222222222","initiator_machine_id":"11111111-1111-4111-8111-111111111111","kind":"saved","state":"ssh_interaction_required","ssh_interaction":{"message":"The SSH host key could not be verified.","command":["facade","machine","add"]}}]}]}}
 ```
 
-- You remove a machine. No SSH runs; the result gives the saved connection that was removed.
+- You remove a machine. The daemon uses the local table and returns the saved connection it removed. If revocation
+  fails, the daemon returns an `unavailable` error. For the local person, `error.data.details.removed` contains a
+  `MachineRemoveResult` with the completed route operation and a transport only if a saved connection was removed.
+  The Shell retries local revocation for that exact machine ID. The editor displays the error. On Windows, an error
+  that requires elevation to update the Administrators file gives the command to run from an Administrator terminal.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":31,"method":"call","params":{"op":"machine.remove","args":{"machine":"devbox"}}}
@@ -496,27 +562,27 @@ Each detail below belongs to the rule named at its end.
 | DAPI-3 | IF a peer of another user connects, THEN THE daemon MUST refuse it; WHEN a Facade Framework Windows client opens the pipe, THE client MUST refuse a server process of another user. | `framework/crates/base/src/platform/service.rs` `peer`; `framework/crates/base/src/platform/socket_paths/windows.rs` `refuse_other_user` | none | implemented |
 | DAPI-4 | WHEN a client starts the daemon with `facade daemon --detach`, THE daemon MUST accept connections only after recovery; WHILE no agent, client, open machine session or other work remains for 30 seconds, THE daemon MUST exit; WHILE a machine session is open, THE daemons at both ends MUST count it as work. | `framework/crates/facade/src/daemon_client.rs` `detach`; `framework/crates/daemon/src/lifecycle/mod.rs` `IDLE_EXIT_DELAY`, `Work::MachineSession`; `framework/crates/daemon/src/network/session.rs` `Peer::open`, `Peer::close` | `framework/tests/tests/lifecycle.rs` `the_services_exit_when_idle_and_the_records_survive`; `framework/crates/daemon/src/network/session/tests.rs` `an_open_session_is_its_daemons_work_until_its_idle_close`; `framework/tests/tests/machines.rs` `a_foreground_connection_keeps_both_daemons_awake_until_it_closes` | implemented |
 | DAPI-5 | IF a request line exceeds 64 MiB with its newline, THEN THE daemon MUST answer `capacity_exceeded` with a null ID and close the connection. | `framework/crates/base/src/line.rs` `MAX_LINE_BYTES` | `framework/tests/tests/protocol.rs` `malformed_requests_get_json_rpc_errors_and_oversized_lines_close_connection` | implemented |
-| DAPI-6 | WHEN a request carries an ID, THE daemon MUST answer once with that ID and exactly one of `result` or `error`; THE daemon MUST NOT answer a notification. | `framework/crates/base/src/protocol/api_v1/frame.rs` `parse_request`; `framework/crates/daemon/src/server/connection.rs` `request` | `framework/tests/tests/protocol.rs` `calls_return_only_the_correlated_result_or_error` | implemented |
+| DAPI-6 | WHEN a request carries an ID, THE daemon MUST answer once with that ID and exactly one of `result` or `error`; THE daemon MUST NOT answer a notification. WHEN a stop has a complete admission result, THE daemon MUST send one `stop_accepted` notice for the outstanding call. | `framework/crates/base/src/protocol/api_v1/frame.rs` `parse_request`; `framework/crates/daemon/src/server/connection.rs` `request`; `framework/crates/daemon/src/network/session.rs` | `framework/tests/tests/protocol.rs` `calls_return_only_the_correlated_result_or_error`; `framework/crates/daemon/src/network/session/tests.rs` `dapi_6_stop_progress_only_reaches_its_outstanding_call` | implemented |
 | DAPI-7 | WHEN a client sends `hello`, THE daemon MUST select the highest common API version, answer `invalid_argument` for a malformed offer and `protocol_incompatible` with `supported_api_versions` for a disjoint one; THE client MUST refuse a selection outside its offer. | `framework/crates/base/src/protocol/api_v1/versions.rs` `highest_common`; `framework/crates/daemon/src/server/connection.rs` `hello` | `framework/tests/tests/protocol.rs` `hello_selects_api_version_and_advertises_the_session_catalog`; `framework/crates/base/tests/daemon_client.rs` `api_v1_client_refuses_a_selected_version_outside_its_offer` | implemented |
-| DAPI-8 | WHEN `hello` succeeds, THE daemon MUST list the operations and topics of the client kind; IF a request precedes `hello` or names an unknown method, operation or topic, THEN THE daemon MUST refuse it. | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `operation_names`, `topic_names` | `framework/tests/tests/protocol.rs` `requests_require_hello_and_reject_unknown_methods_operations_and_topics` | implemented |
+| DAPI-8 | WHEN `hello` succeeds, THE daemon MUST list the operations and topics of the client kind. IF failed project configuration restores have recovery copies, THE daemon MUST report them as `project_restore_warnings` only in the local Terminal hello (STORE-16). IF a request precedes `hello` or names an unknown method, operation or topic, THEN THE daemon MUST refuse it. | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `operation_names`, `topic_names`; `framework/crates/daemon/src/service.rs` `Daemon::hello` | `framework/tests/tests/protocol.rs` `requests_require_hello_and_reject_unknown_methods_operations_and_topics`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it` | implemented |
 | DAPI-9 | IF arguments hold an unknown field or discriminant, THEN THE daemon MUST answer `invalid_argument` before the operation runs. | `framework/crates/base/src/protocol/api_v1/daemon/registry.rs` `decode_call` | `framework/crates/base/tests/guide_examples.rs` `forwarded_start_receipt_has_strict_references_and_size`; `framework/tests/tests/protocol.rs` `a_start_with_no_cli_or_no_terminal_size_is_an_invalid_argument` | implemented |
 | DAPI-10 | WHEN a target is a selector, THE daemon MUST read it as an agent number before a name, MUST accept the legacy `#` prefix and MUST NOT read a bare decimal as an agent number. | `framework/crates/base/src/protocol/address/selector.rs` `parse_agent_address` | `framework/tests/tests/commands.rs` `commands_resolve_agent_ids_numbers_and_names`; `framework/crates/base/src/protocol/address.rs` `id_selectors_are_the_shortest_that_select_one_machine` | implemented |
-| DAPI-11 | WHEN a name or unqualified number matches no single eligible agent, THE daemon MUST answer `ambiguous_reference` with candidates or `not_found` naming the machines it did not search; running agents MUST win over ended ones. | `framework/crates/daemon/src/network_operations.rs` `addressed_agent`, `name_unsearched` | `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_names_the_sleeping_machines_it_skipped` | implemented |
+| DAPI-11 | WHEN a name or unqualified number matches no single eligible agent, THE daemon MUST answer `ambiguous_reference` with candidates or `not_found` naming the machines it did not search; running agents MUST win over ended ones. | `framework/crates/daemon/src/network_operations.rs` `addressed_agent`, `name_unsearched`; `framework/crates/daemon/src/records.rs` `lookup_matches` | `framework/crates/daemon/src/network_operations.rs` `a_name_not_found_names_the_sleeping_machines_it_skipped` | implemented |
 | DAPI-12 | WHEN an operation reaches the agent's holder, THE holder MUST check the caller's creation-tree root and YOLO before acting; THE daemon MUST read YOLO at each managed launch and at a Guest's first tool call. | `framework/crates/daemon/src/machine_service.rs` `agent_caller`; `framework/crates/daemon/src/service.rs` `agent_operation` | `framework/tests/tests/yolo.rs` `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree`, `yolo_is_captured_at_each_launch_and_at_the_guests_first_tool_call` | implemented |
-| DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query the reachable machines in parallel and return each machine's status beside the records; WHEN the scope is `local`, THE daemon MUST NOT use SSH; WHEN the scope names a machine that fails, THE call MUST fail. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones` | implemented |
+| DAPI-13 | WHEN `agent.list` has no scope, THE daemon MUST query reachable machines in parallel and return their statuses; WHEN the scope is `local`, THE daemon MUST NOT use SSH; WHEN the named machine fails, THE call MUST fail. Shell and MCP lists omit accepted stops, while the editor list keeps actual run states. | `framework/crates/daemon/src/network_operations.rs` `list_active_agents`, `list_scoped_agents` | `framework/tests/tests/machines.rs` `reachable_list_and_stop_query_awake_peers_without_waking_sleeping_ones`; `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once` | implemented |
 | DAPI-14 | WHEN a query runs, THE daemon MUST wake sleeping machines only for a Terminal's status, CLI list and resume list, an MCP actor's agent list, and a query naming one machine. | `framework/crates/daemon/src/network_operations.rs` `Query::wakes` | `framework/crates/daemon/src/network_operations.rs` `a_query_wakes_the_machines_for_a_person_or_a_model_s_list` | implemented |
 | DAPI-15 | THE daemon MUST install or upgrade Facade Framework on a machine only for a saved `machine.connect`, `agent.start` there and `agent.resume` onto it, over the direct connection; a temporary `machine.connect`, a query and a repeated start's receipt read MUST only wake; IF a woken machine has no installation, THEN THE daemon MUST answer `not_found` with `unreached: not_installed`. | `framework/crates/daemon/src/machine_service.rs` `ensure_machine_route`, `ensure_route_to_run`; `framework/crates/daemon/src/network_operations.rs` `forward_start_receipt` | `framework/tests/tests/machines.rs` `status_wakes_saved_machines_without_installing`, `a_query_that_names_a_machine_installs_nothing`, `operations_on_an_older_machine_s_agent_do_not_upgrade_it`, `a_foreground_connection_installs_nothing` | implemented |
 | DAPI-16 | WHILE an awake machine has not answered a Terminal's `cli.list` or resume list for 10 seconds, THE daemon MUST answer `unavailable` or name the machine as unanswered. | `framework/crates/daemon/src/network_operations.rs` `LIST_DEADLINE` | `framework/tests/tests/machines.rs` `resume_lists_other_machines_when_one_session_stops_answering` | implemented |
-| DAPI-17 | WHEN a managed agent's session is captured, a turn ends or the agent ends, THE daemon MUST write the session's native name into the agent's record; WHEN any caller lists, inspects or subscribes to agents, THE daemon MUST give each managed agent's `session_name` from its record without reading the CLI's files; THE daemon MUST redact the run credential from the launch command. | `framework/crates/daemon/src/resume.rs` `learn_session_name`, `recorded_session_name`; `framework/crates/daemon/src/lib.rs` `follow_runs`, `follow_turn_ends`; `framework/crates/daemon/src/operations.rs` `settle_exit`; `framework/crates/daemon/src/network_operations.rs` `session_names`; `framework/crates/daemon/src/service.rs` `inspect`, `public_agent` | `framework/tests/tests/resume.rs` `every_caller_reads_the_session_name_kept_in_the_agent_s_record`, `claude_and_pi_show_current_native_names_through_resume`; `framework/crates/base/src/protocol/api_v1/daemon/agents.rs` `a_released_decoder_reads_an_agent_carrying_its_session_name`; `framework/crates/facade/src/tests/output.rs` `inspect_shows_the_agents_process_and_launch_facts` | implemented |
+| DAPI-17 | WHEN a managed agent's session is captured, a turn ends or the agent ends, THE daemon MUST read the native session name. WHEN the CLI accepts the first recorded submission or the agent enters Error, THE daemon MUST try once to fill a missing name. THE daemon MUST save a name only while its record still holds the same session. WHEN any caller lists, inspects or subscribes to agents, THE daemon MUST give each managed agent's `session_name` from its record without reading the CLI's files. THE daemon MUST redact the run credential from the launch command. | `framework/crates/daemon/src/resume.rs` `learn_session_name`; `framework/crates/daemon/src/lib.rs` `follow_runs`, `follow_session_names`; `framework/crates/daemon/src/store/mod.rs` `record_session_name`; `framework/crates/daemon/src/operations.rs` `settle_exit`; `framework/crates/daemon/src/network_operations.rs` `local_agent_records`, `agent_list_result`; `framework/crates/daemon/src/service.rs` `inspect`, `public_agent`, `agent_projection` | `framework/tests/tests/resume.rs` `the_first_accepted_message_fills_the_name_before_the_turn_ends`, `entering_error_fills_the_missing_name`, `every_caller_reads_the_session_name_kept_in_the_agent_s_record`, `claude_and_pi_show_current_native_names_through_resume`; `framework/crates/daemon/src/network_operations.rs` `record_projections_use_one_launch_snapshot_for_every_nonempty_batch`, `a_roster_accepts_a_released_peers_outer_session_name`; `framework/crates/base/src/protocol/api_v1/daemon/agents.rs` `a_released_decoder_reads_an_agent_carrying_its_session_name`; `framework/crates/facade/src/tests/output.rs` `inspect_shows_the_agents_process_and_launch_facts` | implemented |
 | DAPI-18 | WHEN `agent.screen` runs, THE daemon MUST return 1–2,000 logical lines (default 50), mark inverse and dim text and escape the marks' own characters, and MUST serve ended agents' final screens. | `framework/crates/screen/src/read.rs` `read`; `framework/crates/daemon/src/service.rs` `read_screen_of` | `framework/crates/screen/src/tests.rs` `a_read_marks_styles_and_escapes_the_screen_s_own_marks` | implemented |
-| DAPI-19 | WHEN an agent enters a wait or error state on an established watch, THE daemon MUST publish it at once. THE daemon MAY coalesce other state changes. WHEN a record goes, THE daemon MUST send `removed` with its cause. WHEN a remote machine becomes `synced`, THE view MUST include all its visible agent records, including ended ones. | `framework/crates/daemon/src/topics.rs` `watch_agent_records`, `framework/crates/daemon/src/remote_agents.rs` `watch_remote_agents` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once`, `framework/tests/tests/machines.rs` `an_idle_route_syncs_active_and_ended_agent_records` | implemented |
+| DAPI-19 | WHEN an agent enters a wait or error state on an established watch, THE daemon MUST publish it at once. THE daemon MAY coalesce other state changes. WHEN a record goes, THE daemon MUST send `removed` with its cause. WHEN a remote machine becomes `synced`, THE view MUST include all its visible agent records, including ended ones. WHEN the machine view changes an agent's displayed address, THE daemon MUST publish its current address to the watch (LIFE-2). | `framework/crates/daemon/src/topics.rs` `watch_agent_records`, `framework/crates/daemon/src/remote_agents.rs` `follow_remote_agents`, `watch_remote_agents` | `framework/tests/tests/states.rs` `a_wait_for_the_person_is_published_at_once`, `framework/tests/tests/machines.rs` `an_idle_route_syncs_active_and_ended_agent_records`, `agent_watches_refresh_addresses_after_a_machine_rename_or_collision` | implemented |
 | DAPI-20 | WHEN `agent.start` runs, THE daemon MUST check settings, permissions, the CLI and the folder before it creates a worktree or a process. | `framework/crates/daemon/src/operations.rs` `start`, `check_local_start` | `framework/tests/tests/configuration.rs` `a_start_its_settings_refuse_makes_no_worktree` | implemented |
-| DAPI-21 | WHEN `agent.stop` runs, THE daemon MUST settle each distinct target once in first-seen order; WHILE stopping a scope, THE daemon MUST NOT wake a machine and MUST skip Guests. | `framework/crates/daemon/src/service.rs` `stop_selection`, `stop_selected`; `framework/crates/daemon/src/operations.rs` `stop`, `remove` | `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests` | implemented |
+| DAPI-21 | WHEN `agent.stop` runs, THE daemon MUST settle every distinct target once in first-seen order and send one complete admission notice; scoped stops MUST skip Guests and MUST NOT wake a machine. Accepted stops continue after the caller quits waiting. | `framework/crates/daemon/src/stops/batch.rs` `stop_selection`; `framework/crates/daemon/src/operations.rs` `remove` | `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests`, `dapi_21_accepted_stops_survive_cancel_and_eof` | implemented |
 | DAPI-22 | WHEN the resume list offers a saved session, THE daemon MUST give its shortest unique `session_selector` of eight characters, else its full ID; WHEN it offers an ended agent, THE daemon MUST give the `session_name` the agent's record holds, to every caller, without reading the CLI's files; WHEN `agent.resume` gets a listed `target`, THE daemon MUST resume exactly that record or session; IF the program of the resumed session or agent is not on PATH, THEN THE daemon MUST answer `not_found` with `program_not_on_path`, naming the login shell's file where PATH came from it. | `framework/crates/daemon/src/resume.rs` `saved_candidates`, `local_resume_candidates`, `resume_environment`; `framework/crates/daemon/src/operations.rs` `resume`; `framework/crates/rules/src/command_line/entries.rs` `Entry::resolve_program_from_login_shell` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`, `every_caller_reads_the_session_name_kept_in_the_agent_s_record`; `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path` | implemented |
 | DAPI-23 | WHEN `agent.send` saves a message, THE daemon MUST return the message address assigned by the recipient's machine and MUST verify each reply target where the request enters. | `framework/crates/daemon/src/delivery.rs` `route_send`, `reply_reference`; `framework/crates/base/src/protocol/address/selector.rs` `format_message_address` | `framework/tests/tests/messages.rs` `shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested` | implemented |
 | DAPI-24 | WHEN Facade Framework submits a message in a terminal, THE daemon MUST confirm delivery only by an empty input drawn after the submission and before any editing key, and MUST report `enter_written`. | `framework/crates/daemon/src/agent/typist/mod.rs` | `framework/tests/tests/messages.rs` `a_send_fails_when_its_cli_keeps_the_draft_after_enter`, `a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it` | implemented |
 | DAPI-25 | WHEN `wait_for` is `inbox`, `delivery` or `result`, THE daemon MUST answer at that point and report the outcome in the call; WHEN it is absent, THE daemon MUST keep the released 30-second delivery wait and receipt replay. | `framework/crates/daemon/src/delivery.rs` `send_to_agent`, `deliver_message` | `framework/tests/tests/messages.rs` `a_result_wait_that_times_out_after_delivery_reports_both_facts` | implemented |
-| DAPI-26 | WHILE an explicit wait runs, THE daemon MUST cap `time_left_ms` at 300 seconds for a Terminal and 30 seconds for an MCP actor, and each forward MUST carry only the time left. | `framework/crates/daemon/src/lib.rs` `MAX_TERMINAL_SEND`; `framework/crates/daemon/src/delivery.rs` `terminal_send_window` | none | implemented |
+| DAPI-26 | WHEN a decoded send with `time_left_ms` arrives, THE daemon MUST spend that budget from receipt, including admission, and MUST cap an explicit wait at 300 seconds for a Terminal and 30 seconds for an MCP actor. Each forward MUST carry only the time left for the peer exchange, and its deadline MUST cap the receiver's send. | `framework/crates/daemon/src/delivery.rs` `admit_send`, `terminal_send_window`; `framework/crates/daemon/src/network/session.rs` `accept_forward`; `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified` | `framework/tests/tests/messages.rs` `a_local_send_uses_its_budget_while_waiting_for_admission`; `framework/tests/tests/machines.rs` `a_forwarded_send_uses_its_budget_while_waiting_for_admission` | implemented |
 | DAPI-27 | WHEN a recipient replies to a waiting command address, THE holder MUST check the original request and the replying actor, return the first linked reply to the waiter, and answer later replies `ended`. | `framework/crates/daemon/src/delivery.rs` `send_command_reply`, `accept_command_reply`; `framework/crates/daemon/src/command_replies.rs` | `framework/tests/tests/machines.rs` `shell_command_reply_addresses_work_between_old_and_new_daemons`; `framework/crates/base/src/protocol/address.rs` `command_reply_addresses_round_trip_with_or_without_the_legacy_prefix` | implemented |
 | DAPI-28 | WHEN `agent.start` or `agent.send` repeats a `request_id` within an hour, THE daemon MUST answer the original outcome and MUST NOT act twice; WHEN `cancel` names a send whose paste has not started, THE daemon MUST withdraw it. | `framework/crates/daemon/src/operations.rs` `check_request_id`, `started_before`; `framework/crates/daemon/src/lib.rs` `REQUEST_HOUR`; `framework/crates/daemon/src/delivery.rs` `repeat_send` | `framework/tests/tests/reliability.rs` `a_request_id_of_1_to_200_characters_is_taken_and_any_other_refused`, `a_send_repeated_by_its_request_id_answers_its_message_and_types_it_once`; `framework/tests/tests/messages.rs` `an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference` | implemented |
 | DAPI-29 | WHEN a managed agent with an agent creator waits or errs for 30 seconds or ends unasked, THE daemon MUST post one notice to the live creator; a startup failure and its first-prompt failure MUST share one notice. | `framework/crates/daemon/src/waits.rs` `WAIT_REPORT_DELAY`, `deliver_notice`; `framework/crates/daemon/src/delivery.rs` `send_start_prompt` | `framework/tests/tests/notices.rs` `a_startup_permission_wait_and_prompt_failure_share_the_reserved_notice`, `a_creator_stop_is_silent_and_another_agents_stop_reports_the_end_once` | implemented |
@@ -528,7 +594,7 @@ Each detail below belongs to the rule named at its end.
 | DAPI-35 | WHEN two daemons open a machine session, EACH MUST introduce its machine ID and boot ID and MUST acknowledge the initial `advertise` before routing over it. | `framework/crates/daemon/src/network/wire.rs` `introduce`; `framework/crates/daemon/src/service.rs` `machine_hello` | `framework/tests/tests/machines.rs` `initial_and_live_machine_advertisements_route_exact_calls` | implemented |
 | DAPI-36 | WHEN a daemon receives `forward`, IT MUST check the next machine and the remaining time budget and decode the inner call with its own registry. | `framework/crates/daemon/src/network_operations.rs` `forward_call`; `framework/crates/daemon/src/server/connection.rs` `forward` | `framework/crates/base/tests/guide_examples.rs` `flattened_forward_rejects_unevaluated_fields`; `framework/tests/tests/machines.rs` `a_start_through_another_machine_installs_nothing_behind_it` | implemented |
 | DAPI-37 | WHEN `machine.connect` names or implies an expected machine ID, THE daemon MUST refuse a different verified peer; WHEN the mode is saved, THE daemon MUST commit the normalized SSH arguments before `connected`; WHEN the mode is temporary, THE Shell MUST NOT install, and IF the home has no Facade Framework, THEN the connect MUST fail naming `facade machine add`. | `framework/crates/daemon/src/machine_service.rs` `machine_connect_plan`, `checked_ssh_args`; `framework/crates/facade/src/machine.rs` `serve_stdio`, `bootstrap_ssh` | `framework/crates/daemon/src/store/machines.rs` `a_saved_connection_changes_only_with_the_expected_machine_id`; `framework/tests/tests/machines.rs` `machine_serve_passes_only_machine_hello_to_the_daemon`, `a_foreground_connection_installs_nothing` | implemented |
-| DAPI-38 | WHEN `machine.list` or `machine.remove` runs, THE daemon MUST NOT use SSH and MUST give saved SSH details only to a local person. | `framework/crates/daemon/src/machine_service.rs` `public_machines`, `remove_machine` | `framework/tests/tests/cli.rs` `machine_list_and_remove_on_a_lone_machine` | implemented |
+| DAPI-38 | WHEN `machine.list` or `machine.remove` runs, THE daemon MUST NOT use SSH and MUST give saved SSH details only to a local person, including in `error.data.details.removed` after revocation fails. | `framework/crates/daemon/src/machine_service.rs` `public_machines`, `remove_machine`; `framework/crates/daemon/src/service.rs` `run_api_call` | `framework/tests/tests/cli.rs` `machine_list_and_remove_on_a_lone_machine`; `framework/tests/tests/machines.rs` `authorization::remove_reports_a_failed_revocation_with_the_completed_route` | implemented |
 | DAPI-39 | WHEN a request fails, THE daemon MUST answer `{code, message, data: {reason, details?}}` with code -32700, -32600, -32601, -32602 or -32000. | `framework/crates/base/src/model/error.rs` `ErrorBody` | `framework/tests/tests/protocol.rs` `malformed_requests_get_json_rpc_errors_and_oversized_lines_close_connection` | implemented |
 | DAPI-40 | WHEN an authorized send fails after its message was assigned, THE daemon MUST include `message_ref` and, where confirmed, `delivered_via` and `message_address`; WHEN a route fails, THE daemon MUST say whether the operation ran. | `framework/crates/daemon/src/delivery.rs` `report_send_failure`; `framework/crates/daemon/src/network/wire.rs` `unavailable` | `framework/tests/tests/messages.rs` `a_result_wait_interrupted_after_delivery_reports_both_facts`; `framework/tests/tests/machines.rs` `raw_input_on_a_cut_peer_link_reports_unknown_and_arrives_once` | implemented |
 | DAPI-41 | WHEN a change breaks the published contract of an operation, topic, field, default, permission or effect, THE change MUST take a new API version of that endpoint, and the replaced version MUST keep working for at least three months. | `framework/crates/base/src/protocol/api_v1/daemon.rs` `SUPPORTED_API_VERSIONS` | none | decided |
@@ -546,8 +612,10 @@ Each detail below belongs to the rule named at its end.
 | `call` | Invoke a registered operation. Raw agent.type and attach.resize also accept notifications. |
 | `watch` | Subscribe to a registered topic and return a connection-local watch ID and snapshot. |
 | `unwatch` | Release a watch and acknowledge the request. |
-| `cancel` | Request cancellation of an agent.send before the paste starts. |
+| `cancel` | Request cancellation of an agent.send before the paste starts or end an agent.stop wait. |
 | `changed` | Deliver a change to a watch. |
+| `start_queued` | Report that a pending start or resume is waiting for a slot. |
+| `stop_accepted` | Report the complete admission result of an outstanding stop. |
 | `watch_ended` | Report that a watch lost its subscription. |
 | `closing` | Announce a replacement build, or acknowledge the announcement with empty params. |
 | `advertise` | Exchange machine routing information on an authenticated peer connection. |
@@ -625,11 +693,11 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
 | `ambiguous_reference` | Several objects match. Details may include candidates, agents, machines or sessions. |
 | `ended` | The agent ended. Details may include agents. |
 | `partial_input` | Some terminal input was written. Details give text_written and optional enter_written, or keys_sent. |
-| `unavailable` | The operation or route is unavailable. Details can describe the execution state and affected targets, and `unreached` says why a machine that is not connected could not be reached: `no_saved_connection` or `saved_hop`. The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. |
+| `unavailable` | The operation or route is unavailable. Details can describe the execution state and affected targets, and `unreached` says why a machine that is not connected could not be reached: `no_saved_connection` or `saved_hop`. The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. An authorized Terminal resume of a resolved agent number may carry `stop_pending: true` and that agent's label when its holder confirms an accepted stop for the same live run (SHELL-14). |
 | `protocol_incompatible` | No usable API version. Details include supported_api_versions and may include offered_api_versions and agents. |
 | `machine_id_conflict` | The same machine ID is in use at different paths. Details give machine_id and paths. |
 | `machine_id_mismatch` | The authenticated machine ID differs from the expected one. Details give both IDs. |
-| `ssh_interaction_required` | SSH needs an interactive repair. Details give message and command. |
+| `ssh_interaction_required` | SSH needs an interactive repair. The local person receives the message and the repair command's name. An agent receives the fixed cause (SEC-13). |
 | `capacity_exceeded` | The line or a connection budget was exceeded. |
 | `internal` | The daemon encountered an internal error. |
 | `refused` | The operation was refused. Details may include a settings entry and `agents: AgentLabel[]` for agents already resolved and authorized. Denials outside the caller's creation tree omit agent labels. |

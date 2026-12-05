@@ -13,12 +13,13 @@ use std::time::{Duration, SystemTime};
 
 use facade_base::api_v1::daemon::{
     AttachBinding, Caller, CancelParams, ChangedParams, ForwardParams, ForwardRequest,
-    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, MachineSleepingParams,
-    UnwatchParams, WatchEndedParams, methods,
+    ForwardWatchResult, InternalAttachResize, InternalAttachResizeArgs, InternalEnsureRoute,
+    MachineSleepingParams, StartQueuedParams, StopAcceptedParams, UnwatchParams, WatchEndedParams,
+    methods,
 };
 use facade_base::api_v1::{
     CallParams, EmptyResult, ErrorBody, MAX_LINE_BYTES, MachineMessage, MalformedRequest,
-    Notification, Operation, Response, ResponseBody, decode_arguments,
+    Notification, Operation, Request, Response, ResponseBody, decode_arguments,
 };
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity};
 use serde_json::{Value, json};
@@ -26,7 +27,10 @@ use tokio::io::{AsyncBufRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::service::CallProgress;
+
 use super::activity::{Activity, SessionActivity};
+use super::ssh::project_route_failure;
 use super::wire::{self, Reader};
 use super::{
     BeginSessionWork, RequestFailure, START_RECEIPT_WAIT, SessionHold, SessionWork, TargetReply,
@@ -48,6 +52,11 @@ pub(crate) struct ReceivedChange {
 
 type WatchUpdate = Result<ReceivedChange, RequestFailure>;
 
+pub(super) enum RequestRoute<'a> {
+    Ordinary(Option<CallProgress>),
+    Resize(Option<&'a WatchRoute>),
+}
+
 fn change_result(update: WatchUpdate) -> Change {
     update.map(|change| change.value).map_err(Into::into)
 }
@@ -61,9 +70,10 @@ pub(super) trait SessionHandler: Clone + Send + Sync + 'static {
     fn receive(
         &self,
         forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: RequestRoute<'_>,
     ) -> impl Future<Output = Result<Delivery, ErrorBody>> + Send;
 }
 
@@ -141,6 +151,7 @@ impl WatchRoute {
             self.machine.clone(),
             Some(self.request),
             None,
+            None,
         )?;
         let response = pending.answer(deadline).await?;
         Ok(Delivery::Relayed(pending, response))
@@ -209,12 +220,13 @@ pub(super) struct Pending {
     id: u64,
     machine: MachineIdentity,
     route: Vec<String>,
+    opens_route: bool,
     reply: oneshot::Receiver<Answer>,
 }
 
 impl Pending {
     pub(super) async fn answer(&mut self, deadline: Deadline) -> Answer {
-        tokio::select! {
+        let mut answer = tokio::select! {
             biased;
             answer = &mut self.reply => answer.unwrap_or_else(|_| {
                 Err(RequestFailure::Unreachable(wire::unavailable(
@@ -227,15 +239,24 @@ impl Pending {
                 let sent = self.peer.release(self.id);
                 // The writer or disconnect can finish this waiter as its deadline fires.
                 if sent.is_none() && let Ok(answer) = self.reply.try_recv() {
-                    return answer;
+                    answer
+                } else {
+                    Err(RequestFailure::TimedOut(wire::unavailable(
+                        self.machine.clone(),
+                        execution(sent.unwrap_or(true)),
+                        wire::REQUEST_TIMEOUT,
+                    )))
                 }
-                Err(RequestFailure::TimedOut(wire::unavailable(
-                    self.machine.clone(),
-                    execution(sent.unwrap_or(true)),
-                    wire::REQUEST_TIMEOUT,
-                )))
             },
+        };
+        if self.opens_route
+            && let Ok(Reply::Call {
+                result: Err(error), ..
+            }) = &mut answer
+        {
+            project_route_failure(error, &self.machine);
         }
+        answer
     }
 
     fn watch_route(&self) -> WatchRoute {
@@ -342,6 +363,7 @@ enum Outgoing {
         reply: oneshot::Sender<Answer>,
         activity: Option<SessionActivity>,
         observer: Option<WatchObserver>,
+        progress: Option<CallProgress>,
         _in_flight: Option<InFlight>,
     },
     Watching {
@@ -360,6 +382,7 @@ pub(super) enum Output {
         forward: ForwardParams,
         deadline: Deadline,
     },
+    Request(Request),
     Response(Response),
     Notification(Notification, Option<oneshot::Sender<()>>),
 }
@@ -500,6 +523,16 @@ impl Peer {
         self.request_with_observer(forward, deadline, machine, None)
     }
 
+    pub(super) fn request_reporting(
+        self: &Arc<Self>,
+        forward: ForwardParams,
+        deadline: Deadline,
+        machine: MachineIdentity,
+        progress: Option<CallProgress>,
+    ) -> Result<Pending, ErrorBody> {
+        self.start_request(forward, deadline, machine, None, None, progress)
+    }
+
     pub(super) fn request_with_observer(
         self: &Arc<Self>,
         forward: ForwardParams,
@@ -507,7 +540,7 @@ impl Peer {
         machine: MachineIdentity,
         observer: Option<WatchObserver>,
     ) -> Result<Pending, ErrorBody> {
-        self.start_request(forward, deadline, machine, None, observer)
+        self.start_request(forward, deadline, machine, None, observer, None)
     }
 
     fn start_request(
@@ -517,6 +550,7 @@ impl Peer {
         machine: MachineIdentity,
         resize_watch: Option<u64>,
         observer: Option<WatchObserver>,
+        progress: Option<CallProgress>,
     ) -> Result<Pending, ErrorBody> {
         let unavailable = || {
             wire::unavailable(
@@ -552,6 +586,10 @@ impl Peer {
             .is_some()
             .then(|| InFlight::new(&self.foreground_in_flight));
         let wants_watch = matches!(&forward.request, ForwardRequest::Watch(_));
+        let opens_route = matches!(
+            &forward.request,
+            ForwardRequest::Call(call) if call.op == InternalEnsureRoute::NAME
+        );
         let route = if wants_watch {
             forward.route.clone()
         } else {
@@ -574,6 +612,7 @@ impl Peer {
                 reply,
                 activity,
                 observer,
+                progress,
                 _in_flight: in_flight,
             },
         );
@@ -582,6 +621,7 @@ impl Peer {
             id,
             machine,
             route,
+            opens_route,
             reply: receiver,
         })
     }
@@ -776,6 +816,60 @@ impl Peer {
         drop(ended);
     }
 
+    fn notify_start_queued(&self, queued: StartQueuedParams) {
+        self.notify_progress(queued.id, methods::START_QUEUED, queued);
+    }
+
+    fn notify_progress(&self, call: u64, method: &str, params: impl serde::Serialize) {
+        let mut state = self.state.lock().unwrap();
+        let id = state.next + u64::from(state.next == call);
+        state.next = id + 1;
+        // An older hop returns method_not_found to this independent progress request.
+        let request = Request::new(Some(id), method, params);
+        let _ = self.outbox.send(Output::Request(request));
+    }
+
+    fn start_queued(&self, params: Value) -> Result<Value, ErrorBody> {
+        let queued: StartQueuedParams = decode_arguments(params)?;
+        if queued.limit == 0 {
+            return Err(ErrorBody::invalid_argument(
+                "A startup limit must be positive.",
+            ));
+        }
+        let notice = match self.state.lock().unwrap().outgoing.get_mut(&queued.id) {
+            Some(Outgoing::Waiting {
+                sent: true,
+                progress,
+                ..
+            }) if matches!(progress, Some(CallProgress::StartupQueued(_))) => {
+                progress.take().and_then(CallProgress::startup)
+            }
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            notice(queued.limit);
+        }
+        Ok(json!(EmptyResult {}))
+    }
+
+    fn stop_accepted(&self, params: Value) -> Result<Value, ErrorBody> {
+        let accepted: StopAcceptedParams = decode_arguments(params)?;
+        let notice = match self.state.lock().unwrap().outgoing.get_mut(&accepted.id) {
+            Some(Outgoing::Waiting {
+                sent: true,
+                progress,
+                ..
+            }) if matches!(progress, Some(CallProgress::StopAccepted(_))) => {
+                progress.take().and_then(CallProgress::stop)
+            }
+            _ => None,
+        };
+        if let Some(notice) = notice {
+            notice(accepted.result);
+        }
+        Ok(json!(EmptyResult {}))
+    }
+
     fn watch_ended(&self, WatchEndedParams { watch, error }: WatchEndedParams) {
         let received_at = SystemTime::now();
         let mut state = self.state.lock().unwrap();
@@ -796,6 +890,7 @@ impl Peer {
     fn begin(self: &Arc<Self>, id: u64) -> Result<Incoming, ErrorBody> {
         use std::collections::hash_map::Entry;
 
+        let arrived = Instant::now();
         let mut state = self.state.lock().unwrap();
         if !state.open {
             return Err(wire::error("unavailable", "The machine session closed."));
@@ -811,6 +906,7 @@ impl Peer {
             id,
             peer: self.clone(),
             cancelled,
+            arrived,
         })
     }
 
@@ -891,6 +987,18 @@ impl Peer {
                     (methods::WATCH_ENDED, None) => {
                         self.watch_ended(decode_arguments(request.params)?);
                     }
+                    (methods::START_QUEUED | methods::STOP_ACCEPTED, Some(id)) => {
+                        let result = if request.method == methods::START_QUEUED {
+                            self.start_queued(request.params)
+                        } else {
+                            self.stop_accepted(request.params)
+                        };
+                        let response = match result {
+                            Ok(result) => Response::ok(id, result),
+                            Err(error) => Response::failed(Some(id), error),
+                        };
+                        self.reply(response, false);
+                    }
                     (_, Some(id)) => self.reply(
                         Response::failed(
                             Some(id),
@@ -920,7 +1028,7 @@ impl Peer {
         } else {
             forward.time_left_ms.map(Duration::from_millis)
         };
-        let deadline = deadline_after(budget);
+        let deadline = budget.and_then(|left| incoming.arrived.checked_add(left));
         let binding = resize_arguments(&forward)?;
         if let Some(binding) = binding {
             let send = self
@@ -965,6 +1073,7 @@ impl Peer {
                 } => {
                     self.write_forward(writer, id, forward, deadline).await?;
                 }
+                Output::Request(request) => wire::send(writer, &request).await?,
                 Output::Response(response) => wire::send(writer, &response).await?,
                 Output::Notification(notification, flushed) => {
                     wire::send(writer, &notification).await?;
@@ -1148,7 +1257,7 @@ impl Resize {
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(self.forward, self.deadline, self.incoming.cancelled.clone(), route) => result,
+            result = handler.receive(self.forward, self.incoming.arrived, self.deadline, self.incoming.cancelled.clone(), RequestRoute::Resize(route)) => result,
         };
         let result = match result {
             Err(error) => Err(error),
@@ -1166,6 +1275,7 @@ struct Incoming {
     id: u64,
     peer: Arc<Peer>,
     cancelled: watch::Receiver<bool>,
+    arrived: Instant,
 }
 
 impl Incoming {
@@ -1193,10 +1303,33 @@ impl Incoming {
             route: forward.route.clone(),
         };
         let mut cancelled = self.cancelled.clone();
+        let id = self.id;
+        let progress = match &forward.request {
+            ForwardRequest::Call(call) if call.op == "agent.stop" => {
+                let peer = self.peer.clone();
+                Some(CallProgress::StopAccepted(Box::new(move |result| {
+                    peer.notify_progress(
+                        id,
+                        methods::STOP_ACCEPTED,
+                        StopAcceptedParams { id, result },
+                    );
+                })))
+            }
+            ForwardRequest::Call(call)
+                if ["agent.start", "agent.resume"].contains(&call.op.as_str())
+                    && matches!(forward.caller, Caller::Terminal { .. } | Caller::Ide { .. }) =>
+            {
+                let peer = self.peer.clone();
+                Some(CallProgress::StartupQueued(Box::new(move |limit| {
+                    peer.notify_start_queued(StartQueuedParams { id, limit });
+                })))
+            }
+            _ => None,
+        };
         let result = tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => return,
-            result = handler.receive(forward, deadline, self.cancelled.clone(), None) => result,
+            result = handler.receive(forward, self.arrived, deadline, self.cancelled.clone(), RequestRoute::Ordinary(progress)) => result,
         };
         let result = match result {
             Err(error) => Err(error),

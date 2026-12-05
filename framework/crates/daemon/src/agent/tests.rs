@@ -210,7 +210,10 @@ impl Harness {
             tools_config: None,
             file: super::state::state_file(&dir),
             kept,
+            keeper_stopping: false,
             started,
+            process: None,
+            start_slot: None,
         };
         let messages = crate::messages::tests::messages().0;
         let screen = screen(dir.clone());
@@ -1000,6 +1003,9 @@ impl Harness {
             run,
             master,
             pid: 4242,
+            birth: None,
+            started: Instant::now(),
+            start_slot: None,
             captures: false,
             launch_command: None,
             tools,
@@ -1620,7 +1626,10 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
+        keeper_stopping: false,
         started: Instant::now(),
+        process: None,
+        start_slot: None,
     };
     let start = ActorStart {
         colors: TerminalColors::default(),
@@ -1653,6 +1662,228 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     removed.await.unwrap();
     std::fs::remove_dir_all(&home).unwrap();
 }
+
+async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
+    use facade_base::api_v1::daemon::{Caller, ConnectedMachine};
+    use facade_base::api_v1::{encode_line, keeper};
+    use facade_base::programs::Held;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let home = home("keeper-stop-and-relay-loss");
+    let harness = Harness::start_kept(
+        &home,
+        record(ProcessState::Running, None, 80, 24),
+        plain_claude_frame("", "").as_bytes(),
+        Some("claude"),
+        (Kept::new_run(ToolsGiven::Injected), Instant::now()),
+        false,
+        ScreenStart::New,
+    );
+    let agent = harness.handle.clone();
+    let mut relay = Some(agent.tools_connected());
+    let wait_for_tools = |state| {
+        let agent = &agent;
+        async move {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while agent.info().tools_state != state {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the actor publishes the tools reading");
+        }
+    };
+    wait_for_tools(ToolsState::Available).await;
+
+    let program = home.join("facade-fixture");
+    std::fs::write(&program, []).unwrap();
+    let held = Arc::new(Held::open(&program, "fixture").unwrap());
+    let runs = crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0);
+    let (master, _cli) = test_terminal(80, 24).unwrap();
+    let mut keeper = runs
+        .test_stop_connection(agent.id(), agent.run(), master)
+        .await;
+    let machine = ConnectedMachine {
+        machine_id: "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".into(),
+        boot_id: facade_base::model::machine::new_boot_id(),
+        name: "keeper-fixture".into(),
+        build: facade_base::build_id(),
+        ssh_cleans_processes: None,
+    };
+    let machine_id = machine.machine_id.clone();
+    let network = crate::network::Network::new(machine, None, mpsc::unbounded_channel().0);
+    let daemon = Arc::new(crate::Daemon::new(
+        &home,
+        crate::store::Store::in_memory(),
+        machine_id.clone(),
+        network,
+        runs,
+    ));
+    let stopped = tokio::spawn({
+        let agent = agent.clone();
+        async move {
+            let caller = Caller::Terminal { machine_id };
+            daemon
+                .accept_stop(&agent, Some(&caller), &crate::Cancel::default(), None)?
+                .0
+                .wait()
+                .await
+        }
+    });
+    let mut request = String::new();
+    tokio::time::timeout(Duration::from_secs(5), keeper.read_line(&mut request))
+        .await
+        .expect("the keeper receives the stop")
+        .unwrap();
+    let request: serde_json::Value = serde_json::from_str(&request).unwrap();
+    assert_eq!(request["method"], keeper::methods::CALL);
+    assert_eq!(request["params"]["op"], "agent.stop");
+    assert!(agent.stop_projection().1);
+    if disconnect_before_reply {
+        drop(relay.take());
+        assert!(agent.tools.borrow().held_during_stop.is_some());
+    }
+    let _refusing_peer = if refused {
+        let error = crate::api::project_error(ErrorBody::refused("the keeper refused the stop"));
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": request["id"], "error": error});
+        keeper
+            .get_mut()
+            .write_all(&encode_line(&reply))
+            .await
+            .unwrap();
+        Some(keeper)
+    } else {
+        drop(keeper);
+        None
+    };
+    let error = stopped.await.unwrap().expect_err("the stop failed");
+    let (record, stop_pending) = agent.stop_projection();
+    assert!(
+        !stop_pending,
+        "DAPI-13: a failed stop makes the run visible again"
+    );
+    assert_eq!(record.process, ProcessState::Running);
+    drop(relay);
+    if refused {
+        assert_eq!(error.data.reason, Reason::Refused);
+        wait_for_tools(ToolsState::Unavailable).await;
+        let info = agent.info();
+        assert_eq!(info.state, ManagedAgentState::Error);
+        assert_eq!(
+            info.tools_reason,
+            Some(facade_base::model::agent::ToolsReason::Disconnected)
+        );
+    } else {
+        assert_eq!(error.data.reason, Reason::Unavailable);
+        assert!(agent.tools.borrow().held_during_stop.is_some());
+        assert_eq!(agent.info().tools_state, ToolsState::Available);
+    }
+    harness.stop().await;
+}
+
+/// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
+#[tokio::test]
+async fn start_46_a_keeper_refusal_releases_the_previous_tools_reading() {
+    keeper_stop_and_relay_loss(true, false).await;
+    keeper_stop_and_relay_loss(true, true).await;
+}
+
+/// START-46: The keeper may already be ending the CLI when its connection drops.
+#[tokio::test]
+async fn start_46_an_unconfirmed_stop_keeps_the_previous_tools_reading() {
+    keeper_stop_and_relay_loss(false, false).await;
+}
+
+/// DAPI-21: Repeated waits share the queued run's natural exit, even after a new run is installed.
+#[tokio::test]
+async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
+    use facade_base::api_v1::daemon::ConnectedMachine;
+    use facade_base::model::agent::AgentState;
+    use facade_base::programs::Held;
+
+    let home = home("queued-stop-exit");
+    let machine_id = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844".to_owned();
+    let machine = ConnectedMachine {
+        machine_id: machine_id.clone(),
+        boot_id: facade_base::model::machine::new_boot_id(),
+        name: "keeper-fixture".into(),
+        build: facade_base::build_id(),
+        ssh_cleans_processes: None,
+    };
+    let program = home.join("facade-fixture");
+    std::fs::write(&program, []).unwrap();
+    let held = Arc::new(Held::open(&program, "fixture").unwrap());
+    let daemon = Arc::new(crate::Daemon::new(
+        &home,
+        crate::store::Store::in_memory(),
+        machine_id.clone(),
+        crate::network::Network::new(machine, None, mpsc::unbounded_channel().0),
+        crate::runs::Runs::new(&home, held, mpsc::unbounded_channel().0),
+    ));
+    let mut permits = Vec::new();
+    for _ in 0..32 {
+        permits.push(daemon.stops.slots_for_test().acquire_stop().await);
+    }
+    let mut info = record(ProcessState::Running, None, 80, 24);
+    info.machine_id = machine_id;
+    let harness = Harness::start_kept(
+        &home,
+        info,
+        b"",
+        Some("claude"),
+        (Kept::new_run(ToolsGiven::NotInjected), Instant::now()),
+        false,
+        ScreenStart::New,
+    );
+    let agent = &harness.handle;
+    let accept = || daemon.accept_stop(agent, None, &crate::Cancel::default(), None);
+    let (ticket, accepted) = accept().unwrap();
+    let (repeated, _) = accept().unwrap();
+    assert_eq!(accepted.name, "Pixel");
+    assert!(Arc::ptr_eq(&ticket, &repeated));
+    tokio::task::yield_now().await;
+
+    let rename = |name: &str| {
+        let (reply, renamed) = oneshot::channel();
+        (
+            AgentCommand::Rename {
+                name: name.into(),
+                reply,
+            },
+            renamed,
+        )
+    };
+    let (command, renamed) = rename("Renamed before exit");
+    harness.send(command).await;
+    renamed.await.unwrap();
+    harness.end_run(ticket.run, 23).await;
+    let next_run = ticket.run + 1;
+    let (master, _cli) = test_terminal(80, 24).unwrap();
+    harness.prepare_restart(next_run, 80, 24).await;
+    harness.install(next_run, master).await;
+    let (command, renamed) = rename("Replacement run");
+    harness.send(command).await;
+    renamed.await.unwrap();
+
+    assert!(ticket.pending());
+    drop(permits);
+    for waiting in [ticket, repeated] {
+        let stopped = tokio::time::timeout(Duration::from_secs(5), waiting.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stopped.exit, exit_with(23));
+        let label = stopped.label.unwrap();
+        assert_eq!(label.name, "Renamed before exit");
+        assert_eq!(label.state, AgentState::Ended);
+    }
+    let (run, record) = agent.installed_record();
+    assert_eq!(run, next_run);
+    assert_eq!(record.name, "Replacement run");
+    assert_eq!(record.process, ProcessState::Running);
+    harness.stop().await;
+}
+
 /// A run's start prompt waits for its start to settle, the CLI's tools connected, and a message
 /// sent meanwhile waits behind it as behind a draft. Once the prompt comes, it goes first, then
 /// the message.
@@ -1669,7 +1900,10 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         tools_config: None,
         file: super::state::state_file(&dir),
         kept: Kept::new_run(ToolsGiven::Injected),
+        keeper_stopping: false,
         started: Instant::now(),
+        process: None,
+        start_slot: None,
     };
     let post = crate::messages::tests::messages().0;
     let start = ActorStart {
@@ -1797,19 +2031,52 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
 #[tokio::test]
 async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
     let home = home("toolsrecovered");
-    // The CLI's side stays open until the test ends.
-    let (master, _cli) = test_terminal(80, 24).unwrap();
-    let dir = home.join("screens").join("a1");
-    let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let long_ago = Instant::now()
         .checked_sub(START_TIMEOUT * 2)
         .expect("a clock that has run two minutes");
+    let (handle, _cli) =
+        recovered_tools_run(&home, Kept::new_run(ToolsGiven::Injected), false, long_ago);
+    assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+    remove_actor(&handle).await;
+}
+
+/// START-46: A recovered relay's last reading is held only when the keeper started the stop.
+#[tokio::test]
+async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
+    for keeper_stopping in [false, true] {
+        let home = home("recovered-stop-tools");
+        let mut kept = Kept::new_run(ToolsGiven::Injected);
+        kept.stopped = true;
+        let (handle, _cli) = recovered_tools_run(&home, kept, keeper_stopping, Instant::now());
+        assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+        let relay = handle.tools_connected();
+        drop(relay);
+        assert_eq!(
+            handle.tools.borrow().held_during_stop.is_some(),
+            keeper_stopping
+        );
+        remove_actor(&handle).await;
+    }
+}
+
+fn recovered_tools_run(
+    home: &Path,
+    kept: Kept,
+    keeper_stopping: bool,
+    started: Instant,
+) -> (AgentHandle, TestCli) {
+    let (master, cli) = test_terminal(80, 24).unwrap();
+    let dir = home.join("screens").join("a1");
+    let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let state = StateStart {
         trust_note: None,
         tools_config: None,
         file: super::state::state_file(&dir),
-        kept: Kept::new_run(ToolsGiven::Injected),
-        started: long_ago,
+        kept,
+        keeper_stopping,
+        started,
+        process: None,
+        start_slot: None,
     };
     let screen = ScreenStart::Recovered {
         restart_size: None,
@@ -1831,11 +2098,10 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         deliveries: messages.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
-    assert_eq!(
-        handle.info().tools_state,
-        facade_base::model::agent::ToolsState::Connecting
-    );
+    (spawn(start, rx, tx, broadcast::channel(16).0).unwrap(), cli)
+}
+
+async fn remove_actor(handle: &AgentHandle) {
     let (reply, removed) = oneshot::channel();
     handle
         .mailbox()
@@ -1843,7 +2109,6 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         .await
         .unwrap();
     removed.await.unwrap();
-    std::fs::remove_dir_all(&home).unwrap();
 }
 /// An Antigravity run given Facade Framework's tools, at 80 by 24, whose CLI has drawn nothing yet.
 fn antigravity(home: &Path) -> Harness {
@@ -3326,6 +3591,49 @@ async fn a_message_waits_for_keys_the_cli_has_not_drawn() {
     std::fs::remove_dir_all(&home).unwrap();
 }
 
+/// MSG-39. The live actor settles the person's Enter after its read turn, then wakes the
+/// typist to deliver the waiting message once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attached_draft_after_a_paste_yields_once_after_its_own_enter() {
+    let home = home("attached-draft-after-paste");
+    let mut harness = claude(&home, false);
+    harness.plain_claude_input("", "");
+    let first = harness.message_pasted("first message").await;
+
+    let draft = "my attached draft";
+    harness.type_bytes(draft.as_bytes()).await.unwrap();
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the first paste is held");
+    harness.plain_claude_input("first message", " ");
+    assert_eq!(harness.cli_reads(1), b"\r", "the first automatic Enter");
+    harness.plain_claude_input("", "");
+    assert_delivered(first).await;
+    assert_eq!(harness.cli_reads(draft.len()), draft.as_bytes());
+
+    let second = harness
+        .queue_probe_message("second message", Duration::from_secs(20))
+        .await;
+    harness.nothing_reaches_the_cli(
+        SLOWEST_DRAW + Duration::from_millis(100),
+        "the draft is still on its way",
+    );
+    harness.plain_claude_input("", "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the empty frame is older");
+    harness.plain_claude_input(draft, "");
+    harness.nothing_reaches_the_cli(Duration::from_millis(100), "the person owns the draft");
+    harness.type_bytes(b"\r").await.unwrap();
+    assert_eq!(harness.cli_reads(1), b"\r", "the person's Enter");
+    harness.plain_claude_input("", "");
+
+    harness.cli_reads_paste("second message");
+    harness.plain_claude_input("second message", " ");
+    assert_eq!(harness.cli_reads(1), b"\r", "the second automatic Enter");
+    harness.plain_claude_input("", "");
+    assert_delivered(second).await;
+    harness.nothing_reaches_the_cli(Duration::from_millis(300), "delivery has ended");
+    harness.stop().await;
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 /// A slow CLI still draws the line the person submitted, and then empties its input for it, while
 /// their next line is on its way: a message waits for that one.
 #[tokio::test(flavor = "multi_thread")]
@@ -3700,15 +4008,6 @@ async fn a_redrawn_literal_draft_gets_only_the_confirmed_cleanup_difference() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_confirmed_partial_cleanup_survives_the_receipt_grace() {
-    recover_after_cleanup_write(CleanupRecovery {
-        redraw_after_ms: 420,
-        ..CleanupRecovery::default()
-    })
-    .await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_draw_outside_the_input_box_cannot_authorize_more_backspaces() {
     recover_after_cleanup_write(CleanupRecovery {
         outside_draw: true,
@@ -3744,7 +4043,6 @@ async fn a_confirmed_unicode_short_write_keeps_its_character_count() {
     recover_after_cleanup_write(CleanupRecovery {
         text: "héllo",
         redraw: "hél",
-        redraw_after_ms: 420,
         ..CleanupRecovery::default()
     })
     .await;
@@ -3772,7 +4070,6 @@ async fn pi_recovery_uses_the_editors_grapheme_boundaries() {
             cli_rule: "pi",
             text,
             redraw: "hello",
-            redraw_after_ms: 420,
             confirm_write,
             initial_keys: Some(7),
             expected_keys,
@@ -3792,7 +4089,6 @@ async fn pi_recovery_matches_a_canonically_equivalent_redrawn_prefix() {
             cli_rule: "pi",
             text,
             redraw,
-            redraw_after_ms: 420,
             initial_keys: Some(6),
             expected_keys: 4,
             ..CleanupRecovery::default()
@@ -3808,7 +4104,6 @@ async fn an_unknown_editor_finishes_a_combining_remainder_after_redraw() {
             text,
             written,
             redraw: "helloe\u{301}",
-            redraw_after_ms: 420,
             expected_keys: 6,
             after_redraw: Some(("h", 1)),
             ..CleanupRecovery::default()
@@ -3823,7 +4118,6 @@ struct CleanupRecovery<'a> {
     initial_keys: Option<usize>,
     written: usize,
     confirm_write: bool,
-    redraw_after_ms: u64,
     outside_draw: bool,
     unfinished_title: Option<bool>,
     redraw: &'a str,
@@ -3839,7 +4133,6 @@ impl Default for CleanupRecovery<'_> {
             initial_keys: None,
             written: 2,
             confirm_write: true,
-            redraw_after_ms: 100,
             outside_draw: false,
             unfinished_title: None,
             redraw: "hel",
@@ -3860,7 +4153,6 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         initial_keys,
         written,
         confirm_write,
-        redraw_after_ms,
         outside_draw,
         unfinished_title,
         redraw,
@@ -3919,6 +4211,8 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         old.note_erasure_write(written);
         old.step(now, written, written, modes, BoxWrites::Allowed, &|| {
             InputObservation {
+                original_frame: false,
+                untouched_paste: false,
                 current: facade_rules::read_box(&rule.input, &screen.view()),
                 native_wait: None,
                 waits_for_frame: false,
@@ -4013,6 +4307,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         assert!(screen.has_unfinished_unit());
     }
     let dir = home.join("screens").join("a1");
+    std::fs::create_dir_all(&dir).unwrap();
     let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
     let start = ActorStart {
         colors: TerminalColors::default(),
@@ -4035,7 +4330,10 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
             tools_config: None,
             file: super::state::state_file(&dir),
             kept: Kept::default(),
+            keeper_stopping: false,
             started: Instant::now(),
+            process: None,
+            start_slot: None,
         },
     };
     let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
@@ -4059,20 +4357,16 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         Some(false) => cli.write_all(b"\x07").unwrap(),
         Some(true) => {}
     }
+    // MSG-37. The cleanup outlives the receipt. Wait for that receipt before sending new paint.
+    tokio::time::timeout(Duration::from_secs(5), settled.wait_for(Option::is_some))
+        .await
+        .expect("the receipt settles before the redraw")
+        .unwrap();
     assert_eq!(
-        cli.reads_within(5, Duration::from_millis(redraw_after_ms)),
+        cli.reads_within(5, Duration::from_millis(100)),
         b"",
         "a title alone cannot show the old backspaces' effect"
     );
-
-    if redraw_after_ms == 100 {
-        assert!(settled.borrow().is_none(), "the receipt still has time");
-    } else {
-        tokio::time::timeout(Duration::from_secs(5), settled.wait_for(Option::is_some))
-            .await
-            .expect("the receipt settles before the redraw")
-            .unwrap();
-    }
     if outside_draw {
         cli.write_all(b"\x1b7\x1b[20;1H*\x1b8").unwrap();
         assert_eq!(
@@ -4090,7 +4384,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     }
     let id = format!("m{number}");
     let delivery = || post.message(&id).unwrap().delivery;
-    let receipt_before_redraw = settled.borrow().is_some().then(delivery);
+    let receipt_before_redraw = delivery();
     let close = if unfinished_title == Some(true) {
         "\x07"
     } else {
@@ -4122,7 +4416,7 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
         );
     }
     let empty = draw("");
-    if cli_rule == "pi" && receipt_before_redraw.is_some() {
+    if cli_rule == "pi" {
         // Split the redraw before it can paint the empty box.
         let prefix = "\x1b[1;";
         let rest = empty.strip_prefix(prefix).unwrap();
@@ -4140,14 +4434,8 @@ async fn recover_after_cleanup_write(case: CleanupRecovery<'_>) {
     })
     .await
     .expect("a complete empty frame retires the saved cleanup");
-    tokio::time::timeout(Duration::from_secs(5), settled.wait_for(Option::is_some))
-        .await
-        .unwrap()
-        .unwrap();
     assert!(cli.reads_within(5, Duration::from_millis(100)).is_empty());
-    if let Some(before) = receipt_before_redraw {
-        assert_eq!(before, delivery());
-    }
+    assert_eq!(receipt_before_redraw, delivery());
     Harness {
         handle,
         cli,

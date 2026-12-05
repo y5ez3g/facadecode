@@ -1009,7 +1009,8 @@ impl MessageTable {
         Ok(changed == 1)
     }
 
-    /// Records the next paste and revokes its predecessor's draft proof before any edit (MSG-10, MSG-41).
+    /// Records the next paste with its sender-label heading and revokes its predecessor's draft
+    /// proof before any edit (MSG-10, MSG-11, MSG-41).
     pub(crate) fn begin_paste(
         &self,
         numbers: &[u64],
@@ -1031,7 +1032,7 @@ impl MessageTable {
                         params![
                             *first as i64,
                             *number as i64,
-                            PasteHeader::ReplyGuidance as i64
+                            PasteHeader::SenderLabels as i64
                         ],
                     )?;
                 }

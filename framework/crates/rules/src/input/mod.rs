@@ -69,6 +69,8 @@ pub fn read_draft(rule: &InputRule, view: &ScreenView) -> (InputInfo, Option<Str
 pub struct BoxReading {
     pub info: InputInfo,
     pub draft: Option<String>,
+    /// Draft row offsets where the terminal wrapped the preceding row.
+    pub draft_continuations: Vec<usize>,
     /// The byte offset in the cursor's draft row and the row relative to the draft's start.
     pub draft_cursor: Option<(usize, usize)>,
     /// The reader found the input's origin in a complete box while its caret was absent.
@@ -82,6 +84,8 @@ pub struct BoxReading {
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
     pub paste_drawing: Option<PasteDrawing>,
+    /// A single chip in the visible draft has a complete preview box with the same number.
+    pub paste_preview: bool,
     /// A complete prompt draft has unstyled text and a visible terminal cursor.
     pub plain_draft: bool,
     /// The real caret is at the end of a complete framed draft. Zero puts it after the last
@@ -173,16 +177,22 @@ impl BoxReading {
         Self {
             info,
             draft,
+            draft_continuations: Vec::new(),
             draft_cursor: None,
             cursor_inferred: false,
             wait_kind: None,
             paste_tail: None,
             line: None,
             paste_drawing: None,
+            paste_preview: false,
             plain_draft: false,
             trailing_blank_rows: None,
             unsure: false,
         }
+    }
+
+    pub fn has_paste_preview(&self) -> bool {
+        self.paste_preview
     }
 
     /// Reads the frame's writes at the caret found by the input rule. A CLI can draw its own
@@ -245,6 +255,93 @@ impl BoxReading {
         Some((Cow::Owned(shown.replace('\n', "")), before + byte))
     }
 
+    /// Compares the whole visible text, preserving line breaks unless the terminal
+    /// marked the row as a soft continuation. Application wrapping can leave explicit rows
+    /// with no proof they belong to the same line.
+    pub fn matches_literal_draft(&self, text: &str) -> bool {
+        self.visible_draft().is_some_and(|shown| {
+            canonical_text(&shown) == canonical_text(&visible_draft_text(text))
+        })
+    }
+
+    /// MSG-39: this complete draft would match the original after one Backspace at its end.
+    pub fn shows_draft_before_restore(&self, rule: &PasteRule, original: &str) -> bool {
+        if self.info.state != InputState::Draft
+            || self.unsure
+            || self.cursor_inferred
+            || self.draft_hidden().is_some()
+            || rule.shows_tab_to_expand(self)
+        {
+            return false;
+        }
+        let Some(raw) = self.draft.as_deref() else {
+            return false;
+        };
+        let row = raw.bytes().filter(|&byte| byte == b'\n').count();
+        let last = raw.rsplit('\n').next().unwrap_or_default();
+        if self.draft_cursor != Some((last.len(), row)) {
+            return false;
+        }
+        self.visible_draft().is_some_and(|shown| {
+            !is_paste_placeholder(rule, &shown)
+                && rule.after_backspace(&shown).is_some_and(|remainder| {
+                    canonical_text(&visible_draft_text(remainder))
+                        == canonical_text(&visible_draft_text(original))
+                })
+        })
+    }
+
+    /// MSG-39: a whole original draft or the marker for a single terminal paste.
+    /// An exact count uses the original bytes, including padding. Other markers need an
+    /// untouched paste. A chip with a separate preview needs the complete preview as well.
+    pub fn matches_delivery_draft(
+        &self,
+        rule: &PasteRule,
+        text: &str,
+        untouched_paste: bool,
+    ) -> bool {
+        let Some(shown) = self.visible_draft() else {
+            return false;
+        };
+        (!self.has_paste_preview()
+            && !is_paste_placeholder(rule, &shown)
+            && canonical_text(&shown) == canonical_text(&visible_draft_text(text)))
+            || paste::shows_single_placeholder(
+                rule,
+                &shown,
+                text,
+                untouched_paste,
+                self.has_paste_preview(),
+            )
+    }
+
+    /// MSG-39: compares the complete visible text of a paste whose first Enter is pending.
+    pub fn matches_draft_ignoring_whitespace(&self, rule: &PasteRule, text: &str) -> bool {
+        !self.has_paste_preview()
+            && self.draft.as_deref().is_some_and(|shown| {
+                !paste::is_paste_placeholder_shape(rule, shown)
+                    && paste::is_full_draft(shown, text, self.draft_hidden())
+            })
+    }
+
+    fn visible_draft(&self) -> Option<String> {
+        let shown = self.draft.as_deref()?;
+        let joined = if self.draft_continuations.is_empty() {
+            Cow::Borrowed(shown)
+        } else {
+            let mut joined = String::with_capacity(shown.len());
+            let mut continuations = self.draft_continuations.iter().peekable();
+            for (row, line) in shown.split('\n').enumerate() {
+                if row != 0 && continuations.next_if(|&&offset| offset == row).is_none() {
+                    joined.push('\n');
+                }
+                joined.push_str(line);
+            }
+            Cow::Owned(joined)
+        };
+        Some(visible_draft_text(&joined))
+    }
+
     /// The draft's rows out of sight, for telling a message's own draft: those its CLI marks, as
     /// `info.hidden` gives them, or, where the screen cut the input above its first row without a
     /// mark, one row above at least.
@@ -273,6 +370,21 @@ impl BoxReading {
     pub fn is_unread(&self) -> bool {
         self.info.state == InputState::Unknown && self.line.is_none()
     }
+}
+
+/// Rendered rows do not preserve trailing spaces. Keep internal line breaks and compare
+/// both sides through the same normalization.
+fn visible_draft_text(text: &str) -> String {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(text.len());
+    for (row, line) in text.split('\n').enumerate() {
+        if row != 0 {
+            out.push('\n');
+        }
+        out.push_str(line.trim_end());
+    }
+    out.truncate(out.trim_end_matches('\n').len());
+    out
 }
 
 fn caret_in_paste(shown: &str, cursor: (usize, usize), paste: &str) -> Option<usize> {
@@ -446,6 +558,7 @@ fn read_box_in_frame(
         draft_start,
         wait_kind,
         paste_tail,
+        paste_preview,
         line,
         unsure,
         redraw_rows,
@@ -457,6 +570,18 @@ fn read_box_in_frame(
         mechanism: Some(rule.mechanism()),
         hidden,
     };
+    let draft_continuations = draft_start
+        .zip(draft.as_deref())
+        .map(|((_, top), text)| {
+            text.match_indices('\n')
+                .enumerate()
+                .filter_map(|(row, _)| {
+                    let offset = row + 1;
+                    (view.continues.get(top + offset) == Some(&true)).then_some(offset)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let draft_cursor = draft_start.and_then(|(left, top)| {
         if screen.cursor_inferred {
             return None;
@@ -465,6 +590,7 @@ fn read_box_in_frame(
             return Some(cursor);
         }
         let (column, row) = cursor;
+        let draft_row = row.checked_sub(top)?;
         if column < left
             || (matches!(
                 rule,
@@ -472,7 +598,7 @@ fn read_box_in_frame(
                     placeholder: None,
                     ..
                 }
-            ) && row != top)
+            ) && draft_row >= draft.as_deref()?.split('\n').count())
         {
             return None;
         }
@@ -481,10 +607,7 @@ fn read_box_in_frame(
             .get(row)?
             .iter()
             .filter(|cell| (left..column).contains(&cell.column));
-        Some((
-            before.map(|cell| cell.text().len()).sum(),
-            row.checked_sub(top)?,
-        ))
+        Some((before.map(|cell| cell.text().len()).sum(), draft_row))
     });
     let trailing_blank_rows = if matches!(rule, InputRule::Frame(_))
         && state == InputState::Draft
@@ -508,12 +631,14 @@ fn read_box_in_frame(
         BoxReading {
             info,
             draft,
+            draft_continuations,
             draft_cursor,
             cursor_inferred: screen.cursor_inferred,
             wait_kind,
             paste_tail,
             line,
             paste_drawing,
+            paste_preview,
             plain_draft,
             trailing_blank_rows,
             unsure,
@@ -614,6 +739,7 @@ struct Reading {
     draft_start: Option<(usize, usize)>,
     wait_kind: Option<WaitKind>,
     paste_tail: Option<String>,
+    paste_preview: bool,
     line: Option<InputLine>,
     unsure: bool,
     /// The rows whose printed glyphs can prove the recognized menu or framed composer.
@@ -683,7 +809,7 @@ impl Reading {
                         placeholder: None,
                         ..
                     }
-                ) && cursor.1 != top
+                ) && !(top..top + draft.split('\n').count()).contains(&cursor.1)
                     && !wrapped_padding
                 {
                     return false;
@@ -814,6 +940,7 @@ fn reading(state: InputState, evidence: impl Into<String>) -> Reading {
         draft_start: None,
         wait_kind: None,
         paste_tail: None,
+        paste_preview: false,
         line: None,
         unsure: false,
         redraw_rows: None,
@@ -1825,12 +1952,9 @@ impl<'a> Screen<'a> {
             _ => None,
         };
         if let Some(limit) = limit {
-            let hint = rule
-                .composer
-                .as_ref()
-                .map(|composer| composer.hint.as_str());
             if let Some(band) = &rule.band
-                && let Some(reading) = self.in_editor_band(band, cursor_visible, limit + 1, hint)
+                && let Some(reading) =
+                    self.in_editor_band(band, cursor_visible, limit + 1, rule.composer.as_deref())
             {
                 return reading;
             }
@@ -2243,7 +2367,7 @@ impl<'a> Screen<'a> {
         band: &EditorBand,
         cursor_visible: bool,
         limit: usize,
-        hint: Option<&str>,
+        composer: Option<&crate::EditorComposer>,
     ) -> Option<Reading> {
         let (column, cursor_row) = self.cursor;
         let first = (1..=cursor_row).rev().find(|&row| {
@@ -2287,9 +2411,13 @@ impl<'a> Screen<'a> {
 
         let place = format!("the editor at {}", row_span(first + 1, end));
         let mut lines: Vec<&Cells> = (first..end).map(|row| split_row(row).1).collect();
+        let editor_row = match lines.as_slice() {
+            [row] => Some(*row),
+            _ => None,
+        };
         let typed = &mut lines[cursor_row - first];
         if end == first + 1
-            && let Some(hint) = hint
+            && let Some(hint) = composer.map(|composer| composer.hint.as_str())
         {
             *typed = composer::without_hint(typed, column, start, self.cols, hint);
         }
@@ -2300,14 +2428,15 @@ impl<'a> Screen<'a> {
                 .partition_point(|cell| cell.column < column);
             return Some(self.full_editor(end, at, lines, &place));
         }
-        Some(self.editor_reading(
+        let reading = self.editor_reading(
             first,
             start,
             &lines,
             &place,
             (None, None),
             column <= start + composer::NEAR_START,
-        ))
+        );
+        Some(self.with_paste_preview(composer, editor_row, reading))
     }
 
     fn full_editor(&self, end: usize, at: usize, mut lines: Vec<&Cells>, place: &str) -> Reading {
@@ -2654,12 +2783,7 @@ impl<'a> Screen<'a> {
             return self.elsewhere("no native prompt around the cursor");
         };
         let row = self.cursor.1;
-        let end = (row + 1..self.height())
-            .find(|&next| {
-                !self.wrapped_under_prompt(next, start)
-                    || !self.from(next, start).iter().any(written)
-            })
-            .unwrap_or_else(|| self.height());
+        let end = self.prompt_rows_end(row, start);
         let first = self.from(y, start);
         // A plain hint follows the blank drawn caret, which a draft's first letter would fill.
         let plain_caret =
@@ -2703,13 +2827,34 @@ impl<'a> Screen<'a> {
         }
     }
 
-    /// `prompt_row`: the last row that starts with the prompt holds the input.
+    fn prompt_rows_end(&self, row: usize, start: usize) -> usize {
+        (row + 1..self.height())
+            .find(|&next| {
+                !self.wrapped_under_prompt(next, start)
+                    || !self.from(next, start).iter().any(written)
+            })
+            .unwrap_or_else(|| self.height())
+    }
+
+    /// `prompt_row`: the last prompt and its continuation rows, when the cursor locates them.
     fn on_prompt_row(&self, prompt: &str) -> Reading {
         let Some(y) = self.lines.iter().rposition(|line| line.starts_with(prompt)) else {
             return unknown("no row starts with the prompt");
         };
         let place = format!("the prompt row at row {}", y + 1);
         let tail = &self.lines[y][prompt.len()..];
+        let (cursor_column, cursor_row) = self.cursor;
+        let start = unicode_width::UnicodeWidthStr::width(prompt) + 1;
+        if tail.starts_with([' ', '\u{a0}'])
+            && cursor_row >= y
+            && cursor_column >= start
+            && (y + 1..=cursor_row).all(|row| self.wrapped_under_prompt(row, start))
+        {
+            let end = self.prompt_rows_end(cursor_row, start);
+            if end > y + 1 {
+                return self.after_prompt(y, end, "the prompt row", None, false, start);
+            }
+        }
         let typed = tail.trim();
         if typed.is_empty() {
             return usable(format!("{place} is empty"));

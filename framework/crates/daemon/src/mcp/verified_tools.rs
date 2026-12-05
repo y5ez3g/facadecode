@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use facade_base::address::selector::{self, MessageAddress};
 use facade_base::api_v1::daemon::{
     self as wire, AgentKind, AgentListArgs, AgentRef, AgentState, AgentTarget, AgentTargetArgs,
-    AgentTypeArgs, DaemonCall, ScreenArgs, SingleMachineScope, StartArgs, StopArgs, StopItem,
-    StopOutcome, StopSelection, TerminalInput,
+    AgentTypeArgs, DaemonCall, ScreenArgs, SingleMachineScope, StartArgs, StopAcceptance,
+    StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
 };
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::jsonrpc::decode_arguments;
@@ -17,7 +17,7 @@ use facade_base::model::terminal::DEFAULT_TERMINAL_SIZE;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::daemon_calls::{CALL_TIMEOUT, call as daemon_call, query, result};
+use super::daemon_calls::{CALL_TIMEOUT, call as daemon_call, call_stop, query, result};
 use super::{
     ActorIdentity, InboxAnswer, InboxOutput, Relay, Tool, ToolCall, agent_tools, envelope,
     message_tools, optional, terminal_tools, text, validate,
@@ -131,7 +131,14 @@ pub(super) async fn dispatch(
         Tool::ReadMessages => return read(relay, &actor, arguments, call).await,
         Tool::ListAgents => list(relay, &actor, call.arrived + CALL_TIMEOUT).await,
         Tool::StartAgent => start(relay, &actor, &arguments, call, deadline).await,
-        Tool::StopAgent => stop(relay, &actor, &arguments, deadline).await,
+        Tool::StopAgent => {
+            let cancel = call.cancellation();
+            let result = stop(relay, &actor, &arguments, deadline, cancel.clone()).await;
+            if cancel.is_requested() && result["reason"] == "cancelled" {
+                return ToolReply::Cancelled;
+            }
+            result
+        }
         Tool::ReadScreen => screen(relay, &actor, &arguments).await,
         Tool::TypeText => type_into(relay, &actor, &arguments, false, deadline).await,
         Tool::PressKeys => type_into(relay, &actor, &arguments, true, deadline).await,
@@ -293,6 +300,7 @@ async fn stop(
     actor: &ActorIdentity,
     arguments: &Map<String, Value>,
     deadline: Instant,
+    cancel: crate::Cancel,
 ) -> Value {
     let agent = text(arguments, "agent");
     let selection = StopSelection::Targets {
@@ -300,19 +308,25 @@ async fn stop(
     };
     let consequence =
         || format!("whether {agent} stopped is not confirmed; check with read_screen");
-    let op = DaemonCall::AgentStop(StopArgs { selection });
-    match result!(daemon_call(relay, actor, op, Some(deadline)).await, Stopped) {
+    match call_stop(relay, actor, StopArgs { selection }, deadline, cancel).await {
         Ok(stopped) => match stopped.items.as_slice() {
             [
-                StopItem {
+                StopAcceptedItem {
                     agent: Some(agent),
-                    outcome: StopOutcome::Stopped { .. },
+                    outcome: StopAcceptance::Accepted,
+                    ..
+                },
+            ] => envelope::success(json!({ "id": agent.address, "outcome": "accepted" })),
+            [
+                StopAcceptedItem {
+                    agent: Some(agent),
+                    outcome: StopAcceptance::Ended { .. },
                     ..
                 },
             ] => envelope::success(json!({ "id": agent.address, "state": "ended" })),
             [
-                StopItem {
-                    outcome: StopOutcome::Failed { error },
+                StopAcceptedItem {
+                    outcome: StopAcceptance::Failed { error },
                     ..
                 },
             ] => envelope::daemon_refusal(error),

@@ -5,19 +5,18 @@ use std::time::SystemTime;
 use facade_base::address::selector::display_machine_id;
 use facade_base::api_v1::daemon::{
     MachineIdentity, MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs,
-    MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState, SshTransport,
+    MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
 use facade_base::model::terminal::display_name;
-use facade_base::ssh;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
-use crate::errors::{about_machine, repair_command};
+use crate::errors::about_machine;
 use crate::{single_line, table};
 
-use super::{RevocationFailure, print_removed, revoke_key, saved_ssh, ssh_args};
+use super::{RevocationFailure, print_removed, removed_route, revoke_key, saved_ssh};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
     let listed = daemon.call::<MachineList>(NoArgs {})?;
@@ -38,7 +37,7 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
             let id =
                 display_machine_id(&machine.machine_id, &visible).unwrap_or_else(|_| "-".into());
             if !local {
-                diagnostics.extend(diagnostic(machine, &id, saved));
+                diagnostics.extend(diagnostic(machine, &id));
             }
             let route = match machine.route.as_deref() {
                 _ if saved.is_some() => "Direct".into(),
@@ -87,9 +86,19 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
 }
 
 pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Result<i32> {
-    let removed = remove_route(daemon, &machine)
-        .map_err(|error| edit_error(daemon, &machine, None, error))?;
+    let (removed, incomplete) = match remove_route(daemon, &machine) {
+        Ok(removed) => (removed, None),
+        Err(error) => match removed_route(&error) {
+            Some(removed) => (removed, Some(error)),
+            None => return Err(edit_error(daemon, &machine, None, error)),
+        },
+    };
     let authorization = revoke_key(&removed.machine_id);
+    if matches!(&authorization, Err(RevocationFailure::Elevate(_)))
+        && let Some(error) = incomplete
+    {
+        return Err(error);
+    }
     let name = print_removed(&removed, &machine);
     match authorization {
         Ok(_) => Ok(0),
@@ -245,7 +254,7 @@ fn state_label(state: MachineState, local: bool) -> &'static str {
     }
 }
 
-fn diagnostic(machine: &MachineInfo, id: &str, saved: Option<&SshTransport>) -> Option<String> {
+fn diagnostic(machine: &MachineInfo, id: &str) -> Option<String> {
     let name = display_name(&machine.name);
     let last_seen = machine
         .last_seen
@@ -271,10 +280,6 @@ fn diagnostic(machine: &MachineInfo, id: &str, saved: Option<&SshTransport>) -> 
     match machine.state {
         MachineState::SshInteractionRequired => {
             let mut line = format!("{label}: SSH requires interactive login{last_seen}.");
-            if let Some(connection) = saved {
-                line.push(' ');
-                line.push_str(&login_tip(connection));
-            }
             if let Some(error) = ssh_error {
                 line.push_str(&format!("\n{label}: {error}"));
             }
@@ -287,30 +292,12 @@ fn diagnostic(machine: &MachineInfo, id: &str, saved: Option<&SshTransport>) -> 
     }
 }
 
-fn login_tip(transport: &SshTransport) -> String {
-    let prefix = ["facade", "machine", "add"];
-    let mut words: Vec<_> = prefix.into_iter().map(str::to_owned).collect();
-    if let Some(home) = &transport.remote_home {
-        words.extend(["--home".into(), home.clone()]);
-    }
-    words.extend(ssh::own_login_args(ssh_args(transport)).iter().cloned());
-    match repair_command(&words) {
-        Ok(command) => format!("Run '{command}'."),
-        Err(words) => format!(
-            "Run 'facade machine add' with these arguments, one per line:\n  {}",
-            words[prefix.len()..].join("\n  ")
-        ),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use facade_base::api_v1::daemon::SshTransport;
     use facade_base::ssh;
 
-    use super::login_tip;
     use crate::cli::SshTarget;
     use crate::machine::{reconnect_tip, ssh_failure};
 
@@ -358,23 +345,10 @@ mod tests {
         assert_eq!(ssh::own_login_args(&own), own, "other arguments stay");
     }
 
-    /// A lost key asks for a login. The tips give the person's own arguments, which can ask for a
-    /// password, not the key-only ones Facade saved.
+    /// Foreground SSH tips give the person's own arguments, which can ask for a password.
     #[test]
-    fn login_tips_after_a_lost_key_leave_out_facade_s_key_options() {
+    fn foreground_ssh_tips_leave_out_facade_s_key_options() {
         let (own, saved) = logins();
-        let transport = SshTransport {
-            ssh_destination: "qatest1@10.0.0.2".into(),
-            ssh_args: saved.clone(),
-            remote_home: Some("/home/qatest1/.facade".into()),
-        };
-        let tip = login_tip(&transport);
-        assert!(
-            tip.starts_with("Run 'facade machine add --home /home/qatest1/.facade -J"),
-            "{tip}"
-        );
-        assert_own_login(&tip, &own);
-
         let target = SshTarget {
             home: None,
             login_system: None,

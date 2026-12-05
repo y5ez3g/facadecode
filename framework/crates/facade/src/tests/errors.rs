@@ -1,6 +1,7 @@
 //! The error catalog's lines, and how a service's failure becomes a catalog row or keeps the
 //! service's words.
 
+use std::io;
 use std::path::PathBuf;
 
 use facade_base::api_v1::daemon::{AgentLabel, SendWait};
@@ -112,6 +113,33 @@ fn agent_label(
         "state": state, "resumable": resumable,
     }))
     .expect("a public agent label")
+}
+
+#[test]
+fn shell_14_pending_stop_requires_a_resolved_number() {
+    let agent = agent_label("a3", "laptop", "Painter", "idle", true);
+    let busy = "agent a3 is running or already resuming";
+    let render = |input: &str, pending: Option<bool>| {
+        let mut details = json!({ "agents": [agent] });
+        if let Some(pending) = pending {
+            details["stop_pending"] = json!(pending);
+        }
+        words(&agent_failed(
+            AgentCommand::Resume,
+            input,
+            refusal("unavailable", busy, details).into(),
+        ))
+    };
+    let stopping = "error: Painter (a3@laptop) is stopping. Try again after the CLI exits.";
+    for number in ["a3@laptop", "a3", "#a3"] {
+        assert_eq!(render(number, Some(true)), stopping);
+    }
+    let running =
+        "error: Painter (a3@laptop) is already running.\nOpen it with 'facade attach a3@laptop'.";
+    assert_eq!(render("a3", None), running);
+    assert_eq!(render("a3", Some(false)), running);
+    assert_eq!(render("Painter", Some(true)), running);
+    assert_eq!(render("a7", Some(true)), running);
 }
 
 #[test]
@@ -281,6 +309,40 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
          Resume it with 'facade resume a2@gpu'."
     );
     assert_eq!(exit_code(&error), 1);
+}
+
+/// SHELL-17. A timed-out local wait has no receipt, even when the transport carries errno text.
+#[test]
+fn a_local_send_timeout_reports_an_unknown_outcome() {
+    let timeout = || {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Resource temporarily unavailable (os error 11)",
+        )
+        .into()
+    };
+    let inbox = send_failed(SendWait::Inbox, "ada", 4, timeout());
+    assert_eq!(
+        words(&inbox),
+        "error: Could not confirm that Facade saved the message in ada's inbox."
+    );
+    assert_eq!(exit_code(&inbox), 1);
+    for (mode, awaited) in [
+        (SendWait::Delivery, "delivery confirmation"),
+        (SendWait::Result, "a reply"),
+    ] {
+        let error = send_failed(mode, "ada", 4, timeout());
+        assert_eq!(
+            words(&error),
+            format!(
+                "error: The send to ada timed out while waiting for {awaited}.\n\
+                 The message may never have been saved to the inbox, may still be queued, or may already have been delivered.\n\
+                 For a managed agent, check the terminal with 'facade screen -- ada'. \
+                 Confirm with the recipient before resending."
+            )
+        );
+        assert_eq!(exit_code(&error), 1);
+    }
 }
 
 #[test]

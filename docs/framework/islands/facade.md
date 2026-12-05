@@ -81,9 +81,10 @@ resumable sessions and lists independent CLI sessions from the current folder. A
 sessions, and one that does not is named. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
 machine and open zero SSH connections even if they start the local daemon.
-Both tables show the native session name or preview in `SESSION`: an agent's from its record, which follows the CLI's at
-the session's capture, each turn end and the agent's end (DAPI-17), and a saved session's from the CLI's files. A missing session name
-or preview displays as `-`. `facade status <AGENT>` shows the session name or preview from the same agent record in
+Both tables show the native session name or preview in `SESSION`. An agent's name comes from its record, which the
+daemon refreshes at session capture, turn end and agent exit. It also tries to fill a missing name after the first
+recorded submission and when the agent enters Error (DAPI-17). A saved session's name comes from the CLI's files.
+A missing session name or preview displays as `-`. `facade status <AGENT>` shows the same recorded name or preview in
 `Session` and the full native session ID in `Session ID`. Each field shows `-` when its value is absent. A saved session's `REFERENCE`
 shows the daemon's selector for resuming it from the current folder, or the full session ID if the reply has no selector.
 
@@ -97,7 +98,8 @@ the first linked reply from the original recipient, preserving the reply's text 
 without a final line break gets one, as does `screen`'s text, so the shell's prompt starts on its own line.
 `-t` or `--timeout` sets the total wait from 1 to 300 seconds, with a default of 30. The budget starts
 after argument validation and applies to connection startup, target resolution, delivery, reply, and receipt
-as applicable to the selected wait.
+as applicable to the selected wait. When the local transport reaches that deadline with no receipt for `-w` or
+`-r`, `send_failed` reports unknown delivery and suggests `facade screen` for a managed recipient (SHELL-17).
 
 During a planned takeover, `send` retries a pre-admission refusal with the same request ID and the remaining
 time. After the retiring daemon announces closing, an unanswered inbox or delivery call can replay once by
@@ -111,6 +113,7 @@ that paste with Enter.
 #### Connections and installation
 
 `main.rs` parses arguments, opens a connection when the operation needs one, and passes it to the command handler.
+`daemon_client.rs` prints project restore warnings from the local Terminal hello to standard error (SHELL-7, DAPI-8).
 When `start` or `resume` returns an agent for a foreground command, the layer passes the connection and the agent's
 stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, and `errors.rs`
 adds Shell guidance to Facade Framework's diagnostics. It takes a start's missing program from the
@@ -142,6 +145,13 @@ startup attempt until hello, and `facade start -d` returns the agent ID after st
 The startup deadline is the earlier of 75 seconds without progress and 180 seconds from the first claim.
 For a proved startup attempt, that deadline already applies when the caller opens its first hello.
 An explicit caller deadline still applies. Slow starts report the current startup stage on standard error.
+
+During cold-start observation, macOS and Linux recheck progress at 100 ms intervals. Windows can wait for a
+directory change for up to one second at a time. A notification can arrive when the publisher creates its
+temporary file, so the observer gives the rename up to 50 ms to arrive with it. Windows uses the same 100 ms
+poll interval if the notification fails. The startup deadline bounds both paths, and the final transport
+probes use the shared 25 ms retry interval. [Shell observation](../../../framework/crates/facade/src/daemon_client.rs) · [Windows notification](../../../framework/crates/base/src/platform/startup/wait/windows.rs) · [Win32 notification API](https://learn.microsoft.com/en-us/windows/desktop/api/fileapi/nf-fileapi-findfirstchangenotificationw)
+
 An exit before readiness preserves its startup stage, reason and service log for the next command seeking
 readiness. Lock-only detach can return for a living successor while that earlier diagnosis is pending.
 The installer's `facade daemon --takeover` entry selects an eligible program set in a sleeping home and leaves
@@ -269,9 +279,15 @@ oldest retained row after it falls out. Scrolling clears the selection. Typing, 
 history, a full redraw or a change in mouse ownership brings back the live view. Focus reports are not typing.
 
 Base captures native Windows wheel events for local browsing and CLI mouse tracking, and reports native pointer
-actions for local selection. When the CLI tracks mouse input, Attach forwards its raw mouse reports and
-Screen encodes native wheels in the CLI's mouse format. Windows uses deferred wrapping during
-Attach so cursor moves after a full row follow the same geometry as the agent's screen.
+actions for local selection. One Windows console read takes up to 64 input records, including resize events.
+On Unix, Attach reads up to 8 KiB of stdin bytes and a separate thread follows `SIGWINCH` and termination
+signals. The corresponding Windows signal iterator ends immediately because resize comes through the console
+reader. [Unix console](../../../framework/crates/base/src/platform/console/unix.rs) · [Windows console](../../../framework/crates/base/src/platform/console/windows.rs)
+
+Windows supplies a native wheel delta of 120 units per full step. Attach uses that unit for local browsing.
+When the CLI tracks the mouse, Attach forwards its raw reports and Screen encodes native wheel steps in the
+CLI's mouse format. Windows uses deferred wrapping so cursor moves after a full row follow the agent's screen
+geometry. [Wheel encoding](../../../framework/crates/screen/src/mouse.rs)
 
 At the end of an attachment, Attach leaves the alternate screen if it entered it, returning to the shell page,
 cursor and scrollback. Before the receipt, it restores the terminal modes and any measured foreground, background
@@ -303,13 +319,16 @@ and write only the run's own session file. The inherited run hint is separate fr
 with Facade Framework options before the SSH arguments. SSH can ask for credentials or host keys in the person's console.
 `machine list` reads the local machine table without opening SSH. A saved connection with no live session or
 observed error displays `Disconnected`. Facade Framework reports a confirmed sleeping machine, a connection
-error or a need for SSH login as distinct states.
+error or a need for SSH login as distinct states. After a saved SSH setup failure, the local person's machine list
+shows the same destination and cause as an operation that tried the connection. The login tip tells the person
+to repeat `machine add` with the saved SSH options and remote Facade home (NET-14, NET-15, SEC-13).
 
 `add` reuses working batch credentials. If password login is needed, it uses the authenticated login to confirm
 the remote Facade Framework identity and install the local dedicated public key. It verifies that key on an independent,
 noninteractive SSH connection, confirms the same machine ID and only then saves the verified connection. A
-second add for the same machine ID can update its credentials. Explicit `add --bidirectional` also verifies and
-saves a return connection using the source address seen by the remote SSH service. It rolls back authorization
+second add for the same machine ID can update its SSH destination and credentials (NET-33). Explicit
+`add --bidirectional` also verifies and saves a return connection using the source address seen by the remote SSH
+service. It rolls back authorization
 and host trust added for a return that fails, keeping the confirmed forward connection. A temporary `connect`
 carries traffic in both directions for as long as the foreground command stays open. It also works where only
 one side can initiate SSH. The first `add` or `connect` warns that, while connected, the other machine and any
@@ -319,7 +338,9 @@ session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
-with zero SSH. `remove --bidirectional` first uses the saved SSH login to confirm the remote machine ID and
+with zero SSH. If revocation fails, the local daemon error carries the
+completed route receipt and the Shell retries revocation in its own process using that machine ID
+(SEC-33, SEC-36, DAPI-38). `remove --bidirectional` first uses the saved SSH login to confirm the remote machine ID and
 request reciprocal cleanup. The remote side checks authorization even when a saved return connection is absent.
 Shell performs local cleanup after the remote attempt, reports each side's outcome and returns 1 when it cannot
 confirm both sides. Removal matches authorization to a machine ID so a machine rename does not interfere.
@@ -327,8 +348,8 @@ confirm both sides. Removal matches authorization to a machine ID so a machine r
 The hidden `machine serve` validates the first machine hello and its daemon API offer before opening the
 daemon socket. Invalid and incompatible offers receive a structured reply on the original request ID.
 A valid hello and its reply cross the relay byte for byte, and the session continues in both directions.
-When an exact-build saved bootstrap supplies an expected machine ID, the relay compares it with
-the daemon's hello before passing the prefetched table. (NET-6, NET-53)
+The exact-build saved bootstrap reads the expected machine ID from SSH stdin and passes it to `machine serve`.
+The relay compares it with the daemon's hello before passing the prefetched table. (NET-6, NET-53)
 A passive `machine serve --no-start` returns 3 when Facade Framework is sleeping. The relay carries the
 authenticated peer's idle notification for Facade Framework to handle.
 
@@ -366,8 +387,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
 ### Pitfalls
 
 - **Wheel or arrow keys.** In macOS Terminal the wheel over a CLI that leaves the mouse alone sends Up and Down. An
-  observer that counted whole wheel lines misread them (#122); an arrow is now a key when it is down on the keyboard,
-  or was within the last 150 ms ([fixes](../quality/fixes-2026-11.md#terminals-and-attach)).
+  observer that counted whole wheel lines misread them (#122); an arrow is now a key when it is down on the keyboard, or
+  was within the last 150 ms ([FW-31](../changes/0.0.1.md#fw-31--restore-wheel-scrolling-in-macos-terminal)).
 - **What Attach leaves on the host.** Changed colors, color-scheme notifications and grapheme-cluster mode could
   outlast the viewer (#122 `fe1d886cd`, `6ecd91efb`, `9b8c473d3`). Attach now restores each before its receipt.
 - **Reconnect on a hung-up socket.** Setting a write timeout on a Unix socket that had already hung up could fail

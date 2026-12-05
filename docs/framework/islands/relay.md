@@ -76,11 +76,16 @@ It never does these:
 4. Read what is ready. A read from the CLI that ends or fails ends the input. A read from the daemon that ends or
    fails ends the link. A failed write to standard output stops the relay with 1.
 
-On Windows, the same loop waits on a completion port instead of `poll`. The standard-input thread posts each read,
-including the end of input, to the port. The loop keeps one daemon read outstanding; its buffer and `OVERLAPPED`
-stay in place until completion. Dropping a link cancels its read and waits before freeing that storage. Each
-connection has its own completion key, so the loop ignores any old cancelled read's packet. Writes and the hello
-use an event with completion-port notification suppressed, and block until their overlapped I/O finishes.
+On Windows, the loop waits for one I/O completion at a time. A separate reader blocks on the CLI's inherited
+stdin and posts up to 64 KiB or EOF per read. Inherited anonymous pipes support synchronous reads, so the
+separate reader lets the loop keep handling daemon responses while stdin is empty. The line reader uses
+the same 64 KiB chunk size on every platform. [Windows relay I/O](../../../framework/crates/relay/src/windows.rs) · [Win32 anonymous pipes](https://learn.microsoft.com/windows/win32/ipc/anonymous-pipe-operations)
+
+The loop keeps one overlapped daemon read outstanding. Its buffer and `OVERLAPPED` stay in place until
+completion. Dropping a link cancels its read and waits before freeing that storage. Each connection has
+its own completion key, so the loop ignores cancelled read packets from earlier connections. Writes and
+the hello use an event with completion-port notification suppressed and block until their overlapped I/O
+finishes.
 
 **The daemon's state** is one enum:
 
@@ -144,6 +149,11 @@ last line without a newline when the input ends is dropped.
 
 **CLIs.** A CLI runs the launcher `framework/bin/facade-mcp` from its MCP settings. The entries Facade Framework writes come from
 the wiring in [rules](rules.md); a person can also write one by hand with only the program's path.
+
+Windows shared entries for Devin, Grok Build and Kiro use `--run-credential-from-env` (SEC-21,
+SEC-22, SEC-43). The relay reads and clears `FACADE_RUN_TOKEN` before opening the daemon pipe.
+It exits silently for an absent or malformed token. A valid token reaches the owner-only pipe
+in the usual `--run-credential` hello argument, and the daemon verifies its digest.
 
 - Standard input and output: MCP, one JSON-RPC message per line.
 - Environment: `FACADE_HOME` overrides the relay's installation home. The home selection and fallback follow
@@ -224,8 +234,7 @@ Read the code in this order:
 
 ### Pitfalls
 
-No relay fix is recorded in the [November fixes](../quality/fixes-2026-11.md). Two risks its design guards
-against:
+Two risks the relay's design guards against:
 
 - **Two socket rules.** The relay depends on no Facade Framework crate, so it reckons the daemon's socket path
   itself. Changing `facade_base::paths::home_key` or `daemon_socket` without the relay's `socket.rs` makes every relay

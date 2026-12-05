@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use facade_base::api_v1::{self, daemon::DaemonCall};
+use facade_base::api_v1::{
+    self,
+    daemon::{BatchStopAccepted, DaemonCall, StopArgs},
+};
 
 use super::{ActorIdentity, Relay};
 use crate::{Cancel, delivery::SendControl, service::CallResult};
@@ -24,6 +27,7 @@ pub(super) async fn call(
             ..SendControl::default()
         },
         Cancel::default(),
+        None,
     )
     .await
 }
@@ -65,3 +69,37 @@ macro_rules! result {
 }
 
 pub(super) use result;
+
+/// MCP-10: An accepted job outlives the tool call that requested it.
+pub(super) async fn call_stop(
+    relay: &Relay,
+    actor: &ActorIdentity,
+    args: StopArgs,
+    deadline: Instant,
+    cancel: Cancel,
+) -> Result<BatchStopAccepted, api_v1::ErrorBody> {
+    let (send, mut received) = tokio::sync::oneshot::channel();
+    let waiting = (relay.verified.services.call)(
+        &actor.reference,
+        DaemonCall::AgentStop(args),
+        SendControl {
+            deadline: Some(deadline),
+            ..SendControl::default()
+        },
+        cancel,
+        Some(Box::new(move |result| {
+            let _ = send.send(result);
+        })),
+    );
+    tokio::select! {
+        biased;
+        Ok(accepted) = &mut received => Ok(accepted),
+        final_reply = waiting => {
+            if let Ok(accepted) = received.try_recv() {
+                return Ok(accepted);
+            }
+            let final_reply = result!(final_reply, Stopped)?;
+            Ok(final_reply.into())
+        }
+    }
+}

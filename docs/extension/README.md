@@ -59,8 +59,6 @@ Framework's rather than repeat it. How to build, test and package the extension:
 | [Testing](quality/testing.md) | Test layers, commands, where tests live and how to add one |
 | [Acceptance](quality/acceptance.md) | Real-editor journeys, the acceptance cases, platforms, the previous build, failure surfaces |
 
-The freeze, brief and status templates are Facade Framework's [templates](../framework/templates/).
-
 ## Rule IDs
 
 Every rule has an ID: a prefix and a number, such as `VIEW-12`. An ID is never reused once released. Code comments,

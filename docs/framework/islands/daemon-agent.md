@@ -140,7 +140,9 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     its run releases this reservation so following messages can reach the composer. The actor
     gives back input that must wait for room and refuses input that is too large to fit on its own.
   - Quiet replies once issued input has drained and the last reads have gone through the screen
-    log. At clean takeover, a first paste still awaiting issue releases its durable reservation.
+    log. A reply held behind a raw escape can still follow its tail while the quiet actor owns
+    the terminal. EOF discards the held replies along with the terminal's unwritten input.
+    At clean takeover, a first paste still awaiting issue releases its durable reservation.
     Recovery can offer that message again under its original deadline. `LetGoBeforeStop` releases
     the signal pipe.
 - **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Framework's.
@@ -198,9 +200,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 `LoggedScreen`: the agent's screen and its screen log, in memory or left in its files.
 
 - **Owns:** the `Screen`, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
-- **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean checkpoint can start when fewer than two checkpoints are active. It holds its slot from capture through publication. When the slots are full the daemon keeps logging and can try again on the next output. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A failed checkpoint is tried again later. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
+- **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean screen requests a checkpoint slot in arrival order. It keeps logging while it waits. The released slot wakes the oldest eligible request, and that checkpoint holds the slot from capture through publication. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A retry that confirms a published generation still rotates a full log before taking more output. A quiet agent cancels its queued optional request. The exit barrier closes optional admission before counting the writers already active. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
 - **Never does:** touch the terminal; read CLI rules; know viewers; delete the agent's folder.
-- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` (for the screen it holds and every screen it holds later); reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_running()`, `checkpoint_written()` (async), `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`; the daemon's lifecycle waits for `screen_writes()` to reach 0 before it exits or a newer build takes over.
+- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` (for the screen it holds and every screen it holds later); reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`. The daemon's lifecycle waits for `screen_writes()` to reach 0 before it exits or a newer build takes over.
 - `set_named_colors(&mut self, colors: TerminalColors)` replaces the three named slots, including
   any absent slot, and retains all indexed ANSI slots. Like `set_colors`, it updates the held Screen
   and the sample used when the same Logged Screen opens a Screen again.
@@ -234,15 +236,31 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     delivery. When that redrawn row shows only a hint, the probe may prove it empty, as after a
     menu closes, including a menu opened during the recovery. A draft or a menu on the row keeps
     delivery waiting without a probe.
-  - A start and the tools' connection get 30 seconds each. Time spent in an input interaction or
-    a recognized sign-in screen does not count.
+  - Native readiness and the tools' connection each get 30 seconds. The actor checks the
+    identified process's CPU time and live terminal bytes in the five seconds before expiry
+    (START-44, START-46). Startup progress can add five seconds at a time. The first verified
+    relay of that run can allow another 120 seconds from that connection. Both allowances end
+    by the 150-second cap. A recognized startup question pauses the timers. An answer starts
+    a new window (START-45).
+  - The actor returns its daemon's startup slot when the run reaches readiness, needs the
+    person, errors or ends (START-63). Readiness can include an authenticated initializer of a
+    CLI that defers listing its tools.
+  - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor
+    publishes the startup Error and the tool state at the deadline (START-44, START-46). It checks
+    inotify capacity in the background and adds the result to the existing detail text while the
+    same run still has that startup error. Each failing run confirms that the kernel refuses
+    another instance for the account. Concurrent failures share a count of visible inotify
+    descriptors for the daemon's account for up to one second. The diagnosis relies on the Linux
+    inotify limit and `/proc`. [Startup diagnosis](../../../framework/crates/daemon/src/agent/startup_diagnostic.rs)
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
-  - A CLI configured to reconnect at startup can replace its first MCP catalog connection.
-    After that connection closes, the tools read `Connecting` during the original startup
-    window before the run's first verified tool call. A verified tool call or an expired
-    deadline makes a lost connection `Unavailable`.
+  - A CLI configured to reload its first MCP catalog gets one 500 ms grace after its last verified relay
+    disconnects, once it has listed its tools and before its first verified tool call (START-46).
+    The connection watch retains the disconnect deadline even if the actor misses an intermediate snapshot.
+    The actor publishes `Connecting` during the grace and checks again at the deadline. A replacement relay
+    uses up the grace. The rule applies independently of the startup deadline and the daemon does not renew
+    it on recovery.
   - For a CLI that defers its tool catalog, a live authenticated initializer keeps the tools `Connecting`
     without adding a startup overlay or tools timeout. Native startup keeps its own deadline. The initial
     prompt can proceed when native startup is shown and no question is open, or after the existing
@@ -274,7 +292,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 - **Owns.** The calls and messages waiting, the paste in the input until the input holds none of it,
   where its bytes are in the terminal, its pauses, and what it submitted. It also owns the probe
-  under way, the last probe whose space has not shown (`unechoed`), and the findings for the rows
+  under way, the last probe awaiting a late echo (`late_probe`), and the findings for the rows
   probed in this run (`probed`).
 - The actor allows unstyled hint probes for automatic delivery to a freshly launched input. Up,
   Down and a final Enter sent through Attach or a named key call to a recognized startup menu before
@@ -295,6 +313,15 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The terminal reads the finite prefix of output already available before it tries an automatic
     write. The actor uses those bytes to check the intent again.
     The typist changes the delivery phase only when the system takes the first write.
+    If the check changes an empty input to an ambiguous one, the typist can probe before the
+    first write. The message keeps the same reservation, queue position and deadline (MSG-31).
+    The probe uses the ordinary priority for a person's input.
+  - Attach keys and structured typing share the actor's edit check (MSG-39). An automatic write
+    waits for a complete composer frame after the edit's terminal write. The actor follows
+    clears and drafts in input order when the CLI displays earlier lines first. A complete empty
+    frame can account for typed text and the Backspaces that undo it, using the CLI rule's erase
+    unit. A later history key needs evidence of its own frame. The actor continues to read the
+    evidence for an Enter that was already issued.
   - An ordinary message paste carries one trailing ASCII space when the message ends in a non-whitespace
     character. The stored message and initial prompt use their original text.
   - The submission key goes over a complete reading of the draft once it has shown for the CLI's settle
@@ -305,7 +332,17 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     submission from a prompt composer, a complete unstyled draft with its caret at the end can
     supply the evidence when its entire literal text matches and the completed paste is still
     the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
-    An external edit ends automatic submission and cleanup authority.
+    A delivery that overlaps a possible composer edit needs a complete frame with the original draft
+    or one paste placeholder. An exact size must match. A placeholder without an exact size also
+    needs the last composer write to end at the paste's last byte. The actor keeps this requirement
+    after the pending edit has drawn, checks for a frame after the last actual composer or delivery
+    byte, and checks the available output again at terminal handoff. Replies to terminal
+    queries and recognized input reports leave the composer boundary in place. The actor keeps query
+    replies in arrival order within the input limit while a raw
+    Attach escape awaits classification. It queues the reply after the escape's remaining bytes
+    or when the existing classification deadline expires, even without further output.
+    The same evidence is needed to retry Enter, even under `retry_undrawn`. At the deadline the actor
+    leaves an unconfirmed draft in place and settles the sender's receipt (MSG-39).
     A person's Enter can still prove that they submitted the whole message. If the draft disappears
     while the actor checks that Enter, the delivery stays pending (MSG-35, MSG-39). Unread frames keep
     settle time running. A partial redraw ending inside the same live paste marker also keeps
@@ -339,11 +376,12 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     described under the actor. Evidence established before an edit remains available.
   - Repeating the submission key requires the current draft to have been drawn after that key's
     write boundary and still belong to the typist. Where the rule sets `retry_undrawn`, an input the
-    CLI has not drawn since that key was issued counts as still showing the same draft. The CLI rule
-    can allow up to three submission keys at its retry interval for each live delivery. The same
-    rule lets the deadline erase such an undrawn draft until that erase is handed over (MSG-37). A fully readable changed draft with an established erase range can be
-    erased once and pasted again after a complete frame drawn empty after the erase write boundary.
-    Both actions use the original deadline and hold limit.
+    CLI has not drawn since that key was issued counts as still showing the same draft. A configured
+    retry interval permits up to three submission keys per live delivery. The deadline can use the
+    same proof to erase an undrawn draft even when the rule has no retry interval (MSG-37).
+    A fully readable changed draft with an established erase range can be erased once and pasted
+    again after a complete frame drawn empty after the erase write boundary. Both actions use the
+    original deadline and hold limit.
   - A native Question report that begins after the paste or submission key reached the terminal,
     or a complete question or menu frame after that write, records `interaction_after_write`
     when it precedes proof of delivery. The receipt says the paste or key may have answered the
@@ -363,8 +401,9 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The recorded delivery outcome stays available for replay.
   - The start prompt is pasted alone; a paste an earlier daemon began is never typed again.
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
-  - An input whose row may be a hint or a draft (it reads unsure) is probed once a run by its child
-    `probe`. The probe types a Space where the input starts. Space and Backspace pass the same
+  - An input whose row may be a hint or a draft (it reads unsure) is probed by its child `probe`.
+    The typist remembers the verdict until external input edits or a new run. The probe types a
+    Space where the input starts. Space and Backspace pass the same
     output check at system handoff. The actor reads the available prefix, compares the current
     complete ordinary box with the probe's input, and checks for native waits. A complete ordinary
     input drawn after withdrawal of a native wait can authorize a probe while delivery still needs
@@ -381,25 +420,43 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     input row lets the typist use a previous hint verdict or apply the same reversible probe.
     A confirmed hint provides the empty reading. A later complete frame with a draft gives the
     delivery deadline its draft reason while the input remains protected.
-  - From the write receipt for Space or Backspace, the probe checks the row every 100 ms and waits
-    up to two seconds for that key's redraw. Two matching complete readings can establish whether
-    the original row was a hint or a draft. The probe settles when the input is restored or the
-    key's echo budget expires, releasing the person's queued input. Backspace requires evidence of
-    the space while the probe is active. A Space that shows only after its budget, as a CLI busy
+  - From the write receipt for Space or Backspace, the probe waits up to two seconds for that key's
+    redraw. A synchronized update closed by the CLI after the write, with a visible caret and
+    the matching input drawn in that update, can establish the verdict immediately (MSG-31).
+    A synchronized Backspace redraw must restore the original row or show the empty composer at
+    its original caret. Other output needs two matching complete readings at least 100 ms apart.
+    The probe releases the person's queued input when restoration is proved or the key's echo
+    budget expires. A complete late Backspace redraw can still settle the verdict if another key
+    has not gone in (MSG-32). It must restore the input at its original visible caret. The CLI's
+    synchronized close or two matching ordinary readings settle it. When a synchronized update
+    after the Backspace write times out in the viewer, the actor retains its input writes even
+    while the probe is active. The CLI's later close can supply the first ordinary reading.
+    The probe keeps a matching first reading and its time across the echo deadline, and schedules
+    its second read at the original 100 ms interval.
+    Automatic delivery waits while restoration is pending, even if an earlier message expires.
+    A recognized draft in a complete frame still gives an expiring message its draft reason.
+    Backspace requires evidence of the space while the probe is active. A Space that shows only
+    after its budget, as a CLI busy
     with startup hooks draws it, resumes the probe when a complete frame shows it at the original
     position: Backspace goes and the row gets its verdict. Once the person's edits or a call go
     into the input after the Space, a late Space is left as it is; terminal reports such as focus
-    or mouse edit nothing and keep it pending. A Space that never shows gets no key, and the row
-    is not probed again that run.
+    or mouse edit nothing and keep it pending. A Space that never shows gets no key. The row can
+    be probed again after the input changes or a new run starts.
   - An open synchronized update cannot authorize a write. A resize clears pending approval so an
     unissued key uses the new box. An unissued Space that loses its box is withdrawn, and the row
     can still be probed when the ordinary box returns. Backspace needs a complete frame drawn after
     Space that shows the verified input position and the space, with no question, menu or
     intervening external edit. The probe checks that Backspace restored the input before offering
     delivery.
-    An unread draw or menu supplies no authority to erase. New output sends an unissued erase
-    back to the actor for a fresh reading of the available prefix. The row's verdict stays with
-    this run.
+    New output sends an unissued erase back to the actor for a fresh reading of the available
+    prefix. Any contradictory complete frame after Space discards the hint verdict for this
+    probe, including an intermediate frame in the prefix. The original text shifted by Space can
+    prove a draft from the first paint, before a step can recognize a hint. The final reading still
+    determines whether Backspace can erase its Space.
+    A blank paint on the same line with the caret one cell past the written Space's starting
+    caret reads unknown until restoration. The typist leaves unrelated empty readings alone.
+    A person's edit or a key call clears remembered verdicts. An interrupted probe supplies no
+    new verdict for the edited input.
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)`. The actor uses
@@ -432,7 +489,11 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 
 - **Owns:** the viewers and those waiting for their first snapshot, each shared viewer's capacity,
   the bytes queued for each, the redraws and exits they are owed, and the signal that drops a viewer too far behind.
-- **Keeps:** At most 1 MiB of output waits for a viewer; past that it is marked behind and later gets one redraw instead. Snapshots and redraws wait for a synchronized update to end. A viewer behind gets its redraw before the exit. When the new terminal is installed on resume, a viewer still over 1 MiB is dropped and its client told to reconnect. `Removed` comes last.
+- **Keeps:** A viewer is marked behind when adding an incremental update would push its queue past 1 MiB. It later gets one
+  complete redraw, which can exceed that threshold (TERM-34). Parsed output is packaged for delivery while there are admitted
+  viewers. Waiting viewers start with a snapshot (TERM-33). Snapshots and redraws wait for a synchronized update to end. A viewer
+  behind gets its redraw before the exit. When the new terminal is installed on resume, a viewer still behind with more than
+  1 MiB queued is disconnected so its client can reconnect (TERM-35). `Removed` comes last.
 - **Never does:** change the screen; read the terminal; decide when the exit goes out.
 - **Interface:** the actor: `new()`, `request(ViewerRequest)`, `admit(&Screen, exit, process)`, `remove(viewer)`, `show(&ParsedOutput)`, `redraw_all()`, `catch_up(&Screen, exit) -> bool`, `send_exit(&Screen, exit)`, `finish_run(&Screen, exit)`, `finish(&Screen, exit)`, `is_watched()`, `is_behind()`. The server's screen watches: `viewer_channel()`, `ViewerReceiver::{recv, stalled}`, `ViewerSnapshot`, `ViewerChange`.
 
@@ -482,8 +543,9 @@ The tool startup has two parts, the same for every rule with `ReadyTools`.
 - **Recovery that waits for a redraw the CLI never gives.** Idle Muse Code (`be1f47d1c`) and Oh My Pi (`28479902e`)
   took no messages after a restart or takeover until someone attached or a new prompt came, because the gate waited
   for a whole live redraw of the input row.
-- **A probe space left behind.** Kiro kept a probe space in its input after working (fixed in PR2, `e0b958694`,
+- **A probe space left behind.** Kiro kept a probe space in its input after working (fixed in 0.0.2, `e0b958694`,
   `d0ff6a99c`): the probe now follows an input that moves between rows.
-- **Long pastes that stayed in the box.** A 40-line paste stayed in Kiro's and Muse Code's input boxes: Kiro's
-  focus-out response restored only the cursor before its disclosure, and Muse Code counts each tab as four spaces in
-  its paste marker. See the [delivery fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition).
+- **Long pastes that stayed in the box.** A 40-line paste stayed in Kiro's and Muse Code's input boxes: Kiro's focus-out
+  response restored only the cursor before its disclosure, and Muse Code counts each tab as four spaces in its paste
+  marker ([FW-70](../changes/0.0.2.md#fw-70--submit-a-long-paste-after-a-focus-report),
+  [FW-71](../changes/0.0.2.md#fw-71--count-tabs-as-four-spaces-in-muse-code-paste-summaries)).

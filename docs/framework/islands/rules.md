@@ -182,6 +182,9 @@ read every rule file, so a release never carries one that fails its checks.
   Both use `wire_managed` to configure the CLI's connection to Facade API v1's MCP entry point.
   Each composes `launch_notes` from the options, environment, and configuration it added.
   The Daemon adds its file and environment changes and records confirmed startup answers.
+  `CommandLine::launch_checks` validates the composed settings. The daemon then passes the resolved command
+  to `LaunchChecks::check_program`, which applies CLI-specific refusal rules with Base's platform checks
+  before launch files are written or the keeper starts the program (ARCH-6, START-21, START-30).
   These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
@@ -529,8 +532,8 @@ sign-in, sessions, trust and memory with it. The run's instructions go in `--rul
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
 session's ID and gives it with `-s` (`session.capture: launch`); a resume uses `--resume`. Grok Build
-replaces its first MCP connection when it opens the session; its rule enables startup reconnect
-tracking (`reconnects_on_startup`).
+replaces its first MCP connection when it starts working. Its rule enables the first catalog's 500 ms
+reconnect grace (`reconnects_on_startup`, START-46).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
 session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
@@ -567,17 +570,18 @@ legacy `facade-<16 hex>` session can resume with the shared agent (START-60). A 
 chosen by the person keeps its own configuration and tools.
 
 `mod.rs` selects the wiring for each CLI. `servers` and `run_tools` build the run's server entry
-and tool configuration; `servers` also builds, on every system, the launcher of a server entry that
-holds no run's identity, which takes the run's credential from `FACADE_RUN_TOKEN` in the CLI's
-environment and, where the credential is required, starts no relay without one of the run's form:
-Antigravity's plugin, which each run loads from its own private folder, and the project entry the
-runs in a folder share. `project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON
-file, the common server (`shared_server`) and the project's file check as a launch is composed
-(`ProjectEntry::checked_in`). `conflicts` checks for the
-person's own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse
-Code `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks,
-`plugin` builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project
-entries and import checks, and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs of hooks.
+and tool configuration. A server entry with no run identity gets its credential through
+`FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `servers` builds the shell launcher for
+Antigravity's private plugin and for Unix shared entries. `ProjectEntry::shared` points Windows
+shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes their
+0.0.3 PowerShell form from this Facade home.
+`project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON file and the project's
+file check as a launch is composed (`ProjectEntry::checked_in`). `conflicts` checks for the person's
+own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse Code
+`-c hooks=` with the run's settings. `session_report` builds session-reporting hooks, `plugin`
+builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project entries and
+import checks, and `config_files` locates a CLI's settings. `hook` defines the inputs and outputs
+of hooks.
 
 ### Change guide
 
@@ -601,11 +605,12 @@ Read the code in this order:
 
 ### Pitfalls
 
-The [November fixes](../quality/fixes-2026-11.md) list many rule changes per CLI. The kinds that recur:
+The [change register](../changes/README.md) records many rule changes per CLI. The kinds that recur:
 
 - **A screen the rule had not seen.** A new footer variant, animation frame or mode (Copilot's Plan and Autopilot,
   Copilot's working labels and binary size units) read as unknown or as a draft, so delivery waited
-  ([fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition)).
+  ([FW-49](../changes/0.0.1.md#fw-49--deliver-to-an-empty-input-box-while-the-cli-works),
+  [FW-58](../changes/0.0.2.md#fw-58--read-copilots-plan-and-autopilot-editors-and-startup-waits)).
 - **A menu without a wait kind.** Claude Code's first-run text style picker and login menu read as menus without a
   wait kind, so a start waited with no notice; both now carry one (`eac4a3b4d`). Another CLI that stops at startup on
   such a menu still waits without a notice.

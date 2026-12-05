@@ -66,12 +66,29 @@ fn permanent(error: impl Into<anyhow::Error>) -> ConnectFailure {
 
 /// Connects to the daemon within one attempt, starting Facade Framework where nothing answers.
 pub(super) fn connect_or_start() -> anyhow::Result<DaemonClient> {
-    first_connection(None).map_err(unreachable)
+    shell_connection(None)
 }
 
 /// Connects or starts Facade Framework within the command's total deadline.
 pub(super) fn connect_or_start_until(until: Instant) -> anyhow::Result<DaemonClient> {
-    first_connection(Some(until)).map_err(unreachable)
+    shell_connection(Some(until))
+}
+
+/// Opens the local connection used by SSH administration, whose stderr goes to a peer.
+pub(super) fn connect_or_start_for_ssh() -> anyhow::Result<DaemonClient> {
+    first_connection(None).map_err(unreachable)
+}
+
+fn shell_connection(deadline: Option<Instant>) -> anyhow::Result<DaemonClient> {
+    let client = first_connection(deadline).map_err(unreachable)?;
+    report_project_restore_warnings(&client);
+    Ok(client)
+}
+
+pub(super) fn report_project_restore_warnings(client: &DaemonClient) {
+    for warning in &client.hello_result.project_restore_warnings {
+        eprintln!("{warning}");
+    }
 }
 
 fn first_connection(deadline: Option<Instant>) -> Result<DaemonClient, ConnectFailure> {

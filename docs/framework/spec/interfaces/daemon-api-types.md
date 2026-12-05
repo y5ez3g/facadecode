@@ -81,6 +81,7 @@ guide says.
 | | `agent` | `AgentInfo` | yes |  |
 | | `has_rule` | `boolean` | yes |  |
 | | `session_name` | `string` | no |  |
+| | `stop_pending` | `boolean` | no | DAPI-11, DAPI-13: The holder has accepted a stop of this run. |
 | <a id="agentmachinestate"></a>`AgentMachineState` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `state` | `AgentSyncState` | yes |  |
@@ -121,6 +122,9 @@ guide says.
 | | `kind` | `AttachmentKind` | yes |  |
 | | `machine_id` | `string` | yes |  |
 | <a id="attachmentkind"></a>`AttachmentKind` | | `'shell' \| 'vs_code'` | |  |
+| <a id="batchstopaccepted"></a>`BatchStopAccepted` | | object | | DAPI-21: The complete admission result, including exits already confirmed by older peers. |
+| | `items` | `StopAcceptedItem[]` | yes |  |
+| | `machines` | `MachineQuery[]` | no |  |
 | <a id="batchstopresult"></a>`BatchStopResult` | | object | |  |
 | | `items` | `StopItem[]` | yes |  |
 | | `machines` | `MachineQuery[]` | no |  |
@@ -224,6 +228,7 @@ guide says.
 | | `topics` | `string[]` | yes |  |
 | | `keeper` | `KeeperInfo` | no |  |
 | | `machine` | `MachineHelloResult` | no |  |
+| | `project_restore_warnings` | `string[]` | no |  |
 | <a id="hiddenrows"></a>`HiddenRows` | | object | | Rows of a draft scrolled out of the CLI's input, as the CLI marks them. |
 | | `above` | `number` | yes | Rows hidden above the visible input, or 1 where the CLI marks hidden rows without counting them. |
 | | `below` | `number` | yes | Rows hidden below the visible input, or 1 where the CLI marks hidden rows without counting them. |
@@ -521,6 +526,9 @@ guide says.
 | <a id="startoutcome"></a>`StartOutcome` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `prompt` | `PromptOutcome` | yes |  |
+| <a id="startqueuedparams"></a>`StartQueuedParams` | | object | | START-63: the pending launch with this RPC ID is waiting for a slot on its destination. |
+| | `id` | `number` | yes | The pending start or resume's ID on this connection. |
+| | `limit` | `number` | yes | The simultaneous startup limit on its destination machine. |
 | <a id="startresult"></a>`StartResult` | | object | |  |
 | | `agent` | `AgentInfo` | yes |  |
 | | `prompt` | `Message` | no |  |
@@ -529,7 +537,7 @@ guide says.
 | | `repeated` | `boolean` | no |  |
 | <a id="statedetail"></a>`StateDetail` | | object | | More about an agent's state. |
 | | `kind` | `WaitKind` | no | What the CLI waits for, on `waiting_for_you`. |
-| | `text` | `string` | no | The CLI's own words where it gave any, on `waiting_for_you` and on an `error` the CLI reported. Untrusted text on one line. |
+| | `text` | `string` | no | The CLI's words on a wait or error, or Facade's explanation of its startup error. Untrusted text on one line. |
 | | `how` | `HowEnded` | no | How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework did not stop it; `exit.reason` says what is known. |
 | | `reason` | `StateReason` | no | Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an `error` it found: a start that showed nothing, or tools the CLI cannot use. |
 | <a id="statereason"></a>`StateReason` | | `'not_shown' \| 'asked' \| 'taken_back' \| 'unrecognized' \| 'not_ready' \| 'tools_unavailable'` | | Why nothing shows what an agent's CLI is doing, or what Facade Framework found wrong with it. |
@@ -543,6 +551,10 @@ guide says.
 | | `keeper_pid` | `number` | no |  |
 | | `agent_count` | `number` | yes |  |
 | | `machines` | `MachineQuery[]` | yes |  |
+| <a id="stopaccepteditem"></a>`StopAcceptedItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } \| { readonly status: 'ended'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |
+| <a id="stopacceptedparams"></a>`StopAcceptedParams` | | object | | DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. |
+| | `id` | `number` | yes | The original stop's ID on this connection. |
+| | `result` | `BatchStopAccepted` | yes |  |
 | <a id="stopargs"></a>`StopArgs` | | object | |  |
 | | `selection` | `StopSelection` | yes |  |
 | <a id="stopitem"></a>`StopItem` | | `{ readonly target: string \| AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } \| { readonly status: 'failed'; readonly error: ErrorBody } \| { readonly status: 'skipped' })` | |  |

@@ -16,15 +16,17 @@
 //! cannot be read at all is logged and skipped, and its ID still keeps the run, screen files and
 //! session files that go with it from cleanup. A database that cannot be read stops the start.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(test)]
 use facade_base::model::machine::WindowDescription;
 use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
-use facade_base::{files, settings};
+use facade_base::{files, settings, unix_process};
 use facade_base::{model::machine::WindowRef, model::message::Message};
 use facade_rules::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
@@ -37,18 +39,21 @@ mod integrations;
 mod machines;
 mod membership;
 mod messages;
+mod native_relays;
 mod windows;
 
 pub(crate) use guests::{GuestRecord, GuestTable};
+pub(crate) use machines::MachineObservation;
 pub(crate) use messages::{
     CleanupProgress, CommandRequest, DraftDigest, DraftProof, Gone, InboxPage, Kept, KeptMessage,
     KeptPaste, MessageTable, PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
 };
+pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -182,6 +187,49 @@ pub(crate) struct LaunchDetails {
     pub(crate) session_name: Option<String>,
 }
 
+/// The SQL projection keeps the launch options encoded until the connection is unlocked.
+struct StoredLaunchDetails {
+    started_at: Option<String>,
+    source: Option<CreationSource>,
+    options: Option<String>,
+    session_name: Option<String>,
+}
+
+impl StoredLaunchDetails {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        let source: Option<String> = row.get(1)?;
+        let creator: Option<String> = row.get(3)?;
+        let start_window: Option<String> = row.get(4)?;
+        let start_machine: Option<String> = row.get(5)?;
+        let source = match source.as_deref() {
+            Some("agent") => Some(CreationSource::Agent),
+            Some("command_line") => Some(CreationSource::CommandLine),
+            Some("vs_code") => Some(CreationSource::VsCode),
+            None if creator.is_some() => Some(CreationSource::Agent),
+            None if start_window.is_some() => Some(CreationSource::VsCode),
+            None if start_machine.is_some() => Some(CreationSource::CommandLine),
+            _ => None,
+        };
+        Ok(Self {
+            started_at: row.get(0)?,
+            source,
+            options: row.get(2)?,
+            session_name: row.get::<_, Option<String>>(6).ok().flatten(),
+        })
+    }
+
+    fn decode(self) -> LaunchDetails {
+        LaunchDetails {
+            started_at: self.started_at,
+            source: self.source,
+            options: self
+                .options
+                .and_then(|data| serde_json::from_str(&data).ok()),
+            session_name: self.session_name,
+        }
+    }
+}
+
 /// The run identity retained for a reconnecting relay. It is never part of an agent view.
 pub(crate) struct RelayRunRecord {
     pub(crate) process: ProcessIdentity,
@@ -209,6 +257,10 @@ pub(crate) struct OpenedStore {
 /// `facade.db`, with its one connection.
 pub(crate) struct Store {
     connection: Mutex<Connection>,
+    native_relay_scope: Option<String>,
+    legacy_relay_cutoff: Option<String>,
+    #[cfg(test)]
+    connection_locks: AtomicUsize,
 }
 
 impl Store {
@@ -276,30 +328,32 @@ impl Store {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(unreadable)?;
-        // The store sets its connection's page-cache target (ARCH-3).
-        #[cfg(any(windows, feature = "perf"))]
-        {
-            let cache_kib = cfg!(windows).then_some(128);
-            #[cfg(feature = "perf")]
-            let cache_kib = {
-                let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
-                anyhow::ensure!(
-                    measured.is_none_or(|kib| kib > 0),
-                    "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
-                );
-                measured.or(cache_kib)
-            };
-            if let Some(kib) = cache_kib {
-                connection
-                    .pragma_update(None, "cache_size", -kib)
-                    .map_err(unreadable)?;
-            }
-        }
+        // The store sets the same page-cache target on every platform (ARCH-3, STORE-2).
+        let cache_kib = 2_000;
+        #[cfg(feature = "perf")]
+        let cache_kib = {
+            let measured: Option<i32> = super::perf_number("FACADE_PERF_SQLITE_CACHE_KIB")?;
+            anyhow::ensure!(
+                measured.is_none_or(|kib| kib > 0),
+                "FACADE_PERF_SQLITE_CACHE_KIB must be positive"
+            );
+            measured.unwrap_or(cache_kib)
+        };
+        connection
+            .pragma_update(None, "cache_size", -cache_kib)
+            .map_err(unreadable)?;
         if !has_tables {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
         }
-        migrate(&mut connection, || {
+        let native_relay_scope = unix_process::birth_scope().ok();
+        let cutoff = (!held.is_empty())
+            .then(unix_process::own_identity)
+            .and_then(Result::ok);
+        let legacy_relays = native_relay_scope
+            .as_deref()
+            .zip(cutoff.as_ref().map(|process| process.birth.as_str()));
+        migrate(&mut connection, legacy_relays, || {
             settings::read().unwrap_or_else(|error| {
                 log(
                     "warn",
@@ -309,6 +363,10 @@ impl Store {
             })
         })
         .map_err(|err| anyhow::anyhow!("could not migrate {}: {err}", path.display()))?;
+        let legacy_relay_cutoff = match &native_relay_scope {
+            Some(scope) => native_relays::legacy_cutoff(&connection, scope).map_err(unreadable)?,
+            None => None,
+        };
         let (machine_id, machine_name) = connection
             .query_row(
                 "SELECT machine_id, name FROM machine WHERE singleton = 1",
@@ -320,6 +378,10 @@ impl Store {
         Ok(OpenedStore {
             store: Arc::new(Store {
                 connection: Mutex::new(connection),
+                native_relay_scope,
+                legacy_relay_cutoff,
+                #[cfg(test)]
+                connection_locks: AtomicUsize::new(0),
             }),
             machine_id,
             machine_name,
@@ -328,13 +390,20 @@ impl Store {
         })
     }
 
+    fn lock_connection(&self) -> MutexGuard<'_, Connection> {
+        let connection = self.connection.lock().unwrap();
+        #[cfg(test)]
+        self.connection_locks.fetch_add(1, Ordering::Relaxed);
+        connection
+    }
+
     /// Runs `work` in one transaction and commits it. Blocks.
     fn transaction<T>(
         &self,
         what: impl FnOnce() -> String,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let mut connection = self.connection.lock().unwrap();
+        let mut connection = self.lock_connection();
         let done = connection.transaction().and_then(|transaction| {
             let value = work(&transaction)?;
             let committing = facade_base::perf_now!();
@@ -354,7 +423,7 @@ impl Store {
         what: impl FnOnce() -> String,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> anyhow::Result<T> {
-        let connection = self.connection.lock().unwrap();
+        let connection = self.lock_connection();
         // A measurement build counts a statement that changed rows as a commit, timed with it.
         #[cfg(feature = "perf")]
         let (changes, began) = (connection.total_changes(), facade_base::perf::now_ns());
@@ -639,33 +708,49 @@ impl Store {
 
         let details = self.with(
             || format!("read the launch details of {agent_id}"),
-            |connection| connection.query_row(
-                "SELECT started_at, creation_source, launch_options, creator, start_window_id, start_machine_id, session_name FROM agents WHERE agent_id = ?1",
-                [agent_id],
-                |row| {
-                    let source: Option<String> = row.get(1)?;
-                    let creator: Option<String> = row.get(3)?;
-                    let start_window: Option<String> = row.get(4)?;
-                    let start_machine: Option<String> = row.get(5)?;
-                    let source = match source.as_deref() {
-                        Some("agent") => Some(CreationSource::Agent),
-                        Some("command_line") => Some(CreationSource::CommandLine),
-                        Some("vs_code") => Some(CreationSource::VsCode),
-                        None if creator.is_some() => Some(CreationSource::Agent),
-                        None if start_window.is_some() => Some(CreationSource::VsCode),
-                        None if start_machine.is_some() => Some(CreationSource::CommandLine),
-                        _ => None,
-                    };
-                    Ok(LaunchDetails {
-                        started_at: row.get(0)?,
-                        source,
-                        options: row.get::<_, Option<String>>(2)?.and_then(|data| serde_json::from_str(&data).ok()),
-                        session_name: row.get::<_, Option<String>>(6).ok().flatten(),
-                    })
-                },
-            ).optional(),
+            |connection| {
+                connection
+                    .query_row(
+                        "SELECT started_at, creation_source, launch_options, creator, start_window_id,
+                                start_machine_id, session_name FROM agents WHERE agent_id = ?1",
+                        [agent_id],
+                        StoredLaunchDetails::read,
+                    )
+                    .optional()
+            },
         )?;
-        Ok(details.unwrap_or_default())
+        Ok(details.map(StoredLaunchDetails::decode).unwrap_or_default())
+    }
+
+    /// Reads the selected agents' committed launch details in one SQLite snapshot. Blocks.
+    /// A single JSON parameter keeps the query independent of SQLite's parameter limit.
+    pub(crate) fn launch_details_for(
+        &self,
+        agent_ids: &[&str],
+    ) -> anyhow::Result<HashMap<String, LaunchDetails>> {
+        if agent_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids = serde_json::to_string(agent_ids)?;
+        let rows = self.with(
+            || "read the selected agents' launch details".to_owned(),
+            |connection| {
+                let mut query = connection.prepare_cached(
+                    "SELECT started_at, creation_source, launch_options, creator, start_window_id,
+                            start_machine_id, session_name, agent_id FROM agents
+                     WHERE agent_id IN (SELECT value FROM json_each(?1))",
+                )?;
+                query
+                    .query_map([ids], |row| {
+                        Ok((row.get(7)?, StoredLaunchDetails::read(row)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            },
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, details)| (id, details.decode()))
+            .collect())
     }
 
     pub(crate) fn launch_command(&self, agent_id: &str) -> anyhow::Result<Option<String>> {
@@ -686,7 +771,8 @@ impl Store {
         )
     }
 
-    /// Commits the session an agent's CLI reported; nothing once the record is deleted. Blocks.
+    /// Commits the session an agent's CLI reported. A different session needs its own name
+    /// (DAPI-17). Blocks.
     pub(crate) fn record_session(
         &self,
         agent_id: &str,
@@ -700,7 +786,9 @@ impl Store {
             || format!("save the session of {agent_id}"),
             |connection| {
                 connection.execute(
-                    "UPDATE agents SET session = ?1 WHERE agent_id = ?2",
+                    "UPDATE agents SET session = ?1, \
+                     session_name = CASE WHEN session IS NOT ?1 THEN NULL ELSE session_name END \
+                     WHERE agent_id = ?2",
                     params![session, agent_id],
                 )
             },
@@ -708,20 +796,23 @@ impl Store {
         Ok(())
     }
 
-    /// Saves the native session name Facade read for an agent, or none; true where it changed.
-    /// Nothing once the record is deleted. Blocks. (DAPI-17, DAPI-22)
+    /// Saves the native name only while the record still holds the session that was read.
+    /// Returns true where the name changed. Blocks. (DAPI-17, DAPI-22)
     pub(crate) fn record_session_name(
         &self,
         agent_id: &str,
+        session: &str,
         name: Option<&str>,
+        only_missing: bool,
     ) -> anyhow::Result<bool> {
         let changed = self.with(
             || format!("save the session name of {agent_id}"),
             |connection| {
                 connection.execute(
                     "UPDATE agents SET session_name = ?1 \
-                     WHERE agent_id = ?2 AND session_name IS NOT ?1",
-                    params![name, agent_id],
+                     WHERE agent_id = ?2 AND session = ?3 AND session_name IS NOT ?1 \
+                       AND (NOT ?4 OR session_name IS NULL)",
+                    params![name, agent_id, session, only_missing],
                 )
             },
         )?;
@@ -823,6 +914,10 @@ impl Store {
         GuestTable::new(self.clone())
     }
 
+    pub(crate) fn native_relay_table(self: &Arc<Self>) -> NativeRelayTable {
+        NativeRelayTable::new(self.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn window_table(self: &Arc<Self>) -> WindowTable {
         WindowTable::new(self.clone())
@@ -844,10 +939,41 @@ impl Store {
     pub(crate) fn in_memory() -> Arc<Store> {
         let mut connection = Connection::open_in_memory().unwrap();
         initialize(&mut connection, &[]).unwrap();
-        migrate(&mut connection, settings::Settings::default).unwrap();
+        migrate(&mut connection, None, settings::Settings::default).unwrap();
         Arc::new(Store {
             connection: Mutex::new(connection),
+            native_relay_scope: unix_process::birth_scope().ok(),
+            legacy_relay_cutoff: None,
+            connection_locks: AtomicUsize::new(0),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count_selects(&self) -> Arc<AtomicUsize> {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+        let selects = Arc::new(AtomicUsize::new(0));
+        let counted = selects.clone();
+        self.connection
+            .lock()
+            .unwrap()
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event
+                        && sql.trim_start().starts_with("SELECT ")
+                    {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                    }
+                }),
+            )
+            .unwrap();
+        selects
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection_locks(&self) -> usize {
+        self.connection_locks.load(Ordering::Relaxed)
     }
 }
 
@@ -1033,6 +1159,7 @@ fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<
 /// already live in their own tables and remain the source for the legacy lookup.
 fn migrate(
     connection: &mut Connection,
+    legacy_relays: Option<(&str, &str)>,
     read_settings: impl FnOnce() -> settings::Settings,
 ) -> anyhow::Result<()> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -1081,6 +1208,11 @@ fn migrate(
         // DAPI-17, DAPI-22: the native session name Facade last read. A new store runs this
         // step too, after `initialize`, so new and migrated stores have the same table.
         transaction.execute("ALTER TABLE agents ADD COLUMN session_name TEXT", [])?;
+    }
+    if version < 9 {
+        // STORE-4, SEC-25: 0.0.3 used schema 8 and kept native bindings in memory. Only that
+        // migration can open the compatibility window, in the same transaction as the schema.
+        native_relays::add_table(&transaction, legacy_relays.filter(|_| version == 8))?;
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -1334,6 +1466,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_store_opens_with_the_shared_page_cache_target() {
+        let framework = framework("cache-target");
+        let opened = Store::open(&framework, &[]).unwrap();
+        let cache_kib: i32 = opened
+            .store
+            .connection
+            .lock()
+            .unwrap()
+            .pragma_query_value(None, "cache_size", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            cache_kib, -2_000,
+            "STORE-2: one cache target on every platform"
+        );
+    }
+
+    #[test]
     fn records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice() {
         let framework = framework("reopen");
         let opened = Store::open(&framework, &[]).unwrap();
@@ -1567,7 +1716,7 @@ pub(crate) mod tests {
             )
             .unwrap();
         membership::insert(&connection, &old.agent_id, &old.windows).unwrap();
-        migrate(&mut connection, || {
+        migrate(&mut connection, None, || {
             settings::parse(
                 r#"{"clis":{"claude":{"model":"sonnet","effort":"high","args":["--verbose"]}}}"#,
                 "facade.json",
@@ -1575,7 +1724,7 @@ pub(crate) mod tests {
             .unwrap()
         })
         .unwrap();
-        migrate(&mut connection, || {
+        migrate(&mut connection, None, || {
             panic!("a migrated store must keep its saved options")
         })
         .unwrap();
@@ -1815,7 +1964,7 @@ pub(crate) mod tests {
     }
 
     /// STORE-4, STORE-15, DAPI-17: a store Facade Framework 0.0.2 wrote (`user_version` 7, from
-    /// `framework/tests/tests/fixtures/store-v7.sql`) migrates to 8 and gains a null
+    /// `framework/tests/tests/fixtures/store-v7.sql`) migrates and gains a null
     /// `agents.session_name`; its rows stay, and its layout is a new store's.
     #[test]
     fn a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store() {
@@ -1856,10 +2005,10 @@ pub(crate) mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!((version, unnamed), (8, 1));
+        assert_eq!((version, unnamed), (SCHEMA_VERSION, 1));
         drop(db);
 
-        let new = framework("v8-session-name");
+        let new = framework("new-session-name");
         drop(Store::open(&new, &[]).unwrap());
         let migrated = layout(&old.join(FILE_NAME));
         assert!(
@@ -1875,28 +2024,38 @@ pub(crate) mod tests {
     /// and a write that changes nothing says so.
     #[test]
     fn a_session_name_is_kept_with_its_record_across_a_reopen() {
+        const SESSION: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
         let framework = framework("session-name");
         let store = Store::open(&framework, &[]).unwrap().store;
         store.insert(&record("a1")).unwrap();
+        store.record_session("a1", Some(SESSION)).unwrap();
         assert_eq!(store.launch_details("a1").unwrap().session_name, None);
         assert!(
             store
-                .record_session_name("a1", Some("Fix the login page"))
+                .record_session_name("a1", SESSION, Some("Fix the login page"), false)
                 .unwrap()
         );
         assert!(
             !store
-                .record_session_name("a1", Some("Fix the login page"))
+                .record_session_name("a1", SESSION, Some("Fix the login page"), false)
                 .unwrap()
         );
-        assert!(!store.record_session_name("a9", Some("No record")).unwrap());
+        assert!(
+            !store
+                .record_session_name("a9", SESSION, Some("No record"), false)
+                .unwrap()
+        );
         drop(store);
         let store = Store::open(&framework, &[]).unwrap().store;
         assert_eq!(
             store.launch_details("a1").unwrap().session_name.as_deref(),
             Some("Fix the login page")
         );
-        assert!(store.record_session_name("a1", None).unwrap());
+        assert!(
+            store
+                .record_session_name("a1", SESSION, None, false)
+                .unwrap()
+        );
         assert_eq!(store.launch_details("a1").unwrap().session_name, None);
     }
 }

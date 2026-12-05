@@ -1,0 +1,15 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 8
+[?9001h
+output 137
+[?2026h[2J[?25h[1;1HQA OWNED CONSOLE[27;1H› [2mAsk Codex to do anything[0m[29;3Htest-model low · /isolated/work[27;3H[?2026l
+output 175
+[?2026h[2J[?25h[1;1HQA OWNED CONSOLE[26;1H› 📨 Message m1 from command line[27;1H  W244_STRICT_ECHOED_ANSWER x[29;3Htest-model low · /isolated/work[27;30H[?2026l
+output 174
+[?2026h[2J[?25h[1;1HQA OWNED CONSOLE[26;1H› 📨 Message m1 from command line[27;1H  W244_STRICT_ECHOED_ANSWER [29;3Htest-model low · /isolated/work[27;29H[?2026l
+output 16
+[?1004l[?9001l

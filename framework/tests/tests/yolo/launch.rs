@@ -594,6 +594,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
                 || record(&home, &person)["session"] == SESSION
             ));
             home.run_facade_ok(&["stop", &person]);
+            home.wait_for_agent_end(&person);
         }
 
         if name == "matching" {
@@ -783,6 +784,7 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
     ));
     let first = record(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
 
     let mut foreground = TestTerminal::spawn(
         home.command(&test_binaries().facade)

@@ -265,7 +265,8 @@ Options
         path: "status",
         intro: r#"Show Facade Framework or agent status.
 
-Without arguments, wakes Facade Framework and saved machines and lists the CLIs each can start.
+Without arguments, shows this machine and your saved machines, and the CLIs
+each can start. Starts Facade Framework on them if it is not running.
 Pass an agent to inspect its state, working directory, and launch details."#,
         usage: r#"Usage: facade status [AGENT]"#,
         examples: r#"  facade status
@@ -305,7 +306,10 @@ installs a dedicated Facade Framework SSH key when needed for passwordless recon
 and installs or upgrades Facade Framework on the remote machine. Put Facade Framework options
 before SSH options and destination; everything after is passed to ssh. Pass
 '--bidirectional' to also authorize and save a return connection from that
-machine back to this machine."#,
+machine back to this machine.
+
+If a saved machine's address changes, run this command again with the new
+address. If you used '--home' the first time, use it again."#,
         usage: r#"Usage: facade machine add [OPTIONS] <SSH_ARGS>..."#,
         examples: r#"  facade machine add devbox
   facade machine add user@10.0.0.5
@@ -324,11 +328,9 @@ Options
         intro: r#"Connect to a remote machine temporarily over SSH.
 
 Keeps the connection open while this command runs (press Ctrl+C to
-disconnect) without saving it. Runs SSH in this terminal and uses the Facade
-Framework build the remote machine has; it installs and upgrades nothing. Where
-that home has no Facade Framework, it fails and names the 'facade machine add'
-command that installs it. Put '--home' before SSH options and destination;
-everything after is passed to ssh."#,
+disconnect) without saving it. Runs SSH in this terminal. Does not install or
+upgrade Facade Framework; use 'facade machine add' for that. Put '--home' before
+SSH options and destination; everything after is passed to ssh."#,
         usage: r#"Usage: facade machine connect [--home <PATH>] <SSH_ARGS>..."#,
         examples: r#"  facade machine connect devbox
   facade machine connect -p 2222 user@devbox"#,

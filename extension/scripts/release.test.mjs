@@ -425,8 +425,15 @@ function disposableRelease(t, { legacy = false, split = false, product = 'extens
 	record('framework/Cargo.toml', withWorkspaceVersion(git('show', 'HEAD:framework/Cargo.toml'), cargoVersion ?? frameworkVersion));
 	if (changelog !== undefined) record('extension/CHANGELOG.md', changelog);
 	const tree = pinned(['write-tree']);
-	const revision = pinned(['commit-tree', tree, '-m', 'Disposable release source']);
-	pinned(['update-ref', 'refs/tags/' + tag, revision]);
+	const commit = (message, ...parents) => pinned(['commit-tree', tree, '-m', message, ...parents.flatMap(parent => ['-p', parent])]);
+	const setRef = (ref, target) => pinned(target ? ['update-ref', ref, target] : ['update-ref', '-d', ref]);
+	const base = commit('Earlier release history');
+	const revision = commit('Disposable release source', base);
+	setRef('refs/tags/' + tag, revision);
+	if (product === 'framework') {
+		setRef(`refs/remotes/origin/release/framework-${version}`, revision);
+		setRef('refs/remotes/origin/main', revision);
+	}
 	const source = { revision, tree, run: '1234', attempt: '1' };
 	// A split Extension carries its declared Framework's release, built from another commit (DEV-14)
 	const build = `${frameworkVersion}+${split ? 'framework.' : ''}1700000000.${split && product === 'extension' ? 'f'.repeat(40) : revision}`;
@@ -468,13 +475,83 @@ function disposableRelease(t, { legacy = false, split = false, product = 'extens
 	const log = () => fs.readFileSync(logFile, 'utf8');
 	const writeNotes = notes => fs.writeFileSync(github, JSON.stringify({ ...state(), notes }));
 	const taggedContents = file => execFileSync('git', ['show', `${revision}:${file}`], { cwd: import.meta.dirname, env: gitEnv });
-	return { source, version, build, tag, oldVersion, inputs, mirror, release, marker, output, command, prepare, latest, log, state, writeNotes, taggedContents };
+	return { source, version, build, tag, oldVersion, inputs, mirror, release, marker, output, command, prepare, latest, log, state, writeNotes, taggedContents,
+		base, commit, setRef };
 }
 
 function checkExit(result, status, message) {
 	assert.equal(result.status, status, result.stdout + result.stderr);
 	if (message) assert.match(result.stderr, message);
 }
+
+test('REL-18 requires the version branch head for Framework prepare and draft recovery', t => {
+	const fixture = disposableRelease(t, { product: 'framework', split: true, companion: '0.0.3' });
+	const branch = `release/framework-${fixture.version}`;
+	const remote = `refs/remotes/origin/${branch}`;
+	const revision = fixture.source.revision;
+	const plan = () => fixture.command('build-needed', ['--mode', 'prepare']);
+	const recover = () => fixture.command('verify', ['--prepare']);
+	fixture.setRef(`refs/heads/${branch}`, revision);
+	fixture.setRef('refs/remotes/origin/release/framework-0.0.2', revision);
+	fixture.setRef(remote);
+	checkExit(plan(), 1, /Cannot read GitHub branch release\/framework-0\.0\.3/);
+	checkExit(fixture.prepare(), 1, /Cannot read GitHub branch release\/framework-0\.0\.3/);
+	assert.equal(fixture.state().created, false);
+
+	fixture.setRef(remote, revision);
+	const accepted = plan();
+	checkExit(accepted, 0);
+	assert.equal(accepted.stdout, 'true\n');
+	checkExit(fixture.command('github', ['--input-dir', fixture.inputs], { fault: 'draft-download-fails' }),
+		1, /disposable draft download failed/);
+	assert.equal(fixture.state().draft, true);
+
+	// The old tag is still an ancestor and has the same tree as the new branch head.
+	fixture.setRef(remote, fixture.commit('Advanced release branch', revision));
+	const before = fixture.log().length;
+	for (const attempt of [plan, fixture.prepare, recover]) {
+		checkExit(attempt(), 1, /must point to the head of release\/framework-0\.0\.3 to prepare/);
+	}
+	assert.doesNotMatch(fixture.log().slice(before), /^github release |^r2 put/m);
+	assert.equal(fixture.state().draft, true);
+
+	fixture.setRef(remote, revision);
+	checkExit(recover(), 0);
+	assert.equal(fixture.state().draft, false);
+});
+
+test('REL-23 checks Framework publish against GitHub main at planning, mirroring and promotion', t => {
+	const fixture = disposableRelease(t, { product: 'framework', split: true, companion: '0.0.3' });
+	const revision = fixture.source.revision;
+	const main = 'refs/remotes/origin/main';
+	const plan = () => fixture.command('build-needed', ['--mode', 'publish']);
+	const publishMirror = () => fixture.command('mirror', ['--mode', 'publish']);
+	fixture.setRef('refs/heads/main', revision);
+	fixture.setRef(main, fixture.base);
+	checkExit(fixture.prepare(), 0);
+	checkExit(fixture.command('mirror'), 0);
+	const manifest = fs.readFileSync(fixture.output, 'utf8').trim().split('=')[1];
+	const promote = () => fixture.command('promote', ['--manifest-digest', manifest]);
+	const other = fixture.commit('Other main work', fixture.base);
+	const before = fixture.log().length;
+	checkExit(plan(), 1, /must be reachable from main to publish/);
+	fixture.setRef(main, other);
+	for (const attempt of [plan, publishMirror, promote]) {
+		checkExit(attempt(), 1, /must be reachable from main to publish/);
+	}
+	assert.doesNotMatch(fixture.log().slice(before), /^github release |^r2 put/m);
+	assert.equal(fixture.state().prerelease, true);
+	assert.equal(fs.readFileSync(fixture.marker, 'utf8'), fixture.oldVersion + '\n');
+
+	fixture.setRef(main, fixture.commit('Merge the release', other, revision));
+	const merged = plan();
+	checkExit(merged, 0);
+	assert.equal(merged.stdout, 'false\n');
+	checkExit(publishMirror(), 0);
+	checkExit(promote(), 0);
+	assert.equal(fixture.latest(), fixture.tag);
+	assert.equal(fs.readFileSync(fixture.marker, 'utf8'), fixture.build + '\n');
+});
 
 test('the marked Framework line sorts after any legacy build and keeps date ordering within a version', () => {
 	const a = 'a'.repeat(40), b = 'b'.repeat(40);

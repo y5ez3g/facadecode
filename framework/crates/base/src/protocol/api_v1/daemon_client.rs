@@ -15,8 +15,10 @@ use crate::paths::{
 };
 
 use super::daemon::{
-    self, AgentSend, AgentStart, ChangedParams, ClientKind, ClosingParams, HANDOVER_TIME,
-    HelloParams, HelloResult, UnwatchParams, WatchEndedParams, WatchParams, WatchResult, methods,
+    self, AgentSend, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams,
+    ClientKind, ClosingParams, HANDOVER_TIME, HelloParams, HelloResult, StartQueuedParams,
+    StopAcceptedParams, StopArgs, UnwatchParams, WatchEndedParams, WatchParams, WatchResult,
+    methods,
 };
 use super::{
     ApiVersions, CallParams, EmptyResult, ErrorBody, NoArgs, Notification, Operation, Request,
@@ -157,6 +159,40 @@ impl DaemonClient {
         self.exchange(methods::CALL, &call_params::<O>(args)?)
     }
 
+    /// SHELL-13, DAPI-21: A complete acceptance ends the stop wait. Older peers send the exit.
+    pub fn call_stop(&mut self, args: StopArgs) -> anyhow::Result<BatchStopAccepted> {
+        let params = call_params::<AgentStop>(args)?;
+        loop {
+            let id = self.ask(methods::CALL, &params, None)?;
+            let answer = self.stop_answer(id);
+            if !matches!(&answer, Err(error) if upgrading(error)) || self.origin.is_none() {
+                return answer;
+            }
+            self.connect_again()?;
+        }
+    }
+
+    fn stop_answer(&mut self, id: u64) -> anyhow::Result<BatchStopAccepted> {
+        loop {
+            match self.next_call_frame(id, None)? {
+                ServerMessage::Response(response) => {
+                    return response_result::<BatchStopResult>(response).map(Into::into);
+                }
+                ServerMessage::Notification(notification) => {
+                    if notification.method == methods::STOP_ACCEPTED
+                        && let Ok(accepted) = serde_json::from_value::<StopAcceptedParams>(
+                            notification.params.clone(),
+                        )
+                        && accepted.id == id
+                    {
+                        return Ok(accepted.result);
+                    }
+                    self.unread.push_back(notification);
+                }
+            }
+        }
+    }
+
     /// Calls once on this connection within an absolute deadline, including partial socket
     /// transfers and closing acknowledgments. Discard the connection after a timeout because a
     /// request or response frame may be incomplete.
@@ -185,13 +221,39 @@ impl DaemonClient {
         O::Args: Clone,
     {
         let params = call_params::<O>(args)?;
+        self.repeat_exchange::<O>(&params, after_crash, None)
+    }
+
+    /// START-63: runs a start or resume and reports when this request waits for a slot.
+    pub fn call_reporting_start<O: Operation>(
+        &mut self,
+        args: O::Args,
+        queued: impl FnOnce(u32),
+    ) -> anyhow::Result<O::Result> {
+        let params = call_params::<O>(args)?;
+        let mut queued = Some(queued);
+        let mut report = |limit| {
+            if let Some(queued) = queued.take() {
+                queued(limit);
+            }
+        };
+        self.repeat_exchange::<O>(&params, false, Some(&mut report))
+            .map(|(result, _)| result)
+    }
+
+    fn repeat_exchange<O: Operation>(
+        &mut self,
+        params: &CallParams,
+        after_crash: bool,
+        mut queued: Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<(O::Result, bool)> {
         let can_repeat = [AgentStart::NAME, AgentSend::NAME].contains(&O::NAME)
             && params
                 .args
                 .get("request_id")
                 .and_then(Value::as_str)
                 .is_some_and(|id| !id.is_empty());
-        match self.exchange(methods::CALL, &params) {
+        match self.exchange_reporting(methods::CALL, params, &mut queued) {
             Ok(result) => Ok((result, false)),
             Err(error)
                 if error.is::<Cut>()
@@ -200,7 +262,10 @@ impl DaemonClient {
                     && (after_crash || self.closing.is_some()) =>
             {
                 self.connect_again()?;
-                Ok((self.exchange(methods::CALL, &params)?, true))
+                Ok((
+                    self.exchange_reporting(methods::CALL, params, &mut queued)?,
+                    true,
+                ))
             }
             Err(error) => Err(error),
         }
@@ -325,9 +390,18 @@ impl DaemonClient {
         method: &str,
         params: &impl Serialize,
     ) -> anyhow::Result<T> {
+        self.exchange_reporting(method, params, &mut None)
+    }
+
+    fn exchange_reporting<T: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: &impl Serialize,
+        queued: &mut Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<T> {
         loop {
             let id = self.ask(method, params, None)?;
-            let answer = self.answer_to(id, None);
+            let answer = self.answer_reporting(id, None, queued);
             if !matches!(&answer, Err(error) if upgrading(error)) || self.origin.is_none() {
                 return answer;
             }
@@ -355,10 +429,44 @@ impl DaemonClient {
         id: u64,
         until: Option<Instant>,
     ) -> anyhow::Result<T> {
+        self.answer_reporting(id, until, &mut None)
+    }
+
+    fn answer_reporting<T: DeserializeOwned>(
+        &mut self,
+        id: u64,
+        until: Option<Instant>,
+        queued: &mut Option<&mut dyn FnMut(u32)>,
+    ) -> anyhow::Result<T> {
+        loop {
+            match self.next_call_frame(id, until)? {
+                ServerMessage::Response(response) => return response_result(response),
+                ServerMessage::Notification(notification) => {
+                    if notification.method == methods::START_QUEUED
+                        && let Some(report) = queued.as_deref_mut()
+                        && let Ok(wait) =
+                            serde_json::from_value::<StartQueuedParams>(notification.params.clone())
+                        && wait.id == id
+                        && wait.limit > 0
+                    {
+                        report(wait.limit);
+                    } else {
+                        self.unread.push_back(notification);
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_call_frame(
+        &mut self,
+        id: u64,
+        until: Option<Instant>,
+    ) -> anyhow::Result<ServerMessage> {
         loop {
             match read_frame(&mut self.reader, &mut self.line, until) {
                 Ok(Some(ServerMessage::Response(response))) if answers(&response, id) => {
-                    return response_result(response);
+                    return Ok(ServerMessage::Response(response));
                 }
                 Ok(Some(ServerMessage::Response(_))) => {}
                 Ok(Some(ServerMessage::Notification(notification))) => {
@@ -371,7 +479,7 @@ impl DaemonClient {
                             return Err(error.into());
                         }
                     } else {
-                        self.unread.push_back(notification);
+                        return Ok(ServerMessage::Notification(notification));
                     }
                 }
                 Err(error) if error.kind() == ErrorKind::InvalidData => return Err(error.into()),

@@ -16,6 +16,17 @@ const marker = 'facade-framework-version.txt';
 const log = line => fs.appendFileSync(path.join(fixture, 'transport.log'), line + '\n');
 const read = file => fs.existsSync(file) ? fs.readFileSync(file) : undefined;
 
+function gitResult(args) {
+	const result = childProcess.spawnSync('git', args, { encoding: 'utf8' });
+	if (result.status === 1) {
+		console.error('GitHub fixture ref or common base not found');
+		process.exitCode = 1;
+		return undefined;
+	}
+	assert.equal(result.status, 0, result.stderr);
+	return result.stdout.trim();
+}
+
 function github(args) {
 	const [kind, command, ...parameters] = args;
 	const current = JSON.parse(fs.readFileSync(state, 'utf8'));
@@ -23,6 +34,19 @@ function github(args) {
 	log('github ' + kind + ' ' + command + (parameters.includes('--latest') ? ' --latest' : ''));
 	const print = object => console.log(JSON.stringify(object));
 	if (kind === 'api') {
+		const branches = 'repos/y5ez3g/facadecode/git/ref/heads/';
+		if (command.startsWith(branches)) {
+			const branch = command.slice(branches.length);
+			const sha = gitResult(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]);
+			if (sha) print({ ref: `refs/heads/${branch}`, object: { sha, type: 'commit' } });
+			return;
+		}
+		const comparison = /^repos\/y5ez3g\/facadecode\/compare\/([a-f0-9]{40})\.\.\.([a-f0-9]{40})\?per_page=1$/.exec(command);
+		if (comparison) {
+			const sha = gitResult(['merge-base', comparison[1], comparison[2]]);
+			if (sha) print({ merge_base_commit: { sha } });
+			return;
+		}
 		assert.equal(command, 'repos/y5ez3g/facadecode/releases/latest');
 		print({ tag_name: current.latest });
 		return;

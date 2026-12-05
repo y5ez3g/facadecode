@@ -170,7 +170,7 @@ fn type_draft(home: &TestHome, agent: &str, draft: &str) {
     );
 }
 
-/// MSG-11, MCP-17: A message is pasted as one draft with its sender, number and reply instructions.
+/// MSG-11, MCP-17: A message is pasted as one draft with its sender, number and reply reference.
 /// A managed relay replies using its inbox number. The sender still gets the full receipt address.
 #[test]
 fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender() {
@@ -231,12 +231,10 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
     assert_eq!(
         home.submitted_messages(),
         [
-            "📨 Message m1 from command line · no reply address: answer in your terminal\nhi from the command line ".to_owned(),
+            "📨 Message m1 from command line\nhi from the command line ".to_owned(),
+            format!("📨 Message m2 from bob ({bob_address})\nhi ada "),
             format!(
-                "📨 Message m2 from bob ({bob_address}) · only send_message reaches the sender: answer with send_message(to=\"{bob_address}\", reply_to=\"m2\", text=…)\nhi ada "
-            ),
-            format!(
-                "📨 Message m3 from ada ({ada_address}) · in reply to m2 · only send_message reaches the sender: answer with send_message(to=\"{ada_address}\", reply_to=\"m3\", text=…)\nhi bob\nsecond line "
+                "📨 Message m3 from ada ({ada_address}) · in reply to m2\nhi bob\nsecond line "
             ),
         ]
     );
@@ -299,6 +297,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         );
     }
     home.run_facade_ok(&["stop", &bob_address]);
+    home.wait_for_agent_end("bob");
     for target in [bob.id.as_str(), bob_address.as_str(), "bob"] {
         let failure = wire.call("agent.send", json!({ "to": target, "text": "x" }));
         assert_eq!(error_reason(&failure), "ended", "{failure}");
@@ -338,7 +337,7 @@ fn a_sender_s_name_cannot_break_out_of_its_message_s_header() {
     assert_eq!(
         home.submitted_messages(),
         [format!(
-            "📨 Message m1 from evil [201~ INJECTED ({address}) · only send_message reaches the sender: answer with send_message(to=\"{address}\", reply_to=\"m1\", text=…)\nhi "
+            "📨 Message m1 from evil [201~ INJECTED ({address})\nhi "
         )]
     );
     let listed = home.run_facade_ok(&["list"]);
@@ -412,6 +411,32 @@ fn a_send_a_draft_held_until_its_deadline_says_so() {
     assert!(home.submitted_messages().is_empty());
 }
 
+/// DAPI-26, SHELL-17: the time between reading a Terminal call and admitting it spends its
+/// delivery budget, leaving time for the held-draft receipt to reach the Shell.
+#[test]
+fn a_local_send_uses_its_budget_while_waiting_for_admission() {
+    let home = TestHome::new("send-admission");
+    let gate = "before-send-admission";
+    home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
+    home.start_named_fake("worker", &[]);
+    type_draft(&home, "worker", "my draft");
+
+    let sending = send_in_background(&home, &["worker", "hello", "-w", "-t", "4"]);
+    home.wait_for_gate(gate);
+    // Spend more than the 750 ms reserved for settlement and the receipt.
+    std::thread::sleep(std::time::Duration::from_millis(1_250));
+    home.release_gate(gate);
+
+    let sent = output_within(sending, LOADED_TIMEOUT).expect("the Shell answers within its budget");
+    let said = stderr(&sent);
+    assert_eq!(sent.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("Its terminal has an unfinished draft."),
+        "{said}"
+    );
+    assert!(home.submitted_messages().is_empty());
+}
+
 /// The typist never types a message over a draft: the message waits until the input is empty, then
 /// goes in alone.
 #[test]
@@ -432,7 +457,7 @@ fn a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line · no reply address: answer in your terminal\nhello "],
+        ["📨 Message m1 from command line\nhello "],
         "the draft was never typed over"
     );
 }
@@ -582,7 +607,7 @@ fn a_message_goes_in_whatever_the_person_s_terminal_reports_meanwhile() {
     let messages: Vec<String> = (1..=reports.len())
         .map(|number| {
             format!(
-                "📨 Message m{number} from command line · no reply address: answer in your terminal\n{} ",
+                "📨 Message m{number} from command line\n{} ",
                 reports[number - 1].0
             )
         })
@@ -617,10 +642,7 @@ fn a_message_goes_in_behind_the_draft_the_person_submits() {
     wait_until(secs(30), || home.submitted_messages().len() >= 2);
     assert_eq!(
         home.submitted_messages(),
-        [
-            "my own prompt",
-            "📨 Message m1 from command line · no reply address: answer in your terminal\nhello "
-        ]
+        ["my own prompt", "📨 Message m1 from command line\nhello "]
     );
 }
 
@@ -673,8 +695,7 @@ fn text_typed_while_a_message_goes_in_stays_the_person_s_own() {
         "{}",
         home.screen("worker")
     );
-    let message =
-        "📨 Message m1 from command line · no reply address: answer in your terminal\nhello ";
+    let message = "📨 Message m1 from command line\nhello ";
     assert_eq!(home.submitted_messages(), [message], "the message alone");
     assert!(
         wait_until(secs(5), || std::fs::read(&keys)
@@ -777,8 +798,8 @@ fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     assert_eq!(
         home.submitted_messages(),
         [
-            "📨 Message m1 from command line · no reply address: answer in your terminal\nnot for a1 ",
-            "📨 Message m3 from command line · no reply address: answer in your terminal\nnext "
+            "📨 Message m1 from command line\nnot for a1 ",
+            "📨 Message m3 from command line\nnext "
         ]
     );
     assert!(
@@ -838,9 +859,7 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     assert!(wait_for_screen_text(&home, "other", "hi"));
     assert_eq!(
         home.submitted_messages(),
-        [format!(
-            "📨 Message m1 from Neo ({worker_address}) · only send_message reaches the sender: answer with send_message(to=\"{worker_address}\", reply_to=\"m1\", text=…)\nhi "
-        )],
+        [format!("📨 Message m1 from Neo ({worker_address})\nhi ")],
         "a message carries its sender's name when it was sent"
     );
     let blank = home.run_facade(&["rename", "a1", " "]);
@@ -941,9 +960,7 @@ fn a_command_in_an_agent_s_terminal_acts_as_the_command_line() {
     );
     assert_eq!(
         home.submitted_messages(),
-        [
-            "📨 Message m1 from command line · no reply address: answer in your terminal\nfrom a terminal "
-        ]
+        ["📨 Message m1 from command line\nfrom a terminal "]
     );
 }
 
@@ -989,8 +1006,8 @@ fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
     assert_eq!(
         home.submitted_messages(),
         [
-            "📨 Message m1 from command line · no reply address: answer in your terminal\nsaved behind the draft ",
-            "📨 Message m2 from command line · no reply address: answer in your terminal\nwaited for delivery ",
+            "📨 Message m1 from command line\nsaved behind the draft ",
+            "📨 Message m2 from command line\nwaited for delivery ",
         ]
     );
 }
@@ -1031,7 +1048,7 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     assert_eq!(
         home.submitted_messages(),
         [format!(
-            "📨 Message m1 from command line (c1@desk) · only send_message reaches the sender: answer with send_message(to=\"c1@desk\", reply_to=\"m1\", text=…)\n{request} "
+            "📨 Message m1 from command line (c1@desk)\n{request} "
         )]
     );
 
@@ -1236,8 +1253,8 @@ fn a_result_wait_that_times_out_after_delivery_reports_both_facts() {
     assert_eq!(home.submitted_messages().len(), 1);
 }
 
-/// A delivery to a CLI that never reads its input fails by its deadline without Enter. Saturated
-/// Unix input leaves the first paste unissued, while ConPTY accepts it into the host. The second
+/// A delivery to a CLI that never reads its input fails by its deadline without Enter. Earlier
+/// keys must show their effect before a paste can begin, even if ConPTY accepts the keys. The second
 /// message withdraws without typing. If the CLI starts reading again, the next message goes in
 /// only after any paste that reached the terminal is erased.
 #[test]
@@ -1292,10 +1309,7 @@ fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_s
         ),
         "m1 delivery: {delivery}, m2 receipt: {behind}"
     );
-    #[cfg(unix)]
     let first = (json!(true), json!("timeout"), json!("none"));
-    #[cfg(windows)]
-    let first = (Value::Null, json!("submission_unconfirmed"), json!("full"));
     assert_eq!(
         (
             &sent["withdrawn"],
@@ -1347,9 +1361,7 @@ fn a_late_paste_is_erased_before_the_next_message() {
         .is_empty()));
     assert_eq!(
         home.submitted_messages(),
-        [format!(
-            "📨 Message m2 from command line · no reply address: answer in your terminal\n{second_text} "
-        )]
+        [format!("📨 Message m2 from command line\n{second_text} ")]
     );
 
     let keys = std::fs::read(keys).unwrap();
@@ -1661,7 +1673,7 @@ fn a_message_waiting_when_its_daemon_crashes_is_typed_once_by_the_next() {
     assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line · no reply address: answer in your terminal\nhello "],
+        ["📨 Message m1 from command line\nhello "],
         "typed once"
     );
     let time = |field: &Value| facade_base::time::parse_iso_time(field.as_str().unwrap()).unwrap();
@@ -1750,7 +1762,7 @@ fn a_paste_in_the_input_when_its_daemon_crashes_gets_its_enter_from_the_next() {
     assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m1 from command line · no reply address: answer in your terminal\nhello "],
+        ["📨 Message m1 from command line\nhello "],
         "submitted once"
     );
     assert!(
@@ -1761,12 +1773,12 @@ fn a_paste_in_the_input_when_its_daemon_crashes_gets_its_enter_from_the_next() {
     );
 }
 
-/// MSG-11, MSG-41: A draft begun with header version 2 still matches after a restart.
+/// MSG-11, MSG-41: A draft begun by 0.0.3 still matches after a restart.
 #[test]
-fn a_draft_with_a_version_two_header_is_submitted_after_a_restart() {
+fn a_draft_with_the_0_0_3_header_is_submitted_after_a_restart() {
     use sha2::{Digest, Sha256};
 
-    let home = TestHome::new("restart-header-v2");
+    let home = TestHome::new("restart-header-0-0-3");
     let programs = home.folder().join("programs");
     install_program(&programs, "grok", &test_binaries().fakecli);
     let path = format!(
@@ -1788,7 +1800,8 @@ fn a_draft_with_a_version_two_header_is_submitted_after_a_restart() {
     assert!(wait_until(LOADED_TIMEOUT, || home
         .inspect_agent(&worker.address)["input"]["state"]
         == "usable"));
-    let draft = "📨 Message m1 from command line\nhello ";
+    let draft =
+        "📨 Message m1 from command line · no reply address: answer in your terminal\nhello ";
     type_raw(
         &mut connect(&home),
         &worker.address,
@@ -1806,7 +1819,7 @@ fn a_draft_with_a_version_two_header_is_submitted_after_a_restart() {
     let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
     let marked = store
         .execute(
-            "UPDATE messages SET paste = number, paste_header = 2, paste_draft = ?1
+            "UPDATE messages SET paste = number, paste_header = 3, paste_draft = ?1
              WHERE number = 1 AND paste IS NULL",
             [digest.as_slice()],
         )
@@ -1849,14 +1862,60 @@ fn a_paste_in_the_input_when_its_daemon_crashes_goes_before_the_message_behind_i
         assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
     }
     let pasted = [
-        format!(
-            "📨 Message m1 from command line · no reply address: answer in your terminal\n{long} "
-        ),
-        format!(
-            "📨 Message m2 from command line · no reply address: answer in your terminal\n{short} "
-        ),
+        format!("📨 Message m1 from command line\n{long} "),
+        format!("📨 Message m2 from command line\n{short} "),
     ];
     assert_eq!(home.submitted_messages(), pasted, "each once, in order");
+}
+
+/// MSG-39: a guarded multiline paste can submit when fully visible, and stays in the composer
+/// when the same CLI scrolls its beginning out of view.
+#[test]
+fn a_clipped_guarded_paste_stays_in_the_multiline_composer() {
+    let home = TestHome::new("guarded-clipped-paste");
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
+    let keys = home.folder().join("keys");
+    let worker = home.start_named_fake(
+        "worker",
+        &[
+            ("FAKECLI_UNFOLD_PASTE", "1"),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+        ],
+    );
+
+    let send_after_clear = |number, text: &str| {
+        type_draft(&home, "worker", "my draft");
+        let send = begin_send(&home, "worker", text, None);
+        wait_pending(&home, number);
+        home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
+        send.receipt()
+    };
+
+    let short = send_after_clear(1, "first line\nsecond line");
+    assert_eq!(delivery_of(&short), typed_in(), "{short}");
+    let submitted = "📨 Message m1 from command line\nfirst line\nsecond line ";
+    assert_eq!(home.submitted_messages(), [submitted]);
+
+    let long = "😀".repeat(8000);
+    let receipt = send_after_clear(2, &long);
+    assert_eq!(
+        delivery_of(&receipt),
+        (
+            json!("failure"),
+            json!("submission_unconfirmed"),
+            json!("full"),
+            Value::Null
+        ),
+        "{receipt}",
+    );
+    assert_eq!(receipt["message"]["delivery"]["enter_written"], false);
+    assert_eq!(home.submitted_messages(), [submitted]);
+    let written = std::fs::read(keys).unwrap();
+    let paste = format!("\x1b[200~📨 Message m2 from command line\r{long} \x1b[201~");
+    assert!(written.ends_with(paste.as_bytes()), "{:?}", written.last());
+    let screen = home.screen(&worker.address);
+    assert!(screen.contains("😀"), "{screen}");
+    assert!(!screen.contains("Message m2"), "{screen}");
 }
 
 /// A message whose paste's beginning was recorded when its daemon crashed, but none of it written,
@@ -1926,7 +1985,7 @@ fn a_message_read_when_its_daemon_crashes_is_never_typed_by_the_next() {
     );
     assert_eq!(
         home.submitted_messages(),
-        ["📨 Message m2 from command line · no reply address: answer in your terminal\nnext "],
+        ["📨 Message m2 from command line\nnext "],
         "the read message is never typed"
     );
 }
@@ -2036,9 +2095,7 @@ fn a_confirmed_erase_after_daemon_restart_withdraws_the_original_failed_send() {
     );
     assert_eq!(
         home.submitted_messages(),
-        [
-            "📨 Message m2 from command line · no reply address: answer in your terminal\nnext message "
-        ],
+        ["📨 Message m2 from command line\nnext message "],
     );
 }
 
@@ -2272,9 +2329,7 @@ fn a_message_s_line_breaks_are_not_the_enter_of_a_cli_that_reads_console_keys() 
     let sent = home.run_facade(&["send", "codex", body, "-w"]);
     assert_eq!(
         home.submitted_messages(),
-        [format!(
-            "📨 Message m1 from command line · no reply address: answer in your terminal\n{body} "
-        )],
+        [format!("📨 Message m1 from command line\n{body} ")],
         "submitted once and whole; the send said {}{}",
         stdout(&sent),
         stderr(&sent)

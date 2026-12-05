@@ -10,10 +10,12 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { connectWithin, type Reached } from '../../base/connect';
-import type { ChangedParams, ErrorBody, WatchEndedParams } from '../../base/frameworkProtocol';
+import type { AgentRef, BatchStopAccepted, BatchStopResult, ChangedParams, ErrorBody, StartQueuedParams, WatchEndedParams } from '../../base/frameworkProtocol';
 import { clauseOf, messageOf } from '../../base/errors';
+import { isJsonObject } from '../../base/json';
 import { lineReader } from '../../base/lines';
 import { DaemonError } from './daemonTypes';
+import type { StartupNotice, WindowStopArgs } from './types';
 
 export interface DaemonOptions {
 	readonly home: string;
@@ -269,10 +271,54 @@ function startupCommand(
 }
 /** What a response settles a request with. */
 type Outcome = { readonly result: unknown; readonly error?: undefined } | { readonly error: DaemonError };
+interface Progress {
+	queued?: StartupNotice;
+	readonly closeTargets?: readonly AgentRef[];
+}
+interface PendingCall extends Progress {
+	readonly settle: (outcome: Outcome) => void;
+}
+
+function sameTarget(value: unknown, target: AgentRef): boolean {
+	return isJsonObject(value) && value.machine_id === target.machine_id && value.agent_id === target.agent_id;
+}
+
+function isStopError(value: unknown): value is ErrorBody {
+	return isJsonObject(value) && Number.isSafeInteger(value.code) && typeof value.message === 'string' &&
+		isJsonObject(value.data) && typeof value.data.reason === 'string' &&
+		(value.data.details === undefined || isJsonObject(value.data.details));
+}
+
+function isStopExit(value: unknown): boolean {
+	if (!isJsonObject(value) || typeof value.at !== 'string') { return false; }
+	const { code, signal, reason } = value;
+	const validCode = code === undefined ||
+		(typeof code === 'number' && Number.isInteger(code) && code >= -2_147_483_648 && code <= 2_147_483_647);
+	return validCode && (signal === undefined || typeof signal === 'string') && (reason === undefined || typeof reason === 'string');
+}
+
+/** DAPI-21: explicit targets are returned in request order, including those the holder refused. */
+function completeStop(value: unknown, targets: readonly AgentRef[], admission: boolean): boolean {
+	if (!isJsonObject(value) || !Array.isArray(value.items) || value.items.length !== targets.length) { return false; }
+	return value.items.every((item: unknown, index: number) => {
+		const target = targets[index];
+		if (!isJsonObject(item) || !sameTarget(item.target, target)) { return false; }
+		if (item.agent !== undefined && (!isJsonObject(item.agent) || !sameTarget(item.agent.reference, target))) { return false; }
+		switch (item.status) {
+			case 'accepted': return admission;
+			case 'skipped': return true;
+			case 'failed': return isStopError(item.error);
+			case 'ended':
+			case 'stopped':
+				return item.status === (admission ? 'ended' : 'stopped') && isStopExit(item.exit);
+			default: return false;
+		}
+	});
+}
 
 /** One socket to the daemon, with the requests waiting on it. It ends them all with an error once the socket closes. */
 export class Connection {
-	private readonly pending = new Map<number, (outcome: Outcome) => void>();
+	private readonly pending = new Map<number, PendingCall>();
 	private nextId = 1;
 
 	constructor(private readonly socket: net.Socket, private readonly on: {
@@ -291,7 +337,7 @@ export class Connection {
 			this.on.closed();
 			const waiting = [...this.pending.values()];
 			this.pending.clear();
-			for (const settle of waiting) {
+			for (const { settle } of waiting) {
 				settle({ error: connectionClosed() });
 			}
 		});
@@ -302,19 +348,34 @@ export class Connection {
 	}
 
 	/** Sends a request and answers with its response: `settle` runs as the response is read, before any later line is. */
-	send(method: string, params: object, settle: (outcome: Outcome) => void, written?: (error?: Error | null) => void): void {
+	send(method: string, params: object, settle: (outcome: Outcome) => void, progress?: Progress): void {
 		if (!this.active) {
-			written?.(connectionClosed());
 			settle({ error: connectionClosed() });
 			return;
 		}
 		const id = this.nextId++;
-		this.pending.set(id, settle);
+		this.pending.set(id, { settle, ...progress });
+		const written = progress?.closeTargets && ((error?: Error | null) => {
+			if (error && this.pending.delete(id)) { settle({ error: new ConnectionError(error.message, error.message) }); }
+		});
 		this.write({ jsonrpc: '2.0', id, method, params }, written);
 	}
 
-	ask(method: string, params: object, waitMs?: number): Promise<unknown> {
-		const answer = new Promise((resolve, reject) => this.send(method, params, outcome => outcome.error ? reject(outcome.error) : resolve(outcome.result)));
+	/** WIN-21: admit only the close batch. An explicit Stop Agent call still waits for exit. */
+	stopOnClose(args: WindowStopArgs): Promise<void> {
+		return new Promise((resolve, reject) => this.send('call', { op: 'agent.stop', args }, outcome => {
+			if (outcome.error) { reject(outcome.error); return; }
+			const { items } = outcome.result as BatchStopAccepted | BatchStopResult;
+			for (const item of items) {
+				if (item.status === 'failed') { this.on.log(item.error.message); }
+			}
+			resolve();
+		}, { closeTargets: args.selection.targets }));
+	}
+
+	ask(method: string, params: object, waitMs?: number, queued?: StartupNotice): Promise<unknown> {
+		const answer = new Promise((resolve, reject) =>
+			this.send(method, params, outcome => outcome.error ? reject(outcome.error) : resolve(outcome.result), { queued }));
 		if (waitMs === undefined) {
 			return answer;
 		}
@@ -360,10 +421,38 @@ export class Connection {
 			this.on.watchEnded(message.params as WatchEndedParams);
 		} else if (message.method === 'closing') {
 			this.on.closing();
+		} else if (message.method === 'start_queued') {
+			// CALL-15: progress belongs to the request on this connection.
+			const params = message.params as StartQueuedParams | undefined;
+			if (params && Number.isSafeInteger(params.id) && Number.isSafeInteger(params.limit) && params.limit > 0) {
+				const waiting = this.pending.get(params.id);
+				if (waiting?.queued) {
+					const queued = waiting.queued;
+					waiting.queued = undefined;
+					queued(params.limit);
+				}
+			}
+		} else if (message.method === 'stop_accepted') {
+			if ('id' in message || 'result' in message || 'error' in message || !isJsonObject(message.params)) { return; }
+			const { id, result } = message.params;
+			if (typeof id !== 'number' || !Number.isSafeInteger(id)) { return; }
+			const waiting = this.pending.get(id);
+			if (waiting?.closeTargets && completeStop(result, waiting.closeTargets, true)) {
+				this.pending.delete(id);
+				waiting.settle({ result });
+			}
 		} else if (message.method === undefined && typeof message.id === 'number' && Number.isSafeInteger(message.id)) {
-			const settle = this.pending.get(message.id);
+			const waiting = this.pending.get(message.id);
+			if (!waiting) { return; }
+			if (waiting.closeTargets) {
+				if ('params' in message) { return; }
+				const valid = 'error' in message
+					? !('result' in message) && isStopError(message.error)
+					: completeStop(message.result, waiting.closeTargets, false);
+				if (!valid) { return; }
+			}
 			this.pending.delete(message.id);
-			settle?.(message.error ? { error: errorOf(message.error) } : { result: message.result });
+			waiting.settle(message.error ? { error: errorOf(message.error) } : { result: message.result });
 		} else if (message.error) {
 			this.on.log(`Facade Framework refused a request without an ID: ${message.error.message}`);
 		}

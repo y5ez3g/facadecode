@@ -359,6 +359,7 @@ fn type_pastes_text_and_presses_keys() {
         stderr(&unknown)
     );
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
     // Typing finds running agents alone: the error says the agent ended.
     for given in ["a1", address.as_str(), "worker"] {
         let ended = home.run_facade(&["type", given, "late", "--enter"]);

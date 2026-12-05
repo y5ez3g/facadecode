@@ -232,8 +232,11 @@ pub(super) fn prepare(relay: &Relay, line: &[u8], arrived: Instant) -> Option<Pr
         .flatten()
         .and_then(ToolEntry::named)
         .map(|tool| tool.action);
-    let cancelled = matches!(action, Some(Tool::SendMessage | Tool::ReadMessages))
-        .then(|| context.is_some_and(|frame| frame.cancelled));
+    let cancelled = matches!(
+        action,
+        Some(Tool::SendMessage | Tool::ReadMessages | Tool::StopAgent)
+    )
+    .then(|| context.is_some_and(|frame| frame.cancelled));
     let Some(registration) = relay.requests.register(id_value.to_string(), cancelled) else {
         return invalid(
             INVALID_REQUEST,
@@ -375,7 +378,7 @@ async fn call_tool(
         verified_tools::ToolReply::Result(result) => result,
         verified_tools::ToolReply::Answered => return None,
         verified_tools::ToolReply::Cancelled => {
-            let message = if name == "read_messages" {
+            let message = if matches!(name.as_str(), "read_messages" | "stop_agent") {
                 "the client cancelled this call"
             } else {
                 CANCELLED_MESSAGE
@@ -430,7 +433,7 @@ mod tests {
             })
         });
         services.call =
-            Box::new(|_, _, _, _| panic!("a rejected tool call must not reach the daemon"));
+            Box::new(|_, _, _, _, _| panic!("a rejected tool call must not reach the daemon"));
         relay
     }
 

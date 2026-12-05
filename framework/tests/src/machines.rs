@@ -29,7 +29,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
     let shell = crate::shell();
     #[cfg(windows)]
     let shell = crate::git_install().join("usr/bin/sh.exe");
-    let utilities = shell_path(shell.parent().unwrap());
+    let utilities = shell_path_entry(shell.parent().unwrap());
     let shell = shell_path(&shell);
     #[cfg(unix)]
     let pause = Path::new("/bin/sleep").to_path_buf();
@@ -47,7 +47,17 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
         &REMOTE_UNIX_LOGIN_COMMAND
             .replace(r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#, ""),
     );
-    let cold_login_command = shell_literal(REMOTE_COLD_UNIX_LOGIN_COMMAND);
+    let cold_login_prefix = shell_literal(REMOTE_COLD_UNIX_LOGIN_COMMAND);
+    // The 0.0.3 caller sends the bootstrap itself in stdin before the v1 frames.
+    let release_cold_login = shell_literal(concat!(
+        "exec /bin/sh -c '",
+        r#"if [ "${LC_ALL-}" = C ]; then unset LC_ALL; fi; "#,
+        r#"IFS= read -r bootstrap || exit 1; "#,
+        r#"case "${SHELL##*/}" in csh|tcsh) "#,
+        r#"IFS= read -r ignored && IFS= read -r ignored || exit 1; "#,
+        r#"printf "\n%s\n" facade-csh-login; exec "$SHELL" -l ;; esac; "#,
+        r#"command=$(printf "%b" "$bootstrap") || exit 1; exec "$SHELL" -l -c "$command"'"#,
+    ));
     let unix_probe = shell_literal(
         std::str::from_utf8(remote_platform_probe(RemoteSystem::Unix))
             .unwrap()
@@ -86,6 +96,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
         )
         .unwrap();
         let offline = shell_path(&home.folder().join("ssh-offline"));
+        let stderr_fixture = shell_path(&home.folder().join("ssh-offline-stderr"));
         let login = shell_path(&home.folder().join("ssh-needs-login"));
         let password_only = shell_path(&home.folder().join("ssh-password-only"));
         let hold = shell_path(&home.folder().join("ssh-hold"));
@@ -129,7 +140,7 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
             "#!/bin/sh\necho 'The SSH fixture has no download' >&2\nexit 64\n",
         );
         let unix_home = shell_literal(&unix_home);
-        let fixture_bin = shell_path(&home.fixture_bin());
+        let fixture_bin = shell_path_entry(&home.fixture_bin());
         writeln!(
             targets,
             "  {target}|*@{target}|{ip}|*@{ip})
@@ -161,11 +172,18 @@ pub fn install_machine_ssh_with_programs(machines: &[(&str, &TestHome, &Path)]) 
       denied
     fi
     if [ -e {offline} ]; then
+      if [ -f {stderr_fixture} ]; then
+        while IFS= read -r line; do printf '%s\\n' \"$line\" >&2; done < {stderr_fixture}
+      fi
       printf '%s\\n' {disconnected} >&2
       exit 255
     fi
     if [ \"$entrypoint\" = cold ] && [ -e {legacy_login} ]; then
-      printf '%s\\n' 'The login changed its shell.' >&2
+      if [ -s {legacy_login} ]; then
+        cat {legacy_login} >&2
+      else
+        printf '%s\\n' 'The login changed its shell.' >&2
+      fi
       exit 255
     fi
     encoded_home={encoded_home}
@@ -290,13 +308,15 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ "$#" -ge 1 ] || exit 64
+cold_login_prefix={cold_login_prefix}
+release_cold_login={release_cold_login}
 entrypoint=command
 if [ "$#" -eq 1 ]; then
   entrypoint=login
 elif [ "$#" -eq 2 ]; then
   case "$2" in
     {login_command}|{first_release_login_command}) entrypoint=login ;;
-    {cold_login_command}) entrypoint=cold ;;
+    "$cold_login_prefix"*|"$release_cold_login") entrypoint=cold ;;
   esac
 fi
 case "$1" in
@@ -308,9 +328,17 @@ if [ "$#" -eq 5 ] && [ "$1 $2 $3 $4 $5" = "facade machine serve --home-hex $enco
   printf '%s\n' wake >> "$serves"
   exec "$program" machine serve --home-hex "$encoded_home"
 fi
-# The cold reader takes one escaped bootstrap line and leaves the prefetched frames for it.
+# The cold reader decodes the bootstrap and leaves stdin positioned at the prefetched input.
 if [ "$entrypoint" = cold ]; then
-  IFS= read -r bootstrap || exit 64
+  case "$1" in
+    "$release_cold_login") IFS= read -r bootstrap || exit 64 ;;
+    "$cold_login_prefix"\'*\')
+      bootstrap=${{1#"$cold_login_prefix"}}
+      bootstrap=${{bootstrap#\'}}
+      bootstrap=${{bootstrap%\'}}
+      ;;
+    *) exit 64 ;;
+  esac
   command=$(printf '%b' "$bootstrap") || exit 64
   case "$command" in
     'exec sh -c '*'facade-bootstrap-begin'*) set -- "${{command#exec }}" ;;
@@ -388,6 +416,26 @@ fn shell_path(path: &Path) -> String {
     #[cfg(windows)]
     let path = &path.replace('\\', "/");
     shell_literal(path)
+}
+
+/// MSYS path lists use a colon as a separator and need `/c` drive roots.
+fn shell_path_entry(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        shell_path(path)
+    }
+    #[cfg(windows)]
+    {
+        let path = path
+            .to_str()
+            .expect("the test SSH path must be UTF-8")
+            .replace('\\', "/");
+        let path = match path.split_once(':') {
+            Some((drive, rest)) => format!("/{}{rest}", drive.to_ascii_lowercase()),
+            None => path,
+        };
+        shell_literal(&path)
+    }
 }
 
 fn shell_literal(value: &str) -> String {

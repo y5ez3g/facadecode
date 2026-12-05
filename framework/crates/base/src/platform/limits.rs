@@ -1,4 +1,9 @@
-//! The open-file limit, raised when a service starts. Windows has none.
+//! Open-file and Linux inotify limits.
+
+#[cfg(target_os = "linux")]
+mod inotify;
+#[cfg(target_os = "linux")]
+pub use inotify::{exhausted_inotify_limit, visible_inotify_descriptors};
 
 /// The open-file limits tried, highest first.
 #[cfg(unix)]

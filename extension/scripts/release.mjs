@@ -3,11 +3,11 @@
 //
 //   node scripts/release.mjs github --tag <product>/<v> --input-dir <dir>    tested files of this workflow attempt
 //   node scripts/release.mjs github --backfill                              every version in archive/catalog.json
-//   node scripts/release.mjs build-needed --tag <product>/<v>               whether the complete candidate is already uploaded
+//   node scripts/release.mjs build-needed --tag <product>/<v> [--mode prepare|mirror|publish]
 //   node scripts/release.mjs verify --tag <product>/<v>                     verify an existing GitHub candidate
 //   node scripts/release.mjs verify --tag extension/<v> --evidence-dir <dir> --evidence-digest <sha256> [--release-dir <dir>]
 //   node scripts/release.mjs check-notes --tag <product>/<v>                 stop when the Release has no notes yet
-//   node scripts/release.mjs mirror --tag <product>/<v>                      copy the exact candidate to the versioned mirror
+//   node scripts/release.mjs mirror --tag <product>/<v> [--mode mirror|publish]
 //   node scripts/release.mjs stores --tag extension/<v> --manifest-digest <sha256>  publish the verified mirror bytes
 //   node scripts/release.mjs promote --tag <product>/<v> --manifest-digest <sha256> [--resume]
 //   node scripts/release.mjs version <product>/<v>                           change one product's version
@@ -256,6 +256,29 @@ function resolveCommit(ref) {
 	return execFileSync('git', ['rev-parse', `${ref}^{commit}`], { cwd: root, encoding: 'utf8' }).trim();
 }
 
+function branchHead(branch) {
+	const result = run('gh', ['api', `repos/${repository}/git/ref/heads/${branch}`]);
+	assert.equal(result.status, 0, `Cannot read GitHub branch ${branch}. ${(result.stderr || '').trim()}`);
+	const { ref, object } = JSON.parse(result.stdout);
+	assert.ok(ref === `refs/heads/${branch}` && object?.type === 'commit' && /^[a-f0-9]{40}$/.test(object.sha),
+		`GitHub did not return the commit for branch ${branch}`);
+	return object.sha;
+}
+
+function requireReleaseRef({ product, tag, version, revision }, mode) {
+	if (product !== 'framework') return;
+	if (mode === 'prepare') {
+		// REL-18. Read the current branch even if the tag's checkout is shallow.
+		const branch = `release/framework-${version}`;
+		assert.equal(revision, branchHead(branch), `${tag} must point to the head of ${branch} to prepare`);
+	} else if (mode === 'publish') {
+		// REL-23. Compare with the exact GitHub main commit in its complete history.
+		const main = branchHead('main');
+		const comparison = JSON.parse(gh(['api', `repos/${repository}/compare/${revision}...${main}?per_page=1`]));
+		assert.equal(comparison.merge_base_commit?.sha, revision, `${tag} must be reachable from main to publish`);
+	}
+}
+
 function taggedRelease(tag) {
 	const version = versionOfTag(tag);
 	const product = tag.split('/')[0];
@@ -348,6 +371,7 @@ async function taggedBuild({ product, frameworkVersion, declaredFramework, revis
 
 async function releaseRun(tag, inputDir, work, packageAttempt = process.env.GITHUB_RUN_ATTEMPT) {
 	const release = taggedRelease(tag);
+	requireReleaseRef(release, 'prepare');
 	const { product, version, standalone, revision, tree, declaredFramework, frameworkVersion } = release;
 	assert.ok(frameworkVersion, `${tag} uses the historical archive catalog`);
 	// The VSIX carries the tagged changelog, so it needs this version's section.
@@ -428,9 +452,11 @@ export function verifyReleaseBuild(tag, marker) {
 }
 
 async function verifyRelease(tag, work, {
-	prepare = false, requireCandidate = false, requireMacSigning = prepare || requireCandidate, archiveDir, manifestDigest,
+	mode, requireCandidate = false, requireMacSigning = mode === 'prepare' || requireCandidate, archiveDir, manifestDigest,
 } = {}) {
 	const spec = taggedRelease(tag);
+	requireReleaseRef(spec, mode);
+	const prepare = mode === 'prepare';
 	const { version, product, standalone, frameworkVersion, declaredFramework } = spec;
 	const release = archiveDir
 		? { tagName: tag, assets: fs.readdirSync(archiveDir).map(name => ({ name })) }
@@ -480,7 +506,7 @@ async function verifyRun(args, work) {
 	assert.ok(archiveDir === undefined || archiveDir, 'Supply the archived release directory');
 	if (evidenceDir === undefined && evidenceDigest === undefined) {
 		assert.ok(!(archiveDir && prepare), 'An archived release is read-only');
-		await verifyRelease(tag, work, { prepare, archiveDir });
+		await verifyRelease(tag, work, { mode: prepare ? 'prepare' : undefined, archiveDir });
 		return;
 	}
 	assert.ok(!prepare, 'Native evidence replay cannot prepare a draft');
@@ -541,8 +567,9 @@ async function checkPromotion({ product, version, standalone }, build) {
 	return mirrored;
 }
 
-async function mirrorRun(tag, work) {
-	const { spec, build, assets } = await verifyRelease(tag, work, { requireCandidate: true });
+async function mirrorRun(tag, work, publish) {
+	const mode = publish ? 'publish' : undefined;
+	const { spec, build, assets } = await verifyRelease(tag, work, { mode, requireCandidate: true });
 	await checkPromotion(spec, build);
 	await publishMirror(spec.version, assets, false, { product: spec.standalone ? 'framework' : 'extension' });
 	const digest = assets.find(asset => asset.file === SUMS).sha256;
@@ -555,7 +582,7 @@ function requireMirroredManifest(actual, expected) {
 }
 
 async function promoteRun(tag, work, manifest, resume) {
-	const { spec, build, assets } = await verifyRelease(tag, work, { requireCandidate: true });
+	const { spec, build, assets } = await verifyRelease(tag, work, { mode: 'publish', requireCandidate: true });
 	const { version, product, standalone } = spec;
 	requireMirroredManifest(assets.find(asset => asset.file === SUMS).sha256, manifest);
 	const stable = await checkPromotion(spec, build);
@@ -684,11 +711,13 @@ async function main() {
 		}
 		else if (command === 'build-needed') {
 			const tag = option('--tag');
-			console.log(candidateNeedsBuild(taggedRelease(tag), existingRelease(tag)));
+			const spec = taggedRelease(tag);
+			requireReleaseRef(spec, option('--mode'));
+			console.log(candidateNeedsBuild(spec, existingRelease(tag)));
 		}
 		else if (command === 'verify') await verifyRun(args, work);
 		else if (command === 'check-notes') requireReleaseNotes(option('--tag'), existingRelease(option('--tag')));
-		else if (command === 'mirror') await mirrorRun(option('--tag'), work);
+		else if (command === 'mirror') await mirrorRun(option('--tag'), work, option('--mode') === 'publish');
 		else if (command === 'promote') await promoteRun(option('--tag'), work, option('--manifest-digest'), args.includes('--resume'));
 		else if (command === 'stores') await stores(option('--tag'), work, option('--manifest-digest'));
 		else if (command === 'version') raiseVersion(args[0]);

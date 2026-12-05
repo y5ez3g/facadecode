@@ -2,6 +2,7 @@
 	"the previous start could not be confirmed": "der vorherige Start konnte nicht bestätigt werden",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0} wird nicht mehr ausgeführt. Starten Sie einen neuen Agenten oder setzen Sie eine frühere Sitzung fort.",
 	"the workspace closed before Facade Code could reconnect": "der Arbeitsbereich wurde geschlossen, bevor Facade Code die Verbindung wiederherstellen konnte",
+	"Waiting to start: this machine is already starting {0} agents.": "Warten auf den Start: Auf diesem Rechner starten bereits {0} Agenten.",
 	"no saved session was found": "es wurde keine gespeicherte Sitzung gefunden",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "Facade Code hat den Pin für {0} entfernt, da die gespeicherte Sitzung nicht mehr verfügbar ist. Starten Sie einen neuen Agenten.",
 	"Unpin": "Unpin",

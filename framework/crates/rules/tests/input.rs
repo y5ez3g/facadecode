@@ -83,6 +83,231 @@ fn claude_screens_read_as_recorded() {
 }
 
 #[test]
+fn the_whole_paste_matches_the_wrapping_drawn_by_real_composers() {
+    // MSG-39. Each capture is from a managed 90-by-30 terminal. The only logical
+    // newline in the paste follows the message heading.
+    let words = "amber birch cobalt delta elm fern granite hazel iris juniper kelp larch";
+    for (cli, name, raw) in [
+        (
+            "omp",
+            "OMP",
+            include_bytes!("input/omp-19.2.1-wrapped-message.vt").as_slice(),
+        ),
+        (
+            "opencode",
+            "OPENCODE",
+            include_bytes!("input/opencode-2.1.4-wrapped-message.vt").as_slice(),
+        ),
+        (
+            "claude",
+            "CLAUDE",
+            include_bytes!("input/claude-2.1.335-wrapped-message.vt").as_slice(),
+        ),
+    ] {
+        let text = format!(
+            "📨 Message m1 from command line\nFW244-{name}-START {words} FW244-{name}-MIDDLE {words} FW244-{name}-END "
+        );
+        let rule = find(cli).unwrap().unwrap();
+        let mut screen = Screen::new(90, 30, 0);
+        screen.feed(raw);
+        let reading = read_box(&rule.input, &screen.view());
+        assert!(screen.output_frame_complete(), "{cli}");
+        assert_eq!(reading.info.state, InputState::Draft, "{cli}");
+        assert!(reading.draft_hidden().is_none(), "{cli}");
+        assert!(reading.draft_cursor.is_some(), "{cli}");
+        assert!(reading.draft_continuations.is_empty(), "{cli}");
+        assert!(
+            !reading.matches_delivery_draft(&rule.paste, &text, true),
+            "{cli}"
+        );
+        assert!(
+            reading.matches_draft_ignoring_whitespace(&rule.paste, &text),
+            "{cli}: {reading:?}"
+        );
+    }
+}
+
+#[test]
+fn the_whole_paste_matches_wrapped_words_and_unicode_without_whitespace() {
+    let rule = find("pi").unwrap().unwrap();
+    let border = "─\x1b[79b";
+    for (first, second, text) in [
+        (
+            "antidisestablishment",
+            "arianism",
+            "antidisestablishmentarianism",
+        ),
+        ("你好", "世界", "你好世界"),
+        ("🙂", "👍", "🙂👍"),
+        ("ＡＢ", "Ｃ", "ＡＢＣ"),
+        ("é", "clair", "e\u{0301}clair"),
+    ] {
+        let column = unicode_width::UnicodeWidthStr::width(second) + 1;
+        let frame = format!(
+            "\x1b[?25h\x1b[H{border}\r\n{first}\r\n{second}\x1b[7m \x1b[27m\r\n{border}\x1b[3;{column}H"
+        );
+        let mut screen = Screen::new(80, 24, 0);
+        screen.feed(frame.as_bytes());
+        let reading = read_box(&rule.input, &screen.view());
+        assert_eq!(
+            reading.draft.as_deref(),
+            Some(format!("{first}\n{second}").as_str()),
+            "{first:?} + {second:?}",
+        );
+        assert!(
+            reading.matches_draft_ignoring_whitespace(&rule.paste, text),
+            "{first:?} + {second:?}",
+        );
+        assert!(
+            !reading.matches_draft_ignoring_whitespace(&rule.paste, &format!("{text}x")),
+            "{first:?} + {second:?}",
+        );
+    }
+}
+
+#[test]
+fn a_placeholder_left_beside_the_whole_visible_paste_is_rejected() {
+    let rule = find("pi").unwrap().unwrap();
+    let border = "─\x1b[79b";
+    let text = "a message";
+    let marker = "[paste #1 9 chars]";
+    let column = marker.len() + 1;
+    let frame = format!(
+        "\x1b[?25h\x1b[H{border}\r\n{text}\r\n{marker}\x1b[7m \x1b[27m\r\n{border}\x1b[3;{column}H"
+    );
+    let mut screen = Screen::new(80, 24, 0);
+    screen.feed(frame.as_bytes());
+    let reading = read_box(&rule.input, &screen.view());
+    assert!(facade_rules::is_paste_placeholder(&rule.paste, marker));
+    assert_eq!(
+        reading.draft.as_deref(),
+        Some(format!("{text}\n{marker}").as_str())
+    );
+    assert!(!reading.matches_draft_ignoring_whitespace(&rule.paste, text));
+    assert!(!reading.matches_delivery_draft(&rule.paste, text, true));
+}
+
+#[test]
+fn omp_19_2_1_paste_previews_keep_the_visible_draft_and_probe_inputs() {
+    // MSG-29, MSG-39. These 120×30 terminal streams are from managed Oh My Pi. The shorter
+    // original paste is shown literally. A complete preview identifies its chip, while another
+    // chip or visible text still belongs to the editor's draft.
+    let rule = find("omp").unwrap().unwrap();
+    let read = |raw: &[u8]| {
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(raw);
+        let reading = read_box(&rule.input, &screen.view());
+        let for_typing = read_box_for_typing(&rule.input, &screen.view(), true);
+        assert_eq!(for_typing, reading);
+        assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+        assert!(!reading.unsure);
+        reading
+    };
+
+    let literal = read(include_bytes!("input/omp-19.2.1-literal-ten-lines.vt"));
+    let literal_text = literal.draft.as_deref().unwrap();
+    assert_eq!(literal_text.lines().count(), 10);
+    assert!(is_own_draft(&rule.paste, literal_text, literal_text, None));
+    assert!(!literal.has_paste_preview());
+
+    let eleven = (0..11)
+        .map(|row| format!("FW{row:04}qqqqqqqq"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let emoji = "🙂".repeat(500) + "q";
+    for (raw, text) in [
+        (
+            include_bytes!("input/omp-19.2.1-one-preview.vt").as_slice(),
+            eleven.as_str(),
+        ),
+        (
+            include_bytes!("input/omp-19.2.1-one-line-preview.vt").as_slice(),
+            emoji.as_str(),
+        ),
+    ] {
+        let chip = read(raw);
+        assert_eq!(chip.draft.as_deref(), Some("📄 #1"));
+        assert_eq!(chip.draft_cursor, Some(("📄 #1 ".len(), 0)));
+        assert!(chip.has_paste_preview(), "{chip:?}");
+        assert!(chip.matches_delivery_draft(&rule.paste, text, true));
+        assert!(!chip.matches_delivery_draft(&rule.paste, text, false));
+        assert!(!is_own_draft(&rule.paste, "📄 #1", text, None));
+
+        // Hide the preview by keeping only the recorded status and editor rows.
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(raw);
+        let mut view = screen.view();
+        let first = chip.line.as_ref().unwrap().row - 1;
+        view.rows.drain(..first);
+        view.continues.drain(..first);
+        view.cursor.1 -= first;
+        let cropped = read_box(&rule.input, &view);
+        assert_eq!(cropped.draft, chip.draft);
+        assert!(!cropped.has_paste_preview());
+        assert!(!cropped.matches_delivery_draft(&rule.paste, text, true));
+        assert!(!facade_rules::is_paste_placeholder(&rule.paste, "📄 #1"));
+        assert!(!cropped.matches_draft_ignoring_whitespace(&rule.paste, "📄\n#1"));
+    }
+
+    let mixed = read(include_bytes!("input/omp-19.2.1-two-previews-and-text.vt"));
+    let draft = mixed.draft.as_deref().unwrap();
+    assert!(draft.starts_with("PREFIX 📄 #1"), "{draft:?}");
+    assert!(draft.contains("BETWEEN 📄 #2"), "{draft:?}");
+    assert!(draft.contains("SUFFIX"), "{draft:?}");
+    assert!(!mixed.has_paste_preview());
+    assert!(!mixed.matches_delivery_draft(&rule.paste, &eleven, true));
+}
+
+#[test]
+fn omp_19_2_1_paste_previews_use_the_recorded_composer_bounds() {
+    // MSG-29, MSG-39. These managed 120×30 recordings contain the same 11-line paste.
+    // Box and Field draw a right edge. Rule and Claude draw a rule above the editor.
+    let rule = find("omp").unwrap().unwrap();
+    let body = (0..11)
+        .map(|row| format!("FW{row:04}qqqqqqqq"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut unproven = Vec::new();
+    for (layout, recording) in [
+        (
+            "Box",
+            include_bytes!("input/omp-19.2.1-box-preview.vt").as_slice(),
+        ),
+        (
+            "Field",
+            include_bytes!("input/omp-19.2.1-field-preview.vt").as_slice(),
+        ),
+        (
+            "Rule",
+            include_bytes!("input/omp-19.2.1-rule-preview.vt").as_slice(),
+        ),
+        (
+            "Claude",
+            include_bytes!("input/omp-19.2.1-claude-preview.vt").as_slice(),
+        ),
+    ] {
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(recording);
+        let view = screen.view();
+        let reading = read_box(&rule.input, &view);
+        assert_eq!(reading.info.state, InputState::Draft, "{layout}");
+        assert!(!reading.unsure, "{layout}");
+        assert_eq!(reading.draft.as_deref(), Some("📄 #1"), "{layout}");
+        assert_eq!(read_box_for_typing(&rule.input, &view, true), reading);
+        assert!(!is_own_draft(&rule.paste, "📄 #1", &body, None), "{layout}");
+        assert!(
+            !reading.matches_delivery_draft(&rule.paste, &body, false),
+            "{layout}"
+        );
+        if !reading.has_paste_preview() || !reading.matches_delivery_draft(&rule.paste, &body, true)
+        {
+            unproven.push(layout);
+        }
+    }
+    assert!(unproven.is_empty(), "unproven OMP layouts: {unproven:?}");
+}
+
+#[test]
 fn claude_output_separators_do_not_read_as_input() {
     // TERM-56, MSG-29. Claude's consent and tool approval screens also draw horizontal rules.
     let rule = find("claude").unwrap().unwrap();
@@ -3135,6 +3360,28 @@ fn grok_reads_its_input_between_the_sides_of_its_box() {
             "{label} without its side at column {side}"
         );
     }
+}
+
+/// MSG-39. Only a terminal-marked continuation proves the two rows form one literal line.
+#[test]
+fn literal_draft_matching_keeps_unproved_line_breaks() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let mut view = grok_screen("typed-wrapped");
+    let reading = read_box(rule, &view);
+    let shown = reading.draft.as_deref().unwrap();
+    let (before, after) = shown.split_once('\n').unwrap();
+    let single_line = format!("{before}{after}");
+    let crlf = format!("{before}\r\n{after}");
+    assert!(reading.matches_literal_draft(&crlf));
+    assert!(!reading.matches_literal_draft(&single_line));
+
+    let second = reading.line.as_ref().unwrap().row + 1;
+    view.continues.resize(view.rows.len(), false);
+    view.continues[second] = true;
+    let reading = read_box(rule, &view);
+    assert_eq!(reading.draft.as_deref(), Some(shown));
+    assert!(reading.matches_literal_draft(&single_line));
+    assert!(!reading.matches_literal_draft(&crlf));
 }
 
 /// MSG-34. Grok Build 2.0.6 on macOS word-wraps a real message's header and body in its frame.

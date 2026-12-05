@@ -50,6 +50,8 @@ mod remote_agents;
 mod result_waits;
 mod resume;
 mod service;
+mod startup_slots;
+mod stops;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -57,7 +59,7 @@ mod topics;
 mod waits;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -79,6 +81,7 @@ use messages::Messages;
 use network::Network;
 use operations::{SessionKey, StartAnswer};
 use records::Records;
+use resume::SessionNameRead;
 use runs::{FoundKeeper, RunEvent, Runs};
 use store::Store;
 use windows::Windows;
@@ -322,6 +325,8 @@ pub(crate) struct Daemon {
     /// The starts under way with a request ID: a second call with the same ID waits for the
     /// first one's answer.
     starting: Mutex<HashMap<StartKey, watch::Receiver<StartAnswer>>>,
+    startup_slots: Arc<startup_slots::StartupSlots>,
+    stops: stops::StopQueue,
     claimed_sessions: Mutex<HashMap<SessionKey, String>>,
     screens: Screens,
     messages: Arc<Messages>,
@@ -333,6 +338,8 @@ pub(crate) struct Daemon {
     windows: Windows,
     guests: Guests,
     relay_bindings: relays::Bindings,
+    #[cfg(unix)]
+    login_inventory: command_line::LoginInventory,
     /// `framework/results/`, MCP results too long to return inline.
     results: PathBuf,
     /// What each open watch lets go of when it ends, by its viewer number.
@@ -362,6 +369,10 @@ impl LifecycleActivity for Daemon {
 
     fn screen_writes(&self) -> usize {
         agent::screen_writes()
+    }
+
+    fn stop_optional_checkpoints(&self) {
+        agent::stop_optional_checkpoints();
     }
 
     fn running_managed_agents(&self) -> Vec<wire::AgentLabel> {
@@ -484,17 +495,10 @@ pub fn run() -> anyhow::Result<()> {
         .map_err(|err| failed(&mut channel, err.into()))?;
     facade_base::perf::start("daemon");
     facade_base::limits::raise_open_files();
-    let workers = if cfg!(windows) {
-        2
-    } else {
-        std::thread::available_parallelism()
-            .map_or(4, |n| n.get())
-            .clamp(2, 16)
-    };
     let mut builder = tokio::runtime::Builder::new_multi_thread();
-    // The daemon owns one blocking pool policy for all platforms (ARCH-6).
+    // The daemon owns one runtime sizing policy for all platforms (ARCH-6).
     builder
-        .worker_threads(workers)
+        .worker_threads(2)
         .thread_name("facade-worker")
         .max_blocking_threads(64)
         .thread_keep_alive(Duration::from_secs(1))
@@ -625,17 +629,11 @@ async fn start_and_serve(
     progress.advance();
     startup.advance("store opened")?;
     let store = opened.store.clone();
-    let records = Records::new(store.number_table());
     let readable: std::collections::HashSet<String> = opened
         .records
         .iter()
         .map(|record| record.agent_id.clone())
         .collect();
-    records.keep_unreadable(opened.agent_ids.difference(&readable).cloned().collect());
-    let messages = Arc::new(Messages::new(
-        store.message_table(),
-        opened.machine_id.clone(),
-    ));
     let (network_events, network_events_rx) = mpsc::unbounded_channel();
     let home = framework
         .parent()
@@ -653,32 +651,16 @@ async fn start_and_serve(
         control_dir,
         network_events,
     );
-    let daemon = Arc::new(Daemon {
-        agents: Mutex::default(),
-        changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
-        lifecycle: Lifecycle::new(),
-        starting: Mutex::default(),
-        claimed_sessions: Mutex::default(),
-        screens: Screens::new(framework.join("screens")),
-        windows: Windows::default(),
-        guests: Guests::new(store.guest_table()),
-        relay_bindings: relays::Bindings::default(),
-        results: mcp::results_folder(&framework),
-        watch_ends: Mutex::default(),
-        messages,
-        send_store: tokio::sync::Mutex::default(),
-        command_replies: command_replies::CommandReplies::default(),
-        result_waits: result_waits::ResultWaits::default(),
-        runs,
-        records,
-        machine_id: opened.machine_id,
-        network,
-        machine_changes: tokio::sync::Mutex::new(()),
-        machine_views: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
-        remote_agents: Mutex::default(),
-        remote_changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
+    let daemon = Arc::new(Daemon::new(
+        &framework,
         store,
-    });
+        opened.machine_id,
+        network,
+        runs,
+    ));
+    daemon
+        .records
+        .keep_unreadable(opened.agent_ids.difference(&readable).cloned().collect());
     daemon.sweep(SystemTime::now());
     startup.advance("recovering the home")?;
     gate_for_test("before-recovery");
@@ -720,7 +702,10 @@ async fn start_and_serve(
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));
     }
     tokio::spawn(follow_runs(daemon.clone(), run_events_rx));
-    tokio::spawn(follow_turn_ends(daemon.clone(), daemon.changes.subscribe()));
+    tokio::spawn(follow_session_names(
+        daemon.clone(),
+        daemon.changes.subscribe(),
+    ));
     tokio::spawn(sweep_every_hour(daemon.clone()));
     // Clients are accepted only after recovery, so that they see every readable agent.
     let listener = server::bind()?;
@@ -799,51 +784,67 @@ async fn follow_runs(daemon: Arc<Daemon>, mut events: mpsc::UnboundedReceiver<Ru
             } => {
                 let daemon = daemon.clone();
                 tokio::spawn(async move {
-                    let saved = daemon.record_session(&id, run, session).await;
+                    let saved = daemon.record_session(&id, run, session.clone()).await;
                     let _ = committed.send(saved);
-                    if saved {
-                        daemon.learn_session_name(&id, true).await;
+                    if saved
+                        && let Some(session) = session
+                        && let Some(agent) =
+                            daemon.get_agent(&id).filter(|agent| agent.run() == run)
+                    {
+                        daemon
+                            .learn_session_name(&agent, SessionNameRead::Captured(session))
+                            .await;
                     }
                 });
             }
             RunEvent::SessionConfirmed { id, run } => {
-                if daemon
-                    .get_agent(&id)
-                    .is_some_and(|agent| agent.run() == run)
-                {
+                if let Some(agent) = daemon.get_agent(&id).filter(|agent| agent.run() == run) {
                     let daemon = daemon.clone();
-                    tokio::spawn(async move { daemon.learn_session_name(&id, false).await });
+                    tokio::spawn(async move {
+                        daemon
+                            .learn_session_name(&agent, SessionNameRead::Refresh)
+                            .await;
+                    });
                 }
             }
         }
     }
 }
 
-/// Reads a managed agent's native session name into its record at each turn end: once it was
-/// working, when it is just done or idle (DAPI-17). A missed change waits for the next turn end.
-async fn follow_turn_ends(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<AgentsUpdate>) {
+/// DAPI-17: Refreshes the name at turn end and fills a missing name on the first submission or
+/// on entering Error. The name's own publication does not trigger another read.
+async fn follow_session_names(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<AgentsUpdate>) {
     use facade_base::model::agent::ManagedAgentState;
 
-    let mut working = HashSet::new();
+    let mut previous = HashMap::new();
     loop {
         match changes.recv().await {
             Ok(AgentsUpdate::Updated { agent }) if !agent.guest => {
-                if agent.state == ManagedAgentState::Working {
-                    working.insert(agent.agent_id);
-                } else if working.remove(&agent.agent_id)
+                let submitted = agent.said.is_some();
+                let (state, had_submission) = previous
+                    .insert(agent.agent_id.clone(), (agent.state, submitted))
+                    .unwrap_or((ManagedAgentState::Starting, false));
+                let read = if state == ManagedAgentState::Working
                     && matches!(
                         agent.state,
                         ManagedAgentState::Idle | ManagedAgentState::JustDone
-                    )
+                    ) {
+                    SessionNameRead::Refresh
+                } else if agent.process == ProcessState::Running
+                    && ((submitted && !had_submission)
+                        || (agent.state == ManagedAgentState::Error && state != agent.state))
                 {
+                    SessionNameRead::IfMissing
+                } else {
+                    continue;
+                };
+                if let Some(agent) = daemon.get_agent(&agent.agent_id) {
                     let daemon = daemon.clone();
-                    tokio::spawn(async move {
-                        daemon.learn_session_name(&agent.agent_id, false).await;
-                    });
+                    tokio::spawn(async move { daemon.learn_session_name(&agent, read).await });
                 }
             }
             Ok(AgentsUpdate::Removed { agent_id, .. }) => {
-                working.remove(&agent_id);
+                previous.remove(&agent_id);
             }
             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
             Err(broadcast::error::RecvError::Closed) => return,
@@ -852,6 +853,45 @@ async fn follow_turn_ends(daemon: Arc<Daemon>, mut changes: broadcast::Receiver<
 }
 
 impl Daemon {
+    fn new(
+        framework: &Path,
+        store: Arc<Store>,
+        machine_id: String,
+        network: Network,
+        runs: Runs,
+    ) -> Self {
+        Self {
+            agents: Mutex::default(),
+            changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
+            lifecycle: Lifecycle::new(),
+            starting: Mutex::default(),
+            startup_slots: startup_slots::StartupSlots::for_machine(),
+            stops: stops::StopQueue::new(),
+            claimed_sessions: Mutex::default(),
+            screens: Screens::new(framework.join("screens")),
+            windows: Windows::default(),
+            guests: Guests::new(store.guest_table()),
+            relay_bindings: relays::Bindings::new(store.native_relay_table()),
+            #[cfg(unix)]
+            login_inventory: command_line::LoginInventory::default(),
+            results: mcp::results_folder(framework),
+            watch_ends: Mutex::default(),
+            messages: Arc::new(Messages::new(store.message_table(), machine_id.clone())),
+            send_store: tokio::sync::Mutex::default(),
+            command_replies: command_replies::CommandReplies::default(),
+            result_waits: result_waits::ResultWaits::default(),
+            runs,
+            records: Records::new(store.number_table()),
+            machine_id,
+            network,
+            machine_changes: tokio::sync::Mutex::new(()),
+            machine_views: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
+            remote_agents: Mutex::default(),
+            remote_changes: broadcast::channel(MAX_QUEUED_AGENT_CHANGES).0,
+            store,
+        }
+    }
+
     /// Commits the session run `run` of agent `id` reported, then tells the agent. False where
     /// the commit failed: the next read tries again.
     async fn record_session(&self, id: &str, run: u64, session: Option<String>) -> bool {

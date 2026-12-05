@@ -14,6 +14,8 @@ mod input_gate;
 mod person;
 mod readiness;
 mod screen;
+mod startup_diagnostic;
+mod startup_window;
 mod state;
 mod terminal;
 #[cfg(test)]
@@ -30,7 +32,7 @@ use std::time::Duration;
 use facade_base::api_v1::{Size, daemon::AttachmentInfo};
 use facade_base::key_input::{PASTE_END, PASTE_START};
 use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
     model::agent::{AgentRef, AgentsUpdate, ManagedAgent},
@@ -41,12 +43,16 @@ use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::messages::{DeliveryHandle, PromptWatch};
+use crate::startup_slots::StartupSlot;
 use crate::store::DraftProof;
 use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
-pub(crate) use screen::{ScreenLog, recover, recover_after_clean_end, saved_size, screen_writes};
+pub(crate) use screen::{
+    ScreenLog, recover, recover_after_clean_end, saved_size, screen_writes,
+    stop_optional_checkpoints,
+};
 pub(crate) use state::{Kept, instant_of, read_kept, state_file};
 pub(crate) use typist::{MessageTyping, Typing, TypingAnswer};
 pub(crate) use viewers::{
@@ -67,8 +73,10 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 /// The longest a CLI takes to draw what it read: what the input shows is waited for this long. On
 /// 2026-11-24 the slowest of 59 messages to a CLI on a machine starting ten others took 2.5 seconds.
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
-/// How long a run's start may take before its CLI should show its input, and its tools connect.
+/// How long a run may start without evidence of startup progress (START-44, START-46).
 pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a startup with evidence of progress may wait for readiness.
+pub(crate) const MAX_START_TIME: Duration = Duration::from_secs(150);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
@@ -258,6 +266,9 @@ pub(crate) enum AgentCommand {
         run: u64,
         master: PtyMaster,
         pid: u32,
+        birth: Option<String>,
+        started: Instant,
+        start_slot: Option<StartupSlot>,
         captures: bool,
         launch_command: Option<String>,
         tools: ToolsGiven,
@@ -286,8 +297,8 @@ pub(crate) enum AgentCommand {
         prompt: Option<MessageTyping>,
     },
     /// A newer Facade Framework takes over: stop typing and reading the terminal, write the state's last
-    /// facts, and reply once no read is under way, what the last reads brought went through the
-    /// screen log, and the queued input is written.
+    /// facts and stop requesting optional checkpoints. Reply once no read is under way, what the
+    /// last reads brought went through the screen log, and the queued input is written.
     Quiesce {
         reply: oneshot::Sender<()>,
     },
@@ -339,8 +350,13 @@ pub(crate) struct StateStart {
     pub(crate) file: PathBuf,
     /// What an earlier daemon kept there.
     pub(crate) kept: Kept,
+    /// The keeper reported that it had begun stopping this recovered run.
+    pub(crate) keeper_stopping: bool,
     /// When the run's process started.
     pub(crate) started: Instant,
+    /// The launch's process identity for CPU samples.
+    pub(crate) process: Option<ProcessIdentity>,
+    pub(crate) start_slot: Option<StartupSlot>,
 }
 
 /// What an agent's screen starts from.
@@ -387,7 +403,10 @@ pub(crate) fn spawn_with_trust(
     let (output_tx, output) = watch::channel(());
     // Followed from before the agent can be found, so no connection of its tools is missed.
     let running = start.info.process == ProcessState::Running && start.info.exit.is_none();
-    let (tools_tx, tools_rx) = watch::channel(ToolsConnections::new(FIRST_RUN, running));
+    let mut connections = ToolsConnections::new(FIRST_RUN, running);
+    // START-46: Carry the keeper's confirmed stop into the recovered run's relay reading.
+    connections.stopping = running && start.state.keeper_stopping;
+    let (tools_tx, tools_rx) = watch::channel(connections);
     let tools = Arc::new(tools_tx);
     let handle = AgentHandle {
         id: start.info.agent_id.clone(),
@@ -428,8 +447,20 @@ struct Record {
     info: ManagedAgent,
     incident: u64,
     installed_run: u64,
+    stop: Option<Arc<crate::stops::StopTicket>>,
     title: Option<String>,
     observed_end: bool,
+}
+
+impl Record {
+    fn stop_pending(&self, run: u64) -> bool {
+        self.info.process == ProcessState::Running
+            && self.installed_run == run
+            && self
+                .stop
+                .as_ref()
+                .is_some_and(|stop| stop.run == run && stop.pending())
+    }
 }
 
 impl Shared {
@@ -439,6 +470,7 @@ impl Shared {
                 info,
                 incident: 0,
                 installed_run: FIRST_RUN,
+                stop: None,
                 title: None,
                 observed_end: false,
             }),
@@ -483,6 +515,15 @@ impl AgentHandle {
         }
     }
 
+    /// Records used by tests that project agent state without starting actors or CLIs.
+    #[cfg(test)]
+    pub(crate) fn for_record(info: ManagedAgent, rule: String) -> Self {
+        Self {
+            rule: Some(rule),
+            ..Self::guest(info)
+        }
+    }
+
     pub(crate) fn id(&self) -> &str {
         &self.id
     }
@@ -521,6 +562,55 @@ impl AgentHandle {
     pub(crate) fn installed_record(&self) -> (u64, ManagedAgent) {
         let record = self.shared.record.lock().unwrap();
         (record.installed_run, record.info.clone())
+    }
+
+    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run.
+    pub(crate) fn accept_stop(
+        &self,
+    ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
+        let mut record = self.shared.record.lock().unwrap();
+        if record.info.process != ProcessState::Running || record.info.exit.is_some() {
+            return None;
+        }
+        if let Some(stop) = &record.stop
+            && stop.run == record.installed_run
+        {
+            return Some((stop.clone(), record.info.clone(), false));
+        }
+        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run));
+        record.stop = Some(stop.clone());
+        let info = record.info.clone();
+        drop(record);
+        self.room.notify_waiters();
+        Some((stop, info, true))
+    }
+
+    pub(crate) fn finish_stop(&self, stop: &Arc<crate::stops::StopTicket>) {
+        let mut record = self.shared.record.lock().unwrap();
+        if record
+            .stop
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stop))
+        {
+            record.stop = None;
+        }
+    }
+
+    pub(crate) fn stop_pending(&self, run: u64) -> bool {
+        self.shared.record.lock().unwrap().stop_pending(run)
+    }
+
+    pub(crate) fn pending_stop_record(&self, run: u64) -> Option<ManagedAgent> {
+        let record = self.shared.record.lock().unwrap();
+        record.stop_pending(run).then(|| record.info.clone())
+    }
+
+    pub(crate) fn stop_projection(&self) -> (ManagedAgent, bool) {
+        let record = self.shared.record.lock().unwrap();
+        (
+            record.info.clone(),
+            record.stop_pending(record.installed_run),
+        )
     }
 
     pub(crate) fn is_guest(&self) -> bool {
@@ -573,6 +663,18 @@ impl AgentHandle {
         self.commands.clone()
     }
 
+    /// START-46: A refused stop restores the actual relay reading of this run.
+    pub(crate) fn clear_tools_stop(&self, run: u64) {
+        self.tools.send_if_modified(|tools| {
+            if tools.run != run || !tools.accepting || !tools.stopping {
+                return false;
+            }
+            tools.stopping = false;
+            tools.held_during_stop = None;
+            true
+        });
+    }
+
     /// Counts one verified connection to the installed run until the guard is dropped.
     pub(crate) fn hold_tools_connection(
         &self,
@@ -584,11 +686,7 @@ impl AgentHandle {
                 if connections.run != run || !connections.accepting {
                     return false;
                 }
-                *connections.count(stage) += 1;
-                connections.verified = true;
-                if matches!(stage, ToolsStage::Listed) {
-                    connections.listed_at.get_or_insert_with(Instant::now);
-                }
+                connections.connect(stage);
                 true
             })
             .then(|| ToolsConnection {
@@ -622,10 +720,13 @@ impl AgentHandle {
     /// Records a verified tool request on the live run.
     pub(crate) fn note_tool_use(&self, run: u64) {
         self.tools.send_if_modified(|connections| {
-            if connections.run != run || !connections.accepting || connections.used {
+            if connections.run != run
+                || !connections.accepting
+                || matches!(connections.catalog_reload, CatalogReload::Spent)
+            {
                 return false;
             }
-            connections.used = true;
+            connections.catalog_reload = CatalogReload::Spent;
             true
         });
     }
@@ -658,7 +759,20 @@ impl AgentHandle {
 pub(crate) enum ToolsStage {
     Initialized,
     Listed,
+    /// Live presence inferred from a reconnect or verified call.
+    AssumedListed,
 }
+
+/// START-46: one replacement of the first verified catalog, before any tool call.
+#[derive(Clone, Copy)]
+enum CatalogReload {
+    AwaitingList,
+    Listed,
+    GraceUntil(Instant),
+    Spent,
+}
+
+const CATALOG_RELOAD_GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy)]
 struct ToolsConnections {
@@ -669,8 +783,10 @@ struct ToolsConnections {
     listed: usize,
     /// Keeps proof of a connection even if it closed before the actor read the watch.
     verified: bool,
-    /// A verified tool request has used this run's MCP connection.
-    used: bool,
+    stopping: bool,
+    /// The last verified relay's stage when it disconnected during a stop.
+    held_during_stop: Option<ToolsStage>,
+    catalog_reload: CatalogReload,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
     /// When this run's tools were first listed: verified and usable.
@@ -685,16 +801,48 @@ impl ToolsConnections {
             initialized: 0,
             listed: 0,
             verified: false,
-            used: false,
+            stopping: false,
+            held_during_stop: None,
+            catalog_reload: CatalogReload::Spent,
             connected_at: None,
             listed_at: None,
+        }
+    }
+
+    fn allow_catalog_reload(&mut self) {
+        self.catalog_reload = CatalogReload::AwaitingList;
+    }
+
+    fn connect(&mut self, stage: ToolsStage) {
+        *self.count(stage) += 1;
+        self.verified = true;
+        if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
+            self.listed_at.get_or_insert_with(Instant::now);
+        }
+        self.catalog_reload = match (self.catalog_reload, stage) {
+            (CatalogReload::AwaitingList, ToolsStage::Listed) => CatalogReload::Listed,
+            (CatalogReload::GraceUntil(_), _) => CatalogReload::Spent,
+            (reload, _) => reload,
+        };
+    }
+
+    fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
+        *self.count(stage) -= 1;
+        if !self.accepting || self.listed != 0 || self.initialized != 0 {
+            return;
+        }
+        if self.stopping {
+            self.held_during_stop.get_or_insert(stage);
+        }
+        if matches!(self.catalog_reload, CatalogReload::Listed) {
+            self.catalog_reload = CatalogReload::GraceUntil(now + CATALOG_RELOAD_GRACE);
         }
     }
 
     fn count(&mut self, stage: ToolsStage) -> &mut usize {
         match stage {
             ToolsStage::Initialized => &mut self.initialized,
-            ToolsStage::Listed => &mut self.listed,
+            ToolsStage::Listed | ToolsStage::AssumedListed => &mut self.listed,
         }
     }
 }
@@ -712,7 +860,7 @@ impl Drop for ToolsConnection {
             if connections.run != self.run {
                 return false;
             }
-            *connections.count(self.stage) -= 1;
+            connections.disconnect(self.stage, Instant::now());
             true
         });
     }

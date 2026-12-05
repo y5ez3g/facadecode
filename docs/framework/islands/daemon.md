@@ -47,7 +47,8 @@ flowchart LR
 - The keeper owns the CLI processes; the daemon holds a copy of each terminal and asks the keeper to start, stop and
   sync runs.
 - [Rules](rules.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
-- Nothing in the daemon writes `facade.json`; [base](base.md) reads it.
+- The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
+  is missing (SET-2).
 - Only the daemon writes and prunes `framework/logs/daemon.log` and writes and migrates `framework/facade.db`.
 - The parts receive their dependencies on construction and report back through returns, events, traits or
   closures, as the [rules between islands](architecture.md#rules-between-islands) require.
@@ -94,14 +95,14 @@ flowchart LR
 | `lib.rs` | Starts and serves this home, schedules the hourly sweep and owns shared saved-connection, numbering and receipt policy. |
 | `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
 | `operations.rs` | Starts, stops, resumes, renames and removes runs and records their exits. |
-| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
+| `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
 | `delivery.rs`, `command_replies.rs` | Deliver typed input, messages, initial prompts and results. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
 | `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
 | `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs` | Resolves launch environment, settings and program. `cli.list` uses the same resolver as start. A start whose environment came from the login shell looks for its program with Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint`. A resume entry (`resume_entry`) does the same where its environment came from the login shell. |
+| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
 | `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
@@ -133,9 +134,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
-- The daemon's blocking pool has up to 64 threads and returns idle threads after one second on all
-  platforms. On Windows, the daemon keeps two Tokio workers for asynchronous work and its SQLite
-  connection uses a 128 KiB page cache target with WAL and FULL synchronization.
+- The daemon uses two Tokio workers for asynchronous work on all platforms. Its blocking pool
+  has up to 64 threads and returns idle threads after one second.
+- The daemon's SQLite connection uses WAL, full synchronization and a shared 2,000 KiB page-cache
+  target on every platform. SQLite allocates the cache as the connection uses pages.
 - A terminal can request takeover by a newer build. The daemon checks the target daemon's
   supported API separately from the version negotiated with the keeper holding its CLIs.
   A compatible takeover hands each PTY back to the new daemon through `agent.sync`.
@@ -195,6 +197,15 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   CLI's native history using the effective launch environment and working folder. The check applies
   to ended managed Resume candidates even without labels, and to exact or named resume before run
   preparation. A saved conversation may have no title.
+- The daemon holds a startup slot from admission until its agent actor settles startup (START-63).
+  People queue on the machine where the CLI will run. A model gets a full-capacity refusal
+  before worktree or launch preparation. Recovery counts the launches it takes back.
+- Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
+  mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
+  or failure. The Shell and MCP can act on the complete admission result while the holder continues
+  the stop. The editor receives the actual run state. Its explicit Stop Agent command waits for the final
+  response. On window close it waits within the host's shared shutdown allowance for the complete admission
+  result, final result or refusal for the same request ([WIN-21](../../extension/spec/window.md#rules)).
 - A start writes the record and any initial prompt before the run becomes available. It reserves
   the prompt result's number on its creator's machine. That machine accepts a result while the
   creator is present. Shell and editor launches have no Agent to receive such a result.
@@ -203,6 +214,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   text goes to the store or actor. Inspection reads this value from the same run as its screen
   facts. Inspection gives every caller the native session name or preview the agent's record holds (DAPI-17).
   A recovered keeper run with no committed launch has no displayed command.
+- Session-name reads reuse the session capture, agent updates and exit events. The first recorded submission and
+  each transition to Error can fill a missing name. A changed session clears its previous name in the same write,
+  and a read can only update the session it read (DAPI-17).
 - A start or resume takes the private launch context off its caller's environment. Shell supplies
   the terminal colors it sampled. A managed MCP start samples the caller's terminal colors through
   actor inspection. Launch colors reach the agent's screen before it reads the run's first output.
@@ -281,14 +295,14 @@ the live route. [Start transaction](../../../framework/crates/daemon/src/store/m
 
 #### Opening and upgrading a store
 
-The current database schema is `user_version = 8`. SQLite reserves this number for the application.
+The current database schema is `user_version = 9`. SQLite reserves this number for the application.
 The daemon and Keeper negotiate their API versions independently.
 
 Fresh stores initialize in their own transaction. The open path first refuses a nonempty development
 schema missing `saved_connections` before normal WAL setup. It disables checkpoint-on-close for that
 connection to preserve the existing database and WAL.
 
-Versions below 8 enter one migration transaction. For a version below 3, the daemon first snapshots known
+Versions below 9 enter one migration transaction. For a version below 3, the daemon first snapshots known
 machine names, adds normalized SSH arguments and last-seen timestamps, and creates the remembered-route and
 send-route tables and private receipt field. It adds Guest YOLO at version 0. Below 2 it adds the message
 withdrawal field and replaces the request index. Then it adds the agent start, launch, authentication and
@@ -311,8 +325,14 @@ discovery to that dial. Facade Framework 0.0.1 and 0.0.2 skip migration when `us
 above their own version and use named route columns, so they can reopen a stopped version 8 home.
 (NET-54, STORE-3, STORE-4, STORE-15)
 
+Below 9 the migration creates `native_relay_bindings`. A schema 8 home with a CLI still held by the
+keeper also records the process birth of the migrating daemon. This cutoff is kept with its process scope
+so a relay can still prove its original run if the first new daemon dies before that relay reconnects.
+The current daemon checks that the prior run record and the keeper agree before indexing it for that proof.
+(SEC-25, STORE-4)
+
 The migration writes `user_version` in the same transaction. A failed migration rolls back and open fails.
-Version 8 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
+Version 9 or higher proceeds to normal reads. A newer layout may reach the ordinary writers if those reads succeed.
 Recovery keeps unreadable agent rows and reserves their IDs. Keep a consistent backup of the whole stopped home
 and its workspace state before a format change. Opening a migrated store with older code has no general rollback
 guarantee. Use the backup if the change's approved rollback procedure requires it.
@@ -356,7 +376,7 @@ Read the code in this order:
 
 ### Pitfalls
 
-From the [November fixes](../quality/fixes-2026-11.md) and the PR3 rounds:
+From the records of [0.0.1](../changes/0.0.1.md) and [0.0.2](../changes/0.0.2.md) and the 0.0.2 acceptance rounds:
 
 - **Messages that need a live session.** Notices, start results and `send -r` replies used only a live session and
   were lost once an idle session closed; they now open the saved route first, and a waiting direct session stays

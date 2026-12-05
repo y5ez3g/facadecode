@@ -6,32 +6,53 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use facade_base::api_v1::daemon::SshInteraction;
+use facade_base::address::{selector::exact_machine_selector, short_machine_id};
+use facade_base::api_v1::daemon::{MachineQuery, MachineState, QueryStatus, SshInteraction};
 use facade_base::api_v1::{ErrorBody, MAX_LINE_BYTES};
-use facade_base::model::machine::Unreached;
+use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
 use facade_base::ssh::{
-    BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction, REMOTE_BOOTSTRAP_BEGIN,
-    REMOTE_CSH_LOGIN, RemoteLoginShell, RemoteProbe, RemoteSystem, SshMode, bootstrap_action,
-    cold_unix_bootstrap_line, parse_remote_home, parse_remote_platform, parse_remote_probe,
-    probe_login_system, remote_install_command, remote_login_bootstrap_command,
-    remote_platform_probe, spawn_ssh_async, ssh_cold_unix_login_args, ssh_login_args,
-    system_for_home,
+    BOOTSTRAP_INSTALL, BOOTSTRAP_READY, BOOTSTRAP_SERVE, BootstrapAction,
+    INSTALLER_DOWNLOAD_FAILED, REMOTE_BOOTSTRAP_BEGIN, REMOTE_CSH_LOGIN, RemoteLoginShell,
+    RemoteProbe, RemoteSystem, SshMode, bootstrap_action, cold_unix_bootstrap_command,
+    parse_remote_home, parse_remote_platform, parse_remote_probe, probe_login_system,
+    remote_install_command, remote_login_bootstrap_command, remote_platform_probe, spawn_ssh_async,
+    ssh_cold_unix_login_args, ssh_login_args, system_for_home,
 };
+use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::task::JoinHandle;
 
+use super::routes::is_uuid_v4;
 use super::wire;
 use crate::{SavedReader, SavedSsh};
 
 const STDERR_BYTES: usize = 32 * 1024;
 const EXIT_GRACE: Duration = Duration::from_millis(250);
+const UPGRADE_LOCAL: &str = "Upgrade local Facade Framework and retry.";
+const UPGRADE_DIALER: &str = "The machine opening this saved connection runs an older Facade Framework build than its destination. Upgrade the dialing machine and retry.";
+
+fn missing_installation(machine: &str) -> String {
+    format!(
+        "Facade Framework is not installed on {machine}, and nothing was installed. \
+         Starting an agent there over a direct connection installs it, as does \
+         adding the machine directly with 'facade machine add'."
+    )
+}
 
 pub(super) struct FailedAttempt {
     pub(super) error: ErrorBody,
     pub(super) sleeping: bool,
-    pub(super) ssh_error: Option<String>,
+    cause: Option<SshCause>,
     pub(super) interaction: Option<SshInteraction>,
+    login_failure: Option<SavedLoginFailure>,
+    person_message: Option<String>,
+    install_help: Option<String>,
+}
+
+struct SavedLoginFailure {
+    recognized: bool,
+    timed_out: bool,
 }
 
 impl From<ErrorBody> for FailedAttempt {
@@ -39,8 +60,11 @@ impl From<ErrorBody> for FailedAttempt {
         Self {
             error,
             sleeping: false,
-            ssh_error: None,
+            cause: None,
             interaction: None,
+            login_failure: None,
+            person_message: None,
+            install_help: None,
         }
     }
 }
@@ -50,31 +74,163 @@ impl FailedAttempt {
         Self {
             error: wire::error("unavailable", "The machine is sleeping."),
             sleeping: true,
-            ssh_error: None,
+            cause: None,
             interaction: None,
+            login_failure: None,
+            person_message: None,
+            install_help: None,
         }
     }
 
-    pub(super) fn from_ssh(
-        ssh: &SavedSsh,
-        diagnostics: Diagnostics,
-        error: ErrorBody,
-        sleeping: bool,
-    ) -> Self {
-        let ssh_error = (!diagnostics.stderr.trim().is_empty()).then(|| diagnostics.stderr.clone());
+    pub(super) fn from_ssh(diagnostics: Diagnostics, mut error: ErrorBody, sleeping: bool) -> Self {
         if sleeping {
-            return Self {
-                ssh_error,
-                ..Self::sleeping()
-            };
+            return Self::sleeping();
         }
-        let (error, interaction) = ssh_failure(ssh, diagnostics, error);
+        if !matches!(
+            error.data.reason.as_str(),
+            "unavailable" | "invalid_argument"
+        ) {
+            return error.into();
+        }
+        let cause = diagnostics.cause.filter(|cause| {
+            // An unrelated stderr line should not replace a Facade bootstrap format error.
+            error.data.reason != "invalid_argument" || !matches!(cause, SshCause::Other)
+        });
+        let mut interaction = None;
+        if let Some(cause) = diagnostics.interaction_cause() {
+            let message = cause.message();
+            error = wire::error("ssh_interaction_required", message);
+            // NET-14, SEC-13. Name the repair command without copying saved option values.
+            interaction = Some(SshInteraction {
+                message: message.into(),
+                command: ["facade", "machine", "add"].map(str::to_owned).into(),
+            });
+        } else if let Some(cause) = cause {
+            error.message = cause.message().into();
+        }
         Self {
             error,
             interaction,
             sleeping: false,
-            ssh_error,
+            cause,
+            login_failure: None,
+            person_message: None,
+            install_help: None,
         }
+    }
+
+    pub(super) fn ssh_error(&self) -> Option<String> {
+        self.cause.map(|cause| cause.message().into())
+    }
+
+    pub(super) fn person_diagnostic(&self) -> Option<String> {
+        if let Some(message) = &self.person_message {
+            return Some(message.clone());
+        }
+        self.interaction.as_ref().map(|_| {
+            format!(
+                "{} Run 'facade machine add' again with the saved SSH options and remote Facade home.",
+                self.error.message
+            )
+        })
+    }
+
+    /// SEC-13. The address and repair text are presented only to a person on the dialing machine.
+    pub(super) fn for_caller(&self, disclose: bool) -> ErrorBody {
+        let mut error = self.error.clone();
+        if disclose {
+            if let Some(message) = self.person_diagnostic() {
+                error.message = message;
+            }
+            if let Some(interaction) = &self.interaction {
+                wire::detail(
+                    &mut error,
+                    "message",
+                    serde_json::json!(interaction.message),
+                );
+                wire::detail(
+                    &mut error,
+                    "command",
+                    serde_json::json!(interaction.command),
+                );
+            }
+            if let Some(help) = &self.install_help {
+                error.message.push_str(help);
+            }
+        }
+        error
+    }
+
+    fn record_saved_login_failure(&mut self, recognized: bool, timed_out: bool) {
+        if self.interaction.is_none() && (timed_out || self.cause.is_none()) {
+            let cause = if timed_out {
+                SshCause::Timeout
+            } else {
+                SshCause::Other
+            };
+            self.error.message = cause.message().into();
+            self.cause = Some(cause);
+        }
+        self.login_failure = Some(SavedLoginFailure {
+            recognized,
+            timed_out,
+        });
+    }
+
+    /// NET-15, SEC-13. Prepare the shared local-person diagnostic once the saved name is known.
+    pub(super) fn describe_saved_login(&mut self, machine: &str, destination: &str) {
+        let Some(SavedLoginFailure {
+            recognized,
+            timed_out,
+        }) = self.login_failure.take()
+        else {
+            return;
+        };
+        let address = destination.strip_prefix("ssh://").unwrap_or(destination);
+        let cause = self
+            .cause
+            .expect("a recorded SSH login failure has a cause");
+        let interaction = self.interaction.is_some();
+        let seconds = wire::INTRODUCTION_TIMEOUT.as_secs();
+        let mut message = format!("Could not connect to {machine} at {address}: ");
+
+        if recognized {
+            message.push_str("Facade Framework did not answer");
+            if timed_out {
+                message.push_str(&format!(" within {seconds} seconds"));
+            }
+            message.push('.');
+            if interaction || (!timed_out && !matches!(cause, SshCause::Other)) {
+                let (first, rest) = cause.person_reason().split_at(1);
+                message.push(' ');
+                message.push_str(&first.to_ascii_uppercase());
+                message.push_str(rest);
+            }
+        } else if timed_out && !interaction {
+            message.push_str(&format!(
+                "the login did not respond within {seconds} seconds."
+            ));
+        } else {
+            message.push_str(cause.person_reason());
+            if timed_out {
+                message.push_str(&format!(
+                    " The login did not finish within {seconds} seconds."
+                ));
+            }
+        }
+
+        if interaction {
+            message.push_str(
+                " Run 'facade machine add' again with the same address and SSH options. \
+                 If you used '--home' the first time, use it again.",
+            );
+        } else if !recognized {
+            // NET-33. Adding the same verified machine again updates its saved connection.
+            message.push_str(
+                " If its address changed, run 'facade machine add' again with the new address.",
+            );
+        }
+        self.person_message = Some(message);
     }
 }
 
@@ -107,6 +263,11 @@ struct BootstrapReport {
     home: String,
     probe: RemoteProbe,
     early: bool,
+}
+
+struct EarlyBootstrap {
+    command: String,
+    input: Vec<u8>,
 }
 
 struct FailedLogin {
@@ -153,18 +314,20 @@ impl Pipes {
         // NET-53. Unstamped builds share an ID with older binaries that lack the serve flag.
         let early = if identified == Some(SavedReader::UnixCommand)
             && facade_base::build_time(build).is_some()
-        {
-            let command = cold_unix_bootstrap_line(
+            && is_uuid_v4(machine)
+            && let Some(command) = cold_unix_bootstrap_command(
                 ssh.config.remote_home.as_deref(),
                 build,
                 wake,
                 may_install,
-                &ssh.config.machine_id,
             )
-            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
-            let mut bytes = command.into_bytes();
-            bytes.extend(initial_frames()?);
-            Some(bytes)
+            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?
+        {
+            // Keep the saved identity off the exec command line.
+            let mut input = machine.as_bytes().to_vec();
+            input.push(b'\n');
+            input.extend(initial_frames()?);
+            Some(EarlyBootstrap { command, input })
         } else {
             None
         };
@@ -175,7 +338,7 @@ impl Pipes {
             may_install,
             control_dir,
             identified,
-            early.as_deref(),
+            early.as_ref(),
         )
         .await
         {
@@ -205,7 +368,7 @@ impl Pipes {
         let action = bootstrap_action(&report.probe, build, may_install).map_err(|error| {
             ErrorBody::invalid_argument(format!(
                 "Invalid Facade Framework build reported by {}. {error}.",
-                ssh.config.ssh_destination,
+                machine,
             ))
         })?;
         let initial_sent = report.early
@@ -219,15 +382,7 @@ impl Pipes {
             BootstrapAction::NeedsInstall => {
                 // Only a start or resume over a direct connection installs, so this holds for a
                 // query here, an operation, and any request a machine on the way forwards.
-                let mut error = wire::error(
-                    "not_found",
-                    format!(
-                        "Facade Framework is not installed on {}, and nothing was installed. \
-                         Starting an agent there over a direct connection installs it, as does \
-                         adding the machine directly with 'facade machine add'.",
-                        ssh.config.ssh_destination,
-                    ),
-                );
+                let mut error = wire::error("not_found", missing_installation(machine));
                 wire::detail(
                     &mut error,
                     "unreached",
@@ -239,8 +394,7 @@ impl Pipes {
                 return Err(wire::error(
                     "unavailable",
                     format!(
-                        "Facade Framework on {} is newer than local build {build}. Upgrade local Facade Framework and retry.",
-                        ssh.config.ssh_destination,
+                        "Facade Framework on {machine} is newer than local build {build}. {UPGRADE_LOCAL}",
                     ),
                 ).into());
             }
@@ -250,20 +404,27 @@ impl Pipes {
                 facade_base::perf_mark!("c6.serve.ready", machine);
                 Ok((pipes, report.reader, initial_sent))
             }
-            Err(error) => {
-                let diagnostics = pipes.finish().await;
+            Err(mut error) => {
+                let mut diagnostics = pipes.finish().await;
                 let sleeping = !wake
                     && error.data.reason == "unavailable"
                     && diagnostics.exit_code() == Some(3);
-                let mut failure = FailedAttempt::from_ssh(ssh, diagnostics, error, sleeping);
+                if action == BootstrapAction::Install
+                    && diagnostics.installer_download_failed
+                    && diagnostics.interaction_cause().is_none()
+                {
+                    // Retain the installer script's fixed reason without returning its output.
+                    error.message = INSTALLER_DOWNLOAD_FAILED.into();
+                    diagnostics.cause = None;
+                }
+                let mut failure = FailedAttempt::from_ssh(diagnostics, error, sleeping);
                 if action == BootstrapAction::Install
                     && let Ok(command) =
                         remote_install_command(report.reader.system(), build, &report.home)
                 {
-                    failure.error.message.push_str(&format!(
-                        "\nTo install Facade Framework {build} manually on {}, run:\n{command}\n\
+                    failure.install_help = Some(format!(
+                        "\nTo install Facade Framework {build} manually on {machine}, run:\n{command}\n\
                          For offline installation, use the matching release archive and SHA256SUMS with the installer's package option.",
-                        ssh.config.ssh_destination,
                     ));
                 }
                 Err(failure)
@@ -278,18 +439,18 @@ impl Pipes {
         may_install: bool,
         control_dir: Option<&Path>,
         identified: Option<SavedReader>,
-        early: Option<&[u8]>,
+        early: Option<&EarlyBootstrap>,
     ) -> Result<(Self, BootstrapReport), FailedLogin> {
         let mut reader = identified.unwrap_or(SavedReader::UnixCommand);
         let system = reader.system();
-        let args = if early.is_some() {
-            ssh_cold_unix_login_args(&ssh.argv, control_dir)
+        let args = if let Some(early) = early {
+            ssh_cold_unix_login_args(&ssh.argv, control_dir, &early.command)
         } else {
             ssh_login_args(&ssh.argv, SshMode::Saved, control_dir, system)
         }
         .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let mut command = Command::from(facade_base::programs::command("ssh"));
-        // Keep OpenSSH's diagnostics recognizable while retaining their original text.
+        // Keep OpenSSH's diagnostics recognizable for local failure classification.
         command.args(args).env("LC_ALL", "C");
         let machine = ssh.config.machine_id.as_str();
         facade_base::perf_mark!("c6.ssh.spawn", machine);
@@ -301,10 +462,14 @@ impl Pipes {
             };
             wire::error(reason, format!("Could not start SSH: {error}"))
         })?;
+        if early.is_some() {
+            facade_base::perf_mark!("c6.bootstrap.sent", machine);
+        }
         let mut recognized = false;
-        let setup = wire::in_time(async {
-            if let Some(bytes) = early {
-                let using_command = pipes.begin_unix(machine, bytes).await?;
+        // NET-15. The SSH setup and the machine protocol use the same deadline, with separate causes.
+        let setup = tokio::time::timeout(wire::INTRODUCTION_TIMEOUT, async {
+            if let Some(early) = early {
+                let using_command = pipes.begin_unix(machine, &early.input).await?;
                 recognized = true;
                 if using_command {
                     let (home, probe) = pipes.read_report(machine, system).await?;
@@ -341,6 +506,9 @@ impl Pipes {
             })
         })
         .await;
+        let timed_out = setup.is_err();
+        let setup =
+            setup.unwrap_or_else(|_| Err(wire::error("unavailable", SshCause::Timeout.message())));
         match setup {
             Ok(report) => Ok((pipes, report)),
             Err(error) => {
@@ -348,12 +516,12 @@ impl Pipes {
                 let discover_again = !recognized
                     && !diagnostics.login_failed()
                     && error.data.reason == "unavailable";
-                let mut attempt = FailedAttempt::from_ssh(ssh, diagnostics, error, false);
-                if identified.is_none() {
-                    attempt.error.message = format!(
-                        "OpenSSH could not identify the remote server before starting its login: {}",
-                        attempt.error.message
-                    );
+                let mut attempt = FailedAttempt::from_ssh(diagnostics, error, false);
+                if matches!(
+                    attempt.error.data.reason.as_str(),
+                    "unavailable" | "ssh_interaction_required"
+                ) {
+                    attempt.record_saved_login_failure(recognized, timed_out);
                 }
                 Err(FailedLogin {
                     attempt,
@@ -399,7 +567,6 @@ impl Pipes {
             facade_base::perf_count!("ssh.wait", 1);
             write.write_all(bytes).await.map_err(wire::io_error)?;
             write.flush().await.map_err(wire::io_error)?;
-            facade_base::perf_mark!("c6.bootstrap.sent", machine);
             facade_base::perf_mark!("c6.hello.sent", machine);
             facade_base::perf_mark!("c6.bootstrap.early.sent", machine);
             Ok::<(), ErrorBody>(())
@@ -582,8 +749,8 @@ impl Process {
             }
         };
         let _ = tokio::time::timeout(EXIT_GRACE, &mut self.drain).await;
-        let stderr = String::from_utf8_lossy(&self.diagnostics.lock().unwrap()).into_owned();
-        Diagnostics { status, stderr }
+        let stderr = self.diagnostics.lock().unwrap();
+        Diagnostics::new(status, &String::from_utf8_lossy(&stderr))
     }
 }
 
@@ -594,11 +761,26 @@ impl Drop for Process {
 }
 
 pub(super) struct Diagnostics {
-    pub(super) status: Option<ExitStatus>,
-    pub(super) stderr: String,
+    status: Option<ExitStatus>,
+    cause: Option<SshCause>,
+    transport_failed: bool,
+    installer_download_failed: bool,
 }
 
 impl Diagnostics {
+    fn new(status: Option<ExitStatus>, stderr: &str) -> Self {
+        Self {
+            status,
+            cause: SshCause::classify_native(stderr),
+            installer_download_failed: stderr.contains(INSTALLER_DOWNLOAD_FAILED),
+            // NET-54. Preserve the transport checks that stop discovery from retrying a failed login.
+            transport_failed: stderr.lines().any(|line| {
+                line.starts_with("ssh: connect to host ")
+                    || line.starts_with("ssh: Could not resolve hostname ")
+            }),
+        }
+    }
+
     pub(super) fn exit_code(&self) -> Option<i32> {
         self.status.and_then(|status| status.code())
     }
@@ -606,86 +788,211 @@ impl Diagnostics {
     fn login_failed(&self) -> bool {
         // NET-54. SSH can carry exit 255 from the remote command. Use its diagnostic
         // to recognize an authentication or transport failure.
-        self.needs_interaction()
-            || self.stderr.lines().any(|line| {
-                line.starts_with("ssh: connect to host ")
-                    || line.starts_with("ssh: Could not resolve hostname ")
-            })
+        self.interaction_cause().is_some() || self.transport_failed
     }
 
-    pub(super) fn needs_interaction(&self) -> bool {
-        if self.exit_code() != Some(255) {
-            return false;
-        }
-        let stderr = self.stderr.to_ascii_lowercase();
-        [
-            "permission denied (",
-            "too many authentication failures",
-            "no supported authentication methods",
-            "host key verification failed",
-            "remote host identification has changed",
-            "no matching host key is known for",
-        ]
-        .iter()
-        .any(|reason| stderr.contains(reason))
+    fn interaction_cause(&self) -> Option<SshCause> {
+        self.cause.filter(|cause| {
+            self.exit_code() == Some(255)
+                && matches!(cause, SshCause::Authentication | SshCause::HostKey)
+        })
     }
 }
 
-fn ssh_failure(
-    ssh: &SavedSsh,
-    diagnostics: Diagnostics,
-    mut error: ErrorBody,
-) -> (ErrorBody, Option<SshInteraction>) {
-    let config = &ssh.config;
+/// NET-15, SEC-13. Publish only these reasons, never a line supplied by OpenSSH or a proxy.
+#[derive(Clone, Copy)]
+enum SshCause {
+    Timeout,
+    Refused,
+    NoIdentification,
+    HostKey,
+    Authentication,
+    HostNotFound,
+    Configuration,
+    Other,
+}
+
+/// NET-15, SEC-13. An older relay can put raw SSH text in an internal route reply.
+/// Decode its cause and keep only the structured route outcome before handing it to a caller.
+pub(super) fn project_route_failure(error: &mut ErrorBody, target: &MachineIdentity) {
+    let mut details = error.data.details.take().unwrap_or_default();
+    let execution = details
+        .remove("execution")
+        .and_then(|value| serde_json::from_value::<ExecutionOutcome>(value).ok());
+    let unreached = details
+        .remove("unreached")
+        .and_then(|value| serde_json::from_value::<Unreached>(value).ok());
+    let mut sleeping = details
+        .remove("machines")
+        .and_then(|value| serde_json::from_value::<Vec<MachineQuery>>(value).ok())
+        .unwrap_or_default();
+    sleeping.retain(|row| row.state == MachineState::Sleeping && is_uuid_v4(&row.machine_id));
+    for row in &mut sleeping {
+        row.short_id = short_machine_id(&row.machine_id);
+        row.selector = exact_machine_selector(&row.machine_id);
+        row.status = QueryStatus::Unavailable;
+        row.build = None;
+        row.last_seen = row
+            .last_seen
+            .take()
+            .filter(|time| facade_base::time::parse_iso_time(time).is_some());
+        row.error = None;
+        row.ssh_error = None;
+    }
+    error.message = match unreached {
+        Some(Unreached::NotInstalled) => missing_installation(&target.name),
+        Some(Unreached::NoSavedConnection) => {
+            "There is no saved connection to this machine.".into()
+        }
+        _ if !sleeping.is_empty() => "The machine is sleeping.".into(),
+        _ => {
+            let reported = if error.data.reason == "ssh_interaction_required" {
+                details
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or(&error.message)
+            } else {
+                &error.message
+            };
+            peer_failure_cause(reported).into()
+        }
+    };
     if !matches!(
         error.data.reason.as_str(),
-        "unavailable" | "invalid_argument"
+        "unavailable"
+            | "ssh_interaction_required"
+            | "not_found"
+            | "invalid_argument"
+            | "refused"
+            | "cancelled"
+            | "machine_id_conflict"
+            | "machine_id_mismatch"
+            | "protocol_incompatible"
     ) {
-        return (error, None);
+        error.data.reason = "unavailable".into();
     }
-    if diagnostics.needs_interaction() {
-        let mut command = vec!["facade".to_owned(), "machine".to_owned(), "add".to_owned()];
-        if let Some(home) = &config.remote_home {
-            command.extend(["--home".to_owned(), home.clone()]);
+    if let Some(execution) = execution {
+        wire::detail(error, "execution", json!(execution));
+        wire::detail(error, "machine", json!(target));
+    }
+    if let Some(unreached) = unreached {
+        wire::detail(error, "unreached", json!(unreached));
+    }
+    if !sleeping.is_empty() {
+        wire::detail(error, "machines", json!(sleeping));
+    }
+}
+
+/// SEC-13. A peer may have sent an older OpenSSH diagnostic or a fixed cause from this build.
+fn peer_failure_cause(message: &str) -> &'static str {
+    let message = message.trim_end();
+    // NET-12. Legacy peers give this fixed instruction after the address and build.
+    if message.ends_with(UPGRADE_DIALER)
+        || (message.contains(" is newer than local build ") && message.ends_with(UPGRADE_LOCAL))
+    {
+        return UPGRADE_DIALER;
+    }
+    SshCause::NATIVE_PATTERNS
+        .iter()
+        .map(|(cause, _)| *cause)
+        .find(|cause| message.ends_with(cause.message()))
+        .or_else(|| SshCause::classify_native(message))
+        .unwrap_or(SshCause::Other)
+        .message()
+}
+
+impl SshCause {
+    const NATIVE_PATTERNS: &[(Self, &[&str])] = &[
+        (
+            SshCause::HostKey,
+            &[
+                "host key verification failed",
+                "remote host identification has changed",
+                "no matching host key is known for",
+            ],
+        ),
+        (
+            SshCause::Authentication,
+            &[
+                "permission denied (",
+                "too many authentication failures",
+                "no supported authentication methods",
+            ],
+        ),
+        (SshCause::HostNotFound, &["could not resolve hostname "]),
+        (SshCause::Refused, &["connection refused"]),
+        (
+            SshCause::Timeout,
+            &["connection timed out", "operation timed out"],
+        ),
+        (
+            SshCause::NoIdentification,
+            &["kex_exchange_identification:", "banner exchange:"],
+        ),
+        (
+            SshCause::Configuration,
+            &[
+                "bad configuration option",
+                "can't open user config file",
+                "cannot open user config file",
+            ],
+        ),
+    ];
+
+    /// NET-54. A remote command may produce text and exit 255. Only native login evidence
+    /// identifies an authentication failure and stops retrying with another reader.
+    fn classify_native(stderr: &str) -> Option<Self> {
+        if stderr.trim().is_empty() {
+            return None;
         }
-        command.extend(facade_base::ssh::own_login_args(&ssh.argv).iter().cloned());
-        let interaction = SshInteraction {
-            message: diagnostics.stderr,
-            command,
-        };
-        let mut error = wire::error("ssh_interaction_required", "SSH needs interaction.");
-        wire::detail(
-            &mut error,
-            "message",
-            serde_json::json!(interaction.message),
-        );
-        wire::detail(
-            &mut error,
-            "command",
-            serde_json::json!(interaction.command),
-        );
-        return (error, Some(interaction));
+        let lower = stderr.to_ascii_lowercase();
+        Some(
+            Self::NATIVE_PATTERNS
+                .iter()
+                .find_map(|(cause, patterns)| {
+                    patterns
+                        .iter()
+                        .any(|pattern| lower.contains(pattern))
+                        .then_some(*cause)
+                })
+                .unwrap_or(Self::Other),
+        )
     }
-    if !diagnostics.stderr.trim().is_empty() {
-        if error.data.reason == "unavailable"
-            && diagnostics.status.is_some_and(|status| !status.success())
-        {
-            error.message = diagnostics.stderr;
-        } else {
-            error.message.push('\n');
-            error.message.push_str(&diagnostics.stderr);
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::Timeout => "The SSH connection timed out.",
+            Self::Refused => "The SSH connection was refused.",
+            Self::NoIdentification => "The SSH server did not send valid identification.",
+            Self::HostKey => "The SSH host key could not be verified.",
+            Self::Authentication => "SSH authentication failed.",
+            Self::HostNotFound => "The SSH host name could not be resolved.",
+            Self::Configuration => "OpenSSH could not read its configuration.",
+            Self::Other => "The SSH connection failed.",
         }
     }
-    (error, None)
+
+    fn person_reason(self) -> &'static str {
+        match self {
+            Self::Timeout => "the connection timed out.",
+            Self::Refused => "the connection was refused.",
+            Self::NoIdentification => "the SSH server did not send a valid greeting.",
+            Self::HostKey => "could not verify the SSH host key.",
+            Self::Authentication => "SSH rejected the login.",
+            Self::HostNotFound => "SSH could not find that host name.",
+            Self::Configuration => "OpenSSH could not read its settings.",
+            Self::Other => "the SSH login failed.",
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::process::ExitStatus;
 
-    use super::{Diagnostics, ssh_failure, wire};
-    use crate::{SavedConnection, SavedSsh};
+    use super::{Diagnostics, FailedAttempt, project_route_failure, wire};
+    use facade_base::model::machine::{MachineIdentity, Unreached};
+    use serde_json::json;
 
     fn exit_255() -> ExitStatus {
         #[cfg(unix)]
@@ -698,50 +1005,259 @@ mod tests {
         return ExitStatus::from_raw(255);
     }
 
-    /// A key that stopped working asks for a login. The command it gives repeats the person's own
-    /// SSH arguments, which can ask for a password, not the key-only ones Facade saved.
+    /// NET-14, NET-15, SEC-13. OpenSSH's paths and saved login arguments stay out of errors.
     #[test]
-    fn a_login_request_gives_the_person_s_own_ssh_arguments() {
-        let own: Vec<String> = ["-J", "sshlab@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]
-            .map(String::from)
-            .to_vec();
-        // Facade passes its key as an absolute path, which on Windows starts with a drive.
-        let key = Path::new(if cfg!(windows) {
-            r"C:\facade\ssh\id_ed25519"
-        } else {
-            "/srv/facade/ssh/id_ed25519"
-        });
-        for saved in [
-            facade_base::ssh::dedicated_login_args(&own, key, None).unwrap(),
-            facade_base::ssh::trusted_login_args(&own, None).unwrap(),
-        ] {
-            let ssh = SavedSsh {
-                config: SavedConnection {
-                    machine_id: "35b98e3a".into(),
-                    ssh_destination: "qatest1@10.0.0.2".into(),
-                    remote_home: Some("/home/qatest1/.facade".into()),
-                },
-                argv: saved,
-                reader: None,
-            };
-            let diagnostics = Diagnostics {
-                status: Some(exit_255()),
-                stderr: "qatest1@10.0.0.2: Permission denied (publickey,password).".into(),
-            };
-            let (error, interaction) =
-                ssh_failure(&ssh, diagnostics, wire::error("unavailable", "SSH failed."));
-            assert_eq!(error.data.reason, "ssh_interaction_required");
-            let mut command = [
-                "facade",
-                "machine",
-                "add",
-                "--home",
-                "/home/qatest1/.facade",
-            ]
-            .map(String::from)
-            .to_vec();
-            command.extend(own.iter().cloned());
-            assert_eq!(interaction.unwrap().command, command);
+    fn a_saved_login_refusal_exposes_only_its_safe_cause() {
+        let diagnostics = Diagnostics::new(
+            Some(exit_255()),
+            "Warning: Identity file /test/private-key-7 not accessible.\n\
+             /test/private-config-7: diagnostic text\n\
+             user@saved-peer: Permission denied (publickey).",
+        );
+        assert!(diagnostics.login_failed());
+        let mut failure = FailedAttempt::from_ssh(
+            diagnostics,
+            wire::error("unavailable", "SSH failed."),
+            false,
+        );
+        failure.record_saved_login_failure(false, false);
+        failure.describe_saved_login("lab-peer", "user@saved-peer");
+        let agent = failure.for_caller(false);
+        let person = failure.for_caller(true);
+        assert_eq!(agent.data.reason, "ssh_interaction_required");
+        assert_eq!(agent.message, "SSH authentication failed.");
+        assert!(agent.data.details.is_none());
+        assert!(person.message.contains("saved-peer"));
+        assert!(person.message.contains("SSH rejected the login."));
+        assert!(person.message.contains("facade machine add"));
+        for value in [agent, person] {
+            let response = serde_json::to_string(&value).unwrap();
+            assert!(!response.contains("private-key-7"), "{response}");
+            assert!(!response.contains("private-config-7"), "{response}");
         }
+    }
+
+    /// NET-15, SEC-13. A login timeout identifies the saved address only to the local person.
+    #[test]
+    fn a_saved_login_timeout_names_the_machine_and_address_for_the_person() {
+        let mut failure = FailedAttempt::from(wire::error("unavailable", "SSH failed."));
+        failure.record_saved_login_failure(false, true);
+        failure.describe_saved_login("lab-peer", "ssh://user@192.0.2.7");
+
+        let cause = "The SSH connection timed out.";
+        assert_eq!(failure.for_caller(false), wire::error("unavailable", cause));
+        assert_eq!(failure.ssh_error().as_deref(), Some(cause));
+        let diagnostic = "Could not connect to lab-peer at user@192.0.2.7: the login did not respond within 10 seconds. \
+                          If its address changed, run 'facade machine add' again with the new address.";
+        assert_eq!(failure.person_diagnostic().as_deref(), Some(diagnostic));
+        assert_eq!(failure.for_caller(true).message, diagnostic);
+    }
+
+    /// NET-14, NET-15, SEC-13. Check each person-facing sentence and its fixed cause.
+    #[test]
+    fn saved_login_diagnostics_match_the_cause_and_stage() {
+        let update =
+            " If its address changed, run 'facade machine add' again with the new address.";
+        let repair = " Run 'facade machine add' again with the same address and SSH options. \
+                      If you used '--home' the first time, use it again.";
+        let cases = [
+            (
+                "Connection timed out",
+                false,
+                false,
+                "The SSH connection timed out.",
+                "the connection timed out.",
+                update,
+            ),
+            (
+                "Connection refused",
+                false,
+                false,
+                "The SSH connection was refused.",
+                "the connection was refused.",
+                update,
+            ),
+            (
+                "kex_exchange_identification: Connection closed",
+                false,
+                false,
+                "The SSH server did not send valid identification.",
+                "the SSH server did not send a valid greeting.",
+                update,
+            ),
+            (
+                "Host key verification failed.",
+                false,
+                false,
+                "The SSH host key could not be verified.",
+                "could not verify the SSH host key.",
+                repair,
+            ),
+            (
+                "Permission denied (publickey).",
+                false,
+                false,
+                "SSH authentication failed.",
+                "SSH rejected the login.",
+                repair,
+            ),
+            (
+                "Could not resolve hostname /test/private-host",
+                false,
+                false,
+                "The SSH host name could not be resolved.",
+                "SSH could not find that host name.",
+                update,
+            ),
+            (
+                "Can't open user config file /test/private-config",
+                false,
+                false,
+                "OpenSSH could not read its configuration.",
+                "OpenSSH could not read its settings.",
+                update,
+            ),
+            (
+                "Unable to negotiate: no matching key exchange method found.",
+                false,
+                false,
+                "The SSH connection failed.",
+                "the SSH login failed.",
+                update,
+            ),
+            (
+                "",
+                true,
+                true,
+                "The SSH connection timed out.",
+                "Facade Framework did not answer within 10 seconds.",
+                "",
+            ),
+            (
+                "",
+                true,
+                false,
+                "The SSH connection failed.",
+                "Facade Framework did not answer.",
+                "",
+            ),
+            (
+                "Connection refused",
+                true,
+                false,
+                "The SSH connection was refused.",
+                "Facade Framework did not answer. The connection was refused.",
+                "",
+            ),
+            (
+                "Permission denied (publickey).",
+                false,
+                true,
+                "SSH authentication failed.",
+                "SSH rejected the login. The login did not finish within 10 seconds.",
+                repair,
+            ),
+            (
+                "Host key verification failed.",
+                true,
+                true,
+                "The SSH host key could not be verified.",
+                "Facade Framework did not answer within 10 seconds. Could not verify the SSH host key.",
+                repair,
+            ),
+        ];
+        for (stderr, recognized, timed_out, fixed, reason, guidance) in cases {
+            let diagnostics = Diagnostics::new(Some(exit_255()), stderr);
+            let mut failure = FailedAttempt::from_ssh(
+                diagnostics,
+                wire::error("unavailable", "SSH failed."),
+                false,
+            );
+            failure.record_saved_login_failure(recognized, timed_out);
+            failure.describe_saved_login("lab-peer", "user@192.0.2.7");
+
+            let agent = failure.for_caller(false);
+            assert_eq!(agent.message, fixed);
+            assert!(agent.data.details.is_none());
+            assert_eq!(failure.ssh_error().as_deref(), Some(fixed));
+            let person =
+                format!("Could not connect to lab-peer at user@192.0.2.7: {reason}{guidance}");
+            assert_eq!(failure.for_caller(true).message, person);
+            assert_eq!(
+                failure.person_diagnostic().as_deref(),
+                Some(person.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn a_bootstrap_format_failure_keeps_its_facade_reason() {
+        let diagnostics = Diagnostics::new(Some(exit_255()), "A note from /test/private-config-7");
+        let error = wire::error(
+            "invalid_argument",
+            "Expected the remote Facade bootstrap to report ready.",
+        );
+        let failure = FailedAttempt::from_ssh(diagnostics, error.clone(), false);
+        assert_eq!(failure.error, error);
+        assert!(failure.ssh_error().is_none());
+    }
+
+    /// NET-15, SEC-13. Legacy errors supply evidence for the common causes, never output text.
+    #[test]
+    fn a_route_reply_keeps_only_the_recognized_cause() {
+        let target = MachineIdentity {
+            machine_id: "35b98e3a-4f80-4d0b-9bb1-88b501b11842".into(),
+            name: "lab-peer".into(),
+        };
+        for (reason, message, detail, safe) in [
+            (
+                "unavailable",
+                "Unrecognized failure reading /test/private-config-7",
+                "/test/private-config-7",
+                "The SSH connection failed.",
+            ),
+            (
+                "ssh_interaction_required",
+                "SSH needs interaction.",
+                "Warning: Identity file /test/private-key-7 is not accessible.\n+                 user@lab-peer: Permission denied (publickey).",
+                "SSH authentication failed.",
+            ),
+            (
+                "unavailable",
+                "Could not reach lab-peer through relay: The SSH connection was refused.",
+                "unpublished",
+                "The SSH connection was refused.",
+            ),
+            (
+                "unavailable",
+                "Facade Framework on /test/private-config-7 is newer than local build 0.0.3. Upgrade local Facade Framework and retry.",
+                "unpublished",
+                "The machine opening this saved connection runs an older Facade Framework build than its destination. Upgrade the dialing machine and retry.",
+            ),
+        ] {
+            let mut error = wire::error(reason, message);
+            wire::detail(&mut error, "message", json!(detail));
+            wire::detail(
+                &mut error,
+                "command",
+                json!(["ssh", "-i", "/test/private-key-7"]),
+            );
+            project_route_failure(&mut error, &target);
+            assert_eq!(error, wire::error(reason, safe));
+            project_route_failure(&mut error, &target);
+            assert_eq!(error, wire::error(reason, safe));
+        }
+
+        let mut missing = wire::error("not_found", "A note from /test/private-config-7");
+        wire::detail(&mut missing, "unreached", json!(Unreached::NotInstalled));
+        project_route_failure(&mut missing, &target);
+        project_route_failure(&mut missing, &target);
+        assert_eq!(missing.data.reason, "not_found");
+        assert_eq!(
+            missing.message,
+            "Facade Framework is not installed on lab-peer, and nothing was installed. \
+             Starting an agent there over a direct connection installs it, as does \
+             adding the machine directly with 'facade machine add'."
+        );
     }
 }

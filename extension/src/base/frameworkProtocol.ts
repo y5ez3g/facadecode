@@ -82,6 +82,7 @@ export interface AgentLookupCandidate {
 	readonly agent: AgentInfo;
 	readonly has_rule: boolean;
 	readonly session_name?: string;
+	readonly stop_pending?: boolean;
 }
 
 export interface AgentMachineState {
@@ -150,6 +151,12 @@ export interface AttachmentInfo {
 }
 
 export type AttachmentKind = 'shell' | 'vs_code';
+
+/** DAPI-21: The complete admission result, including exits already confirmed by older peers. */
+export interface BatchStopAccepted {
+	readonly items: StopAcceptedItem[];
+	readonly machines?: MachineQuery[];
+}
 
 export interface BatchStopResult {
 	readonly items: StopItem[];
@@ -316,6 +323,7 @@ export interface HelloResult {
 	readonly topics: string[];
 	readonly keeper?: KeeperInfo;
 	readonly machine?: MachineHelloResult;
+	readonly project_restore_warnings?: string[];
 }
 
 /** Rows of a draft scrolled out of the CLI's input, as the CLI marks them. */
@@ -762,6 +770,12 @@ export interface StartOutcome {
 	readonly prompt: PromptOutcome;
 }
 
+/** START-63: the pending launch with this RPC ID is waiting for a slot on its destination. */
+export interface StartQueuedParams {
+	readonly id: number;
+	readonly limit: number;
+}
+
 export interface StartResult {
 	readonly agent: AgentInfo;
 	readonly prompt?: Message;
@@ -793,6 +807,14 @@ export interface StatusResult {
 	readonly keeper_pid?: number;
 	readonly agent_count: number;
 	readonly machines: MachineQuery[];
+}
+
+export type StopAcceptedItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'accepted' } | { readonly status: 'ended'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
+
+/** DAPI-6, DAPI-21: Every target of this outstanding stop has an admission result. */
+export interface StopAcceptedParams {
+	readonly id: number;
+	readonly result: BatchStopAccepted;
 }
 
 export interface StopArgs {

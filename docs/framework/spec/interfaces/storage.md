@@ -13,7 +13,7 @@ here is a published contract change.
 flowchart TD
   H["Facade home"] --> S["facade.json (settings)"]
   H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 8"]
+  F --> DB["facade.db: SQLite, WAL, user_version 9"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
   F --> LO["logs/daemon.log, logs/keeper.log"]
@@ -30,13 +30,13 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
    rest in `framework/`. Facade Extension's files are under `extension/` and are not part of this contract.
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
-   machines while no daemon runs.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 8. It is independent of the daemon and
+   machines while no daemon runs. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
+3. **STORE-3** The store's format version is SQLite's `user_version`, now 9. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
    migration rolls back and the store does not open.
-5. **STORE-5** A store at version 8 or later opens without migration. A row this build cannot read stays as it is,
-   and its agent ID stays reserved. Version 7 code in 0.0.1 and 0.0.2 can reopen a stopped version 8 home.
+5. **STORE-5** A store at version 9 or later opens without migration. A row this build cannot read stays as it is,
+   and its agent ID stays reserved. Earlier releases read the tables and columns they understand.
 6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
    its database and WAL are left as they were.
 7. **STORE-7** Numbers only go up: an agent number or a message number is never handed out twice in a home, and a
@@ -61,8 +61,11 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
     a defined refusal, and a test that reopens a store written by a supported earlier build.
 16. **STORE-16** Before the daemon writes a project entry, it records in `framework/project-entries/` what the file
     held, what the write leaves, and how many parent folders Facade made. After the file's last run, including across
-    restarts and takeovers, the daemon restores an unchanged file's earlier state and deletes the record. For a whole
-    JSON file, an equal JSON value counts as unchanged.
+    restarts and takeovers, the daemon restores an unchanged file's earlier state. It keeps the record when the
+    restoration fails and retries at daemon startup. If the retry fails, the daemon saves a private copy of the
+    original bytes and gives its location to the local Shell (DAPI-8, SHELL-7). It deletes the record and any
+    recovery copy after successful cleanup or when the current file no longer needs cleanup. For a whole JSON
+    file, an equal JSON value counts as unchanged.
 
 ### Home layout
 
@@ -103,13 +106,16 @@ alone because `original` may hold the person's keys.
 - **The last run's end.** If the file still holds `written` (the same bytes or, for `whole_json`, the same JSON
   value), it gets back `original`. If Facade made the file, it removes the file and the empty parent folders
   it made. Edits to a whole file stay in place. In the merge formats, a changed file loses only Facade's
-  unchanged entry. The record is then deleted.
+  unchanged entry. The record is deleted when that work succeeds or the file no longer needs it.
+  A failed write or removal leaves the record in place.
 - **Restart and takeover.** Recovery reads the record of each file a running run uses, so a restarted daemon, or a
   newer build that takes over, puts the file back the same way. By the record it also knows an entry an earlier
   build wrote in other words.
-- **Leftovers.** After recovery, each record whose file no running run uses is handled as if the file's last run had
-  just ended, with no entry to take out of a changed file; the record is deleted. A record this build cannot read
-  stays.
+- **Leftovers.** After recovery, the daemon retries a recorded restore when no running run uses the file. A
+  changed file is kept as it is. The record stays if the retry fails or this build cannot read it. If the
+  retry fails and the record contains original bytes, the daemon writes them to a private `<key>.original`
+  file next to the record. The Shell warning names this copy, which the person can copy back as it is.
+  An error making the copy leaves the record in place. Successful cleanup also removes the recovery copy.
 - **Older and newer builds.** A build that does not know the folder ignores it. A record of another `version`, or
   one that cannot be read, counts as missing: at the last run's end only Facade's entry comes out of the file, as
   from a changed file.
@@ -118,12 +124,19 @@ alone because `original` may hold the person's keys.
 
 | Tables | Key | Keeps |
 | --- | --- | --- |
-| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID and name; the next agent and message numbers |
+| `machine`, `numbers`, `message_numbers` | singletons | This machine's UUID, name and optional native-relay migration cutoff. The next agent and message numbers. |
 | `agents`, `agent_removals` | `agent_id` | Managed runs: launch facts and options (`launch_options`, `launch_command`), session and its nullable native `session_name` (DAPI-17), creation tree, YOLO, exit, start receipt, run authentication (`run_auth_version`, birth, credential digest), `creator_stop`; removals marked expired or removed |
 | `guests` | `agent_id` | Guests: session, last heard, YOLO read when it joined |
+| `native_relay_bindings` | `(scope, relay_pid, relay_birth)` | The original agent ID and CLI process identity of a native MCP relay (SEC-25). The scope includes the boot ID and PID namespace on Linux, where process births are boot-relative. |
 | `messages`, `send_routes` | number; `(sender, request_id, target)` | Inbox, delivery, paste and result facts, reply markers; repeat-send routes for the request hour |
 | `saved_connections`, `known_machines`, `remembered_routes` | `machine_id` | SSH destination, remote home, normalized arguments and nullable `remote_reader` (`unix_command`, `unix_shell` or `windows_shell`); last name and contact; remembered hops. A null reader uses discovery on the next dial (NET-54). |
 | `windows`, `agent_windows`, `legacy_machines`, `integration_files` | logical IDs | Kept from earlier builds; `legacy_machines` is filled during old-format migration and has no current reader |
+
+Each route publication writes the observed peers' names, last contact times and remembered paths and deletes
+the paths disproved by that publication in one transaction (NET-4, STORE-2). Last contact advances for each
+remote peer with a live route in that publication. A retired path's last known machine name and contact stay
+in `known_machines`. Restored paths follow the same retirement rule once the daemon receives a complete
+authenticated table for the hop in question.
 
 ### Retention
 
@@ -132,6 +145,7 @@ alone because `original` may hold the person's keys.
 | Message and its delivery facts | 30 days from sending | Hourly sweep and daemon start |
 | Ended managed agent: record, screen, inbox | 30 days from its end | Hourly sweep |
 | Guest: record and inbox | Until it leaves or 30 days without a word | Its exit; hourly sweep; restore at daemon start |
+| Native relay binding | While the original relay process lives | Hourly sweep and daemon start after the process has ended or its scope has changed |
 | Start and send receipts by request ID | 1 hour (send routes: plus the longest delivery) | Lookups ignore older ones |
 | Run folder | While its agent's record exists, until the next resume | Resume, removal, recovery cleanup |
 | Log lines | 30 days | Hourly prune by each service |
@@ -148,23 +162,26 @@ alone because `original` may hold the person's keys.
 | below 6 | `messages.notify_failure`, default false |
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
 | below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
+| below 9 | `native_relay_bindings` and the nullable `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. A version 8 home with a surviving keeper run saves the new daemon's process-birth cutoff for old relays (SEC-25). |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 8.
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 9.
 A new store creates the first tables and then runs the same steps, so a new store and a migrated
 one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
 null until the daemon reads the name again.
-Facade Framework 0.0.1 and 0.0.2 skip that transaction for a store at or above their own
+Facade Framework 0.0.1 through 0.0.3 skip that transaction for a store at or above their own
 `user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
-name the columns they use, and they read agent rows by column name, so a stopped schema 8 store
-can be reopened by either release. A name such a release leaves is read again at the agent's next
-capture, turn end or end. (NET-54, DAPI-17, STORE-4, STORE-5, STORE-15)
+name the columns they use, and they read agent rows by column name. Use a backup of the stopped home for
+rollback. A native relay binding serves a daemon that understands schema 9. (NET-54, DAPI-17, STORE-4,
+STORE-5, STORE-15)
 
 ### Scenarios
 
-- You upgrade from a build whose store is version 4. One transaction migrates it to 8 and preserves your saved
+- You upgrade from a build whose store is version 4. One transaction migrates it to 9 and preserves your saved
   machines, sessions and message receipts.
 - You upgrade from Facade Framework 0.0.2 (version 7). Your ended agents keep their records; their session names
   stay empty until each is read again, at its resume's capture, a turn end or its end.
+- You upgrade a live Facade Framework 0.0.3 home (version 8). A surviving native relay can prove its original
+  run once. The next daemon uses the saved binding and verifies the same run again (SEC-25).
 - You stop an agent and come back after 31 days. Its record, screen and inbox are gone; its reference reads as
   expired.
 - Facade Framework crashes while writing a screen. On restart the agent's screen comes back from the last good
@@ -206,7 +223,7 @@ capture, turn end or end. (NET-54, DAPI-17, STORE-4, STORE-5, STORE-15)
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file, and delete the record. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table` | implemented |
+| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file. IF cleanup fails, THE daemon MUST keep the record and retry at startup. IF the retry fails and the record holds original bytes, THE daemon MUST attempt to publish a private recovery copy and give its location to the local Shell when it succeeds (DAPI-8, SHELL-7). THE daemon MUST delete the record and recovery copy after successful cleanup or when the file no longer needs cleanup. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `warn_failed_restore`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it` | implemented |
 
 ### Invariants
 

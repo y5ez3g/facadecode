@@ -1,6 +1,6 @@
 //! Selecting saved sessions and resuming a single agent on the machine that owns it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -43,6 +43,13 @@ pub(crate) struct ResumeFilter {
 
 type LoginEnvironment = (BTreeMap<String, String>, String);
 type ResumeLogin = OnceCell<Result<LoginEnvironment, ErrorBody>>;
+
+pub(crate) enum SessionNameRead {
+    /// The committed session ID can reach this task before the actor applies it.
+    Captured(String),
+    Refresh,
+    IfMissing,
+}
 
 struct ResumeSelector {
     reference: String,
@@ -327,6 +334,7 @@ impl Daemon {
             .into_iter()
             .map(|(rule, session, _)| (rule, session))
             .collect();
+        let mut candidates = Vec::new();
         for agent in self.agents() {
             let info = agent.info();
             let Some(session) = info.session.clone() else {
@@ -349,14 +357,24 @@ impl Daemon {
             let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
                 continue;
             };
+            candidates.push((info, session, rule));
+        }
+
+        let mut addresses = self.agent_addresses()?;
+        let mut projection =
+            self.agent_projection(candidates.iter().map(|(info, _, _)| info), &mut addresses)?;
+        for (info, session, rule) in candidates {
+            let launch = projection.take_launch(&info);
             if rule.session.resume_requires_saved_session
-                && self.native_session(rule, &info, &login).await.is_none()
+                && self
+                    .native_session(rule, &info, &login, launch.options.as_ref())
+                    .await
+                    .is_none()
             {
                 continue;
             }
-            // DAPI-22: an ended agent's row names its session from its record, for every caller.
-            let session_name = self.recorded_session_name(&info.agent_id);
-            let info = self.public_agent(info)?;
+            // DAPI-22: use the committed name alongside the details used to check eligibility.
+            let info = projection.agent_with_launch(info, launch)?;
             let reference = api::agent_ref(info.reference);
             items.push(ResumeCandidate {
                 address: info.address,
@@ -370,7 +388,7 @@ impl Daemon {
                 stopped: info.state_detail.as_ref().and_then(|detail| detail.how)
                     == Some(HowEnded::Stopped),
                 title: info.title,
-                session_name,
+                session_name: info.session_name,
                 at: info.exit.map(|exit| exit.at),
             });
         }
@@ -379,12 +397,14 @@ impl Daemon {
         {
             let (environment, _) = self.resume_login(&login).await?;
             let sessions = self.saved_candidates(folder, environment.clone(), None, true)?;
+            // START-49: even saved sessions already held by an agent count toward collisions.
+            let prefixes = saved_session_prefixes(&sessions);
             let mut listed = BTreeSet::new();
-            for candidate @ (rule, item) in &sessions {
+            for (rule, item) in &sessions {
                 let key = (rule.clone(), item.session.clone());
                 if !used.contains(&key) && listed.insert(key) {
                     let mut item = item.clone();
-                    item.session_selector = Some(saved_session_selector(candidate, &sessions));
+                    item.session_selector = Some(saved_session_selector(&item.session, &prefixes));
                     if !include_labels {
                         item.session_name = None;
                     }
@@ -408,47 +428,56 @@ impl Daemon {
             .map_err(Clone::clone)
     }
 
-    /// The native session name the agent's record holds; list, inspect and resume rows read
-    /// it, never the CLI's files (DAPI-17, DAPI-22).
-    pub(crate) fn recorded_session_name(&self, agent_id: &str) -> Option<String> {
-        blocking_in_place(|| self.store.launch_details(agent_id))
-            .ok()?
-            .session_name
-    }
-
-    /// Reads the managed agent's native session name and saves it in its record, publishing the
-    /// record where the name changed. It runs when the agent's session is captured, at each turn
-    /// end and when the agent ends; a rename in the CLI shows at the next of these (DAPI-17).
-    /// A session the CLI has not saved yet keeps the name, except at its capture, which clears it.
-    pub(crate) async fn learn_session_name(self: &Arc<Self>, id: &str, captured: bool) {
-        let Some(agent) = self.get_agent(id).filter(|agent| !agent.is_guest()) else {
-            return;
-        };
+    /// Saves and publishes the CLI's native name for this session (DAPI-17).
+    pub(crate) async fn learn_session_name(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        read: SessionNameRead,
+    ) {
         let Some(rule) = agent
             .rule()
             .and_then(|rule| facade_rules::find(rule).ok().flatten())
         else {
             return;
         };
-        let info = agent.info();
-        let name = match self.native_session(rule, &info, &ResumeLogin::new()).await {
-            Some(saved) => saved.title,
-            None if captured => None,
-            None => return,
+        let only_missing = !matches!(read, SessionNameRead::Refresh);
+        let mut info = agent.info();
+        if let SessionNameRead::Captured(session) = read {
+            info.session = Some(session);
+        }
+        let Some(session) = info.session.as_deref() else {
+            return;
         };
-        let (store, saved) = (self.store.clone(), id.to_string());
-        match crate::blocking(move || store.record_session_name(&saved, name.as_deref())).await {
-            Ok(true) => {
-                let _ = self
-                    .changes
-                    .send(facade_base::model::agent::AgentsUpdate::Updated {
-                        agent: Box::new(agent.info()),
-                    });
-            }
+        let launch =
+            blocking_in_place(|| self.store.launch_details(agent.id())).unwrap_or_default();
+        if only_missing && launch.session_name.is_some() {
+            return;
+        }
+        let Some(saved) = self
+            .native_session(rule, &info, &ResumeLogin::new(), launch.options.as_ref())
+            .await
+        else {
+            return;
+        };
+        let (store, id, session) = (
+            self.store.clone(),
+            agent.id().to_owned(),
+            session.to_owned(),
+        );
+        match crate::blocking(move || {
+            store.record_session_name(&id, &session, saved.title.as_deref(), only_missing)
+        })
+        .await
+        {
+            Ok(true) => self.publish(agent.info()),
             Ok(false) => {}
             Err(error) => crate::log(
                 "warn",
-                &format!("could not save the session name of {id}: {}", error.message),
+                &format!(
+                    "could not save the session name of {}: {}",
+                    agent.id(),
+                    error.message
+                ),
             ),
         }
     }
@@ -458,16 +487,19 @@ impl Daemon {
         rule: &'static Rule,
         info: &ManagedAgent,
         login: &ResumeLogin,
+        launch: Option<&entries::LaunchOptions>,
     ) -> Option<SavedSession> {
         info.session.as_ref()?;
         let settings = command_line::read_settings().ok();
         let configured = settings.as_ref().map(entries::read).unwrap_or_default();
         let entry = entries::find(&configured, &info.cli);
-        let kept = blocking_in_place(|| self.store.launch_details(&info.agent_id)).ok();
-        let args = kept
-            .and_then(|details| details.options)
-            .or_else(|| entry.and_then(|entry| entry.launch_options(None, None, &[]).ok()))
-            .map(|options| options.args)
+        let args = launch
+            .map(|options| options.args.clone())
+            .or_else(|| {
+                entry
+                    .and_then(|entry| entry.launch_options(None, None, &[]).ok())
+                    .map(|options| options.args)
+            })
             .unwrap_or_default();
         let environment = if info.process == ProcessState::Running {
             blocking_in_place(|| self.runs.environment_of(&info.agent_id))
@@ -516,6 +548,7 @@ impl Daemon {
         caller: &Caller,
         mut args: wire::ResumeArgs,
         forwarded: bool,
+        wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         require_person(caller)?;
         check_size(args.size.cols, args.size.rows)?;
@@ -547,8 +580,8 @@ impl Daemon {
                     caller,
                     args.target,
                     args.size,
-                    colors.as_ref(),
-                    unattended,
+                    launch_environment(colors.as_ref(), unattended),
+                    wait,
                 )
                 .await;
         }
@@ -621,6 +654,7 @@ impl Daemon {
             },
             forwarded,
             exact_session,
+            wait,
         )
         .await
     }
@@ -631,6 +665,7 @@ impl Daemon {
         args: ResumeRequest,
         forwarded: bool,
         exact_session: Option<(String, String)>,
+        wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         let size = Size {
             cols: args.cols,
@@ -653,8 +688,8 @@ impl Daemon {
                     caller,
                     target,
                     size,
-                    args.colors.as_ref(),
-                    args.unattended,
+                    launch_environment(args.colors.as_ref(), args.unattended),
+                    wait,
                 )
                 .await;
         }
@@ -663,11 +698,12 @@ impl Daemon {
             .target
             .reference
             .trim_matches(facade_base::settings::is_space);
-        let agent = if exact_session.is_some() {
-            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
-        } else {
-            let syntax = parse_agent_address(input)
-                .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let syntax = exact_session
+            .is_none()
+            .then(|| parse_agent_address(input))
+            .transpose()
+            .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
+        let agent = if let Some(syntax) = syntax {
             match syntax {
                 AgentAddress::Local(AgentKey::Number(number)) if selected.is_some() => {
                     Ok(AgentRef {
@@ -677,11 +713,12 @@ impl Daemon {
                 }
                 _ if selected.is_some() || forwarded => {
                     let key = self.resume_key(syntax, &self.machine_id)?;
-                    let cards = self
-                        .agents()
-                        .iter()
-                        .map(|agent| self.lookup_candidate(agent))
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let cards = self.lookup_candidates(
+                        self.agents().iter(),
+                        &Reach::All,
+                        false,
+                        &mut self.agent_addresses()?,
+                    )?;
                     records::lookup(key, &Reach::from(caller), OperationTarget::Resume, &cards)
                 }
                 _ => {
@@ -693,6 +730,8 @@ impl Daemon {
                     .await
                 }
             }
+        } else {
+            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
         };
         let session_selector = exact_session
             .as_ref()
@@ -712,8 +751,13 @@ impl Daemon {
                         matches_session(session, id)
                             && cli.is_none_or(|cli| cli == agent.info().cli)
                     })
-                    .map(|(.., agent)| self.lookup_candidate(agent))
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .map(|(.., agent)| agent);
+                let holders = self.lookup_candidates(
+                    holders,
+                    &Reach::All,
+                    false,
+                    &mut self.agent_addresses()?,
+                )?;
                 if holders.is_empty() {
                     Err(error)
                 } else {
@@ -785,6 +829,7 @@ impl Daemon {
                     sender: sender_from(caller, None),
                     launch: LaunchOrigin::Person,
                     unattended: args.unattended,
+                    wait,
                 };
                 let started = self
                     .start_saved_session(
@@ -840,8 +885,8 @@ impl Daemon {
                     caller,
                     target,
                     size,
-                    args.colors.as_ref(),
-                    args.unattended,
+                    launch_environment(args.colors.as_ref(), args.unattended),
+                    wait,
                 )
                 .await;
         }
@@ -854,11 +899,23 @@ impl Daemon {
                 &handle,
                 RestartRequest {
                     env,
+                    report_pending_stop: matches!(caller, Caller::Terminal { .. })
+                        && matches!(
+                            syntax,
+                            Some(
+                                AgentAddress::Local(AgentKey::Number(_))
+                                    | AgentAddress::Qualified {
+                                        agent: AgentKey::Number(_),
+                                        ..
+                                    }
+                            )
+                        ),
                     from_login_shell,
                     unattended: args.unattended,
                     cols: args.cols,
                     rows: args.rows,
                     colors: args.colors.map(crate::presence::launch_colors),
+                    wait,
                 },
             )
             .await
@@ -1004,8 +1061,8 @@ impl Daemon {
         caller: &Caller,
         target: wire::ResumeTarget,
         size: Size,
-        colors: Option<&LaunchColors>,
-        unattended: bool,
+        env: Option<wire::Environment>,
+        mut wait: crate::startup_slots::StartupWait,
     ) -> Result<wire::ResumeResult, ErrorBody> {
         self.ensure_route_to_run(id, caller).await?;
         let expected_agent = match &target {
@@ -1017,17 +1074,27 @@ impl Daemon {
             caller: caller.clone(),
             request: wire::ForwardRequest::Call(wire::CallParams {
                 op: wire::AgentResume::NAME.into(),
-                args: value_of(wire::ResumeArgs {
-                    target,
-                    size,
-                    env: launch_environment(colors, unattended),
-                }),
+                args: value_of(wire::ResumeArgs { target, size, env }),
             }),
             time_left_ms: None,
             from_name: None,
             start_result: None,
         };
-        let reply = self.call_peer(id, request, None).await?;
+        let forwarding = self.call_peer_reporting(
+            id,
+            request,
+            None,
+            wait.queued
+                .take()
+                .map(crate::service::CallProgress::StartupQueued),
+        );
+        let reply = tokio::select! {
+            biased;
+            () = wait.cancel.requested() => {
+                return Err(ErrorBody::new(Reason::Cancelled, "the resume call was cancelled"));
+            }
+            result = forwarding => result?,
+        };
         let mut result: wire::ResumeResult = decode_arguments(reply)?;
         if result.agent.reference.machine_id != id
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)
@@ -1166,22 +1233,38 @@ fn unqualified_session_id(input: &str) -> Option<String> {
     })
 }
 
-fn saved_session_selector(
-    (rule, item): &(String, ResumeCandidate),
-    sessions: &[(String, ResumeCandidate)],
-) -> String {
-    if let Some(prefix) = item.session.get(..8)
-        && let Some(query) = unqualified_session_id(prefix)
-    {
-        let mut matches = matching_sessions(sessions, &query, true);
-        if matches.next().is_some_and(|(matched_rule, matched)| {
-            matched_rule == rule && matched.session == item.session
-        }) && matches.next().is_none()
-        {
-            return prefix.to_owned();
+/// The unique (rule, session ID) for each literal prefix. `None` records a collision.
+type SavedSessionPrefixes<'a> = HashMap<&'a str, Option<(&'a str, &'a str)>>;
+
+fn saved_session_prefixes(sessions: &[(String, ResumeCandidate)]) -> SavedSessionPrefixes<'_> {
+    let mut prefixes = HashMap::with_capacity(sessions.len());
+    for (rule, item) in sessions {
+        if let Some(prefix) = item.session.get(..8) {
+            let identity = Some((rule.as_str(), item.session.as_str()));
+            prefixes
+                .entry(prefix)
+                .and_modify(|unique| {
+                    if *unique != identity {
+                        *unique = None;
+                    }
+                })
+                .or_insert(identity);
         }
     }
-    item.session.clone()
+    prefixes
+}
+
+fn saved_session_selector(session: &str, prefixes: &SavedSessionPrefixes<'_>) -> String {
+    // An eight-byte query matches literal leading bytes. A normalization that changes the
+    // candidate's own prefix would make the short reference point away from this session.
+    if let Some(prefix) = session.get(..8)
+        && prefixes.get(prefix).is_some_and(Option::is_some)
+        && let Some(query) = unqualified_session_id(prefix)
+        && query == prefix
+    {
+        return query;
+    }
+    session.to_owned()
 }
 
 fn matching_sessions<'a>(
@@ -1211,6 +1294,85 @@ fn session_match(candidate: &ResumeCandidate) -> SessionMatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_session_prefixes_match_the_previous_lookup_for_each_row() {
+        let candidate = |rule: &str, entry: &str, session: &str| {
+            (
+                rule.to_owned(),
+                ResumeCandidate {
+                    address: format!("{entry}:{session}"),
+                    cli: entry.to_owned(),
+                    folder: String::new(),
+                    machine_id: String::new(),
+                    session: session.to_owned(),
+                    session_selector: None,
+                    agent: None,
+                    name: None,
+                    stopped: false,
+                    title: None,
+                    session_name: None,
+                    at: None,
+                },
+            )
+        };
+        let mut sessions: Vec<_> = (0..500)
+            .map(|n| {
+                candidate(
+                    "claude",
+                    "claude",
+                    &format!("{n:08x}-0000-4000-8000-000000000000"),
+                )
+            })
+            .collect();
+        for (rule, entry, id) in [
+            ("claude", "claude", "decafbad-0000-4000-8000-000000000000"),
+            (
+                "claude",
+                "work-claude",
+                "decafbad-0000-4000-8000-000000000000",
+            ),
+            ("claude", "claude", "cab005e0-0000-4000-8000-000000000000"),
+            ("codex", "codex", "cab005e0-0000-4000-8000-000000000000"),
+            ("claude", "claude", "c0ffee00-0000-4000-8000-000000000000"),
+            ("claude", "claude", "c0ffee00-0000-4000-8000-000000000001"),
+            ("claude", "claude", "CAFEBABE-0000-4000-8000-000000000000"),
+            ("claude", "claude", "cafebabe-0000-4000-8000-000000000001"),
+            ("opencode", "opencode", "ses_Ab12left"),
+            ("opencode", "opencode", "ses_ab12right"),
+            ("opencode", "opencode", "ses_same"),
+            ("opencode", "opencode", "ses_samelong"),
+            ("opencode", "opencode", "ses_a"),
+            ("devin", "devin", "tiny-sparrow"),
+            ("claude", "claude", "abcdefgé-rest"),
+            ("claude", "claude", "invalid?prefix"),
+        ] {
+            sessions.push(candidate(rule, entry, id));
+        }
+
+        let prefixes = saved_session_prefixes(&sessions);
+        for (rule, item) in &sessions {
+            let expected = item
+                .session
+                .get(..8)
+                .filter(|prefix| {
+                    let Some(query) = unqualified_session_id(prefix) else {
+                        return false;
+                    };
+                    let mut matches = matching_sessions(&sessions, &query, true);
+                    matches.next().is_some_and(|(matched_rule, matched)| {
+                        matched_rule == rule && matched.session == item.session
+                    }) && matches.next().is_none()
+                })
+                .unwrap_or(&item.session);
+            assert_eq!(
+                saved_session_selector(&item.session, &prefixes),
+                expected,
+                "{}",
+                item.address
+            );
+        }
+    }
 
     /// A resume from another machine, or one that brings no environment, takes this machine's
     /// login environment and says so, as a start does; one with its own environment keeps it.

@@ -433,6 +433,10 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
     // START-46, LIFE-12: once for the run, though a second relay connected, the log says when its
     // first relay connected and when its tools were listed; then who stopped it.
     home.run_facade_ok(&["stop", "ada"]);
+    let stopped = format!("#command_line stopped #{}", ada.id);
+    assert!(wait_until(LOADED_TIMEOUT, || log()
+        .iter()
+        .any(|line| line.contains(&stopped))));
     let lines = log();
     let count = |what: &str| lines.iter().filter(|line| line.contains(what)).count();
     let connected = format!("#{}: its Facade server connected ", ada.id);
@@ -445,9 +449,5 @@ fn the_person_s_client_reads_the_daemon_s_log_and_an_agent_s_tool_is_refused() {
                 && line.ends_with(" seconds after its CLI started")),
         "{lines:#?}"
     );
-    assert_eq!(
-        count(&format!("#command_line stopped #{}", ada.id)),
-        1,
-        "{lines:#?}"
-    );
+    assert_eq!(count(&stopped), 1, "{lines:#?}");
 }

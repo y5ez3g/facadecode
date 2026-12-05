@@ -25,8 +25,8 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::api;
-use crate::machine_service::{machine_address_part, offline_machine, project_machine_query};
-use crate::network::{RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
+use crate::machine_service::{offline_machine, project_machine_query};
+use crate::network::{QueryRoute, RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
 use crate::server::{Watch, WatchChange, WhenFull};
 use crate::{Cancel, Daemon};
@@ -71,10 +71,36 @@ impl Query {
 
 type SessionNames = BTreeMap<wire::AgentRef, String>;
 
+#[derive(Default)]
 pub(crate) struct QueriedAgents {
     pub(crate) agents: Vec<LookupCandidate>,
     pub(crate) machines: Vec<MachineQueryResult>,
-    session_names: SessionNames,
+    remote_session_names: SessionNames,
+}
+
+impl QueriedAgents {
+    fn add_peer_records(
+        &mut self,
+        holder: &str,
+        records: Vec<wire::AgentLookupCandidate>,
+        active: bool,
+    ) {
+        for record in records
+            .into_iter()
+            .filter(|record| record.agent.reference.machine_id == holder)
+        {
+            // A released peer may send the session name only on the outer record (DAPI-17).
+            if active && let Some(name) = record.session_name {
+                self.remote_session_names
+                    .insert(record.agent.reference.clone(), name);
+            }
+            self.agents.push(LookupCandidate {
+                info: record.agent,
+                has_rule: record.has_rule,
+                stop_pending: record.stop_pending,
+            });
+        }
+    }
 }
 
 impl Daemon {
@@ -266,13 +292,13 @@ impl Daemon {
         wake: bool,
         until: Option<Instant>,
     ) -> Result<Vec<MachineQueryResult>, ErrorBody> {
-        let candidates: Vec<_> = machine
-            .map_or_else(|| self.network.query_machines(), |id| vec![id.to_owned()])
-            .into_iter()
-            .filter(|id| *id != self.machine_id)
-            .collect();
+        let mut candidates = machine.map_or_else(
+            || self.network.query_machines(),
+            |id| BTreeMap::from([(id.to_owned(), QueryRoute::Current)]),
+        );
+        candidates.remove(&self.machine_id);
         let mut jobs = JoinSet::new();
-        for id in candidates.iter().cloned() {
+        for id in candidates.keys().cloned() {
             let network = self.network.clone();
             let caller = caller.clone();
             jobs.spawn(async move {
@@ -300,8 +326,17 @@ impl Daemon {
         }
         // Dropping the set abandons the unfinished attempts' waits; the attempts end on their own.
         drop(jobs);
+        // NET-4. A query across machines may discover a broken hop while opening its first session.
+        candidates.retain(|id, route| {
+            let retired =
+                *route == QueryRoute::Remembered && self.network.remembered_query_retired(id);
+            if retired {
+                probes.remove(id);
+            }
+            !retired
+        });
         let late: Vec<_> = candidates
-            .into_iter()
+            .into_keys()
             .filter(|id| !probes.contains_key(id))
             .collect();
         for id in &late {
@@ -365,25 +400,23 @@ impl Daemon {
         strict: bool,
         until: Option<Instant>,
     ) -> Result<QueriedAgents, ErrorBody> {
-        let visible = self.machine_identities()?;
+        let mut addresses = self.agent_addresses()?;
         let mut jobs = JoinSet::new();
         let base = Instant::now() + LIST_DEADLINE;
         let deadline = until.map_or(base, |until| base.min(until));
-        let mut agents = Vec::new();
+        let mut queried = QueriedAgents::default();
         let mut machines = BTreeMap::new();
-        let include_sessions = active;
         for mut result in rows {
             if result.machine_id == self.machine_id {
                 result.status = MachineQueryStatus::Answered;
-                agents = if active {
-                    self.local_agent_records(caller, true)?
+                let reach = if active {
+                    Reach::from(caller)
                 } else {
                     // The selector checks reach and reports refusals without target details.
-                    self.agents()
-                        .iter()
-                        .map(|agent| self.lookup_candidate(agent))
-                        .collect::<Result<_, _>>()?
+                    Reach::All
                 };
+                queried.agents =
+                    self.lookup_candidates(self.agents().iter(), &reach, active, &mut addresses)?;
             } else if result.state == MachineState::Online || strict {
                 let daemon = self.clone();
                 let id = result.machine_id.clone();
@@ -407,30 +440,12 @@ impl Daemon {
             }
             machines.insert(result.machine_id.clone(), result);
         }
-        let mut session_names = if include_sessions {
-            self.session_names(&agents)
-        } else {
-            SessionNames::new()
-        };
         while let Some(task) = jobs.join_next().await {
             let (id, reply) = task.map_err(ErrorBody::internal)?;
             let row = machines.get_mut(&id).expect("each active query has a row");
             match reply {
                 Ok((value, received_at)) => match observe_agent_reply(row, value, received_at) {
-                    Ok(records) => {
-                        for record in records
-                            .into_iter()
-                            .filter(|record| record.agent.reference.machine_id == id)
-                        {
-                            if include_sessions && let Some(name) = record.session_name {
-                                session_names.insert(record.agent.reference.clone(), name);
-                            }
-                            agents.push(LookupCandidate {
-                                info: record.agent,
-                                has_rule: record.has_rule,
-                            });
-                        }
-                    }
+                    Ok(records) => queried.add_peer_records(&id, records, active),
                     Err(error) if strict => return Err(self.machine_failure(&id, error)),
                     Err(error) => row.error = Some(error.message),
                 },
@@ -448,49 +463,42 @@ impl Daemon {
                 }
             }
         }
-        for candidate in &mut agents {
+        for candidate in &mut queried.agents {
             let agent = &mut candidate.info;
-            let machine = machine_address_part(&agent.reference.machine_id, &visible)?;
-            agent.address = facade_base::address::selector::format_agent_address(
-                &agent.reference.agent_id,
-                &machine,
-            );
+            if agent.reference.machine_id != self.machine_id {
+                agent.address =
+                    addresses.address(&agent.reference.machine_id, &agent.reference.agent_id)?;
+            }
         }
-        Ok(QueriedAgents {
-            agents,
-            machines: machines.into_values().collect(),
-            session_names,
-        })
-    }
-
-    /// The session names the records of this machine's agents hold (DAPI-17).
-    pub(crate) fn session_names(&self, agents: &[LookupCandidate]) -> SessionNames {
-        agents
-            .iter()
-            .filter(|candidate| candidate.info.reference.machine_id == self.machine_id)
-            .filter_map(|candidate| {
-                let reference = &candidate.info.reference;
-                self.recorded_session_name(&reference.agent_id)
-                    .map(|name| (reference.clone(), name))
-            })
-            .collect()
+        queried.machines = machines.into_values().collect();
+        Ok(queried)
     }
 
     pub(crate) fn local_agent_records(
         &self,
         caller: &Caller,
         active: bool,
-    ) -> Result<Vec<LookupCandidate>, ErrorBody> {
-        let reach = Reach::from(caller);
-        self.agents()
-            .iter()
-            .filter(|agent| {
-                let info = agent.info();
-                reach.reaches(&info)
-                    && (!active || info.process == facade_base::process::ProcessState::Running)
+    ) -> Result<Vec<wire::AgentLookupCandidate>, ErrorBody> {
+        let candidates = self.lookup_candidates(
+            self.agents().iter(),
+            &Reach::from(caller),
+            active,
+            &mut self.agent_addresses()?,
+        )?;
+        Ok(candidates
+            .into_iter()
+            .map(|candidate| wire::AgentLookupCandidate {
+                // Released peers read this field in active rosters (DAPI-17).
+                session_name: if active {
+                    candidate.info.session_name.clone()
+                } else {
+                    None
+                },
+                agent: candidate.info,
+                has_rule: candidate.has_rule,
+                stop_pending: candidate.stop_pending,
             })
-            .map(|agent| self.lookup_candidate(agent))
-            .collect()
+            .collect())
     }
 
     pub(crate) async fn list_active_agents(
@@ -500,6 +508,7 @@ impl Daemon {
     ) -> Result<wire::AgentListResult, ErrorBody> {
         let machine = self.machine_for(machine)?;
         Ok(agent_list_result(
+            &self.machine_id,
             self.query_agents(caller, machine.as_deref(), true, false)
                 .await?,
         ))
@@ -511,13 +520,19 @@ impl Daemon {
         scope: wire::Scope,
         until: Option<Instant>,
     ) -> Result<wire::AgentListResult, ErrorBody> {
-        if let wire::Scope::Machine { machine } = scope {
-            return self.list_active_agents(caller, Some(&machine)).await;
+        let mut records = if let wire::Scope::Machine { machine } = scope {
+            let id = self.machine_for(Some(&machine))?;
+            self.query_agents(caller, id.as_deref(), true, false)
+                .await?
+        } else {
+            let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
+            self.query_scoped_agents(caller, scope, wake, until).await?
+        };
+        // DAPI-13: The IDE still uses the physical record to restore Pins.
+        if !matches!(caller, Caller::Ide { .. }) {
+            records.agents.retain(|candidate| !candidate.stop_pending);
         }
-        let wake = scope == wire::Scope::Reachable && Query::Agents.wakes(caller);
-        Ok(agent_list_result(
-            self.query_scoped_agents(caller, scope, wake, until).await?,
-        ))
+        Ok(agent_list_result(&self.machine_id, records))
     }
 
     pub(crate) fn machine_for(&self, selector: Option<&str>) -> Result<Option<String>, ErrorBody> {
@@ -536,8 +551,15 @@ impl Daemon {
         args: O::Args,
         time_left: Option<Duration>,
     ) -> Result<Value, ErrorBody> {
-        self.forward_call(target, caller, api::call::<O>(args), None, None, time_left)
-            .await
+        self.forward_call(
+            target,
+            caller,
+            api::call::<O>(args),
+            None,
+            None,
+            time_left.map(|left| Instant::now() + left),
+        )
+        .await
     }
 
     pub(crate) async fn forward_call(
@@ -547,7 +569,7 @@ impl Daemon {
         call: wire::CallParams,
         from_name: Option<String>,
         start_result: Option<wire::MessageRef>,
-        time_left: Option<Duration>,
+        deadline: Option<Instant>,
     ) -> Result<Value, ErrorBody> {
         let request = wire::ForwardParams {
             route: Vec::new(),
@@ -557,7 +579,6 @@ impl Daemon {
             from_name,
             start_result,
         };
-        let deadline = time_left.map(|left| tokio::time::Instant::now() + left);
         self.call_peer(target, request, deadline).await
     }
 
@@ -611,10 +632,21 @@ impl Daemon {
         request: wire::ForwardParams,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Value, ErrorBody> {
+        self.call_peer_reporting(target, request, deadline, None)
+            .await
+    }
+
+    pub(crate) async fn call_peer_reporting(
+        &self,
+        target: &str,
+        request: wire::ForwardParams,
+        deadline: Option<tokio::time::Instant>,
+        progress: Option<crate::service::CallProgress>,
+    ) -> Result<Value, ErrorBody> {
         facade_base::perf_mark!("c6.request.sent", target);
         let answer = self
             .network
-            .call_with_receipt(target, request, deadline)
+            .call_reporting(target, request, deadline, progress)
             .await;
         facade_base::perf_mark!("c6.request.answer", target);
         answer.map(|(value, _)| value).map_err(|failure| {
@@ -630,7 +662,10 @@ impl Daemon {
     pub(crate) async fn serve_target(self: &Arc<Self>, request: TargetRequest) {
         let TargetRequest {
             forward,
+            arrived,
+            deadline,
             cancelled,
+            progress,
             reply,
         } = request;
         let mut cancel = Cancel::of(cancelled);
@@ -700,8 +735,13 @@ impl Daemon {
                                 from_name: forward.from_name,
                                 start_result: forward.start_result,
                                 remaining: forward.time_left_ms.map(Duration::from_millis),
+                                arrived,
+                                deadline,
                             }),
-                            None,
+                            crate::server::CallStatus {
+                                send_arrived: None,
+                                progress,
+                            },
                         )
                         .await
                     }
@@ -714,17 +754,23 @@ impl Daemon {
 }
 
 fn agent_list_result(
+    local_machine: &str,
     QueriedAgents {
         agents,
         machines,
-        mut session_names,
+        mut remote_session_names,
     }: QueriedAgents,
 ) -> wire::AgentListResult {
     let mut agents: Vec<_> = agents
-        .iter()
-        .map(|agent| match session_names.remove(&agent.info.reference) {
-            Some(name) => records::list_row_with_session(&agent.info, Some(name)),
-            None => records::list_row(&agent.info),
+        .into_iter()
+        .map(|agent| {
+            let mut info = agent.info;
+            let session_name = if info.reference.machine_id == local_machine {
+                info.session_name.take()
+            } else {
+                remote_session_names.remove(&info.reference)
+            };
+            records::list_row_with_session(info, session_name)
         })
         .collect();
     agents.sort_by(|a, b| {
@@ -901,8 +947,232 @@ pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use std::path::Path;
+    use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
+
+    use facade_base::programs::Held;
+    use serde_json::json;
+
+    use crate::agent::AgentHandle;
+    use crate::network::Network;
+    use crate::resume::ResumeFilter;
+    use crate::runs::Runs;
+    use crate::store::Store;
+    use crate::test_folder::TestFolder;
+
+    const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
+
+    fn holder_with_records(folder: &Path, count: usize) -> Arc<Daemon> {
+        let store = Store::in_memory();
+        let network = Network::new(
+            wire::ConnectedMachine {
+                machine_id: HOLDER.into(),
+                boot_id: facade_base::model::machine::new_boot_id(),
+                name: "holder".into(),
+                build: facade_base::build_id(),
+                ssh_cleans_processes: None,
+            },
+            None,
+            mpsc::unbounded_channel().0,
+        );
+        // Hold a fixture file for the run registry. No processes or background tasks are started.
+        let program = folder.join("bin").join("test-build").join("facade");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, []).unwrap();
+        let held = Arc::new(Held::open(&program, "test-build").unwrap());
+        let runs = Runs::new(folder, held, mpsc::unbounded_channel().0);
+        let daemon = Arc::new(Daemon::new(folder, store, HOLDER.into(), network, runs));
+        for number in 1..=count {
+            let id = format!("a{number}");
+            let name = format!("Worker {number}");
+            let session = format!("test-session-{number}");
+            let mut saved = crate::store::tests::record(&id);
+            saved.name.clone_from(&name);
+            saved.session = Some(session.clone());
+            if number == count {
+                saved.created_at = "2026-11-13T00:00:00.000Z".into();
+            }
+            daemon.store.insert(&saved).unwrap();
+            if number % 2 == 1 {
+                daemon
+                    .store
+                    .record_session_name(
+                        &id,
+                        &session,
+                        Some(&format!("Conversation {number}")),
+                        false,
+                    )
+                    .unwrap();
+            }
+            let mut info = records::tests::agent(&id, &name, None, &id, false);
+            info.cli = "claude".into();
+            info.session = Some(session);
+            info.created_at = saved.created_at;
+            let handle = AgentHandle::for_record(info, "claude".into());
+            daemon.agents.lock().unwrap().insert(id, handle);
+        }
+        daemon
+    }
+
+    /// DAPI-11, DAPI-13, DAPI-17, DAPI-22. Count the actual SQLite statements and acquisitions of
+    /// the store connection mutex inside the projection, after the machine scope is resolved.
+    #[tokio::test]
+    async fn record_projections_use_one_launch_snapshot_for_every_nonempty_batch() {
+        let person = Caller::Terminal {
+            machine_id: HOLDER.into(),
+        };
+        for count in [0, 1, 500] {
+            let folder = TestFolder::new(&format!("launch-projection-{count}"));
+            let daemon = holder_with_records(&folder, count);
+            let selects = daemon.store.count_selects();
+            let reads = || {
+                (
+                    selects.load(Ordering::Relaxed),
+                    daemon.store.connection_locks(),
+                )
+            };
+            let assert_reads = |label, before: (usize, usize)| {
+                let after = reads();
+                let actual = (after.0 - before.0, after.1 - before.1);
+                let expected = usize::from(count != 0);
+                eprintln!(
+                    "{label} N={count}: {} SELECTs, {} connection locks",
+                    actual.0, actual.1
+                );
+                assert_eq!(actual, (expected, expected), "{label} for {count} agents");
+            };
+            let local_scope = || {
+                vec![machine_query_result(
+                    daemon.network.machines().into_iter().next().unwrap(),
+                    MachineQueryStatus::Unavailable,
+                )]
+            };
+
+            let before = reads();
+            let roster = daemon
+                .read_agent_records(&person, local_scope(), true, false, None)
+                .await
+                .unwrap();
+            let list = agent_list_result(HOLDER, roster).agents;
+            assert_reads("local roster", before);
+            assert_eq!(list.len(), count);
+            if count > 0 {
+                assert_eq!(list[0].reference.agent_id, format!("a{count}"));
+            }
+            if count > 1 {
+                assert_eq!(list[1].reference.agent_id, "a1");
+            }
+            for agent in list {
+                let number: usize = agent.reference.agent_id[1..].parse().unwrap();
+                let name = (number % 2 == 1).then(|| format!("Conversation {number}"));
+                assert_eq!(agent.session_name, name);
+            }
+
+            let before = reads();
+            let lookup = daemon
+                .read_agent_records(&person, local_scope(), false, false, None)
+                .await
+                .unwrap();
+            assert_reads("local lookup records", before);
+            assert_eq!(lookup.agents.len(), count);
+            if count > 0 {
+                let found = records::lookup(
+                    AgentKey::Name("Worker 1"),
+                    &Reach::All,
+                    OperationTarget::Inspect,
+                    &lookup.agents,
+                )
+                .unwrap();
+                assert_eq!(found.agent_id, "a1");
+            }
+            if count > 1 {
+                let caller = Caller::Agent {
+                    agent: wire::AgentRef {
+                        machine_id: HOLDER.into(),
+                        agent_id: "a1".into(),
+                    },
+                    root: wire::AgentRef {
+                        machine_id: HOLDER.into(),
+                        agent_id: "a1".into(),
+                    },
+                    yolo: false,
+                };
+                let filtered = daemon
+                    .read_agent_records(&caller, local_scope(), true, false, None)
+                    .await
+                    .unwrap();
+                assert_eq!(filtered.agents.len(), 1);
+                assert_eq!(filtered.agents[0].info.reference.agent_id, "a1");
+                let for_lookup = daemon
+                    .read_agent_records(&caller, local_scope(), false, false, None)
+                    .await
+                    .unwrap();
+                let error = records::lookup(
+                    AgentKey::Name("Worker 2"),
+                    &Reach::from(&caller),
+                    OperationTarget::Inspect,
+                    &for_lookup.agents,
+                )
+                .unwrap_err();
+                assert_eq!(error.data.reason, Reason::Refused);
+            }
+
+            let before = reads();
+            let peer = daemon.local_agent_records(&person, true).unwrap();
+            assert_reads("peer roster", before);
+            assert_eq!(peer.len(), count);
+            for record in peer {
+                assert_eq!(record.session_name, record.agent.session_name);
+            }
+
+            for agent in daemon.agents() {
+                agent.mark_ended();
+            }
+            let before = reads();
+            let resumed = daemon
+                .local_resume_candidates(
+                    &ResumeFilter {
+                        all: true,
+                        folder: None,
+                    },
+                    false,
+                    false,
+                )
+                .await
+                .unwrap();
+            assert_reads("local resume records", before);
+            assert_eq!(resumed.len(), count);
+            for record in resumed.into_iter().map(|record| record.into_wire()) {
+                let reference = record.agent.unwrap();
+                let number: usize = reference.agent_id[1..].parse().unwrap();
+                let name = (number % 2 == 1).then(|| format!("Conversation {number}"));
+                assert_eq!(record.session_name, name);
+            }
+        }
+    }
+
+    /// DAPI-17. The active roster accepts a v1 peer that only knows the outer session name field.
+    #[test]
+    fn a_roster_accepts_a_released_peers_outer_session_name() {
+        let folder = TestFolder::new("older-peer-session-name");
+        let daemon = holder_with_records(&folder, 1);
+        let caller = Caller::Terminal {
+            machine_id: HOLDER.into(),
+        };
+        let records = daemon.local_agent_records(&caller, true).unwrap();
+        let mut reply = serde_json::to_value(records).unwrap();
+        let record = &mut reply[0];
+        assert_eq!(record["session_name"], "Conversation 1");
+        let agent = record["agent"].as_object_mut().unwrap();
+        agent.remove("session_name");
+        agent.get_mut("reference").unwrap()["machine_id"] = json!("older");
+        let mut queried = QueriedAgents::default();
+        queried.add_peer_records("older", decode_arguments(reply).unwrap(), true);
+        let rows = agent_list_result(HOLDER, queried).agents;
+        assert_eq!(rows[0].reference.machine_id, "older");
+        assert_eq!(rows[0].session_name.as_deref(), Some("Conversation 1"));
+    }
 
     #[test]
     fn agent_list_replies_use_the_origin_receive_time() {

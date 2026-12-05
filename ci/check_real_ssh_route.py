@@ -323,10 +323,18 @@ def exercise(scope, programs, sockets, children, evidence):
     wait_for('remote raw input bytes', lambda: (peer_work / 'keys').read_bytes() == INPUT)
     assert inspect(origin_socket, reference, peer_work, address) == direct
     evidence['peer_effect'] = {**direct, 'input_hex': (peer_work / 'keys').read_bytes().hex()}
+    _, live = query(peer_socket, 'agent.inspect', {'target': reference})
+    started_at = live['agent']['started_at']
     run('stop the exact peer agent', [facade, 'stop', address])
-    _, stopped = query(peer_socket, 'agent.inspect', {'target': reference})
-    ended = stopped['agent']
-    assert (ended['reference'], ended['process']) == (reference, 'ended'), stopped
+
+    def stopped_peer():
+        _, result = query(peer_socket, 'agent.inspect', {'target': reference})
+        agent = result['agent']
+        assert (agent['reference'], agent['pid'], agent['started_at']) == (
+            reference, direct['pid'], started_at), result
+        return agent if agent['process'] == 'ended' else None
+
+    ended = wait_for('the original peer run to end', stopped_peer)
     evidence['peer_stopped'] = {'reference': ended['reference'], 'process': ended['process']}
     evidence['unrelated_before'], evidence['unrelated_after'] = before, unrelated()
     assert evidence['unrelated_after'] == before

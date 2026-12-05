@@ -74,6 +74,12 @@ pub(crate) enum WhenFull {
     Wait,
 }
 
+#[derive(Default)]
+pub(crate) struct CallStatus {
+    pub(crate) send_arrived: Option<std::time::Instant>,
+    pub(crate) progress: Option<crate::service::CallProgress>,
+}
+
 /// What the server asks of the daemon. The daemon's own layer implements it.
 pub(crate) trait Service: Send + Sync + 'static {
     /// Held for as long as a connection that said hello is open, such as an editor window's
@@ -115,13 +121,14 @@ pub(crate) trait Service: Send + Sync + 'static {
         write: ServerWriter,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// Runs a decoded call for `client`.
+    /// Runs a decoded call for `client`, with the arrival time of a send.
     fn call(
         self: &Arc<Self>,
         client: &Client,
         call: DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
+        status: CallStatus,
     ) -> impl Future<Output = Result<Value, ErrorBody>> + Send;
 
     /// Starts watching `topic` for `client`. `viewer` is unique to this watch in this daemon.

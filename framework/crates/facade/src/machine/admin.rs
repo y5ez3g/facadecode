@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use super::{
     Bootstrap, HelperUnavailable, LoginChallenge, RevocationFailure, SshSession, batch_serve,
     bootstrap_ssh, is_full_id, one_way_note, print_logout_cleanup, print_removed, print_trust,
-    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, revoke_key, save_ssh,
-    saved_ssh, ssh_args, ssh_destination,
+    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, removed_route, revoke_key,
+    save_ssh, saved_ssh, ssh_args, ssh_destination,
 };
 use crate::{SshTarget, single_line};
 
@@ -978,27 +978,26 @@ fn remove_exactly(
     daemon: &mut DaemonClient,
     machine_id: &str,
 ) -> anyhow::Result<Option<MachineRemoveResult>> {
-    match daemon.call::<MachineRemove>(MachineRemoveArgs {
+    let removed = match daemon.call::<MachineRemove>(MachineRemoveArgs {
         machine: machine_id.to_owned(),
         expected_machine_id: Some(machine_id.to_owned()),
     }) {
-        Ok(removed) => {
-            ensure!(
-                removed.machine_id == machine_id,
-                "Facade reported a different removed machine ID"
-            );
-            // Without a transport the daemon only revoked SSH authorization (SEC-36).
-            Ok(removed.transport.is_some().then_some(removed))
-        }
+        Ok(removed) => removed,
         Err(error)
             if error
                 .downcast_ref::<ErrorBody>()
                 .is_some_and(|body| body.data.reason == "not_found") =>
         {
-            Ok(None)
+            return Ok(None);
         }
-        Err(error) => Err(error),
-    }
+        // SEC-36, SEC-37: revocation is retried and reported separately from the route.
+        Err(error) => removed_route(&error).ok_or(error)?,
+    };
+    ensure!(
+        removed.machine_id == machine_id,
+        "Facade reported a different removed machine ID"
+    );
+    Ok(removed.transport.is_some().then_some(removed))
 }
 
 fn revoke(machine_id: &str) -> AuthorizationOutcome {

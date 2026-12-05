@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use facade_base::address::selector::format_agent_address;
 use facade_base::api_v1::{
     self, Topic,
     daemon::{
@@ -11,14 +12,12 @@ use facade_base::api_v1::{
     },
 };
 use facade_base::model::machine::{MachineResponseState, MachineStateRow};
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{ErrorBody, Reason},
-};
+use facade_base::{jsonrpc::decode_arguments, model::error::Reason};
 use tokio::task::AbortHandle;
 
 use crate::Daemon;
 use crate::api;
+use crate::machine_service::{identities, machine_address_part};
 use crate::network::RequestFailure;
 use crate::service::value_of;
 
@@ -29,6 +28,7 @@ struct Source {
     route: Option<(String, Vec<String>)>,
     generation: u64,
     row: MachineStateRow,
+    selector: String,
     agents: BTreeMap<String, AgentInfo>,
     task: Option<AbortHandle>,
 }
@@ -70,8 +70,9 @@ impl Daemon {
             .collect()
     }
 
-    /// Replaces a subscription when its route changes. An unavailable machine contributes state.
+    /// DAPI-19. Updates cached addresses even when the subscription's route stays the same.
     pub(crate) fn follow_remote_agents(self: &Arc<Self>, machines: &[wire::MachineInfo]) {
+        let visible = identities(machines);
         let mut view = self.remote_agents.lock().unwrap();
         for (id, source) in view.0.iter_mut() {
             if !source.row.unreachable
@@ -92,6 +93,9 @@ impl Daemon {
             let id = &row.machine_id;
             let route = row.boot_id.clone().zip(row.route.clone());
             let Some(route) = route else { continue };
+            let Ok(selector) = machine_address_part(id, &visible) else {
+                continue;
+            };
             let source = view.0.entry(id.clone()).or_insert_with(|| Source {
                 route: None,
                 generation: 0,
@@ -103,15 +107,27 @@ impl Daemon {
                     unreachable: false,
                     responded_at: None,
                 },
+                selector: selector.clone(),
                 agents: BTreeMap::new(),
                 task: None,
             });
             source.row.name.clone_from(&row.name);
             source.row.build.clone_from(&row.build);
-            if source.route.as_ref() == Some(&route) {
-                continue;
+            if source.route.as_ref() != Some(&route) {
+                source.selector = selector;
+                self.start_remote_agent_watch(route, source);
+            } else if source.selector != selector {
+                source.selector = selector;
+                for agent in source.agents.values_mut() {
+                    agent.address =
+                        format_agent_address(&agent.reference.agent_id, &source.selector);
+                }
+                if !source.agents.is_empty() {
+                    let _ = self.remote_changes.send(AgentsChange::SyncUpdated {
+                        machine: source.view(),
+                    });
+                }
             }
-            self.start_remote_agent_watch(route, source);
         }
     }
 
@@ -169,13 +185,14 @@ impl Daemon {
 
     /// Only the disconnected generation can reclaim this machine's watch after the delay.
     fn retry_remote_agent_watch(self: &Arc<Self>, id: &str, disconnected_generation: u64) {
-        let machine = self
-            .network
-            .machines()
-            .into_iter()
-            .find(|row| row.machine_id == id);
-        let Some(machine) = machine else { return };
-        let Some(route) = machine.boot_id.zip(machine.route) else {
+        let machines = self.network.machines();
+        let Some(machine) = machines.iter().find(|row| row.machine_id == id) else {
+            return;
+        };
+        let Some(route) = machine.boot_id.clone().zip(machine.route.clone()) else {
+            return;
+        };
+        let Ok(selector) = machine_address_part(id, &identities(&machines)) else {
             return;
         };
         let mut view = self.remote_agents.lock().unwrap();
@@ -184,8 +201,9 @@ impl Daemon {
             .get_mut(id)
             .filter(|source| source.generation == disconnected_generation)
         {
-            source.row.name = machine.name;
-            source.row.build = machine.build;
+            source.row.name.clone_from(&machine.name);
+            source.row.build.clone_from(&machine.build);
+            source.selector = selector;
             self.start_remote_agent_watch(route, source);
         }
     }
@@ -218,18 +236,6 @@ impl Daemon {
             .map_err(|error| {
                 RequestFailure::Failed(api::project_error(error), Some(received_at))
             })?;
-        let agents = snapshot
-            .agents
-            .into_iter()
-            .filter(|agent| agent.reference.machine_id == machine_id)
-            .map(|mut agent| {
-                agent.address = self.agent_address(&api::agent_ref(agent.reference.clone()))?;
-                Ok((agent.reference.agent_id.clone(), agent))
-            })
-            .collect::<Result<BTreeMap<_, _>, ErrorBody>>()
-            .map_err(|error| {
-                RequestFailure::Failed(api::project_error(error), Some(received_at))
-            })?;
         {
             let mut view = self.remote_agents.lock().unwrap();
             let Some(source) = view
@@ -239,7 +245,16 @@ impl Daemon {
             else {
                 return Ok(());
             };
-            source.agents = agents;
+            source.agents = snapshot
+                .agents
+                .into_iter()
+                .filter(|agent| agent.reference.machine_id == machine_id)
+                .map(|mut agent| {
+                    let id = agent.reference.agent_id.clone();
+                    agent.address = format_agent_address(&id, &source.selector);
+                    (id, agent)
+                })
+                .collect();
             source
                 .row
                 .observe(MachineResponseState::Responded, Some(received_at));
@@ -253,13 +268,6 @@ impl Daemon {
             let mut change: AgentsChange = decode_arguments(change.value).map_err(|error| {
                 RequestFailure::Failed(api::project_error(error), Some(received_at))
             })?;
-            if let AgentsChange::Updated { agent } = &mut change {
-                agent.address = self
-                    .agent_address(&api::agent_ref(agent.reference.clone()))
-                    .map_err(|error| {
-                        RequestFailure::Failed(api::project_error(error), Some(received_at))
-                    })?;
-            }
             let mut view = self.remote_agents.lock().unwrap();
             let Some(source) = view
                 .0
@@ -268,8 +276,10 @@ impl Daemon {
             else {
                 return Ok(());
             };
-            match &change {
+            match &mut change {
                 AgentsChange::Updated { agent } if agent.reference.machine_id == machine_id => {
+                    agent.address =
+                        format_agent_address(&agent.reference.agent_id, &source.selector);
                     source
                         .agents
                         .insert(agent.reference.agent_id.clone(), *agent.clone());

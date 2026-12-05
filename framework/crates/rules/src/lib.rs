@@ -32,7 +32,7 @@ use serde::{Deserialize, Deserializer};
 
 pub use command_line::{Choices, TrustQuestion, YoloRule, entries};
 pub use compose::{
-    CommandLine, LaunchOrigin, LaunchPolicy, resume_managed_launch_command,
+    CommandLine, LaunchChecks, LaunchOrigin, LaunchPolicy, resume_managed_launch_command,
     start_managed_launch_command,
 };
 pub use formats::shell_word;
@@ -353,7 +353,7 @@ enum BackspaceUnit {
 #[serde(deny_unknown_fields)]
 pub struct PastePlaceholder {
     /// The placeholder without its spaces, or with each run of them as one where `spaced` is
-    /// true. A numbered count has one capture for the size shown. A single-line form has none.
+    /// true. A numbered count has one capture for the size shown. An unmeasured form has none.
     pub pattern: Pattern,
     pub count: PasteCount,
     /// The CLI types a paste's first character itself where it is not ASCII, and shows the
@@ -373,10 +373,14 @@ pub enum PasteCount {
     Lines,
     /// Its lines after trimming whitespace from both ends.
     TrimmedLines,
+    /// The drawn line count after normalizing CRLF, bare CR, and Unicode line separators.
+    GrokLines,
     /// Its lines after the first.
     LinesAfterFirst,
     /// A paste without a line break uses a placeholder with no size count.
     SingleLine,
+    /// The placeholder identifies the paste without displaying its size.
+    Unmeasured,
     /// Its characters, as code points or as UTF-16 units.
     Chars,
     /// Its characters, as Unicode scalar values. A differing UTF-16 unit count is rejected.
@@ -387,8 +391,25 @@ pub enum PasteCount {
     Utf16,
     /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
     VisibleUtf16,
-    /// Its UTF-8 bytes in whole thousands, rounded down, as Grok Build's `[Pasted: N KB]`.
+    /// Its bytes in UTF-8, with CRLF counted as one line ending.
+    Utf8Bytes,
+    /// Its normalized UTF-8 length in whole thousands of bytes, rounded down.
     Kilobytes,
+    /// Its UTF-8 bytes in whole millions, rounded down, as Grok Build's `[Pasted: N MB]`.
+    Megabytes,
+}
+
+impl PasteCount {
+    fn has_number(self) -> bool {
+        !matches!(self, Self::SingleLine | Self::Unmeasured)
+    }
+
+    fn is_exact(self) -> bool {
+        !matches!(
+            self,
+            Self::SingleLine | Self::Unmeasured | Self::Kilobytes | Self::Megabytes
+        )
+    }
 }
 
 /// What every command line of the CLI adds.
@@ -652,6 +673,22 @@ pub(crate) struct EditorComposer {
     /// rows with as many blank columns. The text of every layout but the framed one starts after it.
     pub(crate) prompt: String,
     pub(crate) hint: String,
+    #[serde(default)]
+    pub(crate) paste_preview: Option<ComposerPastePreview>,
+}
+
+/// A separate preview box identifies a collapsed paste in the editor.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ComposerPastePreview {
+    /// The input chip and the preview title each capture the same paste number.
+    pub(crate) chip: Pattern,
+    pub(crate) title: Pattern,
+    pub(crate) bottom: Pattern,
+    /// The status row that can stand between the preview and the input.
+    pub(crate) status: Pattern,
+    /// The preview displays at most this many content rows.
+    pub(crate) rows: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1132,7 +1169,7 @@ impl PasteRule {
 
     fn check(&self) -> Result<(), String> {
         for (index, each) in self.placeholders.iter().enumerate() {
-            let expected = usize::from(each.count != PasteCount::SingleLine);
+            let expected = usize::from(each.count.has_number());
             if each.pattern.captures_len() != expected + 1 {
                 return Err(format!(
                     "paste.placeholders[{index}].pattern must have {expected} captures for {:?}",

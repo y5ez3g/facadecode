@@ -392,7 +392,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			assert.strictEqual(machine, address.split('@')[1], JSON.stringify(receipt));
 			const reply = await until(`${child.name}'s reply at the parent terminal`, () =>
 				received(alias).find(text => text.endsWith(child.reply + ' ')));
-			assert.strictEqual(reply, `📨 Message ${replyId} from ${child.name} (${child.address}) · in reply to ${id} · only send_message reaches the sender: answer with send_message(to="${child.address}", reply_to="${replyId}", text=…)\n${child.reply} `);
+			assert.strictEqual(reply, `📨 Message ${replyId} from ${child.name} (${child.address}) · in reply to ${id}\n${child.reply} `);
 		}
 		const [reviewer, verifier] = references;
 		const typed = 'typed by its creator 中文 🚀';
@@ -636,6 +636,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 				await frameworkAgentRecord(childAlias, started.data.id).catch(error => console.error(`Facade Framework MCP stop diagnostics unavailable: ${error}`));
 			}
 			assert.strictEqual(receipt?.status, 'success', JSON.stringify(receipt));
+			assert.strictEqual(receipt?.data.outcome, 'accepted', JSON.stringify(receipt));
 		}
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
 	});
@@ -684,7 +685,8 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.ok(!vscode.window.terminals.some(terminal => terminal.name === 'Other folder helper'), 'the child has no terminal view before Attach');
 		const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }, { tool: 'list_agents', arguments: {} }]);
 		assert.strictEqual(stopped.content('stop_agent')?.status, 'success');
-		assert.ok(!(stopped.content('list_agents')?.data.agents as { id: string }[]).some(each => each.id === child), 'the stopped child leaves the active roster');
+		assert.strictEqual(stopped.content('stop_agent')?.data.outcome, 'accepted');
+		assert.ok(!(stopped.content('list_agents')?.data.agents as { id: string }[]).some(each => each.id === child), 'the child leaves the active roster when its stop is accepted');
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
 		await until('the person\'s card to leave', async () => (await state()).cards.some(each => each.runId === card.runId) ? undefined : true);
 	});

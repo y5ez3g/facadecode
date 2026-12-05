@@ -183,6 +183,7 @@ fn a_hint_is_probed_once_a_run_and_the_message_goes_in() {
     );
     // A resume is a new launch, with the environment of the command that resumes it.
     home.run_facade_ok(&["stop", "muse"]);
+    home.wait_for_agent_end("muse");
     let resumed = home
         .command(&test_binaries().facade)
         .env("PATH", home.path_with_test_programs())
@@ -284,9 +285,21 @@ fn a_probe_whose_backspace_does_not_restore_the_row_presses_nothing_more() {
 /// After a probe space has gone in, its Backspace goes before the person's key.
 #[test]
 fn the_person_s_key_during_a_probe_follows_its_backspace() {
+    check_person_key_follows_backspace(false);
+}
+
+/// MSG-29, MSG-31. Native closure can finish the Space read before the test sees the key.
+#[test]
+fn the_person_s_key_follows_backspace_in_a_synchronized_probe() {
+    check_person_key_follows_backspace(true);
+}
+
+fn check_person_key_follows_backspace(synchronized: bool) {
     let home = TestHome::new("probeperson");
     let file = keys_file(&home, "muse");
-    let id = start(&home, "muse", &[("FAKECLI_DRAFT_AT_START", DRAFT)], DRAFT);
+    let sync = if synchronized { "1" } else { "0" };
+    let env = [("FAKECLI_DRAFT_AT_START", DRAFT), ("FAKECLI_SYNC", sync)];
+    let id = start(&home, "muse", &env, DRAFT);
     let mut wire = connect(&home);
     // Resolve the exact Agent before the probe gives us a short window to type.
     let inspected = wire.call_ok("agent.inspect", json!({ "target": id }));
@@ -310,7 +323,10 @@ fn the_person_s_key_during_a_probe_follows_its_backspace() {
         .spawn()
         .unwrap();
     assert!(
-        wait_until(secs(10), || pressed(&file) == b" "),
+        wait_until(secs(10), || {
+            let keys = pressed(&file);
+            keys == b" " || (synchronized && keys == b" \x7f")
+        }),
         "the probe's space: {:?}",
         pressed(&file)
     );

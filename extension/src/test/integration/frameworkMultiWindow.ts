@@ -46,15 +46,45 @@ interface DrivenWindow {
 	workbench(): Promise<Workbench>;
 }
 
-type OpenWindow = (folder: string, profile: string) => Promise<DrivenWindow>;
+type OpenWindow = (folder: string, profile: string, traceStartup?: boolean) => Promise<DrivenWindow>;
 type StartEditor = (folder: string, profile: string, control: string, port: number) => ChildProcess;
+
+/** Keep the host's phases even if it never publishes ready or another window fails first. */
+function traceWindowStartup(files: WindowFiles, control: string, profile: string) {
+	let collected = 0;
+	const emit = (line: string) => console.log(`  Window startup [${profile}] ${control} ${line}`);
+	const record = (phase: string, detail: object = {}): void => {
+		try { emit(JSON.stringify({ at: Date.now(), phase, ...detail })); }
+		catch { /* The original test outcome takes precedence over diagnostics. */ }
+	};
+	try { files.write(`${control}.startup-enabled`, '1'); }
+	catch (error) { record('trace setup failed', { error: String(error) }); }
+	return {
+		record,
+		collect: () => {
+			try {
+				const lines = files.read(`${control}.startup.jsonl`).split('\n');
+				lines.pop(); // Leave an in-progress append for the next collection.
+				for (const line of lines.slice(collected)) {
+					emit(line);
+					collected++;
+				}
+			} catch (error) { record('trace collection failed', { error: String(error) }); }
+		}
+	};
+}
 
 /** Start each window with its own profile and mailbox and reap exactly the editors the journey started. */
 export async function withFrameworkWindows(files: WindowFiles, start: StartEditor, journey: (open: OpenWindow) => Promise<void>): Promise<void> {
 	const editors: ChildProcess[] = [];
+	const startupCollectors: (() => void)[] = [];
 	let opened = 0;
-	const open: OpenWindow = async (folder, profile) => {
+	const open: OpenWindow = async (folder, profile, traceStartup) => {
 		const control = `${files.prefix}-${++opened}`;
+		const readyFile = `${control}.ready`;
+		const trace = traceStartup ? traceWindowStartup(files, control, profile) : undefined;
+		if (trace) { startupCollectors.push(trace.collect); }
+		trace?.record('launch requested', { folder });
 		const port = await freePort();
 		const editor = start(folder, profile, control, port);
 		editors.push(editor);
@@ -63,6 +93,15 @@ export async function withFrameworkWindows(files: WindowFiles, start: StartEdito
 		editor.stdout?.on('data', capture);
 		editor.stderr?.on('data', capture);
 		editor.on('error', capture);
+		if (trace) {
+			const args = editor.spawnargs ?? [];
+			const userData = args.indexOf('--user-data-dir');
+			trace.record('editor launch returned', { pid: editor.pid, port,
+				userDataDirArgument: userData < 0 ? undefined : args[userData + 1] });
+			editor.once('spawn', () => trace.record('editor spawned', { pid: editor.pid }));
+			editor.on('error', error => trace.record('editor error', { pid: editor.pid, error: error.message }));
+			editor.once('exit', (exitCode, signal) => trace.record('editor exited', { pid: editor.pid, exitCode, signal }));
+		}
 		const receive = async <Result>(file: string, acceptCleanExit = false): Promise<Result> => {
 			try {
 				const answer = await until(file, () => {
@@ -76,16 +115,33 @@ export async function withFrameworkWindows(files: WindowFiles, start: StartEdito
 					}
 					return undefined;
 				}, 120_000);
+				if (file === readyFile && trace) {
+					if ('error' in answer) { trace.record('ready error received'); }
+					else {
+						const result = answer.result as WindowReady | undefined;
+						trace.record('ready received', { hostPid: result?.hostPid, machineId: result?.machineId });
+					}
+				}
 				if ('error' in answer) { throw new Error(answer.error); }
 				return answer.result as Result;
 			} catch (error) {
-				console.error(`Editor output for ${profile}:\n${output}`);
-				const pinRestore = files.read(`${control}.pin-restore.log`);
-				if (pinRestore) { console.error(`Pin restore for ${profile}:\n${pinRestore}`); }
+				try {
+					console.error(`Editor output for ${profile}:\n${output}`);
+					const pinRestore = files.read(`${control}.pin-restore.log`);
+					if (pinRestore) { console.error(`Pin restore for ${profile}:\n${pinRestore}`); }
+				} catch { /* Preserve the receive error if diagnostics cannot be read. */ }
 				throw error;
 			}
 		};
-		const ready = await receive<WindowReady>(`${control}.ready`);
+		let ready: WindowReady;
+		try {
+			ready = await receive<WindowReady>(readyFile);
+		} catch (error) {
+			trace?.record('ready wait failed', { pid: editor.pid, exitCode: editor.exitCode, signal: editor.signalCode });
+			throw error;
+		} finally {
+			trace?.collect();
+		}
 		let sent = 0;
 		const act = <Result>(action: WindowAction) => {
 			const request = `${control}.${++sent}`;
@@ -116,7 +172,11 @@ export async function withFrameworkWindows(files: WindowFiles, start: StartEdito
 	try {
 		await journey(open);
 	} finally {
-		await endEditors(editors);
+		for (const collect of startupCollectors) { collect(); }
+		try { await endEditors(editors); }
+		finally {
+			for (const collect of startupCollectors) { collect(); }
+		}
 	}
 }
 
@@ -365,12 +425,13 @@ export async function incompatibleActivation(open: OpenWindow, folder: string, e
 /** A Shell run appears in the open VS Code window and survives closing it. */
 export async function shellHandoff(open: OpenWindow, folder: string, facade: string, env: NodeJS.ProcessEnv): Promise<void> {
 	const run = (...args: string[]) => execFileSync(facade, args, { cwd: folder, env, encoding: 'utf8', timeout: 20_000 });
+	const openHandoffWindow = (profile: string) => open(folder, profile, true);
 	const home = env.FACADE_HOME!;
 	const name = 'shell-ada';
 	const prompt = 'Review the isolated Shell handoff';
 	const branch = 'shell-handoff-worktree';
 	const worktree = path.join(`${folder}.worktrees`, branch);
-	const window = await open(folder, 'sh');
+	const window = await openHandoffWindow('sh');
 	assert.deepStrictEqual((await window.act<WindowView>({ kind: 'snapshot' })).cards, []);
 	const [started, location, ...extra] = run('start', '-d', '--name', name, '--worktree', branch, 'codex', '--', prompt).trimEnd().split(/\r?\n/u);
 	const address = detachedStartReference(started, name);
@@ -417,10 +478,10 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	const launchPids = starts();
 	const priorStarts = launchPids.length;
 	// The fresh profile has never had this run's native tab.
-	const pinWindow = await open(folder, 'sh2');
+	const pinWindow = await openHandoffWindow('sh2');
 	// WIN-21: Shell owns the next stop while the pinned agent is shared by two windows.
 	assert.strictEqual(await pinWindow.act({ kind: 'close-policy', value: 'none' }), 'none');
-	const peerWindow = await open(folder, 'sh');
+	const peerWindow = await openHandoffWindow('sh');
 	const cardIn = async (window: DrivenWindow) =>
 		(await window.act<WindowView>({ kind: 'snapshot' })).cards.find(card => card.name === name);
 	await until('the other window to see the same workspace card', () => cardIn(peerWindow));
@@ -436,7 +497,7 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	assert.deepStrictEqual([livePin.process, livePin.pid], ['running', before.pid], 'the pinned shell process survives both closed windows');
 	run('stop', address);
 	await until('the pinned agent to stop', async () => (await inspect()).process === 'ended' || undefined);
-	const [restoredWindow, restoredPeer] = await Promise.all([open(folder, 'sh'), open(folder, 'sh2')]);
+	const [restoredWindow, restoredPeer] = await Promise.all([openHandoffWindow('sh'), openHandoffWindow('sh2')]);
 	const workspaces = path.join(env.FACADE_HOME!, 'extension', 'workspaces');
 	const files = fs.readdirSync(workspaces).map(key => path.join(workspaces, key, 'orchestrator-workspace.json'))
 		.filter(file => fs.existsSync(file));
@@ -489,7 +550,7 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 
 	const reference = before.reference;
 	assert.deepStrictEqual(await frameworkCall(home, 'agent.remove', { target: reference }), { reference, address });
-	const afterRemove = await open(folder, 'sh');
+	const afterRemove = await openHandoffWindow('sh');
 	await until('explicit removal to clear the saved workspace member and Pin', () => {
 		const saved = roster();
 		return saved.members.length === 0 && saved.pins.length === 0 || undefined;

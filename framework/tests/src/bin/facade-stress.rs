@@ -22,7 +22,7 @@
 //! The program exits 1 when a target or the comparison fails, naming what failed, and 2 when the
 //! baseline is of another shape.
 //!
-//! Performance suites: `--suite core|scale|stress|quick|ramp --out <folder> [--samples 150] [--role <machine role>]
+//! Performance suites: `--suite core|scale|stress|quick|ramp|relay --out <folder> [--samples 150] [--role <machine role>]
 //! [--bin-dir <folder>] [--perf] [--stand-in grok] [--levels 1,10,50,100] [--flooders 100]
 //! [--only s1,c2,s3,s5|r1,r2,r3] [--flood-seconds 600] [--r3-cooldown 0] [--idle-seconds 60] [--enter-need-ms 0] [--load-agents 20]
 //! [--load-seconds 3600] [--rest-seconds 1200] [--warmup-seconds 300] [--sample-seconds 30]
@@ -39,6 +39,14 @@
 //! is only noted). `--summarize <folder> [--enter-need-ms <n>]` writes a folder's summary and table
 //! again, with another such wait in files named after it, and `--compare <summary> <baseline summary>` writes
 //! `compare.json` beside the first.
+//!
+//! `--suite relay --home <prepared test home> --workdir <folder> --bin-dir <package>`
+//! uses four configured built-in CLI entries. Use `--levels`, `--relay-seconds`,
+//! `--relay-stall-seconds`, `--relay-idle-seconds`, `--relay-batons`,
+//! `--relay-fresh-sessions`, or `--relay-step-ms` to change the workload.
+//! `--relay-zigzag <plan.json>` adds one or two stations to the ring. Each station
+//! runs the same tool with `--relay-station <site.json>` as its observer command.
+//! `--relay-calibration <file.json>` applies reviewed CLI timing evidence for idle and busy totals.
 
 #[path = "facade-stress/suites.rs"]
 mod suites;
@@ -141,12 +149,14 @@ fn options() -> Options {
         hold_seconds: 180,
         cooldown_seconds: 300,
         real: None,
+        relay: None,
         ready_timeout_seconds: 180,
         busy_timeout_seconds: 600,
         soak_seconds: 0,
         idle_after_seconds: 1200,
     };
     let (mut real, mut clis, mut real_home, mut workdir) = (false, None, None, None);
+    let mut relay = suites::relay::Options::default();
     let mut args = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned());
@@ -176,6 +186,30 @@ fn options() -> Options {
             "--clis" => clis = args.next(),
             "--home" => real_home = args.next(),
             "--workdir" => workdir = args.next(),
+            "--relay-seconds" => relay.seconds = number("--relay-seconds") as u64,
+            "--relay-stall-seconds" => relay.stall_seconds = number("--relay-stall-seconds") as u64,
+            "--relay-idle-seconds" => relay.idle_seconds = number("--relay-idle-seconds") as u64,
+            "--relay-batons" => relay.batons = Some(number("--relay-batons")),
+            "--relay-fresh-sessions" => relay.fresh_sessions = true,
+            "--relay-step-ms" => relay.step_ms = number("--relay-step-ms") as u64,
+            "--relay-zigzag" => {
+                relay.zigzag = Some(args.next().expect("--relay-zigzag takes a plan").into())
+            }
+            "--relay-calibration" => {
+                relay.calibration = Some(
+                    args.next()
+                        .expect("--relay-calibration takes a file")
+                        .into(),
+                )
+            }
+            "--relay-profiles" => {
+                relay.profiles = args
+                    .next()
+                    .expect("--relay-profiles takes four CLI entries")
+                    .split(',')
+                    .map(|name| name.trim().to_owned())
+                    .collect()
+            }
             "--ready-timeout" => suite.ready_timeout_seconds = number("--ready-timeout") as u64,
             "--busy-timeout" => suite.busy_timeout_seconds = number("--busy-timeout") as u64,
             "--soak-seconds" => suite.soak_seconds = number("--soak-seconds") as u64,
@@ -237,7 +271,16 @@ fn options() -> Options {
             }
         }
     }
-    if real {
+    if suite.suite == "relay" {
+        assert!(
+            !real && clis.is_none(),
+            "relay takes configured entries from its test home"
+        );
+        relay.home = real_home.expect("relay needs --home <test home>").into();
+        relay.workdir = workdir.expect("relay needs --workdir <folder>").into();
+        assert!(suite.bin_dir.is_some(), "relay needs --bin-dir <package>");
+        suite.relay = Some(relay);
+    } else if real {
         suite.real = Some(suites::RealOptions {
             clis: clis.expect("--real needs --clis <file>").into(),
             home: real_home
@@ -600,6 +643,13 @@ fn compare(report: &Value, baseline: &Value) -> Result<Vec<String>, String> {
 }
 
 fn main() {
+    if let Some(result) = suites::relay::station_entry() {
+        if let Err(error) = result {
+            eprintln!("relay station: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut options = options();
     if let Some(folder) = &options.summarize {
         let folder = std::path::Path::new(folder);
@@ -625,8 +675,8 @@ fn main() {
         return;
     }
     if let Some(suite) = options.suite.take() {
-        if suite.real.is_some() {
-            // A real-CLI ramp names its home with --home and sets it on every command it runs;
+        if suite.real.is_some() || suite.relay.is_some() {
+            // A real-CLI suite names its home with --home and sets it on every command it runs;
             // the operator's own FACADE_HOME, if set, is never used, and the test-home guard
             // would refuse it.
             // SAFETY: no other thread runs yet to read the environment meanwhile.

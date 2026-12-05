@@ -453,6 +453,7 @@ fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
     );
     has_session(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
     settings(&home, &entry(json!(["--then"]), "fake"));
     std::fs::remove_file(&file).unwrap();
     let resumed = facade(&home, &["resume", "-d", "worker"], &[]);
@@ -465,6 +466,7 @@ fn a_resume_runs_its_start_s_args_and_refuses_an_entry_retyped_or_gone() {
         "{args:?}"
     );
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
     let program = test_binaries().fakecli.to_string_lossy().into_owned();
     settings(
         &home,
@@ -1060,6 +1062,7 @@ fn a_resume_refuses_an_entry_turned_off_or_wrong() {
     );
     has_session(&home, "worker");
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
     let before = available();
     assert!(before.iter().any(|cli| cli == "fake work"));
     for (more, said) in [

@@ -85,8 +85,10 @@ pub(super) async fn send_verified(
             deadline: Some(send_deadline),
             admission: turn.map(|turn| relay.send_order.admitted(turn)),
             relay: call.output.as_ref().map(|output| output.link.clone()),
+            ..SendControl::default()
         },
         cancel.clone(),
+        None,
     )
     .await;
     match result!(sent, Sent) {

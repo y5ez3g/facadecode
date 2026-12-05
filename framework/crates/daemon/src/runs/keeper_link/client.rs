@@ -617,6 +617,68 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
+impl crate::runs::Runs {
+    pub(crate) async fn test_stop_connection(
+        &self,
+        id: &str,
+        number: u64,
+        master: PtyMaster,
+    ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
+        use super::{Phase, Run, RunRole, StopState};
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let identity = facade_base::unix_process::own_identity().unwrap();
+        let (client, peer) = facade_base::sockets::pair().unwrap();
+        let mut peer = BufReader::new(peer);
+        let hello = KeeperClient::hello(
+            client,
+            identity.clone(),
+            self.link.events.clone(),
+            self.link.changes.clone(),
+            false,
+        );
+        let answer = async {
+            let mut request = String::new();
+            peer.read_line(&mut request).await.unwrap();
+            let request: Value = serde_json::from_str(&request).unwrap();
+            assert_eq!(request["method"], methods::HELLO);
+            let reply = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": request["id"],
+                "result": HelloResult {
+                    api_version: keeper::SUPPORTED_API_VERSIONS[0],
+                    build: "keeper fixture".into(),
+                    agents: vec![],
+                    stop_receipts: true,
+                },
+            });
+            peer.get_mut()
+                .write_all(&encode_line(&reply))
+                .await
+                .unwrap();
+        };
+        let (keeper, ()) = tokio::join!(hello, answer);
+        self.link.runs.register(
+            id,
+            Run {
+                identity,
+                master,
+                exit: None,
+                stop: StopState::None,
+                role: RunRole::Agent,
+                committed: true,
+                installed: true,
+                number,
+                exits: None,
+                credential_digest: None,
+            },
+        );
+        self.link.connection.lock().unwrap().phase = Phase::Ready(Arc::new(keeper.unwrap()));
+        peer
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

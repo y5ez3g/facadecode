@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::config_files::{claude_json_servers, home, project_folders, read_config};
-use super::project_entry::{ProjectEntry, shared_server};
+use super::project_entry::{EntryFormat, ProjectEntry};
 use super::servers::{RUN_TOKEN, SERVER};
 use super::{Server, Wiring};
 
@@ -29,7 +29,9 @@ pub(super) const CURSOR_IMPORT: &str = "GROK_CURSOR_MCPS_ENABLED";
 
 /// The `[mcp_servers.facade]` table the runs of `program` in a folder share.
 pub(super) fn project_entry(program: &str) -> ProjectEntry {
-    ProjectEntry::toml(PROJECT_ENTRY_FILE, shared_server(program))
+    ProjectEntry::shared(PROJECT_ENTRY_FILE, EntryFormat::Toml, program, |server| {
+        server
+    })
 }
 
 /// Facade Framework's tools for a Grok Build run: the shared entry, where the project's file can

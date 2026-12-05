@@ -1,2 +1,4 @@
 # Screen logs replay terminal output byte for byte.
 *.log -text
+omp-19.2.1-*.vt binary
+*-wrapped-message.vt binary

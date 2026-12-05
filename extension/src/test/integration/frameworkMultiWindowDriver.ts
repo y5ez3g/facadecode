@@ -78,6 +78,15 @@ let attached: {
 	text: string;
 } | undefined;
 
+function recordStartup(phase: string, detail: object = {}): void {
+	try {
+		if (fs.existsSync(`${control}.startup-enabled`)) {
+			fs.appendFileSync(`${control}.startup.jsonl`,
+				JSON.stringify({ at: Date.now(), phase, hostPid: process.pid, ...detail }) + '\n');
+		}
+	} catch { /* Diagnostics never interrupt activation or ready publication. */ }
+}
+
 function answer(file: string, value: WindowAnswer): void {
 	const temporary = `${file}.new`;
 	fs.writeFileSync(temporary, JSON.stringify(value));
@@ -408,7 +417,7 @@ async function perform(action: Action): Promise<unknown> {
 				facade('screen', action.to, '--lines', '120').includes(action.text) || undefined);
 			const received = fs.readFileSync(`${process.env.FACADE_IT_RECORD}.received.#${agent.reference.agent_id}`, 'utf8')
 				.trimEnd().split(/\r?\n/u).map(line => JSON.parse(line) as string);
-			const expected = `📨 Message ${message.split('@')[0]} from command line · no reply address: answer in your terminal\n${action.text} `;
+			const expected = `📨 Message ${message.split('@')[0]} from command line\n${action.text} `;
 			assert.strictEqual(received.filter(text => text === expected).length, 1, `exactly one terminal delivery of ${message}`);
 			return true;
 		}
@@ -477,11 +486,13 @@ async function actions(): Promise<void> {
 
 export async function activate(): Promise<void> {
 	try {
+		recordStartup('driver entered', { portableProfile: process.env.VSCODE_PORTABLE });
 		const home = process.env.FACADE_HOME;
 		assert.ok(home && normalizeDriveLetter(home).startsWith(normalizeDriveLetter(`${path.dirname(control)}${path.sep}`)),
 			'the window and driver use the test Facade home');
 		const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
 		assert.ok(folder, 'the test window has a workspace folder');
+		recordStartup('workspace and home checked', { folder, home });
 		const extension = vscode.extensions.getExtension('facade.facadecode')!;
 		const incompatible = process.env.FACADE_IT_WINDOW_INCOMPATIBLE === '1';
 		const failedStart = process.env.FACADE_IT_WINDOW_STARTUP_FAILURE === '1';
@@ -493,27 +504,39 @@ export async function activate(): Promise<void> {
 			assert.ok(vscode.extensions.getExtension('facade.facadecode-window'), 'the Window Component is available during the failure');
 			await assert.rejects(async () => extension.activate(), /^Error: .*Could not \w/u);
 		} else {
+			recordStartup('extension activation started');
 			await extension.activate();
+			recordStartup('extension activated');
+			recordStartup('panel snapshot wait started');
 			await until('the panel snapshot', async () => (await state())?.loading === false || undefined, 90_000);
+			recordStartup('panel snapshot loaded');
+			recordStartup('Framework hello started');
 			const hello = await helloInFramework(home);
 			assert.ok('result' in hello, JSON.stringify(hello));
 			const framework = hello.result as HelloResult;
 			assert.ok(framework.api_version === 1 && framework.machine_id, JSON.stringify(hello));
 			machineId = framework.machine_id;
+			recordStartup('Framework hello received', { machineId, apiVersion: framework.api_version, build: framework.build });
 		}
 		if (process.env.FACADE_IT_WINDOW_NO_COMPONENT === '1') {
 			assert.strictEqual(vscode.extensions.getExtension('facade.facadecode-window'), undefined);
 		}
+		recordStartup('ready publication started');
 		answer(`${control}.ready`, { result: {
 			folder, remote: vscode.env.remoteName ?? null, home, machineId, platform: process.platform, hostPid: process.pid
 		} satisfies WindowReady });
+		recordStartup('ready published');
 		void actions();
 	} catch (error) {
-		answer(`${control}.ready`, { error: error instanceof Error ? error.stack ?? error.message : String(error) });
+		const message = error instanceof Error ? error.stack ?? error.message : String(error);
+		recordStartup('ready error publication started', { error: message });
+		answer(`${control}.ready`, { error: message });
+		recordStartup('ready error published');
 	}
 }
 
 export function deactivate(): void {
+	recordStartup('driver deactivated');
 	if (closing) {
 		answer(closing, { result: true });
 	}

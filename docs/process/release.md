@@ -48,6 +48,10 @@ This example shows the format only. Its entries are not real changes.
 
 ## How to write an entry
 
+For Facade Framework, the entries come from the version's records in the
+[change register](../framework/changes/README.md): each listed record gives one entry, `**Component:** Title`, under
+the section its type names ([REL-21](../framework/release/process.md#pre-release)).
+
 - Put one change in each entry, in one sentence where possible. Aim for 25 words or fewer.
 - Start with a verb: Add, Show, Fix, Remove. Describe what the person will notice, then stop. Leave the cause and
   design to the pull request.
@@ -86,9 +90,6 @@ and files.
 these parts instead: **Opening**, **What it does**, **Install** and **Quick start**.
 Don't list the work that led up to the release, or compare it with versions that were never formally released. Mention
 another product only if people can already use the two together.
-
-For a prerelease, say on the first line that it is for testing. The commands without a version still install the
-stable version, so a prerelease must show only commands that name its version and build.
 
 ## Install commands
 

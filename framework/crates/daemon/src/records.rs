@@ -168,8 +168,10 @@ pub(crate) enum OperationTarget {
         allow_unsupported_receipt: bool,
     },
     Type,
+    Resize,
     Attach {
         allow_ended: bool,
+        shell: bool,
     },
     ReadScreen,
     Inspect,
@@ -184,13 +186,14 @@ pub(crate) enum OperationTarget {
 pub(crate) struct LookupCandidate {
     pub(crate) info: wire::AgentInfo,
     pub(crate) has_rule: bool,
+    pub(crate) stop_pending: bool,
 }
 
 impl LookupCandidate {
     pub(crate) fn matches(&self, key: AgentKey<'_>) -> bool {
         match key {
             AgentKey::Number(number) => self.info.reference.agent_id == number,
-            AgentKey::Name(name) => trimmed(&self.info.name) == trimmed(name),
+            AgentKey::Name(name) => !self.stop_pending && trimmed(&self.info.name) == trimmed(name),
         }
     }
 
@@ -217,7 +220,7 @@ impl OperationTarget {
                 Inspect | Rename => None,
                 Send { .. } if info.state == AgentState::Online => None,
                 Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages")),
-                Type | Attach { .. } | ReadScreen => {
+                Type | Resize | Attach { .. } | ReadScreen => {
                     Some((Reason::Unsupported, "is a Guest without a terminal"))
                 }
                 Stop => Some((
@@ -230,7 +233,16 @@ impl OperationTarget {
         }
 
         match self {
-            Send { .. } | Type | Attach { allow_ended: false } | Stop
+            Send { .. } | Type | Attach { shell: true, .. } if candidate.stop_pending => {
+                Some((Reason::Ended, "has ended"))
+            }
+            Send { .. }
+            | Type
+            | Resize
+            | Attach {
+                allow_ended: false, ..
+            }
+            | Stop
                 if info.process == wire::ProcessState::Ended =>
             {
                 Some((Reason::Ended, "has ended"))
@@ -358,26 +370,22 @@ pub(crate) fn lookup_matches<'a>(
 }
 
 /// The shared Shell, MCP and Go to Agent row for a record with its canonical address filled in.
-pub(crate) fn list_row(info: &wire::AgentInfo) -> wire::AgentListEntry {
-    list_row_with_session(info, None)
-}
-
 /// Projects the record with the session name supplied by its holder.
 pub(crate) fn list_row_with_session(
-    info: &wire::AgentInfo,
+    info: wire::AgentInfo,
     session_name: Option<String>,
 ) -> wire::AgentListEntry {
     wire::AgentListEntry {
-        reference: info.reference.clone(),
-        address: info.address.clone(),
-        name: info.name.clone(),
+        reference: info.reference,
+        address: info.address,
+        name: info.name,
         kind: info.kind,
         state: info.state,
-        cli: info.cli.clone(),
-        title: info.title.clone(),
+        cli: info.cli,
+        title: info.title,
         session_name,
-        folder: info.cwd.clone(),
-        started_at: info.started_at.clone(),
+        folder: info.cwd,
+        started_at: info.started_at,
     }
 }
 
@@ -574,7 +582,7 @@ const DEFAULT_NAMES: [&str; 140] = [
 ];
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use facade_base::model::agent::{ManagedAgentState, ToolsState};
 
     use super::*;
@@ -583,7 +591,13 @@ mod tests {
     const OTHER_MACHINE: &str = "adc7bed6-e018-47ba-aa88-2040512d915b";
 
     /// Agent `id`, named `name`, started by `creator` in the tree of `root`, its run's YOLO `yolo`.
-    fn agent(id: &str, name: &str, creator: Option<&str>, root: &str, yolo: bool) -> ManagedAgent {
+    pub(crate) fn agent(
+        id: &str,
+        name: &str,
+        creator: Option<&str>,
+        root: &str,
+        yolo: bool,
+    ) -> ManagedAgent {
         ManagedAgent {
             address: None,
             label: None,

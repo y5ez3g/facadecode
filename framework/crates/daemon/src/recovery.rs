@@ -293,6 +293,16 @@ impl Daemon {
                     self.store.adopt_legacy_run(&id, &identity)?;
                     self.store.relay_run(&id)
                 })?;
+                if kept
+                    .as_ref()
+                    .is_some_and(|kept| kept.version == 3 && kept.process == identity)
+                    && record.pid == identity.pid
+                    && record.run_birth.as_deref() == Some(identity.birth.as_str())
+                    && !adopted_resume
+                {
+                    self.relay_bindings
+                        .remember_legacy_run(&id, &identity, record.rule.as_deref());
+                }
                 if let Some(kept) = kept.filter(|kept| kept.version == 3)
                     && let Some(digest) = kept.digest
                 {
@@ -470,16 +480,34 @@ impl Daemon {
             move || agent::read_kept(&file)
         })
         .await?;
-        kept.stopped |= run.is_some_and(|run| run.stopping);
-        let started = run
-            .and_then(|_| facade_base::time::parse_iso_time(&info.created_at))
+        let keeper_stopping = run.is_some_and(|run| run.stopping);
+        kept.stopped |= keeper_stopping;
+        let process = run.map(|run| facade_base::process::ProcessIdentity {
+            pid: run.pid,
+            birth: run.birth.clone(),
+        });
+        let started = process
+            .as_ref()
+            .and_then(|process| {
+                facade_base::unix_process::started_at(process)
+                    .ok()
+                    .flatten()
+            })
+            .or_else(|| run.and_then(|_| facade_base::time::parse_iso_time(&info.created_at)))
             .map_or_else(Instant::now, agent::instant_of);
+        let start_slot = (info.process == ProcessState::Running
+            && kept.awaiting_startup()
+            && started.elapsed() < agent::MAX_START_TIME)
+            .then(|| self.startup_slots.restore());
         Ok(StateStart {
             trust_note: None,
             tools_config: None,
             file,
             kept,
+            keeper_stopping,
             started,
+            process,
+            start_slot,
         })
     }
 

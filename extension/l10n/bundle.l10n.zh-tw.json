@@ -2,6 +2,7 @@
 	"the previous start could not be confirmed": "無法確認上一次啟動",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0} 已不再執行。請新增 Agent 或恢復先前的工作階段。",
 	"the workspace closed before Facade Code could reconnect": "工作區在 Facade Code 重新連線之前已關閉",
+	"Waiting to start: this machine is already starting {0} agents.": "等待啟動：這台機器上已有 {0} 個 Agent 正在啟動。",
 	"no saved session was found": "找不到已儲存的工作階段",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "Facade Code 已取消釘選 {0}，因為其已儲存的工作階段已無法使用。請新增 Agent。",
 	"Unpin": "取消釘選",

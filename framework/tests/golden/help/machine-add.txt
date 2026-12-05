@@ -7,6 +7,9 @@ before SSH options and destination; everything after is passed to ssh. Pass
 '--bidirectional' to also authorize and save a return connection from that
 machine back to this machine.
 
+If a saved machine's address changes, run this command again with the new
+address. If you used '--home' the first time, use it again.
+
 Usage: facade machine add [OPTIONS] <SSH_ARGS>...
 
 Examples

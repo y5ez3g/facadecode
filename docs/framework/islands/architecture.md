@@ -30,11 +30,11 @@ requests over SSH when the target agent runs on another machine.
 
 | Process | Program | Lives | Threads |
 | --- | --- | --- | --- |
-| Command | `facade <command>` | One command. It connects to the daemon and starts services when the command permits | Blocking client. A cold start adds a process reaper. Attach and the foreground SSH bridge add workers for terminal I/O and forwarding. [Startup](../../../framework/crates/facade/src/daemon_client.rs) (`reach_daemon`) · [Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [SSH client bridge](../../../framework/crates/facade/src/machine.rs) (`foreground`) |
+| Command | `facade <command>` | One command. It connects to the daemon and starts services when the command permits | Blocking client. A cold start can add a child reaper on macOS and Linux. Attach and the foreground SSH bridge add workers for terminal I/O and forwarding. [Startup](../../../framework/crates/facade/src/daemon_client.rs) (`reach_daemon`) · [Attach](../../../framework/crates/facade/src/attach.rs) (`attach`) · [SSH client bridge](../../../framework/crates/facade/src/machine.rs) (`foreground`) |
 | Hook | `facade hook …`, run by a CLI | One hook call. It uses the run's files and exits 0 | The command and a worker for the [bounded stdin read](../../../framework/crates/facade/src/hooks.rs) (`read_json`) |
 | Keeper | `facade keeper` | While it holds a CLI or a daemon runs | One, around one `poll`, or on Windows one I/O completion port: no tokio, no locks |
 | Daemon | `facade daemon` | Until 30 seconds pass with no running agent, local client, open machine session or unfinished work | A tokio runtime (below) |
-| Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | One, around one `poll`; on Windows the loop around an I/O completion port, and one thread that reads standard input |
+| Relay | `facade-mcp`, run by a CLI or an MCP client | As long as its MCP client runs | A `poll` loop on Unix. On Windows, an I/O completion loop and a standard-input reader. Startup uses a temporary worker. |
 | Editor | VS Code workspace extension host | A workspace's connection and its terminal views | The host's Node event loop and asynchronous daemon connection. [Editor entry and Attach](../../extension/spec/window.md#the-connection) |
 | Remote Shell | `facade machine serve`, run by SSH | The peer stream to the remote daemon | Blocking relay with a worker for the other direction. [Remote stdio bridge](../../../framework/crates/facade/src/machine.rs) (`serve_stdio`) |
 | CLI | `claude`, `codex`, … | Until it ends or is stopped | The CLI's own |
@@ -71,8 +71,9 @@ own. The keeper and daemon retain native terminal copies, and the agent actor us
 can adopt a live CLI and watch it exit. The [Keeper API](../spec/interfaces/keeper-api.md)
 defines native custody and the platform details. A terminal outlives either service:
 
-- When the daemon ends, the keeper starts another, after 0.5 seconds, doubling after repeated failures up to 30
-  seconds. The new daemon takes the terminals back and recovers each screen from its log.
+- When the daemon ends, the keeper starts another. The restart backoff starts at 0.5 seconds and doubles after
+  repeated failures up to 30 seconds. Windows starts a verified clean takeover immediately. The new daemon takes
+  the terminals back and recovers each screen from its log. [Keeper supervision](keeper.md#when-the-daemon-changes)
 - When the keeper ends, the daemon keeps every terminal and starts another keeper, which takes the CLIs over.
 - The daemon pings the keeper every second. A daemon silent for 15 seconds is killed and started again; a daemon
   still starting has the shared startup budget until its first ping.
@@ -117,9 +118,9 @@ saved settings for the next request.
 
 ### The daemon's threads
 
-- **Runtime**: tokio's multi-thread runtime (`framework/crates/daemon/src/lib.rs` `run`). On macOS and Linux it has as many workers as the
-  machine's parallelism, at least 2 and at most 16, and 4 when the parallelism cannot be read. On Windows it has 2
-  workers. On all three platforms its blocking pool has up to 64 threads, which retire after one second of inactivity.
+- **Runtime**: the daemon uses two Tokio workers on macOS, Linux and Windows
+  (`framework/crates/daemon/src/lib.rs` `run`). Its blocking pool has up to 64 threads, which retire after
+  one second of inactivity. See [the sizing measurements](../quality/performance.md#daemon-sizing-in-004).
 - **Tasks** include one actor for each managed agent with its terminal, screen, state and typist, and one task for each
   connection, call and watch. The layer also follows runs, Guests, results and long waits, sweeps expired data and
   handles idle exit.
@@ -130,6 +131,27 @@ saved settings for the next request.
 
 The keeper's loop and its [Windows completion port](keeper.md#on-windows) are described in
 [keeper](keeper.md#the-loop), and the relay's loop in [relay](relay.md#how-it-works).
+
+### Native process and I/O parameters
+
+Daemon runtime and SQLite sizing are shared across all three platforms. So are the keeper's crash
+backoff and the relay's 100 ms to 2 s reconnect backoff. Native wait intervals below apply to the
+events available on each operating system (ARCH-6).
+
+| Area | macOS and Linux | Windows |
+| --- | --- | --- |
+| Keeper and process exits | A poll loop handles child signals and observes adopted exits with kqueue on macOS and pidfds on Linux. If no exit notification is available for a daemon, the keeper relies on its pings. | One IOCP loop uses process wait packets and reads up to 64 completions per turn. If it cannot arm the daemon's exit wait, the keeper relies on its pings. [Keeper supervision](keeper.md#the-daemon) |
+| Terminal I/O | A nonblocking PTY uses file-descriptor readiness. Full writes retry after 5 ms. macOS retries PTY allocation once after `ENXIO` and uses `TIOCOUTQ` for unread output. Linux uses `FIONREAD`. | ConPTY requests 128 KiB for each direction and uses up to 64 KiB per I/O operation. One shared daemon IOCP thread reads up to 64 completions per wait. After a read wakes without bytes, it waits 1 ms before retrying. [Base I/O](base.md#native-io-parameters) |
+| Terminal custody | The keeper passes descriptors using `SCM_RIGHTS`. Receive buffers allow 253 descriptors on Linux and 512 on macOS, according to the native limits. | The keeper duplicates native handles and puts each CLI in its own job. |
+| Local transport and identity | Unix sockets report closure through readiness. macOS uses `getpeereid` and `LOCAL_PEERPID` for the peer and waits up to 1 ms per retry for its fork lock before opening a client socket. Linux uses `SO_PEERCRED`. | Named pipes use 64 KiB buffers, an account SID ACL and process and token verification. A 100 ms non-consuming probe checks closure. |
+| Relay | One poll loop reads stdin and the daemon socket. Its startup worker signals through a wake pipe. | The relay waits on an IOCP. An extra thread reads inherited blocking stdin in chunks of up to 64 KiB and posts bytes or EOF. Its startup worker wakes the same IOCP. [Relay loop](relay.md#how-it-works) |
+| Startup records | Shell checks the service and startup record every 100 ms during the cold-start observation phase. | Shell waits up to one second for a directory notification and up to 50 ms after a change to observe the file creation and rename together. If the notification fails, Shell uses the 100 ms interval. [Shell startup](facade.md#connections-and-installation) |
+| Open-file limit | For each service the requested soft limit is 65,536, then 10,240 or 4,096 if the larger values are unavailable. | The services use native handles. |
+
+The underlying parameters are in
+[Base's platform code](../../../framework/crates/base/src/platform/),
+[Keeper's Windows loop](../../../framework/crates/keeper/src/windows/), and
+[Relay's Windows I/O](../../../framework/crates/relay/src/windows.rs).
 
 ### Interfaces between processes
 
@@ -238,8 +260,9 @@ framework
    exposes only the required items at the narrowest visibility. Review checks which modules use crate-visible items
    against the parent's approved dependencies.
 5. **ARCH-5** **Locks.** Only the daemon nests locks, in the order [daemon](daemon.md) gives: its layer's
-   first, a part's after. The keeper and the relay take no locks: the keeper has one thread, and the relay one on
-   macOS and Linux and two on Windows, its loop and the thread that reads its standard input.
+   first, a part's after. The keeper and the relay take no locks. The keeper has one thread. The relay has one
+   steady thread on macOS and Linux and two on Windows, its loop and standard-input reader. A temporary worker
+   runs startup and wakes the loop when it completes.
 6. **ARCH-6** **One place for each kind of knowledge.** Base's platform, Keeper and Relay own OS-specific process,
    terminal and transport behavior. Shell's [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
    selects the quoting syntax displayed to the person. Rules owns CLI-specific behavior; Base holds the texts a model
@@ -415,8 +438,8 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 
 ### Change guide
 
-- **A new cross-island dependency.** Check it against the owner and the parent's approved interface with the
-  reference checks in [engineering](engineering.md#islands); the bar raiser reviews it.
+- **A new cross-island dependency.** Check it against the rules between islands with the reference checks in
+  [engineering](engineering.md#islands); the Architecture and quality Reviewer reviews it.
 - **A new process, thread or lock.** Update [Processes](#processes), [The daemon's threads](#the-daemons-threads) and
   the island's page; keep the keeper and relay lock-free (ARCH-5).
 - **A new cross-island operation.** Give it its place in the [operation order](#operations-that-span-islands) and a

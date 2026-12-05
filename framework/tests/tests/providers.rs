@@ -74,29 +74,6 @@ impl Given<'_> {
             .expect("the run's configuration")["mcpServers"]["facade"]
             .clone()
     }
-
-    /// The words that start Facade Framework's relay: the server's own, or the run's script's.
-    fn relay(&self, provider: &Provider) -> String {
-        let server = self.server(provider);
-        let words = server["args"].to_string();
-        match provider.native {
-            // On Windows the launcher of an entry the runs in a project share is an encoded
-            // PowerShell script, which names the credential argument.
-            #[cfg(windows)]
-            Native::Devin | Native::Grok | Native::Kiro => {
-                let args: Vec<_> = server["args"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|word| word.as_str().unwrap())
-                    .collect();
-                let program = server["command"].as_str().unwrap();
-                powershell_script(&format!("{program} {}", args.join(" ")))
-                    .expect("the shared entry's encoded launcher")
-            }
-            _ => words,
-        }
-    }
 }
 
 const UUID: fn(&str) -> String = |id| id.to_string();
@@ -591,12 +568,19 @@ impl Stand {
             without.is_empty() || words_found(args, without) == 0,
             "{args:?}"
         );
-        assert!(
-            given.relay(provider).contains("--run-credential"),
-            "{}'s run has a credential of its own",
-            provider.cli
-        );
         let server = given.server(provider);
+        if cfg!(windows) && matches!(provider.native, Native::Devin | Native::Grok | Native::Kiro) {
+            // SEC-21, SEC-43: a fresh Windows shared entry runs the relay itself.
+            let program = Path::new(server["command"].as_str().unwrap());
+            assert_eq!(program.file_name().unwrap(), "facade-mcp.exe");
+            assert_eq!(server["args"], json!(["--run-credential-from-env"]));
+        } else {
+            assert!(
+                server["args"].to_string().contains("--run-credential"),
+                "{}'s run has a credential of its own",
+                provider.cli
+            );
+        }
         if matches!(provider.native, Native::Devin | Native::Kiro) {
             // The entry the runs in the project share holds no run's identity: Devin's
             // and Kiro's environment carries the run's home and credential to its launcher.
@@ -741,6 +725,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
 
     let pid = stand.row("ada")["pid"].clone();
     stand.facade(&["stop", "ada"], &[]);
+    stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
     if provider.native == Native::Grok {
         let folder = grok_session(&stand.place.user, &session);
@@ -778,6 +763,7 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     stand.reads("ada", "session", &session);
     stand.send("ada", ANY_WRITING);
     stand.facade(&["stop", "ada"], &[]);
+    stand.home.wait_for_agent_end("ada");
     keeps_no_file(&stand, &before);
     for (file, text) in provider.own_settings {
         let file = stand.own_settings_file(file);
@@ -1036,6 +1022,117 @@ fn shell_refuses_retired_built_in_cli_names() {
 #[test]
 fn devin_starts_takes_messages_and_resumes_its_session() {
     starts_takes_messages_and_resumes_its_session(&DEVIN);
+}
+
+/// START-39, STORE-16, DAPI-8. Keep the original and give the local Shell a copy it can restore.
+#[test]
+fn project_configuration_is_kept_until_startup_can_restore_it() {
+    let stand = Stand::new(&DEVIN, "restore-config");
+    let config = stand.place.project.join(".devin/mcp_config.local.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let original = b"{ \"mcpServers\": {} }\n";
+    std::fs::write(&config, original).unwrap();
+    stand.start(None, None, (80, 24));
+    let managed = std::fs::read(&config).unwrap();
+    assert_ne!(managed, original);
+    let backups = files_in(&stand.home.path.join("framework/project-entries"));
+    let [backup] = backups.as_slice() else {
+        panic!("expected one backup, found {backups:?}");
+    };
+    let saved = std::fs::read(backup).unwrap();
+    let record: Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(
+        facade_base::base64::decode(record["original"].as_str().unwrap()).unwrap(),
+        original
+    );
+
+    #[cfg(windows)]
+    let lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        // Allow reading the configuration but prevent replacing it while it is open.
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&config)
+            .unwrap()
+    };
+    #[cfg(unix)]
+    let blocked = {
+        let directory = config.with_extension("json.facade-tmp");
+        std::fs::create_dir(&directory).unwrap();
+        directory
+    };
+
+    stand.facade(&["stop", "ada"], &[]);
+    assert!(
+        wait_until(LOADED_TIMEOUT, || stand.home.daemon_log().lines().any(
+            |line| { line.contains(" warn: ") && line.contains(&*config.to_string_lossy()) }
+        )),
+        "the daemon did not report the failed restore"
+    );
+    assert_eq!(
+        std::fs::read(backup).expect("the original must survive"),
+        saved
+    );
+    assert_eq!(std::fs::read(&config).unwrap(), managed);
+
+    let previous_pid = stand.home.daemon_pid().unwrap();
+    stand.home.kill_home_processes();
+    let retried = stand.run(&["list", "--local"], &[]);
+    assert!(retried.status.success(), "{}", stderr(&retried));
+    let restarted_pid = stand.home.daemon_pid().unwrap();
+    assert_ne!(restarted_pid, previous_pid);
+    let copy = backup.with_extension("original");
+    let prefix = "Could not restore the project configuration at ";
+    let instruction = "; copy it back to restore it.";
+    let diagnostics = stderr(&retried);
+    let (warning, (failure, reported_copy)) = diagnostics
+        .lines()
+        .find_map(|line| {
+            let body = line.strip_prefix(prefix)?.strip_suffix(instruction)?;
+            Some((line, body.split_once(". The original is saved in ")?))
+        })
+        .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
+    let (reported_config, reason) = failure.split_once(": ").unwrap();
+    // Path equality accepts both directory separators on Windows.
+    assert_eq!(Path::new(reported_config), config.as_path());
+    assert_eq!(Path::new(reported_copy), copy.as_path());
+    assert!(!reason.is_empty());
+    assert!(!stdout(&retried).contains(prefix));
+    assert!(!stand.home.daemon_log().contains(instruction));
+    let status = stand.run(&["status"], &[]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert!(stderr(&status).lines().any(|line| line == warning));
+    let mut editor = DaemonTestClient::open(&stand.home);
+    let hello = editor.hello("ide", DAEMON_API_VERSIONS, json!({}));
+    assert_eq!(hello["result"]["api_version"], 1);
+    assert!(hello["result"].get("project_restore_warnings").is_none());
+    drop(editor);
+    assert_eq!(std::fs::read(backup).unwrap(), saved);
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    assert_eq!(std::fs::read(&config).unwrap(), managed);
+
+    #[cfg(windows)]
+    drop(lock);
+    #[cfg(unix)]
+    std::fs::remove_dir(blocked).unwrap();
+    stand.home.kill_home_processes();
+    let restored = stand.run(&["list", "--local"], &[]);
+    assert!(restored.status.success(), "{}", stderr(&restored));
+    assert!(!stderr(&restored).contains(prefix));
+    assert_ne!(stand.home.daemon_pid().unwrap(), restarted_pid);
+    assert_eq!(std::fs::read(config).unwrap(), original);
+    assert!(!backup.exists());
+    assert!(!copy.exists());
 }
 
 #[test]
@@ -1317,10 +1414,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             let sent = guest.call("send_message", json!({"to": "ada", "text": body}));
             assert_eq!(sent["status"], "success", "{sent}");
             assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
-            let draft = format!(
-                "📨 Message {id} from {sender} ({address}) · only send_message reaches the \
-                 sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)\n{body} "
-            );
+            let draft = format!("📨 Message {id} from {sender} ({address})\n{body} ");
             expected_keys.push_str(&format!(
                 "\x1b[200~{}\x1b[201~\r",
                 draft.replace('\n', line_break)

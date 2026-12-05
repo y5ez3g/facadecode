@@ -620,9 +620,17 @@ const DAEMON_METHODS: &[(&str, &str)] = &[
     ),
     (
         daemon::methods::CANCEL,
-        "Request cancellation of an agent.send before the paste starts.",
+        "Request cancellation of an agent.send before the paste starts or end an agent.stop wait.",
     ),
     (daemon::methods::CHANGED, "Deliver a change to a watch."),
+    (
+        daemon::methods::START_QUEUED,
+        "Report that a pending start or resume is waiting for a slot.",
+    ),
+    (
+        daemon::methods::STOP_ACCEPTED,
+        "Report the complete admission result of an outstanding stop.",
+    ),
     (
         daemon::methods::WATCH_ENDED,
         "Report that a watch lost its subscription.",
@@ -684,7 +692,9 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
         "The operation or route is unavailable. Details can describe the execution state and affected targets, \
          and `unreached` says why a machine that is not connected could not be reached: \
          `no_saved_connection` or `saved_hop`. \
-         The optional `agents: AgentLabel[]` lists only agents already resolved and authorized.",
+         The optional `agents: AgentLabel[]` lists only agents already resolved and authorized. \
+         An authorized Terminal resume of a resolved agent number may carry `stop_pending: true` and that \
+         agent's label when its holder confirms an accepted stop for the same live run (SHELL-14).",
     ),
     (
         "protocol_incompatible",
@@ -700,7 +710,7 @@ const DAEMON_REASONS: &[(&str, &str)] = &[
     ),
     (
         "ssh_interaction_required",
-        "SSH needs an interactive repair. Details give message and command.",
+        "SSH needs an interactive repair. The local person receives the message and the repair command's name. An agent receives the fixed cause (SEC-13).",
     ),
     (
         "capacity_exceeded",
@@ -895,6 +905,8 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
     let unwatch = types.add::<daemon::UnwatchParams>();
     let cancel = types.add::<daemon::CancelParams>();
     let changed = types.add::<daemon::ChangedParams>();
+    let start_queued = types.add::<daemon::StartQueuedParams>();
+    let stop_accepted = types.add::<daemon::StopAcceptedParams>();
     let watch_ended = types.add::<daemon::WatchEndedParams>();
     let closing = types.add::<daemon::ClosingParams>();
     let advertise = types.add::<daemon::AdvertiseParams>();
@@ -1001,6 +1013,8 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
                 request("hello", json!({ "allOf": [hello, { "properties": { "kind": { "const": "machine" } }, "required": ["machine"] }] }), true),
                 request("advertise", advertise.clone(), true),
                 request("forward", forwarded, true),
+                request("start_queued", start_queued.clone(), true),
+                request("stop_accepted", stop_accepted.clone(), true),
                 request("unwatch", unwatch, true),
                 request("cancel", cancel.clone(), true),
             ] })),
@@ -1013,6 +1027,8 @@ pub fn generate_daemon_files() -> Vec<(&'static str, String)> {
             ] })),
             ("DaemonNotification", json!({ "oneOf": [
                 request("changed", changed, false),
+                request("start_queued", start_queued, false),
+                request("stop_accepted", stop_accepted, false),
                 request("watch_ended", watch_ended, false),
                 request("closing", closing, false),
                 request("connected", connected, false),

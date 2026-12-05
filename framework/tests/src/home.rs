@@ -792,6 +792,17 @@ impl TestHome {
             .find(|agent| agent["name"] == name)
     }
 
+    /// Waits for the run's actual exit after an early stop receipt.
+    #[track_caller]
+    pub fn wait_for_agent_end(&self, name: &str) {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || self
+                .agent_from_watch(name)
+                .is_some_and(|agent| agent["process"] == "ended")),
+            "{name} did not end"
+        );
+    }
+
     /// The keeper log content.
     pub fn keeper_log(&self) -> String {
         std::fs::read_to_string(self.path.join("framework/logs/keeper.log")).unwrap_or_default()

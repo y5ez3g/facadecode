@@ -38,7 +38,7 @@ to speak of, so every other crate can depend on it and it depends on none of the
   lasts through process creation. If the launcher is unavailable or cannot start, Base tries
   the pinned versioned image.
 - The process-wide `FORK_LOCK`, under which children start.
-- Reading `facade.json`. Nothing in framework writes it.
+- Reading `facade.json` and atomically creating its initial template when it is missing (SET-2).
 - The instructions and tool definitions a model reads.
 
 ### Boundaries
@@ -50,7 +50,7 @@ It never does these:
 - Starts a thread, opens the store, or keeps runtime state beyond `FORK_LOCK`, the build a test
   plays, on Linux whether process descriptors work, found once, and on Windows the terminal I/O
   thread with its completion port, started on first use.
-- Writes `facade.json`.
+- Edits the person's existing `facade.json`.
 
 ### Who it talks to
 
@@ -101,6 +101,40 @@ through the root.
 There are no handles or events: each part is plain functions and types, and a part reaches
 another only by the one-way imports above. The one thread is platform's terminal I/O thread on
 Windows.
+
+### Native I/O parameters
+
+- On Windows, one completion thread serves all the daemon's terminal handles. Its I/O completion port
+  allows one active waiter and returns up to 64 completions per wait. The daemon uses Tokio's descriptor
+  reactor directly on macOS and Linux. [Terminal I/O thread](../../../framework/crates/base/src/platform/io_thread.rs)
+- The daemon uses up to 64 KiB for one terminal read or write on all three platforms. Base also caps a Windows
+  overlapped terminal operation at 64 KiB. A Unix write that would block waits 5 ms because a full PTY can
+  still be reported as writable. A Windows read waits 1 ms if the zero-byte readiness operation completes
+  and the pipe has no bytes to read. [Unix terminal](../../../framework/crates/base/src/platform/terminal/unix.rs) · [Windows terminal](../../../framework/crates/base/src/platform/terminal/windows.rs)
+- An established Unix socket reports peer closure as a readiness event. When waiting for peer closure on a
+  Windows server pipe, Base checks its state every 100 ms and leaves the input bytes for the reader. Windows
+  requests 64 KiB per direction for these pipes, while the kernel supplies the Unix socket queues.
+  [Windows sockets](../../../framework/crates/base/src/platform/sockets/windows.rs) · [Win32 pipe buffer sizes](https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-createnamedpipew)
+- A macOS client creating a Unix socket retries a busy fork lock at intervals of up to 1 ms, within the
+  connection deadline. The lock protects the new descriptor from inheritance during a concurrent fork.
+  For a startup report, Unix waits for readiness on the report pipe. Windows checks its inherited anonymous
+  pipe for data or EOF at 10 ms intervals, capped by the caller's deadline. A background reaper waits for a
+  Unix service child to exit. Windows releases the process handle.
+  [Client sockets](../../../framework/crates/base/src/platform/socket_paths.rs) · [Startup report and child reaping](../../../framework/crates/base/src/platform/service.rs) · [Windows report pipe](../../../framework/crates/base/src/platform/service/windows.rs)
+- Keeper link lines use 64 KiB read chunks on all three platforms. The Unix ancillary receive buffer holds
+  up to 253 descriptors on Linux and 512 on macOS, sized by the respective kernel's rights limits. This
+  gives Base room to close excess descriptors. Windows transfers duplicates of the terminal's native handles.
+  The Unix open-file limit attempts are 65,536, 10,240 and 4,096, bounded by the hard limit.
+  [Descriptor receiver](../../../framework/crates/base/src/platform/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/limits.rs)
+- Base's process observation helpers share a 250 ms check interval. A Unix helper checks process state
+  between descriptor waits or checks the process record when Linux has no pidfd. The asynchronous Windows
+  helper checks the process handle at that interval if its wait packet fails. Keeper uses its own native
+  exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/unix_process.rs) · [Windows process observation](../../../framework/crates/base/src/platform/unix_process/windows.rs) · [Keeper loop](keeper.md#the-loop)
+- Local startup deadlines use `CLOCK_MONOTONIC_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and
+  `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
+  Darwin clock gives startup records the editor's time base. Performance records use `CLOCK_UPTIME_RAW`
+  on macOS to match Rust's `Instant` and keep the same Linux and Windows clocks.
+  [Startup clock](../../../framework/crates/base/src/platform/startup.rs) · [Performance clock](../../../framework/crates/base/src/platform/clock.rs)
 
 ## Reference
 
@@ -184,10 +218,11 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   Facade's end and has not been read; no read holds output that this count misses. On Windows the
   `PtyIo` is the output pipe's only reader. It keeps just a zero-byte read under way, which completes
   once output waits and takes none; a sized read then takes waiting bytes and completes at once, so
-  `PeekNamedPipe` gives the count. On Unix it uses a zero-timeout poll for hangup and `FIONREAD` for
-  the byte count. A closed peer can still leave bytes; the end comes once none is left.
+  `PeekNamedPipe` gives the count. On Unix it uses a zero-timeout poll for hangup. Linux counts with
+  `FIONREAD`. macOS uses `TIOCOUTQ` and requires read readiness because the queue can contain flow-stopped
+  bytes. A closed peer can still leave bytes to read.
   `stop_reading` leaves no read under way, and output not read stays for the next reader.
-  `PASTE_BYTES_PER_MS` estimates paste time.
+  The daemon uses the [CLI input rules](rules-input.md#reference) for paste timing.
   `KeyRecord` and `key_down_records` encode console keys. `KeyRecord::press_len` and
   `key_down_records_len` count the encoded bytes. `test_terminal` gives tests both sides of a terminal.
 - `terminal_lines::{LineSender, LineReceiver}` carry keeper lines and their optional terminal.
@@ -218,19 +253,24 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and `Match exec` as configured, including their own effects. Windows
   uses a shell request and detects CMD or PowerShell on the authenticated stream. The Unix exec
   request loads the login environment. C shells use their native `-l` startup. The first Unix
-  probe then switches to `/bin/sh` before any multiline bootstrap commands. The saved Unix command
-  reader takes one escaped bootstrap line and leaves the queued v1 hello and table for an exact stamped build
-  match. The bootstrap probes the selected remote home's launcher. A different build discards those
-  early frames before reading the initiator's install or serve decision. C shells keep their native
-  login and ordinary sequential bootstrap. (NET-53, NET-54)
+  probe then switches to `/bin/sh` before any multiline bootstrap commands. A saved Unix login can carry its
+  bootstrap in an escaped exec argument of at most 8 KiB for the complete command. This lets the remote login
+  profile and launcher version probe run while OpenSSH delivers stdin. The expected machine ID and v1 hello
+  and table travel in stdin. An exact stamped build consumes the expected ID and passes the frames to
+  `machine serve`. A different build drains all three lines before reading the install or serve decision.
+  C shells drain the three lines before their native login. Long exec commands use the ordinary sequential
+  bootstrap. (NET-53, NET-54)
   A permitted installation of a missing or lower-ranked build pins the complete local BUILD
   and verifies the selected launcher.
   A higher remote build requires a local upgrade. The bootstrap writes `ready` before running
   machine serve on the same streams. The authenticated machine hello checks API compatibility
   and identity. A passive attempt uses `--no-start` and recognizes exit 3 as sleeping.
-  The Windows bootstrap waits for available input before reading the decision from an OpenSSH
-  pipe. The client sends the decision after seeing the version on that login. CMD receives a
-  bootstrap above its line limit in parts, which PowerShell joins and clears from its environment.
+  After the version report, the Windows bootstrap checks an OpenSSH pipe every 20 ms while it is empty.
+  Waiting for available input avoids a stall in the native pipe. It reads the decision line, up to eight
+  bytes before the newline, and leaves the following frames to the program that owns them. CMD's line limit
+  is 8,191 characters including the exit suffix. CMD receives a longer bootstrap in 4,000-byte Base64
+  parts, which PowerShell joins and clears from its environment.
+  [Windows bootstrap reader](../../../framework/crates/base/src/platform/ssh/windows-bootstrap-input.ps1) · [CMD bootstrap assembly](../../../framework/crates/base/src/platform/ssh.rs) · [CMD line limit](https://learn.microsoft.com/en-us/troubleshoot/windows-client/shell-experience/command-line-string-limitation)
   On Windows, the foreground command keeps its output capture pipes private before starting the
   process that holds the saved SSH link.
   `system::hostname` and `system::login_environment` supply the host name and login environment.
@@ -388,7 +428,8 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`descriptors.rs`);
   the person's console (`console.rs`); private files
   and folder keys (`files.rs`); SSH arguments and subprocess I/O (`ssh.rs`); the published
-  installer commands (`install.rs`); the open-file limit (`limits.rs`); random bytes (`random.rs`).
+  installer commands (`install.rs`); the open-file limit and Linux inotify capacity (`limits.rs`);
+  random bytes (`random.rs`).
 - **Keeps:** every branch by system in the crate is here: Linux, macOS and Windows. Each module's
   file is its face, the same on every system; each system's code is beside it, in
   `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
@@ -419,12 +460,13 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
 #### settings
 
 `facade.json`, read strictly. `framework/crates/base/src/settings.rs`.
-- **Owns:** reading `<home>/facade.json`: JSON with comments and trailing commas. It keeps `yolo`
+- **Owns:** reading `<home>/facade.json`, JSON with comments and trailing commas. It keeps `yolo`
   (true unless the file says false), `names`, and the members of `clis` in the file's order.
-- **Keeps:** a file that is missing, or holds only spaces and comments, holds every default.
+  The first read of a missing file attempts to publish the complete template atomically (SET-2).
+- **Keeps:** defaults apply when the file is missing or holds only spaces and comments.
   Anything else Facade Framework cannot read stops every start, each problem said with the file's path, line
   and column; nothing is guessed and no default stands in.
-- **Never does:** writes the file; interprets a CLI entry (rules reads them from `clis`).
+- **CLI entries:** Rules interprets the entries in `clis`.
 - **Interface:** `read() -> Result<Settings, String>`, `read_file`, `parse(text, shown)`,
   `settings_file()`, `shown(file)`, `is_space(char)`, `Settings`, and the parsed JSON (`Json`,
   `Node`, `Member`) that rules reads entries from. `Settings::source_location(at)` gives rules
@@ -439,10 +481,11 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The managed first line gives the whole reply rule in at most 250
-  characters for Codex. A Guest repeats 30-second reads while awaiting replies and answers a new
-  message using the inbox row. A managed agent copies the address and ID from an addressed message's
-  reply clause and passes its answer as `text`. It answers an unaddressed message in its terminal.
+  unnumbered `🔔` notices. The managed first line gives the reply rule for an addressed message
+  in at most 250 characters for Codex. The second line covers plain Shell messages.
+  A Guest repeats 30-second reads while awaiting replies and answers a new
+  message using the inbox row. A managed agent copies the sender's address and the delivered
+  message number and passes its answer as `text`. It answers a plain Shell message in its terminal.
   It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
@@ -492,8 +535,11 @@ Read the code in this order:
   `signal_group` now checks the leader and members first (#122 `c27abb6e0`).
 - **SSH login shells.** A delayed decision on Windows OpenSSH stdin could be missed (#122 `8b4a26b72`); a fish login
   buffered the bootstrap until EOF (#122 `1847d5561`); PowerShell under noninteractive OpenSSH could leave bootstrap
-  lines unread (#122 `96145ff33`); a local `LC_ALL=C` reached the remote shell (#124 `a46dacee8`). See
-  [fixes](../quality/fixes-2026-11.md#network-and-remote).
+  lines unread (#122 `96145ff33`); a local `LC_ALL=C` reached the remote shell (#124 `a46dacee8`). Records:
+  [FW-23](../changes/0.0.1.md#fw-23--finish-the-first-ssh-install-that-uses-a-password),
+  [FW-29](../changes/0.0.1.md#fw-29--connect-to-machines-whose-login-shell-is-fish),
+  [FW-36](../changes/0.0.1.md#fw-36--reach-new-windows-machines-through-their-native-shell),
+  [FW-84](../changes/0.0.2.md#fw-84--keep-the-remote-accounts-locale-in-remote-agents).
 - **Windows services and SSH jobs.** Services woken over SSH ended with the session's job until they started with
   `CREATE_BREAKAWAY_FROM_JOB` (#124 `aa9cd5ad0`).
 - **Build order across the product split.** A legacy daemon compared numeric versions only and refused the first

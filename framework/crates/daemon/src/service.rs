@@ -1,6 +1,6 @@
 //! Daemon operations after the server has authenticated the caller.
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,7 +19,8 @@ use facade_base::model::message::{Message, sender_role_label};
 use facade_base::model::terminal::DEFAULT_SCREEN_LINES;
 use facade_base::model::terminal::MAX_SCREEN_LINES;
 use facade_base::model::terminal::TerminalColors;
-use facade_base::process::{ProcessExit, ProcessState};
+use facade_base::model::terminal::display_name;
+use facade_base::process::ProcessState;
 use facade_base::sockets::{ServerReader, ServerWriter};
 use facade_base::start::LaunchColors;
 use facade_base::{
@@ -41,27 +42,90 @@ use crate::agent::{AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, Ty
 use crate::api;
 use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
-use crate::machine_service::MachineStream;
+use crate::machine_service::{AgentAddresses, AuthorizationRevocation, MachineStream};
 use crate::network_operations::{
-    LIST_DEADLINE, QueriedAgents, Query, machine_query_result, machine_selector, require_person,
+    LIST_DEADLINE, Query, machine_query_result, machine_selector, require_person,
 };
 use crate::operations::StartOrigin;
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
-use crate::server::{self, Client, WhenFull};
-use crate::store::CreationSource;
+use crate::server::{self, CallStatus, Client, WhenFull};
+use crate::startup_slots::{StartupNotice, StartupWait};
+use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, Sender, blocking_in_place, effect_time_left};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The committed launch details and machine selectors for one projection (DAPI-11, DAPI-17).
+pub(crate) struct AgentProjection<'a> {
+    daemon: &'a Daemon,
+    launches: HashMap<String, LaunchDetails>,
+    addresses: &'a mut AgentAddresses,
+}
+
+impl AgentProjection<'_> {
+    pub(crate) fn take_launch(&mut self, info: &ManagedAgent) -> LaunchDetails {
+        if info.machine_id == self.daemon.machine_id {
+            self.launches.remove(&info.agent_id).unwrap_or_default()
+        } else {
+            LaunchDetails::default()
+        }
+    }
+
+    pub(crate) fn agent(&mut self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
+        let fields = self.take_launch(&info);
+        self.agent_with_launch(info, fields)
+    }
+
+    pub(crate) fn agent_with_launch(
+        &mut self,
+        info: ManagedAgent,
+        fields: LaunchDetails,
+    ) -> Result<wire::AgentInfo, ErrorBody> {
+        let address = self.addresses.address(&info.machine_id, &info.agent_id)?;
+        Ok(self.daemon.agent_view(info, fields, address))
+    }
+}
 
 pub(crate) struct Forwarded {
     pub(crate) from_name: Option<String>,
     pub(crate) start_result: Option<wire::MessageRef>,
     pub(crate) remaining: Option<Duration>,
+    pub(crate) arrived: tokio::time::Instant,
+    pub(crate) deadline: Option<tokio::time::Instant>,
 }
 
-enum StopRoute {
-    Explicit,
-    Live,
+struct CallRoute {
+    incoming: Option<Forwarded>,
+    deadline: Option<Instant>,
+    progress: Option<CallProgress>,
+}
+
+struct CallControl {
+    send: SendControl,
+    progress: Option<CallProgress>,
+}
+
+pub(crate) type StopNotice = Box<dyn FnOnce(wire::BatchStopAccepted) + Send>;
+
+pub(crate) enum CallProgress {
+    StartupQueued(StartupNotice),
+    StopAccepted(StopNotice),
+}
+
+impl CallProgress {
+    pub(crate) fn startup(self) -> Option<StartupNotice> {
+        match self {
+            Self::StartupQueued(notice) => Some(notice),
+            Self::StopAccepted(_) => None,
+        }
+    }
+
+    pub(crate) fn stop(self) -> Option<StopNotice> {
+        match self {
+            Self::StopAccepted(notice) => Some(notice),
+            Self::StartupQueued(_) => None,
+        }
+    }
 }
 
 /// Results shared by the ordinary API and the MCP tools. Other operations already produce their
@@ -180,6 +244,12 @@ impl server::Service for Daemon {
             machine: None,
             topics: wire::topic_names(hello.kind),
             ops: wire::operation_names(hello.kind),
+            // DAPI-8, STORE-16. Recovery paths are for the local Shell.
+            project_restore_warnings: if hello.kind == wire::ClientKind::Terminal {
+                self.runs.project_restore_warnings()
+            } else {
+                Vec::new()
+            },
         };
         let client = Client {
             kind: hello.kind,
@@ -194,9 +264,10 @@ impl server::Service for Daemon {
         call: wire::DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
+        status: CallStatus,
     ) -> Result<Value, api_v1::ErrorBody> {
         let caller = self.local_caller(client).map_err(api::project_error)?;
-        self.run_api_call(&caller, call, when_full, cancel, None, None)
+        self.run_api_call(&caller, call, when_full, cancel, None, status)
             .await
     }
 
@@ -279,17 +350,20 @@ impl Daemon {
         when_full: WhenFull,
         cancel: Cancel,
         incoming: Option<Forwarded>,
-        send_deadline: Option<Instant>,
+        status: CallStatus,
     ) -> Result<Value, api_v1::ErrorBody> {
-        self.call_with_result(
+        self.call_reporting(
             caller,
             call,
             when_full,
             cancel,
             incoming,
-            SendControl {
-                deadline: send_deadline,
-                ..SendControl::default()
+            CallControl {
+                send: SendControl {
+                    arrived: status.send_arrived,
+                    ..SendControl::default()
+                },
+                progress: status.progress,
             },
         )
         .await
@@ -302,10 +376,34 @@ impl Daemon {
         call: wire::DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
-        incoming: Option<Forwarded>,
         send: SendControl,
+        stop_accepted: Option<StopNotice>,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<CallResult, api_v1::ErrorBody>> + Send + 'a>>
     {
+        self.call_reporting(
+            caller,
+            call,
+            when_full,
+            cancel,
+            None,
+            CallControl {
+                send,
+                progress: stop_accepted.map(CallProgress::StopAccepted),
+            },
+        )
+    }
+
+    fn call_reporting<'a>(
+        self: &'a Arc<Self>,
+        caller: &'a Caller,
+        call: wire::DaemonCall,
+        when_full: WhenFull,
+        cancel: Cancel,
+        incoming: Option<Forwarded>,
+        control: CallControl,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<CallResult, api_v1::ErrorBody>> + Send + 'a>>
+    {
+        let CallControl { send, progress } = control;
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
                 let Some(_active) = self.lifecycle.begin(Work::Send) else {
@@ -334,13 +432,49 @@ impl Daemon {
                     .await
                     .map(CallResult::serialized);
             }
+            if let wire::DaemonCall::MachineRemove(args) = call {
+                require_person(caller).map_err(api::project_error)?;
+                let (removed, authorization) = self
+                    .remove_machine(args)
+                    .await
+                    .map_err(api::project_error)?;
+                let message = match authorization {
+                    AuthorizationRevocation::Complete => {
+                        return Ok(CallResult::serialized(removed));
+                    }
+                    AuthorizationRevocation::RequiresAdministrator => format!(
+                        "Could not revoke SSH authorization. Run 'facade machine remove {}' in an Administrator terminal.",
+                        removed.machine_id
+                    ),
+                    AuthorizationRevocation::Failed => {
+                        let name =
+                            display_name(removed.name.as_deref().unwrap_or(&removed.machine_id));
+                        format!("Could not revoke SSH authorization for {name} on this machine")
+                    }
+                };
+                let mut error = api::error("unavailable", message);
+                // SEC-36, DAPI-38: only the local person can receive the saved route receipt.
+                if incoming.is_none() && caller.machine_id() == self.machine_id {
+                    error
+                        .data
+                        .details
+                        .get_or_insert_default()
+                        .insert("removed".into(), value_of(removed));
+                }
+                return Err(error);
+            }
             let deadline = send.deadline.or_else(|| {
                 incoming
                     .as_ref()
                     .and_then(|forward| forward.remaining)
                     .map(|left| Instant::now() + left)
             });
-            self.dispatch_api_call(caller, call, when_full, cancel, incoming, deadline)
+            let route = CallRoute {
+                incoming,
+                deadline,
+                progress,
+            };
+            self.dispatch_api_call(caller, call, when_full, cancel, route)
                 .await
                 .map_err(api::project_error)
         })
@@ -352,10 +486,14 @@ impl Daemon {
         call: wire::DaemonCall,
         when_full: WhenFull,
         cancel: Cancel,
-        incoming: Option<Forwarded>,
-        deadline: Option<Instant>,
+        route: CallRoute,
     ) -> Result<CallResult, ErrorBody> {
         use wire::DaemonCall::*;
+        let CallRoute {
+            incoming,
+            deadline,
+            progress,
+        } = route;
         let forwarded = incoming.is_some();
         match call {
             AgentList(args) => {
@@ -366,13 +504,16 @@ impl Daemon {
                 Ok(CallResult::Listed(result))
             }
             AgentStop(args) => {
-                let result = if forwarded {
-                    self.stop_forwarded(caller, args.selection, cancel, deadline)
-                        .await?
-                } else {
-                    self.stop_selection(caller, args.selection, cancel, deadline)
-                        .await?
-                };
+                let result = self
+                    .stop_selection(
+                        caller,
+                        args.selection,
+                        cancel,
+                        deadline,
+                        forwarded,
+                        progress.and_then(CallProgress::stop),
+                    )
+                    .await?;
                 Ok(CallResult::Stopped(result))
             }
             AgentResumeList(args) => self
@@ -380,7 +521,15 @@ impl Daemon {
                 .await
                 .map(CallResult::serialized),
             AgentResume(args) => self
-                .api_resume(caller, args, forwarded)
+                .api_resume(
+                    caller,
+                    args,
+                    forwarded,
+                    StartupWait {
+                        cancel,
+                        queued: progress.and_then(CallProgress::startup),
+                    },
+                )
                 .await
                 .map(CallResult::serialized),
             AgentStart(args) => {
@@ -390,9 +539,18 @@ impl Daemon {
                         "a forwarded start needs local scope",
                     ));
                 }
-                self.start_request(caller, args, incoming, cancel, deadline)
-                    .await
-                    .map(|result| CallResult::Started(Box::new(result)))
+                self.start_request(
+                    caller,
+                    args,
+                    incoming,
+                    StartupWait {
+                        cancel,
+                        queued: progress.and_then(CallProgress::startup),
+                    },
+                    deadline,
+                )
+                .await
+                .map(|result| CallResult::Started(Box::new(result)))
             }
             AgentSend(_) => unreachable!("sends own their wait before general dispatch"),
             AgentInspect(args) => {
@@ -463,17 +621,14 @@ impl Daemon {
                 .await
                 .map(CallResult::Wire),
             MachineList(_) => {
-                let disclose = matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. });
+                let disclose = matches!(caller, Caller::Terminal { .. } | Caller::Ide { .. })
+                    && caller.machine_id() == self.machine_id;
                 let machines: Vec<_> = self
-                    .public_machines()?
+                    .machine_roster(disclose)?
                     .into_iter()
                     .map(|machine| api::project_machine(machine, disclose))
                     .collect();
                 Ok(CallResult::Machines(wire::MachineListResult { machines }))
-            }
-            MachineRemove(args) => {
-                require_person(caller)?;
-                Ok(CallResult::serialized(self.remove_machine(args).await?))
             }
             MachineRename(args) => {
                 require_person(caller)?;
@@ -504,24 +659,9 @@ impl Daemon {
                     lines: blocking_in_place(|| crate::lifecycle::last_lines(lines))?,
                 }))
             }
-            InternalAgentRecords(args) if forwarded => {
-                let records = self.local_agent_records(caller, args.active)?;
-                let mut names = if args.active {
-                    self.session_names(&records)
-                } else {
-                    Default::default()
-                };
-                Ok(CallResult::serialized(
-                    records
-                        .into_iter()
-                        .map(|record| wire::AgentLookupCandidate {
-                            session_name: names.remove(&record.info.reference),
-                            agent: record.info,
-                            has_rule: record.has_rule,
-                        })
-                        .collect::<Vec<_>>(),
-                ))
-            }
+            InternalAgentRecords(args) if forwarded => Ok(CallResult::serialized(
+                self.local_agent_records(caller, args.active)?,
+            )),
             InternalResumeRecords(_) if forwarded => {
                 require_person(caller)?;
                 let records = self
@@ -574,213 +714,12 @@ impl Daemon {
         }
     }
 
-    async fn stop_selection(
-        self: &Arc<Self>,
-        caller: &Caller,
-        selection: wire::StopSelection,
-        cancel: Cancel,
-        deadline: Option<Instant>,
-    ) -> Result<wire::BatchStopResult, ErrorBody> {
-        let mut items = Vec::new();
-        let machines = match selection {
-            wire::StopSelection::Targets { targets } => {
-                if targets.is_empty() {
-                    return Err(ErrorBody::invalid_argument(
-                        "give at least one agent to stop",
-                    ));
-                }
-                let mut seen = BTreeSet::new();
-                let mut selected = Vec::new();
-                for target in targets {
-                    let resolved = self
-                        .addressed_agent(caller, target.clone(), OperationTarget::Stop)
-                        .await;
-                    let reference = match &resolved {
-                        Ok(reference) => Some(reference.clone()),
-                        Err(error) => {
-                            single_error_agent(error).map(|agent| agent.reference.clone())
-                        }
-                    };
-                    if reference.as_ref().is_none_or(|id| seen.insert(id.clone())) {
-                        selected.push((target, reference, resolved));
-                    }
-                }
-                for (target, reference, resolved) in selected {
-                    let result = match resolved {
-                        Ok(reference) => {
-                            self.stop_selected(
-                                caller,
-                                reference,
-                                StopRoute::Explicit,
-                                cancel.clone(),
-                                deadline,
-                            )
-                            .await
-                        }
-                        Err(error) => Err(error),
-                    };
-                    items.push(self.stop_item(target, reference, None, result));
-                }
-                Vec::new()
-            }
-            wire::StopSelection::All { scope } => {
-                require_person(caller)?;
-                let QueriedAgents {
-                    mut agents,
-                    machines,
-                    ..
-                } = self.query_scoped_agents(caller, scope, false, None).await?;
-                agents.sort_by(|a, b| {
-                    b.info
-                        .started_at
-                        .cmp(&a.info.started_at)
-                        .then_with(|| a.info.reference.cmp(&b.info.reference))
-                });
-                for candidate in agents {
-                    let agent = candidate.label();
-                    let reference = agent.reference.clone();
-                    let target = wire::AgentTarget::Reference(api::wire_ref(&reference));
-                    if candidate.info.kind == AgentKind::Guest {
-                        items.push(wire::StopItem {
-                            target,
-                            agent: Some(api::wire_label(agent)),
-                            outcome: wire::StopOutcome::Skipped,
-                        });
-                        continue;
-                    }
-                    let result = self
-                        .stop_selected(
-                            caller,
-                            reference.clone(),
-                            StopRoute::Live,
-                            cancel.clone(),
-                            deadline,
-                        )
-                        .await;
-                    items.push(self.stop_item(target, Some(reference), Some(agent), result));
-                }
-                machines
-            }
-        };
-        Ok(wire::BatchStopResult {
-            items,
-            machines: (!machines.is_empty())
-                .then(|| machines.into_iter().map(api::machine_query).collect()),
-        })
-    }
-
-    async fn stop_forwarded(
-        self: &Arc<Self>,
-        caller: &Caller,
-        selection: wire::StopSelection,
-        cancel: Cancel,
-        deadline: Option<Instant>,
-    ) -> Result<wire::BatchStopResult, ErrorBody> {
-        if !matches!(&selection, wire::StopSelection::Targets { targets }
-            if targets.iter().all(|target| matches!(target, wire::AgentTarget::Reference(reference)
-                if reference.machine_id == self.machine_id)))
-        {
-            return Err(ErrorBody::invalid_argument(
-                "a forwarded stop needs exact references on this machine",
-            ));
-        }
-        self.stop_selection(caller, selection, cancel, deadline)
-            .await
-    }
-
-    async fn stop_selected(
-        self: &Arc<Self>,
-        caller: &Caller,
-        reference: AgentRef,
-        route: StopRoute,
-        cancel: Cancel,
-        deadline: Option<Instant>,
-    ) -> Result<(ProcessExit, AgentLabel), ErrorBody> {
-        if cancel.is_requested() {
-            return Err(ErrorBody::new(
-                Reason::Cancelled,
-                "the stop was cancelled before it ran",
-            ));
-        }
-        if reference.machine_id != self.machine_id {
-            let from_name = match route {
-                StopRoute::Explicit => {
-                    self.ensure_machine_route(&reference.machine_id, caller)
-                        .await?;
-                    sender_from(caller, self.caller_name(caller)).from_name
-                }
-                // A scoped stop uses the existing route without waking the peer.
-                StopRoute::Live => None,
-            };
-            let target = wire::AgentTarget::Reference(api::wire_ref(&reference));
-            let call = api::call::<wire::AgentStop>(wire::StopArgs {
-                selection: wire::StopSelection::Targets {
-                    targets: vec![target],
-                },
-            });
-            let response = self
-                .forward_call(
-                    &reference.machine_id,
-                    caller,
-                    call,
-                    from_name,
-                    None,
-                    effect_time_left(deadline)?,
-                )
-                .await?;
-            let (exit, mut label) = api::stop_receipt(response)?;
-            self.project_agent_label(&reference, &mut label)?;
-            return Ok((exit, label));
-        }
-        let agent = self.local_target(caller, &reference, OperationTarget::Stop)?;
-        let address = self.agent_address(&reference)?;
-        let (result, label) = self
-            .stop(&agent, caller, deadline)
-            .await
-            .map_err(|error| self.with_agent_error(&agent, error))?;
-        if result.already_ended {
-            let mut error = ErrorBody::new(Reason::Ended, format!("{address} has already stopped"));
-            error.data.agents.push(label);
-            return Err(error);
-        }
-        Ok((result.exit, label))
-    }
-
-    fn stop_item(
-        &self,
-        target: wire::AgentTarget,
-        reference: Option<AgentRef>,
-        fallback: Option<AgentLabel>,
-        result: Result<(ProcessExit, AgentLabel), ErrorBody>,
-    ) -> wire::StopItem {
-        let (agent, outcome) = match result {
-            Ok((exit, label)) => (Some(label), wire::StopOutcome::Stopped { exit }),
-            Err(error) => {
-                let agent = single_error_agent(&error)
-                    .filter(|agent| reference.as_ref().is_none_or(|id| id == &agent.reference))
-                    .cloned()
-                    .or(fallback);
-                (
-                    agent,
-                    wire::StopOutcome::Failed {
-                        error: api::project_error(error),
-                    },
-                )
-            }
-        };
-        wire::StopItem {
-            target,
-            agent: agent.map(api::wire_label),
-            outcome,
-        }
-    }
-
     async fn start_request(
         self: &Arc<Self>,
         caller: &Caller,
         mut args: wire::StartArgs,
         incoming: Option<Forwarded>,
-        cancel: Cancel,
+        mut wait: StartupWait,
         deadline: Option<Instant>,
     ) -> Result<wire::StartResult, ErrorBody> {
         let by_model = matches!(caller, Caller::Agent { .. });
@@ -830,9 +769,28 @@ impl Daemon {
             let call = api::call::<wire::AgentStart>(args);
             let owed = start_result.clone();
             let result = match effect_time_left(deadline) {
-                Ok(time_left) => {
-                    self.forward_call(&machine, caller, call, name, start_result, time_left)
-                        .await?
+                Ok(_) => {
+                    let request = wire::ForwardParams {
+                        route: Vec::new(),
+                        caller: caller.clone(),
+                        request: wire::ForwardRequest::Call(call),
+                        time_left_ms: None,
+                        from_name: name,
+                        start_result,
+                    };
+                    let forwarding = self.call_peer_reporting(
+                        &machine,
+                        request,
+                        deadline.map(tokio::time::Instant::from_std),
+                        wait.queued.take().map(CallProgress::StartupQueued),
+                    );
+                    tokio::select! {
+                        biased;
+                        () = wait.cancel.requested() => {
+                            return Err(ErrorBody::new(Reason::Cancelled, "the start call was cancelled"));
+                        }
+                        result = forwarding => result?,
+                    }
                 }
                 Err(_) if has_key => self.forward_start_receipt(&machine, caller, call).await?,
                 Err(error) => return Err(error),
@@ -891,6 +849,7 @@ impl Daemon {
             } else {
                 LaunchOrigin::Person
             },
+            wait,
         };
         if effect_time_left(deadline).is_err() {
             // A keyed retry after its deadline can read a receipt without preparing a launch.
@@ -919,7 +878,7 @@ impl Daemon {
         args.env = env;
 
         // Once a start has a run, let it install even if its call is cancelled.
-        if cancel.is_requested() {
+        if origin.wait.cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
                 "the start was cancelled before it ran",
@@ -963,10 +922,11 @@ impl Daemon {
         if reference.machine_id != self.machine_id {
             self.ensure_machine_route(&reference.machine_id, caller)
                 .await?;
-            let time_left = match &action {
-                AgentAction::Type(_, deadline) => effect_time_left(*deadline)?,
+            let deadline = match &action {
+                AgentAction::Type(_, deadline) => *deadline,
                 _ => None,
             };
+            effect_time_left(deadline)?;
             let name = sender_from(caller, self.caller_name(caller)).from_name;
             let result = self
                 .forward_call(
@@ -975,7 +935,7 @@ impl Daemon {
                     action.call(&reference),
                     name,
                     None,
-                    time_left,
+                    deadline.map(tokio::time::Instant::from_std),
                 )
                 .await
                 .map_err(|mut error| {
@@ -1192,23 +1152,81 @@ impl Daemon {
         &self,
         agent: &AgentHandle,
     ) -> Result<LookupCandidate, ErrorBody> {
+        let (info, stop_pending) = agent.stop_projection();
         Ok(LookupCandidate {
-            info: self.public_agent(agent.info())?,
+            info: self.public_agent(info)?,
             has_rule: agent.rule().is_some(),
+            stop_pending,
+        })
+    }
+
+    pub(crate) fn lookup_candidates<'a>(
+        &self,
+        agents: impl IntoIterator<Item = &'a AgentHandle>,
+        reach: &Reach,
+        active: bool,
+        addresses: &mut AgentAddresses,
+    ) -> Result<Vec<LookupCandidate>, ErrorBody> {
+        let agents: Vec<_> = agents
+            .into_iter()
+            .filter_map(|agent| {
+                let (info, stop_pending) = agent.stop_projection();
+                (reach.reaches(&info) && (!active || info.process == ProcessState::Running))
+                    .then(|| (info, agent.rule().is_some(), stop_pending))
+            })
+            .collect();
+        let mut projection =
+            self.agent_projection(agents.iter().map(|(info, ..)| info), addresses)?;
+        agents
+            .into_iter()
+            .map(|(info, has_rule, stop_pending)| {
+                Ok(LookupCandidate {
+                    info: projection.agent(info)?,
+                    has_rule,
+                    stop_pending,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn agent_projection<'a, 'info>(
+        &'a self,
+        agents: impl IntoIterator<Item = &'info ManagedAgent>,
+        addresses: &'a mut AgentAddresses,
+    ) -> Result<AgentProjection<'a>, ErrorBody> {
+        let ids: Vec<_> = agents
+            .into_iter()
+            .filter(|info| info.machine_id == self.machine_id)
+            .map(|info| info.agent_id.as_str())
+            .collect();
+        let launches = blocking_in_place(|| self.store.launch_details_for(&ids))
+            .map_err(ErrorBody::internal)?;
+        Ok(AgentProjection {
+            daemon: self,
+            launches,
+            addresses,
         })
     }
 
     pub(crate) fn public_agent(&self, info: ManagedAgent) -> Result<wire::AgentInfo, ErrorBody> {
-        let local = info.machine_id == self.machine_id;
-        let fields = if local {
+        let fields = if info.machine_id == self.machine_id {
             blocking_in_place(|| self.store.launch_details(&info.agent_id))
                 .map_err(ErrorBody::internal)?
         } else {
-            crate::store::LaunchDetails::default()
+            LaunchDetails::default()
         };
-        let options = fields.options.unwrap_or_default();
         let address = self.agent_address(&info.reference())?;
-        let title = local
+        Ok(self.agent_view(info, fields, address))
+    }
+
+    fn agent_view(
+        &self,
+        info: ManagedAgent,
+        fields: LaunchDetails,
+        address: String,
+    ) -> wire::AgentInfo {
+        let options = fields.options.unwrap_or_default();
+        let title = (info.machine_id == self.machine_id)
             .then(|| self.get_agent(&info.agent_id))
             .flatten()
             .and_then(|agent| agent.title());
@@ -1225,7 +1243,7 @@ impl Daemon {
                 CreationSource::CommandLine => CreatorKind::CommandLine,
                 CreationSource::VsCode => CreatorKind::VsCode,
             });
-        Ok(wire::AgentInfo {
+        wire::AgentInfo {
             reference: api::wire_ref(&info.reference()),
             address,
             kind,
@@ -1266,7 +1284,7 @@ impl Daemon {
             tools_state: info.tools_state,
             tools_reason: info.tools_reason,
             session_name: fields.session_name,
-        })
+        }
     }
 
     pub(crate) fn public_message(&self, message: Message) -> Result<wire::Message, ErrorBody> {
@@ -1377,8 +1395,8 @@ impl Daemon {
             })?
             .map_err(|_| actor_stopped(agent))?;
         // DAPI-17: the name the agent's record holds, for every caller.
-        let session_name = self.recorded_session_name(agent.id());
         let mut info = self.public_agent(facts.agent)?;
+        let session_name = info.session_name.clone();
         info.title = facts.title;
         let result = wire::InspectResult {
             started_by: self.started_by(&info)?,
@@ -1743,13 +1761,6 @@ pub(crate) fn terminal_colors(
         }
         Some(_) => Err(ErrorBody::refused("only an editor sets terminal colors")),
         None => Ok(None),
-    }
-}
-
-fn single_error_agent(error: &ErrorBody) -> Option<&AgentLabel> {
-    match error.data.agents.as_slice() {
-        [agent] => Some(agent),
-        _ => None,
     }
 }
 

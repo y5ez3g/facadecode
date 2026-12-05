@@ -20,7 +20,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	}
 }
 
-/** Detaches from the agents' processes: they keep running in Facade Framework and can reconnect on reload (WIN-21). */
+/** WIN-21: apply the window's stop policy before releasing its Framework connection. */
 export function deactivate(): Promise<void> | undefined {
 	return deactivating?.();
 }

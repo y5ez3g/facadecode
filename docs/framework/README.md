@@ -47,7 +47,7 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | Document | Covers |
 | --- | --- |
 | [Architecture](islands/architecture.md) | Processes, threads on each platform, the island map, the rules between islands |
-| [Engineering](islands/engineering.md) | Roles, the way from a spec to `main`, engineering and compatibility rules |
+| [Engineering](islands/engineering.md) | Engineering and compatibility rules, large changes across islands |
 | [base](islands/base.md) | Shared protocols, platform code, settings and the texts a model reads |
 | [screen](islands/screen.md) | The headless terminal behind every agent |
 | [rules](islands/rules.md), [rules: input](islands/rules-input.md) | What Facade Framework knows of each CLI |
@@ -63,10 +63,13 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | [Testing](quality/testing.md) | Test layers, standards, commands, where tests live and how to add one |
 | [Acceptance](quality/acceptance.md) | Real-device acceptance: combined rounds, the fleet, every CLI on every machine |
 | [Performance](quality/performance.md) | The measured baseline: latency, resources, soak and cold connect |
-| [Fixes, November 2026](quality/fixes-2026-11.md) | The fixes of that month, by area, with their commits |
 
-The [templates](templates/) folder holds the freeze, brief and status templates that [engineering](islands/engineering.md)
-uses.
+### Releases: how a version is made
+
+| Document | Covers |
+| --- | --- |
+| [Releases](release/README.md) | The flow from release branch to publish, the rules, the roles, what only the owner decides, and each role's handbook |
+| [Change register](changes/README.md) | Every change of every version, from proposal to release: each version's scope and records |
 
 ## Rule IDs
 
@@ -90,6 +93,7 @@ test names and commit messages cite it.
 | SET | [Settings](spec/interfaces/settings.md) |
 | ARCH | [Architecture](islands/architecture.md) |
 | ENG | [Engineering](islands/engineering.md) |
+| REL | [Release process](release/process.md) |
 
 ## Writing these documents
 

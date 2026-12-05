@@ -101,6 +101,15 @@ pub enum CursorRowWrites {
     Current,
 }
 
+/// What ended a frame observed in terminal output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameEnd {
+    /// The CLI closed an open synchronized update.
+    SynchronizedUpdate,
+    /// The frame ended at another output boundary, which can be a read.
+    OutputBoundary,
+}
+
 /// A report or complete frame in the order the terminal produced it.
 pub enum InputEvent<'a> {
     /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
@@ -110,7 +119,7 @@ pub enum InputEvent<'a> {
         /// The report arrived inside an open synchronized update.
         sync_open: bool,
     },
-    Frame(&'a Screen, CursorRowWrites),
+    Frame(&'a Screen, CursorRowWrites, FrameEnd),
     /// The CLI closed the update whose row writes were retained after a display timeout.
     TimedOutUpdateClosed(&'a Screen, CursorRowWrites),
     /// The frame's paint at its hidden cursor's new position. A reveal may still follow.
@@ -313,7 +322,8 @@ impl Screen {
                     && !self.is_drawing()
                     && self.terminal.cells_written_since_input_boundary()
                 {
-                    new_frame |= self.observe_frame(observe, self.earlier_frame);
+                    new_frame |=
+                        self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
                 }
                 self.timed_out_update = TimedOutUpdate::None;
                 self.terminal.mark_input_boundary();
@@ -341,7 +351,12 @@ impl Screen {
                             ));
                             self.discard_timed_out_update();
                         }
-                        new_frame |= self.observe_frame(observe, self.earlier_frame);
+                        let end = if sync_open {
+                            FrameEnd::SynchronizedUpdate
+                        } else {
+                            FrameEnd::OutputBoundary
+                        };
+                        new_frame |= self.observe_frame(observe, self.earlier_frame, end);
                         self.terminal.reset_damage();
                         self.awaiting_cursor_restore = sync_open
                             && !self.terminal.has(TermMode::SHOW_CURSOR)
@@ -366,7 +381,11 @@ impl Screen {
                         && self.terminal.has(TermMode::SHOW_CURSOR)
                         && let Some(observe) = &mut observe
                     {
-                        new_frame |= self.observe_frame(observe, self.earlier_frame);
+                        new_frame |= self.observe_frame(
+                            observe,
+                            self.earlier_frame,
+                            FrameEnd::OutputBoundary,
+                        );
                     }
                     self.finish_cursor_restore();
                 }
@@ -422,7 +441,7 @@ impl Screen {
             && !self.awaiting_cursor_restore
             && self.timed_out_update != TimedOutUpdate::AwaitingClose
         {
-            self.observe_frame(observe, self.earlier_frame);
+            self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
         }
         let requests = self.terminal.take_requests();
         let mut viewer_output = filtered.viewer_output;
@@ -483,9 +502,9 @@ impl Screen {
         )
     }
 
-    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool) -> bool {
+    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool, end: FrameEnd) -> bool {
         let writes = self.cursor_row_writes(earlier);
-        observe(InputEvent::Frame(self, writes));
+        observe(InputEvent::Frame(self, writes, end));
         writes == CursorRowWrites::Current
     }
 
@@ -509,7 +528,7 @@ impl Screen {
             self.terminal.parse(&bytes[start..boundary]);
             if !self.terminal.holds_output_back() {
                 if let Some(observe) = observe {
-                    self.observe_frame(observe, true);
+                    self.observe_frame(observe, true, FrameEnd::OutputBoundary);
                 }
                 self.earlier_frame = false;
                 self.terminal.reset_damage();
@@ -538,15 +557,15 @@ impl Screen {
         self.end_update(false)
     }
 
-    /// TERM-57 and MSG-35. Show the timed-out update and retain its row writes for the CLI's close.
-    pub fn end_synchronized_update_for_submission(&mut self) -> ParsedOutput {
+    /// TERM-57, MSG-32, MSG-35. Show the timed-out update and retain its writes for the CLI's close.
+    pub fn end_synchronized_update_retaining_input(&mut self) -> ParsedOutput {
         self.end_update(true)
     }
 
-    fn end_update(&mut self, for_submission: bool) -> ParsedOutput {
+    fn end_update(&mut self, retain_input: bool) -> ParsedOutput {
         self.terminal.reset_damage();
         self.discard_cursor_restore();
-        self.timed_out_update = if for_submission && !self.earlier_frame && self.is_drawing() {
+        self.timed_out_update = if retain_input && !self.earlier_frame && self.is_drawing() {
             TimedOutUpdate::AwaitingClose
         } else {
             TimedOutUpdate::ClearOnRead

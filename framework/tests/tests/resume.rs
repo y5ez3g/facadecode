@@ -30,6 +30,57 @@ fn inspected_agent(home: &TestHome, agent: &str) -> Value {
     home.inspect_agent(agent)["agent"].clone()
 }
 
+/// SHELL-14: A confirmed stop explains why this exact live run cannot resume yet.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn shell_14_a_numeric_resume_explains_a_pending_stop() {
+    let home = TestHome::new("resume-pending-stop");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
+    assert!(records_session(&home, "painter", Some(FIRST)));
+    let original = inspected_agent(&home, &worker.address);
+    let running = home.run_facade(&["resume", "-d", &worker.address]);
+    assert_eq!(running.status.code(), Some(1));
+    assert_eq!(
+        stderr(&running),
+        format!(
+            "error: painter ({address}) is already running.\nOpen it with 'facade attach {address}'.\n",
+            address = worker.address
+        )
+    );
+
+    let accepted = home.run_facade_ok(&["stop", &worker.address]);
+    assert!(accepted.starts_with("Stopping painter ("), "{accepted}");
+    home.wait_for_gate("before-keeper-stop");
+    let exact = home.run_facade(&["resume", "-d", &worker.address]);
+    let numbered = home.run_facade(&["resume", "-d", &worker.id]);
+    let by_name = home.run_facade(&["resume", "-d", "painter"]);
+    let pending = inspected_agent(&home, &worker.address);
+    home.release_gate("before-keeper-stop");
+    home.wait_for_agent_end("painter");
+
+    assert_eq!(pending["process"], "running", "{pending}");
+    assert_eq!(pending["pid"], original["pid"], "{pending}");
+    assert_eq!(pending["started_at"], original["started_at"], "{pending}");
+    let diagnostic = format!(
+        "error: painter ({}) is stopping. Try again after the CLI exits.\n",
+        worker.address
+    );
+    for result in [exact, numbered] {
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(stderr(&result), diagnostic);
+    }
+    assert_eq!(by_name.status.code(), Some(1));
+    assert!(stderr(&by_name).starts_with("error: No agent or guest matches \"painter\"."));
+    let ended = inspected_agent(&home, &worker.address);
+    assert_eq!(ended["process"], "ended", "{ended}");
+    let resumed = home.run_facade_ok(&["resume", "-d", &worker.address]);
+    let next = home.started_agent(&resumed);
+    assert_eq!(next.id, worker.id, "{resumed}");
+    assert_ne!(next.pid, worker.pid, "{resumed}");
+    assert!(records_session(&home, "painter", Some(FIRST)));
+}
+
 /// Codex runs its SessionStart command through its session's PowerShell shell on Windows.
 /// The command supplied by Facade Framework must report the session at both start and resume.
 #[cfg(windows)]
@@ -56,6 +107,7 @@ fn a_codex_session_start_hook_runs_in_powershell_and_the_session_resumes() {
     );
     let first_session = session_file(&home, &first.id);
     home.run_facade_ok(&["stop", "codex"]);
+    home.wait_for_agent_end("codex");
     let resumed = home
         .command(&test_binaries().facade)
         .env("PATH", &path)
@@ -301,6 +353,7 @@ fn a_session_counts_once_its_cli_saved_it() {
         "saved with its first message"
     );
     home.run_facade_ok(&["stop", "unsaved"]);
+    home.wait_for_agent_end("unsaved");
     let refused = resume(&home, "unsaved");
     assert_eq!(
         (stdout(&refused), stderr(&refused), refused.status.code()),
@@ -314,6 +367,7 @@ fn a_session_counts_once_its_cli_saved_it() {
         )
     );
     home.run_facade_ok(&["stop", "saved"]);
+    home.wait_for_agent_end("saved");
     let resumed = resume(&home, "saved");
     assert!(resumed.status.success(), "{}", stderr(&resumed));
     assert!(
@@ -785,6 +839,7 @@ fn resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
     );
     assert_eq!(inspect()["pid"], attached["pid"]);
     home.run_facade_ok(&["stop", address]);
+    home.wait_for_agent_end("ada");
 
     let resumed_args = home.folder().join("background-resume-argv.json");
     let outcome = home
@@ -1023,6 +1078,7 @@ fn a_resume_that_cannot_be_saved_keeps_the_ended_screen() {
     let marker = "> before the refused resume";
     assert!(wait_for_screen_text(&home, "worker", marker));
     home.run_facade_ok(&["stop", "worker"]);
+    home.wait_for_agent_end("worker");
     home.fault("fail-restart-commit", "");
     let denied = resume(&home, "worker");
     assert_eq!(denied.status.code(), Some(1), "{}", stderr(&denied));
@@ -1595,8 +1651,7 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
     );
 }
 
-/// Facade keeps an agent's native session name in its record: it reads it when the session is
-/// captured, at each turn end and when the agent ends. `agent.inspect`, `agent.list`, the agents
+/// Facade keeps an agent's native session name in its record. `agent.inspect`, `agent.list`, the agents
 /// subscription and `agent.resume_list` give it from the record to an editor as to a Terminal,
 /// also after the daemon restarts, and `agent.resume_list` never reads the CLI's files for it.
 /// (DAPI-17, DAPI-22, STORE-3)
@@ -1632,7 +1687,9 @@ fn every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
     let id = reference["agent_id"].as_str().unwrap().to_string();
     let address = listed["agents"][0]["address"].as_str().unwrap().to_string();
     let inspected = |wire: &mut DaemonTestClient| {
-        wire.call_ok("agent.inspect", json!({ "target": reference }))["session_name"].clone()
+        let result = wire.call_ok("agent.inspect", json!({ "target": reference }));
+        assert_eq!(result["agent"]["session_name"], result["session_name"]);
+        result["session_name"].clone()
     };
     // Captured with its session.
     assert!(
@@ -1751,6 +1808,88 @@ fn every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
         );
         eprintln!("agent.resume_list answered in {took:?}");
     }
+}
+
+fn start_without_a_session_name(home: &TestHome) {
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "claude": { "type": "claude", "program": test_binaries().fakecli } } })
+            .to_string(),
+    )
+    .unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("FAKECLI_LOOK", "claude")
+        .env("FAKECLI_SESSION", FIRST)
+        .env("FAKECLI_STATUS", "1")
+        .env("FAKECLI_TURN_MS", "120000")
+        .args(["start", "-d", "--name", "worker", "claude"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    assert!(records_session(home, "worker", Some(FIRST)));
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .list_state("worker")
+        .as_deref()
+        == Some("Idle")));
+    let table = home.list_table();
+    assert_eq!(
+        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        "-"
+    );
+}
+
+/// DAPI-17: The first accepted message fills the native name during a long first turn.
+#[test]
+fn the_first_accepted_message_fills_the_name_before_the_turn_ends() {
+    let home = TestHome::new("session-name-first-message");
+    start_without_a_session_name(&home);
+    let name = "📨 Message m1 from command line";
+    home.save_claude_session(FIRST, name);
+    let before = inspected_agent(&home, "worker");
+    assert!(before["session_name"].is_null(), "{before}");
+    home.run_facade_ok(&["send", "-w", "worker", "Keep the first turn open"]);
+
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let agent = inspected_agent(&home, "worker");
+        agent["said"]["text"].is_string()
+            && agent["state"] == "working"
+            && agent["session_name"] == name
+    }));
+    let table = home.list_table();
+    assert_eq!(
+        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        name
+    );
+}
+
+/// DAPI-17: An Error fills the native name even when there is no recorded submission or turn end.
+#[test]
+fn entering_error_fills_the_missing_name() {
+    let home = TestHome::new("session-name-error");
+    start_without_a_session_name(&home);
+    let name = "Native error session";
+    home.save_claude_session(FIRST, name);
+    let before = inspected_agent(&home, "worker");
+    assert!(before["session_name"].is_null(), "{before}");
+    home.run_facade_ok(&[
+        "type",
+        "worker",
+        "/fake error Request failed",
+        "-k",
+        "Enter",
+    ]);
+
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        let agent = inspected_agent(&home, "worker");
+        agent["state"] == "error" && agent["said"].is_null() && agent["session_name"] == name
+    }));
+    let table = home.list_table();
+    assert_eq!(
+        table.cell(table.row("NAME", "worker").unwrap(), "SESSION"),
+        name
+    );
 }
 
 #[test]

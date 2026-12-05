@@ -1,0 +1,316 @@
+"""Check Framework change records in the history and head of a pull request."""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass
+from functools import cache
+from os import fsdecode
+from pathlib import Path
+
+from acceptance import affected_products, base_commit
+from check_docs import prose_lines
+from evidence import git
+
+ROOT = Path(__file__).resolve().parent.parent
+CHECKER = 'ci/check_changes.py'
+REGISTER = 'docs/framework/changes/'
+MANIFEST = 'framework/Cargo.toml'
+RELEASE_BRANCH = 'release/framework-'
+LEGACY_RELEASE = (131, 'feature/210-framework-0.0.4', '0.0.4')
+APPROVAL_PAGES = ('docs/framework/release/process.md', 'docs/framework/release/approvals.md')
+SHARED_FRAMEWORK_PATHS = {
+    '.github/workflows/framework-change-check.yml',
+    'extension/scripts/framework.mjs',
+    'extension/scripts/native-package-evidence.mjs',
+    'extension/scripts/release-mirror.mjs',
+    'extension/scripts/release.mjs',
+    'extension/scripts/release.test.mjs',
+}
+VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
+CHANGE_ID = r'FW-[1-9][0-9]*'
+APPROVED = {'Approved', 'Implemented', 'Verified'}
+OUT_OF_SCOPE = {'Rejected', 'Deferred'}
+STATES = APPROVED | OUT_OF_SCOPE | {'Proposed', 'Released'}
+INDEX_ROW = re.compile(rf'^\|\s*({CHANGE_ID})\s*\|.*\|\s*([^|]+?)\s*\|\s*$')
+RECORD_HEADING = re.compile(rf'^### ({CHANGE_ID}) · .+')
+HISTORY_APPROVAL = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2} Approved\b(.*)')
+VISIBLE_APPROVAL = re.compile(r'by (?:the owner(?: for [^:]+)?|the TPM from precedent \(.+?\)):\s*(.+)')
+VISIBLE_REFERENCE = re.compile(r'(?:the (?:exact )?(?:texts?|wording|behavior|behaviour) above|option [0-9]+)\b')
+STATUS_ONLY_APPROVAL = re.compile(
+    r'(?:added to|included in) (?:the )?.+ scope\b|(?:as proposed|as written|the change|this change)[.!]?'
+)
+
+
+@dataclass(frozen=True)
+class Record:
+    path: str
+    status: str
+    visible: str
+    approvals: tuple[str, ...]
+
+    def approved(self, maintenance):
+        return bool(self.approvals) and (
+            self.status in APPROVED or (maintenance and self.status == 'Released')
+        )
+
+    def has_visible_approval(self):
+        for approval in self.approvals:
+            match = VISIBLE_APPROVAL.fullmatch(approval)
+            if not match:
+                continue
+            decision = match[1].lower()
+            if STATUS_ONLY_APPROVAL.fullmatch(decision.rstrip('.!')):
+                continue
+            if VISIBLE_REFERENCE.match(decision):
+                visible = re.match(r'^Yes\b[.:\s]+(\S.*)', self.visible)
+                if visible and not visible[1].lower().startswith(('awaiting approval', 'approval pending')):
+                    return True
+            else:
+                return True
+        return False
+
+
+def parse_register(path, markdown):
+    lines = [line for _, line in prose_lines(markdown)]
+    indexes = {}
+    headings = []
+    for number, line in enumerate(lines):
+        if row := INDEX_ROW.fullmatch(line):
+            change, status = row.groups()
+            if change in indexes or status not in STATES:
+                raise ValueError(f'REL-6 {path}: duplicate index entry or invalid status for {change}')
+            indexes[change] = status
+        if heading := RECORD_HEADING.fullmatch(line):
+            headings.append((number, heading[1]))
+
+    records = {}
+    ends = [number for number, _ in headings[1:]] + [len(lines)]
+    for (start, change), end in zip(headings, ends, strict=True):
+        if change not in indexes or change in records:
+            raise ValueError(f'REL-6 {path}: missing index entry or duplicate section for {change}')
+        body = '\n'.join(lines[start + 1:end])
+        fields = re.split(r'(?m)^\*\*([A-Z][A-Za-z ]+)\.\*\*[ \t]*', body)[1:]
+        fields = dict(zip(fields[::2], fields[1::2], strict=True))
+        approvals = []
+        for entry in re.split(r'(?m)^- ', fields.get('History', ''))[1:]:
+            if approval := HISTORY_APPROVAL.fullmatch(' '.join(entry.split())):
+                approvals.append(approval[1].strip())
+        records[change] = Record(path, indexes[change], ' '.join(fields.get('Visible', '').split()),
+                                 tuple(approvals))
+
+    if indexes.keys() != records.keys():
+        missing = ', '.join(sorted(indexes.keys() - records.keys()))
+        raise ValueError(f'REL-6 {path}: missing record sections for {missing}')
+    return records
+
+
+def blob(root, revision, path):
+    if git(root, 'ls-tree', '--name-only', revision, '--', path):
+        return git(root, 'show', f'{revision}:{path}')
+    return None
+
+
+@cache
+def records_at(root, revision):
+    records = {}
+    paths = git(root, 'ls-tree', '-r', '--name-only', revision, '--', REGISTER).splitlines()
+    for path in paths:
+        if not re.fullmatch(rf'{REGISTER}{VERSION}\.md', path):
+            continue
+        current = parse_register(path, git(root, 'show', f'{revision}:{path}'))
+        if overlap := records.keys() & current.keys():
+            raise ValueError(f'REL-6 {path}: duplicate records: {", ".join(sorted(overlap))}')
+        records.update(current)
+    return records
+
+
+@cache
+def visible_paths_at(root, revision):
+    for page in APPROVAL_PAGES:
+        markdown = blob(root, revision, page)
+        if markdown is None:
+            continue
+        in_table = False
+        paths = []
+        for _, line in prose_lines(markdown):
+            if line == '### User-facing files':
+                in_table = True
+            elif in_table and line.startswith('#'):
+                break
+            elif in_table and (entry := re.match(r'^\|\s*`([^`]+)`\s*\|', line)):
+                paths.append(entry[1])
+        if paths:
+            return paths
+    raise ValueError(f'REL-11 {revision[:12]}: missing user-facing files table')
+
+
+def framework_change(paths):
+    return (
+        'framework' in affected_products(paths)
+        or any(path.startswith(('framework/', 'docs/framework/')) for path in paths)
+        or bool(SHARED_FRAMEWORK_PATHS.intersection(paths))
+    )
+
+
+def changed_in(root, revision):
+    # For a merge, only the paths that differ from every parent belong to the merge itself.
+    paths = subprocess.check_output([
+        'git', '-C', str(root), 'diff-tree', '--no-commit-id', '--name-only', '--no-renames', '--cc', '-r', '-z',
+        revision, '--',
+    ], stderr=subprocess.PIPE)
+    return tuple(fsdecode(path) for path in paths.split(b'\0') if path)
+
+
+def checked_history(root, base, head):
+    # Once the checker exists on the base branch, every proposed commit is in scope,
+    # including commits on branches that forked before it landed. When the PR adds the
+    # checker, its first addition anchors the policy across rebases.
+    excluded = [base]
+    if not git(root, 'ls-tree', '--name-only', base, '--', CHECKER):
+        introductions = git(root, 'log', '--full-history', '--topo-order', '--reverse', '--diff-filter=A',
+                            '--no-renames', '--format=%H', head, '--', CHECKER).splitlines()
+        if not introductions:
+            return []
+        excluded.append(introductions[0])
+    return git(root, 'log', '--reverse', '--topo-order', '--format=%H %P',
+               head, '--not', *excluded, '--').splitlines()
+
+
+def is_ancestor(root, older, newer):
+    result = subprocess.run(['git', '-C', str(root), 'merge-base', '--is-ancestor', older, newer],
+                            capture_output=True, text=True)
+    if result.returncode != 1:
+        result.check_returncode()
+    return result.returncode == 0
+
+
+def check_commits(root, base, head, version):
+    problems = []
+    checked = 0
+    implementations = {}
+    scope_file = f'{REGISTER}{version}.md' if version else None
+    for commit_and_parent in checked_history(root, base, head):
+        revision, parent, *_ = commit_and_parent.split()
+        paths = changed_in(root, revision)
+        if not framework_change(paths):
+            continue
+        checked += 1
+        label = revision[:12]
+        trailers = git(root, 'show', '-s', '--format=%(trailers:key=Change,valueonly,unfold)', revision)
+        values = trailers.splitlines()
+        if not values:
+            problems.append(f'REL-13 {label}: missing Change: FW-<n> trailer')
+            continue
+
+        records = records_at(root, parent)
+        maintenance = all(path.startswith(REGISTER) for path in paths)
+        visible_paths = visible_paths_at(root, parent)
+        visible_files = [path for path in paths if any(
+            path.startswith(listed) if listed.endswith('/') else path == listed for listed in visible_paths
+        )]
+        visible_approved = False
+        for change in dict.fromkeys(values):
+            if not re.fullmatch(CHANGE_ID, change):
+                problems.append(f'REL-13 {label}: invalid Change trailer {change!r}; expected FW-<n>')
+                continue
+            record = records.get(change)
+            if record is None:
+                problems.append(f'REL-6 {label}: {change} has no version record in parent {parent[:12]}')
+                continue
+            if scope_file and not maintenance and record.path != scope_file:
+                problems.append(f'REL-6 {label}: {change} belongs to {record.path}; expected {scope_file}')
+                continue
+            earlier = implementations.setdefault(change, [])
+            first = not any(is_ancestor(root, start, parent) for start in earlier)
+            if maintenance or first:
+                if not record.approved(maintenance):
+                    problems.append(f'REL-10 {label}: {change} was not Approved with dated history in parent '
+                                    f'{parent[:12]} (status {record.status})')
+            if first and not maintenance:
+                earlier.append(revision)
+            visible_approved |= record.approved(maintenance=False) and record.has_visible_approval()
+        if visible_files and not visible_approved:
+            problems.append(f'REL-11 {label}: no named record has prior owner or TPM precedent approval for '
+                            f'the user-facing change ({", ".join(visible_files)})')
+    return checked, problems
+
+
+def release_version(event):
+    pr = event['pull_request']
+    if pr['base']['ref'] != 'main':
+        return None
+    branch = pr['head']['ref']
+    if (event['number'], branch) == LEGACY_RELEASE[:2]:
+        return LEGACY_RELEASE[2]
+    if branch.startswith(RELEASE_BRANCH):
+        version = branch.removeprefix(RELEASE_BRANCH)
+        if re.fullmatch(VERSION, version):
+            return version
+        if not pr['draft']:
+            raise ValueError(f'REL-1 invalid Framework release branch name: {branch}')
+    return None
+
+
+def check_release(root, head, version):
+    problems = []
+    manifest = tomllib.loads(blob(root, head, MANIFEST) or '')
+    actual = manifest.get('workspace', {}).get('package', {}).get('version')
+    if actual != version:
+        problems.append(f'REL-1 release branch version {version} differs from {MANIFEST} ({actual or "missing"})')
+    path = f'{REGISTER}{version}.md'
+    source = blob(root, head, path)
+    records = parse_register(path, source) if source is not None else {}
+    if not records:
+        problems.append(f'REL-17 {path}: missing release records')
+    for change, record in records.items():
+        if record.status not in OUT_OF_SCOPE and record.status != 'Verified':
+            problems.append(f'REL-17 {path}: {change} is {record.status}; expected Verified')
+    return problems
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--pull-request', type=Path, help='GitHub pull request event JSON')
+    source.add_argument('--base', help='base Git revision for a local history check')
+    parser.add_argument('--head', help='head Git revision for a local history check (default: HEAD)')
+    args = parser.parse_args()
+    if args.pull_request and args.head:
+        parser.error('--head is only valid with --base')
+    try:
+        version = None
+        ready = False
+        base, head = args.base, args.head or 'HEAD'
+        if args.pull_request:
+            event = json.loads(args.pull_request.read_text(encoding='utf-8'))
+            pr = event['pull_request']
+            base, head = pr['base']['sha'], pr['head']['sha']
+            version = release_version(event)
+            ready = not pr['draft']
+        if git(ROOT, 'rev-parse', '--is-shallow-repository') == 'true':
+            raise ValueError('full Git history is required for the change register check')
+        base, head = base_commit(ROOT, base), base_commit(ROOT, head)
+        checked, problems = check_commits(ROOT, base, head, version)
+        if ready and version:
+            problems.extend(check_release(ROOT, head, version))
+    except subprocess.CalledProcessError as error:
+        print(f'Framework change register: {fsdecode(error.stderr or "").strip() or error}', file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f'Framework change register: {error}', file=sys.stderr)
+        return 1
+    if problems:
+        print('\n'.join(problems), file=sys.stderr)
+        return 1
+    print(f'Framework change register checked {checked} commit(s).')
+    if ready and version:
+        print(f'Framework {version} release version and verification passed.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -145,7 +145,8 @@ its terminal copy when the operation calls for one. When an input line exceeds
 64 MiB including its newline, the keeper sends `capacity_exceeded` with a null ID and closes the link.
 
 - **`agent.start`:** opens the PTY (`terminal.rs`), spawns the CLI and reads its birth. A CLI
-  whose birth cannot be read is killed and the start fails.
+  whose birth cannot be read is killed and the start fails. On macOS, the keeper retries `openpty` once
+  immediately after `ENXIO` because XNU can reuse a PTY slot during allocation. [PTY allocation](../../../framework/crates/keeper/src/terminal.rs)
 - **`agent.stop`:**
   1. A caller that uses `creator_stop` supplies the held process identity. The Keeper persists the
      acceptance of that first stop before it signals the CLI. The daemon retires it with the run
@@ -179,8 +180,9 @@ as closing a terminal does.
   schedules the next daemon from the complete selected program set. The usual delay starts at
   0.5 seconds and doubles up to 30 seconds. It starts over after a daemon that ran 60 seconds.
   A daemon that cannot be started counts as one that ended at once. A keeper holding no CLI exits.
-- **How the end is seen:** SIGCHLD for a daemon the keeper forked. For a daemon it found running,
-  a process descriptor, or, where the system gives none, only its silence.
+- **How the end is seen:** SIGCHLD for a daemon the Unix keeper forked and a process descriptor for one it
+  found already running. The Windows keeper uses a wait packet. When it has no exit notification for the
+  daemon, the keeper relies on the ping watchdog.
 
 #### When the daemon changes
 
@@ -191,6 +193,12 @@ as closing a terminal does.
   drains and exits. A keeper holding CLIs schedules the selected daemon build. A keeper holding
   none exits, and the next command starts a keeper from the selected build. A keeper keeps running
   its own build until it exits.
+- The macOS and Linux keepers schedule a takeover with the existing restart backoff, starting at
+  500 ms after a daemon that ran for at least 60 seconds. The Windows keeper waits for the old process to
+  end before the next daemon can take over its terminal pipes. It starts the selected build immediately when an exit code
+  of 0 follows an authenticated first ping and the clean-end note identifies an older build. This
+  check ties the immediate restart to a published takeover. Other Windows exits use the shared backoff.
+  [Unix scheduling](../../../framework/crates/keeper/src/supervisor.rs) · [Windows scheduling](../../../framework/crates/keeper/src/windows/supervisor.rs)
 - **Another proved daemon connects.** It becomes the daemon being watched, and its connection
   replaces the old one. A daemon the keeper forked and no longer watches is still reaped when it
   exits.
@@ -203,10 +211,10 @@ as closing a terminal does.
 
 The same keeper, in `src/windows/`; the Unix modules are not built there.
 
-- **The loop** (`windows/mod.rs`, `port.rs`): one I/O completion port, waited on with
-  `GetQueuedCompletionStatusEx` and the nearest deadline as its timeout. Every overlapped operation
-  and every process end completes on it under a key of its own; a key is never reused, so a
-  completion for something already let go of names nothing and is ignored.
+- **The loop** (`windows/mod.rs`, `port.rs`) waits with `GetQueuedCompletionStatusEx` on one I/O
+  completion port, up to 64 completions at a time, with the nearest deadline as its timeout.
+  A single thread handles the port. Each operation or process end completes with a key that tells
+  the keeper where it belongs. Keys are never reassigned, so late completions for dropped resources are ignored.
 - **The listener and the link** (`link.rs`): each instance of the keeper's pipe
   (`sockets::server_pipe`, owner only) waits in an overlapped `ConnectNamedPipe`; once one connects,
   the next instance waits. The client is proved with `service::authenticate_client` before a byte is
@@ -223,8 +231,9 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 - **A start** (`console.rs`): the package's `conpty.dll` is loaded once, from
   `framework/bin/<build>/conpty/`, with its search limited to that folder and System32; without it a start
   fails with an error naming the folder. Then:
-  1. two named pipes, owner only: the pseudo console's end the server, synchronous; Facade Framework's end the
-     client, overlapped;
+  1. two owner-only named pipes, each requesting 128 KiB as in node-pty. The pseudo console uses
+     the synchronous server ends and Facade Framework uses the overlapped client ends.
+     [Console pipe setup](../../../framework/crates/keeper/src/windows/console.rs) · [ConPTY input and output](https://learn.microsoft.com/en-us/windows/console/createpseudoconsole)
   2. a pseudo console on them (`CreatePseudoConsole`), and a copy of the signal pipe's write end,
      the first of the three handles behind the `HPCON`;
   3. the CLI, created suspended with `PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE`, no standard handles of
@@ -344,8 +353,8 @@ Read the code in this order:
 
 - **Windows services ended with the SSH session that woke them.** Windows OpenSSH ends every process left in the
   session's job, so the keeper, daemon and agents ended when that session closed. Services now start with
-  `CREATE_BREAKAWAY_FROM_JOB`, and again without it only on access denied (#124 `aa9cd5ad0`, `616f849dc`,
-  `f9d225a45`; [fixes](../quality/fixes-2026-11.md#network-and-remote)).
+  `CREATE_BREAKAWAY_FROM_JOB`, and again without it only on access denied (#124 `aa9cd5ad0`, `616f849dc`, `f9d225a45`;
+  [FW-83](../changes/0.0.2.md#fw-83--keep-services-woken-over-ssh-running-after-the-session-closes)).
 - **macOS group signals.** A process group whose members had all exited could return a permission error to the
   signal call, so a normal stop recorded an error. `signal_group` now verifies the group and its exited members
   first (#122 `c27abb6e0`).

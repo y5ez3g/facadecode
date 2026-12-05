@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::instructions::{self, Creator, ManagedRun};
-use facade_base::model::agent::AgentLabel;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
@@ -27,15 +26,17 @@ use crate::agent::{self, ActorStart, AgentCommand, AgentHandle, Kept, ScreenStar
 use crate::command_line::{self, Configured};
 use crate::lifecycle::Work;
 use crate::messages::{self, Due, OwedResult, PromptWatch};
+use crate::resume::SessionNameRead;
 use crate::runs::{ExitSink, FirstRead, RunExit, RunKind, RunRequest};
+use crate::startup_slots::{StartupSlot, StartupWait};
 use crate::store::{AgentRecord, CreationSource, InitialLaunch, RelayRunRecord, RemovalCause};
 use crate::windows::Destination;
 use crate::{
-    Daemon, Sender, StartKey, agent_number, an_hour_ago, blocking, effect_time_left, gate_for_test,
-    log, pause_for_test,
+    Cancel, Daemon, Sender, StartKey, agent_number, an_hour_ago, blocking, effect_time_left,
+    gate_for_test, log, pause_for_test,
 };
 
-/// The exit wait once the keeper took `agent.stop`, its 3 seconds before SIGKILL included.
+/// The stop worker's wait for exit, including the keeper request and its hang-up grace.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a resume waits for the ended run's exit to be saved and its session read.
 const PREVIOUS_RUN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -104,6 +105,19 @@ pub(crate) struct StartOrigin {
     pub(crate) launch: LaunchOrigin,
     pub(crate) unattended: bool,
     pub(crate) deadline: Option<std::time::Instant>,
+    pub(crate) wait: StartupWait,
+}
+
+struct AdmittedStart {
+    origin: StartOrigin,
+    slot: StartupSlot,
+}
+
+fn process_start_instant(process: &facade_base::process::ProcessIdentity) -> tokio::time::Instant {
+    facade_base::unix_process::started_at(process)
+        .ok()
+        .flatten()
+        .map_or_else(tokio::time::Instant::now, agent::instant_of)
 }
 
 impl StartOrigin {
@@ -166,6 +180,7 @@ pub(crate) struct StopResult {
 
 pub(crate) struct RestartRequest {
     pub(crate) env: BTreeMap<String, String>,
+    pub(crate) report_pending_stop: bool,
     /// `env` came from this machine's login shell rather than from a terminal.
     pub(crate) from_login_shell: bool,
     pub(crate) unattended: bool,
@@ -173,6 +188,7 @@ pub(crate) struct RestartRequest {
     pub(crate) rows: u16,
     /// None keeps the colors the agent's screen already has.
     pub(crate) colors: Option<facade_screen::TerminalColors>,
+    pub(crate) wait: StartupWait,
 }
 
 pub(crate) type StartAnswer = Option<Result<Started, ErrorBody>>;
@@ -410,21 +426,46 @@ impl Daemon {
     async fn start_once(
         self: &Arc<Self>,
         args: StartRequest,
-        origin: StartOrigin,
+        mut origin: StartOrigin,
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
         effect_time_left(origin.deadline)?;
         gate_for_test("before-start-run");
-        let (settings, mut configured, destination) = self
-            .check_local_start(&args, origin.launch == LaunchOrigin::Agent)
-            .await?;
+        let by_model = origin.launch == LaunchOrigin::Agent;
+        let reservation = if by_model {
+            Some(
+                self.startup_slots
+                    .acquire(true, std::mem::take(&mut origin.wait), &self.lifecycle)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let (settings, mut configured, destination) =
+            self.check_local_start(&args, by_model).await?;
         if let Some(session) = session.as_deref() {
             command_line::check_session(&configured, session)?;
         }
         effect_time_left(origin.deadline)?;
+        let slot = match reservation {
+            Some(slot) => slot,
+            None => {
+                self.startup_slots
+                    .acquire(false, std::mem::take(&mut origin.wait), &self.lifecycle)
+                    .await?
+            }
+        };
+        effect_time_left(origin.deadline)?;
+        let Some(_starting) = self.lifecycle.begin(Work::Start) else {
+            return Err(ErrorBody::new(
+                Reason::Unavailable,
+                "Facade is exiting; start the agent again",
+            ));
+        };
+        let admitted = AdmittedStart { origin, slot };
         let Some(branch) = args.worktree.as_deref() else {
             return self
-                .start_in(args, origin, &settings, configured, destination, session)
+                .start_in(args, admitted, &settings, configured, destination, session)
                 .await;
         };
         let branch = branch.to_owned();
@@ -438,7 +479,7 @@ impl Daemon {
                 cwd: made.path.clone(),
                 location_id: made.location_id,
             };
-            self.start_in(args, origin, &settings, configured, destination, session)
+            self.start_in(args, admitted, &settings, configured, destination, session)
                 .await
         };
         start.await.map_err(|mut error| {
@@ -506,18 +547,13 @@ impl Daemon {
     async fn start_in(
         self: &Arc<Self>,
         args: StartRequest,
-        origin: StartOrigin,
+        admitted: AdmittedStart,
         settings: &facade_base::settings::Settings,
         configured: Configured,
         destination: Destination,
         session: Option<String>,
     ) -> Result<Started, ErrorBody> {
-        let Some(_starting) = self.lifecycle.begin(Work::Start) else {
-            return Err(ErrorBody::new(
-                Reason::Unavailable,
-                "Facade is exiting; start the agent again",
-            ));
-        };
+        let AdmittedStart { origin, slot } = admitted;
         let folder = destination.cwd;
         let location = destination.location_id;
         if session.is_none() {
@@ -787,7 +823,10 @@ impl Daemon {
                 tools_config: prepared.tools_config.take(),
                 file: agent::state_file(&screen),
                 kept: Kept::new_run(prepared.tools),
-                started: tokio::time::Instant::now(),
+                keeper_stopping: false,
+                started: process_start_instant(&started.process),
+                process: Some(started.process),
+                start_slot: Some(slot),
             },
         };
         let handle =
@@ -933,35 +972,6 @@ impl Daemon {
         })
     }
 
-    /// Stops a running agent and returns its exit (`agent.stop`), once a resume of it finished.
-    pub(crate) async fn stop(
-        self: &Arc<Self>,
-        agent: &AgentHandle,
-        caller: &Caller,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<(StopResult, AgentLabel), ErrorBody> {
-        let _changing = agent.lock_run_change().await;
-        gate_for_test("before-stop-run");
-        effect_time_left(deadline)?;
-        let stopped_by = match caller {
-            Caller::Agent { agent, .. } => Some(crate::api::agent_ref(agent.clone())),
-            _ => None,
-        };
-        let result = self.stop_run(agent, stopped_by).await?;
-        if !result.already_ended {
-            // LIFE-12: the log says who stopped a run, as it says who started it.
-            log(
-                "info",
-                &format!(
-                    "#{} stopped #{}",
-                    crate::service::sender_from(caller, None).from,
-                    agent.id()
-                ),
-            );
-        }
-        Ok((result, self.agent_label(agent)?))
-    }
-
     /// Stops `agent`'s run while the caller holds its run change: only the keeper signals a CLI.
     /// Waits up to 30 seconds for its exit. A run that ended before is left as it was.
     pub(crate) async fn stop_run(
@@ -982,7 +992,6 @@ impl Daemon {
                 "agent {id} cannot be stopped: its actor stopped; nothing was sent"
             )));
         }
-        let _stopping = self.lifecycle.begin(Work::Stop);
         // The console hangs up only once every copy of its signal pipe is closed: the actor's
         // first, then keeper_link's, then the keeper's.
         let (reply, let_go) = oneshot::channel();
@@ -991,8 +1000,17 @@ impl Daemon {
         }
         let (run, info) = agent.installed_record();
         let by_creator = stopped_by.is_some() && stopped_by == info.creator_ref();
-        let running = self.runs.stop(&id, run, stopped_by, by_creator).await?;
-        match tokio::time::timeout(STOP_TIMEOUT, exit.wait_for(Option::is_some)).await {
+        let exit_by = tokio::time::Instant::now() + STOP_TIMEOUT;
+        let running = match self.runs.stop(&id, run, stopped_by, by_creator).await {
+            Ok(running) => running,
+            // LIFE-12, START-46: A lost reply can still be followed by the original run's exit.
+            Err(_) if self.runs.stop_in_progress(&id, run) => true,
+            Err(error) => {
+                agent.clear_tools_stop(run);
+                return Err(error);
+            }
+        };
+        match tokio::time::timeout_at(exit_by, exit.wait_for(Option::is_some)).await {
             Ok(Ok(exit)) => Ok(StopResult {
                 exit: exit.clone().expect("a recorded exit"),
                 already_ended: !running,
@@ -1092,8 +1110,11 @@ impl Daemon {
             let _ = settled.wait_for(|settled| *settled).await;
             // DAPI-17: the agent's end is the last moment its session name is read.
             let reader = daemon.clone();
-            let ended = id.clone();
-            tokio::spawn(async move { reader.learn_session_name(&ended, false).await });
+            tokio::spawn(async move {
+                reader
+                    .learn_session_name(&agent, SessionNameRead::Refresh)
+                    .await
+            });
             daemon.release_ended_run(&id).await;
             drop(saving);
         });
@@ -1116,9 +1137,22 @@ impl Daemon {
     /// Removes an agent: stops it first, then deletes its record with its inbox in one transaction,
     /// then its actor, run, screen and run folders.
     pub(crate) async fn remove(self: &Arc<Self>, agent: &AgentHandle) -> Result<(), ErrorBody> {
+        let changing = agent.lock_run_change().await;
+        if agent.info().exit.is_some() {
+            return self.remove_stopped(agent, RemovalCause::Removed).await;
+        }
+        let stop = match self.accept_stop(agent, None, &Cancel::default(), None) {
+            Ok((stop, _)) => stop,
+            Err(error) if error.data.reason == Reason::Ended && agent.info().exit.is_some() => {
+                return self.remove_stopped(agent, RemovalCause::Removed).await;
+            }
+            Err(error) => return Err(error),
+        };
+        drop(changing);
+        stop.wait().await?;
         let _changing = agent.lock_run_change().await;
-        if agent.exit().borrow().is_none() {
-            self.stop_run(agent, None).await?;
+        if agent.run() != stop.run {
+            return Err(agent_stopped(agent.id()));
         }
         self.remove_stopped(agent, RemovalCause::Removed).await
     }
@@ -1263,7 +1297,20 @@ impl Daemon {
         let busy = || unavailable(format!("agent {id} is running or already resuming"));
         let (when_called, then) = agent.installed_record();
         if then.process == ProcessState::Running {
-            return Err(busy());
+            let mut error = busy();
+            // SHELL-14: Take the label and the accepted stop from the same live generation.
+            if args.report_pending_stop
+                && let Some(record) = agent.pending_stop_record(when_called)
+                && let Ok(address) = self.agent_address(&record.reference())
+            {
+                error.data.stop_pending = true;
+                error.data.agents.push(crate::service::agent_label_of(
+                    record,
+                    address,
+                    agent.rule().is_some(),
+                ));
+            }
+            return Err(error);
         }
         let _changing = agent.lock_run_change().await;
         if self.get_agent(&id).is_none() {
@@ -1337,6 +1384,10 @@ impl Daemon {
         {
             return Err(no_saved_session());
         }
+        let slot = self
+            .startup_slots
+            .acquire(false, args.wait, &self.lifecycle)
+            .await?;
         let (creator, creator_name) = self.recorded_creator(&info);
         let request = RunRequest {
             id: &id,
@@ -1432,6 +1483,9 @@ impl Daemon {
             run: number,
             master: started.master,
             pid: started.pid,
+            started: process_start_instant(&started.process),
+            birth: Some(started.process.birth),
+            start_slot: Some(slot),
             captures: prepared.captures,
             launch_command: prepared.launch_command.take(),
             tools: prepared.tools,

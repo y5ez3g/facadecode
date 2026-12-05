@@ -35,10 +35,12 @@ fn address(home: &TestHome, id: &str) -> String {
         .to_string()
 }
 
-/// An explicit stop confirms each process exit and stops each resolved reference once.
+/// LIFE-10, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
 #[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
 fn stop_confirms_each_explicit_target_once() {
     let home = TestHome::new("stopmany");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let first = home.start_fake("w1");
     let second = home.start_fake("w2");
     assert!(alive(&first.process) && alive(&second.process));
@@ -53,28 +55,78 @@ fn stop_confirms_each_explicit_target_once() {
     assert_eq!(
         said(&home.run_facade(&["stop", &first.address])),
         (
-            format!("Stopped w1 ({}).\n", first.address),
+            format!("Stopping w1 ({}).\n", first.address),
             String::new(),
             Some(0)
         )
     );
-    assert!(!alive(&first.process), "w1 still runs");
+    home.wait_for_gate("before-keeper-stop");
+    assert!(alive(&first.process), "the holder has not signalled w1");
     assert!(alive(&second.process), "w2 stopped too");
     assert_eq!(home.list_state("w1"), None);
+    assert_eq!(
+        home.inspect_agent(&first.address)["agent"]["process"],
+        "running"
+    );
+    assert_eq!(home.run_facade(&["stop", "w1"]).status.code(), Some(1));
+    let send = home.run_facade(&["send", &first.address, "blocked"]);
+    assert_eq!(send.status.code(), Some(1));
+    assert!(stderr(&send).contains("has stopped and cannot receive messages"));
+    let attach = json!({"topic": "attach", "args": {"target": &first.address}});
+    let mut terminal = connect(&home);
+    let refused = terminal.request("watch", attach.clone());
+    assert_eq!(refused["error"]["data"]["reason"], "ended", "{refused}");
+    let mut editor = DaemonTestClient::open(&home);
+    assert_eq!(
+        editor.hello("ide", &[1], json!({}))["result"]["api_version"],
+        1
+    );
+    let roster = editor.request("watch", json!({"topic": "agents", "args": {}}));
+    for agents in [
+        &roster["result"]["snapshot"]["agents"],
+        &editor.call_ok("agent.list", json!({}))["agents"],
+    ] {
+        assert!(agents.as_array().unwrap().iter().any(|agent| {
+            agent["reference"]["agent_id"] == first.id && agent["state"] != "ended"
+        }));
+    }
+    let attached = editor.request("watch", attach);
+    let watch = attached["result"]["watch"]
+        .as_u64()
+        .expect("the IDE can still attach");
+    assert_eq!(
+        editor.call_ok(
+            "attach.resize",
+            json!({"watch": watch, "size": {"cols": 97, "rows": 29}})
+        ),
+        json!({})
+    );
+    let refused = editor.request(
+        "call",
+        json!({"op": "agent.type", "args": {
+            "target": &first.address, "input": {"kind": "text", "text": "blocked"}
+        }}),
+    );
+    assert_eq!(refused["error"]["data"]["reason"], "ended", "{refused}");
 
     let third = home.start_fake("w3");
     assert_eq!(
         said(&home.run_facade(&["stop", "w2", &second.id, &third.address])),
         (
             format!(
-                "Stopped w2 ({}).\nStopped w3 ({}).\n",
+                "Stopping w2 ({}).\nStopping w3 ({}).\n",
                 second.address, third.address
             ),
             String::new(),
             Some(0)
         )
     );
-    assert!(!alive(&second.process) && !alive(&third.process));
+    assert_eq!(home.list_state("w2"), None);
+    assert_eq!(home.list_state("w3"), None);
+    home.release_gate("before-keeper-stop");
+    assert!(wait_until(LOADED_TIMEOUT, || {
+        !alive(&first.process) && !alive(&second.process) && !alive(&third.process)
+    }));
 }
 
 #[test]
@@ -90,7 +142,7 @@ fn stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests
     assert_eq!(
         said(&home.run_facade(&["stop", &first.id, "nobody", guest_ref])),
         (
-            format!("Stopped Pixel ({}).\n", first.address),
+            format!("Stopping Pixel ({}).\n", first.address),
             format!(
                 "error: No active agent or guest matches \"nobody\".\n\
                  error: Cursor ({guest_ref}) is a guest and cannot be stopped by Facade Framework.\n\
@@ -99,21 +151,58 @@ fn stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests
             Some(1)
         )
     );
-    assert!(!alive(&first.process));
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&first.process)));
 
     let second = home.start_fake("Nova");
     assert_eq!(
         said(&home.run_facade(&["stop", "--local"])),
         (
-            format!("Stopped Nova ({}).\n", second.address),
+            format!("Stopping Nova ({}).\n", second.address),
             format!(
                 "note: skipped 1 connected guest (Cursor {guest_ref}); stop guests from their host apps.\n"
             ),
             Some(0)
         )
     );
-    assert!(!alive(&second.process));
+    assert!(wait_until(LOADED_TIMEOUT, || !alive(&second.process)));
     assert_eq!(home.list_table().column("REFERENCE"), [guest_ref]);
+}
+
+/// DAPI-6, DAPI-21: Exiting a wait through either cancellation or EOF leaves the run with its holder.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn dapi_21_accepted_stops_survive_cancel_and_eof() {
+    for (label, cancel) in [("stop-cancel", true), ("stop-eof", false)] {
+        let home = TestHome::new(label);
+        home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+        let agent = home.start_fake("worker");
+        let mut terminal = DaemonTestClient::open(&home);
+        terminal.hello("terminal", &[1], json!({}));
+        let id = terminal.send(
+            "call",
+            json!({"op":"agent.stop", "args": {
+                "selection": { "kind":"targets", "targets": [&agent.address] }
+            }}),
+        );
+        assert!(wait_until(LOADED_TIMEOUT, || terminal.stop_notices().len() == 1));
+        let notice = &terminal.stop_notices()[0];
+        assert_eq!(notice["id"], id);
+        assert_eq!(notice["result"]["items"][0]["status"], "accepted");
+        assert!(alive(&agent.process));
+        if cancel {
+            assert_eq!(
+                terminal.request("cancel", json!({"id": id}))["result"],
+                json!({})
+            );
+            let reply = terminal
+                .wait_for_response(id, LOADED_TIMEOUT)
+                .expect("cancel ends the wait");
+            assert_eq!(reply["error"]["data"]["reason"], "cancelled", "{reply}");
+        }
+        drop(terminal);
+        home.release_gate("before-keeper-stop");
+        assert!(wait_until(LOADED_TIMEOUT, || !alive(&agent.process)));
+    }
 }
 
 #[test]

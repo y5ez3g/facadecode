@@ -54,10 +54,17 @@ fn model_texts_fit_client_limits() {
             },
         );
         let (fixed, _) = short.rsplit_once('\n').unwrap();
-        // Some clients send only the first line to the model.
-        let first = fixed.lines().next().unwrap();
+        // Codex uses the first line when it defers the tool group.
+        let mut fixed_lines = fixed.lines();
+        let first = fixed_lines.next().unwrap();
         assert!(first.chars().count() <= 250);
-        assert!(first.contains("send_message") && first.contains("answer in your terminal"));
+        assert!(first.contains("send_message"));
+        assert!(
+            fixed_lines
+                .next()
+                .unwrap()
+                .contains("answered in your terminal")
+        );
 
         let long = instructions::for_managed(
             &address,

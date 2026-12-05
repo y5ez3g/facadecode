@@ -1,6 +1,7 @@
 //! Agent startup, IDs, names, stopping, and removal.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
@@ -125,27 +126,48 @@ fn stop_returns_process_exit() {
 /// avoids those of the running agents.
 #[test]
 fn concurrent_starts_reserve_unused_default_names() {
+    const STARTS: usize = 40;
+    const STARTUP_SLOTS: usize = 32;
+    // START-63: Queued starts wait for a slot to open. The silent shell can hold a slot
+    // for the 30-second startup window (START-44), then the queued launch needs time to reply.
+    const RESPONSE_MARGIN: Duration = Duration::from_secs(10);
+    const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30).saturating_add(RESPONSE_MARGIN);
+
     let home = TestHome::new("names40");
     let mut wire = connect(&home);
     let args = json!({
         "cli": home.shell_cli(), "args": ["-c", "sleep 60"], "folder": home.project,
         "size": { "cols": 80, "rows": 24 },
     });
-    let asked: Vec<u64> = (0..40)
-        .map(|_| wire.send("call", json!({ "op": "agent.start", "args": args })))
+    let asked: Vec<_> = (0..STARTS)
+        .map(|_| {
+            let deadline = Instant::now() + RESPONSE_TIMEOUT;
+            let id = wire.send("call", json!({ "op": "agent.start", "args": args }));
+            (id, deadline)
+        })
         .collect();
+    let mut queued = 0;
     let names: Vec<String> = asked
         .iter()
-        .map(|id| {
-            let response = wire
-                .wait_for_response(*id, secs(30))
-                .expect("expected a response");
+        .map(|&(id, deadline)| {
+            let (response, was_queued) = wire
+                .wait_for_start_response_until(id, deadline)
+                .unwrap_or_else(|| {
+                    panic!("no response to start {id} within {RESPONSE_TIMEOUT:?} of sending")
+                });
+            queued += usize::from(was_queued);
             response["result"]["agent"]["name"]
                 .as_str()
                 .unwrap_or_else(|| panic!("{response}"))
                 .to_string()
         })
         .collect();
+    assert_eq!(
+        queued,
+        STARTS - STARTUP_SLOTS,
+        "each queued start must receive its notice before its response: {:?}",
+        wire.start_notices()
+    );
     assert_eq!(
         names.iter().collect::<HashSet<_>>().len(),
         names.len(),
@@ -186,14 +208,17 @@ fn stop_sends_sigkill_after_the_kill_delay() {
         "{}",
         home.screen("stubborn")
     );
-    // This agent keeps running after SIGHUP. SIGKILL ends it, then stop returns the exit.
+    // This agent keeps running after SIGHUP. Wait for SIGKILL after the Shell receives admission.
     let asked = std::time::Instant::now();
     home.run_facade_ok(&["stop", "stubborn"]);
+    assert!(
+        wait_until(secs(5), || !alive(&pid_process)),
+        "its process {pid} still runs"
+    );
     assert!(
         asked.elapsed() >= std::time::Duration::from_millis(2500),
         "the agent ended before the SIGKILL delay"
     );
-    assert!(!alive(&pid_process), "its process {pid} still runs");
     assert!(
         wait_until(secs(5), || home.agent_from_watch("stubborn").is_some_and(
             |record| record["process"] == "ended" && record["exit"]["signal"] == "SIGKILL"
@@ -233,10 +258,14 @@ fn a_stop_ends_a_cli_that_holds_its_console_s_closing_up_and_its_children_at_3_s
     let asked = std::time::Instant::now();
     home.run_facade_ok(&["stop", "stubborn"]);
     assert!(
+        wait_until(secs(5), || !alive(&agent.process)),
+        "the CLI {} still runs",
+        agent.pid
+    );
+    assert!(
         asked.elapsed() >= std::time::Duration::from_millis(2500),
         "the CLI ended before the kill delay"
     );
-    assert!(!alive(&agent.process), "the CLI {} still runs", agent.pid);
     assert!(
         wait_until(secs(5), || !alive(&child_process)),
         "its child {child} still runs"

@@ -564,12 +564,18 @@ fn run(command: Command) -> anyhow::Result<i32> {
             facade_base::programs::validate_running_build()?;
             facade_daemon::run().map(|()| 0)
         }
-        Command::Machine { action } => machine::run(
-            action,
-            &connect_or_start,
-            &daemon_client::machine_socket,
-            &select_home,
-        ),
+        Command::Machine { action } => {
+            let connect: fn() -> anyhow::Result<DaemonClient> = match &action {
+                MachineAction::SshAdmin { .. } => daemon_client::connect_or_start_for_ssh,
+                _ => connect_or_start,
+            };
+            machine::run(
+                action,
+                &connect,
+                &daemon_client::machine_socket,
+                &select_home,
+            )
+        }
         Command::Start { options, .. } if options.cli_and_args.is_empty() => {
             Ok(missing_cli(options))
         }
@@ -677,7 +683,10 @@ fn run(command: Command) -> anyhow::Result<i32> {
             // A running daemon of any build only reports; status takes nothing over. A sleeping
             // home starts its services.
             let mut client = match daemon_client::probe()? {
-                Some(client) => client,
+                Some(client) => {
+                    daemon_client::report_project_restore_warnings(&client);
+                    client
+                }
                 None => connect_or_start()?,
             };
             commands::status(&mut client).map(done)

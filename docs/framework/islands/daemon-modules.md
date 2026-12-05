@@ -49,15 +49,13 @@ Both use the same deadline.
 
 A managed terminal sees `📨 Message mN from <sender>` above the body. Replies add
 ` · in reply to mN`, with a machine selector when the original message is remote. A command-line
-request sent with a reply wait carries a `cN@machine` address. The header ends with the
-`send_message` call with the address and ID to copy and `text=…` for the answer, or with the instruction
-to answer in the terminal (MSG-11). A notice starts with `🔔 Facade (cannot reply) ·` on its first line.
-Its record number is available in the inbox.
+request sent with a reply wait carries a `cN@machine` address. A plain command-line message uses
+`command line` as its sender. A notice starts with `🔔 Facade (cannot reply) ·` on its first line.
+Its record number is available in the inbox (MSG-11).
 
-At paste start, the daemon records the header version alongside the paste number. Version 3 adds
-reply guidance. Version 2 added the notice sender label and the `cN@machine` command address.
-Recovery renders the recorded format before matching the draft or calculating
-how many keys erase it. Pastes without a version use the two older spellings. Older or revoked
+The daemon writes the fixed 0.0.2 heading and records the existing value 2 alongside the paste number.
+Recovery uses that value to match a draft or count the keys to erase it. It also recognizes pastes
+recorded by 0.0.3 under value 3, and the two older spellings for unmarked pastes. Older or revoked
 observations provide no authority to press a key. A Claude draft
 from an older run can show a typed header prefix before its
 paste placeholder. The recovery reader recognizes the prefix and matching placeholder as one
@@ -111,8 +109,11 @@ delivery deadline. Pending rows carry that ownership through daemon recovery. Sc
 rows a false value. Receipt replay uses the original decision. Delivery and result waits share the caller's
 remaining budget. A v1 send with no wait field uses a delivery wait.
 
-For a forwarded Shell delivery or result wait, the origin gives the holder a shorter delivery budget
-in the send arguments. Settlement and the receipt use the remaining peer exchange time.
+A local Terminal send with a supplied budget spends it from the decoded call's arrival, before it waits
+for a call slot. MCP sends already have an absolute deadline based on the relay's first receipt. For a
+forwarded Shell delivery or result wait, the origin gives the holder a shorter delivery budget in the
+send arguments. The holder starts it at the forwarding frame's arrival, and the peer exchange deadline
+caps it. The origin keeps the rest of that same exchange budget for settlement and the receipt (DAPI-26).
 
 A command-line result wait belongs to the source daemon and closes with its request. The holder stores the
 reply marker with the original message. Only its verified recipient can answer the associated `cN@machine`
@@ -276,10 +277,12 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   saved without the entry while a run used it; a changed one loses only Facade's entry, and an entry
   someone changed stays. Only a file that did not exist just before Facade's latest write goes, and
   any empty parent folders Facade made. The daemon logs an unreadable file at release.
-  Recovery reads the write records (STORE-16), keeping a running agent's entry until it ends.
-  An entry whose last run ended while no daemon ran stays until a later run in that folder ends;
-  it holds no identity, and its launcher starts no relay without a run's credential. A workspace
-  plugin Facade Framework 0.0.1
+  Recovery reads the write records (STORE-16). After recovering the active runs, startup restores the
+  project files whose last participating run ended during downtime and retries restores that failed.
+  A failed restore keeps its record. If the retry fails, `Entries::warn_failed_restore` saves a private copy
+  of the original bytes and makes the warning available to the local Terminal hello (DAPI-8). Active runs
+  keep their entries until they end.
+  A workspace plugin Facade Framework 0.0.1
   placed goes only after the last recovered run using it ends, and only when its ownership record
   and current files still match.
   A run-owned workspace file has
@@ -321,8 +324,14 @@ Records owns agent numbers, default names and target lookup within the caller's 
   reachable machines as a probing `list`. The lookup probes saved routes without waking them and
   includes ended records. When it finds nothing, the not-found error lists the sleeping and
   unreachable machines it did not search in its `machines` detail and message. A numbered address with a machine goes directly to that machine.
-- `list_row` projects the shared `AgentListEntry`. Its public row contains the canonical address,
-  name, kind, state, CLI, title, folder and latest start time. Shell, MCP and the editor use that row.
+- The daemon reads the selected local agents' launch details together for a roster, a lookup,
+  an initial agent watch or a resume list. One statement and one acquisition of the Store
+  connection lock cover the projection, and an empty selection skips that read. Every row in
+  the projection uses its own committed details from that statement, including the session name.
+  All rows of a holder use the same machine selector. (DAPI-11, DAPI-13, DAPI-17, DAPI-22)
+- `list_row_with_session` projects the shared `AgentListEntry`. Its public row contains the canonical
+  address, name, kind, state, CLI, title, session name, folder and latest start time. Shell, MCP
+  and the editor use that row.
 
 ### windows and locations
 
@@ -341,6 +350,12 @@ The network owns machine handshakes, routes, forwarded calls and saved SSH trans
 the local machine and observes the table from each authenticated session. At startup it restores
 saved connections and remembered routes. An operation dials on demand and concurrent requests for
 the same saved connection share its attempt slot. A passive probe uses `--no-start` at each hop.
+
+Each route publication includes the online peer rows, remembered paths and any retirements from the same
+topology. A peer's validated, complete table can disprove an exact edge from that peer when it is directly
+authenticated and has neither a live direct session nor a saved connection to the next machine ID. Missing
+or incomplete tables leave the cached path available. The daemon refreshes remembered paths, names and
+contact times and applies retirements in one Store transaction (NET-4, STORE-2).
 
 A saved Unix command login can carry the bootstrap and the first v1 frames together. Both peers still
 reserve the identities and confirm their initial tables before activating the link. After a verified
@@ -372,8 +387,12 @@ for more than a failed attempt retries with the strongest attempt still waiting.
 
 A saved connection without a live session or an observed failure is `Disconnected`. Exit 3 from a
 no-start probe or an authenticated idle-exit notice records `Sleeping` in memory. SSH login and
-transport failures have distinct states. Queries report their own outcomes, including the hop that
-failed. An idle session can close while its saved connection remains available for a later call.
+transport failures have distinct states. The SSH reader classifies native diagnostics into fixed causes. Saved
+attempts give each waiter the cause. `Network::saved_failed` prepares the local person's diagnostic for the waiter
+and machine list. It uses the saved machine name and SSH address and adds the cause, deadline and repair guidance
+that apply to the failed login or missing Facade Framework reply. A forwarded failure also identifies the saved hop
+(NET-4, NET-15, SEC-13).
+An idle session can close while its saved connection remains available for a later call.
 
 Explicit temporary SSH connect keeps work on both daemons. Calls and live terminal watches hold each
 participating session, including the forwarding hops. Machine table sync over an open session
@@ -389,6 +408,12 @@ The session releases its background agents watch after reading or queuing its fi
 with a 500 ms grace from activation (NET-55). The watch uses the same selected peer for the wait and
 the request. The editor's remote view is pending until the complete holder snapshot arrives (DAPI-19).
 
+Each remote subscription keeps the holder's current address selector alongside its cached records. A
+topology publication updates the selector and the cached addresses together. An existing subscription
+can publish the refreshed records with `machine_state` over the same route. The local `agents` watch
+checks its own selector when the machine view changes and publishes the affected local records with
+`updated` (LIFE-2, DAPI-19).
+
 On a foreground SSH reconnect, publish the newly authenticated route immediately. Remove older
 links to the same peer boot with the same local SSH destination, arguments and home from route
 selection while a passive request verifies each earlier stream. Each link can supply routes again
@@ -397,8 +422,8 @@ available throughout.
 
 ### guests
 
-The relay boundary uses its socket peer PID and process birth. A relay joins as a Guest on its first
-tool call when it cannot establish a current managed run. The daemon commits its ID and this machine's
+The relay boundary uses its socket peer PID and process birth. A relay on its first connection joins
+as a Guest on its first tool call when it cannot establish a current managed run. The daemon commits its ID and this machine's
 YOLO snapshot before publishing it. It keeps the relay's environment for a Guest's starts and uses the
 running machine's login home when that Guest supplies no folder.
 When Oh My Pi's project relay joins as a Guest, and when it cannot find the original message for a
@@ -408,6 +433,21 @@ Guest relay must descend from a verified live Oh My Pi run in the same project.
 A surviving relay keeps its Guest ID and inbox across takeover. A sufficiently old record that lacks
 the YOLO snapshot takes the machine's migration-time setting once. A Guest's exit closes its online
 record and retires its inbox. Its sends use the same creation-tree and delivery rules as managed Agents.
+
+### native relay bindings
+
+`relays.rs` checks the live ancestry and session on a native relay's calls. `store/native_relays.rs`
+commits its first verified actor by the relay's scoped process identity. The saved row holds the
+agent ID and CLI process identity across daemon replacements. Reconnect reads one indexed binding and
+verifies the original run. On an established connection the relay verifies the live run directly
+without looking up its binding again (SEC-25, MCP-4).
+
+During schema 8 recovery, `recovery.rs` indexes committed native runs whose process identity agrees
+with the keeper and predates the saved migration cutoff. An unknown reconnect from before that cutoff
+checks the index by its live ancestor identities. Its rule still determines the exact parent, host
+executables and session evidence. After proof the daemon commits the same durable binding used for
+new native relays. The sweep releases rows for ended relay processes without retiring a live relay's
+binding when its managed run ends (STORE-13).
 
 ### lifecycle
 
@@ -565,8 +605,13 @@ wakes the reachable machines without installing and adds available CLI names on 
 deadline. The roster answers two seconds before the tool's time with the machines that answered. Waking stops one
 second before that, leaving awake machines time to send their records; a machine still waking is reported as not
 answering in time.
-Local Managed discovery uses the verified run environment and working directory. Guest discovery and remote
-discovery use the target login context. Local Guest start still validates its authenticated relay environment.
+Local managed discovery uses the verified run environment and working directory. Guest discovery and remote
+discovery use the target login context. On Unix, `command_line/login_inventory.rs` shares one in-memory
+login environment and home per executing daemon. The first lookup waits for a shared login read. Later lookups
+use the snapshot and start at most one background refresh, on the first lookup at least one second after a
+read completes. A failed read retains the last good snapshot and supplies the existing lookup error until a read
+succeeds. Each CLI lookup checks current settings and executable files. Windows uses the daemon's environment.
+Launch and resume resolve their own context. Local Guest start validates its authenticated relay environment.
 
 `start_agent` returns the agent's address, name, folder and machine ID. If the first prompt fails
 while the caller's inbox is available, the notice uses the message number reserved by the daemon's

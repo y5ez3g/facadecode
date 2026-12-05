@@ -13,7 +13,7 @@ mod topology;
 mod wake;
 mod wire;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 use facade_base::api_v1::daemon::{
     self, AdvertiseParams, AgentRef, AgentTarget, AttachBinding, Caller, ClientKind,
     ConnectFailedParams, ConnectedMachine, ConnectedParams, ConnectionKind, DaemonCall,
-    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams,
+    DaemonWatch, ForwardParams, ForwardRequest, MachineInfo, MachineSleepingParams, MachineState,
     MachineTransport, ResumeTarget, StopSelection, methods,
 };
 use facade_base::api_v1::{
@@ -153,12 +153,24 @@ pub(crate) enum Event {
     },
     RoutesChanged {
         machines: Vec<MachineInfo>,
+        remembered_routes: BTreeMap<String, Vec<String>>,
+        retired_routes: Vec<String>,
     },
+}
+
+/// Whether a query across machines selected this one solely from a remembered path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueryRoute {
+    Current,
+    Remembered,
 }
 
 pub(crate) struct TargetRequest {
     pub(crate) forward: ForwardParams,
+    pub(crate) arrived: Instant,
+    pub(crate) deadline: Deadline,
     pub(crate) cancelled: watch::Receiver<bool>,
+    pub(crate) progress: Option<crate::service::CallProgress>,
     pub(crate) reply: oneshot::Sender<TargetReply>,
 }
 
@@ -257,6 +269,26 @@ impl Network {
     /// The live table with local SSH details for caller-specific filtering.
     pub(crate) fn machines(&self) -> Vec<MachineInfo> {
         self.0.state.lock().unwrap().machines()
+    }
+
+    /// SEC-13. The local person's roster includes saved destinations and repair guidance.
+    pub(crate) fn machines_for_person(&self) -> Vec<MachineInfo> {
+        let state = self.0.state.lock().unwrap();
+        let mut machines = state.machines();
+        for row in &mut machines {
+            if matches!(
+                row.state,
+                MachineState::Unreachable | MachineState::SshInteractionRequired
+            ) && let Some(message) = state
+                .saved
+                .get(&row.machine_id)
+                .and_then(|saved| saved.failure.as_ref())
+                .and_then(ssh::FailedAttempt::person_diagnostic)
+            {
+                row.ssh_error = Some(message);
+            }
+        }
+        machines
     }
 
     pub(crate) fn rename_local(&self, name: String) {
@@ -364,8 +396,18 @@ impl Network {
     pub(crate) async fn call_with_receipt(
         &self,
         target: &str,
+        forward: ForwardParams,
+        deadline: Deadline,
+    ) -> Result<(Value, SystemTime), RequestFailure> {
+        self.call_reporting(target, forward, deadline, None).await
+    }
+
+    pub(crate) async fn call_reporting(
+        &self,
+        target: &str,
         mut forward: ForwardParams,
         deadline: Deadline,
+        progress: Option<crate::service::CallProgress>,
     ) -> Result<(Value, SystemTime), RequestFailure> {
         if !matches!(&forward.request, ForwardRequest::Call(_)) {
             return Err(RequestFailure::Failed(
@@ -377,7 +419,7 @@ impl Network {
             .peer_for_forward(target, &mut forward)
             .map_err(RequestFailure::Unreachable)?;
         match peer
-            .request(forward, deadline, identity)
+            .request_reporting(forward, deadline, identity, progress)
             .map_err(RequestFailure::Unreachable)?
             .answer(deadline)
             .await?
@@ -484,9 +526,10 @@ impl Network {
         &self,
         source: SessionId,
         mut forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         let identity = {
             let state = self.0.state.lock().unwrap();
@@ -531,6 +574,10 @@ impl Network {
         };
         let route_attempt = validate_request(&forward, &identity.machine_id)?;
 
+        let (resize_route, progress) = match route {
+            session::RequestRoute::Ordinary(queued) => (None, queued),
+            session::RequestRoute::Resize(route) => (route, None),
+        };
         if forward.route.len() > 1 {
             forward.route.remove(0);
             if let Some(route) = resize_route {
@@ -539,7 +586,7 @@ impl Network {
             let next = &forward.route[0];
             if let Some(attempt) = route_attempt {
                 tokio::select! {
-                    result = self.open_saved_hop(next, attempt.passing_through()) => result?,
+                    result = self.open_saved_hop(next, attempt.passing_through(), &forward.caller) => result?,
                     () = session::expires(deadline) => return Err(wire::unavailable(
                         identity, ExecutionOutcome::NotExecuted, wire::TIMEOUT_BEFORE_TARGET,
                     )),
@@ -558,7 +605,7 @@ impl Network {
                         )
                     })?
             };
-            let mut pending = peer.request(forward, deadline, identity)?;
+            let mut pending = peer.request_reporting(forward, deadline, identity, progress)?;
             let response = pending.answer(deadline).await?;
             return Ok(Delivery::Relayed(pending, response));
         }
@@ -582,7 +629,10 @@ impl Network {
         let dispatched = self.0.dispatch_target.get().is_some_and(|dispatch| {
             dispatch(TargetRequest {
                 forward,
+                arrived,
+                deadline,
                 cancelled,
+                progress,
                 reply,
             })
         });
@@ -778,12 +828,13 @@ impl SessionHandler for SessionHandle {
     async fn receive(
         &self,
         forward: ForwardParams,
+        arrived: Instant,
         deadline: Deadline,
         cancelled: watch::Receiver<bool>,
-        resize_route: Option<&WatchRoute>,
+        route: session::RequestRoute<'_>,
     ) -> Result<Delivery, ErrorBody> {
         self.network
-            .receive(self.source, forward, deadline, cancelled, resize_route)
+            .receive(self.source, forward, arrived, deadline, cancelled, route)
             .await
     }
 }

@@ -613,6 +613,7 @@ fn a_stopped_cli_is_still_running_and_a_stop_ends_it() {
     );
     resume_process(agent.pid);
     home.run_facade_ok(&["stop", "w1"]);
+    home.wait_for_agent_end("w1");
     let record = home.agent_from_watch("w1").unwrap();
     assert_eq!(record["process"], "ended");
     assert_ne!(record["exit"]["signal"], "SIGSTOP", "{record}");

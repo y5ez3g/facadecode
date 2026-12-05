@@ -1,6 +1,7 @@
 {
 	"the previous start could not be confirmed": "the previous start could not be confirmed",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0} is no longer running. Start a new agent or resume a previous session.",
+	"Waiting to start: this machine is already starting {0} agents.": "Waiting to start: this machine is already starting {0} agents.",
 	"the workspace closed before Facade Code could reconnect": "the workspace closed before Facade Code could reconnect",
 	"no saved session was found": "no saved session was found",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.",

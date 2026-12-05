@@ -1,5 +1,6 @@
 //! Authorizes machine streams and applies local machine operations.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use facade_base::address::{
@@ -11,7 +12,7 @@ use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::sockets::{ServerReader, ServerWriter};
-use facade_base::ssh::parse_ssh_destination;
+use facade_base::ssh::{AuthorizationRequiresAdministrator, parse_ssh_destination};
 use facade_base::{
     model::agent::AgentRef,
     model::machine::{MachineIdentity, MachineQueryStatus},
@@ -25,11 +26,47 @@ use crate::network::{Event, FrontConnection, MachineGreeting, is_uuid_v4};
 use crate::network_operations::{machine_query_failure, machine_query_result, machine_selector};
 use crate::records::root_of;
 use crate::server::Client;
+use crate::store::MachineObservation;
 use crate::{Daemon, SavedConnection, SavedSsh, blocking_in_place};
+
+/// The agent addresses in one machine view, with a selector shared by all rows of a holder.
+pub(crate) struct AgentAddresses {
+    visible: Vec<MachineIdentity>,
+    selectors: HashMap<String, String>,
+}
+
+impl AgentAddresses {
+    pub(crate) fn address(
+        &mut self,
+        machine_id: &str,
+        agent_id: &str,
+    ) -> Result<String, ErrorBody> {
+        if let Some(selector) = self.selectors.get(machine_id) {
+            return Ok(addresses::format_agent_address(agent_id, selector));
+        }
+        Ok(addresses::format_agent_address(
+            agent_id,
+            &self.selector(machine_id)?,
+        ))
+    }
+
+    pub(crate) fn selector(&mut self, machine_id: &str) -> Result<String, ErrorBody> {
+        let selector = machine_address_part(machine_id, &self.visible)?;
+        self.selectors
+            .insert(machine_id.to_owned(), selector.clone());
+        Ok(selector)
+    }
+}
 
 pub(crate) enum MachineStream {
     Incoming(MachineGreeting, WorkGuard),
     Foreground(FrontConnection, WorkGuard),
+}
+
+pub(crate) enum AuthorizationRevocation {
+    Complete,
+    RequiresAdministrator,
+    Failed,
 }
 
 pub(crate) fn agent_caller(info: &ManagedAgent) -> wire::Caller {
@@ -46,20 +83,28 @@ pub(crate) async fn follow_network(
 ) {
     while let Some(event) = events.recv().await {
         match event {
-            Event::RoutesChanged { machines } => {
-                for row in machines
+            Event::RoutesChanged {
+                machines,
+                remembered_routes,
+                retired_routes,
+            } => {
+                let observations = machines
                     .iter()
                     .filter(|row| row.machine_id != daemon.machine_id && row.route.is_some())
-                {
-                    if let Err(error) = blocking_in_place(|| {
-                        daemon.store.remember_machine(&row.machine_id, &row.name)?;
-                        if let Some(route) = daemon.network.remembered_route(&row.machine_id) {
-                            daemon.store.remember_route(&row.machine_id, &route)?;
-                        }
-                        Ok::<_, anyhow::Error>(())
-                    }) {
-                        crate::log("warn", &format!("could not save a machine name: {error:#}"));
-                    }
+                    .map(|row| MachineObservation {
+                        machine_id: &row.machine_id,
+                        name: &row.name,
+                        remembered_route: remembered_routes.get(&row.machine_id).map(Vec::as_slice),
+                    });
+                if let Err(error) = blocking_in_place(|| {
+                    daemon
+                        .store
+                        .remember_topology(observations, &retired_routes)
+                }) {
+                    crate::log(
+                        "warn",
+                        &format!("could not save the machine topology: {error:#}"),
+                    );
                 }
                 daemon.follow_remote_agents(&machines);
                 daemon.publish_machine_table();
@@ -135,6 +180,7 @@ impl Daemon {
                 keeper: None,
                 topics: wire::topic_names(wire::ClientKind::Machine),
                 ops: wire::operation_names(wire::ClientKind::Machine),
+                project_restore_warnings: Vec::new(),
             },
             MachineStream::Incoming(greeting, self.hold_machine_handoff()?),
         ))
@@ -352,9 +398,20 @@ impl Daemon {
     }
 
     pub(crate) fn public_machines(&self) -> Result<Vec<wire::MachineInfo>, ErrorBody> {
+        self.machine_roster(false)
+    }
+
+    pub(crate) fn machine_roster(
+        &self,
+        disclose_ssh: bool,
+    ) -> Result<Vec<wire::MachineInfo>, ErrorBody> {
         let last_contact =
             blocking_in_place(|| self.store.machine_last_seen()).map_err(ErrorBody::internal)?;
-        let mut rows = self.network.machines();
+        let mut rows = if disclose_ssh {
+            self.network.machines_for_person()
+        } else {
+            self.network.machines()
+        };
         let visible = identities(&rows);
         for row in &mut rows {
             row.selector = machine_address_part(&row.machine_id, &visible)?;
@@ -367,6 +424,13 @@ impl Daemon {
 
     pub(crate) fn machine_identities(&self) -> Result<Vec<MachineIdentity>, ErrorBody> {
         Ok(identities(&self.network.machines()))
+    }
+
+    pub(crate) fn agent_addresses(&self) -> Result<AgentAddresses, ErrorBody> {
+        Ok(AgentAddresses {
+            visible: self.machine_identities()?,
+            selectors: HashMap::new(),
+        })
     }
 
     pub(crate) fn machine_address_part(&self, machine_id: &str) -> Result<String, ErrorBody> {
@@ -527,7 +591,7 @@ impl Daemon {
     pub(crate) async fn remove_machine(
         &self,
         args: wire::MachineRemoveArgs,
-    ) -> Result<wire::MachineRemoveResult, ErrorBody> {
+    ) -> Result<(wire::MachineRemoveResult, AuthorizationRevocation), ErrorBody> {
         let _changing = self.machine_changes.lock().await;
         let (id, name, known) = if let Some(id) = args.expected_machine_id {
             if !is_uuid_v4(&id) {
@@ -570,7 +634,7 @@ impl Daemon {
         if saved.is_some() {
             self.network.remove_saved(machine_id);
         }
-        self.revoke_ssh_authorization(machine_id, &name);
+        let authorization = self.revoke_ssh_authorization(machine_id, &name);
         let route = self
             .network
             .machines()
@@ -582,7 +646,7 @@ impl Daemon {
             .filter(|route| route.len() > 1)
             .and_then(|route| self.machine_address_part(&route[0]).ok());
         self.publish_machine_table();
-        Ok(wire::MachineRemoveResult {
+        let removed = wire::MachineRemoveResult {
             machine_id: id.clone(),
             name: Some(name),
             transport: saved.map(|saved| wire::SshTransport {
@@ -592,14 +656,14 @@ impl Daemon {
             }),
             reachable,
             via,
-        })
+        };
+        Ok((removed, authorization))
     }
 
     /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
-    /// file's own lock, replacing the file whole with its permissions kept. Where the daemon
-    /// cannot write it, as a Windows Administrators file it is not elevated for, it logs why; the
-    /// Shell's remove then tries again and says what to do.
-    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) {
+    /// file's own lock, replacing the file whole with its permissions kept. An Administrators file
+    /// that requires elevation reports that separately from other failures (SEC-33).
+    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> AuthorizationRevocation {
         let revoked = blocking_in_place(|| {
             let file = facade_base::ssh::authorization_file()?;
             let revoked = file.revoke_peer(machine_id)?;
@@ -614,13 +678,21 @@ impl Daemon {
                 ),
             ),
             Ok((false, _)) => {}
-            Err(error) => crate::log(
-                "warn",
-                &format!(
-                    "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
-                ),
-            ),
+            Err(error) => {
+                crate::log(
+                    "warn",
+                    &format!(
+                        "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
+                    ),
+                );
+                return if error.is::<AuthorizationRequiresAdministrator>() {
+                    AuthorizationRevocation::RequiresAdministrator
+                } else {
+                    AuthorizationRevocation::Failed
+                };
+            }
         }
+        AuthorizationRevocation::Complete
     }
 
     pub(crate) async fn rename_local_machine(
@@ -692,7 +764,7 @@ pub(crate) fn machine_address_part(
     })
 }
 
-fn identities(rows: &[wire::MachineInfo]) -> Vec<MachineIdentity> {
+pub(crate) fn identities(rows: &[wire::MachineInfo]) -> Vec<MachineIdentity> {
     rows.iter()
         .map(|row| MachineIdentity {
             machine_id: row.machine_id.clone(),

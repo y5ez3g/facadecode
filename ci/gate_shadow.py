@@ -58,8 +58,6 @@ def select_workflows(paths):
         return 'expanded', PRODUCTS, tuple(REQUIRED)
 
     products = affected_products(paths)
-    if 'extension/src/schema/protocol.ts' in paths:
-        products = PRODUCTS
     if not products:
         catalog = any(path == 'docs/process/ci-acceptance.md'
                       or path.startswith(('framework/', 'extension/', 'docs/framework/', 'docs/extension/'))

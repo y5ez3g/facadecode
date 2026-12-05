@@ -420,6 +420,61 @@ pub enum StopOutcome {
     Skipped,
 }
 
+/// DAPI-21: The complete admission result, including exits already confirmed by older peers.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct BatchStopAccepted {
+    pub items: Vec<StopAcceptedItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machines: Option<Vec<MachineQuery>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct StopAcceptedItem {
+    #[serde(deserialize_with = "stop_result_target")]
+    #[schemars(schema_with = "stop_result_target_schema")]
+    pub target: AgentTarget,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentLabel>,
+    #[serde(flatten)]
+    pub outcome: StopAcceptance,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum StopAcceptance {
+    Accepted,
+    Ended { exit: ProcessExit },
+    Failed { error: ErrorBody },
+    Skipped,
+}
+
+impl From<StopItem> for StopAcceptedItem {
+    fn from(item: StopItem) -> Self {
+        Self {
+            target: item.target,
+            agent: item.agent,
+            outcome: match item.outcome {
+                StopOutcome::Stopped { exit } => StopAcceptance::Ended { exit },
+                StopOutcome::Failed { error } => StopAcceptance::Failed { error },
+                StopOutcome::Skipped => StopAcceptance::Skipped,
+            },
+        }
+    }
+}
+
+impl From<BatchStopResult> for BatchStopAccepted {
+    fn from(result: BatchStopResult) -> Self {
+        Self {
+            items: result
+                .items
+                .into_iter()
+                .map(StopAcceptedItem::from)
+                .collect(),
+            machines: result.machines,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StartArgs {
@@ -752,6 +807,9 @@ pub struct AgentLookupCandidate {
     pub has_rule: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
+    /// DAPI-11, DAPI-13: The holder has accepted a stop of this run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_pending: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

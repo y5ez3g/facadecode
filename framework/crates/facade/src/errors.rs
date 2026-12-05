@@ -8,7 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use facade_base::address::selector::format_message_address;
+use facade_base::address::selector::{
+    AgentAddress, AgentKey, format_message_address, parse_agent_address,
+};
 use facade_base::address::{default_machine_name, short_machine_id};
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
@@ -653,6 +655,26 @@ fn agent_failure(
         .into();
     }
     if let [agent] = agents {
+        if matches!(command, AgentCommand::Resume)
+            && reason == "unavailable"
+            && agent.kind == AgentKind::Managed
+            && agent.state != AgentState::Ended
+            && detail::<bool>(body, "stop_pending") == Some(true)
+            && let Ok(
+                AgentAddress::Local(AgentKey::Number(number))
+                | AgentAddress::Qualified {
+                    agent: AgentKey::Number(number),
+                    ..
+                },
+            ) = parse_agent_address(input)
+            && number == agent.reference.agent_id
+        {
+            return Problem::Operation(format!(
+                "{} is stopping. Try again after the CLI exits.",
+                label(agent)
+            ))
+            .into();
+        }
         if matches!(command, AgentCommand::Stop)
             && detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
         {
@@ -722,7 +744,7 @@ fn agent_refusal(
         (AgentCommand::Stop, "ended") => {
             return Some(already_stopped(&target, address, agent.resumable));
         }
-        (AgentCommand::Send, "ended") if agent.state == AgentState::Ended => {
+        (AgentCommand::Send, "ended") if agent.kind == AgentKind::Managed => {
             return Some(stopped_send(&target, address, agent.resumable));
         }
         (AgentCommand::Type, "ended") => {
@@ -887,6 +909,11 @@ pub(crate) fn send_failed(
             return Problem::Operation(message).into();
         }
     }
+    // SHELL-17. The Shell's local deadline gives no receipt for the send.
+    let local_timeout = body.is_none()
+        && error
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut);
     if matches!(wait_for, SendWait::Inbox) {
         let receipt_unknown = match body {
             Some(body) => {
@@ -894,12 +921,7 @@ pub(crate) fn send_failed(
                     && detail(body, "execution") == Some(ExecutionOutcome::OutcomeUnknown)
                     && detail::<MessageRef>(body, "message_ref").is_none()
             }
-            None => {
-                error.is::<Cut>()
-                    || error
-                        .downcast_ref::<io::Error>()
-                        .is_some_and(|error| error.kind() == io::ErrorKind::TimedOut)
-            }
+            None => error.is::<Cut>() || local_timeout,
         };
         if receipt_unknown {
             let target = single_line(input);
@@ -908,6 +930,24 @@ pub(crate) fn send_failed(
             ))
             .into();
         }
+    } else if local_timeout {
+        let target = single_line(input);
+        let awaited = if matches!(wait_for, SendWait::Result) {
+            "a reply"
+        } else {
+            "delivery confirmation"
+        };
+        let words = ["facade", "screen", "--", input].map(str::to_owned);
+        let check = match repair_command(&words) {
+            Ok(command) => format!("For a managed agent, check the terminal with '{command}'."),
+            Err(_) => "For a managed agent, run 'facade screen' with the same recipient.".into(),
+        };
+        return Problem::Operation(format!(
+            "The send to {target} timed out while waiting for {awaited}.\n\
+             The message may never have been saved to the inbox, may still be queued, or may already have been delivered.\n\
+             {check} Confirm with the recipient before resending."
+        ))
+        .into();
     }
     agent_failed(AgentCommand::Send, input, error)
 }
@@ -1061,9 +1101,13 @@ pub(crate) fn about_machine(machine: &str, error: anyhow::Error) -> anyhow::Erro
             }
         }
         "ssh_interaction_required" => {
-            let Some(repair) = detail(body, "command") else {
+            let Some(repair) = detail::<Vec<String>>(body, "command") else {
                 return error;
             };
+            // NET-14, SEC-13. A saved login can name the repair command without replaying its options.
+            if repair == ["facade", "machine", "add"] {
+                return Problem::Operation(body.message.clone()).into();
+            }
             Problem::SshLogin {
                 machine: machine.to_owned(),
                 repair,

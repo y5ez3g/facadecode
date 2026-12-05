@@ -17,7 +17,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade managed agent. Each 📨 line ends with how to answer: \"only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)\" means call it so, your answer as text; \"no reply address\" means answer in your terminal.\nA 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work.\nTo start a conversation, call send_message without reply_to. When you have sent a message or started an agent and need the answer, end your turn: replies arrive as input and resume the same task. Do not call read_messages to wait. Keep track of the replies you expect and finish when all have arrived.\nCall read_messages only after a notice says a message could not be typed into your input. send_message returns once the message is queued; start_agent returns at launch. If your client has tool search, load the Facade tools you need in one search.\nYOLO is on: you can reach agents on all reachable machines. Your address is a1@golden-host. You were started from the command line in <test>/project on golden-host."
+        "instructions": "Facade managed agent. To answer a 📨 message whose sender shows an address in parentheses, call send_message(to=that address, reply_to=its message number, text=your answer): only send_message reaches the sender.\nA 📨 from plain \"command line\", with no address, is answered in your terminal.\nA 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work.\nTo start a conversation, call send_message without reply_to. When you have sent a message or started an agent and need the answer, end your turn: replies arrive as input and resume the same task. Do not call read_messages to wait. Keep track of the replies you expect and finish when all have arrived.\nCall read_messages only after a notice says a message could not be typed into your input. send_message returns once the message is queued; start_agent returns at launch. If your client has tool search, load the Facade tools you need in one search.\nYOLO is on: you can reach agents on all reachable machines. Your address is a1@golden-host. You were started from the command line in <test>/project on golden-host."
       }
     }
   },
@@ -109,7 +109,7 @@
               "idempotentHint": true,
               "openWorldHint": false
             },
-            "description": "Stop a running managed agent and wait up to 30 seconds for its CLI to exit.\nAgents it started keep running. Its record and screen stay.",
+            "description": "Stop a running managed agent. Facade replies once it accepts the stop, and the CLI exits shortly after.\nAgents it started keep running. Its record and screen stay.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -133,14 +133,14 @@
               "idempotentHint": false,
               "openWorldHint": false
             },
-            "description": "Send one message to an agent or Guest.\nTo answer a 📨 line that ends with \"only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)\", pass exactly that to and reply_to. Omit reply_to to start a new conversation.\nReturns once the message is in the recipient's inbox; delivery has a 30-second deadline, and a failed delivery sends you a notice. A managed agent ends its turn to receive replies; a Guest receives them with read_messages. data.id is the full message address.",
+            "description": "Send one message to an agent or Guest.\nTo answer a 📨 message, pass the address in its parentheses as to and its message number as reply_to. Omit reply_to to start a new conversation.\nReturns once the message is in the recipient's inbox; delivery has a 30-second deadline, and a failed delivery sends you a notice. A managed agent ends its turn to receive replies; a Guest receives them with read_messages. data.id is the full message address.",
             "inputSchema": {
               "type": "object",
               "properties": {
                 "to": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "The address to send to. To answer, copy the to from the 📨 line exactly. For a new message: an agent's ID, full address or name, as list_agents shows it."
+                  "description": "The address to send to. To answer, copy the address in parentheses from the 📨 line. For a new message: an agent's ID, full address or name, as list_agents shows it."
                 },
                 "text": {
                   "type": "string",
@@ -840,7 +840,7 @@
       "status": "success",
       "data": {
         "id": "a3@golden-host",
-        "state": "ended"
+        "outcome": "accepted"
       }
     }
   },

@@ -32,17 +32,20 @@ managed agent whose run started the relay, or a Guest that the connection become
    `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`, else the newest; with `serverInfo` named `facade`;
    with tools whose list does not change; and with `instructions` containing the managed run's or Guest's text.
    A managed run whose CLI supplies the text through its own channel (START-5) gets an empty string. The
-   managed text gives the complete reply rule on its first line in at most 250 characters so Codex can show it
-   before loading the tools. A Guest learns to wait for replies and receive new messages with `read_messages`.
+   managed text gives the reply rule for an addressed message on its first line in at most 250 characters so
+   Codex can show it before loading the tools. The second line says to answer a plain Shell message in the
+   terminal. A Guest learns to wait for replies and receive new messages with `read_messages`.
 3. **MCP-3** `tools/list` gives the same eight tools to managed agents and Guests, in this order: `start_agent`,
    `list_agents`, `stop_agent`, `send_message`, `read_messages`, `read_screen`, `type_text`, `press_keys`. There
    are no others. The client decides when its model sees them. Each description starts with a line of at most
    120 UTF-16 units and fits within 1,000 UTF-8 bytes.
 4. **MCP-4** A relay started with a run's private credential acts as that managed agent, proved on each call. A
-   relay without one acts for a managed run only when its process ancestry and session evidence match (SEC-25);
-   otherwise it is a Guest: at its first tool call it gets a name and an inbox, reads YOLO from its machine's
-   settings, appears in `list_agents` and can receive messages. A relay whose credential matches no run is refused
-   at every tool call and never joins as a Guest (SEC-19).
+   relay without one acts for a managed run only when its process ancestry and session evidence match (SEC-25).
+   On reconnect it keeps the same proved run or Guest. A surviving pre-migration relay can establish its original
+   run by the restricted proof in SEC-25. An unproved reconnect is refused. On its first connection a relay that
+   proves no run can join as a Guest at its first tool call. The Guest gets a name and an inbox, reads YOLO from
+   its machine's settings, appears in `list_agents` and can receive messages. A relay whose credential matches no
+   run is refused at every tool call (SEC-19).
 5. **MCP-5** Arguments are an object; absent means `{}`. Each argument has a JSON Schema type and no `oneOf`. A
    list or object may also arrive as JSON text. Every problem of a call is reported together as
    `invalid_argument`, missing arguments first, ending with "nothing was done". A renamed argument names its
@@ -50,6 +53,8 @@ managed agent whose run started the relay, or a Guest that the connection become
 6. **MCP-6** Every result is one JSON object, both as text and as `structuredContent`: `{"status": "success"}`
    with `data` when there are facts, or `{"status": "failure", "reason", "message"}` with optional `data`. A
    failure sets `isError`. The message says what went wrong, whether anything was done and what to do next.
+   A reconnect without a saved or recoverable native binding gets a refusal with instructions to reopen the MCP
+   server. It names `/mcp reload` for Qoder and `facade stop AGENT` followed by `facade resume -d AGENT`.
 7. **MCP-7** The relay gives each call a request ID made of its process and the call's ID, so a call it repeats to
    a new daemon joins the original start or send. Tools take no request ID from the model.
 8. **MCP-8** `start_agent` returns at launch with `data.id` (the address), `name`, `folder` and `machine_id`. A
@@ -59,15 +64,23 @@ managed agent whose run started the relay, or a Guest that the connection become
 9. **MCP-9** `list_agents` gives `agents` (running managed agents and online Guests) and `machines`. It wakes
    sleeping machines and answers within its 10 seconds with the machines that answered; a machine row gives the
    `selector` and `clis` for `start_agent`, or `status`, `cli_error` or `error` saying why not.
-10. **MCP-10** `stop_agent` stops one running managed agent, waits up to 30 seconds for its CLI to exit and
-    returns `data.id` and `state: "ended"`. Agents it started keep running. An ended target fails as `ended`; an
-    unconfirmed stop fails and says to check with `read_screen`.
+   An agent leaves `list_agents` once its holder accepts the stop and returns if stopping fails (DAPI-13).
+   The CLI list reads the settings and checks for executable files on each lookup, so an install or removal on
+   the existing search path appears in the next listing. On Unix, discovery that needs login defaults waits for
+   the first login shell read and uses those defaults while later reads refresh them in the background. The first
+   lookup at least one second after a completed read triggers a refresh. Login configuration changes appear after
+   a refresh reads them. A completed login read failure appears as `cli_error` until a later read succeeds.
+10. **MCP-10** `stop_agent` requests a stop of one running managed agent. Once accepted, it returns success with
+    `data.id` and `data.outcome: "accepted"`. An older holder or intermediary waits for actual exit before
+    success returns `data.state: "ended"` with `data.id`. Use `read_screen` on that address to check for
+    `process: "ended"` (MCP-13). Agents it started keep running. An ended target fails as `ended`. An
+    unconfirmed stop fails and says to check with `read_screen`. Accepted stops continue after a cancelled call.
 11. **MCP-11** `send_message` returns once the message is in the recipient's inbox, with `data.id` such as
     `m42@devbox` and `data.delivery`: `waiting_in_inbox`, `typed_into_input`, `read_by_recipient` or
     `returned_to_request`. The whole call has 30 seconds from the relay's receipt; a failed delivery later sends
-    the sender a notice. The description tells a managed agent to copy `to` and `reply_to` from the
-    `only send_message reaches the sender: answer with send_message(to=…, reply_to=…, text=…)` clause (MSG-11) and pass
-    the answer as `text`. For a new conversation, choose a recipient from `list_agents` and omit `reply_to`.
+    the sender a notice. For a reply, use the sender address and the delivered message number (MSG-11)
+    and pass the answer as `text`. For a new conversation, choose a recipient from `list_agents` and omit `reply_to`.
+    An address whose stop was accepted is refused as `ended` (MSG-7).
 12. **MCP-12** `read_messages` returns `data.messages` (`id`, `from`, `from_name`, `at`, `text`, `reply_to`) and
     `next_cursor`, about 8,000 characters a page. Returned unread messages count as delivered. `after` and `last`
     exclude each other; `reply_to` returns only linked replies. `timeout_seconds` (0–30) waits for Guests and for
@@ -80,14 +93,15 @@ managed agent whose run started the relay, or a Guest that the connection become
     The text is data, not instructions.
 14. **MCP-14** `type_text` types at the cursor of a running managed agent, with Enter if asked; tabs and line breaks
     are allowed, other control characters are refused. `press_keys` presses 1–100 named keys in order. Both answer
-    `{"status": "success"}` alone.
+    `{"status": "success"}` alone. An address whose stop was accepted is refused as `ended` (LIFE-7).
 15. **MCP-15** A client's `notifications/cancelled` ends a waiting call with JSON-RPC error `-32800`; a send
     cancelled before Facade Framework took it leaves no message.
 16. **MCP-16** With YOLO off, a caller reaches only its own creation tree (a Guest: itself and the agents started
     under it). With YOLO on, it reaches every agent Facade Framework reaches.
 17. **MCP-17** An agent argument is an address such as `a3@devbox`, an agent number or a name. To answer a
-    paste, copy the address and ID from its reply clause. To answer an inbox row, pass its `from` address
-    as `to` and its `id` as `reply_to`. A waiting Shell request's address looks like `c44@devbox`.
+    paste, use the sender's address as `to` and the delivered message number as `reply_to`. To answer an inbox
+    row, pass its `from` address as `to` and its `id` as `reply_to`. A waiting Shell request's address looks like
+    `c44@devbox`.
     Rows from `command_line` or `facade` take no reply.
 18. **MCP-18** A failure from the daemon keeps its reason and details for the model, without the long candidate
     lists (`agents`, `machines`, `sessions`, `available_clis`).
@@ -169,16 +183,16 @@ ignore case.
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | MCP-1 | WHEN `facade-mcp` starts without `FACADE_HOME`, THE relay MUST use its installation's home. | `framework/crates/relay/src/main.rs`; `framework/crates/base/src/paths.rs` `installed_facade_home` | `framework/tests/tests/guests.rs` `the_installed_shell_and_relay_select_their_own_facade_home` | implemented |
-| MCP-2 | WHEN a client sends `initialize`, THE server MUST answer the asked protocol version if known, else the newest. THE server MUST give the Guest text to a Guest, the empty string to a managed run with its own instruction channel, and the managed text to other managed runs. THE managed text shown to Codex MUST give the complete reply rule on its first line within 250 characters. | `framework/crates/daemon/src/mcp/lines.rs` `initialize`, `MCP_VERSIONS`; `framework/crates/daemon/src/relays.rs` `relay`; `framework/crates/base/src/texts/instructions.rs` | `framework/crates/daemon/src/mcp/lines.rs` `initialize_answers_the_version_asked_for_or_the_newest`; `framework/crates/base/src/texts/instructions.rs` `the_first_line_gives_codex_the_complete_reply_rule`, `the_guest_instructions_give_both_inbox_flows`; `framework/tests/tests/mcp.rs` `a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one`, `facade_mcp_serves_its_agent_until_its_input_ends` | implemented |
+| MCP-2 | WHEN a client sends `initialize`, THE server MUST answer the asked protocol version if known, else the newest. THE server MUST give the Guest text to a Guest, the empty string to a managed run with its own instruction channel, and the managed text to other managed runs. THE managed text MUST give the addressed reply rule on its first line within 250 characters and the plain Shell reply rule on its second line. | `framework/crates/daemon/src/mcp/lines.rs` `initialize`, `MCP_VERSIONS`; `framework/crates/daemon/src/relays.rs` `relay`; `framework/crates/base/src/texts/instructions.rs` | `framework/crates/daemon/src/mcp/lines.rs` `initialize_answers_the_version_asked_for_or_the_newest`; `framework/crates/base/src/texts/instructions.rs` `the_first_line_gives_codex_the_addressed_reply_rule`, `the_guest_instructions_give_both_inbox_flows`; `framework/tests/tests/mcp.rs` `a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one`, `facade_mcp_serves_its_agent_until_its_input_ends` | implemented |
 | MCP-3 | WHEN a client lists tools, THE server MUST return the eight definitions of `tools.json` in their order, the same for every role. THE descriptions MUST fit within 1,000 UTF-8 bytes, with a first line of at most 120 UTF-16 units. | `framework/crates/base/src/texts/tools.rs` `DEFINITIONS`; `framework/crates/daemon/src/mcp/mod.rs` `TOOLS`; `framework/crates/daemon/src/mcp/lines.rs` `list_tools` | `framework/crates/daemon/src/mcp/mod.rs` `the_tools_are_the_eight_in_their_order`; `framework/crates/base/tests/model_text_limits.rs` `model_texts_fit_client_limits`; `framework/tests/tests/mcp.rs` `each_tool_responds_as_its_golden_file_records`, `each_cli_s_guest_server_responds_as_its_golden_file_records` | implemented |
-| MCP-4 | WHEN a call arrives, THE daemon MUST verify the actor: the managed run named by the relay's credential, or a run proved by native evidence, or else the connection's Guest, created at its first tool call; IF a credential matches no run, THEN THE daemon MUST refuse every tool call and MUST NOT create a Guest. | `framework/crates/daemon/src/mcp/verified.rs` `Verified::actor`, `credential`; `framework/crates/daemon/src/relays.rs` `join_relay_guest`, `managed` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`; `framework/tests/tests/mcp.rs` `a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent` | implemented |
+| MCP-4 | WHEN a call arrives, THE daemon MUST verify the actor. IF a native relay reconnects, THEN THE daemon MUST use its verified prior actor or the original run proved under SEC-25. IF it cannot prove an actor on reconnect, or its credential matches no run, THEN THE daemon MUST refuse the call and MUST NOT create a Guest. | `framework/crates/daemon/src/mcp/verified.rs` `Verified::actor`, `credential`; `framework/crates/daemon/src/relays.rs` `Daemon::relay_run`, `Daemon::prove_native_relay` | `framework/tests/tests/guests.rs` `an_mcp_client_joins_as_a_member_reads_its_messages_and_leaves_with_its_relay`; `framework/tests/tests/mcp.rs` `a_native_relay_binds_only_to_the_cli_that_is_its_exact_parent`, `only_a_proved_native_relay_from_schema_eight_recovers_without_a_saved_binding` | implemented |
 | MCP-5 | IF a call's arguments have any problem, THEN THE server MUST answer one `invalid_argument` naming every problem, missing arguments first, and MUST NOT act. | `framework/crates/daemon/src/mcp/mod.rs` `validate`, `Problems`; `framework/crates/daemon/src/mcp/schema.rs` `read_arguments` | `framework/crates/daemon/src/mcp/schema.rs` `every_problem_is_reported_together`, `arguments_get_their_defaults_and_lists_may_come_as_text`; `framework/tests/tests/mcp.rs` `mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments` | implemented |
-| MCP-6 | WHEN a tool answers, THE server MUST send the same envelope as text and `structuredContent`, with `isError` true exactly for a failure. | `framework/crates/daemon/src/mcp/envelope.rs` `success`, `failure`; `framework/crates/daemon/src/mcp/replies.rs` `tool_result` | `framework/crates/daemon/src/mcp/envelope.rs` `the_envelope_holds_status_and_data_or_reason_and_message` | implemented |
+| MCP-6 | WHEN a tool answers, THE server MUST send the same envelope as text and `structuredContent`, with `isError` true exactly for a failure. IF a native reconnect has no saved or recoverable binding, THEN the refusal MUST explain how to reopen the MCP server. | `framework/crates/daemon/src/mcp/envelope.rs` `success`, `failure`; `framework/crates/daemon/src/mcp/replies.rs` `tool_result`; `framework/crates/daemon/src/relays.rs` `native_reconnect_required` | `framework/crates/daemon/src/mcp/envelope.rs` `the_envelope_holds_status_and_data_or_reason_and_message`; `framework/tests/tests/mcp.rs` `only_a_proved_native_relay_from_schema_eight_recovers_without_a_saved_binding` | implemented |
 | MCP-7 | WHEN the relay repeats a call to a new daemon, THE daemon MUST treat it as the original request by the relay's request ID. | `framework/crates/daemon/src/mcp/mod.rs` `ToolCall::of`; `framework/crates/daemon/src/mcp/lines.rs` `Replay` | `framework/tests/tests/mcp.rs` `a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt`, `a_relay_replay_past_its_first_deadline_writes_no_keys` | implemented |
 | MCP-8 | WHEN a managed agent calls `start_agent` without `folder`, THE daemon MUST start in the caller's folder with its environment and terminal colors; THE tool MUST return at launch with `id`, `name`, `folder` and `machine_id`. | `framework/crates/daemon/src/mcp/verified_tools.rs` `start`; `framework/crates/daemon/src/mcp/agent_tools.rs` `check_start`, `start_daemon_refused` | `framework/tests/tests/mcp.rs` `an_agent_started_through_facade_mcp_gets_its_creator_s_environment`; `framework/crates/daemon/src/mcp/mod.rs` `start_agent_checks_folder_and_worktree_before_dispatch`; `framework/crates/daemon/src/mcp/agent_tools.rs` `a_start_failure_names_the_folder_of_its_kept_worktree` | implemented |
-| MCP-9 | WHEN `list_agents` runs, THE daemon MUST wake the reachable machines and answer within the call's 10 seconds with the rows that answered, keeping time to list their CLIs. | `framework/crates/daemon/src/mcp/verified_tools.rs` `list`, `ROSTER_MARGIN`; `framework/crates/daemon/src/mcp/daemon_calls.rs` `CALL_TIMEOUT` | `framework/tests/tests/mcp.rs` `mcp_cli_names_match_the_managed_and_guest_default_start_contexts`, `mcp_remote_cli_lookup_preserves_the_roster_when_settings_fail` | implemented |
-| MCP-10 | WHEN `stop_agent` cannot confirm the exit in 30 seconds, THE tool MUST fail and say the stop is unconfirmed. | `framework/crates/daemon/src/mcp/verified_tools.rs` `stop` | `framework/tests/tests/mcp.rs` `a_stop_that_runs_out_of_time_says_its_termination_is_unconfirmed` | implemented |
-| MCP-11 | WHEN `send_message` runs, THE tool MUST answer within 30 seconds of the relay's receipt, returning the message address once it is in the recipient's inbox, or `timeout` if nothing was sent. THE description MUST tell the caller to copy `to` and `reply_to` from the message's reply clause, pass the answer as `text`, and omit `reply_to` for a new conversation. | `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified`, `SEND_TIMEOUT`, `sent_result`; `framework/crates/base/src/texts/tools.json` | `framework/tests/tests/mcp.rs` `mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments`, `each_tool_responds_as_its_golden_file_records` | implemented |
+| MCP-9 | WHEN `list_agents` runs, THE daemon MUST wake the reachable machines and answer within the call's 10 seconds with the rows that answered, keeping time to list their CLIs. WHEN discovery uses Unix login defaults, THE executing daemon MUST share its first login read and refresh those defaults on later lookups as described above. THE daemon MUST check executable availability for each listing. | `framework/crates/daemon/src/mcp/verified_tools.rs` `list`, `ROSTER_MARGIN`; `framework/crates/daemon/src/mcp/daemon_calls.rs` `CALL_TIMEOUT`; `framework/crates/daemon/src/command_line/login_inventory.rs` `LoginInventory::context` | `framework/tests/tests/mcp.rs` `mcp_cli_names_match_the_managed_and_guest_default_start_contexts`, `mcp_discovery_checks_executables_on_each_listing`, `mcp_remote_cli_lookup_preserves_the_roster_when_settings_fail` | implemented |
+| MCP-10 | WHEN `stop_agent` is accepted, THE tool MUST return `data.outcome: "accepted"`. WHEN a route sends only the final response, THE tool MUST wait for it and return `data.state: "ended"` for a confirmed exit. | `framework/crates/daemon/src/mcp/verified_tools.rs` `stop` | `framework/tests/tests/mcp.rs` `mcp_10_a_stop_reports_acceptance_before_the_run_exits` | implemented |
+| MCP-11 | WHEN `send_message` runs, THE tool MUST answer within 30 seconds of the relay's receipt, returning the message address once it is in the recipient's inbox, or `timeout` if nothing was sent. THE description MUST identify the parenthesized sender address as `to` and the delivered message number as `reply_to`. It MUST say to omit `reply_to` for a new conversation. | `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified`, `SEND_TIMEOUT`, `sent_result`; `framework/crates/base/src/texts/tools.json` | `framework/tests/tests/mcp.rs` `mcp_sends_acknowledge_the_inbox_and_reject_removed_arguments`, `each_tool_responds_as_its_golden_file_records` | implemented |
 | MCP-12 | IF a managed run with terminal message delivery asks `read_messages` to wait, THEN THE tool MUST answer `unsupported` without reading. WHEN a page is returned, THE daemon MUST mark its unread messages delivered. THE description MUST tell Guests to pass timeout 30 and repeat while replies are pending, and managed agents to pass 0 after a notice says a message could not be typed in. | `framework/crates/daemon/src/mcp/verified_tools.rs` `read`, `inbox_timeout`; `framework/crates/daemon/src/mcp/inbox_page.rs` `project_inbox`; `framework/crates/base/src/texts/tools.json` | `framework/crates/daemon/src/mcp/lines.rs` `a_timed_read_is_refused_only_with_terminal_message_delivery`; `framework/tests/tests/mcp.rs` `a_managed_read_delivers_only_whole_inline_messages`, `each_tool_responds_as_its_golden_file_records` | implemented |
 | MCP-13 | WHEN `read_screen` runs without `lines`, THE tool MUST return the last 50 lines inline, complete, also for an ended agent. | `framework/crates/daemon/src/mcp/verified_tools.rs` `screen` | `framework/crates/daemon/src/mcp/mod.rs` `read_screen_requires_an_agent_and_defaults_lines_to_fifty`; `framework/tests/tests/mcp.rs` `a_long_screen_is_complete_and_inline` | implemented |
 | MCP-14 | IF `type_text` holds a control character other than tab or line break, or `press_keys` holds an unknown key or more than 100, THEN THE tool MUST refuse the whole call before typing. | `framework/crates/daemon/src/mcp/terminal_tools.rs` `check_text`, `check_keys`, `input_failure` | `framework/tests/tests/mcp.rs` `press_keys_checks_normalized_batches_before_typing`; `framework/crates/base/src/key_input.rs` `the_mcp_schema_advertises_the_public_keys_and_limit` | implemented |
@@ -225,3 +239,18 @@ ignore case.
   - A Copilot child that a run starts into another Facade home keeps the parent's instructions folder beside its own
     (START-57).
   - An explicitly empty `COPILOT_CUSTOM_INSTRUCTIONS_DIRS` gets an empty first entry before the run's folder.
+- Known issues of 0.0.4 (owner decision 2026-12-02: keep them, work on them in 0.0.5). Each CLI ran its cheapest
+  model, about 5 runs per case on 2026-12-02. In brackets: 0.0.3 on the same day, machine and model.
+  - Some CLIs answer an addressed 📨 message in their terminal instead of calling send_message, so the sender gets no
+    reply. Replies through send_message:
+    - Kiro (qwen3-coder-next, low effort): from an agent 0 of 5 (5 of 5); from the Shell with a reply address 0 of 5
+      (5 of 5). With high effort: 1 of 5 and 0 of 5. As a Guest: 4 of 5 (5 of 5).
+    - OpenCode (mimo-v2.6-flash, free): from an agent 3 of 5 (5 of 5); from the Shell 0 of 5 (4 of 5).
+    - Muse (muse-ember-1.0, its default max effort): from the Shell 2 of 5 (5 of 5).
+    - Claude Code (claude-haiku-5-5, low effort): from the Shell 2 of 5 (4 of 4).
+    - Oh My Pi (gpt-6-luna, low effort): from the Shell 0 of 2 (2 of 2).
+  - Devin (swe-2-flash-medium) sometimes does not load Facade's tools in the turn, so it has no send_message and
+    answers in its terminal. Replies through send_message: from an agent 4 of 5 (5 of 5); from the Shell 3 of 5
+    (5 of 5).
+  - Codex (gpt-6-luna, low effort) takes "command line" for an address. For a Shell message without a reply address,
+    it called send_message to "command line" in 4 of 5 runs (0 of 5), and Facade refused the call.

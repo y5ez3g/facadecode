@@ -61,7 +61,7 @@ jobs:
           product=${TAG%%/*}
           git fetch --quiet --depth=2 --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
           source=$(git rev-parse "refs/tags/$TAG^{commit}")
-          build=$(node extension/scripts/release.mjs build-needed --tag "$TAG")
+          build=$(node extension/scripts/release.mjs build-needed --tag "$TAG" --mode "$MODE")
           if [[ "$MODE" != prepare && "$build" == true ]]; then
             echo "::error::Prepare the complete candidate for $TAG before running $MODE."
             exit 1
@@ -188,11 +188,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
+          MODE: ${{ needs.plan.outputs.mode }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
-          node scripts/release.mjs mirror --tag "$TAG"
+          node scripts/release.mjs mirror --tag "$TAG" --mode "$MODE"
 
   stores:
     name: VS Code Marketplace and Open VSX

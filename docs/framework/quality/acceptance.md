@@ -2,12 +2,15 @@
 
 ## Guide
 
-How a Facade Framework candidate is accepted on real devices: real CLIs signed in to real accounts, real terminal
-apps with real keyboards and mice, and real machines connected over SSH. Automated tests ([testing](testing.md)) prove
-the code; acceptance proves that the everyday paths work for a person on the installed packages. It is the
-independent QA gate of the [two gates](testing.md#two-gates-for-a-real-regression-fix). This page describes the
-design; the results of a round are kept with its evidence, and the latest performance numbers are in
-[performance](performance.md).
+How a Facade Framework candidate is accepted on real devices: real CLIs signed in to real accounts, real terminal apps
+with real keyboards and mice, and real machines connected over SSH. Automated tests ([testing](testing.md)) prove the
+code; acceptance proves that the everyday paths work for a person on the installed packages. In the [release
+process](../release/process.md), each DRI runs its item's real-device checks and reports them with its delivery
+(REL-13). Real-CLI runs need the owner's approval through the TPM (ENG-24). A full round, when the scope includes
+one, is an item with its own DRI. The Compatibility Reviewer checks
+upgrades and mixed versions after code freeze (REL-16), and the owner tries the Pre-release before accepting it
+(REL-22). This page describes the design; the results of a round are kept with its evidence, and the latest performance
+numbers are in [performance](performance.md).
 
 ```mermaid
 flowchart LR
@@ -39,7 +42,7 @@ flowchart LR
 
 ### The fleet
 
-The fleet is the set of machines one round uses. Machines are named by role, never by address. The PR3 round used:
+The fleet is the set of machines one round uses. Machines are named by role, never by address. The 0.0.2 rounds used:
 
 | Role | System | Connection in the round |
 | --- | --- | --- |
@@ -49,7 +52,7 @@ The fleet is the set of machines one round uses. Machines are named by role, nev
 | Asia VM | CentOS Stream 10 | `machine add --bidirectional` with each other VM |
 
 The VMs sit in three regions, so the round-trip times differ by a factor of five, which separates fixed costs from
-per-round-trip costs. A Windows machine joins when its packages can run unattended; in PR3 it could not (see
+per-round-trip costs. A Windows machine joins when its packages can run unattended; in 0.0.2 they could not (see
 [Not done](#not-done)).
 
 ### What each round covers
@@ -92,8 +95,8 @@ a test Facade home:
 
 ### Not done
 
-- Windows was not in the PR3 fleet: unsigned CI packages are quarantined by Microsoft Defender after a batch of
-  agents starts. The latest Windows evidence is from the PR2 rounds.
+- No full round has run on Windows. In 0.0.2, unsigned CI packages were quarantined by Microsoft Defender after a
+  batch of agents started. Windows evidence since then comes from the targeted checks of single items.
 - Acceptance does not repeat one CLI in many separate tickets, and does not hunt edge cases nobody has seen
   ([ENG-1](../islands/engineering.md#product-principles)).
 
@@ -151,6 +154,12 @@ was exercised. End only the services and agents owned by the test. The
 [`leftovers.sh`](../../../framework/scripts/leftovers.sh) and
 [`leftovers.ps1`](../../../framework/scripts/leftovers.ps1) scripts can inspect the temporary scope.
 
+For a failed project configuration restore (START-39, STORE-16), block replacement of a project file the run
+changed. End the run and confirm its backup still holds the original. Restart with the file still blocked and
+check that the local Shell's standard error names a private copy with the original bytes. Let replacement
+succeed and restart again. Check that the file has its original bytes and the backup and copy are gone.
+On Windows the automated check holds the file open.
+
 ### One 80 × 24 journey per CLI
 
 Confirm that the real terminal has 24 rows and 80 columns. Use Terminal.app on macOS. On macOS or Linux,
@@ -183,6 +192,7 @@ failure that depends on a particular host, terminal mode or width.
 | --- | --- |
 | Shell `-d` | Use `facade start -d <CLI>` and `facade resume -d <AGENT>`. Check the reported reference, native arguments and session, actual run settings and relay, tool readiness at 60 seconds, one delivery and the unattended startup policy. Compare a clean project with an authorized copy of competing configuration. Use a linked worktree or a side-by-side installation where it affects launch. Exercise recognizable login, approval and startup failure on separate test runs when supported. |
 | Managed MCP | From a real managed parent, call `start_agent` with a distinct first prompt. Check the selected CLI, folder and supported options, first-prompt delivery, child tools and permissions, and one authenticated linked reply. Verify that the child inherits the parent's terminal colors, including over a routed connection when that path changes. Exercise each CLI as a sender and a recipient. A directed ring gives every CLI one incoming and one outgoing peer. |
+| Native MCP reconnect | On macOS, Linux and Windows, run Devin and Muse with an existing project MCP entry and Qoder with native process proof. In an isolated home start from the released 0.0.3, use a tool while the keeper, CLI and relay are live, and upgrade the daemon. Use a tool again and observe a linked reply from the same agent and processes. Repeat after ending just the candidate daemon. Record each CLI and platform separately (SEC-25, MCP-4). |
 | Guest MCP | In a real standalone client that supports MCP, use the Guest command shown by `facade status` in a private project configuration. Call `list_agents` to establish identity, send with `send_message`, and take replies with `read_messages`. Confirm that an agent started by the Guest uses the CLI's default theme. Compare admission with actual delivery, check withdrawal when a Guest leaves a delivery unread, and confirm the Guest leaves the list on disconnect. Repeat with the relay of a side-by-side installation where the configuration can choose one. Verify that a nested native session uses its own Guest identity. |
 
 Compare launch options, settings precedence, distinct relay identities and user-visible diagnostics through the
@@ -203,6 +213,33 @@ authentication methods and the remote shell's environment. Keep topology-specifi
 authorization, fan-out and alternate paths. For an authorized interruption, verify the failed path, a healthy
 control, reconnection and a single outcome for outstanding messages. Preserve the exact failing topology and
 direction for a known regression.
+
+For a changed saved SSH address, first connect through the saved hop to a machine behind it. Move the hop's test
+home to a new SSH address and let the old address accept TCP connections without answering the SSH login.
+Check that a direct call, a call through the saved hop and the local machine list report the same machine name,
+old SSH address and login deadline. Add the same test home at its new address,
+then confirm that the machine IDs and saved routes still work after a local service restart (NET-15, NET-33).
+Trigger each documented SSH cause with OpenSSH. Check the person's reason and repair guidance for each case and
+compare it with the agent's fixed cause. Check that paths supplied by private SSH options stay out of failure
+output and the daemon log (SEC-13).
+
+For a topology publication, check the names and remembered paths from the same snapshot, the last contact
+of each online peer and the number of store transactions. Interrupt a write in an isolated home, restart the
+daemon and verify it recovers a complete version of the topology, including any path retirements (NET-4,
+STORE-2).
+
+Start with a Framework 0.0.3 home that remembers one path to an old machine ID and another through that ID
+to a third machine. Give the replacement home the same name and keep a saved wake path to it. Compare three
+`facade list` calls and one `facade status` call with `facade machine list` after the old hop is removed.
+After upgrading, verify that opening the first hop retires both obsolete paths, that the queries omit
+their warnings, and that the current ID can still be reached after the machines sleep. Repeat with the old
+ID's saved connection still present and verify that it stays available for an explicit wake. Check that
+incomplete machine tables leave saved wake paths intact (NET-4, NET-35).
+
+With an agents watch open, add a peer that shares a machine name, then rename one of the peers. Verify
+that the existing watch and a new watch show the current addresses for the same agent references. Check
+that a send to the refreshed address reaches the intended agent, and that a conflict involving the local
+machine refreshes its rows as well (LIFE-2, NET-27, DAPI-19).
 
 ### R5 Performance and stability
 
@@ -268,13 +305,14 @@ For each assertion record the action, precondition, environment, expected and ob
 candidate SHAs. Check the original artifact hashes and evidence against the proposed scope. Review the actual
 diff between the SHAs along the whole path, including the CLI rules, config composition, permissions,
 model-facing instructions, terminal, routing, dependencies and packaging. Carry a result forward only when
-the assertion, relevant inputs and exercised path are equivalent. Have independent QA accept that mapping.
+the assertion, relevant inputs and exercised path are equivalent. The Release Manager accepts that mapping at
+integration (REL-14).
 
 A limited pass carries only its observed scope. Preserve non-reproduction with its original setup and sample
 count. Rerun failures, unresolved reviews, missing coverage and every assertion affected by the diff.
 Record unavailable prerequisites as blocked and give a reason for cases that genuinely do not apply. Keep
 representative and pairwise evidence scoped to what they exercise. Record any proposed reduction in coverage
-for review. Cite published evidence by PR number and commit SHA.
+for review. Cite evidence by record ID and commit SHA.
 
 ### Recording a round
 

@@ -1,39 +1,37 @@
-//! Remembers the run selected by a live native relay while this daemon is running.
+//! Keeps a native relay with its original run across daemon replacement (SEC-25).
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::process::ProcessIdentity;
-use facade_base::unix_process::{self, Presence};
+use facade_base::unix_process;
 
 use crate::guests::RelayProcess;
 use crate::runs::RunIdentity;
-
-use super::RelayRole;
+use crate::store::NativeRelayTable;
 
 #[derive(Default)]
-pub(crate) struct Bindings(Mutex<HashMap<RelayProcess, RunIdentity>>);
+struct LegacyRuns {
+    by_process: HashMap<ProcessIdentity, Vec<String>>,
+    depth: usize,
+}
+
+pub(crate) struct Bindings {
+    table: NativeRelayTable,
+    legacy: Mutex<LegacyRuns>,
+}
 
 impl Bindings {
-    pub(super) fn verify(
-        &self,
-        relay: &RelayProcess,
-        reconnect: bool,
-        prove: impl FnOnce(Option<&str>) -> Result<RelayRole<RunIdentity>, ErrorBody>,
-    ) -> Result<RelayRole<RunIdentity>, ErrorBody> {
-        let previous = self.0.lock().unwrap().get(relay).cloned();
-        let Some(previous) = previous else {
-            return if reconnect {
-                Ok(RelayRole::AwaitingSession)
-            } else {
-                prove(None)
-            };
-        };
-        match prove(Some(&previous.agent_id))? {
-            RelayRole::Managed(run) if run == previous => Ok(RelayRole::Managed(run)),
-            _ => Ok(RelayRole::AwaitingSession),
+    pub(crate) fn new(table: NativeRelayTable) -> Self {
+        Self {
+            table,
+            legacy: Mutex::default(),
         }
+    }
+
+    pub(super) fn table(&self) -> &NativeRelayTable {
+        &self.table
     }
 
     pub(super) fn remember(
@@ -41,77 +39,115 @@ impl Bindings {
         relay: &RelayProcess,
         run: &RunIdentity,
     ) -> Result<(), ErrorBody> {
-        match self.0.lock().unwrap().entry(relay.clone()) {
-            Entry::Vacant(entry) => {
-                entry.insert(run.clone());
-                Ok(())
-            }
-            Entry::Occupied(entry) if entry.get() == run => Ok(()),
-            Entry::Occupied(_) => Err(super::native_session_mismatch()),
+        let relay = ProcessIdentity {
+            pid: relay.pid,
+            birth: relay.birth.clone(),
+        };
+        let saved = self
+            .table
+            .keep(
+                &relay,
+                &crate::store::NativeRelayBinding {
+                    agent_id: run.agent_id.clone(),
+                    process: run.process.clone(),
+                },
+            )
+            .map_err(|_| super::native_session_mismatch())?;
+        saved
+            .then_some(())
+            .ok_or_else(super::native_session_mismatch)
+    }
+
+    /// The keeper and the old committed run record already agreed on this process. Index it
+    /// before serving relays, so an old relay needs only to look up its observed ancestors.
+    pub(crate) fn remember_legacy_run(
+        &self,
+        agent_id: &str,
+        process: &ProcessIdentity,
+        rule: Option<&str>,
+    ) {
+        if !self.predates_migration(process) {
+            return;
         }
+        let Some(chain) = rule
+            .and_then(|name| facade_rules::find(name).ok().flatten())
+            .and_then(|rule| rule.mcp.native_relay_chain.as_deref())
+        else {
+            return;
+        };
+        let mut legacy = self.legacy.lock().unwrap();
+        legacy.depth = legacy.depth.max(chain.len() + 1);
+        legacy
+            .by_process
+            .entry(process.clone())
+            .or_default()
+            .push(agent_id.to_owned());
+    }
+
+    pub(super) fn legacy_candidates(
+        &self,
+        ancestry: &mut Ancestry,
+    ) -> Vec<(String, ProcessIdentity)> {
+        if !self.predates_migration(&ancestry.relay) {
+            return Vec::new();
+        }
+        let depth = self.legacy.lock().unwrap().depth;
+        ancestry.read_through(depth);
+        let legacy = self.legacy.lock().unwrap();
+        ancestry
+            .parents
+            .iter()
+            .filter_map(|process| {
+                legacy
+                    .by_process
+                    .get(process)
+                    .map(|agents| (process, agents))
+            })
+            .flat_map(|(process, agents)| {
+                agents.iter().map(move |id| (id.clone(), process.clone()))
+            })
+            .collect()
+    }
+
+    fn predates_migration(&self, process: &ProcessIdentity) -> bool {
+        self.table
+            .cutoff()
+            .is_some_and(|cutoff| unix_process::born_before(&process.birth, cutoff))
     }
 
     pub(crate) fn sweep(&self) {
-        self.0.lock().unwrap().retain(|relay, _| {
-            let process = ProcessIdentity {
-                pid: relay.pid,
-                birth: relay.birth.clone(),
-            };
-            !matches!(unix_process::presence(&process), Ok(Presence::Ended))
-        });
+        // If the store is unavailable, keep the rows for the next sweep.
+        let _ = self.table.sweep();
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// A proof reads each link of the live ancestor chain once, even if several rules inspect it.
+pub(super) struct Ancestry {
+    pub(super) relay: ProcessIdentity,
+    pub(super) parents: Vec<ProcessIdentity>,
+    reached_end: bool,
+}
 
-    #[test]
-    fn a_live_relay_reconnects_only_to_its_original_run_in_the_same_daemon() {
-        let process = unix_process::own_identity().unwrap();
-        let relay = RelayProcess {
-            pid: process.pid,
-            birth: process.birth.clone(),
-        };
-        let run = RunIdentity {
-            agent_id: "a1".into(),
-            process,
-            run: 5,
-        };
-        let daemon = Bindings::default();
-        daemon.remember(&relay, &run).unwrap();
-        daemon.sweep();
+impl Ancestry {
+    pub(super) fn new(relay: &RelayProcess) -> Self {
+        Self {
+            relay: ProcessIdentity {
+                pid: relay.pid,
+                birth: relay.birth.clone(),
+            },
+            parents: Vec::new(),
+            reached_end: false,
+        }
+    }
 
-        let missing = daemon.verify(&relay, true, |agent| {
-            assert_eq!(agent, Some("a1"));
-            Ok(RelayRole::Guest)
-        });
-        assert!(matches!(missing.unwrap(), RelayRole::AwaitingSession));
-        let resumed = RunIdentity {
-            run: 6,
-            ..run.clone()
-        };
-        let changed = daemon.verify(&relay, true, |_| Ok(RelayRole::Managed(resumed.clone())));
-        assert!(matches!(changed.unwrap(), RelayRole::AwaitingSession));
-        assert!(daemon.remember(&relay, &resumed).is_err());
-
-        let original = daemon.verify(&relay, true, |_| Ok(RelayRole::Managed(run.clone())));
-        assert!(matches!(original.unwrap(), RelayRole::Managed(verified) if verified == run));
-
-        let reused = RelayProcess {
-            birth: "reused PID".into(),
-            ..relay.clone()
-        };
-        let first = daemon.verify(&reused, false, |agent| {
-            assert_eq!(agent, None);
-            Ok(RelayRole::Guest)
-        });
-        assert!(matches!(first.unwrap(), RelayRole::Guest));
-
-        let new_daemon = Bindings::default();
-        let missing = new_daemon.verify(&relay, true, |_| {
-            panic!("a reconnect without its original binding cannot select an actor")
-        });
-        assert!(matches!(missing.unwrap(), RelayRole::AwaitingSession));
+    pub(super) fn read_through(&mut self, depth: usize) {
+        while self.parents.len() < depth && !self.reached_end {
+            let child = self.parents.last().unwrap_or(&self.relay);
+            if let Ok(Some(parent)) = unix_process::parent_identity(child) {
+                self.parents.push(parent);
+            } else {
+                self.reached_end = true;
+            }
+        }
     }
 }

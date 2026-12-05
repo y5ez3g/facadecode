@@ -2,6 +2,7 @@
 	"the previous start could not be confirmed": "前回の起動を確認できませんでした",
 	"{0} is no longer running. Start a new agent or resume a previous session.": "{0} はもう実行されていません。新しいエージェントを起動するか、以前のセッションを続行してください。",
 	"the workspace closed before Facade Code could reconnect": "Facade Code が再接続する前にワークスペースが閉じられました",
+	"Waiting to start: this machine is already starting {0} agents.": "起動待ち: このマシンではすでに {0} 個のエージェントが起動中です。",
 	"no saved session was found": "保存済みのセッションが見つかりませんでした",
 	"Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.": "保存済みのセッションが利用できなくなったため、Facade Code は {0} を Unpin しました。新しいエージェントを起動してください。",
 	"Unpin": "Unpin",

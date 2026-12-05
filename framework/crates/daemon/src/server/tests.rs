@@ -36,6 +36,7 @@ impl Service for Hellos {
             keeper: None,
             topics: Vec::new(),
             ops: Vec::new(),
+            project_restore_warnings: Vec::new(),
         };
         let client = Client {
             kind: hello.kind,
@@ -76,6 +77,7 @@ impl Service for Hellos {
         _: DaemonCall,
         _: WhenFull,
         _: Cancel,
+        _: super::CallStatus,
     ) -> Result<Value, ErrorBody> {
         Ok(json!({}))
     }

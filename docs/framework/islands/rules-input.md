@@ -299,19 +299,25 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `is_full_draft(draft, text, hidden) -> bool` compares the fully revealed draft with the
       paste, allowing layout whitespace differences.
     - `settle_time(&PasteRule, text) -> Duration` gives the base wait plus the wait for each line.
+    - `console_typing(&Rule)` adds a pre-submission wait for Windows CLIs that read native console records.
+      The extra time is 3 ms per UTF-16 code unit for Codex and Grok Build and 1 ms for Muse Code.
+      macOS and Linux use the CLI's ordinary settle time. Windows sends line breaks as Shift+Enter for
+      Codex and Muse Code and Alt+Enter for Grok Build, because a pasted return can submit a partial draft
+      when native keys arrive far apart. For automatic delivery, these console rules and OpenCode's
+      Windows paste rule require evidence that the end of the draft has appeared.
+      [Console rule conversion](../../../framework/crates/rules/src/lib.rs) · [Daemon typist](../../../framework/crates/daemon/src/agent/typist/mod.rs) · [Delivery rules](../spec/messaging.md#per-cli)
     - `PasteRule::submit_clear_time() -> Option<Duration>` gives the hold limit once the submission key
-      reaches the terminal. For the built-in CLIs, `submit_clear_ms` is the larger p99.9 time
-      from key write to complete empty input measured under load while idle and while working,
-      rounded up to a millisecond.
+      reaches the terminal. Where measured, `submit_clear_ms` uses the larger of the idle and working
+      p99.9 times from key write to complete empty input under load, rounded up to a millisecond.
+      Grok Build's configured 1000 ms gives a margin over its slowest macOS clear of 73.6 ms.
     - `PasteRule::retry_submit_time() -> Option<Duration>` gives the wait before checking a retained
       draft for another submission. Enable it where a submission key on an empty input is harmless.
-      The built-in CLIs with retry enabled configure the same interval for both settings. For the
-      others it is a measured duration; Grok Build's 1000 ms is instead a margin over the slowest
-      clear measured on macOS, 73.6 ms, since its clear times on Windows under load are unmeasured.
-    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets the retry, and the
-      deadline cleanup of MSG-37, treat an input the CLI has not drawn since the submission key as
-      still showing the same draft. It is set where a CLI was seen to swallow the key without
-      drawing anything: Grok Build on Windows.
+      Built-in rules that configure both timings use the same interval for both. Qoder and Grok Build
+      settle for 80 ms before their first Enter.
+    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets retry or deadline
+      cleanup use the last unchanged draft when the typist can prove ownership. Grok Build's
+      retry interval enables that retry. Qoder uses the setting for deadline cleanup (MSG-37).
+      Retries still require an unedited draft and permission to write (MSG-36).
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies any configured paste marker.
       `shows_paste_placeholder(&PasteRule, draft, text)` additionally checks its size against the paste.
@@ -349,4 +355,4 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
 ### Pitfalls
 
 See the "A screen the rule had not seen" and "A hint the gate cannot see redrawn" entries on [rules](rules.md#pitfalls)
-and the [delivery and input recognition fixes](../quality/fixes-2026-11.md#delivery-and-input-recognition).
+and each CLI's records in the [change register](../changes/README.md).
