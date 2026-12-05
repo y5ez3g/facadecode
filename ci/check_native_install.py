@@ -92,8 +92,8 @@ def wrong_build(build):
 
 def refused_package(label, build, stderr):
     if label == 'wrong-build':
-        return stderr.startswith(f'facade install: Expected Facade Framework build {wrong_build(build)}, found {build} in the package.')
-    return stderr.strip() == f'facade install: SHA-256 verification failed for {ASSET}.'
+        return stderr.startswith(f'Error: Expected Facade Framework build {wrong_build(build)}, but the installation package contains {build}.')
+    return stderr.strip() == f'Error: SHA-256 verification failed for {ASSET}. Please rerun the installer to download fresh files. If you use --package, download the package and its matching SHA256SUMS file again first.'
 
 
 def corrupted_archive(archive):
