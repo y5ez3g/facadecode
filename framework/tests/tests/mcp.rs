@@ -3014,7 +3014,7 @@ fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
         .expect("the cancelled call's answer");
     assert_eq!(
         answered["error"],
-        json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
+        json!({ "code": -32800, "message": "The client cancelled this call; nothing was sent" }),
         "{answered}"
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)

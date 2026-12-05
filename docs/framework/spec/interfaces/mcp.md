@@ -48,8 +48,8 @@ managed agent whose run started the relay, or a Guest that the connection become
    run is refused at every tool call (SEC-19).
 5. **MCP-5** Arguments are an object; absent means `{}`. Each argument has a JSON Schema type and no `oneOf`. A
    list or object may also arrive as JSON text. Every problem of a call is reported together as
-   `invalid_argument`, missing arguments first, ending with "nothing was done". A renamed argument names its
-   replacement: `read_screen` `last` is `lines`, `start_agent` `path` and `location_id` are `folder`.
+   `invalid_argument`, missing arguments first, ending with "The request was not executed". A renamed argument
+   names its replacement: `read_screen` `last` is `lines`, `start_agent` `path` and `location_id` are `folder`.
 6. **MCP-6** Every result is one JSON object, both as text and as `structuredContent`: `{"status": "success"}`
    with `data` when there are facts, or `{"status": "failure", "reason", "message"}` with optional `data`. A
    failure sets `isError`. The message says what went wrong, whether anything was done and what to do next.
@@ -145,7 +145,7 @@ ignore case.
 
 | Reason | When |
 | --- | --- |
-| `invalid_argument` | Missing, unknown or invalid arguments, all reported together; nothing was done |
+| `invalid_argument` | Missing, unknown or invalid arguments, all reported together; the request was not executed |
 | `unsupported` | An unknown tool; a timed `read_messages` in a managed terminal run; a target without the capability |
 | `timeout` | A send whose 30 seconds ran out before Facade Framework could take it, or a read wait with no message |
 | `reply_timeout` | A `read_messages` with `reply_to` that got no linked reply in time; `data.id` names the original |
@@ -158,8 +158,8 @@ ignore case.
   the caller's input.
 - A Guest calls `send_message` to `a3@devbox`, then `read_messages` with `{"timeout_seconds":30}` until the reply
   arrives. It sees the reply with `reply_to` naming its message.
-- A model calls `read_screen` with `{"agent":"a3","last":20}`. It gets `invalid_argument`: "unknown argument 'last'
-  for read_screen. Use 'lines'; nothing was done".
+- A model calls `read_screen` with `{"agent":"a3","last":20}`. It gets `invalid_argument`: "Unknown argument 'last'
+  for read_screen. Use 'lines'; The request was not executed".
 - A managed agent calls `read_messages` with `timeout_seconds: 10`. It gets `unsupported`, telling it to end its turn
   so the message can be typed into its input.
 

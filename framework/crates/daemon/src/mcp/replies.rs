@@ -76,7 +76,7 @@ impl ReplyTarget {
     async fn reserve(&self, bytes: usize) -> Result<OutboxRoom, ErrorBody> {
         tokio::select! {
             biased;
-            () = self.link.sealed() => Err(ErrorBody::new(Reason::Upgrading, "this relay is handing over its requests")),
+            () = self.link.sealed() => Err(ErrorBody::new(Reason::Upgrading, "The relay is transferring its pending requests")),
             room = self.outbox.reserve(bytes) => room.map_err(|_| closed()),
         }
     }
@@ -137,7 +137,7 @@ impl InboxOutput {
 fn closed() -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
-        "the MCP relay closed before the operation was taken",
+        "The MCP relay closed before the operation was accepted",
     )
 }
 

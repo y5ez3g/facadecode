@@ -379,7 +379,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "unknown argument 'path' for start_agent. Use 'folder'; nothing was done"
+      "message": "Unknown argument 'path' for start_agent. Use 'folder'; The request was not executed"
     }
   },
   "start_agent with the old worktree object": {
@@ -396,7 +396,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "worktree must be a string, not an object; nothing was done"
+      "message": "worktree must be a string, not an object; The request was not executed"
     }
   },
   "start_agent with the old window argument": {
@@ -411,7 +411,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "window is not an argument of start_agent; nothing was done"
+      "message": "window is not an argument of start_agent; The request was not executed"
     }
   },
   "start_agent of a CLI that is not configured": {
@@ -455,7 +455,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "send_message requires to; nothing was done"
+      "message": "send_message requires to; The request was not executed"
     }
   },
   "send_message to an agent that does not exist": {
@@ -644,7 +644,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "text must not be empty; nothing was done"
+      "message": "text must not be empty; The request was not executed"
     }
   },
   "type_text with a control character": {
@@ -658,7 +658,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "text contains the control character U+001B at character 7; text takes printable characters, tabs, and line breaks. Use press_keys with Esc or another key name; nothing was done"
+      "message": "text contains the control character U+001B at character 7; text takes printable characters, tabs, and line breaks. Use press_keys with Esc or another key name; The request was not executed"
     }
   },
   "press_keys": {
@@ -695,7 +695,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "unknown key \"Escape\". Use \"Esc\"; unknown key \"Return\". Use \"Enter\"; unknown key \"ArrowUp\". Use \"Up\"; unknown key \"ArrowDown\". Use \"Down\"; unknown key \"ArrowLeft\". Use \"Left\"; unknown key \"ArrowRight\". Use \"Right\"; nothing was done"
+      "message": "unknown key \"Escape\". Use \"Esc\"; unknown key \"Return\". Use \"Enter\"; unknown key \"ArrowUp\". Use \"Up\"; unknown key \"ArrowDown\". Use \"Down\"; unknown key \"ArrowLeft\". Use \"Left\"; unknown key \"ArrowRight\". Use \"Right\"; The request was not executed"
     }
   },
   "press_keys of a key it does not know": {
@@ -711,7 +711,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "unknown key \"Hyper+Q\". Use Enter, Esc, Tab, Shift+Tab, Backspace, Delete, Up, Down, Left, Right, Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z or one non-control Unicode code point; nothing was done"
+      "message": "unknown key \"Hyper+Q\". Use Enter, Esc, Tab, Shift+Tab, Backspace, Delete, Up, Down, Left, Right, Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z, or one non-control Unicode character; The request was not executed"
     }
   },
   "read_screen": {
@@ -761,7 +761,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "lines must be an integer, not a string; nothing was done"
+      "message": "lines must be an integer, not a string; The request was not executed"
     }
   },
   "read_screen with the old last argument": {
@@ -775,7 +775,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "unknown argument 'last' for read_screen. Use 'lines'; nothing was done"
+      "message": "Unknown argument 'last' for read_screen. Use 'lines'; The request was not executed"
     }
   },
   "read_screen with both last and lines": {
@@ -790,7 +790,7 @@
     "response": {
       "status": "failure",
       "reason": "invalid_argument",
-      "message": "unknown argument 'last' for read_screen. Use 'lines'; nothing was done"
+      "message": "Unknown argument 'last' for read_screen. Use 'lines'; The request was not executed"
     }
   },
   "read_screen retried with lines": {
