@@ -12,6 +12,9 @@ pub(super) mod flower;
 #[cfg(unix)]
 #[path = "relay/flower_evidence.rs"]
 mod flower_evidence;
+#[cfg(unix)]
+#[path = "relay/flower_watch.rs"]
+mod flower_watch;
 #[path = "relay/host.rs"]
 mod host;
 #[path = "relay/ledger.rs"]

@@ -142,7 +142,9 @@ impl NativeSession {
                 ensure!(known, "native transcript has no recognizable user inputs");
             }
             Self::OpenCode { file, id } => {
-                let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+                // FW-265: native audit runs after the CLI exits. Opening even a read-only WAL
+                // database may update its SHM, so keep originals and inspect a private copy.
+                let db = copied_open_code(file)?;
                 let mut bodies = HashMap::<String, HashMap<i64, usize>>::new();
                 let mut parts = HashMap::<String, HashMap<i64, usize>>::new();
                 open_code_rows(&db, id, "📨 Message ", false, |row| {
@@ -174,6 +176,7 @@ impl NativeSession {
                 for body in bodies.into_values() {
                     found.add_inputs(body);
                 }
+                open_code_inbox(&db, id, numbers, &mut found)?;
             }
         }
         let inputs = &found.inputs;
@@ -197,6 +200,74 @@ pub(super) struct Receipts {
     pub other_records: BTreeMap<String, usize>,
     /// The numbers whose header the session holds only outside its inputs.
     pub outside_inputs: BTreeSet<i64>,
+    /// OpenCode has accepted these into its steer queue, but this is not a user message yet.
+    pub pending_inputs: BTreeMap<i64, Vec<Value>>,
+}
+
+#[cfg(unix)]
+fn copied_open_code(file: &Path) -> Result<Connection> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let parent = file.parent().context("native store parent")?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let copy = parent.join(format!(
+        "audit-{}-{stamp}-{}",
+        std::process::id(),
+        SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&copy)?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut source = file.as_os_str().to_owned();
+        source.push(suffix);
+        let source = PathBuf::from(source);
+        if source.exists() {
+            fs::copy(&source, copy.join(format!("opencode.db{suffix}")))?;
+        }
+    }
+    Connection::open_with_flags(copy.join("opencode.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .context("open the native store copy")
+}
+
+#[cfg(unix)]
+fn open_code_inbox(
+    db: &Connection,
+    session: &str,
+    numbers: &HashSet<i64>,
+    found: &mut Receipts,
+) -> Result<()> {
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='session_inbox')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(());
+    }
+    let mut statement = db.prepare(
+        "SELECT id, type, delivery, time_created, payload FROM session_inbox WHERE session_id=?1",
+    )?;
+    let mut rows = statement.query([session])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let kind: String = row.get(1)?;
+        let delivery: String = row.get(2)?;
+        let created: i64 = row.get(3)?;
+        let payload: Value = serde_json::from_str(row.get_ref(4)?.as_str()?)?;
+        let label = format!("inbox/{kind}/{delivery}");
+        found.record(&label, None, &payload, numbers);
+        let mut headers = HashMap::new();
+        visit_text(&payload, &mut |text| tally(text, numbers, &mut headers));
+        if kind == "user" {
+            for (number, occurrences) in headers {
+                found.pending_inputs.entry(number).or_default().push(serde_json::json!({
+                    "id":id,"delivery":delivery,"time_created_ms":created,"occurrences":occurrences,
+                }));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -611,6 +682,51 @@ mod tests {
 
     const INBOUND: &str = "📨 Message m22 from a1\nBaton fixture-1-f number 6";
     const OUTBOUND: &str = "Baton fixture-1-f number 7";
+
+    #[cfg(unix)]
+    #[test]
+    fn fw265_opencode_inbox_is_pending_and_body_parts_count_once() -> Result<()> {
+        let home = TestHome::new("flower-inbox-audit");
+        let file = home.folder().join("opencode.db");
+        let db = Connection::open(&file)?;
+        db.execute_batch("PRAGMA journal_mode=WAL;
+            CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, data TEXT);
+            CREATE TABLE session_part (message_id TEXT, data TEXT);
+            CREATE TABLE session_inbox (id TEXT, session_id TEXT, type TEXT, delivery TEXT, time_created INTEGER, payload TEXT);")?;
+        let data = json!({"text":INBOUND}).to_string();
+        db.execute(
+            "INSERT INTO session_message VALUES ('m1','ses_test','user',?1)",
+            [&data],
+        )?;
+        db.execute("INSERT INTO session_part VALUES ('m1',?1)", [&data])?;
+        for (id, text) in [
+            ("q1", INBOUND),
+            ("q2", "📨 Message m23 from a1\nFLOWER run 1"),
+        ] {
+            db.execute(
+                "INSERT INTO session_inbox VALUES (?1,'ses_test','user','steer',123,?2)",
+                [id, &json!({"text":text}).to_string()],
+            )?;
+        }
+        let originals = ["opencode.db", "opencode.db-wal", "opencode.db-shm"]
+            .map(|name| fs::read(home.folder().join(name)).unwrap());
+        let session = NativeSession::OpenCode {
+            file,
+            id: "ses_test".into(),
+        };
+        let found = session.receipts(&HashSet::from([22, 23]))?;
+        assert_eq!(found.inputs.get(&22), Some(&1));
+        assert!(!found.inputs.contains_key(&23));
+        assert_eq!(found.pending_inputs.len(), 2);
+        assert_eq!(found.outside_inputs, BTreeSet::from([23]));
+        for (name, original) in ["opencode.db", "opencode.db-wal", "opencode.db-shm"]
+            .into_iter()
+            .zip(originals)
+        {
+            assert_eq!(fs::read(home.folder().join(name))?, original);
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_confirmed_stall_without_a_native_user_turn_is_lost() -> Result<()> {
