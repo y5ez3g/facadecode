@@ -1,8 +1,10 @@
-Start an agent from a coding CLI.
+Start an agent with a coding CLI.
 
-Facade Framework options come before the CLI name. Everything after the CLI name is
-passed to that CLI unchanged. Use that CLI's own flags for model, reasoning,
-and prompts. Run 'facade status' to see the CLIs you can start.
+Put Facade Framework options before the CLI name. Everything after the
+CLI name is passed to that CLI unchanged. Use the CLI's own options for
+the model, reasoning level, and prompt.
+
+Run 'facade status' to see the CLIs you can start.
 
 Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]...
 
@@ -18,10 +20,10 @@ Arguments
   [CLI_ARGS]...  Arguments passed to the CLI unchanged
 
 Options
-  -n, --name <NAME>          Name this agent (default: chosen by Facade Framework)
-      --machine <MACHINE>    Run on this machine (default: {machine})
-      --workdir <DIRECTORY>  Working directory (default: current directory locally,
-                             login directory remotely)
-      --worktree <BRANCH>    Create a Git worktree and branch from current HEAD
+  -n, --name <NAME>          Agent name (default: auto-assigned)
+      --machine <MACHINE>    Machine to run on (default: {machine})
+      --workdir <DIRECTORY>  Working directory (default: current directory
+                             locally, login directory remotely)
+      --worktree <BRANCH>    Create a Git worktree and a new branch from HEAD
   -d, --detach               Start in the background
   -h, --help                 Show help
