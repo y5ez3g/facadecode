@@ -57,6 +57,8 @@ const PASSED: [&str; 11] = [
     "TZ",
     "FACADE_TEST_LINK_PROGRAMS",
 ];
+/// What the machine may swap out during a level before the memory guard ends it, in MB.
+const SWAP_LINE_MB: f64 = 256.0;
 
 /// The plan file. Every field but `model`, `upstreams` and `request_cap` has a default.
 #[derive(Clone, Deserialize, Serialize)]
@@ -224,6 +226,8 @@ struct Run {
     choice: Choice,
     /// Model calls the gateway forwarded in earlier levels.
     forwarded: u64,
+    /// The machine's swap-outs when the current level began, in MB.
+    swapped_out_at_start: Option<f64>,
 }
 
 pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
@@ -281,6 +285,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         events,
         choice: Choice(seed),
         forwarded: 0,
+        swapped_out_at_start: None,
     };
     println!("== suite flower into {}", options.out.display());
     let mut levels = Vec::new();
@@ -331,6 +336,7 @@ fn cli_versions(plan: &Plan, base: &[(OsString, OsString)], root: &Path) -> Valu
 
 /// One level from its new home to its report. An error ends the level, never the run's reports.
 fn run_level(run: &mut Run, agents: usize) -> Value {
+    run.swapped_out_at_start = perf::memory_pressure().swapped_out_mb;
     let clis = seat_clis(&run.plan.mix, agents);
     let mut mix = Map::new();
     for cli in &clis {
@@ -535,7 +541,7 @@ fn start(
     let mut waiting: Vec<usize> = (0..seats.len()).collect();
     let mut next = Instant::now();
     while !waiting.is_empty() {
-        memory_guard(&run.plan, "start")?;
+        memory_guard(run, "start")?;
         let mut still = Vec::new();
         let mut first = String::new();
         for index in waiting {
@@ -658,7 +664,7 @@ fn opening(
     let mut waiting: Vec<usize> = (0..seats.len()).collect();
     let mut next = Instant::now();
     while !waiting.is_empty() {
-        memory_guard(&run.plan, "opening")?;
+        memory_guard(run, "opening")?;
         opening_guard(host, seats, &since)?;
         let mut still = Vec::new();
         let mut first = String::new();
@@ -753,7 +759,7 @@ fn hold(
     let until = began + Duration::from_secs(run.plan.seconds);
     let mut next = Instant::now();
     loop {
-        memory_guard(&run.plan, "load")?;
+        memory_guard(run, "load")?;
         if let Some(halt) = gateway.halt() {
             return Ok(Some(halt));
         }
@@ -778,7 +784,7 @@ fn drain(run: &Run, host: &Host, samples: &mut Samples, since: &str) -> Result<V
     let deadline = began + Duration::from_secs(run.plan.drain_seconds);
     let mut next = Instant::now() + Duration::from_secs(run.plan.sample_seconds);
     loop {
-        memory_guard(&run.plan, "drain")?;
+        memory_guard(run, "drain")?;
         let pending = evidence::pending(&host.reader, since)?;
         if !pending || Instant::now() >= deadline {
             return Ok(
@@ -796,8 +802,9 @@ fn drain(run: &Run, host: &Host, samples: &mut Samples, since: &str) -> Result<V
     }
 }
 
-/// Ends a level before the host runs short of memory, at the plan's `min_available_mb`: no
-/// more load, and the stop comes next.
+/// Ends a level before the host runs short of memory: below the plan's `min_available_mb`, at
+/// macOS's memory pressure warning, or past `SWAP_LINE_MB` swapped out since the level began.
+/// No more load, and the stop comes next.
 #[derive(Debug)]
 struct MemoryGuard(String);
 
@@ -809,20 +816,51 @@ impl std::fmt::Display for MemoryGuard {
 
 impl std::error::Error for MemoryGuard {}
 
-/// The host's available memory, as the samples measure it, against the plan's line.
-fn memory_guard(plan: &Plan, phase: &str) -> Result<()> {
+/// The host's memory, as the samples measure it and as the kernel reports it, against the
+/// level's lines.
+fn memory_guard(run: &Run, phase: &str) -> Result<()> {
     let machine = perf::machine();
     let available = machine.mem_total_mb - machine.mem_used_mb;
-    if available < plan.min_available_mb as f64 {
-        return Err(MemoryGuard(format!(
-            "the memory guard: {available:.0} MB available at {} during the {phase}, below the \
-             {} MB line",
-            iso_now(),
-            plan.min_available_mb
+    let pressure = perf::memory_pressure();
+    match memory_stop(
+        run.plan.min_available_mb,
+        available,
+        pressure,
+        run.swapped_out_at_start,
+    ) {
+        Some(reason) => Err(MemoryGuard(format!(
+            "the memory guard: {reason}, at {} during the {phase}",
+            iso_now()
         ))
-        .into());
+        .into()),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Why the level stops now, if it must: the available memory below `line_mb`, the kernel's
+/// memory pressure at its warning level, or more than `SWAP_LINE_MB` swapped out since the
+/// level began.
+fn memory_stop(
+    line_mb: u64,
+    available_mb: f64,
+    pressure: perf::MemoryPressure,
+    swapped_out_at_start: Option<f64>,
+) -> Option<String> {
+    if available_mb < line_mb as f64 {
+        return Some(format!(
+            "{available_mb:.0} MB available, below the {line_mb} MB line"
+        ));
+    }
+    if pressure.warned {
+        return Some("memory pressure at its warning level".to_owned());
+    }
+    let swapped = pressure.swapped_out_mb? - swapped_out_at_start?;
+    (swapped > SWAP_LINE_MB).then(|| {
+        format!(
+            "{swapped:.0} MB swapped out since the level began, over the {SWAP_LINE_MB:.0} MB \
+             line"
+        )
+    })
 }
 
 fn sample_due(
@@ -1257,18 +1295,42 @@ mod tests {
     }
 
     #[test]
-    fn the_memory_guard_stops_below_its_line_alone() {
-        let plan = |line| Plan {
-            min_available_mb: line,
-            ..Plan::default()
+    fn the_memory_guard_stops_at_its_line_a_pressure_warning_or_swapping() {
+        let calm = perf::MemoryPressure {
+            warned: false,
+            swapped_out_mb: Some(1000.0),
         };
-        let error = memory_guard(&plan(u64::MAX / 2), "load").unwrap_err();
-        assert!(error.downcast_ref::<MemoryGuard>().is_some(), "{error:#}");
-        assert!(
-            error.to_string().contains("during the load, below the"),
-            "{error:#}"
+        assert_eq!(memory_stop(3072, 4000.0, calm, Some(1000.0)), None);
+        assert_eq!(
+            memory_stop(3072, 3000.0, calm, Some(1000.0)).as_deref(),
+            Some("3000 MB available, below the 3072 MB line")
         );
-        memory_guard(&plan(0), "load").unwrap();
+        let warned = perf::MemoryPressure {
+            warned: true,
+            ..calm
+        };
+        assert_eq!(
+            memory_stop(3072, 4000.0, warned, Some(1000.0)).as_deref(),
+            Some("memory pressure at its warning level")
+        );
+        let swapping = |mb| perf::MemoryPressure {
+            swapped_out_mb: Some(mb),
+            ..calm
+        };
+        assert_eq!(
+            memory_stop(3072, 4000.0, swapping(1300.0), Some(1000.0)).as_deref(),
+            Some("300 MB swapped out since the level began, over the 256 MB line")
+        );
+        // Up to the line, or without a count at the level's start, swapping stops nothing.
+        assert_eq!(
+            memory_stop(3072, 4000.0, swapping(1256.0), Some(1000.0)),
+            None
+        );
+        assert_eq!(memory_stop(3072, 4000.0, swapping(1300.0), None), None);
+        assert_eq!(
+            memory_stop(0, 4000.0, perf::MemoryPressure::default(), None),
+            None
+        );
     }
 
     #[test]
