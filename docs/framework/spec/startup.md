@@ -107,7 +107,15 @@ flowchart TD
 62. **START-62** Grok Build's session ID is picked at launch and resumed as LIFE-48 says.
 63. **START-63** Each machine allows up to two CLI starts and resumes in progress at once for each core the daemon can use, and at most 32, so that a CLI among many still finishes starting within its 30 seconds (START-44). Shell and editor requests wait in the order they join the queue when the target is full. A model gets an immediate error and can try again when a start finishes.
 64. **START-64** A start may choose its session with the CLI's own options or subcommand, as `claude --continue` or `codex resume <id>`: the CLI gets the words unchanged and reports the session it opened, and the words saved for a resume leave that choice out, also in records of earlier versions.
-65. **START-65** While the agent's machine runs Facade Framework on Windows in a login without a desktop, each start and resume says why: its account was signed out of the desktop when the services started, or the desktop task of NET-56 failed. The Shell prints a warning that names the machine and what to do, and `start_agent` gives the same warning in `warning`, worded for an agent. Where the machine cannot tell why, as after its account signed in later, and for a reason that a later build adds, nothing is said.
+65. **START-65** While the agent's machine runs Facade Framework on Windows in a login without a desktop, each start
+    and resume says why: its account was signed out of the desktop when the services started, or the desktop task of
+    NET-56 failed. The warning says that some CLI programs or saved sign-ins may be unavailable. For a signed-out
+    account, it says to sign in to the desktop with the account running Facade Framework; after that account signs in
+    and the running agents end, Facade Framework will try to use the desktop session on its next start. A failed task
+    instead points to `framework/logs/daemon.log` in the Facade Framework home on that machine. The Shell prints two
+    lines, `Warning:` and an indented `Tip:`, and `start_agent` gives one paragraph in `warning`, worded for an agent
+    without those prefixes. Where the machine cannot tell why, as after its account signed in later, and for a reason
+    that a later build adds, nothing is said.
 66. **START-66** On macOS the keeper is responsible for itself and for everything it starts. macOS then judges every
     agent's access to protected folders, such as Desktop, by the keeper, whatever started Facade Framework, and asks the
     person where it needs consent. The keeper runs from one file per Facade home, `<home>/framework/bin/.keeper/facade`,
