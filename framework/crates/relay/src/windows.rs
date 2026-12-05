@@ -241,8 +241,30 @@ pub(crate) struct OpeningStream {
     until: Option<Instant>,
 }
 
+/// A Windows account: the user a daemon end must run as (SEC-15). Its SID is in aligned
+/// `TOKEN_USER` storage, which this value owns.
+pub(crate) struct Account(Vec<usize>);
+
+impl Account {
+    /// The account this process runs as.
+    pub(crate) fn current() -> io::Result<Self> {
+        // SAFETY: GetCurrentProcess returns a pseudo handle, borrowed only for this call.
+        token_user(unsafe { GetCurrentProcess() }).map(Self)
+    }
+
+    fn sid(&self) -> PSID {
+        // SAFETY: the storage holds a TOKEN_USER and the SID it points to.
+        unsafe { (*self.0.as_ptr().cast::<TOKEN_USER>()).User.Sid }
+    }
+}
+
 impl OpeningStream {
-    pub(crate) fn connect(path: &Path, until: Option<Instant>) -> io::Result<Self> {
+    /// Opens the daemon's pipe at `path`, whose server must run as `account`.
+    pub(crate) fn connect(
+        path: &Path,
+        until: Option<Instant>,
+        account: &Account,
+    ) -> io::Result<Self> {
         let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let pipe = loop {
             // SAFETY: path is terminated; no security attributes or template are supplied.
@@ -273,7 +295,7 @@ impl OpeningStream {
                 return Err(io::Error::last_os_error());
             }
         };
-        let peer_pid = authenticate(&pipe)?;
+        let peer_pid = authenticate(&pipe, account)?;
         Ok(Self {
             pipe,
             peer_pid,
@@ -488,11 +510,8 @@ impl Drop for Stream {
     }
 }
 
-fn authenticate(pipe: &OwnedHandle) -> io::Result<u32> {
-    // SAFETY: GetCurrentProcess returns a pseudo handle, borrowed only for this call.
-    let our_token = token_user(unsafe { GetCurrentProcess() })?;
-    // SAFETY: token_user returns aligned TOKEN_USER storage retaining the SID it points to.
-    let our_sid = unsafe { (*our_token.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+fn authenticate(pipe: &OwnedHandle, account: &Account) -> io::Result<u32> {
+    let our_sid = account.sid();
     let mut pid = 0;
     // SAFETY: pipe is live and pid is writable.
     if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut pid) } == 0 {
@@ -503,13 +522,13 @@ fn authenticate(pipe: &OwnedHandle) -> io::Result<u32> {
     let same_user = match process {
         Ok(process) => {
             let peer = token_user(process.as_raw_handle())?;
-            // SAFETY: both token buffers keep the SIDs alive.
+            // SAFETY: the peer's token buffer and account keep the SIDs alive.
             unsafe { EqualSid((*peer.as_ptr().cast::<TOKEN_USER>()).User.Sid, our_sid) != 0 }
         }
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             // SEC-15: an elevated SSH server can deny process access. Windows assigns the
             // connected pipe's owner, which must match our account SID before hello.
-            // SAFETY: our_token keeps the SID live.
+            // SAFETY: account keeps the SID live.
             unsafe { pipe_owned_by(pipe, our_sid) }?
         }
         Err(error) => return Err(error),
@@ -599,5 +618,83 @@ fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
     } else {
         // SAFETY: callers pass only newly created handles and transfer ownership here.
         Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::Path;
+    use std::ptr;
+    use std::time::{Duration, Instant};
+
+    use windows_sys::Win32::Security::{GetSidSubAuthority, GetSidSubAuthorityCount, TOKEN_USER};
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+    use windows_sys::Win32::System::Pipes::{
+        CreateNamedPipeW, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
+
+    use super::{Account, OpeningStream, owned, pipe_owned_by};
+
+    impl Account {
+        /// This process's account with the next relative ID: another account of the same
+        /// machine or domain.
+        fn another() -> io::Result<Self> {
+            let mut account = Self::current()?;
+            // SAFETY: the storage holds a TOKEN_USER and the SID it points to, whose last
+            // sub-authority is the account's relative ID.
+            unsafe {
+                let sid = (*account.0.as_mut_ptr().cast::<TOKEN_USER>()).User.Sid;
+                let count = *GetSidSubAuthorityCount(sid);
+                assert!(count > 0, "an account's SID ends with its relative ID");
+                let id = GetSidSubAuthority(sid, u32::from(count) - 1);
+                *id = (*id).wrapping_add(1);
+            }
+            Ok(account)
+        }
+    }
+
+    /// SEC-15: the relay opens the daemon's pipe, and so can send its hello with the CLI's
+    /// environment, only where the pipe's server runs as the relay's own account; the pipe-owner
+    /// check that stands in where Windows denies opening the server process refuses another
+    /// account too. Naming another account as the relay's makes the test's own pipe another user's.
+    #[test]
+    fn sec_15_the_relay_refuses_a_pipe_another_user_serves() -> io::Result<()> {
+        let name = format!(r"\\.\pipe\facade-relay-peer-test-{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let until = Some(Instant::now() + Duration::from_secs(10));
+        let (own, other) = (Account::current()?, Account::another()?);
+        for (account, admitted) in [(&own, true), (&other, false)] {
+            // SAFETY: the name is NUL-terminated; the pipe takes the default security.
+            let _server = owned(unsafe {
+                CreateNamedPipeW(
+                    wide.as_ptr(),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_BYTE | PIPE_WAIT,
+                    PIPE_UNLIMITED_INSTANCES,
+                    4096,
+                    4096,
+                    0,
+                    ptr::null(),
+                )
+            })?;
+            match (
+                OpeningStream::connect(Path::new(&name), until, account),
+                admitted,
+            ) {
+                (Ok(stream), true) => {
+                    assert_eq!(stream.peer_pid, std::process::id());
+                    // Where Windows denies opening the server process, the pipe's owner decides.
+                    // SAFETY: other keeps its SID live.
+                    assert!(!unsafe { pipe_owned_by(&stream.pipe, other.sid()) }?);
+                }
+                (Err(refused), false) => {
+                    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
+                }
+                (Ok(_), false) => panic!("the relay opened a pipe another user serves"),
+                (Err(err), true) => return Err(err),
+            }
+        }
+        Ok(())
     }
 }
