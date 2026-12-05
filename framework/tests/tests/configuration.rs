@@ -617,7 +617,10 @@ fn facade_home_selects_only_its_own_settings_and_agents() {
 
     let relative = facade(&left, &["list"], &[("FACADE_HOME", "relative-state")]);
     assert!(!relative.status.success());
-    assert!(stderr(&relative).contains("FACADE_HOME must be an absolute path"));
+    assert_eq!(
+        stderr(&relative),
+        "Error: Could not connect to Facade Framework: FACADE_HOME must be an absolute path; received relative-state\n"
+    );
     assert!(!left.project.join("relative-state").exists());
 }
 
