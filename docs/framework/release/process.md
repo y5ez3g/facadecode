@@ -41,8 +41,9 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
    names it. Record an item the owner decides not to do as Rejected or Deferred, with the decision and its date. No
    agent proposes that item again for that version.
 8. **REL-8** Before code freeze, the version file records the owner's decision on every known issue listed in the
-   Facade Framework documents: fixed in this version, kept as it is with the reason, or deferred to a named version.
-   Writing a problem down as a known issue is not a decision.
+   Facade Framework documents: fixed in this version, or kept as it is with the reason, which may be that it is fixed
+   when someone reports it. A known issue is not scheduled for a later version. Writing a problem down as a known
+   issue is not a decision.
 9. **REL-9** Each item has exactly one DRI. A Senior Engineer takes items that change core behavior, have an unknown
    root cause or need real-device verification. An Engineer takes clear, small items such as texts, documents, tests
    and understood defects.
