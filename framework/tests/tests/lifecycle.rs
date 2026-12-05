@@ -121,6 +121,90 @@ fn net_56_a_command_without_a_desktop_has_the_desktop_start_the_services() {
     );
 }
 
+/// NET-56, START-65: where the desktop start fails, the command that a person ran says why, with a
+/// tip, the daemon logs the same reason, and a start then warns that the services run outside the
+/// desktop. Hiding the installed build's console host keeps the task from being made.
+#[cfg(windows)]
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses the desktop switch of debug builds"
+)]
+fn net_56_a_failed_desktop_start_says_why() {
+    let home = TestHome::new("desktop-start-fails");
+    // The first command installs the build; the services then go to sleep.
+    home.run_facade_ok(&["list"]);
+    home.wait_for_idle_exit();
+    let host = std::fs::read_dir(home.path.join("framework/bin"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("conpty/OpenConsole.exe"))
+        .find(|host| host.is_file())
+        .expect("the installed build has a console host");
+    let hidden = host.with_extension("exe.hidden");
+    std::fs::rename(&host, &hidden).unwrap();
+    let mut command = home.command(&test_binaries().facade);
+    command
+        .arg("list")
+        .env("FACADE_TEST_WITHOUT_DESKTOP", "1")
+        .stdin(std::process::Stdio::null());
+    let listed = command.output().unwrap();
+    std::fs::rename(&hidden, &host).unwrap();
+    let said = stderr(&listed);
+    assert!(listed.status.success(), "{said}");
+    let mut lines = said
+        .lines()
+        .skip_while(|line| !line.starts_with("Warning: "));
+    let warning = lines
+        .next()
+        .unwrap_or_else(|| panic!("no warning in {said:?}"));
+    assert!(
+        warning.starts_with(
+            "Warning: Facade Framework started in this SSH session, not in the Windows desktop, \
+             because "
+        ) && warning.ends_with("OpenConsole.exe is missing."),
+        "{warning}"
+    );
+    let tip = lines.next().unwrap_or_default();
+    assert!(
+        tip.starts_with(
+            "  Tip: Run 'facade status' from this machine's desktop after its agents end"
+        ),
+        "{said}"
+    );
+    let log = home.daemon_log();
+    assert!(
+        log.lines().any(
+            |line| line.contains("started outside the Windows desktop because ")
+                && line.contains("OpenConsole.exe is missing")
+        ),
+        "{log}"
+    );
+    // A start now has the reason from the startup attempt and warns with it.
+    let mut start = home.command(&test_binaries().facade);
+    start
+        .args(["start", "-d", "--name", "painter", "fake"])
+        .env("PATH", home.path_with_test_programs())
+        .stdin(std::process::Stdio::null());
+    let started = start.output().unwrap();
+    let said = stderr(&started);
+    assert!(started.status.success(), "{said}");
+    assert!(
+        said.lines()
+            .any(|line| line.starts_with("Warning: Facade Framework on ")
+                && line.contains(" could not start in the Windows desktop, ")),
+        "{said}"
+    );
+    let tasks = std::process::Command::new("schtasks")
+        .args(["/query", "/fo", "csv", "/nh"])
+        .output()
+        .unwrap();
+    assert!(
+        !stdout(&tasks).contains("Facade Framework start"),
+        "a task is left: {}",
+        stdout(&tasks)
+    );
+}
+
 /// A command starts the daemon, then its terminal closes before the daemon is ready. The daemon
 /// continues in its own session without a controlling terminal.
 #[test]
