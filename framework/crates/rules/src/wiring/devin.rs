@@ -79,14 +79,19 @@ const PROJECT_MCP: &[(&str, Option<Import>)] = &[
 ];
 
 fn read_object(file: &Path) -> Result<Value, String> {
-    let invalid = || format!("{} is not a JSON object Facade can read", file.display());
+    let invalid = || {
+        format!(
+            "{} is not a JSON object that Facade Framework can read",
+            file.display()
+        )
+    };
     match std::fs::read_to_string(file) {
         Ok(text) => parse_jsonc(&text)
             .ok()
             .filter(Value::is_object)
             .ok_or_else(invalid),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(json!({})),
-        Err(error) => Err(format!("could not read {} ({error})", file.display())),
+        Err(error) => Err(format!("Could not read {}: {error}", file.display())),
     }
 }
 
@@ -101,7 +106,7 @@ fn object_at<'a>(
         .entry(key)
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .ok_or_else(|| format!("{place} has a {key} that is not an object"))
+        .ok_or_else(|| format!("{place} has a {key} value that is not an object"))
 }
 
 /// The entry the Devin runs of `program` in a folder share. Devin passes its environment, with
@@ -133,7 +138,7 @@ pub(super) fn tools(
     let allow = permissions.entry("allow").or_insert_with(|| json!([]));
     let allow = allow
         .as_array_mut()
-        .ok_or("the user configuration's permissions.allow is not a list")?;
+        .ok_or("permissions.allow in the user configuration is not an array")?;
     let grant = json!("mcp__facade__*");
     if !allow.contains(&grant) {
         allow.push(grant);
@@ -221,7 +226,7 @@ fn effective_relay(
                 return Err(relay_conflict(
                     active_import.as_deref(),
                     format!(
-                        "{} names a {SERVER} server that is not Facade's and has project precedence",
+                        "{} defines a {SERVER} server that does not belong to Facade Framework and takes precedence for this project",
                         file.display()
                     ),
                 ));
@@ -236,7 +241,7 @@ fn effective_relay(
             // A refused launch keeps the original configuration and this first import.
             active_import.get_or_insert_with(|| {
                 format!(
-                    "Devin still uses the {label} import in {file:?}, where the facade entry points to another Facade relay or home ({target:?})"
+                    "Devin still uses the {label} import from {file:?}, whose facade entry points to another Facade Framework relay or home ({target:?})"
                 )
             });
             if settings["read_config_from"].is_null() {
@@ -245,14 +250,16 @@ fn effective_relay(
             object_at(settings, "read_config_from", "the user configuration")?
                 .insert(key.into(), json!(false));
             notes.push(format!(
-                "Devin skipped {label} imports for this run because the facade entry in {file:?} points to another Facade relay or home ({target:?}). Other {label} MCP servers and rules are unavailable for this run. Update or remove that facade entry to restore the import."
+                "Devin skipped {label} imports for this run because the facade entry in {file:?} points to another Facade Framework relay or home ({target:?}). Other {label} MCP servers and rules are unavailable for this run. Please update or remove that facade entry to restore the import on the next launch."
             ));
         }
     }
     if user_server.is_some_and(|entry| !runs_facade_mcp(entry)) {
         return Err(relay_conflict(
             active_import.as_deref(),
-            format!("Devin's user MCP configuration names a {SERVER} server that is not Facade's"),
+            format!(
+                "Devin's user MCP configuration defines a {SERVER} server that does not belong to Facade Framework"
+            ),
         ));
     }
     Ok((None, notes))
@@ -261,7 +268,7 @@ fn effective_relay(
 fn relay_conflict(active_import: Option<&str>, blocker: String) -> String {
     match active_import {
         Some(active) => format!(
-            "{active}. Skipping this import would expose another conflict. {blocker}. Point the active facade entry at this installation, or fix the next conflict and then remove the active entry."
+            "{active}. Skipping this import would expose another conflict: {blocker}. Please point the active facade entry to this installation, or fix the other conflict before removing that entry."
         ),
         None => blocker,
     }
@@ -398,7 +405,7 @@ fn user_settings(
     if let Some(legacy) = settings.get("mcpServers").cloned() {
         let legacy = legacy
             .as_object()
-            .ok_or("the user configuration's mcpServers is not an object")?;
+            .ok_or("mcpServers in the user configuration is not an object")?;
         let servers = object_at(&mut mcp, "mcpServers", "the user MCP configuration")?;
         for (name, entry) in legacy {
             servers.entry(name).or_insert_with(|| entry.clone());
@@ -451,7 +458,7 @@ fn session_start(settings: &mut Value) -> Result<&mut Vec<Value>, String> {
         .entry("SessionStart")
         .or_insert_with(|| json!([]))
         .as_array_mut()
-        .ok_or_else(|| "the user configuration's SessionStart hooks are not a list".into())
+        .ok_or_else(|| "SessionStart hooks in the user configuration are not an array".into())
 }
 
 #[cfg(test)]

@@ -111,7 +111,7 @@ read. Nothing rewrites an existing file.
 | Facade Extension 0.1.5 | `"command": "..."` in an entry | As `program`; the file is left as it is |
 | Any version | Both `command` and `program` | A problem in that entry: keep `program` |
 | A version before a CLI became built in | An added entry named like the new built-in, with type `custom` or an earlier built-in | Keeps its own type and program |
-| A version with Cursor's CLI built in | `clis.agent` editing Cursor's entry, or `"type": "agent"` | An added CLI named `agent` with a problem: `clis.agent.type is missing; set it to the CLI it runs: …`, or `… must be one of …; received "agent"`; listed as unavailable. Nothing migrates to `grok` |
+| A version with Cursor's CLI built in | `clis.agent` editing Cursor's entry, or `"type": "agent"` | An added CLI named `agent` with a problem: `clis.agent.type is missing. Set it to one of: …`, or `… must be one of …; received "agent"`; listed as unavailable. Nothing migrates to `grok` |
 
 ### Scenarios
 

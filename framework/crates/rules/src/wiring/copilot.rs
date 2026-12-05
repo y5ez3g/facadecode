@@ -103,7 +103,7 @@ fn disabled_notice(
             .any(|found| found.value.as_deref() == Some(SERVER))
     };
     if names_facade("--disable-mcp-server") {
-        return Some("Copilot's facade MCP server is disabled by --disable-mcp-server.");
+        return Some("GitHub Copilot CLI's facade MCP server is disabled by --disable-mcp-server.");
     }
     if names_facade("--enable-mcp-server") {
         return None;
@@ -119,7 +119,7 @@ fn disabled_notice(
     let settings: McpSettings = serde_json::from_value(read_config(&path)?).ok()?;
     let lists_facade = |servers: &[String]| servers.iter().any(|name| name == SERVER);
     (lists_facade(&settings.disabled_mcp_servers) && !lists_facade(&settings.enabled_mcp_servers))
-        .then_some("Copilot's facade MCP server is disabled in its settings.json.")
+        .then_some("GitHub Copilot CLI's facade MCP server is disabled in its settings.json.")
 }
 
 pub(super) fn report(wiring: &mut Wiring, session: &SessionReport<'_>) {

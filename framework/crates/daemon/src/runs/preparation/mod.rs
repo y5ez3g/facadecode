@@ -592,7 +592,7 @@ mod tests {
             "{notes}"
         );
         assert!(
-            notes.contains("facade.json is the person's own Kiro agent file"),
+            notes.contains("facade.json is an existing Kiro agent profile that does not match this Facade Framework installation"),
             "{notes}"
         );
         assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);

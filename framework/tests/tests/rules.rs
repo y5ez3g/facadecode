@@ -69,13 +69,13 @@ fn a_program_or_folder_that_cannot_be_used_is_refused_and_a_relative_folder_too(
         "not_found",
         "a CLI's program missing from PATH"
     );
-    let said = "facade-fakecli was not found on the PATH of a terminal in ";
+    let said = "facade-fakecli was not found on the terminal's PATH in ";
     assert!(
         missing["error"]["message"]
             .as_str()
             .is_some_and(|message| message.starts_with(said)
                 && message.ends_with(
-                    ", and clis.fake.program does not name its location\nAvailable CLIs: sh."
+                    ", and clis.fake.program does not specify its location\nAvailable CLIs: sh."
                 )),
         "{missing}"
     );
@@ -138,7 +138,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
     assert_eq!(
         input(&home),
         json!({
-            "state": "usable", "evidence": "the prompt row at row 28 is empty",
+            "state": "usable", "evidence": "the prompt at row 28 is empty",
             "mechanism": "prompt_row",
         })
     );
