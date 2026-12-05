@@ -91,7 +91,7 @@ stateDiagram-v2
 | Verified | Accepted. The branch may merge. | Approver, or CI when Verification names only CI tests | Verification passes on the branch head. |
 | Released | Shipped. | Editor | The release that contains the change is published (REL-24). |
 | Rejected | Will not be done. | Approver | History gives the reason. |
-| Deferred | Postponed. The problem stays open. | Approver | History gives the reason. |
+| Deferred | Not scheduled. The problem stays open and is fixed when someone reports it, with no version named. | Approver | History gives the reason. |
 
 1. Work on a change MUST NOT start before its record is Approved.
 2. A pull request MUST NOT merge before every record it implements is Verified.
