@@ -1128,7 +1128,7 @@ impl Daemon {
             .ok_or_else(|| missing_reply_inbox(reply))?;
         match original.from.as_str() {
             "human" | "command_line" => Err(ErrorBody::invalid_argument(
-                "The original command-line message has no reply address; omit reply_to to send a new message",
+                "The original command-line message has no reply address; reply in your terminal",
             )),
             FACADE => Err(ErrorBody::invalid_argument(
                 "The original message is a Facade Framework notice and cannot receive replies; omit reply_to for a new message",
