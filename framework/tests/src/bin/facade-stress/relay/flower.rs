@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::{SuiteOptions, build_version, folder_hash};
 use super::flower_evidence::{self as evidence, CallEnd, Events, Samples, Seat, Window};
+use super::flower_watch::Watch;
 use super::host::Host;
 use super::ledger::Reader;
 
@@ -95,6 +96,8 @@ struct Plan {
     clis: BTreeMap<String, Value>,
     /// Ends each level once its seats are ready, with no opening and no flowers.
     start_only: bool,
+    /// FW-265: observe Linux service PSS through shutdown and apply the fixed hour gates.
+    hour_observation: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -124,12 +127,17 @@ impl Default for Plan {
             seed: None,
             clis: BTreeMap::new(),
             start_only: false,
+            hour_observation: false,
         }
     }
 }
 
 impl Plan {
     fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.hour_observation || (cfg!(target_os = "linux") && !self.start_only),
+            "hour_observation needs Linux and a flower load"
+        );
         ensure!(
             !self.agents.is_empty()
                 && self.agents[0] >= 2
@@ -243,6 +251,7 @@ struct Run {
     forwarded: u64,
     /// The machine's swap-outs when the current level began, in MB.
     swapped_out_at_start: Option<f64>,
+    watch: Option<Watch>,
 }
 
 pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
@@ -301,6 +310,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         choice: Choice(seed),
         forwarded: 0,
         swapped_out_at_start: None,
+        watch: None,
     };
     println!("== suite flower into {}", options.out.display());
     let mut levels = Vec::new();
@@ -404,6 +414,9 @@ fn drive(run: &mut Run, dir: &Path, seats: &mut [Seat], level: &mut Value) -> Re
     }
     let mut samples = Samples::new(run.events.clone(), agents);
     let mut host = Host::open_with_environment(&home, dir, Some(run.base.clone()))?;
+    if run.plan.hour_observation {
+        run.watch = Some(Watch::start(&home, run.events.clone(), agents)?);
+    }
     let mut window = None;
     let loaded = load(
         run,
@@ -415,7 +428,11 @@ fn drive(run: &mut Run, dir: &Path, seats: &mut [Seat], level: &mut Value) -> Re
         &mut window,
     );
     // The stop runs whatever happened before it.
+    gateway.seal();
     level["stop"] = stop(run, host, &mut samples, seats);
+    if let Some(watch) = run.watch.take() {
+        level["observation"] = watch.finish();
+    }
     let (counts, calls) = gateway.finish();
     level["gateway"] = counts;
     run.forwarded += level["gateway"]["forwarded"].as_u64().unwrap_or(0);
@@ -445,6 +462,45 @@ fn drive(run: &mut Run, dir: &Path, seats: &mut [Seat], level: &mut Value) -> Re
     if let Some(reason) = halt {
         return Ok(format!("stopped early: the gateway stopped at {reason}"));
     }
+    if run.plan.hour_observation {
+        let observation = &level["observation"];
+        if let Some(reason) = observation["halt"].as_str() {
+            return Ok(format!("stop line reached: {reason}"));
+        }
+        for service in ["daemon", "keeper"] {
+            if observation[service]["verdict"] == "sustained_growth" {
+                bail!("{service} PSS grew persistently; heap cause not established");
+            }
+            if observation[service]["verdict"] != "no_trend_detected_within_tolerance" {
+                return Ok(format!("inconclusive: {service} memory observation"));
+            }
+        }
+        if observation["p95_coverage_complete"] != true {
+            return Ok("inconclusive: insufficient complete handoff windows".into());
+        }
+        for phase in ["facade", "drain_facade"] {
+            let totals = &level["deliveries"][phase];
+            for field in [
+                "lost",
+                "unconfirmed",
+                "missing_store_receipt",
+                "missing_admission_log",
+                "mismatched_admission",
+                "duplicate_admissions",
+                "duplicate_native_deliveries",
+                "misdelivered",
+                "native_not_seen",
+                "invalid_latency",
+            ] {
+                if totals[field].as_u64().is_some_and(|n| n > 0) {
+                    bail!("{phase} audit: {field} is {}", totals[field]);
+                }
+            }
+            if totals["native_unknown"].as_u64().is_none_or(|n| n > 0) {
+                return Ok(format!("inconclusive: {phase} native audit incomplete"));
+            }
+        }
+    }
     // Model-side stops thin the load: below the line it says too little about Facade.
     Ok(match level["deliveries"]["moving_share"].as_f64() {
         Some(share) if share < evidence::MOVING_LINE => format!(
@@ -473,10 +529,16 @@ fn load(
         return Ok(gateway.halt());
     }
     roster(host, seats)?;
+    if let Some(watch) = &run.watch {
+        watch.phase("opening");
+    }
     let (seconds, errors) = opening(run, host, samples, seats)?;
     level["opening"] = json!({"seconds": seconds, "ended_on_error": errors});
     let since = iso_now();
     let began = Instant::now();
+    if let Some(watch) = &run.watch {
+        watch.load(began, parse_iso_time(&since).context("load timestamp")?);
+    }
     *window = Some(Window {
         run: run.id.clone(),
         flowers: run.plan.flowers,
@@ -497,6 +559,9 @@ fn load(
     if let Some(window) = window.as_mut() {
         window.until = iso_now();
         window.seconds = began.elapsed().as_secs_f64();
+    }
+    if let Some(watch) = &run.watch {
+        watch.phase("drain");
     }
     let halt = held?;
     gateway.seal();
@@ -1009,6 +1074,12 @@ impl std::error::Error for MemoryGuard {}
 /// The host's memory, as the samples measure it and as the kernel reports it, against the
 /// level's lines.
 fn memory_guard(run: &Run, phase: &str) -> Result<()> {
+    if let Some(watch) = &run.watch
+        && let Some(reason) = watch.reason()
+    {
+        watch.noticed();
+        return Err(MemoryGuard(reason).into());
+    }
     let machine = perf::machine();
     let available = machine.mem_total_mb - machine.mem_used_mb;
     let pressure = perf::memory_pressure();
@@ -1085,6 +1156,9 @@ fn stop(run: &Run, mut host: Host, samples: &mut Samples, seats: &[Seat]) -> Val
         errors.push(format!("sample before the stop: {error:#}"));
     }
     let began = Instant::now();
+    if let Some(watch) = &run.watch {
+        watch.phase("stop");
+    }
     let output = host.command(&["stop", "--all"]).output();
     let accepted_seconds = began.elapsed().as_secs_f64();
     let (status, receipts) = match &output {
@@ -1126,6 +1200,9 @@ fn stop(run: &Run, mut host: Host, samples: &mut Samples, seats: &[Seat]) -> Val
         errors.push(format!("{error:#}"));
     }
     drop(host);
+    if let Some(watch) = &run.watch {
+        watch.phase("post_stop");
+    }
     if let Err(error) = evidence::wait_for_exits(&mut samples.processes, began, timeout, true) {
         errors.push(format!("{error:#}"));
     }

@@ -240,6 +240,7 @@ struct DeliveryTotals {
     native_not_seen: usize,
     native_outside_inputs: usize,
     native_unknown: usize,
+    native_pending_inbox: usize,
     invalid_latency: usize,
 }
 
@@ -264,15 +265,8 @@ fn audit_native(
     seats
         .iter()
         .map(|seat| {
-            let own = receipts
-                .values()
-                .any(|row| row.to == seat.id && row.at.as_str() >= since);
-            let result = if !own {
-                Ok(Receipts::default())
-            } else {
-                NativeSession::in_stage(&seat.stage, reader, &seat.id)
-                    .and_then(|session| session.receipts(&numbers))
-            };
+            let result = NativeSession::in_stage(&seat.stage, reader, &seat.id)
+                .and_then(|session| session.receipts(&numbers));
             let audit = match result {
                 Ok(receipts) => Native {
                     receipts: Some(receipts),
@@ -487,7 +481,9 @@ pub(super) fn deliveries(
         }
     }
     let mut totals = DeliveryTotals::default();
+    let mut drain_totals = DeliveryTotals::default();
     let mut native_coverage = BTreeMap::<&str, NativeCoverage>::new();
+    let mut drain_coverage = BTreeMap::<&str, NativeCoverage>::new();
     let mut latency = Vec::new();
     let mut per_minute = vec![0usize; (window.seconds / 60.0).ceil().max(1.0) as usize];
     let mut seeds = 0;
@@ -571,7 +567,15 @@ pub(super) fn deliveries(
             seeds += 1;
             seeds_confirmed += usize::from(terminal);
         }
-        if in_window && (from_seat || (seed && flower.is_some())) {
+        if from_seat || (seed && flower.is_some()) {
+            let (totals, native_coverage) = if in_window {
+                (&mut totals, &mut native_coverage)
+            } else {
+                (&mut drain_totals, &mut drain_coverage)
+            };
+            totals.native_pending_inbox += usize::from(
+                terminal && found.is_some_and(|f| f.pending_inputs.contains_key(&number)),
+            );
             totals.admitted += usize::from(admitted);
             totals.missing_admission_log += usize::from(!admitted);
             totals.missing_store_receipt += usize::from(receipt.is_none());
@@ -601,7 +605,7 @@ pub(super) fn deliveries(
                 coverage.unknown += 1;
                 totals.native_unknown += 1;
             }
-            if from_seat {
+            if from_seat && in_window {
                 if flower.is_none() && receipt.is_some_and(|r| !r.withdrawn) {
                     model_non_flower += 1;
                 }
@@ -635,6 +639,7 @@ pub(super) fn deliveries(
                 "receipt": receipt, "phase": if in_window { "load" } else { "drain" },
                 "terminal_confirmed": terminal, "native_appearances": native_count,
                 "handoff_ms": timing,
+                "native_pending_inbox": found.and_then(|f| f.pending_inputs.get(&number)),
             }),
         )?;
     }
@@ -649,11 +654,15 @@ pub(super) fn deliveries(
             if let Some(receipt) = receipts.get(number)
                 && receipt.to != seat.id
             {
+                if receipt.at < window.until {
+                    totals.misdelivered += 1;
+                } else {
+                    drain_totals.misdelivered += 1;
+                }
                 misdelivered.push(json!({"number": number, "to": receipt.to, "seen_by": seat.key}));
             }
         }
     }
-    totals.misdelivered = misdelivered.len();
     let (stopped, moving_share) =
         match (parse_iso_time(&window.since), parse_iso_time(&window.until)) {
             (Some(since), Some(until)) => stops(&passes, &sends, window.flowers, since, until),
@@ -716,7 +725,8 @@ pub(super) fn deliveries(
             (
                 seat.key.as_str(),
                 json!({
-                    "cli": seat.cli, "counts": counts, "error": error,
+                    "cli": seat.cli, "counts": counts, "drain_counts": drain_coverage.remove(seat.id.as_str()).unwrap_or_default(), "error": error,
+                    "pending_inbox": found.map(|found| &found.pending_inputs),
                     "input_records": found.map(|found| &found.input_records),
                     "other_records": found.map(|found| &found.other_records),
                 }),
@@ -729,6 +739,7 @@ pub(super) fn deliveries(
         .collect();
     Ok(json!({
         "facade": totals,
+        "drain_facade": drain_totals,
         "native_by_seat": by_seat,
         "native_records_by_cli": records,
         "misdelivered": misdelivered,
@@ -1185,6 +1196,20 @@ fn rows(level: &Value) -> Vec<(&'static str, String)> {
             ),
         ),
         ("Messages in the recipients' sessions", in_sessions(facade)),
+        ("Drain admissions / confirmed / lost / unconfirmed", {
+            let drain = &level["deliveries"]["drain_facade"];
+            format!(
+                "{} / {} / {} / {}",
+                count(&drain["admitted"]),
+                count(&drain["confirmed"]),
+                count(&drain["lost"]),
+                count(&drain["unconfirmed"])
+            )
+        }),
+        (
+            "Drain native session audit",
+            in_sessions(&level["deliveries"]["drain_facade"]),
+        ),
         (
             "Session records holding them, per CLI",
             records(&level["deliveries"]["native_records_by_cli"]),
@@ -1521,11 +1546,12 @@ fn in_sessions(facade: &Value) -> String {
         _ => String::new(),
     };
     format!(
-        "{} delivered twice, {} not seen{outside} ({} checked, {} unknown)",
+        "{} delivered twice, {} not seen{outside} ({} checked, {} unknown, {} in pending inbox)",
         count(&facade["duplicate_native_deliveries"]),
         count(&facade["native_not_seen"]),
         count(&facade["native_checked"]),
-        count(&facade["native_unknown"])
+        count(&facade["native_unknown"]),
+        count(&facade["native_pending_inbox"])
     )
 }
 

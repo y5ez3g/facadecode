@@ -484,6 +484,40 @@ The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`.
 | `seed` | the start time | Chooses the seats that get the flowers |
 | `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
 | `start_only` | false | Ends each level once its seats are ready, with no opening and no flowers |
+| `hour_observation` | false | Linux service observation, CPU and handoff stop lines, and the fixed one-hour memory analysis below |
+
+For FW-265, `hour_observation` samples the original daemon and keeper from outside those processes until the
+normal stop finishes. It records PID/birth, PSS, RSS, anonymous and file-backed PSS when available, private dirty
+pages, swap, threads, descriptors, actual sample intervals and phase boundaries. It never restarts a service.
+Host CPU at or above 95% for 60 consecutive observed seconds ends the load. After the fixed first 600 seconds,
+each complete, non-overlapping 60-second window of terminal confirmations needs at least 100 messages before
+its nearest-rank handoff p95 is compared with the one-second stop line. Insufficient samples are reported.
+The report records the trigger, when the driver notices it, the stop command and process exits; a delayed sample
+is not silently treated as several on-time samples. A gap above 2.5 seconds breaks observed CPU continuity
+and makes full-hour memory coverage inconclusive.
+
+The memory analysis always keeps the first ten minutes as warm-up and examines the final 30 minutes of a full
+3600-second load. It reports raw slopes and ten-minute medians. The daemon's detection tolerance is the greater
+of 2 MiB and 1% of its PSS at minute 30; the keeper's is 0.5 MiB. A result within that tolerance says only that
+no trend was detected within the tolerance. Sustained growth fails, and incomplete duration or sampling is
+inconclusive. PSS is resident proportional memory, not live heap: intended history and freed allocator pages
+must be distinguished from leaked objects before choosing a fix. Token totals and billing remain unknown where
+the provider supplies no complete usage; the approved request cap and provider-limit stops still apply.
+The load and drain each retain admission, terminal and native-session audit totals. OpenCode `session_inbox`
+entries are reported as pending CLI inputs, separately from consumed user messages. Body/part copies of a
+single native message count once. Native store copies, including WAL/SHM, are inspected after the CLI stops.
+Unknown native evidence is inconclusive; losses, unconfirmed deliveries, duplicates or missing consumed
+native inputs fail the hour audit even when the terminal receipt said success.
+
+`facade-memory-replay --checkpoint <copy> --log <copy> --out <new-jsonl>` reads one preserved screen checkpoint
+and its following log once, without a daemon or model request. It uses the production 10,000-row history and
+streams output, resize and forced-sync records. It reports successful allocations, frees, retained bytes,
+scrollback rows/bytes, the work's allocation peak and the balance after dropping the screen. Input buffers and
+report formatting are outside the measured screen operations. This accounts for that recording only; ten
+OpenCode recordings do not stand for all 100 seats or for the daemon's other allocations. When the preserved
+checkpoint is missing, `--empty-size 120x30` explicitly labels an assumed empty initial screen; such a replay
+cannot reconstruct missing initial state and rejects a log requiring its own checkpoint. Originals stay
+untouched, including the predecessor's delivery-replay utility, which is not a memory benchmark.
 
 Each level runs in a new Facade home with YOLO on and the entries `flower-claude`, `flower-codex`, `flower-opencode`
 and `flower-pi`. Each seat starts with `facade start -d` from its own `HOME`, which holds its CLI's settings and

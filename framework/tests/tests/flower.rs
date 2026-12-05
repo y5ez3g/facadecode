@@ -495,6 +495,23 @@ fn flower_suite_accounts_for_every_pass_between_test_agents() {
         "{table}"
     );
     let events = read("events.jsonl");
+    // FW-265: load and drain admissions retain separate, exhaustive totals.
+    for (phase, report) in [("load", "facade"), ("drain", "drain_facade")] {
+        let admitted = events
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["event"] == "delivery" && row["phase"] == phase)
+            .filter(|row| {
+                row["admissions"]
+                    .as_array()
+                    .is_some_and(|logs| !logs.is_empty())
+            })
+            .count();
+        assert_eq!(
+            deliveries[report]["admitted"], admitted,
+            "{phase}: {deliveries:#}"
+        );
+    }
     let kinds: std::collections::HashSet<_> = events
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap()["event"].clone())
