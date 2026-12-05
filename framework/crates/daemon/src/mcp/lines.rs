@@ -553,7 +553,7 @@ mod tests {
             json!({
                 "status": "failure",
                 "reason": "invalid_argument",
-                "message": "Cannot combine after with last; use only one; The request was not executed",
+                "message": "Cannot combine after with last; use only one\nThe request was not executed.",
             })
         );
     }
@@ -578,7 +578,7 @@ mod tests {
                 json!({
                     "status": "failure",
                     "reason": "invalid_argument",
-                    "message": "Unknown argument 'last' for read_screen. Use 'lines'; The request was not executed",
+                    "message": "Unknown argument 'last' for read_screen. Use 'lines'\nThe request was not executed.",
                 })
             );
         }

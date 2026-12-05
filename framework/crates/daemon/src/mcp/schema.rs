@@ -273,12 +273,12 @@ mod tests {
         let failure = read(json!({ "worktree": { "branch": "", "colour": "red" } })).unwrap_err();
         assert_eq!(
             failure["message"],
-            "example requires worktree.base_ref; colour is not a field of worktree; \
-             worktree.branch must not be empty; The request was not executed"
+            "example requires worktree.base_ref\ncolour is not a field of worktree\n\
+             worktree.branch must not be empty\nThe request was not executed."
         );
         assert_eq!(
             read(json!({ "worktree": 3 })).unwrap_err()["message"],
-            "worktree must be an object, not an integer; The request was not executed"
+            "worktree must be an object, not an integer\nThe request was not executed."
         );
     }
 
@@ -303,7 +303,7 @@ mod tests {
         );
     }
 
-    /// One failure names every problem: what is missing, then each other problem by its argument.
+    /// MCP-5: One failure names each problem on its own line, with missing arguments first.
     #[test]
     fn every_problem_is_reported_together() {
         let failure = checked(
@@ -313,25 +313,25 @@ mod tests {
         assert_eq!(failure["reason"], "invalid_argument");
         assert_eq!(
             failure["message"],
-            "send_message requires to; colour is not an argument of send_message; text has 8 \
-             characters; maximum: 5; ids must have at least 1 item; all must be a boolean, not a \
-             string; limit must be between 1 and 200; received 0; The request was not executed"
+            "send_message requires to\ncolour is not an argument of send_message\ntext has 8 \
+             characters; maximum: 5\nids must have at least 1 item\nall must be a boolean, not a \
+             string\nlimit must be between 1 and 200; received 0\nThe request was not executed."
         );
         let invalid = checked(json!({ "to": "", "text": "hi", "ids": ["m1", ""], "limit": 2.5 }))
             .unwrap_err();
         assert_eq!(invalid["reason"], "invalid_argument");
         assert_eq!(
             invalid["message"],
-            "to must not be empty; ids[1] must not be empty; limit must be an integer, not a \
-             fractional number; The request was not executed"
+            "to must not be empty\nids[1] must not be empty\nlimit must be an integer, not a \
+             fractional number\nThe request was not executed."
         );
         assert_eq!(
             checked(json!([1])).unwrap_err()["message"],
-            "Arguments must be an object, not an array; The request was not executed"
+            "Arguments must be an object, not an array\nThe request was not executed."
         );
         assert!(
             checked(Value::Null).unwrap_err()["message"]
-                == "send_message requires to, text; The request was not executed",
+                == "send_message requires to, text\nThe request was not executed.",
             "absent arguments are none"
         );
     }
