@@ -9,8 +9,7 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | ID | Type | Component | Title | Status |
 | --- | --- | --- | --- | --- |
 | FW-179 | `test` | Windows | Measure the stages of a CLI start on Windows | Implemented |
-| FW-181 | `feature` | Shell | Show the supported form of `facade type --enter` in help | Implemented |
-| FW-182 | `test` | Messages | Check that new pastes keep the header version 0.0.3 reads | Implemented |
+| FW-182 | `test` | Messages | Check that new pastes keep the header version 0.0.3 reads | Rejected |
 | FW-183 | `bugfix` | Grok Build | Deliver long Grok Build drafts on Windows through its prompt editor | Implemented |
 | FW-185 | `feature` | MCP | Tell a CLI how to reopen a relay that lost its binding | Implemented |
 
@@ -32,32 +31,16 @@ Release timings use a separate shipping package.
 
 **Commits.** `45ff3b750` on branch `feature/221-windows-start`.
 
-### FW-181 · Show the supported form of `facade type --enter` in help
-
-**Problem.** The help and specs do not show the single-text form of `facade type --enter`. They also do not
-explain which text may contain tabs and line breaks.
-
-**Change.** Shell help shows the single-text form with an example and says which text may contain tabs and
-line breaks. The help snapshot and the specs match (TERM-13, TERM-16, SHELL-16).
-[FW-186](0.0.4.md#fw-186--remove-the-option-that-presses-enter-after-typed-text), on a later branch, prepares the
-removal of this option.
-
-**Files.** `crates/facade/src/help.rs`; `docs/framework/spec/`: `interfaces/shell.md`, `terminals.md`.
-
-**Verification.** CI: `tests/golden/help/type.txt`.
-
-**Commits.** `d5ec2c2a7` on branch `feature/226-c-terminal-resume`.
-
 ### FW-182 · Check that new pastes keep the header version 0.0.3 reads
 
-**Problem.** No test checked that new pastes keep the header version understood by Facade Framework 0.0.3. The
-spec did not explain what happens when 0.0.2 opens a Facade home with a newer paste in flight.
+**Problem.** No test checked that new pastes keep the header version understood by Facade Framework 0.0.3. The spec did
+not explain what happens when 0.0.2 opens a Facade home with a newer paste in flight.
 
-**Change.** A test asserts that new pastes use the header version 0.0.3 understands. The storage spec explains
-the compatible recovery paths for version 3. It also describes the unconfirmed receipt when 0.0.2 opens a
-Facade home with a version 3 paste still in flight (MSG-11, MSG-41).
-[FW-188](0.0.4.md#fw-188--write-new-message-headers-in-the-002-format-again), on a later branch, writes the 0.0.2
-header for new drafts instead.
+**Change.** A test asserts that new pastes use the header version 0.0.3 understands. The storage spec explains the
+compatible recovery paths for version 3. It also describes the unconfirmed receipt when 0.0.2 opens a Facade home with a
+version 3 paste still in flight (MSG-11, MSG-41).
+[FW-188](0.0.4.md#fw-188--write-new-message-headers-in-the-002-format-again), on a later branch, writes the 0.0.2 header
+for new drafts instead.
 
 **Files.** `crates/daemon/src/store/messages.rs`; `docs/framework/spec/interfaces/storage.md`;
 `docs/framework/quality/performance.md`.
@@ -65,6 +48,13 @@ header for new drafts instead.
 **Verification.** CI: `a_new_paste_uses_the_framework_0_0_3_header_version`.
 
 **Commits.** `1d4c0a00f` on branch `feature/214-paste-header-version`.
+
+**History.**
+
+- 2026-12-04 Returned to Proposed: it contradicts
+  [FW-188](0.0.4.md#fw-188--write-new-message-headers-in-the-002-format-again), released in 0.0.4, which writes the
+  0.0.2 header for new drafts.
+- 2026-12-04 Rejected by the TPM under the owner's 2026-12-04 delegation: it contradicts FW-188, released in 0.0.4.
 
 ### FW-183 · Deliver long Grok Build drafts on Windows through its prompt editor
 
