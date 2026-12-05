@@ -91,10 +91,15 @@ fn shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
 }
 
 /// SHELL-14, LIFE-4: a hundred agents stopped at once resume right away by name. Once the stop
-/// returns, `facade list` omits them and `facade status` shows them as stopped.
+/// returns, `facade list` omits them and `facade status` shows them as stopped. Each agent is Idle
+/// before the stop and comes back to Idle after its resume.
 #[test]
 fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
     const AGENTS: usize = 100;
+    // START-63: a start or a resume keeps its startup slot until its CLI has started, and the
+    // test CLI reports that it has only with FAKECLI_STATUS. A resume gives the new CLI the
+    // environment of the command that asks for it.
+    const READY: (&str, &str) = ("FAKECLI_STATUS", "1");
     let home = TestHome::new("hundred-resume");
     let names: Vec<String> = (0..AGENTS).map(|n| format!("worker{n}")).collect();
     let sessions: Vec<String> = (0..AGENTS)
@@ -109,7 +114,9 @@ fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
                 .zip(sessions)
                 .map(|(name, session)| {
                     let home = &home;
-                    scope.spawn(move || home.start_fake_with(name, &[("FAKECLI_SESSION", session)]))
+                    scope.spawn(move || {
+                        home.start_fake_with(name, &[("FAKECLI_SESSION", session), READY])
+                    })
                 })
                 .collect();
             starts
@@ -121,6 +128,19 @@ fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
     for (name, session) in names.iter().zip(&sessions) {
         assert!(records_session(&home, name, Some(session)), "{name}");
     }
+    let all_idle = || {
+        let table = home.list_table();
+        names.iter().all(|name| {
+            table
+                .row("Name", name)
+                .is_some_and(|row| table.cell(row, "State") == "Idle")
+        })
+    };
+    assert!(
+        wait_until(LOADED_TIMEOUT, &all_idle),
+        "{}",
+        home.run_facade_ok(&["list"])
+    );
 
     let stopped = home.run_facade_ok(&["stop", "--local"]);
     let receipts = stopped
@@ -146,7 +166,14 @@ fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
             .iter()
             .map(|name| {
                 let home = &home;
-                scope.spawn(move || home.run_facade(&["resume", "-d", name]))
+                scope.spawn(move || {
+                    home.command(&test_binaries().facade)
+                        .env(READY.0, READY.1)
+                        .args(["resume", "-d", name.as_str()])
+                        .stdin(Stdio::null())
+                        .output()
+                        .expect("could not run facade")
+                })
             })
             .collect();
         resumes
@@ -160,6 +187,11 @@ fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
         assert_eq!(next.id, worker.id, "{name}: {}", stdout(output));
         assert_ne!(next.pid, worker.pid, "{name}: {}", stdout(output));
     }
+    assert!(
+        wait_until(LOADED_TIMEOUT, &all_idle),
+        "{}",
+        home.run_facade_ok(&["list"])
+    );
 }
 
 /// Codex runs its SessionStart command through its session's PowerShell shell on Windows.
