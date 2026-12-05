@@ -215,8 +215,9 @@ pub fn refused_name(name: &str) -> Option<String> {
             parse_agent_address(name),
             Ok(AgentAddress::Local(AgentKey::Name(_))) | Err(AddressError::EmptyAgent)
         );
-    (!named)
-        .then(|| format!("the name {name} reads as a number or an address; choose another name"))
+    (!named).then(|| {
+        format!("The name {name} reads as a number or an address. Choose a different name")
+    })
 }
 
 pub fn format_agent_address(agent_id: &str, machine: &str) -> String {

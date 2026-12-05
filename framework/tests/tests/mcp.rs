@@ -2513,7 +2513,7 @@ fn start_agent_refuses_a_name_that_reads_as_a_number_or_an_address() {
                 &json!("failure"),
                 &json!("invalid_argument"),
                 &json!(format!(
-                    "the name {name} reads as a number or an address; choose another name"
+                    "The name {name} reads as a number or an address. Choose a different name"
                 ))
             ),
             "{given:?}: {refused}"
