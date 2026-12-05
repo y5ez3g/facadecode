@@ -144,10 +144,24 @@ struct Position {
     generation: u64,
     offset: u64,
 }
+/// The records screen log `number` holds, as far as they read.
+fn records_in(dir: &Path, number: u64) -> u64 {
+    let Ok(Some(mut reader)) = LogReader::open(&log_path(dir, number), &open_log_file) else {
+        return 0;
+    };
+    let mut records = 0;
+    while let Ok(Some(_)) = reader.next_record() {
+        records += 1;
+    }
+    records
+}
+
 struct Extent {
     generation: u64,
     start: u64,
     end: u64,
+    /// Records read from the log.
+    records: u64,
 }
 struct Forced {
     at: Position,
@@ -193,6 +207,7 @@ impl Replay {
                 break;
             }
             let start = reader.offset;
+            let mut records = 0;
             let complete = loop {
                 if stop == Some(replay.end) {
                     break false;
@@ -204,6 +219,7 @@ impl Replay {
                     Ok(None) => break true,
                     Ok(Some(record)) => record,
                 };
+                records += 1;
                 let length = reader.offset - previous;
                 let step = 4 * 1024 * 1024;
                 if (bytes + length) / step != bytes / step {
@@ -235,6 +251,7 @@ impl Replay {
                 generation: number,
                 start,
                 end: reader.offset,
+                records,
             });
             if !complete {
                 break;
@@ -362,6 +379,7 @@ impl Saved {
         }
         let mut log = ScreenLog::open(dir.into(), id, base, Some(file), length);
         log.output_since_capture = extent.end - extent.start;
+        log.records = extent.records;
         log.recovered_title.clone_from(&self.title);
         Some(log)
     }
@@ -383,6 +401,7 @@ impl Saved {
         let mut log = match writing {
             Ok((file, bytes, cleanup)) => {
                 let mut log = ScreenLog::open(dir.into(), id, next, Some(file), bytes);
+                log.records = records_in(dir, next);
                 log.cleaned_up(next, cleanup);
                 log
             }

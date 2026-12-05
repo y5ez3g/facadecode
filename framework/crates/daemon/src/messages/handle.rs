@@ -33,6 +33,18 @@ impl DeliveryHandle {
         self.still_to_type(prompt.number)
     }
 
+    /// The sender of each delivery among `numbers` that is still open, with its number.
+    pub(crate) fn open_senders(&self, numbers: &[u64]) -> Vec<(u64, String)> {
+        let open = self.0.lock();
+        numbers
+            .iter()
+            .filter_map(|number| {
+                let delivery = open.agents.get(number)?;
+                Some((*number, delivery.message.from.clone()))
+            })
+            .collect()
+    }
+
     /// Writes that a paste of `numbers` begins, in that order and named by the first, and returns
     /// those it may type: the ones still to be typed. Returns None where the table could not write
     /// it: nothing may be typed then, or a restart could type it again.
@@ -112,7 +124,13 @@ impl DeliveryHandle {
 
     /// Ends the deliveries among `numbers` still open, as `outcome` says.
     pub(crate) fn settle(&self, numbers: &[u64], outcome: Outcome) -> bool {
-        self.0.settle(numbers, outcome)
+        self.0.settle(numbers, outcome, true)
+    }
+
+    /// Ends them as `settle` does, for a typist that notes each failure for its actor to log with
+    /// what the input showed (MSG-54).
+    pub(crate) fn settle_noted(&self, numbers: &[u64], outcome: Outcome) -> bool {
+        self.0.settle(numbers, outcome, false)
     }
 
     /// Gives a due incident to the startup prompt under the paste fence. A paste already in
@@ -132,8 +150,12 @@ impl DeliveryHandle {
             if delivery.pasted {
                 return PromptNotice::InFlight(delivery.settled.subscribe());
             }
-            self.0
-                .settle_open(&mut open.agents, &[prompt.number], Outcome::untyped(reason));
+            self.0.settle_open(
+                &mut open.agents,
+                &[prompt.number],
+                Outcome::untyped(reason),
+                true,
+            );
         }
         if prompt.failed_incident.load(Ordering::Relaxed) == incident {
             PromptNotice::Owned

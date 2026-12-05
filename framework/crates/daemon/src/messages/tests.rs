@@ -63,6 +63,7 @@ pub(crate) fn message(number: u64, to: &str) -> Message {
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline: Some("2026-11-10T00:00:29.500Z".into()),
@@ -222,6 +223,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
             reason: DeliveryFailure::Timeout,
             text_written: TextWritten::Full,
             enter_written: Some(false),
+            seen: None,
         },
     );
     let receipt = withdrawn(&pasting).delivery;
@@ -394,6 +396,7 @@ fn a_read_during_typing_delivers_the_message_with_its_effects_unknown() {
             reason: DeliveryFailure::SubmissionUnconfirmed,
             text_written: TextWritten::Full,
             enter_written: Some(true),
+            seen: None,
         },
     );
     let read = post.read("a2", &MessagesWatchArgs::default()).unwrap();
@@ -996,6 +999,7 @@ fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_r
         reason: DeliveryFailure::Ended,
         text_written: TextWritten::Unknown,
         enter_written: None,
+        seen: None,
     };
     assert_eq!(
         decide(&soon, Some(4), Recipient::Ended, now),

@@ -566,3 +566,57 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
          Tip: Open its terminal with 'facade attach a3@peer'. Submit or clear the draft, then try again."
     );
 }
+
+/// MSG-54: a receipt says what Facade Framework saw of the input, where the daemon gave it. Only
+/// the words this adds are checked: the lines around them belong to the Shell's own texts.
+#[test]
+fn a_failed_receipt_says_what_facade_saw_of_the_input() {
+    for (seen, line) in [
+        ("line_break", "Its CLI took Enter as a line break."),
+        ("draft_kept", "Its input still showed the message."),
+    ] {
+        let unconfirmed = delivery_receipt(
+            &receipt(json!({
+                "status": "failure", "reason": "submission_unconfirmed", "seen": seen,
+                "text_written": "full", "enter_written": true,
+            })),
+            "a3@peer",
+            30,
+        )
+        .expect_err("an unconfirmed delivery fails")
+        .to_string();
+        assert!(
+            unconfirmed.lines().any(|shown| shown.trim() == line),
+            "{unconfirmed}"
+        );
+        assert!(
+            !unconfirmed.contains(facade_base::model::message::UNCONFIRMED_SUBMISSION),
+            "{unconfirmed}"
+        );
+    }
+    let unknown = |seen: Option<&str>| {
+        let mut delivery = json!({
+            "status": "failure", "reason": "input_unknown", "text_written": "none",
+            "enter_written": false,
+        });
+        if let Some(seen) = seen {
+            delivery["seen"] = json!(seen);
+        }
+        delivery_receipt(&receipt(delivery), "a3@peer", 30)
+            .expect_err("an unrecognized input fails")
+            .to_string()
+    };
+    let seen = unknown(Some("no_cursor"));
+    assert!(
+        seen.contains(
+            "Facade Framework could not recognize its message input: the CLI showed no cursor.\n  \
+             Tip: "
+        ),
+        "{seen}"
+    );
+    let unseen = unknown(None);
+    assert!(
+        unseen.contains("Facade Framework could not recognize its message input.\n  Tip: "),
+        "{unseen}"
+    );
+}
