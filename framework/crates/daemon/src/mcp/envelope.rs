@@ -83,9 +83,10 @@ pub(super) fn tool_error(error: &api_v1::ErrorBody) -> ErrorBody {
 
 fn refusal_with_addresses(error: &ErrorBody, addresses: &Addresses<'_>) -> Value {
     let SendFailure {
-        error,
+        mut error,
         window_delivery: outcomes,
     } = error.clone().into();
+    direct_login_path_advice(&mut error);
     let reason = error.data.reason.canonical_name();
     let mut refused = failure(reason, error.message.clone());
     if let Value::Object(mut details) = json!(error.data) {
@@ -124,6 +125,65 @@ fn refusal_with_addresses(error: &ErrorBody, addresses: &Addresses<'_>) -> Value
     refused
 }
 
+/// MCP-6: change only the complete known login-shell hint, in both reader-facing copies at once.
+fn direct_login_path_advice(error: &mut ErrorBody) {
+    if error.data.reason != Reason::NotFound {
+        return;
+    }
+    let Some(missing) = &mut error.data.program_not_on_path else {
+        return;
+    };
+    let Some(hint) = missing.login_shell.as_deref() else {
+        return;
+    };
+    let Some(direct) = direct_login_path_hint(hint) else {
+        return;
+    };
+    let (problem, available) = match error.message.rsplit_once("\nAvailable CLIs: ") {
+        Some((problem, available)) if !available.contains('\n') && available.ends_with('.') => {
+            (problem, Some(available))
+        }
+        Some(_) => return,
+        None => (error.message.as_str(), None),
+    };
+    let Some(prefix) = problem.strip_suffix(&format!(". {hint}")) else {
+        return;
+    };
+    if prefix.is_empty() {
+        return;
+    }
+    let mut message = format!("{prefix}. {direct}");
+    if let Some(available) = available {
+        message.push_str(&format!("\nAvailable CLIs: {available}"));
+    }
+    error.message = message;
+    missing.login_shell = Some(direct);
+}
+
+/// The existing zsh, bash and other-shell templates, without rereading their source facts.
+fn direct_login_path_hint(hint: &str) -> Option<String> {
+    let (facts, location) = hint.rsplit_once("\n  Tip: Please add the CLI's folder to PATH in ")?;
+    let location = location.strip_suffix('.')?;
+    let (name, reads) = facts
+        .strip_prefix("Facade Framework reads PATH from ")?
+        .split_once(" as a login shell without a terminal.")?;
+    let known = match name {
+        "zsh" => {
+            let folder = location.strip_suffix("/.zprofile")?;
+            reads == format!(" This reads {folder}/.zprofile but not {folder}/.zshrc.")
+        }
+        "bash" => {
+            matches!(location, "~/.bash_profile" | "~/.bash_login" | "~/.profile")
+                && reads
+                    == format!(
+                        " This reads {location}; changes to PATH in ~/.bashrc after its terminal check do not apply."
+                    )
+        }
+        _ => reads.is_empty() && location == format!("the login configuration for {name}"),
+    };
+    known.then(|| format!("{facts} Add the CLI's folder to PATH in {location}."))
+}
+
 /// Each attempted window's receipt uses a copyable address.
 pub(super) fn window_delivery(
     outcomes: &[WindowDeliveryOutcome],
@@ -152,13 +212,140 @@ pub(super) fn window_delivery(
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::error::Reason;
+    use facade_base::model::error::{ProgramNotOnPath, Reason};
     use facade_base::model::machine::{ExecutionOutcome, Unavailable, WindowRef};
     use facade_base::model::message::{
         MessageRef, TextWritten, WindowDelivery, WindowDeliveryFailure,
     };
 
     use super::*;
+
+    #[test]
+    fn path_refusals_convert_only_matching_login_shell_advice() {
+        let hints = [
+            (
+                "Facade Framework reads PATH from zsh as a login shell without a terminal. This reads ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH in ~/.zprofile.",
+                "Facade Framework reads PATH from zsh as a login shell without a terminal. This reads ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.",
+            ),
+            (
+                "Facade Framework reads PATH from zsh as a login shell without a terminal. This reads /custom zsh/.zprofile but not /custom zsh/.zshrc.\n  Tip: Please add the CLI's folder to PATH in /custom zsh/.zprofile.",
+                "Facade Framework reads PATH from zsh as a login shell without a terminal. This reads /custom zsh/.zprofile but not /custom zsh/.zshrc. Add the CLI's folder to PATH in /custom zsh/.zprofile.",
+            ),
+            (
+                "Facade Framework reads PATH from bash as a login shell without a terminal. This reads ~/.bash_profile; changes to PATH in ~/.bashrc after its terminal check do not apply.\n  Tip: Please add the CLI's folder to PATH in ~/.bash_profile.",
+                "Facade Framework reads PATH from bash as a login shell without a terminal. This reads ~/.bash_profile; changes to PATH in ~/.bashrc after its terminal check do not apply. Add the CLI's folder to PATH in ~/.bash_profile.",
+            ),
+            (
+                "Facade Framework reads PATH from bash as a login shell without a terminal. This reads ~/.bash_login; changes to PATH in ~/.bashrc after its terminal check do not apply.\n  Tip: Please add the CLI's folder to PATH in ~/.bash_login.",
+                "Facade Framework reads PATH from bash as a login shell without a terminal. This reads ~/.bash_login; changes to PATH in ~/.bashrc after its terminal check do not apply. Add the CLI's folder to PATH in ~/.bash_login.",
+            ),
+            (
+                "Facade Framework reads PATH from bash as a login shell without a terminal. This reads ~/.profile; changes to PATH in ~/.bashrc after its terminal check do not apply.\n  Tip: Please add the CLI's folder to PATH in ~/.profile.",
+                "Facade Framework reads PATH from bash as a login shell without a terminal. This reads ~/.profile; changes to PATH in ~/.bashrc after its terminal check do not apply. Add the CLI's folder to PATH in ~/.profile.",
+            ),
+            (
+                "Facade Framework reads PATH from fish as a login shell without a terminal.\n  Tip: Please add the CLI's folder to PATH in the login configuration for fish.",
+                "Facade Framework reads PATH from fish as a login shell without a terminal. Add the CLI's folder to PATH in the login configuration for fish.",
+            ),
+        ];
+        let problems = [
+            (
+                "opencode",
+                "opencode was not found on the login shell's PATH in /work tree, and clis.alias does not specify its location",
+            ),
+            (
+                "my executable",
+                "/settings/facade.json:3:20: clis.alias.program is set to \"my executable\", which was not found on the login shell's PATH in /work tree",
+            ),
+            (
+                "another executable",
+                "/settings/facade.json:4:18: clis.alias.command is set to \"another executable\", which was not found on the login shell's PATH in /work tree",
+            ),
+        ];
+        for (hint, direct) in hints {
+            for (program, problem) in problems {
+                for available in [
+                    "\nAvailable CLIs: zeta, alpha.",
+                    "\nAvailable CLIs: none.",
+                    "",
+                ] {
+                    let mut error =
+                        ErrorBody::new(Reason::NotFound, format!("{problem}. {hint}{available}"));
+                    error.data.program_not_on_path = Some(ProgramNotOnPath {
+                        program: program.into(),
+                        login_shell: Some(hint.into()),
+                    });
+                    let original = error.clone();
+                    let expected = json!({
+                        "status": "failure",
+                        "reason": "not_found",
+                        "message": format!("{problem}. {direct}{available}"),
+                        "data": { "program_not_on_path": {
+                            "program": program, "login_shell": direct,
+                        } },
+                    });
+                    assert_eq!(refusal(&error), expected);
+                    assert_eq!(error, original);
+
+                    let wire: api_v1::ErrorBody = serde_json::from_value(json!({
+                        "code": error.code, "message": error.message,
+                        "data": { "reason": "not_found", "details": {
+                            "program_not_on_path": error.data.program_not_on_path,
+                        } },
+                    }))
+                    .unwrap();
+                    let original = wire.clone();
+                    assert_eq!(daemon_refusal(&wire), expected);
+                    assert_eq!(wire, original);
+                }
+            }
+        }
+
+        let (hint, direct) = hints[0];
+        let known_message = format!("{}. {hint}\nAvailable CLIs: none.", problems[0].1);
+        let missing = |hint: Option<&str>| {
+            Some(ProgramNotOnPath {
+                program: "opencode".into(),
+                login_shell: hint.map(str::to_owned),
+            })
+        };
+        let unknown = "The shell supplied different advice.\n  Tip: Please keep this text.";
+        let inconsistent = hint.replace("in ~/.zprofile.", "in ~/.zshrc.");
+        let cases = [
+            (Reason::NotFound, None, known_message.clone()),
+            (Reason::NotFound, missing(None), known_message.clone()),
+            (Reason::Unavailable, missing(Some(hint)), known_message.clone()),
+            (Reason::NotFound, missing(Some(unknown)), format!("Missing. {unknown}")),
+            (Reason::NotFound, missing(Some(&inconsistent)), format!("Missing. {inconsistent}")),
+            (Reason::NotFound, missing(Some(hint)), format!("{known_message}\nOther detail")),
+            (Reason::NotFound, missing(Some(hint)), format!("Missing. {hint}\nAvailable CLIs: none")),
+            (Reason::NotFound, missing(Some(hint)), format!("Missing. {hint}\n  Tip: Keep this other advice.")),
+            (Reason::NotFound, missing(Some(hint)), hint.to_string()),
+            (Reason::NotFound, missing(Some(direct)), format!("Missing. {direct}")),
+            (Reason::NotFound, None, "clis.tool.program is \"/not-runnable\", and /not-runnable is not a program that can be run".into()),
+            (
+                Reason::Unavailable,
+                None,
+                "Could not start keeper from /example/.keeper/facade: Facade Framework could not \
+                 verify that the keeper can request folder access for itself on macOS. Startup \
+                 was stopped.\n  Tip: Please update Facade Framework. If you already have the \
+                 latest version, report this error to the Facade Framework maintainers and \
+                 include your macOS version."
+                    .into(),
+            ),
+        ];
+        for (reason, missing, message) in cases {
+            let mut error = ErrorBody::new(reason, &message);
+            error.data.program_not_on_path = missing.clone();
+            let original = error.clone();
+            let mut expected = failure(reason.canonical_name(), message);
+            if let Some(missing) = missing {
+                expected["data"] = json!({ "program_not_on_path": missing });
+            }
+            assert_eq!(refusal(&error), expected);
+            assert_eq!(error, original);
+        }
+    }
 
     #[test]
     fn refusals_project_each_window_delivery_state() {
