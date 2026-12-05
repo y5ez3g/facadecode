@@ -511,6 +511,21 @@ impl Entry {
                 format!("{cli}'s {option} exits before a managed session can start. Run {cli} directly for this output."),
             ));
         }
+        if let Some(rule) = rule
+            && let Some(option) = rule.untold_session(&words)
+        {
+            let cli = &rule.display_name;
+            let resume = rule.session.resume.as_deref().and_then(<[String]>::first);
+            let resume = resume.map_or("", String::as_str);
+            return Err(self.error(
+                Reason::InvalidArgument,
+                format!(
+                    "{cli} does not tell Facade which session {option} opens, so Facade could not \
+                     resume this agent. Name the session with {resume} <session ID>, or run \
+                     'facade resume' to pick a saved session."
+                ),
+            ));
+        }
         let [model, effort] = match rule {
             Some(rule) => {
                 rule.check_managed_options(&words)
@@ -2080,5 +2095,50 @@ mod tests {
         );
         let codex = entry("codex", r#"{"codex": {}}"#);
         assert!(codex.launch_options(None, None, &["--help".into()]).is_ok());
+    }
+
+    /// LIFE-48: Grok Build reports no session, so a start chooses one only by naming its ID. Going
+    /// on with the most recent, a fork, a bare `--resume` and a session's title are refused before
+    /// the CLI runs, naming the option as written; an ID starts, and other rules refuse none.
+    #[test]
+    fn grok_refuses_a_start_whose_session_it_cannot_tell() {
+        let grok = entry("grok", r#"{"grok": {}}"#);
+        let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+        for (words, option) in [
+            (&["-c"][..], "-c"),
+            (&["--continue", "--restore-code"], "--continue"),
+            (&["--resume"], "--resume"),
+            (&["-r", "--restore-code"], "-r"),
+            (&["--resume", "My session"], "--resume"),
+            (&["--resume", id, "--fork-session"], "--fork-session"),
+        ] {
+            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+            let refusal = grok.launch_options(None, None, &words).unwrap_err();
+            assert_eq!(refusal.data.reason, Reason::InvalidArgument, "{words:?}");
+            assert_eq!(
+                refusal.message,
+                format!(
+                    "Grok Build does not tell Facade which session {option} opens, so Facade \
+                     could not resume this agent. Name the session with --resume <session ID>, \
+                     or run 'facade resume' to pick a saved session."
+                )
+            );
+        }
+        let equals = format!("--resume={id}");
+        for words in [
+            vec!["--resume", id],
+            vec![equals.as_str()],
+            vec!["-r", id, "--restore-code"],
+            vec!["-s", id],
+        ] {
+            let words: Vec<String> = words.into_iter().map(String::from).collect();
+            assert!(grok.launch_options(None, None, &words).is_ok(), "{words:?}");
+        }
+        let claude = entry("claude", r#"{"claude": {}}"#);
+        assert!(
+            claude
+                .launch_options(None, None, &["--continue".into()])
+                .is_ok()
+        );
     }
 }

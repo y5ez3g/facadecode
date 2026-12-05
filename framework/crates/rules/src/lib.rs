@@ -458,6 +458,12 @@ pub struct SessionRule {
     /// argument that is no option's, with the next such argument naming the session (START-64).
     #[serde(default)]
     pub subcommands: Vec<String>,
+    /// For a CLI whose session Facade Framework names at launch: options a start may hold only
+    /// with a session ID as their value. Without one, as `--continue`, `--fork-session`, a bare
+    /// `--resume` or a session's title, Facade Framework cannot tell which session the CLI opens,
+    /// and the start is refused (LIFE-48).
+    #[serde(default)]
+    pub needs_id: Vec<String>,
 }
 
 /// How a running CLI reports its session.
@@ -1135,6 +1141,39 @@ impl Rule {
     pub fn replayable(&self, words: &[String]) -> Vec<String> {
         self.arguments
             .without(words, &self.session.options, &self.session.subcommands)
+    }
+
+    /// The first option of `session.needs_id` in `words` without a session ID as its value, as
+    /// written: Facade Framework could not tell which session the CLI opens (LIFE-48).
+    pub fn untold_session(&self, words: &[String]) -> Option<&str> {
+        self.session
+            .needs_id
+            .iter()
+            .flat_map(|option| {
+                let found = self.arguments.found(words, option);
+                found.into_iter().map(move |found| (found, option.as_str()))
+            })
+            .filter(|(found, _)| {
+                found
+                    .value
+                    .as_deref()
+                    .and_then(sessions::parse_session_id)
+                    .is_none()
+            })
+            .min_by_key(|(found, _)| found.index)
+            .map(|(_, option)| option)
+    }
+
+    /// The session `words` name with a value given to one of `session.options`, the last one
+    /// given, as Grok Build's `--resume <id>` or `-s <id>` (LIFE-48).
+    pub fn named_session(&self, words: &[String]) -> Option<String> {
+        self.session
+            .options
+            .iter()
+            .flat_map(|option| self.arguments.found(words, option))
+            .filter(|found| found.value.is_some())
+            .max_by_key(|found| found.index)
+            .and_then(|found| found.value)
     }
 
     /// Takes out of `env`, the environment a run of this CLI started with, what Facade Framework added to
