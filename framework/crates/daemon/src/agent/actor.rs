@@ -1164,6 +1164,8 @@ impl Actor {
             }
             AgentCommand::WatchCreator { prompt, report } => {
                 self.watchdog = Some((prompt, report));
+                // A wait shown before the watch began counts from now (START-43).
+                self.state_changed = true;
             }
             AgentCommand::RecordSession(session) => {
                 let changed = {
@@ -4162,6 +4164,7 @@ impl Actor {
             });
         }
         let said = self.state.said_line().cloned();
+        let prompt_waiting = self.start_prompt_waiting();
         let mut record = self.links.shared.record.lock().unwrap();
         record.observed_end = self.observed_end && self.process == ProcessState::Ended;
         let info = &mut record.info;
@@ -4186,7 +4189,7 @@ impl Actor {
         }
         (info.state, info.state_detail, info.said) = (reading.state, reading.detail, said);
         (info.tools_state, info.tools_reason) = (reading.tools, reading.tools_reason);
-        let trouble = Trouble::observe(info);
+        let trouble = Trouble::observe(info, prompt_waiting);
         let urgent = matches!(
             info.state,
             ManagedAgentState::WaitingForYou | ManagedAgentState::Error
@@ -4208,6 +4211,14 @@ impl Actor {
         (!same).then_some(urgent)
     }
 
+    /// Whether the start prompt the creator watches is still to be typed (START-43).
+    fn start_prompt_waiting(&self) -> bool {
+        self.watchdog
+            .as_ref()
+            .and_then(|(prompt, _)| prompt.as_ref())
+            .is_some_and(|prompt| self.deliveries.prompt_still_to_type(prompt))
+    }
+
     fn report_trouble(&mut self) {
         let (Some((prompt, report)), Some(trouble)) = (&self.watchdog, self.trouble) else {
             return;
@@ -4219,7 +4230,9 @@ impl Actor {
             let record = self.links.shared.record.lock().unwrap();
             (record.info.clone(), record.incident)
         };
-        if let Some(prompt) = prompt {
+        if let Some(prompt) = prompt
+            && !trouble.keeps_prompt()
+        {
             let reason = match trouble {
                 Trouble::Waiting(_) => DeliveryFailure::InputInteraction,
                 Trouble::Error => DeliveryFailure::Timeout,
