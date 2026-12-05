@@ -4480,7 +4480,7 @@ mod authorization {
         assert_eq!(
             warning,
             format!(
-                "Warning: devbox still has SSH authorization for this machine.\n  Tip: Run \
+                "Warning: This machine may still be authorized to connect to devbox over SSH.\n  Tip: Run \
                  'facade machine remove {local_id}' on devbox to revoke it.\n"
             )
         );
