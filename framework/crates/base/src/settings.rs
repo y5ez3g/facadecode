@@ -268,8 +268,8 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
     }
 }
 
-/// The names of `names`, each trimmed; each one that is not a string, or is only spaces, is a
-/// problem placed by `place`.
+/// The names of `names`, each trimmed; each one that is not a string, is only spaces, or reads as
+/// a number or an address (LIFE-9) is a problem placed by `place`.
 fn read_names<'a>(
     names: Vec<Node>,
     place: &impl Fn(usize) -> SourceLocation<'a>,
@@ -279,7 +279,10 @@ fn read_names<'a>(
     for (index, name) in names.into_iter().enumerate() {
         match name.json {
             Json::String(text) if !text.chars().all(is_space) => {
-                kept.push(text.trim_matches(is_space).to_owned());
+                match crate::address::selector::refused_name(&text) {
+                    Some(refused) => problems.push(format!("{}: {refused}", place(name.at))),
+                    None => kept.push(text.trim_matches(is_space).to_owned()),
+                }
             }
             Json::String(_) => problems.push(format!(
                 "{}: the name at position {} must not be empty or only spaces",
@@ -819,6 +822,24 @@ mod tests {
             [
                 format!("{FILE}:1:19: names must be a list of strings; received 3"),
                 format!("{FILE}:1:22: the name at position 3 must not be empty or only spaces")
+            ]
+        );
+        // LIFE-9: a name that reads as a number or an address, as a start or rename refuses it
+        assert_eq!(
+            said(r#"{"names": ["c1x", "c1", " #a5 ", "5", "Nova@gpu", "cat"]}"#),
+            [
+                format!(
+                    "{FILE}:1:19: the name c1 reads as a number or an address; choose another name"
+                ),
+                format!(
+                    "{FILE}:1:25: the name #a5 reads as a number or an address; choose another name"
+                ),
+                format!(
+                    "{FILE}:1:34: the name 5 reads as a number or an address; choose another name"
+                ),
+                format!(
+                    "{FILE}:1:39: the name Nova@gpu reads as a number or an address; choose another name"
+                )
             ]
         );
         assert_eq!(
