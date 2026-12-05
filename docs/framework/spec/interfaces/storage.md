@@ -81,7 +81,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
 | `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
-| `framework/bin/` | Installer | Installed builds and the `facade` and `facade-mcp` launchers |
+| `framework/bin/` | Installer | Installed builds, the `facade` and `facade-mcp` launchers and, on macOS, `.keeper/facade`, which every keeper starts from (START-66) |
 
 Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
 pipes on Windows (DAPI-1).

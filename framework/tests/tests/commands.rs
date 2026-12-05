@@ -619,7 +619,8 @@ fn command_of(pid: i32) -> String {
 /// A command starts Facade Framework from its build's folder, `framework/bin/<build>/`, where it installs its
 /// programs first, and the launchers `framework/bin/facade` and `framework/bin/facade-mcp` point at them. A
 /// run's CLI is given the launchers for its MCP server and its hooks, so the current build's
-/// programs serve it, whichever that is.
+/// programs serve it, whichever that is. On macOS the keeper starts from `framework/bin/.keeper/facade`,
+/// which takes the build's `facade` first (START-66).
 #[cfg(unix)]
 #[test]
 fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
@@ -651,9 +652,19 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         .and_then(|hello| hello["pid"].as_i64())
         .expect("the daemon answers") as i32;
     let keeper = home.keeper_pid().expect("the keeper runs");
-    // The services start from the selected versioned image. Their clients use the launchers.
+    // The services start from the selected versioned image, the keeper on macOS from its fixed file,
+    // which takes that image first (START-66). Their clients use the launchers.
     let program = bin.join(&build).join("facade");
-    for (service, pid) in [("daemon", daemon), ("keeper", keeper)] {
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
+    let services = [
+        ("daemon", daemon, &program),
+        ("keeper", keeper, &keeper_program),
+    ];
+    for (service, pid, program) in services {
         let command = command_of(pid);
         assert!(
             command.starts_with(&format!("{} {service}", program.display())),
@@ -866,7 +877,8 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         wait_until(secs(10), || !alive(&ending)),
         "the daemon did not end"
     );
-    // A daemon run as the copy itself starts the keeper from its build's folder.
+    // A daemon run as the copy itself starts the keeper from its build's folder: through the
+    // launcher, or on macOS from the home's keeper file (START-66).
     let said = home.folder().join("foreground.log");
     let mut foreground = as_copy(&["daemon"])
         .stdout(std::process::Stdio::null())
@@ -886,18 +898,27 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         &[("FAKECLI_SESSION", "86da4482-2bae-4a45-b193-a5664c19826a")],
     );
     let keeper = home.keeper_pid().expect("the keeper runs");
+    let keeper_program = if cfg!(target_os = "macos") {
+        bin.join(".keeper").join("facade")
+    } else {
+        program.clone()
+    };
     assert!(
-        command_of(keeper).starts_with(&format!("{} keeper", program.display())),
+        command_of(keeper).starts_with(&format!("{} keeper", keeper_program.display())),
         "the keeper runs {}",
         command_of(keeper)
     );
     std::fs::remove_dir_all(&copy).unwrap();
-    for path in [
+    let mut copies = vec![
         bin.clone(),
         build.clone(),
         build.join("facade"),
         build.join("facade-mcp"),
-    ] {
+    ];
+    if cfg!(target_os = "macos") {
+        copies.push(keeper_program);
+    }
+    for path in copies {
         let meta = std::fs::symlink_metadata(&path).unwrap();
         assert!(
             !meta.file_type().is_symlink() && meta.permissions().mode() & 0o777 == 0o700,

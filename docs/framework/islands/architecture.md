@@ -54,7 +54,8 @@ it has recovered every agent it can read. Nothing runs at login.
 `framework/bin/facade-mcp` (with `.exe` on Windows), name the current build: symbolic links into it on macOS and Linux; on
 Windows, copies of its programs, pointed at another build by renaming the one in use aside and copying the new one in,
 with `framework/bin/current-build` naming the build. Runs are given launcher paths only, so a run's next hook or MCP server
-is always the current build's.
+is always the current build's. On macOS every keeper starts from `framework/bin/.keeper/facade`, which takes the selected
+build's `facade` before a keeper starts, so that macOS remembers agents' folder access by one path (START-66).
 
 An install or upgrade also checks the launchers in an existing `core/bin/` for configurations
 saved before the directory was renamed. While Core has active agents, both launchers keep serving
