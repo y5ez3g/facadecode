@@ -1,0 +1,98 @@
+{
+  "label": "grok-2.0.13/ask-question",
+  "cols": 120,
+  "cursor": {
+    "x": 0,
+    "y": 0
+  },
+  "cursor_hidden": true,
+  "rows": [
+    {
+      "cells": ""
+    },
+    {
+      "cells": "  /work/project                                                                          18k / 256k │ [Dashboard]"
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "     ❯ This is a question UI test. Call only AskQuestion to ask me to choose Blue or Green, then wait. Do    8:14 AM"
+    },
+    {
+      "cells": "       not run commands, access files, use other tools, or start agents."
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "     ◆ Thought for 5.0s"
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "     Choose one color for this UI test.                                                                      8:14 AM"
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "     ◆ Ask Choose Blue or Green."
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "   ◆ Waiting for answers: Choose Blue or Green.…                                                    6.7s ⇣18.2k [stop]"
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "  ┃"
+    },
+    {
+      "cells": "  ┃  Choose Blue or Green."
+    },
+    {
+      "cells": "  ┃"
+    },
+    {
+      "cells": "  ┃"
+    },
+    {
+      "cells": "  ┃  1 (○) Blue"
+    },
+    {
+      "cells": "  ┃  2 (○) Green"
+    },
+    {
+      "cells": "  ┃  z (○) Type your answer here"
+    },
+    {
+      "cells": "  ┃"
+    },
+    {
+      "cells": "  ┃  ↑/↓ navigate · y copy                                                                            Enter:submit"
+    },
+    {
+      "cells": "  ┃"
+    },
+    {
+      "cells": ""
+    },
+    {
+      "cells": "  Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss  │  Ctrl+e:expand thinking                          [unified]"
+    }
+  ]
+}
