@@ -13,9 +13,10 @@ use facade_base::model::{
     terminal::{HiddenRows, InputState},
 };
 use facade_rules::{
-    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
-    is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing, read_draft,
-    read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken, verdict_of,
+    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, UnknownCause, find,
+    is_full_draft, is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing,
+    read_draft, read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken,
+    verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -2277,6 +2278,110 @@ fn a_painted_unicode_tail_can_finish_a_draft_cut_at_the_top() {
         !shows_paste_end(&reading, &text),
         "rows below are still hidden"
     );
+}
+
+/// An unknown input says why: the CLI is still drawing or getting ready, no cursor places the
+/// input, its only text may be a hint or a draft, or the screen shows none of the CLI's layout.
+#[test]
+fn an_unknown_input_says_why() {
+    for (cli, label, cause) in [
+        ("grok", "grok-2.0.6/starting", UnknownCause::Starting),
+        ("qoder", "qoder-1.1.98/resuming-43", UnknownCause::Starting),
+        ("pi", "pi-1.5.1/provisioning", UnknownCause::Starting),
+        (
+            "kiro-cli",
+            "kiro-3.6.2/initializing",
+            UnknownCause::Starting,
+        ),
+        ("codex", "codex-0.166.0/selection", UnknownCause::NoCursor),
+        ("muse", "muse-1.4.20/at-start", UnknownCause::HintOrDraft),
+        (
+            "codex",
+            "codex-0.166.0/transcript-search",
+            UnknownCause::Layout,
+        ),
+        (
+            "opencode",
+            "opencode-2.2.4-40cols-15rows/empty",
+            UnknownCause::Layout,
+        ),
+    ] {
+        let rule = find(cli).unwrap().unwrap();
+        let read = read_box(&rule.input, &view_of(&screen_of(cli, label)));
+        assert_eq!(read.info.state, InputState::Unknown, "{label}: {read:?}");
+        assert_eq!(
+            read.unknown_cause,
+            Some(cause),
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed("\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H".as_bytes());
+    let mut view = screen.view();
+    let read = read_box(&rule.input, &view);
+    assert_eq!(read.info.state, InputState::Usable, "{read:?}");
+    assert_eq!(
+        read.unknown_cause, None,
+        "only an unknown input has a cause"
+    );
+    view.synchronized_update = true;
+    let read = read_box(&rule.input, &view);
+    assert_eq!(
+        read.unknown_cause,
+        Some(UnknownCause::Redrawing),
+        "{read:?}"
+    );
+}
+
+/// MSG-36, MSG-37. Where Codex takes Enter as a line break, its prompt input grows a blank last
+/// row with the caret at its start. The count proves that row only where the CLI printed the
+/// input's rows again after the write.
+#[test]
+fn codex_counts_the_blank_rows_after_its_draft_through_the_caret() {
+    let rule = find("codex").unwrap().unwrap();
+    let layout = "\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H";
+    let line_break = "\x1b[?2026h\x1b[26;1H› hello\x1b[27;1H\x1b[2K\x1b[27;3H\x1b[?2026l";
+    let blank_rows = |screen: &Screen| {
+        let read = read_box_for_screen(&rule.input, screen, false);
+        assert_eq!(read.info.state, InputState::Draft, "{read:?}");
+        assert_eq!(read.draft.as_deref(), Some("hello"));
+        read.trailing_blank_rows
+    };
+
+    // The paste and then Enter each start what the reading watches, as the daemon writes them.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.observe_paint(true);
+    screen.mark_pending_frame_earlier();
+    screen.feed(b"\x1b[27;3Hhello");
+    assert_eq!(blank_rows(&screen), Some(0), "the caret ends the text");
+    screen.mark_pending_frame_earlier();
+    screen.feed(line_break.as_bytes());
+    assert_eq!(blank_rows(&screen), Some(1), "Enter added a line break");
+    screen.feed(b"\x1b[27;4H");
+    assert_eq!(
+        blank_rows(&screen),
+        None,
+        "the caret is not at the row's start"
+    );
+
+    // A blank row the CLI drew before the write proves nothing.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.feed("\x1b[26;1H› hello\x1b[27;1H\x1b[2K".as_bytes());
+    screen.observe_paint(true);
+    screen.mark_pending_frame_earlier();
+    screen.feed(b"\x1b[27;3H");
+    assert_eq!(blank_rows(&screen), None);
+
+    // Where Facade Framework does not watch the input's painting, nothing proves the rows.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.feed(b"\x1b[27;3Hhello");
+    screen.feed(line_break.as_bytes());
+    assert_eq!(blank_rows(&screen), None);
 }
 
 #[test]

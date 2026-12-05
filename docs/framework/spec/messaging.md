@@ -343,9 +343,11 @@ at 80 ms.
 
 ### Rules
 
-In MSG-36, a complete redraw of the whole owned literal draft after the first Enter counts as unchanged when
-its only change is one new trailing blank row with a real caret at its start. The erase in MSG-37 counts the
-proved unwrapped trailing blank rows when their total fits the number of Enters written.
+In MSG-36, a redraw of the whole owned literal draft after the first Enter counts as unchanged when its only
+change is one new trailing blank row with a real caret at its start. A framed input proves the redraw when its
+CLI prints every glyph of the frame again. A prompt input, whose CLI prints only the cells that change, proves
+it when its CLI prints a glyph of each row of text again as the input moves up a row. The erase in MSG-37
+counts the proved unwrapped trailing blank rows when their total fits the number of Enters written.
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
