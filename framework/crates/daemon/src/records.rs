@@ -70,7 +70,7 @@ impl Reach {
         ErrorBody::new(
             Reason::Refused,
             format!(
-                "{id} is out of reach: with YOLO off you reach only your creation tree; nothing was done"
+                "{id} is outside your creation tree; YOLO is off, so the request was not executed"
             ),
         )
     }
@@ -222,14 +222,14 @@ impl OperationTarget {
                 Send { .. } if info.state == AgentState::Online => None,
                 Send { .. } => Some((Reason::Ended, "is offline and cannot receive messages")),
                 Type | Resize | Attach { .. } | ReadScreen => {
-                    Some((Reason::Unsupported, "is a Guest without a terminal"))
+                    Some((Reason::Unsupported, "is a guest with no terminal"))
                 }
                 Stop => Some((
                     Reason::Unsupported,
-                    "is a Guest and cannot be stopped by Facade Framework",
+                    "is a guest and cannot be stopped by Facade Framework",
                 )),
-                Remove => Some((Reason::Unsupported, "is a Guest and cannot be removed")),
-                Resume => Some((Reason::Unsupported, "is a Guest and cannot be resumed")),
+                Remove => Some((Reason::Unsupported, "is a guest and cannot be removed")),
+                Resume => Some((Reason::Unsupported, "is a guest and cannot be resumed")),
             };
         }
 
@@ -336,7 +336,7 @@ pub(crate) fn lookup_matches<'a>(
             if let Some((candidate, reason, message)) = rejected.first() {
                 let mut error = ErrorBody::new(
                     *reason,
-                    format!("agent {} {message}", candidate.info.address),
+                    format!("Agent {} {message}", candidate.info.address),
                 );
                 error.data.agents.push(candidate.label());
                 return Err(error);
@@ -344,12 +344,12 @@ pub(crate) fn lookup_matches<'a>(
             if refused {
                 return Err(ErrorBody::new(
                     Reason::Refused,
-                    "that agent is outside your creation tree",
+                    "That agent is outside your creation tree",
                 ));
             }
             Err(ErrorBody::new(
                 Reason::NotFound,
-                format!("no agent {input:?} was found"),
+                format!("No agent {input:?} was found"),
             ))
         }
         _ => {
@@ -359,7 +359,7 @@ pub(crate) fn lookup_matches<'a>(
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
                 format!(
-                    "{input:?} names several agents; use one of {}",
+                    "{input:?} matches multiple agents; use one of these addresses: {}",
                     addresses.join(", ")
                 ),
             );
@@ -454,7 +454,9 @@ pub(crate) fn resolve(
         )),
         _ => Err(ErrorBody::new(
             Reason::AmbiguousReference,
-            format!("{reference} names several agents; nothing was done; give its ID, such as #a3"),
+            format!(
+                "{reference} names several agents; the request was not executed; give its ID, such as #a3"
+            ),
         )),
     }
 }
@@ -505,9 +507,9 @@ fn no_agent(reference: &str, in_reach: &[&ManagedAgent]) -> ErrorBody {
     listed.sort();
     let listed: Vec<String> = listed.into_iter().map(|(_, label)| label).collect();
     let message = match listed.is_empty() {
-        true => format!("no agent {reference}; nothing was done; no agents are listed"),
+        true => format!("no agent {reference}; the request was not executed; no agents are listed"),
         false => format!(
-            "no agent {reference}; nothing was done; you can reach {}",
+            "no agent {reference}; the request was not executed; you can reach {}",
             listed.join(", ")
         ),
     };
@@ -744,13 +746,13 @@ pub(crate) mod tests {
         assert_eq!(refused.data.reason, Reason::Refused);
         assert_eq!(
             refused.message,
-            "a4 is out of reach: with YOLO off you reach only your creation tree; nothing was done"
+            "a4 is outside your creation tree; YOLO is off, so the request was not executed"
         );
         let unknown = resolve(&agents, "@Dan", &cy, false).expect_err("not found");
         assert_eq!(unknown.data.reason, Reason::NotFound);
         assert_eq!(
             unknown.message,
-            "no agent @Dan; nothing was done; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
+            "no agent @Dan; the request was not executed; you can reach #a1 Ada, #a2 Bea, #a3 Cy"
         );
         assert_eq!(
             resolve(&agents, "@human", &cy, true),

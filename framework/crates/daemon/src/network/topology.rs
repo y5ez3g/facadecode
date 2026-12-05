@@ -351,7 +351,7 @@ impl Topology {
         if remote.machine_id == self.local.machine_id {
             return Err(wire::error(
                 "refused",
-                "This connection leads back to this Facade home.",
+                "This connection leads back to the same Facade Framework data folder.",
             ));
         }
         Ok(())
@@ -459,7 +459,7 @@ impl Topology {
         identities
             .observe(&self.local.machine_id, &self.local.boot_id, || {
                 format!(
-                    "This Facade home ({}, boot {})",
+                    "This Facade Framework data folder ({}, boot {})",
                     self.local.machine_id, self.local.boot_id
                 )
             })
@@ -744,7 +744,7 @@ fn conflicted(Conflict { machine_id, paths }: Conflict) -> ErrorBody {
     let mut error = wire::error(
         "machine_id_conflict",
         format!(
-            "Machine ID {machine_id} is in use by two running daemons. Paths: {} and {}. Use a new empty Facade home on the copied machine.",
+            "Machine ID {machine_id} is used by two running daemons. Data folders: {} and {}. Use a new, empty Facade Framework data folder on the copied machine.",
             paths[0], paths[1],
         ),
     );

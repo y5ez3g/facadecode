@@ -194,13 +194,13 @@ fn edit_error(
         .unwrap_or_default();
     let name = display_name(machines.first().map_or(given, |row| &row.name));
     match (body.data.reason.as_str(), body.message.as_str()) {
-        ("invalid_argument", "cannot remove the local machine") => {
+        ("invalid_argument", "Cannot remove the local machine") => {
             anyhow::anyhow!("Cannot remove the local machine \"{name}\".")
         }
-        ("not_found", "this machine has no saved connection to remove") => {
+        ("not_found", "This machine has no saved connection to remove") => {
             anyhow::anyhow!("{name} has no saved SSH connection to remove.")
         }
-        ("not_found", "no machine matches that address") => anyhow::anyhow!(
+        ("not_found", "No machine matches that address") => anyhow::anyhow!(
             "Unknown machine \"{name}\".\nRun 'facade machine list' to see known machines."
         ),
         ("ambiguous_reference", _) if !machines.is_empty() => {

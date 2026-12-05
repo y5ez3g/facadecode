@@ -1207,7 +1207,7 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
             refused["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("its CLI has not saved one"),
+                .contains("the CLI has not saved one"),
             "{refused}"
         );
         assert_eq!(stand.row_of(&agent), ended);

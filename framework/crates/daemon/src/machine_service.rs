@@ -150,7 +150,7 @@ impl Daemon {
         api_version: ApiVersion,
     ) -> Result<(wire::HelloResult, MachineStream), api_v1::ErrorBody> {
         let remote = hello.machine.ok_or_else(|| {
-            api_v1::ErrorBody::invalid_argument("a machine hello requires an introduction")
+            api_v1::ErrorBody::invalid_argument("A machine hello requires an introduction")
         })?;
         let greeting = MachineGreeting {
             machine: wire::ConnectedMachine {
@@ -194,7 +194,7 @@ impl Daemon {
         if client.kind != wire::ClientKind::Terminal {
             return Err(api::error(
                 "refused",
-                "only a terminal client can open an SSH connection",
+                "Only a terminal client can open an SSH connection",
             ));
         }
         let wire::MachineConnectArgs {
@@ -208,7 +208,7 @@ impl Daemon {
             .is_some_and(|id| !saved || !is_uuid_v4(id))
         {
             return Err(api_v1::ErrorBody::invalid_argument(
-                "expected_machine_id must be a full machine ID for a saved connection",
+                "Expected_machine_id must be a full machine ID for a saved connection",
             ));
         }
         let (transport, expected_machine_id) = match transport {
@@ -232,7 +232,7 @@ impl Daemon {
                         let mut error = api::error(
                             "machine_id_mismatch",
                             format!(
-                                "the saved SSH destination expects machine ID {known}, got {given}"
+                                "The saved SSH destination expects machine ID {known}; received {given}"
                             ),
                         );
                         error.data.details = Some(serde_json::Map::from_iter([
@@ -263,7 +263,7 @@ impl Daemon {
             wire::MachineTransportInput::Bridge if !saved => (wire::MachineTransport::Bridge, None),
             _ => {
                 return Err(api_v1::ErrorBody::invalid_argument(
-                    "a bridged machine session is temporary",
+                    "A bridged machine session is temporary",
                 ));
             }
         };
@@ -285,7 +285,7 @@ impl Daemon {
     fn hold_machine_handoff(&self) -> Result<WorkGuard, api_v1::ErrorBody> {
         self.lifecycle
             .begin(Work::Call)
-            .ok_or_else(|| api::error("unavailable", "Facade is exiting"))
+            .ok_or_else(|| api::error("unavailable", "Facade Framework is shutting down"))
     }
 
     pub(crate) async fn serve_machine_stream(
@@ -354,7 +354,7 @@ impl Daemon {
         match client.kind {
             wire::ClientKind::Terminal => Ok(Caller::Terminal { machine_id }),
             wire::ClientKind::Ide => Ok(Caller::Ide { machine_id }),
-            _ => Err(ErrorBody::refused("this connection has no verified caller")),
+            _ => Err(ErrorBody::refused("This connection has no verified caller")),
         }
     }
 
@@ -386,7 +386,7 @@ impl Daemon {
         .map_err(ErrorBody::internal)?;
         if kept.config != saved.config || kept.argv != saved.argv {
             return Err(ErrorBody::refused(format!(
-                "this machine already has a saved SSH connection through {}",
+                "This machine already has a saved SSH connection through {}",
                 kept.config.ssh_destination
             )));
         }
@@ -482,13 +482,13 @@ impl Daemon {
         match found.len() {
             0 => Err(ErrorBody::new(
                 Reason::NotFound,
-                "no machine matches that address",
+                "No machine matches that address",
             )),
             1 => Ok(found.remove(0)),
             _ => {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    "several machines match that address",
+                    "Multiple machines match that address",
                 );
                 for machine in found {
                     if let Ok(selector) = machine_address_part(&machine.machine_id, &visible) {
@@ -596,7 +596,7 @@ impl Daemon {
         let (id, name, known) = if let Some(id) = args.expected_machine_id {
             if !is_uuid_v4(&id) {
                 return Err(ErrorBody::invalid_argument(
-                    "expected_machine_id must be a full machine ID",
+                    "Expected_machine_id must be a full machine ID",
                 ));
             }
             let known = self.network.kept_name(&id);
@@ -610,7 +610,7 @@ impl Daemon {
         if *machine_id == self.machine_id {
             return Err(self.machine_failure(
                 machine_id,
-                ErrorBody::invalid_argument("cannot remove the local machine"),
+                ErrorBody::invalid_argument("Cannot remove the local machine"),
             ));
         }
         let live = self
@@ -627,7 +627,7 @@ impl Daemon {
                 machine_id,
                 ErrorBody::new(
                     Reason::NotFound,
-                    "this machine has no saved connection to remove",
+                    "This machine has no saved connection to remove",
                 ),
             ));
         }
@@ -701,7 +701,7 @@ impl Daemon {
     ) -> Result<wire::MachineRenameResult, ErrorBody> {
         if !is_machine_name(&name) {
             return Err(ErrorBody::invalid_argument(
-                "a machine name begins with a lowercase letter or digit and uses lowercase letters, digits and hyphens",
+                "A machine name must start with a lowercase letter or digit and contain only lowercase letters, digits, and hyphens",
             ));
         }
         let _changing = self.machine_changes.lock().await;
@@ -759,7 +759,7 @@ pub(crate) fn machine_address_part(
     addresses::display_machine_selector(target, visible).map_err(|error| {
         ErrorBody::new(
             Reason::AmbiguousReference,
-            format!("{error}; use machine rename to give it a unique name"),
+            format!("{error}; use the CLI command 'facade machine rename <MACHINE> <NAME>' to assign a unique machine name"),
         )
     })
 }

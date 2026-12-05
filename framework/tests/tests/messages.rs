@@ -261,7 +261,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         refused["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("the command line has no inbox"),
+            .contains("The command line has no inbox"),
         "{refused}"
     );
     let refused = ada_relay.call(
@@ -272,8 +272,8 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
     assert_eq!(refused["reason"], "invalid_argument", "{refused}");
     assert!(
         refused["message"].as_str().unwrap().contains(
-            "the original message came from the command line, which has no reply address; \
-                 omit reply_to to send a new message"
+            "The original command-line message has no reply address; omit reply_to to send a \
+                 new message"
         ),
         "{refused}"
     );
@@ -293,7 +293,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         assert_eq!(error_reason(&failure), "not_found", "{failure}");
         assert_eq!(
             failure["error"]["message"],
-            format!("no agent {missing:?} was found")
+            format!("No agent {missing:?} was found")
         );
     }
     home.run_facade_ok(&["stop", &bob_address]);

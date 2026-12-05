@@ -449,7 +449,7 @@ fn a_read_takes_ids_or_a_page_and_a_limit_from_1_to_200() {
             cursor: Some("next".into()),
             ..MessagesWatchArgs::default()
         }),
-        "next is not a cursor this inbox gave"
+        "next is not a cursor returned by this inbox"
     );
     assert!(
         refused(MessagesWatchArgs {
