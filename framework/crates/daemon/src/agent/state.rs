@@ -1521,8 +1521,8 @@ mod tests {
         assert_eq!(
             entered_error(before.state, &reading).as_deref(),
             Some(
-                "is in Error: its Facade tools did not connect within 30 seconds of its \
-                 start. Its CLI keeps running"
+                "is in Error: its Facade Framework tools did not connect within 30 seconds of \
+                 startup. Its CLI keeps running"
             )
         );
         assert_eq!(
@@ -1626,7 +1626,7 @@ mod tests {
         assert_eq!(
             entered_error(ManagedAgentState::Starting, &reading).as_deref(),
             Some(
-                "is in Error: its CLI stopped showing what it is doing 34 seconds after its start. Its CLI keeps running"
+                "is in Error: its CLI last showed startup progress 34 seconds after it started. Its CLI keeps running"
             )
         );
         agent.startup_wrote(at(41), 1_024);
@@ -1724,14 +1724,14 @@ mod tests {
                 .unwrap()
                 .text
                 .as_deref(),
-            Some("its CLI did not finish starting within 150 seconds of its start")
+            Some("its CLI did not finish starting within 150 seconds")
         );
         for now in [cap, cap + Duration::from_secs(20)] {
             let reading = tools.read(now, Viewing::Unwatched);
             assert_eq!(reading.tools_reason, Some(ToolsReason::NotConnected));
             assert_eq!(
                 reading.detail.unwrap().text.as_deref(),
-                Some("its Facade tools did not connect within 150 seconds of its start")
+                Some("its Facade Framework tools did not connect within 150 seconds of startup")
             );
         }
     }

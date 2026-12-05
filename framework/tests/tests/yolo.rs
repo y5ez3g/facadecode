@@ -973,8 +973,7 @@ fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
     assert_eq!(key(&keys, "lost"), Some(Vec::new()));
     assert_eq!(key(&keys, "down"), Some(b"\x1b[B".to_vec()));
     assert_eq!(key(&keys, "enter"), Some(b"\r".to_vec()));
-    let note =
-        "Answered the workspace trust prompt because YOLO was on for this unattended launch.";
+    let note = "Answered the workspace trust prompt because YOLO was on.";
     assert!(
         wait_until(LOADED_TIMEOUT, || {
             home.inspect_agent("background")["launch_notes"]

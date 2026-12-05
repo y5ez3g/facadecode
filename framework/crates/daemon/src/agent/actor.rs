@@ -960,8 +960,10 @@ impl Actor {
         self.start_keeping();
         self.undrawn = match (recovered, handed_over) {
             (true, true) => None,
-            (true, false) => Some("the CLI has not written since Facade recovered it"),
-            (false, _) => Some("the CLI has not written yet"),
+            (true, false) => {
+                Some("the CLI has not produced any output since Facade Framework recovered it")
+            }
+            (false, _) => Some("the CLI has not produced any output yet"),
         };
         // A new run readies its tools and may answer its trust question.
         if !recovered && self.exit.is_none() {
@@ -1206,7 +1208,7 @@ impl Actor {
                 if let Err(err) = self.terminal.install(master) {
                     log(
                         "warn",
-                        &format!("could not read the resumed terminal of {}: {err}", self.id),
+                        &format!("Could not read the resumed terminal of {}: {err}", self.id),
                     );
                     return true;
                 }
@@ -1226,7 +1228,7 @@ impl Actor {
                 }
                 self.captures = captures;
                 self.launch_command = launch_command;
-                self.undrawn = Some("the CLI has not written since it resumed");
+                self.undrawn = Some("the CLI has not produced any output since it resumed");
                 self.input_drawn_at = None;
                 self.links.settled.send_replace(false);
                 let _ = self.links.exit.send(None);
@@ -1525,7 +1527,7 @@ impl Actor {
         if !self.can_resize() || !self.viewers.update_capacity(viewer, size) {
             return Err(ErrorBody::new(
                 Reason::NotFound,
-                "reopen the terminal watch to resize it",
+                "Reopen the terminal watch to resize it",
             ));
         }
         if let Some(colors) = colors {
@@ -1696,7 +1698,7 @@ impl Actor {
             TerminalEvent::ProbeNeedsCheck(key) => self.check_probe_key(key),
             TerminalEvent::WriteFailed(err) => {
                 self.stop_input(&format!(
-                    "{}'s terminal stopped taking input: {err}",
+                    "{}'s terminal stopped accepting input: {err}",
                     self.id
                 ));
             }
@@ -4383,7 +4385,10 @@ fn read_box(
         )
     };
     match (rule, undrawn) {
-        (None, _) => unknown("the agent has no CLI rule to read its input by", None),
+        (None, _) => unknown(
+            "no rule is available to recognize the agent's CLI input",
+            None,
+        ),
         (Some(rule), _) if ended => unknown("the agent ended", Some(rule)),
         (Some(rule), Some(why)) => unknown(why, Some(rule)),
         (Some(rule), None) if cleanup_frame => facade_rules::read_box_after_paint(rule, screen),
