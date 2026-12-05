@@ -118,6 +118,8 @@ When `start` or `resume` returns an agent for a foreground command, the layer pa
 stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, and `errors.rs`
 adds Shell guidance to Facade Framework's diagnostics. It takes a start's missing program from the
 error's `program_not_on_path` and the advice for a machine it could not reach from `unreached`.
+An explicit configured path that cannot run is described as unable to run, preserving the distinction
+from a program missing on PATH.
 
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.
