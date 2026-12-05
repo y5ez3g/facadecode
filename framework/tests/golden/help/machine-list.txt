@@ -1,7 +1,8 @@
-List the local machine and known remote machines.
+List this machine and known remote machines.
 
-Shows each machine's name, ID, connection state, Facade Framework version, route,
-and whether its SSH connection is saved.
+The list shows each machine's name, ID, connection status,
+Facade Framework version, connection route, and whether its SSH
+connection is saved.
 
 Usage: facade machine list
 

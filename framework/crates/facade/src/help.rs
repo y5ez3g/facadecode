@@ -32,11 +32,13 @@ pub(crate) fn page(path: &str) -> Option<&'static Page> {
 
 const START: Page = Page {
     path: "start",
-    intro: r#"Start an agent from a coding CLI.
+    intro: r#"Start an agent with a coding CLI.
 
-Facade Framework options come before the CLI name. Everything after the CLI name is
-passed to that CLI unchanged. Use that CLI's own flags for model, reasoning,
-and prompts. Run 'facade status' to see the CLIs you can start."#,
+Put Facade Framework options before the CLI name. Everything after the
+CLI name is passed to that CLI unchanged. Use the CLI's own options for
+the model, reasoning level, and prompt.
+
+Run 'facade status' to see the CLIs you can start."#,
     usage: r#"Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]..."#,
     examples: r#"  facade start codex
   facade start grok
@@ -48,11 +50,11 @@ and prompts. Run 'facade status' to see the CLIs you can start."#,
   [CLI_ARGS]...  Arguments passed to the CLI unchanged
 
 Options
-  -n, --name <NAME>          Name this agent (default: chosen by Facade Framework)
-      --machine <MACHINE>    Run on this machine (default: {machine})
-      --workdir <DIRECTORY>  Working directory (default: current directory locally,
-                             login directory remotely)
-      --worktree <BRANCH>    Create a Git worktree and branch from current HEAD
+  -n, --name <NAME>          Agent name (default: auto-assigned)
+      --machine <MACHINE>    Machine to run on (default: {machine})
+      --workdir <DIRECTORY>  Working directory (default: current directory
+                             locally, login directory remotely)
+      --worktree <BRANCH>    Create a Git worktree and a new branch from HEAD
   -d, --detach               Start in the background
   -h, --help                 Show help"#,
 };
@@ -63,11 +65,12 @@ pub(crate) const PAGES: &[Page] = &[
         intro: r#"Run AI coding agents that can collaborate across your machines.
 
 Start Claude Code, Codex, or another coding CLI. Agents can start other
-agents, send messages, read screens, and type in terminals — just as you do.
-They run in the background while other agents direct them, across connected
-machines as if on the same machine. Attach anytime to watch or take over.
-Third-party agents can join as guests over MCP to exchange messages with
-managed agents."#,
+agents, exchange messages, read terminal output, and type in terminals
+across connected machines. They keep running in the background, and you
+can attach at any time to watch or interact with them.
+
+Agents in other applications can join through MCP as guests to exchange
+messages with agents managed by Facade Framework."#,
         usage: r#"Usage: facade [OPTIONS] [COMMAND]"#,
         examples: r#"  facade start codex
   facade list
@@ -76,12 +79,12 @@ managed agents."#,
         details: r#"Agents
   start     Start an agent
   stop      Stop running agents
-  list      List active agents
-  resume    List or resume agents and sessions
-  rename    Rename an agent
+  list      List running agents and connected guests
+  resume    List or resume ended agents and saved sessions
+  rename    Rename an agent or guest
 
 Interact
-  attach    Open an agent's terminal
+  attach    Open a running agent's terminal
   send      Send a message to an agent or guest
   screen    Read an agent's terminal output
   type      Type text or press keys in an agent's terminal
@@ -93,7 +96,7 @@ System
 
 Options
   -h, --help     Show help
-  -V, --version  Print version
+  -V, --version  Show version
 
 Run 'facade <COMMAND> --help' for examples and options.
 Learn more at https://facadecode.com"#,
@@ -103,9 +106,12 @@ Learn more at https://facadecode.com"#,
         path: "stop",
         intro: r#"Stop one or more running agents.
 
-Keeps each agent's record, final screen, and saved session so you can read
-its screen or resume it later. Connected guests cannot be stopped by Facade Framework
-and are skipped when stopping all agents on a machine or across machines."#,
+Stopping an agent keeps its record, final screen, and any saved session.
+Use 'facade screen' to read its final output or 'facade resume' to
+resume a saved session.
+
+Facade Framework cannot stop guests. They are skipped when stopping
+all agents on a machine or across machines."#,
         usage: r#"Usage:
   facade stop <AGENT>...
   facade stop --local
@@ -117,38 +123,42 @@ and are skipped when stopping all agents on a machine or across machines."#,
   facade stop --machine devbox
   facade stop --all"#,
         details: r#"Arguments
-  <AGENT>...  Agent references, agent IDs, or unique names
+  <AGENT>...  Agent addresses (e.g. a1@devbox), IDs, or unique names
 
 Options
-      --local              Stop all running managed agents on this machine only
-      --machine <MACHINE>  Stop all running managed agents on that machine only
-      --all                Stop all running managed agents across reachable machines
+      --local              Stop all running agents on this machine
+      --machine <MACHINE>  Stop all running agents on the specified machine
+      --all                Stop all running agents across reachable machines
   -h, --help               Show help"#,
     },
     Page {
         path: "list",
-        intro: r#"List active agents and connected guests.
+        intro: r#"List running agents and connected guests.
 
-Shows currently running managed agents and connected MCP guests across
-reachable machines, newest first. Connects to reachable machines on
-demand without waking sleeping ones. Ended agents move to 'facade resume'."#,
+By default, the list includes agents and guests across reachable
+machines, newest first. Facade Framework connects as needed without
+waking sleeping machines.
+
+Use 'facade resume' to find ended agents and saved sessions."#,
         usage: r#"Usage: facade list [--local | --machine <MACHINE>]"#,
         examples: r#"  facade list
   facade list --local
   facade list --machine devbox"#,
         details: r#"Options
-      --local                List agents on this machine only without using SSH
-      --machine <MACHINE>    List agents on that machine only
-  -h, --help                 Show help"#,
+      --local              List local agents and guests without using SSH
+      --machine <MACHINE>  List agents and guests on the specified machine
+  -h, --help               Show help"#,
     },
     Page {
         path: "resume",
-        intro: r#"List or resume ended agents and saved CLI sessions.
+        intro: r#"List or resume ended agents and saved sessions.
 
-Without arguments, lists resumable ended agents across reachable machines
-and saved sessions in the current directory. Pass a reference from the list
-to open it in this terminal, or pass '-d' to resume in the background. Press
-Ctrl+] to detach and leave it running."#,
+With no arguments, the command lists resumable ended agents across
+reachable machines and saved CLI sessions in the current directory.
+Pass an agent address or session ID from the list to resume it in this
+terminal. Add '-d' to resume in the background.
+
+Press Ctrl+] to detach and leave the agent running in the background."#,
         usage: r#"Usage:
   facade resume [--local | --machine <MACHINE>]
   facade resume [-d|--detach] <REFERENCE>"#,
@@ -159,24 +169,28 @@ Ctrl+] to detach and leave it running."#,
   facade resume 7f3e9a1c
   facade resume -d a5@laptop"#,
         details: r#"Arguments
-  <REFERENCE>  Ended agent reference, agent ID, unique name, or session ID
+  <REFERENCE>  Ended agent address, agent ID, unique name, or session ID
 
 Options
-      --local              List resumable agents and sessions on this machine only
-      --machine <MACHINE>  List resumable agents on that machine only
+      --local              List resumable agents and sessions on this machine
+      --machine <MACHINE>  List resumable agents on the specified machine
   -d, --detach             Resume in the background
   -h, --help               Show help"#,
     },
     Page {
         path: "rename",
-        intro: r#"Rename an active agent, guest, or ended agent.
+        intro: r#"Rename an agent or connected guest.
 
-Changes only the display name; the agent reference stays the same."#,
+You can rename running or ended agents. Only the display name changes;
+the address stays the same.
+
+Running agents and connected guests take priority over ended agents
+with the same name."#,
         usage: r#"Usage: facade rename <AGENT> <NAME>"#,
         examples: r#"  facade rename Nova review
   facade rename a5@laptop "Shell review""#,
         details: r#"Arguments
-  <AGENT>  Agent reference, agent ID, or unique name (active agents take priority for duplicate names)
+  <AGENT>  Agent or guest address, ID, or unique name
   <NAME>   New name
 
 Options
@@ -184,96 +198,105 @@ Options
     },
     Page {
         path: "attach",
-        intro: r#"Open a running managed agent's terminal.
+        intro: r#"Open a running agent's terminal.
 
-Streams the agent's live terminal here so you can watch or type directly.
-Active viewers share the smallest open terminal size and resize together.
+You can watch the output and type directly in this terminal. Attached
+terminals share a screen size, using the smallest width and height
+among them. The size updates when an attached terminal is resized.
+
 Press Ctrl+] to detach and leave the agent running in the background."#,
         usage: r#"Usage: facade attach <AGENT>"#,
         examples: r#"  facade attach Nova
   facade attach a5@laptop"#,
         details: r#"Arguments
-  <AGENT>  Running managed agent reference, agent ID, or unique name
+  <AGENT>  Running agent address, ID, or unique name
 
 Options
   -h, --help  Show help"#,
     },
     Page {
         path: "send",
-        intro: r#"Send a message to an active agent or guest.
+        intro: r#"Send a message to a running agent or connected guest.
 
-By default, the command ends when Facade Framework saves the message in the
-recipient's inbox. Use '-w' to wait until Facade Framework submits the message
-in a managed agent's terminal or a guest reads it. Use '-r' to wait
-for a reply. Set the timeout in seconds with '-t'.
-Messages can be up to 8,000 characters and 540 lines."#,
+By default, the command returns after the message is saved in the
+recipient's inbox. Use '-w' to wait until the message is submitted in
+the agent's terminal or read by the guest. Use '-r' to wait for a reply,
+and '-t' to set the total wait time in seconds.
+
+Messages can contain up to 8,000 characters and 540 lines."#,
         usage: r#"Usage: facade send [OPTIONS] <RECIPIENT> <TEXT>"#,
         examples: r#"  facade send Nova "Check the build"
   facade send -w Nova "Check the build"
   facade send -r -t 120 a5@laptop "Run the tests and reply""#,
         details: r#"Arguments
-  <RECIPIENT>  Active agent or guest reference, agent ID, or unique name
+  <RECIPIENT>  Running agent or connected guest address, ID, or unique name
   <TEXT>       Message text
 
 Options
   -w, --wait-delivery      Wait for delivery
   -r, --wait-reply         Wait for a reply and print its text
-  -t, --timeout <SECONDS>  Total time to wait, from 1 to 300 seconds (default: 30)
+  -t, --timeout <SECONDS>  Total wait time, from 1 to 300 seconds (default: 30)
   -h, --help               Show help"#,
     },
     Page {
         path: "screen",
         intro: r#"Read an agent's recent terminal output.
 
-Prints the last lines of the terminal screen and scrollback as plain text.
-Works for both running and ended agents."#,
+The output includes the last lines of the screen and scrollback as
+plain text. You can read output from running or ended agents.
+
+Running agents take priority over ended agents with the same name."#,
         usage: r#"Usage: facade screen [-n|--lines <N>] <AGENT>"#,
         examples: r#"  facade screen Nova
   facade screen -n 200 a5@laptop"#,
         details: r#"Arguments
-  <AGENT>  Agent reference, agent ID, or unique name (active agents take priority for duplicate names)
+  <AGENT>  Agent address, ID, or unique name
 
 Options
-  -n, --lines <N>  Number of lines to print, from 1 to 2,000 (default: 50)
+  -n, --lines <N>  Number of lines, from 1 to 2,000 (default: 50)
   -h, --help       Show help"#,
     },
     Page {
         path: "type",
         intro: r#"Type text or press keys in a running agent's terminal.
 
-Use '-k' to press a key. Text and keys go in the order you give them.
+Use '-k' to press a key. Text and keys are sent in the order you specify.
 Put text that contains spaces in quotes.
 
-Use 'facade send' to deliver a complete message safely without overwriting a
-draft. Use 'facade type' to edit a draft, navigate menus, or answer prompts."#,
+Use 'facade send' to send a complete message without overwriting a draft.
+Use 'facade type' to edit a draft, navigate menus, or answer prompts."#,
         usage: r#"Usage: facade type <AGENT> (<TEXT> | -k <KEY>)..."#,
         examples: r#"  facade type Nova "hello world"
   facade type Nova -k Down -k Enter
   facade type Nova "hello" -k Enter "again" -k Enter"#,
         details: r#"Arguments
-  <AGENT>  Running managed agent reference, agent ID, or unique name
+  <AGENT>  Running agent address, ID, or unique name
   <TEXT>   Text to type
 
 Options
-  -k, --key <KEY>  Press a key (repeat for more, up to 100): Enter, Esc,
+  -k, --key <KEY>  Press a key (up to 100 keys per command): Enter, Esc,
                    Tab, Shift+Tab, Backspace, Delete, Up, Down, Left,
                    Right, Home, End, PageUp, PageDown, Space, Ctrl+A to
-                   Ctrl+Z, or one character
+                   Ctrl+Z, or a single character
   -h, --help       Show help"#,
     },
     Page {
         path: "status",
         intro: r#"Show Facade Framework or agent status.
 
-Without arguments, shows this machine and your saved machines, and the CLIs
-each can start. Starts Facade Framework on them if it is not running.
-Pass an agent to inspect its state, working directory, and launch details."#,
+With no arguments, the command shows this machine, your saved machines,
+and the CLIs each can start. Facade Framework starts on those machines
+if it is not already running.
+
+Pass an agent address, ID, or name to see its status, working directory,
+and launch details. Running agents and connected guests take priority
+over ended agents with the same name."#,
         usage: r#"Usage: facade status [AGENT]"#,
         examples: r#"  facade status
   facade status Nova
   facade status a5@laptop"#,
         details: r#"Arguments
-  [AGENT]  Agent reference, agent ID, or unique name (active agents take priority for duplicate names)
+  [AGENT]  Agent or guest address, ID, or unique name
 
 Options
   -h, --help  Show help"#,
@@ -282,13 +305,13 @@ Options
         path: "machine",
         intro: r#"Connect and manage machines over SSH."#,
         usage: r#"Usage: facade machine <COMMAND>"#,
-        examples: r#"  facade machine add devbox
+        examples: r#"  facade machine add --bidirectional devbox
   facade machine connect devbox
   facade machine list"#,
         details: r#"Commands
-  add      Connect and save an SSH machine
-  connect  Connect while this command runs
-  list     List local and known machines
+  add      Connect to a machine over SSH and save the connection
+  connect  Connect over SSH while this command runs
+  list     List this machine and known remote machines
   remove   Remove a saved SSH connection
   rename   Rename a machine
 
@@ -299,54 +322,67 @@ Run 'facade machine <COMMAND> --help' for examples and options."#,
     },
     Page {
         path: "machine add",
-        intro: r#"Connect to a remote machine over SSH and save it.
+        intro: r#"Connect to a remote machine over SSH and save the connection.
 
-Runs SSH in this terminal so you can answer host key or password prompts,
-installs a dedicated Facade Framework SSH key when needed for passwordless reconnects,
-and installs or upgrades Facade Framework on the remote machine. Put Facade Framework options
-before SSH options and destination; everything after is passed to ssh. Pass
-'--bidirectional' to also authorize and save a return connection from that
-machine back to this machine.
+SSH runs in this terminal so you can confirm the host key or enter a
+password. Facade Framework installs a dedicated SSH key when needed
+for passwordless reconnection, and installs or upgrades itself on the
+remote machine.
 
-If a saved machine's address changes, run this command again with the new
-address. If you used '--home' the first time, use it again."#,
+Add '--bidirectional' to let the other machine connect back to this
+machine. Facade Framework authorizes, verifies, and saves that connection.
+
+Put Facade Framework options before SSH options and the destination.
+The SSH options and destination are passed to ssh unchanged.
+
+If the machine's address changes, run this command again with its new
+address. If you used '--home' before, use it again with the same path.
+The path must be absolute; '~' is not expanded on the remote machine."#,
         usage: r#"Usage: facade machine add [OPTIONS] <SSH_ARGS>..."#,
-        examples: r#"  facade machine add devbox
-  facade machine add user@10.0.0.5
-  facade machine add -p 2222 -i ~/.ssh/work user@devbox
-  facade machine add --bidirectional devbox"#,
+        examples: r#"  facade machine add --bidirectional devbox
+  facade machine add devbox
+  facade machine add user@devbox
+  facade machine add -p 2222 -i ~/.ssh/work user@devbox"#,
         details: r#"Arguments
-  <SSH_ARGS>...  SSH flags and destination, passed directly to ssh
+  <SSH_ARGS>...  SSH options and destination, passed directly to ssh
 
 Options
-      --home <PATH>    Facade home directory on the remote machine (default: ~/.facade)
-      --bidirectional  Also authorize, verify, and save a return connection from that machine
+      --home <PATH>    Remote Facade Framework data folder
+                       (default: ~/.facade; specify an absolute path)
+      --bidirectional  Allow the other machine to connect back
   -h, --help           Show help"#,
     },
     Page {
         path: "machine connect",
         intro: r#"Connect to a remote machine temporarily over SSH.
 
-Keeps the connection open while this command runs (press Ctrl+C to
-disconnect) without saving it. Runs SSH in this terminal. Does not install or
-upgrade Facade Framework; use 'facade machine add' for that. Put '--home' before
-SSH options and destination; everything after is passed to ssh."#,
+SSH runs in this terminal, and the connection stays open while this
+command runs. Press Ctrl+C to disconnect. The connection is not saved.
+
+This command does not install or upgrade Facade Framework.
+Use 'facade machine add' to install it and save the connection.
+
+Put '--home' before SSH options and the destination. The SSH options
+and destination are passed to ssh unchanged. If you specify '--home',
+use an absolute path; '~' is not expanded on the remote machine."#,
         usage: r#"Usage: facade machine connect [--home <PATH>] <SSH_ARGS>..."#,
         examples: r#"  facade machine connect devbox
   facade machine connect -p 2222 user@devbox"#,
         details: r#"Arguments
-  <SSH_ARGS>...  SSH flags and destination, passed directly to ssh
+  <SSH_ARGS>...  SSH options and destination, passed directly to ssh
 
 Options
-      --home <PATH>  Facade home directory on the remote machine (default: ~/.facade)
+      --home <PATH>  Remote Facade Framework data folder
+                     (default: ~/.facade; specify an absolute path)
   -h, --help         Show help"#,
     },
     Page {
         path: "machine list",
-        intro: r#"List the local machine and known remote machines.
+        intro: r#"List this machine and known remote machines.
 
-Shows each machine's name, ID, connection state, Facade Framework version, route,
-and whether its SSH connection is saved."#,
+The list shows each machine's name, ID, connection status,
+Facade Framework version, connection route, and whether its SSH
+connection is saved."#,
         usage: r#"Usage: facade machine list"#,
         examples: r#"  facade machine list"#,
         details: r#"Options
@@ -356,33 +392,35 @@ and whether its SSH connection is saved."#,
         path: "machine remove",
         intro: r#"Remove a saved SSH connection.
 
-Removes the local saved connection and revokes local Facade Framework SSH
-authorization for the other machine. Use '--bidirectional' to remove the
-saved return connection and revoke Facade Framework SSH authorization there.
+This removes the saved connection and revokes the other machine's
+Facade Framework SSH access to this machine.
+
+Add '--bidirectional' to also remove the return connection and the
+SSH access Facade Framework granted on the other machine.
 Agents on both machines keep running."#,
         usage: r#"Usage: facade machine remove [--bidirectional] <MACHINE>"#,
         examples: r#"  facade machine remove devbox
   facade machine remove 9a0d44b2
   facade machine remove --bidirectional devbox"#,
         details: r#"Arguments
-  <MACHINE>  Machine name or ID (from 'facade machine list')
+  <MACHINE>  Machine name or ID from 'facade machine list'
 
 Options
-      --bidirectional  Clean up the connection on both machines
+      --bidirectional  Remove the saved connection and Facade Framework
+                       SSH access on both machines
   -h, --help           Show help"#,
     },
     Page {
         path: "machine rename",
         intro: r#"Rename a machine.
 
-Updates the machine's name. Names may contain lowercase letters, digits,
-and hyphens ('-')."#,
+Names can contain lowercase letters, digits, and hyphens ('-')."#,
         usage: r#"Usage: facade machine rename <MACHINE> <NAME>"#,
         examples: r#"  facade machine rename devbox lab
   facade machine rename 9a0d44b2 devbox-east"#,
         details: r#"Arguments
-  <MACHINE>  Machine name or ID (from 'facade machine list')
-  <NAME>     New machine name (lowercase letters, digits, and hyphens ('-'))
+  <MACHINE>  Machine name or ID from 'facade machine list'
+  <NAME>     New machine name
 
 Options
   -h, --help  Show help"#,
@@ -391,15 +429,17 @@ Options
         path: "upgrade",
         intro: r#"Upgrade Facade Framework.
 
-Checks the latest stable release first and skips downloading when already up
-to date or ahead of the stable channel. Installs a newer release or the
-specified version, then hands off running services without stopping active
-agents."#,
+By default, the command checks for the latest stable release and
+installs it if it is newer than your installed version. Otherwise,
+nothing is downloaded.
+
+Use '--version' to choose a release; it must also be newer than your
+installed version. Running agents keep running during the upgrade."#,
         usage: r#"Usage: facade upgrade [--version X.Y.Z]"#,
         examples: r#"  facade upgrade
-  facade upgrade --version 0.0.2"#,
+  facade upgrade --version 0.0.4"#,
         details: r#"Options
-      --version X.Y.Z  Install this release version
+      --version X.Y.Z  Upgrade to this release if it is newer
   -h, --help           Show help"#,
     },
 ];
