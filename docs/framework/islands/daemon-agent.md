@@ -115,10 +115,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     the actor finishes the old viewer frame, logs an empty screen with fresh terminal modes,
     and applies the requested size and any supplied colors before reading the new run's output.
     The native title carries across the reset.
-  - Recovery of a running record continues its replayed screen. When recovery adopts a Keeper
-    run for an ended record with a different PID, the actor clears the replayed screen before
-    reading output and uses the replacement terminal's size when available, or the replayed size.
-    The replacement run's state reading starts without evidence from the old grid.
+  - Recovery of a running record continues its replayed screen and nudges the CLI to redraw as
+    TERM-52 says. When recovery adopts a Keeper run for an ended record with a different PID, the
+    actor clears the replayed screen before reading output and uses the replacement terminal's
+    size when available, or the replayed size. The replacement run's state reading starts without
+    evidence from the old grid.
   - An admitted Attach reports its viewer name for the life of its watch. The actor reads the CLI
     title from the terminal and restores the last title from the screen log.
   - Shared Attach uses the minimum column and row counts of live viewers with a valid capacity.

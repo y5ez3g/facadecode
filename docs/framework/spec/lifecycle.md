@@ -253,7 +253,8 @@ Paths are inside the Facade home unless they say otherwise.
 | `framework/bin/<build>/` and the launchers | Installed builds | Installer, takeover | The current, previous and running builds and those changed in the last 10 minutes |
 | `framework/clean-end` | The departing daemon's note of a clean handover | Daemon | Until the next daemon reads it |
 | `framework/plugin-claims/` | Ownership of Antigravity plugins placed by 0.0.1 | Daemon | Until their last run ends |
-| `framework/startup/`, `framework/ssh/` | Startup attempts; dedicated SSH keys | See `startup.md`, `network.md` | See there |
+| `framework/startup/` | Startup attempts, one folder per generation | Launchers and the keeper | Never deleted |
+| `framework/ssh/` | Dedicated SSH keys | See `network.md` | See there |
 | `extension/` | Facade Extension workspace state and Pins | Facade Extension | Not covered here |
 | `/tmp/facade-framework-<uid>/` (macOS, Linux) | `daemon-<key>.sock`, `keeper-<key>.sock` | Daemon, keeper | Removed when the service exits |
 
@@ -301,7 +302,8 @@ Paths are inside the Facade home unless they say otherwise.
   and none is accepted after.
 - An open machine session keeps both daemons, so a reply over a connection only one machine can open still comes
   back during the session's 10 idle minutes.
-- A takeover notes a clean end, so the next daemon asks no CLI to redraw.
+- A takeover notes a clean end, so the next daemon nudges a CLI to redraw only when its input box needs a whole
+  redraw (TERM-52).
 - A resume is a new launch: it reads YOLO and the CLI's entry as they are now, and keeps the agent's own
   arguments, model and effort.
 - Ended records use the messages' 30-day window (`KEPT_FOR`), so an agent's record and its inbox go at the same
@@ -442,10 +444,6 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    running match (LIFE-8), and `framework/crates/daemon/src/operations.rs` `Daemon::resume` refuses it as "running
    or already resuming". Effect: `facade resume worker` fails while an ended `worker` exists; the person must use
    its address. Options: reject running agents for Resume in `rejection`; or prefer ended matches for Resume.
-2. **A name outside reach.** The module comment of `framework/crates/daemon/src/records.rs` says a name outside
-   reach names nothing; `lookup_matches` refuses it as `refused`, as `framework/tests/tests/yolo.rs`
-   `an_agent_whose_run_has_yolo_off_reaches_only_its_creation_tree` asserts. Effect: none for people; the comment
-   misleads. Options: fix the comment; or answer `not_found` for names.
 3. **Blank rename.** `framework/crates/facade/src/cli.rs` `validate` refuses an all-space name, while
    `framework/crates/daemon/src/operations.rs` `Daemon::rename` gives the Facade Extension a default name. Effect:
    the Shell cannot ask for a new default name. Options: pass blank names through; or keep the refusal and say so
@@ -460,9 +458,10 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    ("Facade is exiting", "so Facade cannot resume it") and `Daemon::start_in` ("Facade is exiting") use the old
    name. Options: say Facade Framework, as #125 did elsewhere.
 6. **Data kept with no end.** `agents-*.json` result files (`framework/crates/daemon/src/mcp/result_files.rs`
-   `clean_results`) and `agent_removals` rows (`framework/crates/daemon/src/store/mod.rs` `Store::delete_listed`)
-   are never deleted. Effect: slow growth of small files and rows. Options: expire them with the 30-day window;
-   or keep, as each is small.
+   `clean_results`), `agent_removals` rows (`framework/crates/daemon/src/store/mod.rs` `Store::delete_listed`) and
+   the generation folders of `framework/startup/` (`framework/crates/base/src/platform/startup.rs` removes only a
+   pending failure note once it is dispatched) are never deleted. Effect: slow growth of small files and rows.
+   Options: expire them with the 30-day window; or keep, as each is small.
 7. **Exit time of a closed terminal.** `framework/crates/daemon/src/recovery.rs` `ended_or_running` dates a
    `terminal_closed` exit when the next daemon notices it, which can be long after the CLI's end. Effect: the record
    is kept 30 days from that later time. Options: keep; or date it from the last known activity.
@@ -476,4 +475,3 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    and the end notice after a removal of a running child (`Daemon::remove` passes its caller to the stop, so a
    creator that removes its child gets no end notice, as for any stop it asks for). The forwarded resume of LIFE-28 is now tested by
    `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path`.
-10. **Not confirmed in code here:** how long `framework/startup/` keeps its attempts; `startup.md` owns it.
