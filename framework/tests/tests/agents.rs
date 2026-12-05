@@ -386,7 +386,7 @@ fn names_that_read_as_a_number_or_an_address_are_refused() {
             (stdout(&started), stderr(&started), started.status.code()),
             (
                 String::new(),
-                format!("error: Could not start {sh:?} on {machine}. {said}.\n"),
+                format!("Error: Could not start {sh:?} on {machine}. {said}.\n"),
                 Some(1)
             ),
             "start {given:?}"
@@ -396,7 +396,7 @@ fn names_that_read_as_a_number_or_an_address_are_refused() {
             (stdout(&renamed), stderr(&renamed), renamed.status.code()),
             (
                 String::new(),
-                format!("error: {}\n", refusal(name)),
+                format!("Error: {}\n", refusal(name)),
                 Some(2)
             ),
             "rename {given:?}"

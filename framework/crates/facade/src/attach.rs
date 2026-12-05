@@ -338,7 +338,7 @@ pub(crate) fn result_line(end: &AttachEnd, shown: &str, address: &str) -> String
         AttachEnd::AgentExited {
             exit: Some(exit), ..
         } if exit.signal.is_some() => {
-            format!("{shown} exited on signal {}.", ExitText(exit))
+            format!("{shown} was terminated by signal {}.", ExitText(exit))
         }
         AttachEnd::AgentExited {
             status: Some(status),
@@ -347,17 +347,17 @@ pub(crate) fn result_line(end: &AttachEnd, shown: &str, address: &str) -> String
             format!("{shown} exited with status {status}.")
         }
         AttachEnd::AgentExited { .. } => {
-            format!("{shown} exited. Facade could not confirm its exit status.")
+            format!("{shown} exited. Facade Framework could not confirm its exit status.")
         }
-        AttachEnd::Removed => format!("error: {shown} was removed"),
-        AttachEnd::Unreachable(why) => format!("error: {}", lost_connection(shown, address, why)),
-        AttachEnd::Signal(name) => format!("Attachment ended by {name}."),
+        AttachEnd::Removed => format!("Error: {shown} was removed."),
+        AttachEnd::Unreachable(why) => format!("Error: {}", lost_connection(shown, address, why)),
+        AttachEnd::Signal(name) => format!("Detached after receiving {name}."),
     }
 }
 
 fn lost_connection(shown: &str, address: &str, why: &str) -> String {
     format!(
-        "Lost connection to {shown}: {}\nReattach with 'facade attach {address}', or check 'facade machine list'.",
+        "Lost connection to {shown}: {}\n  Tip: Run 'facade attach {address}' to reconnect, or 'facade machine list' to check the connection status.",
         single_line(why)
     )
 }
@@ -414,13 +414,13 @@ fn machine_connection_reason(error: &anyhow::Error) -> Option<String> {
 
 /// The final warning when typed input was left waiting or dropped.
 pub(crate) fn unsent_line(unsent: usize) -> Option<String> {
-    (unsent > 0).then(|| format!("warning: {unsent} bytes you typed were not sent"))
+    (unsent > 0).then(|| format!("Warning: {unsent} bytes of typed input were not sent."))
 }
 
 /// The notice after the first redraw on the restored connection.
 pub(crate) fn reconnected_line(shown: &str, unsent: usize) -> Option<String> {
     (unsent > 0).then(|| format!(
-        "Reconnected to {shown}. {unsent} bytes typed while disconnected were not sent; check the screen and retype if needed."
+        "Reconnected to {shown}.\nWarning: {unsent} bytes typed while disconnected were not sent.\n  Tip: Check the terminal and type the missing input again if needed."
     ))
 }
 
@@ -612,7 +612,7 @@ fn show_snapshot(
         let shown = agent_label(snapshot.name.as_deref(), &snapshot.address);
         let queued = (loss.queued > 0).then(|| {
             format!(
-                "warning: {} bytes queued before disconnect were not sent",
+                "Warning: {} bytes of input queued before disconnection were not sent.",
                 loss.queued
             )
         });
@@ -2154,7 +2154,7 @@ fn fits((cols, rows): (u16, u16), capacity: Option<(u16, u16)>) -> bool {
 fn show_too_small((cols, rows): (u16, u16)) -> std::io::Result<()> {
     show_status(
         &format!(
-            "The shared layout is {cols}×{rows}. Enlarge this terminal to see the current screen."
+            "The shared terminal size is {cols}×{rows}. Enlarge this terminal to see the current screen."
         ),
         true,
     )
@@ -2349,7 +2349,7 @@ fn wrap_status(mut note: &str, width: usize) -> Vec<&str> {
 /// The display sequences go out before the mode lease is released under [`TERMINAL`].
 fn finish_attachment(terminal: &mut Display, end: anyhow::Result<AttachEnd>) -> i32 {
     let end = terminal.write_error.take().map_or(end, |error| {
-        Err(anyhow::Error::new(error).context("could not write to the host terminal"))
+        Err(anyhow::Error::new(error).context("Could not write to the host terminal"))
     });
     let code = end.as_ref().map_or(1, AttachEnd::code);
     let Some(console) = terminal.console.as_mut() else {
@@ -2388,7 +2388,7 @@ fn finish_attachment(terminal: &mut Display, end: anyhow::Result<AttachEnd>) -> 
             let shown = agent_label(queue.agent_name.as_deref(), &queue.address);
             result_line(&end, &shown, &queue.address)
         }
-        Err(error) => format!("error: attachment failed: {error:#}"),
+        Err(error) => format!("Error: Could not attach to the terminal: {error:#}"),
     };
     let mut stderr = std::io::stderr().lock();
     let _ = writeln!(stderr, "{line}");

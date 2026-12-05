@@ -409,7 +409,7 @@ impl TestHome {
             let output = run();
             let starting = [
                 "Facade Framework is still starting",
-                "the Facade Framework daemon did not start within",
+                "The Facade Framework service did not start within",
             ]
             .iter()
             .any(|said| stderr(&output).contains(said));
@@ -642,11 +642,11 @@ impl TestHome {
         Table::parse(&self.run_facade_ok(&["list"]))
     }
 
-    /// The STATE `facade list` shows for the named agent, if it is listed.
+    /// The State `facade list` shows for the named agent, if it is listed.
     pub fn list_state(&self, name: &str) -> Option<String> {
         let table = self.list_table();
-        let row = table.row("NAME", name)?;
-        Some(table.cell(row, "STATE").to_string())
+        let row = table.row("Name", name)?;
+        Some(table.cell(row, "State").to_string())
     }
 
     pub fn screen(&self, agent: &str) -> String {

@@ -27,7 +27,7 @@ fn assert_detach_receipt(term: &TestTerminal, name: &str, address: &str) {
         term.text()
     );
     assert_eq!(term.output_count(&detached), 1);
-    assert_eq!(term.output_count("Reattach with 'facade attach"), 0);
+    assert_eq!(term.output_count("Tip: Run 'facade attach"), 0);
 }
 
 fn wait_for_title(term: &TestTerminal, from: usize, title: &str) {
@@ -671,7 +671,7 @@ fn attach_restores_bracketed_paste_and_cooked_mode_on_signal() {
         assert!(!status.success(), "{name}: {status:?}");
         assert!(
             term.wait_for(secs(5), |t| t
-                .contains(&format!("Attachment ended by {name}."))),
+                .contains(&format!("Detached after receiving {name}."))),
             "{name}: {}",
             term.text()
         );
@@ -707,12 +707,12 @@ fn attach_restores_main_screen_on_detach_or_signal() {
     ends.extend([
         (
             "SIGTERM",
-            Some("Attachment ended by SIGTERM."),
+            Some("Detached after receiving SIGTERM."),
             128 + libc::SIGTERM,
         ),
         (
             "SIGHUP",
-            Some("Attachment ended by SIGHUP."),
+            Some("Detached after receiving SIGHUP."),
             128 + libc::SIGHUP,
         ),
     ]);
@@ -807,7 +807,7 @@ fn nothing_of_the_agent_follows_the_note_of_a_signal() {
     // attachment wrote.
     assert!(
         term.wait_for(secs(5), |text| text
-            .contains("Attachment ended by SIGTERM.")),
+            .contains("Detached after receiving SIGTERM.")),
         "{}",
         term.text()
     );
@@ -823,7 +823,7 @@ fn nothing_of_the_agent_follows_the_note_of_a_signal() {
         "the agent's output turned bracketed paste back on; last row {last:?}"
     );
     assert!(
-        last.contains("Attachment ended by SIGTERM."),
+        last.contains("Detached after receiving SIGTERM."),
         "the agent's output came after the note: {last:?}"
     );
 }
@@ -872,7 +872,7 @@ fn no_reconnect_note_follows_the_note_of_a_signal() {
     // attachment wrote.
     assert!(
         term.wait_for(secs(5), |text| text
-            .contains("Attachment ended by SIGTERM.")),
+            .contains("Detached after receiving SIGTERM.")),
         "{}",
         term.text()
     );
@@ -884,7 +884,7 @@ fn no_reconnect_note_follows_the_note_of_a_signal() {
         .cloned()
         .unwrap_or_default();
     assert!(
-        last.contains("Attachment ended by SIGTERM.")
+        last.contains("Detached after receiving SIGTERM.")
             && !term.text().contains(ATTACH_RECONNECT_NOTE),
         "{}",
         term.text()
@@ -2096,12 +2096,12 @@ fn a_malformed_reconnect_ends_attach_and_keeps_the_unsent_count() {
         term.text_with_scrollback()
     );
     assert!(
-        term.wait_for_output(secs(2), "error: Lost connection to held ("),
+        term.wait_for_output(secs(2), "Error: Lost connection to held ("),
         "{}",
         term.text_with_scrollback()
     );
     assert!(
-        term.wait_for_output(secs(2), "warning: 9 bytes you typed were not sent"),
+        term.wait_for_output(secs(2), "Warning: 9 bytes of typed input were not sent."),
         "{}",
         term.text_with_scrollback()
     );
@@ -2240,9 +2240,9 @@ fn listed_state(home: &TestHome, name: &str) -> String {
     let list = home.run_facade_ok(&["list"]);
     let table = Table::parse(&list);
     let row = table
-        .row("NAME", name)
+        .row("Name", name)
         .unwrap_or_else(|| panic!("{name} is not listed: {list}"));
-    table.cell(row, "STATE").to_string()
+    table.cell(row, "State").to_string()
 }
 
 /// A host shell that sets its own title, then runs `facade <args>` in the foreground with `env`,

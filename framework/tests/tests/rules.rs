@@ -170,8 +170,8 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
     );
     let plain = home.run_facade_ok(&["status", "reader"]);
     let (details, added) = plain
-        .split_once("\n\nFacade added\n")
-        .unwrap_or_else(|| panic!("missing Facade added section: {plain}"));
+        .split_once("\n\nAdded by Facade Framework\n")
+        .unwrap_or_else(|| panic!("missing Added by Facade Framework section: {plain}"));
     assert!(
         added.lines().any(|line| line == "  Added --mcp-config."),
         "{plain}"
@@ -230,7 +230,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
         ("Session ID", Some("-")),
         ("Started by", Some("Shell")),
         ("Attached in", Some("-")),
-        ("YOLO", Some("on")),
+        ("YOLO", Some("On")),
     ] {
         assert_eq!(status_field(details, label), expected, "{plain}");
     }

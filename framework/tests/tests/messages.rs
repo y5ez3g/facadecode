@@ -283,7 +283,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         stderr(&output)
     };
     assert!(
-        refused(home.run_facade(&["send", "ada", " \t"])).contains("Message text cannot be empty.")
+        refused(home.run_facade(&["send", "ada", " \t"])).contains("Message text cannot be blank.")
     );
     assert!(
         refused(home.run_facade(&["send", "ada", "a\u{7}b"])).contains("control character U+0007")
@@ -401,7 +401,7 @@ fn a_send_a_draft_held_until_its_deadline_says_so() {
     let said = stderr(&sent);
     assert!(
         said.starts_with(&format!(
-            "error: Could not deliver {} to worker ({}). ",
+            "Error: Could not deliver {} to worker ({}). ",
             receipt_id(&home, &worker.id, "m1"),
             worker.address
         )) && said.contains("Its terminal has an unfinished draft.")
@@ -844,8 +844,8 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     let table = home.list_table();
     assert!(
         table
-            .row("NAME", "Neo")
-            .is_some_and(|row| table.cell(row, "REFERENCE") == worker_address),
+            .row("Name", "Neo")
+            .is_some_and(|row| table.cell(row, "Reference") == worker_address),
         "{table:?}"
     );
     let shell_readback = home.run_facade_ok(&["status", &worker_address]);
@@ -866,7 +866,7 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     assert_eq!(blank.status.code(), Some(2));
     assert!(blank.stdout.is_empty());
     assert!(
-        stderr(&blank).contains("Agent name cannot be empty."),
+        stderr(&blank).contains("The agent name cannot be blank."),
         "{}",
         stderr(&blank)
     );
@@ -902,7 +902,7 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     assert!(
         unknown.status.code() == Some(1)
             && stderr(&unknown)
-                == "error: No agent or guest matches \"nobody\".\nRun 'facade list' to find an agent.\n",
+                == "Error: No agent or guest matches \"nobody\".\n  Tip: Run 'facade list' to find an agent.\n",
         "{}",
         stderr(&unknown)
     );
@@ -1156,7 +1156,7 @@ fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply
     assert!(output.stdout.is_empty(), "{}", stdout(&output));
     assert_eq!(
         stderr(&output),
-        "error: No reply to m3@desk within 6 seconds. The message was delivered.\n"
+        "Error: No reply to m3@desk was received within 6 seconds. The message was delivered.\n"
     );
     let late = guest.call(
         "send_message",
@@ -1412,7 +1412,7 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     let shell = home.run_facade(&["send", "-w", "-t", "2", "worker", "a Shell send"]);
     assert!(!shell.status.success());
     assert!(
-        stderr(&shell).contains("Facade could not recognize its message input."),
+        stderr(&shell).contains("Facade Framework could not recognize its message input."),
         "{}",
         stderr(&shell)
     );
@@ -1500,7 +1500,7 @@ fn a_message_too_long_for_any_cli_is_refused_before_it_is_kept() {
         assert_eq!(refused.status.code(), Some(2), "{}", stdout(&refused));
         assert!(
             stderr(&refused).contains(
-                "Message is too long (1,081 characters, 541 lines). Maximum is 8,000 characters and 540 lines."
+                "The message is too long (1,081 characters, 541 lines).\n  Tip: Limit the message to 8,000 characters and 540 lines."
             ),
             "{}",
             stderr(&refused)
@@ -2279,9 +2279,9 @@ fn send_takes_its_options_before_or_after_the_text() {
         (refused.status.code(), stderr(&refused)),
         (
             Some(2),
-            "error: Unknown option '--bogus'.\n\
-             Usage: facade send [OPTIONS] <RECIPIENT> <TEXT>\n\
-             Run 'facade send --help' for all options.\n"
+            "Error: Unknown option '--bogus'.\n\
+             Usage: facade send [OPTIONS] <RECIPIENT> <TEXT>\n  \
+             Tip: Run 'facade send --help' for examples and options.\n"
                 .into()
         )
     );

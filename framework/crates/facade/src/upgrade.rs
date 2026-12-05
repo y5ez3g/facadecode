@@ -19,19 +19,20 @@ pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
         let build = install::release_build(version)
             .map_err(|error| {
                 anyhow!(
-                    "Could not verify the BUILD for release {version}: {error:#}. {}",
+                    "Could not verify the build ID for release {version}: {error:#}.\n  Tip: {}",
                     matching_package()
                 )
             })?
             .with_context(|| {
                 format!(
-                    "Could not upgrade Facade Framework to {version}: there is no such release on GitHub or facadecode.com (HTTP 404). Check the version, or run 'facade upgrade' for the latest release."
+                    "Could not update Facade Framework to {version}. The release was not found on GitHub or facadecode.com (HTTP 404).\n  \
+                     Tip: Check the version, or run 'facade upgrade' to install the latest release."
                 )
             })?;
         if let Some(current) = selected.as_deref() {
             let rank = facade_base::compare_builds(&build, current).with_context(|| {
                 format!(
-                    "Cannot compare the selected build {current} at {}",
+                    "Could not compare the selected build {current} at {}",
                     launcher.display()
                 )
             })?;
@@ -57,7 +58,7 @@ fn up_to_date(current: &str, launcher: &Path) -> anyhow::Result<()> {
         present(
             launcher,
             &format!(
-                "Facade Framework {} is already installed{}",
+                "Facade Framework {} is already installed{}.",
                 facade_base::build_version(current),
                 build_note(current)
             ),
@@ -77,9 +78,9 @@ fn up_to_date(current: &str, launcher: &Path) -> anyhow::Result<()> {
 
 fn matching_package() -> &'static str {
     if cfg!(windows) {
-        "Use a current installer with -Package and the matching release archive."
+        "Please use the latest installer with -Package and the matching release archive."
     } else {
-        "Use a current installer with --package and the matching release archive."
+        "Please use the latest installer with --package and the matching release archive."
     }
 }
 
@@ -87,7 +88,7 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
     let version = facade_base::build_version(build);
     ensure!(
         facade_base::build_time(build).is_some(),
-        "Could not verify a dated BUILD for release {version}. {}",
+        "Could not verify a dated build ID for release {version}.\n  Tip: {}",
         matching_package()
     );
     let output = install::upgrade_command(version, build, home)?
@@ -95,7 +96,7 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         .env("FACADE_UPGRADE_ASSET_REPORT", "1")
         .stdin(Stdio::inherit())
         .output()
-        .context("Could not upgrade Facade Framework. Could not start installer")?;
+        .context("Could not update Facade Framework because the installer could not start")?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut installed = None;
@@ -127,7 +128,7 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
     if !output.status.success() {
         if refused {
             bail!(
-                "Could not upgrade Facade Framework to {build}. The installer cannot verify the exact BUILD. {}",
+                "Could not update Facade Framework to {build}. The installer cannot verify the exact build ID.\n  Tip: {}",
                 matching_package()
             );
         }
@@ -150,8 +151,9 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         eprintln!("{line}");
     }
     if output.status.success() {
-        let receipt = installed
-            .context("Could not upgrade Facade Framework. Installer reported no result.")?;
+        let receipt = installed.context(
+            "Could not confirm the Facade Framework update. The installer reported no result.",
+        )?;
         match receipt_parts(receipt) {
             Some((installed, selected, bin)) if io::stdout().is_terminal() => {
                 let launcher = Path::new(bin).join(if cfg!(windows) {
@@ -163,7 +165,7 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
                     updated(previous, selected)
                 } else {
                     format!(
-                        "Facade Framework {} is already installed{}",
+                        "Facade Framework {} is already installed{}.",
                         facade_base::build_version(selected),
                         build_note(selected)
                     )
@@ -175,15 +177,17 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
         return Ok(());
     }
     if let Some((asset, None)) = asset_error {
-        bail!("Could not upgrade Facade Framework to {version}: Could not download {asset}.");
+        bail!(
+            "Could not update Facade Framework to {version} because {asset} could not be downloaded."
+        );
     }
     if let Some(status) = download_error {
         if http_status(status).is_some() {
             bail!(
-                "Could not upgrade Facade Framework. Could not download installer (HTTP {status})."
+                "Could not update Facade Framework. The installer download returned HTTP {status}."
             );
         }
-        bail!("Could not upgrade Facade Framework. Could not download installer.");
+        bail!("Could not update Facade Framework because the installer could not be downloaded.");
     }
     if !blockers.is_empty() {
         let agents = blockers
@@ -198,11 +202,12 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
             .collect::<Vec<_>>()
             .join(", ");
         bail!(
-            "Could not upgrade Facade Framework. Stop incompatible running agents first: {agents}."
+            "Could not update Facade Framework while incompatible agents are running.\n  \
+             Tip: Stop these agents before trying again: {agents}."
         );
     }
     bail!(
-        "Could not upgrade Facade Framework. Installer failed ({}).",
+        "Could not update Facade Framework. The installer failed ({}).",
         output.status
     );
 }
@@ -216,7 +221,9 @@ fn http_status(status: &str) -> Option<u16> {
 }
 
 fn asset_http_error(version: &str, asset: &str, status: u16) -> anyhow::Error {
-    anyhow!("Could not upgrade Facade Framework to {version}: {asset} returned HTTP {status}.")
+    anyhow!(
+        "Could not update Facade Framework to {version}. The download of {asset} returned HTTP {status}."
+    )
 }
 
 fn is_install_receipt(line: &str) -> bool {
@@ -255,23 +262,23 @@ fn present(launcher: &Path, headline: &str) {
     }
 }
 
-/// `Facade Framework updated 0.1.5 → 0.1.6 (build e13e14f)`, or for the same version, its two builds.
+/// `Updated Facade Framework 0.1.5 → 0.1.6 (build e13e14f).`, or for the same version, its two builds.
 fn updated(previous: Option<&str>, selected: &str) -> String {
     let version = facade_base::build_version(selected);
     let arrow = marks().1;
     match previous.map(|previous| (previous, facade_base::build_version(previous))) {
         None => format!(
-            "Facade Framework {version} installed{}",
+            "Installed Facade Framework {version}{}.",
             build_note(selected)
         ),
         Some((_, before)) if before != version => {
             format!(
-                "Facade Framework updated {before} {arrow} {version}{}",
+                "Updated Facade Framework {before} {arrow} {version}{}.",
                 build_note(selected)
             )
         }
         Some((previous, _)) => format!(
-            "Facade Framework {version} updated (build {} {arrow} {})",
+            "Updated Facade Framework {version} (build {} {arrow} {}).",
             short_build(previous),
             short_build(selected)
         ),
@@ -306,18 +313,18 @@ mod tests {
         let arrow = marks().1;
         assert_eq!(
             updated(None, NEW),
-            "Facade Framework 0.1.6 installed (build e13e14f)"
+            "Installed Facade Framework 0.1.6 (build e13e14f)."
         );
         assert_eq!(
             updated(Some("0.1.5+1795000000.aaaaaaa1111"), NEW),
-            format!("Facade Framework updated 0.1.5 {arrow} 0.1.6 (build e13e14f)")
+            format!("Updated Facade Framework 0.1.5 {arrow} 0.1.6 (build e13e14f).")
         );
         assert_eq!(
             updated(
                 Some("0.1.6+1795524945.af9bb4b8c35ab61974e71bd9a2b515a4dc5c25bd"),
                 NEW
             ),
-            format!("Facade Framework 0.1.6 updated (build af9bb4b {arrow} e13e14f)")
+            format!("Updated Facade Framework 0.1.6 (build af9bb4b {arrow} e13e14f).")
         );
         assert_eq!(build_note("0.1.6"), "");
         let bin = "/home/a/.facade/framework/bin";

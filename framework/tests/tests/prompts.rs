@@ -197,7 +197,7 @@ fn an_old_shell_finishes_a_start_queued_by_the_current_daemon() {
     let answer = shell.wait_with_output().unwrap();
     assert!(answer.status.success(), "{}", stderr(&answer));
     assert!(stdout(&answer).starts_with("Started older-shell "));
-    assert!(!stderr(&answer).contains("Waiting to start:"));
+    assert!(!stderr(&answer).contains("Waiting to start"));
     assert_eq!(
         daemon_identity(),
         initial_daemon,
@@ -600,7 +600,7 @@ fn a_prompt_settled_while_a_guest_s_inbox_goes_writes_it_no_result() {
     assert!(
         wait_until(secs(10), || !home
             .list_table()
-            .column("REFERENCE")
+            .column("Reference")
             .contains(&address.as_str())),
         "the guest's end goes on"
     );
