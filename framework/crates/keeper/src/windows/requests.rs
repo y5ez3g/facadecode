@@ -79,7 +79,7 @@ impl Keeper {
             },
             AdmittedRequest::Unknown(method) => {
                 return Err(ErrorBody::method_not_found(format!(
-                    "unknown method {method}; keeper methods are hello and call"
+                    "Unknown method {method}; keeper protocol methods: hello, call"
                 )));
             }
         }

@@ -81,7 +81,11 @@ impl ConPty {
     pub(super) fn load() -> Result<ConPty, ErrorBody> {
         let folder = programs::bin_dir()
             .map(|bin| bin.join(facade_base::build_id()).join(CONPTY_FOLDER))
-            .map_err(|err| unavailable(format!("could not find Facade's programs: {err:#}")))?;
+            .map_err(|err| {
+                unavailable(format!(
+                    "Could not find Facade Framework's programs: {err:#}"
+                ))
+            })?;
         let missing = |detail: String| {
             unavailable(format!(
                 "Could not load the console package in {} ({detail}). Reinstall Facade Framework to \
