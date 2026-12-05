@@ -210,11 +210,19 @@ async fn start(
         Started
     ) {
         Ok(started) => {
+            // START-65: where Facade Framework there runs outside a desktop, the result says so.
+            let warning = started.outside_desktop.and_then(|reason| {
+                facade_base::outside_desktop_warning_for_agents(reason, &started.agent.address)
+            });
             let agent = started.agent;
-            envelope::success(json!({
+            let mut result = json!({
                 "id": agent.address, "name": agent.name, "folder": agent.cwd,
                 "machine_id": agent.reference.machine_id,
-            }))
+            });
+            if let Some(warning) = warning {
+                result["warning"] = Value::String(warning);
+            }
+            envelope::success(result)
         }
         Err(error) => agent_tools::start_daemon_refused(&error),
     }

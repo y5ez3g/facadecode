@@ -344,6 +344,9 @@ pub(crate) struct Daemon {
     results: PathBuf,
     /// What each open watch lets go of when it ends, by its viewer number.
     watch_ends: Mutex<HashMap<u64, topics::ViewerBinding>>,
+    /// Why this daemon runs on Windows in a login without a desktop, read as it starts; each start
+    /// and resume result carries it (START-65).
+    outside_desktop: Option<wire::OutsideDesktop>,
 }
 
 impl LifecycleActivity for Daemon {
@@ -658,6 +661,16 @@ async fn start_and_serve(
         network,
         runs,
     ));
+    if daemon.outside_desktop == Some(wire::OutsideDesktop::TaskFailed)
+        && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
+            .and_then(|attempt| attempt.desktop_failure())
+    {
+        let why = why.trim_end_matches('.');
+        log(
+            "warn",
+            &format!("started outside the Windows desktop because {why}"),
+        );
+    }
     daemon
         .records
         .keep_unreadable(opened.agent_ids.difference(&readable).cloned().collect());
@@ -876,6 +889,7 @@ impl Daemon {
             login_inventory: command_line::LoginInventory::default(),
             results: mcp::results_folder(framework),
             watch_ends: Mutex::default(),
+            outside_desktop: facade_base::programs::outside_desktop(framework),
             messages: Arc::new(Messages::new(store.message_table(), machine_id.clone())),
             send_store: tokio::sync::Mutex::default(),
             command_replies: command_replies::CommandReplies::default(),

@@ -1352,6 +1352,17 @@ pub(crate) fn keeper_exited(line: Option<&str>) -> String {
     }
 }
 
+/// The warning where the account's desktop session could not start Facade Framework and this login
+/// started it instead (NET-56), with `why` in the sentence.
+pub(crate) fn desktop_start_failed(why: &str) -> String {
+    format!(
+        "Warning: Facade Framework started in this SSH session, not in the Windows desktop, \
+         because {}.\n  Tip: Run 'facade status' from this machine's desktop after its agents end, \
+         so that every CLI finds its programs and sign-ins.",
+        why.trim_end_matches('.')
+    )
+}
+
 /// Why Facade Framework could not be reached in `seconds`: a daemon that runs but is not ready, or none.
 pub(crate) fn daemon_slow(daemon_runs: bool, seconds: u64) -> String {
     if daemon_runs {
