@@ -212,7 +212,7 @@ impl Keeper {
         let prepared = link.prepare_terminal(response, terminal).map_err(|error| {
             project_error(RuntimeError::new(
                 Reason::Unavailable,
-                format!("could not copy {agent}'s terminal: {error}"),
+                format!("Could not duplicate {agent}'s terminal: {error}"),
             ))
         })?;
         let written = link.write_terminal(prepared);

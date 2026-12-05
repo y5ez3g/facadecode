@@ -69,7 +69,7 @@ impl Cli {
                 unsafe { TerminateProcess(started.process.as_raw_handle(), KILLED_CODE) };
                 return Err(ErrorBody::new(
                     Reason::Unavailable,
-                    format!("could not watch {} ({pid}): {err}", args.launch.program),
+                    format!("Could not watch {} ({pid}): {err}", args.launch.program),
                 ));
             }
         };
@@ -103,7 +103,7 @@ impl Cli {
             };
             if unix_process::presence(&current).map_err(watch_error)? == Presence::Running {
                 return Err(ErrorBody::invalid_argument(format!(
-                    "{agent}'s CLI birth does not match process {}",
+                    "The saved start identifier for {agent}'s CLI does not match process {}",
                     process.pid
                 )));
             }
@@ -221,6 +221,6 @@ fn process_exit(handle: Option<BorrowedHandle<'_>>) -> ProcessExit {
 fn cannot_watch(agent: &str, process: &ProcessIdentity, err: io::Error) -> ErrorBody {
     ErrorBody::new(
         Reason::Unavailable,
-        format!("cannot watch {agent}'s CLI ({}): {err}", process.pid),
+        format!("Cannot watch {agent}'s CLI ({}): {err}", process.pid),
     )
 }

@@ -84,8 +84,8 @@ impl ConPty {
             .map_err(|err| unavailable(format!("could not find Facade's programs: {err:#}")))?;
         let missing = |detail: String| {
             unavailable(format!(
-                "the console package in {} could not be loaded ({detail}); install Facade Framework again \
-                 to put conpty.dll and OpenConsole.exe there",
+                "Could not load the console package in {} ({detail}). Reinstall Facade Framework to \
+                 restore conpty.dll and OpenConsole.exe",
                 folder.display()
             ))
         };
@@ -144,7 +144,7 @@ impl ConPty {
             ));
         }
         let cannot_start =
-            |detail: String| unavailable(format!("could not start {program}: {detail}"));
+            |detail: String| unavailable(format!("Could not start {program}: {detail}"));
         let folder = Path::new(&args.launch.folder);
         let (application, mut command_line) =
             programs::quoted_command(program, &args.launch.args, &args.env, folder)
@@ -153,7 +153,7 @@ impl ConPty {
             command_line.push(0);
         }
         let environment = environment_block(args)?;
-        let no_terminal = |err: io::Error| unavailable(format!("could not make a terminal: {err}"));
+        let no_terminal = |err: io::Error| unavailable(format!("Could not make a terminal: {err}"));
         let access = OwnerOnly::new().map_err(no_terminal)?;
         let (input_console, input) = pipe(&access, Direction::ToConsole).map_err(no_terminal)?;
         let (output_console, output) =
@@ -487,7 +487,7 @@ fn environment_block(args: &KeeperStartArgs) -> Result<Vec<u16>, ErrorBody> {
     for (name, value) in &args.env {
         if name.contains('\0') || value.contains('\0') {
             return Err(ErrorBody::invalid_argument(format!(
-                "the environment variable {name:?} cannot be given to a program"
+                "Environment variable {name:?} cannot be passed to a program"
             )));
         }
         block.extend(OsStr::new(&format!("{name}={value}")).encode_wide());
