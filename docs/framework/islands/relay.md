@@ -22,6 +22,7 @@ flowchart LR
 - The pending requests: each request line the CLI sent that has no response yet, with its JSON-RPC `id`.
 - The held lines: lines from the CLI that wait while no daemon takes lines.
 - Its standard input and output, which carry MCP, and its standard error, where it logs.
+  Connection diagnostics name Facade Framework and retain the socket location and underlying cause.
 
 It keeps nothing on disk.
 
