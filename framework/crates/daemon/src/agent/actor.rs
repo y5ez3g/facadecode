@@ -6208,7 +6208,16 @@ mod tests {
 
         actor.type_next();
         issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        // On Windows a press of the right arrow, two console key records, follows the text to end
+        // Codex's paste burst (MSG-33).
+        let mut paste = b"\x1b[200~a message \x1b[201~".to_vec();
+        let codex = facade_rules::find("codex").unwrap().unwrap();
+        if let Some(key) =
+            facade_rules::console_typing(codex).and_then(|console| console.burst_end_key)
+        {
+            key.write_press(&mut paste);
+        }
+        expect_cli_input(&mut cli, &paste);
         read_output(&mut actor, &mut cli, frame("a message ").as_bytes()).await;
         write_automatic_submission(&mut actor, &mut cli).await;
         assert!(
