@@ -1010,8 +1010,8 @@ fn start_agent_refuses_a_blank_model_or_effort() {
             "effort": "\u{feff}",
         }),
     );
-    let said = "model must not be blank; leave it out for the CLI's own; effort must not be \
-                blank; leave it out for the CLI's own; nothing was done";
+    let said = "model must not be blank; omit it to use the configured default; effort must not \
+                be blank; omit it to use the configured default; The request was not executed";
     assert_eq!(
         (&refused["reason"], &refused["message"]),
         (&json!("invalid_argument"), &json!(said)),

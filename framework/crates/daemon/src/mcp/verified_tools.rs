@@ -105,7 +105,8 @@ pub(super) async fn dispatch(
     if matches!(tool, Tool::ReadMessages) && call.replay == super::lines::Replay::Interrupted {
         return envelope::failure(
             "unavailable",
-            "the inbox read's result is unknown; use last to read the latest messages",
+            "The inbox read result is unknown. Use read_messages with last to recover recent \
+             messages; handle each id once",
         )
         .into();
     }
@@ -182,7 +183,7 @@ async fn start(
             Ok(_) => {
                 return envelope::failure(
                     "internal",
-                    "Facade returned the result of a different operation",
+                    "Facade Framework returned the result of a different operation",
                 );
             }
             Err(error) => return envelope::daemon_refusal(&error),
@@ -307,7 +308,7 @@ async fn stop(
         targets: vec![AgentTarget::Selector(agent.clone())],
     };
     let consequence =
-        || format!("whether {agent} stopped is not confirmed; check with read_screen");
+        || format!("Could not confirm that {agent} stopped; use read_screen to check");
     match call_stop(relay, actor, StopArgs { selection }, deadline, cancel).await {
         Ok(stopped) => match stopped.items.as_slice() {
             [
@@ -420,8 +421,8 @@ async fn read(
     if positive && actor.receives_terminal_messages {
         return envelope::failure(
             "unsupported",
-            "read_messages cannot wait in this managed run. This call did not check your inbox. \
-             End this turn so Facade can deliver incoming messages to your input.",
+            "read_messages cannot wait for a managed agent. This call did not check your inbox. \
+             End your turn to receive messages as input.",
         )
         .into();
     }
@@ -542,7 +543,7 @@ async fn inbox_read(
         .is_some_and(|reference| &reference.machine_id != local)
     {
         return Err(ErrorBody::invalid_argument(
-            "after takes a message from your inbox",
+            "after must be a message ID from your inbox",
         ));
     }
     let deadline = tokio::time::Instant::from_std(deadline);
@@ -568,7 +569,7 @@ fn message_reference(
                 (Some(machine), None) => machine.machine_id.clone(),
                 (None, _) => {
                     return Err(ErrorBody::invalid_argument(format!(
-                        "no machine matches the address of {}",
+                        "No machine matches the address of {}",
                         address.message_id
                     )));
                 }
@@ -576,7 +577,7 @@ fn message_reference(
                     return Err(ErrorBody::new(
                         Reason::AmbiguousReference,
                         format!(
-                            "several machines match the address of {}; choose a machine by its full ID",
+                            "Multiple machines match the address of {}; use the full machine ID",
                             address.message_id,
                         ),
                     ));
