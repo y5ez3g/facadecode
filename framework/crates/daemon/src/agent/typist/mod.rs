@@ -5854,6 +5854,57 @@ mod tests {
         }
     }
 
+    /// MSG-36, MSG-54: as Codex 0.174.0 drew it on a Windows console, the draft gets a blank row
+    /// after Enter that the reading cannot prove to be a line break. Nothing removes it, the
+    /// message is never recorded as delivered, and at the deadline the sender learns that its
+    /// submission was not confirmed.
+    #[test]
+    fn an_unproved_blank_row_after_enter_fails_the_delivery_and_never_delivers_it() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let mut typist = typist_for("codex", &post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let (typing, number) = message(&post, "hello", deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        let mut reading = input(InputState::Draft, Some("hello"));
+        reading.trailing_blank_rows = Some(0);
+        terminal.reading = reading.clone();
+        let entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, entered, ANY);
+        reading.trailing_blank_rows = None;
+        terminal.reading = reading;
+        let mut now = entered;
+        while now + Duration::from_millis(100) < deadline {
+            now += Duration::from_millis(100);
+            terminal.step(&mut typist, now, ANY);
+            let wrote = terminal.write_all();
+            assert!(!wrote.contains(&0x7f), "nothing is removed: {wrote:?}");
+            assert_eq!(became(&post, number), PENDING);
+        }
+        terminal.step(&mut typist, deadline, ANY);
+        let erase = terminal.write_all();
+        assert!(
+            !erase.is_empty() && erase.iter().all(|&key| key == 0x7f),
+            "{erase:?}"
+        );
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+        let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+        assert_eq!(
+            (delivery.status, delivery.reason),
+            (
+                DeliveryStatus::Failure,
+                Some(DeliveryFailure::SubmissionUnconfirmed)
+            ),
+            "{delivery:?}"
+        );
+    }
+
     /// MSG-36: a CLI whose rule sets no retry time gets Enter again over its unchanged draft after
     /// the default wait, and nothing is removed.
     #[test]
