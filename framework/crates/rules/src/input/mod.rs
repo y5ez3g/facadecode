@@ -88,12 +88,31 @@ pub struct BoxReading {
     pub paste_preview: bool,
     /// A complete prompt draft has unstyled text and a visible terminal cursor.
     pub plain_draft: bool,
-    /// The real caret is at the end of a complete framed draft. Zero puts it after the last
-    /// text. A positive count proves that many unwrapped blank rows through the caret's row.
+    /// The real caret is at the end of a complete framed or prompt draft. Zero puts it after the
+    /// last text. A positive count proves that many unwrapped blank rows through the caret's row.
     pub trailing_blank_rows: Option<usize>,
     /// Unknown because the only input row may be a hint or a draft. A space typed and taken back
     /// tells them apart.
     pub unsure: bool,
+    /// Why the reader found the input unknown; `None` for any other state it found.
+    pub unknown_cause: Option<UnknownCause>,
+}
+
+/// Why an input reads as unknown, for its sender and the log; the evidence says it in full.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnknownCause {
+    /// The CLI is between frames: in a synchronized update, or it has not drawn the input again
+    /// since a cleanup write.
+    Redrawing,
+    /// The CLI shows that it is still getting its input ready.
+    Starting,
+    /// No cursor places the input: the cursor is off the screen, hidden where the CLI draws none,
+    /// or the CLI draws more than one.
+    NoCursor,
+    /// The only text where the input starts may be a hint or a draft.
+    HintOrDraft,
+    /// The screen shows no input of the CLI's layout around the cursor.
+    Layout,
 }
 
 /// The end of an input the CLI painted during a paste.
@@ -188,6 +207,7 @@ impl BoxReading {
             plain_draft: false,
             trailing_blank_rows: None,
             unsure: false,
+            unknown_cause: None,
         }
     }
 
@@ -544,7 +564,10 @@ fn read_box_in_frame(
         }
         BoxPaint::Cleanup(paint) => {
             if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
-                reading = unknown("the CLI has not redrawn the input box after the cleanup write");
+                reading = unknown_for(
+                    UnknownCause::Redrawing,
+                    "the CLI has not redrawn the input box after the cleanup write",
+                );
             }
             (None, false, None)
         }
@@ -562,7 +585,8 @@ fn read_box_in_frame(
         line,
         unsure,
         redraw_rows,
-        ..
+        cause,
+        input_rows,
     } = reading;
     let info = InputInfo {
         state,
@@ -609,21 +633,35 @@ fn read_box_in_frame(
             .filter(|cell| (left..column).contains(&cell.column));
         Some((before.map(|cell| cell.text().len()).sum(), draft_row))
     });
-    let trailing_blank_rows = if matches!(rule, InputRule::Frame(_))
-        && state == InputState::Draft
+    // The input's last row and what proves its blank rows. A frame's last row is the one over its
+    // closing rule.
+    let input = match rule {
+        InputRule::Frame(_) => redraw_rows
+            .as_ref()
+            .and_then(|rows| Some((rows.end.checked_sub(2)?, Redrawn::Whole(rows.clone())))),
+        InputRule::Prompt(_) => input_rows
+            .as_ref()
+            .and_then(|rows| Some((rows.end.checked_sub(1)?, Redrawn::Moved))),
+        _ => None,
+    };
+    let trailing_blank_rows = if state == InputState::Draft
         && hidden.is_none()
         && (view.cursor_visible || screen.own_cursor(cursor.1, cursor.0))
-        && let (Some(terminal), Some(draft), Some((byte, _)), Some(start), Some(rows)) = (
+        && let (Some(terminal), Some(draft), Some((byte, _)), Some(start), Some((last, redrawn))) = (
             paste_screen,
             draft.as_deref(),
             draft_cursor,
             draft_start,
-            &redraw_rows,
+            input,
         ) {
-        screen.framed_draft_blank_rows(draft, byte, start, rows, terminal)
+        screen.draft_blank_rows(draft, byte, start, last, redrawn, terminal)
     } else {
         None
     };
+    let unknown_cause = (state == InputState::Unknown).then(|| match unsure {
+        true => UnknownCause::HintOrDraft,
+        false => cause.unwrap_or(UnknownCause::Layout),
+    });
     let redrawn = redraw_rows
         .zip(redraw)
         .is_some_and(|(rows, terminal)| screen.redrew(rows, terminal));
@@ -642,9 +680,19 @@ fn read_box_in_frame(
             plain_draft,
             trailing_blank_rows,
             unsure,
+            unknown_cause,
         },
         redrawn,
     )
+}
+
+/// What shows that the CLI drew an input again after the write.
+enum Redrawn {
+    /// It printed every glyph of these rows, as a CLI that draws its whole frame each time.
+    Whole(Range<usize>),
+    /// It printed a glyph of each row of the draft's text, as a CLI that prints only the cells
+    /// that change does when the input moves up a row.
+    Moved,
 }
 
 /// A sided frame's upper rule, by its row, with what its scrollbar shows out of sight.
@@ -744,6 +792,10 @@ struct Reading {
     unsure: bool,
     /// The rows whose printed glyphs can prove the recognized menu or framed composer.
     redraw_rows: Option<Range<usize>>,
+    /// Why the state is unknown, where the reader knows more than the input's layout.
+    cause: Option<UnknownCause>,
+    /// The rows of a complete prompt input, from its prompt row through its last row.
+    input_rows: Option<Range<usize>>,
 }
 
 impl Reading {
@@ -944,6 +996,8 @@ fn reading(state: InputState, evidence: impl Into<String>) -> Reading {
         line: None,
         unsure: false,
         redraw_rows: None,
+        cause: None,
+        input_rows: None,
     }
 }
 
@@ -987,6 +1041,14 @@ fn line_of(
 
 fn unknown(evidence: impl Into<String>) -> Reading {
     reading(InputState::Unknown, evidence)
+}
+
+/// Unknown for `cause`.
+fn unknown_for(cause: UnknownCause, evidence: impl Into<String>) -> Reading {
+    Reading {
+        cause: Some(cause),
+        ..unknown(evidence)
+    }
 }
 
 fn usable(evidence: impl Into<String>) -> Reading {
@@ -1208,7 +1270,10 @@ impl<'a> Screen<'a> {
 
     fn read(&mut self, rule: &InputRule, view: &ScreenView, untouched_input: bool) -> Reading {
         if view.synchronized_update {
-            return unknown("the CLI is in the middle of a synchronized update");
+            return unknown_for(
+                UnknownCause::Redrawing,
+                "the CLI is in the middle of a synchronized update",
+            );
         }
         if let InputRule::PromptRow {
             prompt,
@@ -1220,7 +1285,10 @@ impl<'a> Screen<'a> {
             && !view.cursor_visible
         {
             let alternate = alternate_prompt.as_deref();
-            let missing = || self.elsewhere("no unique drawn cursor in the input box");
+            let missing = || Reading {
+                cause: Some(UnknownCause::NoCursor),
+                ..self.elsewhere("no unique drawn cursor in the input box")
+            };
             let Ok(drawn) = self.drawn_prompt_cursor(prompt, alternate) else {
                 return missing();
             };
@@ -1231,7 +1299,7 @@ impl<'a> Screen<'a> {
         } else {
             let (column, row) = self.cursor;
             if row >= self.height() {
-                return unknown("the cursor is not on the screen");
+                return unknown_for(UnknownCause::NoCursor, "the cursor is not on the screen");
             }
             if !view.cursor_visible
                 && let InputRule::Editor(editor) = rule
@@ -1253,10 +1321,13 @@ impl<'a> Screen<'a> {
                     }
                     return self.in_frame(frame, untouched_input, true);
                 }
-                return self.elsewhere(format!(
-                    "the terminal cursor is hidden and the CLI draws no cursor at row {}",
-                    row + 1
-                ));
+                return Reading {
+                    cause: Some(UnknownCause::NoCursor),
+                    ..self.elsewhere(format!(
+                        "the terminal cursor is hidden and the CLI draws no cursor at row {}",
+                        row + 1
+                    ))
+                };
             }
         }
         match rule {
@@ -1313,17 +1384,21 @@ impl<'a> Screen<'a> {
             .any(|cell| cell.column == column && cell.inverse)
     }
 
-    fn framed_draft_blank_rows(
+    /// MSG-36, MSG-37: where the caret ends a complete draft whose last row is `last`, `Some(0)`
+    /// with the caret after its last text, or the count of the rows from the last text through
+    /// the caret's row, each without a glyph or a wrap, with the caret at its start and the input
+    /// `redrawn` in this frame; otherwise `None`.
+    fn draft_blank_rows(
         &self,
         draft: &str,
         byte: usize,
         (left, first): (usize, usize),
-        rows: &Range<usize>,
+        last: usize,
+        redrawn: Redrawn,
         terminal: &facade_screen::Screen,
     ) -> Option<usize> {
         let (column, row) = self.cursor;
-        // The closing rule immediately follows the caret's row.
-        if row + 2 != rows.end {
+        if row != last {
             return None;
         }
         let mut lines = draft.rsplit('\n');
@@ -1337,12 +1412,24 @@ impl<'a> Screen<'a> {
                         self.continues.get(row) == Some(&false)
                             && self.from(row, left).iter().all(|cell| cell.text() == " ")
                     })
-                    && self.redrew(rows.clone(), terminal) =>
+                    && match redrawn {
+                        Redrawn::Whole(rows) => self.redrew(rows, terminal),
+                        Redrawn::Moved => (first..=last_text_row)
+                            .filter(|&row| self.row(row).iter().any(draws))
+                            .all(|row| self.reprinted(row, terminal)),
+                    } =>
             {
                 Some(blank_rows)
             }
             _ => None,
         }
+    }
+
+    /// Whether this frame printed a glyph of row `row` after the write.
+    fn reprinted(&self, row: usize, terminal: &facade_screen::Screen) -> bool {
+        self.row(row)
+            .iter()
+            .any(|cell| draws(cell) && terminal.frame_printed_cell(row, cell.column))
     }
 
     fn redrew(&self, rows: Range<usize>, terminal: &facade_screen::Screen) -> bool {
@@ -1806,7 +1893,10 @@ impl<'a> Screen<'a> {
                 .zip(&self.lines[start..upper])
                 .all(|(pattern, row)| pattern.is_match(row.trim_end_matches(' ')))
         {
-            return unknown("the CLI is still preparing the input frame");
+            return unknown_for(
+                UnknownCause::Starting,
+                "the CLI is still preparing the input frame",
+            );
         }
         framed(input)
     }
@@ -1899,7 +1989,10 @@ impl<'a> Screen<'a> {
             ));
         }
         if model.is_some() {
-            return self.after_prompt(prompt, end, "the input", None, false, 2);
+            return Reading {
+                input_rows: Some(prompt..end),
+                ..self.after_prompt(prompt, end, "the input", None, false, 2)
+            };
         }
         let lines: Vec<&Cells> = (prompt..end)
             .map(|y| {
@@ -2010,7 +2103,10 @@ impl<'a> Screen<'a> {
             ));
         }
         if self.editor_is_provisioning(rule, upper) {
-            return unknown(format!("the CLI is still provisioning tools above {place}"));
+            return unknown_for(
+                UnknownCause::Starting,
+                format!("the CLI is still provisioning tools above {place}"),
+            );
         }
         let lines: Vec<&Cells> = (upper + 1..lower).map(|y| self.row(y)).collect();
         if limit == Some(lines.len()) {
@@ -2793,10 +2889,13 @@ impl<'a> Screen<'a> {
             && unready_hint.is_some_and(|pattern| pattern.is_match(joined(first).trim()))
             && (plain_caret || hint_like(first))
         {
-            return unknown(format!(
-                "the prompt at row {} shows a hint while its input is unavailable",
-                y + 1
-            ));
+            return unknown_for(
+                UnknownCause::Starting,
+                format!(
+                    "the prompt at row {} shows a hint while its input is unavailable",
+                    y + 1
+                ),
+            );
         }
         let mut probe_unstyled_hint = false;
         let hint_at_cursor = |pattern: &Regex| {
