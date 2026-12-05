@@ -62,6 +62,11 @@ managed agent whose run started the relay, or a Guest that the connection become
    failure sets `isError`. The message says what went wrong, whether anything was done and what to do next.
    A reconnect without a saved or recoverable native binding gets a refusal with instructions to reopen the MCP
    server. It names `/mcp reload` for Qoder and `facade stop AGENT` followed by `facade resume -d AGENT`.
+   For `not_found` with a program-not-on-PATH detail, MCP presents recognized login-shell advice as a
+   direct action. It converts the message and its existing `login_shell` text together only when the
+   complete hint matches the message suffix before any Available CLIs line. It retains the setting,
+   program, source location, folder, available list and shell facts; unmatched advice stays unchanged.
+   The daemon API and Shell keep their original text and separate Tip line.
 7. **MCP-7** The relay gives each call a request ID made of its process and the call's ID, so a call it repeats to
    a new daemon joins the original start or send. Tools take no request ID from the model.
 8. **MCP-8** `start_agent` returns at launch with `data.id` (the address), `name`, `folder` and `machine_id`, and

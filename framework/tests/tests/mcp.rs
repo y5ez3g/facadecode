@@ -558,7 +558,10 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
         home.path.join("facade.json"),
         json!({
             "yolo": true,
-            "clis": { "project-only": { "type": "fake", "command": command } },
+            "clis": {
+                "project-only": { "type": "fake", "command": command },
+                "missing": { "type": "fake", "program": "missing-mcp-path-program" },
+            },
         })
         .to_string(),
     )
@@ -588,6 +591,23 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
             .contains(&json!("project-only"))
     );
 
+    // This guest request below uses the same isolated PATH and explicit project folder as this
+    // existing inventory query; no second discovery is needed for its expected available list.
+    #[cfg(unix)]
+    let start_available = {
+        let names = managed_names
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+
     let mut managed = McpTestClient::open_configured(&home, &agent.id);
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     for (mcp, expected) in [(&mut managed, managed_names), (&mut guest, guest_names)] {
@@ -596,6 +616,35 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
         assert_eq!(row["status"], "answered", "{roster}");
         assert_eq!(row["clis"], expected, "{roster}");
         assert!(row.get("cli_error").is_none(), "{roster}");
+    }
+
+    #[cfg(unix)]
+    {
+        let refused = guest.call(
+            "start_agent",
+            json!({ "cli": "missing", "folder": home.project }),
+        );
+        assert_eq!(refused["status"], "failure", "{refused}");
+        assert_eq!(refused["reason"], "not_found", "{refused}");
+        // A same-machine guest retains the relay's nonempty environment. Its missing program is
+        // on the terminal PATH, so neither the message nor its detail gets login-shell advice.
+        assert_eq!(
+            refused["data"]["program_not_on_path"],
+            json!({ "program": "missing-mcp-path-program" })
+        );
+        let message = refused["message"].as_str().unwrap();
+        let file = home.path.join("facade.json");
+        let source = std::fs::read_to_string(&file).unwrap();
+        let column = source.find("\"missing-mcp-path-program\"").unwrap() + 1;
+        assert_eq!(
+            message,
+            format!(
+                "{}:1:{column}: clis.missing.program is set to \"missing-mcp-path-program\", which \
+                 was not found on the terminal's PATH in {}\nAvailable CLIs: {start_available}.",
+                file.display(),
+                home.project.display(),
+            )
+        );
     }
 }
 

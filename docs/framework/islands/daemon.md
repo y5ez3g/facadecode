@@ -134,6 +134,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
+- The MCP envelope formats recognized missing-program login-shell advice on its cloned error only
+  (MCP-6). The existing reason, structured hint and full message suffix must agree before the message
+  and `login_shell` detail both use direct advice. It preserves the configuration and availability
+  facts and reads no shell or files; unmatched text and the daemon API remain unchanged.
 - The daemon uses two Tokio workers for asynchronous work on all platforms. Its blocking pool
   has up to 64 threads and returns idle threads after one second.
 - The daemon's SQLite connection uses WAL, full synchronization and a shared 2,000 KiB page-cache
