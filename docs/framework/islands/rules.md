@@ -558,8 +558,12 @@ replaces its first MCP connection when it starts working. Its rule enables the f
 reconnect grace (`reconnects_on_startup`, START-46).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
-session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
-provides the path for a startup diagnostic if the managed relay is never verified. Devin reads MCP
+session in that case. Qoder starts a session on `auto` when `--model` names a model it does not list,
+and it lists a custom provider's models only from its settings files, never from `--settings`. Facade
+passes the person's model choice as given (the
+[startup spec](../spec/startup.md#inconsistencies-and-open-questions), item 25). A single `facade-mcp`
+entry named `facade` in the project's `.mcp.json` provides the path for a startup diagnostic if the
+managed relay is never verified. Devin reads MCP
 servers only from its own user file and the project's files: its `--config` carries none, and on
 Windows no variable selects its configuration folder. On every system the run's server is an entry
 the runs in a folder share in that folder's `.devin/mcp_config.local.json`, and the run's settings,
