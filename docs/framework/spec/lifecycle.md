@@ -205,7 +205,10 @@ stateDiagram-v2
 
 Every built-in CLI but Grok Build reports its session through a session-start hook or plugin. For Grok Build,
 Facade Framework picks a new session's ID at launch and passes it with `-s`, so the record holds it from the start
-(LIFE-48). The resume arguments come from each rule in `framework/rules/<cli>.json`.
+(LIFE-48). The resume arguments come from each rule in `framework/rules/<cli>.json`. A start may choose the session
+with the CLI's own words, such as `claude --continue`, `codex resume <id>` or `kiro-cli chat --resume-id <id>`: the
+CLI reports the session it opened, and a resume uses only the arguments below, since the saved words leave the
+choice out (START-64). Each rule lists those words in `session.options` and `session.subcommands`.
 
 | CLI (rule) | Resume arguments | Saved history session required |
 | --- | --- | --- |

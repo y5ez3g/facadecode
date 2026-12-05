@@ -6,7 +6,7 @@
 		"args": ["--no-daemon"],
 		"unattended_args": ["-c", "check_for_update_on_startup=false"]
 	},
-	"arguments": {"reserved": ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me", "--not-so-yolo", "--cd", "-C", "--worktree", "--remote", "--remote-auth-token-env", "--no-daemon", "--model", "-m", "--last"], "attached": ["-s", "-a", "-C", "-m"], "variadic": ["--image", "-i"], "clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"], "config": {"options": ["-c", "--config"], "reserved": ["check_for_update_on_startup", "projects", "mcp_servers.facade", "mcp_optional_startup_grace_ms", "approval_policy", "sandbox_mode", "model", "model_reasoning_effort"]}},
+	"arguments": {"reserved": ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me", "--not-so-yolo", "--cd", "-C", "--worktree", "--remote", "--remote-auth-token-env", "--no-daemon", "--model", "-m", "--last"], "flags": ["--last", "--all", "--include-non-interactive"], "attached": ["-s", "-a", "-C", "-m"], "variadic": ["--image", "-i"], "clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"], "config": {"options": ["-c", "--config"], "reserved": ["check_for_update_on_startup", "projects", "mcp_servers.facade", "mcp_optional_startup_grace_ms", "approval_policy", "sandbox_mode", "model", "model_reasoning_effort"]}},
 	"choices": {"model": ["--model", "${value}"], "effort": ["-c", "model_reasoning_effort=${value_toml}"], "spelling": {"model": ["--model", "-m"], "config": {"model": "model", "effort": "model_reasoning_effort"}}},
 	"input": {
 		"mechanism": "prompt",
@@ -66,7 +66,7 @@
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars", "after_first_character": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--all", "--include-non-interactive"], "subcommands": ["resume", "fork"] },
 	"mcp": { "native_relay_chain": [], "session_meta_key": "sessionId" },
 	"status": {
 		"mechanism": "background_correction",
