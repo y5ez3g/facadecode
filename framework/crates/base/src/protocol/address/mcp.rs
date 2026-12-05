@@ -55,10 +55,12 @@ pub enum AddressError {
 impl fmt::Display for AddressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidMachine => "expected a machine name or id: followed by 8 to 32 hex digits",
-            Self::InvalidMessage => "expected a message ID such as #m42 or #m42@gpu",
+            Self::InvalidMachine => {
+                "Expected a machine name, or id: followed by 8 to 32 hex digits"
+            }
+            Self::InvalidMessage => "Expected a message ID such as #m42 or #m42@gpu",
             Self::QualifiedHuman => "#human does not take a machine",
-            Self::EmptyAgent => "an agent reference cannot be empty",
+            Self::EmptyAgent => "An agent reference cannot be empty",
         })
     }
 }
