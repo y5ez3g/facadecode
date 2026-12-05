@@ -304,7 +304,7 @@ impl Daemon {
                 let label = self.notice_agent(agent, name)?;
                 let error = error_words(state_detail.as_ref(), *tools_reason);
                 format!(
-                    "{label} {error}.\nIt has been in Error for {} seconds. Use `read_screen` to decide what to do next.",
+                    "{label} {error}.\nIt has been in Error for {} seconds. Use `read_screen` to inspect its terminal.",
                     WAIT_REPORT_DELAY.as_secs()
                 )
             }
@@ -320,7 +320,7 @@ impl Daemon {
                 let next = if *resumable {
                     "Its saved session can be resumed."
                 } else {
-                    "It has no resumable saved session."
+                    "It has no saved session to resume."
                 };
                 format!("{label} {ended}.\n{next}")
             }
