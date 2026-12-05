@@ -21,12 +21,7 @@
 			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot) · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
 			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+(?: B)?|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
 			"other_modes": ["Shell", "Autopilot (limited)", "esc exit shell mode"],
-			"live_notice": {
-				"text": "Please use /login to sign in to use Copilot",
-				"wait_kind": "auth",
-				"rows_above_upper": 2,
-				"wrapped_context": { "max_rows": 3, "last": "^ (?:\\[⎇ .+\\] +)?Run on: \\S.*$" }
-			}
+			"live_notice": { "text": "Please use /login to sign in to use Copilot", "wait_kind": "auth" }
 		},
 		"upper": "^─+$",
 		"lower": "^─+$",
@@ -38,7 +33,7 @@
 			"hint": { "pattern": "^│ ❯ (?:1\\. Yes|2\\. Yes, and remember this folder for future sessions|3\\. No \\(Esc\\)) +│ *$", "within": 4 }
 		}, {
 			"selected": "^ Session only\\. Copilot Fusion chooses a model;",
-			"hint": { "pattern": "(?:^| )esc to cancel$", "within": 15 }
+			"hint": { "pattern": "(?:^| )esc to cancel$|^ *(?:to )?cancel$", "within": 15 }
 		}, {
 			"selected": "^Current selection: (?:1\\. Yes, remember screen reader mode|2\\. No, never ask me again)$",
 			"next": "^  (?:2\\. No, never ask me again|3\\. No, ask me next time \\(Esc\\))$",
