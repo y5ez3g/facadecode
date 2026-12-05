@@ -157,19 +157,19 @@ fn net_56_a_failed_desktop_start_says_why() {
     let warning = lines
         .next()
         .unwrap_or_else(|| panic!("no warning in {said:?}"));
-    assert!(
-        warning.starts_with(
-            "Warning: Facade Framework started in this SSH session, not in the Windows desktop, \
-             because "
-        ) && warning.ends_with("OpenConsole.exe is missing."),
-        "{warning}"
+    assert_eq!(
+        warning,
+        format!(
+            "Warning: Facade Framework started in this SSH session, not in the Windows desktop \
+             session, because {} is missing.",
+            host.display()
+        )
     );
     let tip = lines.next().unwrap_or_default();
-    assert!(
-        tip.starts_with(
-            "  Tip: Run 'facade status' from this machine's desktop after its agents end"
-        ),
-        "{said}"
+    assert_eq!(
+        tip,
+        "  Tip: After Facade Framework's agents on this machine end, open a terminal on the \
+         Windows desktop using the same account as this SSH session, then run 'facade status'."
     );
     let log = home.daemon_log();
     assert!(
@@ -188,11 +188,30 @@ fn net_56_a_failed_desktop_start_says_why() {
     let started = start.output().unwrap();
     let said = stderr(&started);
     assert!(started.status.success(), "{said}");
-    assert!(
-        said.lines()
-            .any(|line| line.starts_with("Warning: Facade Framework on ")
-                && line.contains(" could not start in the Windows desktop, ")),
-        "{said}"
+    let receipt = stdout(&started);
+    let (_, machine) = started_ref(&receipt).rsplit_once('@').unwrap();
+    let mut lines = said
+        .lines()
+        .skip_while(|line| !line.starts_with("Warning: "));
+    assert_eq!(
+        lines.next(),
+        Some(
+            format!(
+                "Warning: Facade Framework on {machine} could not start in the Windows desktop \
+             session. Some CLI programs or saved sign-ins may be unavailable."
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        lines.next(),
+        Some(
+            format!(
+                "  Tip: Check framework/logs/daemon.log in the Facade Framework home on {machine} \
+             for details."
+            )
+            .as_str()
+        )
     );
     let tasks = std::process::Command::new("schtasks")
         .args(["/query", "/fo", "csv", "/nh"])

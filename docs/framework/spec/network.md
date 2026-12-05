@@ -210,7 +210,11 @@ flowchart TD
     10 seconds, the services start in the command's own login as before. Where the task failed, a command that a
     person reads says why; `machine serve` and SSH administration, whose standard error goes to the machine that
     dialed, do not. While the services run outside a desktop, each start and resume says so (START-65). SEC-46 says
-    how the task runs.
+    how the task runs. The local Shell warning says that Facade Framework started in this SSH session, not in the
+    Windows desktop session, because of the recorded reason. Its Tip says to wait until this machine's agents end,
+    then open a terminal on the Windows desktop using the same account as the SSH session and run `facade status`.
+    The warning keeps the reason's words, removing trailing periods before adding its sentence-ending period; the
+    daemon log keeps `started outside the Windows desktop because {why}` without a final period.
 57. **NET-57** On Windows, what a run can reach depends on its daemon's login, not on the login of the command
     that started it. So a run gets `SSH_CLIENT`, `SSH_CONNECTION` and `SSH_TTY` from the daemon, or not at all
     when the daemon has none, in place of the command's. Some CLIs choose where to keep their sign-ins from these

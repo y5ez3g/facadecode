@@ -1437,9 +1437,10 @@ pub(crate) fn keeper_exited(line: Option<&str>) -> String {
 /// started it instead (NET-56), with `why` in the sentence.
 pub(crate) fn desktop_start_failed(why: &str) -> String {
     format!(
-        "Warning: Facade Framework started in this SSH session, not in the Windows desktop, \
-         because {}.\n  Tip: Run 'facade status' from this machine's desktop after its agents end, \
-         so that every CLI finds its programs and sign-ins.",
+        "Warning: Facade Framework started in this SSH session, not in the Windows desktop \
+         session, because {}.\n  Tip: After Facade Framework's agents on this machine end, open a \
+         terminal on the Windows desktop using the same account as this SSH session, then run \
+         'facade status'.",
         why.trim_end_matches('.')
     )
 }
