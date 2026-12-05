@@ -75,10 +75,11 @@ def installed_observation(source, archive_sha, sidecar_sha, build, programs, cor
         if label == 'wrong-build':
             pin = wrong_build(build)
             record(f'refuse {label}', install(stage, pin),
-                   stderr=f'facade install: Expected Facade Framework build {pin}, found {build} in the package.\n', status=1)
+                   stderr=f'Error: Expected Facade Framework build {pin}, but the installation package contains {build}.'
+                          ' Please pass the matching release package to --package and keep its SHA256SUMS file in the same folder.\n', status=1)
         else:
             record(f'refuse {label}', install(stage),
-                   stderr=f'facade install: SHA-256 verification failed for {ASSET}.\n', status=1)
+                   stderr=f'Error: SHA-256 verification failed for {ASSET}. Please rerun the installer to download fresh files. If you use --package, download the package and its matching SHA256SUMS file again first.\n', status=1)
         record(f'screen survived {label}', screen, 'Original screen')
         record(f'use the same fake CLI after {label}', [shell, 'type', target, marker, '--enter'])
         record(f'read screen after {label}', screen, marker)
@@ -174,7 +175,7 @@ class NativeInstallEvidence(unittest.TestCase):
                 capture_output=True, text=True, timeout=15,
             )
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(f'Expected Facade Framework build {pin}, found {build} in the package.', result.stderr)
+            self.assertIn(f'Expected Facade Framework build {pin}, but the installation package contains {build}.', result.stderr)
             self.assertFalse(target.exists())
             self.assertEqual(list(profile.iterdir()), [])
 
