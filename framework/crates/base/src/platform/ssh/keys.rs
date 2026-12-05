@@ -44,7 +44,7 @@ pub fn dedicated_identity(home: &Path) -> anyhow::Result<DedicatedIdentity> {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .status()
-                .context("starting ssh-keygen to create the Facade SSH identity")?;
+                .context("Could not start ssh-keygen to create the Facade Framework SSH key")?;
             ensure!(
                 status.success(),
                 "ssh-keygen could not create the Facade Framework SSH key"
@@ -81,7 +81,7 @@ fn read_identity(path: &Path) -> anyhow::Result<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .context("starting ssh-keygen to validate the Facade SSH identity")?;
+        .context("Could not start ssh-keygen to validate the Facade Framework SSH key")?;
     let mut output = Vec::new();
     let read = child
         .stdout
