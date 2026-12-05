@@ -953,7 +953,7 @@ fn an_entry_s_program_that_cannot_run_is_said_by_its_setting() {
             (stdout(&refused), stderr(&refused), refused.status.code()),
             (
                 String::new(),
-                format!("error: Could not start {cli:?} on {machine}. {shell_detail}\n"),
+                format!("Error: Could not start {cli:?} on {machine}. {shell_detail}\n"),
                 Some(1),
             ),
             "{cli}"
@@ -1229,7 +1229,7 @@ fn rename_blank_through_api(home: &TestHome, agent: &str, blank: &str) {
         ),
         (
             "",
-            "error: Agent name cannot be empty.\n\
+            "Error: The agent name cannot be blank.\n\
              Usage: facade rename <AGENT> <NAME>\n\
              Example: facade rename Nova review\n",
             Some(2),

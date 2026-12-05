@@ -649,8 +649,8 @@ mod unix {
             };
             let table = Table::parse(run.check("list")?);
             Ok(table
-                .row("REFERENCE", reference)
-                .map(|row| table.cell(row, "STATE").to_string()))
+                .row("Reference", reference)
+                .map(|row| table.cell(row, "State").to_string()))
         }
 
         fn wait_idle(&self, reference: &str, machine: Option<&str>) -> anyhow::Result<()> {
@@ -1423,7 +1423,7 @@ mod unix {
         let checked = match op {
             Cold::List => run.check("list --machine").and_then(|out| {
                 ensure!(
-                    Table::parse(out).row("REFERENCE", &setup.remote).is_some(),
+                    Table::parse(out).row("Reference", &setup.remote).is_some(),
                     "the listing does not name the remote agent"
                 );
                 Ok(())
@@ -1675,7 +1675,7 @@ mod unix {
             let run = route.facade.run(&["list", "--local"]);
             local.t_ms = run.ms;
             match run.check("list --local") {
-                Ok(out) if Table::parse(out).row("REFERENCE", setup.local()).is_none() => {
+                Ok(out) if Table::parse(out).row("Reference", setup.local()).is_none() => {
                     local.fail("the listing does not name the local agent")
                 }
                 Ok(_) => {}
@@ -1793,15 +1793,15 @@ mod unix {
                     continue;
                 }
                 let table = Table::parse(&run.stdout);
-                if !["NAME", "REFERENCE"]
+                if !["Name", "Reference"]
                     .iter()
                     .all(|label| table.header.iter().any(|given| given == label))
                 {
                     continue;
                 }
                 for row in &table.rows {
-                    let name = table.cell(row, "NAME");
-                    let reference = table.cell(row, "REFERENCE");
+                    let name = table.cell(row, "Name");
+                    let reference = table.cell(row, "Reference");
                     if !name.starts_with(&mark)
                         || !seen.insert((place.facade.home.clone(), reference.to_string()))
                     {

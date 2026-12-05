@@ -198,7 +198,7 @@ fn interactive_start_propagates_process_exit_status() {
         "a2",
         "sleep 1; kill -TERM $$",
         128 + libc::SIGTERM,
-        "exited on signal SIGTERM.",
+        "was terminated by signal SIGTERM.",
         "Ended (signal SIGTERM)",
     ));
     let sh = home.shell_cli();
@@ -260,34 +260,34 @@ fn commands_start_list_read_and_stop_agents() {
     assert_eq!(
         table.header,
         [
-            "NAME",
-            "REFERENCE",
-            "STATE",
+            "Name",
+            "Reference",
+            "State",
             "CLI",
-            "TYPE",
-            "WORKING DIRECTORY",
-            "STARTED",
-            "SESSION"
+            "Type",
+            "Working directory",
+            "Started",
+            "Session"
         ],
         "{table:?}"
     );
-    let row = table.row("NAME", "w1").expect("w1 is listed");
+    let row = table.row("Name", "w1").expect("w1 is listed");
     let address = home.agent_record("a1").expect("recorded")["address"].clone();
     let age = table
-        .cell(row, "STARTED")
+        .cell(row, "Started")
         .strip_suffix("m ago")
         .expect("a recent start");
     assert!(
-        table.cell(row, "REFERENCE") == address
-            && table.cell(row, "TYPE") == "Managed"
-            && table.cell(row, "STATE") == "Starting"
+        table.cell(row, "Reference") == address
+            && table.cell(row, "Type") == "Managed"
+            && table.cell(row, "State") == "Starting"
             && table.cell(row, "CLI") == "fake"
-            && table.cell(row, "SESSION") == "-"
+            && table.cell(row, "Session") == "-"
             && !age.is_empty()
             && age.bytes().all(|byte| byte.is_ascii_digit()),
         "{table:?}"
     );
-    let started_folder = Path::new(table.cell(row, "WORKING DIRECTORY"));
+    let started_folder = Path::new(table.cell(row, "Working directory"));
     assert_eq!(
         real_path(started_folder).unwrap(),
         real_path(&home.project).unwrap(),
@@ -340,16 +340,16 @@ fn list_and_inspect_show_names_on_one_line_in_aligned_columns() {
     assert_eq!(lines.len(), 3, "a header and one line per agent: {list}");
     let table = Table::parse(&list);
     // The newest start first.
-    let name = table.cell(&table.rows[1], "NAME");
+    let name = table.cell(&table.rows[1], "Name");
     assert!(
-        table.cell(&table.rows[1], "REFERENCE") == address
+        table.cell(&table.rows[1], "Reference") == address
             && name.starts_with("evil [2J")
             && name.ends_with("name")
-            && table.cell(&table.rows[0], "NAME") == "w2",
+            && table.cell(&table.rows[0], "Name") == "w2",
         "{list}"
     );
     // Each column begins at the same place on every line: three spaces, then the cell.
-    let state_at = lines[0].find("STATE").unwrap();
+    let state_at = lines[0].find("State").unwrap();
     assert!(
         lines
             .iter()
@@ -408,7 +408,7 @@ fn start_takes_its_options_before_the_cli_and_forwards_every_word_after_it() {
     home.run_facade_ok(&["start", "-d", sh, "-c", "sleep 60"]);
     home.run_facade_ok(&["start", "-d", sh, "-c", "sleep 60"]);
     let table = home.list_table();
-    let listed = table.column("NAME");
+    let listed = table.column("Name");
     assert_eq!(listed.len(), 3, "{listed:?}");
     assert!(
         listed[1] != listed[2]
@@ -440,7 +440,7 @@ fn commands_resolve_agent_ids_numbers_and_names() {
     assert!(
         none.status.code() == Some(1)
             && stderr(&none)
-                == "error: No agent or guest matches \"a9\".\nRun 'facade list' to find an agent.\n",
+                == "Error: No agent or guest matches \"a9\".\n  Tip: Run 'facade list' to find an agent.\n",
         "{}",
         stderr(&none)
     );

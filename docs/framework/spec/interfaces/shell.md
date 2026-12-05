@@ -51,7 +51,7 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
    Shell a warning with the cause and the path to a recovery copy (STORE-16). A reader that closes early, as in
    `facade list | head`, ends the command quietly with code 0. When a start or resume waits for capacity on its
    destination (START-63), Shell prints
-   `Waiting to start: this machine is already starting {limit} agents.` on standard error.
+   `Waiting to start. This machine is already starting {limit} agents.` on standard error.
 8. **SHELL-8** An error prints what happened and, where there is one, the next step on its own line, with the
    service's own words for its reason.
 9. **SHELL-9** `FACADE_HOME` selects the Facade home and must be absolute. Unset or empty, the installed `facade`
@@ -74,8 +74,8 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 14. **SHELL-14** `resume` with no reference lists the resumable agents and saved sessions; `resume [-d] REFERENCE`
     resumes one. A reference is an ended agent's reference, number or name, or a session ID, alone or as
     `<CLI>:<ID>`. When an exact address or a uniquely resolved number names an authorized live run and its
-    holder confirms an accepted stop, the Shell prints `{target} is stopping. Try again after the CLI exits.`
-    and exits 1.
+    holder confirms an accepted stop, the Shell prints `{target} is stopping.` and the tip
+    `Wait until the CLI exits, then try again.` and exits 1.
 15. **SHELL-15** `screen [-n|--lines N] AGENT` prints the last N lines (1–2,000, default 50) of the screen and
     scrollback as text ending with a line break, for running and ended agents.
 16. **SHELL-16** `type AGENT (TEXT | -k KEY)...` types text and presses keys in the given order as one input
@@ -134,7 +134,7 @@ number alone searches the awake reachable machines (DAPI-10, DAPI-11). `MACHINE`
 
 #### list
 
-The table shows the agent, state, CLI, folder, age and `SESSION`: the latest saved native session name, the
+The table shows the agent, state, CLI, folder, age and `Session`: the latest saved native session name, the
 session preview when unnamed, or `-`. It asks the reachable machines without starting a sleeping daemon.
 
 #### status
@@ -143,13 +143,14 @@ Without an agent: the versions and active agent count; the home, settings file a
 IDs; the Guest MCP launcher path; then, for this machine first and each saved or connected machine after it, the
 CLIs installed there and not turned off by its `facade.json`. A machine it cannot reach shows why. With an agent:
 the Agent State with its reason for `Waiting for you` and `Error`, the folder, `Session` (name or preview),
-`Session ID`, viewers and the **Facade added** section that lists what Facade Framework added for the launch.
+`Session ID`, viewers and the **Added by Facade Framework** section that lists what Facade Framework added for
+the launch.
 An ended agent reads `Ended (stopped)`, `Ended (code N)`, `Ended (signal <SIGNAL>)` or `Ended`.
 
 #### resume
 
 The list wakes each machine it can reach and names those it could not. It has `Ended` rows for managed agents whose
-run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `REFERENCE` column to `facade resume <REFERENCE>` in the same folder. A
+run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `Reference` column to `facade resume <REFERENCE>` in the same folder. A
 `Saved` row's reference is the first eight characters of the session ID when they match no other session the
 command searches there, and the full ID otherwise. Resume waits up to 30 seconds for the previous run to let go.
 A resume whose CLI program is missing on that machine fails with, for example, `Could not resume Ada (a1@devbox).
@@ -182,8 +183,8 @@ and gives repair guidance where it applies (NET-15).
 
 The connection lasts while the command runs (Ctrl+C disconnects) and keeps the daemons at both ends running. It
 uses the build the other machine has; a newer one is refused. Where that home has no Facade Framework, it fails
-with: `Facade Framework is not installed on staging, and nothing was installed: 'facade machine connect' only wakes
-it. Install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
+with `Facade Framework is not installed on staging. 'facade machine connect' can only start an existing
+installation.` and the tip `Please install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
 
 ### Exit codes
 

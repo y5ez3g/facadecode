@@ -164,7 +164,7 @@ fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
     if removed.transport.is_some() {
         println_or_end!("Removed the saved connection to {name}.");
     } else {
-        println_or_end!("No saved connection to {name}.");
+        println_or_end!("No saved connection to {name} was found.");
     }
     if let Some(via) = &removed.via {
         println_or_end!("{name} is still reachable via {}.", display_name(via));
@@ -467,7 +467,7 @@ fn bootstrap_ssh(
                 .into()
             } else {
                 anyhow::Error::new(error).context(format!(
-                    "invalid Facade bootstrap report from {}",
+                    "Invalid Facade Framework startup response from {}",
                     display_name(destination)
                 ))
             }
@@ -494,7 +494,7 @@ fn bootstrap_ssh(
                 let _ = session.child.kill();
                 match error {
                     mpsc::RecvTimeoutError::Timeout => anyhow::bail!(
-                        "SSH to {} did not finish its login probe within {} seconds",
+                        "The SSH login check for {} did not finish within {} seconds",
                         display_name(destination),
                         SSH_LOGIN_PROBE_TIMEOUT.as_secs()
                     ),
@@ -523,12 +523,13 @@ fn bootstrap_ssh(
             return match bootstrap {
                 Bootstrap::Admin(_) => Err(HelperUnavailable(destination).into()),
                 Bootstrap::Connect => Err(anyhow::anyhow!(
-                    "Facade Framework is not installed on {destination}, and nothing was installed: \
-                     'facade machine connect' only wakes it. {}",
-                    machine_command_tip(target, "add", "Install it with")
+                    "Facade Framework is not installed on {destination}. 'facade machine connect' \
+                     can only start an existing installation.\n  Tip: {}",
+                    machine_command_tip(target, "add", "Please install it with")
                 )),
                 _ => Err(anyhow::anyhow!(
-                    "The installed Facade Framework on {destination} cannot open this verified connection. Update Facade Framework there and try again."
+                    "The version of Facade Framework installed on {destination} cannot open this verified connection.\n  \
+                     Tip: Please update Facade Framework there, then try again."
                 )),
             };
         }
@@ -536,7 +537,8 @@ fn bootstrap_ssh(
             session.finish(true)?;
             let destination = display_name(destination);
             anyhow::bail!(
-                "Facade Framework on {destination} is newer than local build {build}. Upgrade local Facade Framework and retry."
+                "Facade Framework on {destination} is newer than local version {build}.\n  \
+                 Tip: Please update Facade Framework on this machine, then try again."
             );
         }
     };
@@ -559,7 +561,7 @@ fn bootstrap_ssh(
         }
         Ok(Some(_)) => {
             session.finish(true)?;
-            "Expected the remote Facade bootstrap to report ready.".into()
+            "The remote Facade Framework startup did not report that it was ready.".into()
         }
         Ok(None) => {
             let (status, stderr) = session.finish(false)?;
@@ -580,8 +582,8 @@ fn bootstrap_ssh(
     if action == BootstrapAction::Install {
         let command = ssh::remote_install_command(shell.system(), build, &home)?;
         Err(anyhow::anyhow!(
-            "Could not install Facade Framework {build} on {destination}.\n{reason}\n\
-             To install Facade Framework {build} manually on {destination}, run:\n{command}\n\
+            "Could not install Facade Framework {build} on {destination}.\n{reason}\n  \
+             Tip: To install Facade Framework {build} manually on {destination}, please run:\n{command}\n\
              For offline installation, use the matching release archive and SHA256SUMS with the installer's package option."
         ))
     } else {
@@ -662,7 +664,7 @@ impl SshTarget {
 
     fn explain_unidentified_login(&self, error: anyhow::Error) -> anyhow::Error {
         if self.home.is_none() && self.login_system.is_none() {
-            error.context("OpenSSH could not identify the remote server before starting its login")
+            error.context("OpenSSH could not identify the remote server before starting the login")
         } else {
             error
         }
@@ -734,20 +736,20 @@ fn ssh_failure(destination: &str, ssh_args: &[String], why: &str) -> anyhow::Err
         .chain(ssh::own_login_args(ssh_args).iter().cloned())
         .collect();
     let tip = match repair_command(&words) {
-        Ok(command) => format!("Check your SSH access with '{command}' and try again."),
+        Ok(command) => format!("Run '{command}' to check SSH access, then try again."),
         Err(words) => format!(
-            "Check your SSH access by running 'ssh' with these arguments, one per line:\n  {}",
+            "Check SSH access by running 'ssh' with these arguments, listed one per line:\n  {}",
             words[1..].join("\n  ")
         ),
     };
     anyhow::anyhow!(
-        "Could not connect to {} over SSH: {why}\n{tip}",
+        "Could not connect to {} over SSH: {why}\n  Tip: {tip}",
         display_name(destination)
     )
 }
 
 fn reconnect_tip(target: &SshTarget) -> String {
-    machine_command_tip(target, "connect", "Reconnect with")
+    machine_command_tip(target, "connect", "Run")
 }
 
 /// `lead` and the `facade machine <subcommand>` command for `target`, with its home and the
@@ -762,7 +764,7 @@ fn machine_command_tip(target: &SshTarget, subcommand: &str, lead: &str) -> Stri
     match repair_command(&words) {
         Ok(command) => format!("{lead} '{command}'."),
         Err(words) => format!(
-            "{lead} 'facade machine {subcommand}' and these arguments, one per line:\n  {}",
+            "{lead} 'facade machine {subcommand}' with these arguments, listed one per line:\n  {}",
             words[prefix.len()..].join("\n  ")
         ),
     }
@@ -784,8 +786,8 @@ fn one_way_note(target: &SshTarget, machine: &ConnectedMachine) -> String {
         )
     });
     format!(
-        "note: {} has no saved connection back to this machine, so its agents can reach agents \
-         here only while a connection is open. To keep one open, run: {command}",
+        "Note: {} has no saved connection back to this machine. Its agents can reach agents here \
+         only while a connection is open.\n  Tip: To keep a connection open, run: {command}",
         display_name(&machine.name)
     )
 }
@@ -812,23 +814,26 @@ fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
         command.arg(format!("--home={home}"));
     }
     command.args(target.ssh_args);
-    ssh::keep_redirected_output_private().context("could not keep the caller's output private")?;
+    ssh::keep_redirected_output_private().context("Could not keep the caller's output private")?;
     let mut link = command
         .spawn()
-        .context("could not start the saved machine connection")?;
+        .context("Could not start the saved machine connection")?;
     let diagnostics = link.stderr.take().map(|mut stderr| {
         std::thread::spawn(move || {
             let _ = io::copy(&mut stderr, &mut io::stderr());
         })
     });
-    let stdout = link.stdout.take().expect("machine link stdout was piped");
+    let stdout = link
+        .stdout
+        .take()
+        .expect("The machine connection has no output pipe");
     let received = read_bootstrap_line(&mut BufReader::new(stdout))
-        .context("could not read the saved machine connection result")
+        .context("Could not read the saved machine connection result")
         .and_then(|receipt| {
             receipt
                 .map(|line| {
                     serde_json::from_slice::<admin::Receipt>(&line)
-                        .context("machine link returned an invalid connection result")
+                        .context("The machine connection returned an invalid result")
                 })
                 .transpose()
         });
@@ -846,7 +851,7 @@ fn add(target: SshTarget, bidirectional: bool) -> anyhow::Result<i32> {
     let status = status?;
     anyhow::ensure!(
         !status.success(),
-        "machine link ended before confirming the saved connection"
+        "The connection process ended before confirming the saved connection"
     );
     Ok(status.code().unwrap_or(1))
 }
@@ -884,7 +889,7 @@ fn foreground(
         },
     )?;
     Err(anyhow::anyhow!(
-        "The connection to {machine} was lost.\n{}",
+        "The connection to {machine} was lost.\n  Tip: {}",
         reconnect_tip(&target)
     ))
 }
@@ -920,7 +925,7 @@ fn save_ssh(
     Ok((
         result
             .recv()
-            .context("machine connection ended before its result")??,
+            .context("The machine connection ended before returning a result")??,
         runner,
     ))
 }
@@ -951,7 +956,7 @@ fn relay_machine(
         if let Some(expected) = &expected_machine_id {
             anyhow::ensure!(
                 authorized.expected_machine_id.as_ref() == Some(expected),
-                "Facade did not confirm the expected machine ID"
+                "Facade Framework did not confirm the expected machine ID"
             );
         }
         let MachineTransport::Ssh(transport) = authorized.transport else {
@@ -998,7 +1003,7 @@ fn relay_machine(
                 && expected_machine_id
                     .as_ref()
                     .is_none_or(|expected| expected == machine_id),
-            "the connected machine ID did not match the expected machine ID"
+            "The connected machine ID did not match the expected machine ID"
         );
         report(connected)?;
         copy_to_ssh(from_daemon, to_ssh)?;
@@ -1078,7 +1083,7 @@ impl SshDiagnostics {
         if !self.last.is_empty() {
             self.last
         } else if status.success() {
-            "SSH closed before Facade connected.".into()
+            "SSH closed before Facade Framework connected.".into()
         } else {
             errors::ssh_exit(status.code())
         }
@@ -1129,7 +1134,7 @@ impl std::fmt::Display for HelperUnavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} does not support SSH administration. Update Facade Framework on {} and try again.",
+            "{} does not support SSH administration.\n  Tip: Please update Facade Framework on {}, then try again.",
             self.0, self.0
         )
     }
@@ -1218,7 +1223,7 @@ fn copy_to_ssh(from_daemon: impl BufRead, to_ssh: impl Write) -> io::Result<()> 
 
 fn print_trust(machine: &ConnectedMachine) {
     eprintln!(
-        "note: while connected, {} and any machine with a route from it can control agents on this \
+        "Note: While connected, {} and any machine with a route from it can control agents on this \
          machine and start new ones, even with YOLO off. Only connect to machines you trust.",
         display_name(&machine.name)
     );
@@ -1234,8 +1239,8 @@ fn print_logout_cleanup(machine: &ConnectedMachine) {
 fn logout_cleanup_warning(machine: &ConnectedMachine) -> Option<String> {
     (machine.ssh_cleans_processes == Some(true)).then(|| {
         format!(
-            "warning: systemd on {} ends this user's processes when SSH disconnects; add the user \
-             to KillExcludeUsers in logind.conf there",
+            "Warning: systemd on {} ends this user's processes when SSH disconnects.\n  \
+             Tip: Please add the user to KillExcludeUsers in logind.conf on that machine.",
             display_name(&machine.name)
         )
     })
@@ -1395,7 +1400,8 @@ mod tests {
             assert_eq!(
                 logout_cleanup_warning(&connected.machine).as_deref(),
                 (flag == Some(true)).then_some(
-                    "warning: systemd on peer ends this user's processes when SSH disconnects; add the user to KillExcludeUsers in logind.conf there"
+                    "Warning: systemd on peer ends this user's processes when SSH disconnects.\n  \
+                     Tip: Please add the user to KillExcludeUsers in logind.conf on that machine."
                 ),
             );
         }
