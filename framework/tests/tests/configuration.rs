@@ -20,9 +20,9 @@ fn settings(home: &TestHome, settings: &Value) {
 }
 
 /// Asserts that `message` says `problem` at its place in the settings file, then the CLIs that
-/// can start: the test CLI alone.
+/// can start: the test CLI alone. The file is named as the Facade home is written, links and all.
 fn assert_settings_problem(home: &TestHome, message: &Value, problem: &str) {
-    let file = facade_base::files::real_path(&home.path.join("facade.json")).unwrap();
+    let file = home.path.join("facade.json");
     let said = message
         .as_str()
         .and_then(|message| message.strip_prefix(&format!("{}:", file.display())))
@@ -367,7 +367,8 @@ fn start_agent_and_the_cli_catalog_use_the_settings_file() {
     assert_eq!(info("oc")["overrides"]["effort"], false);
     let bad_row = info("bad");
     assert_eq!(bad_row["available"], false, "{bad_row}");
-    let settings_file = facade_base::files::real_path(&home.path.join("facade.json")).unwrap();
+    // Named as the Facade home is written, links and all.
+    let settings_file = home.path.join("facade.json");
     let prefix = format!("{}:", settings_file.display());
     let size = std::fs::read_to_string(&settings_file)
         .unwrap()
@@ -1310,7 +1311,8 @@ fn a_start_its_settings_refuse_makes_no_worktree() {
     );
     settings(&home, &json!({ "yolo": "no" }));
     assert_eq!(start("fake", json!({}))["reason"], "invalid_settings");
-    let shown = facade_base::files::real_path(&file).unwrap();
+    // Named as the Facade home is written, links and all.
+    let shown = &file;
     for (content, location) in [
         (
             "{\"yolo\": true,,}",
