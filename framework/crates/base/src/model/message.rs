@@ -365,10 +365,14 @@ pub fn send_failure_text(
 ) -> String {
     let (typed, submitted) = input_facts(delivery);
     // MSG-54: what the input showed after Enter, where Facade Framework saw it, makes the reason.
-    if !withdrawn
-        && is_unconfirmed_submission(delivery)
-        && delivery.seen.and_then(DeliverySeen::words).is_none()
-    {
+    if !withdrawn && is_unconfirmed_submission(delivery) {
+        if let Some(after) = delivery.seen.and_then(DeliverySeen::words) {
+            return format!(
+                "Message {message} to {target} failed.\n{typed} {submitted} Submission to {target}'s \
+                 CLI was not confirmed before the deadline ({after}). Check the recipient's \
+                 terminal before resending."
+            );
+        }
         return format!(
             "Message {message} to {target} failed.\n{typed} {submitted} {UNCONFIRMED_SUBMISSION}"
         );
@@ -607,10 +611,10 @@ impl DeliverySeen {
             Self::CliStarting => "the CLI was still starting",
             Self::Redrawing => "the CLI was still redrawing its screen",
             Self::NoCursor => "the CLI showed no cursor",
-            Self::HintOrDraft => "the text in it could have been a hint or a draft",
-            Self::UnknownLayout => "it looked different from this CLI's usual input",
-            Self::LineBreak => "it took Enter as a line break",
-            Self::DraftKept => "its input still showed the message",
+            Self::HintOrDraft => "the input text could have been a hint or an unfinished draft",
+            Self::UnknownLayout => "the input did not match the expected layout for this CLI",
+            Self::LineBreak => "the input showed a line break after Enter was pressed",
+            Self::DraftKept => "the input still showed the message after Enter was pressed",
             Self::Unknown => return None,
         })
     }
@@ -1202,11 +1206,11 @@ mod tests {
             (DeliverySeen::NoCursor, "the CLI showed no cursor"),
             (
                 DeliverySeen::HintOrDraft,
-                "the text in it could have been a hint or a draft",
+                "the input text could have been a hint or an unfinished draft",
             ),
             (
                 DeliverySeen::UnknownLayout,
-                "it looked different from this CLI's usual input",
+                "the input did not match the expected layout for this CLI",
             ),
         ] {
             assert_eq!(
@@ -1217,34 +1221,48 @@ mod tests {
             );
         }
         for (seen, words) in [
-            (DeliverySeen::LineBreak, "it took Enter as a line break"),
+            (
+                DeliverySeen::LineBreak,
+                "the input showed a line break after Enter was pressed",
+            ),
             (
                 DeliverySeen::DraftKept,
-                "its input still showed the message",
+                "the input still showed the message after Enter was pressed",
             ),
         ] {
             assert_eq!(
                 failed(SubmissionUnconfirmed, Some(seen)).failure_reason("#a2"),
                 format!("submission to #a2's CLI was not confirmed before the deadline ({words})")
             );
+            assert_eq!(
+                send_failure_text(
+                    "m1",
+                    "#a2",
+                    &failed(SubmissionUnconfirmed, Some(seen)),
+                    false
+                ),
+                format!(
+                    "Message m1 to #a2 failed.\nThe full message was entered. The submission key \
+                     was pressed. Submission to #a2's CLI was not confirmed before the deadline \
+                     ({words}). Check the recipient's terminal before resending."
+                )
+            );
         }
         assert_eq!(
             failed(InputUnknown, None).failure_reason("#a2"),
             "#a2's input could not be confirmed as empty before the deadline"
         );
-        // The sender's notice gives that reason for an Enter that was not confirmed.
-        let mut entered = failed(SubmissionUnconfirmed, Some(DeliverySeen::LineBreak));
-        let notice = send_failure_text("m1", "#a2", &entered, false);
-        assert!(
-            notice.starts_with(
-                "Message m1 to #a2 failed.\nDelivery failed because submission to #a2's CLI was \
-                 not confirmed before the deadline (it took Enter as a line break). "
-            ),
-            "{notice}"
+        let entered = failed(SubmissionUnconfirmed, None);
+        assert_eq!(
+            entered.failure_reason("#a2"),
+            "submission to #a2's CLI was not confirmed before the deadline"
         );
-        assert!(!notice.contains(UNCONFIRMED_SUBMISSION), "{notice}");
-        entered.seen = None;
-        assert!(send_failure_text("m1", "#a2", &entered, false).ends_with(UNCONFIRMED_SUBMISSION));
+        assert_eq!(
+            send_failure_text("m1", "#a2", &entered, false),
+            "Message m1 to #a2 failed.\nThe full message was entered. The submission key was \
+             pressed. Facade Framework could not confirm that the message was submitted. \
+             Check the recipient's terminal before resending."
+        );
         let unknown: Delivery = serde_json::from_value(serde_json::json!({
             "status": "failure", "reason": "input_unknown", "seen": "a_later_value",
             "text_written": "none", "enter_written": false

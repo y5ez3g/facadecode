@@ -1038,8 +1038,9 @@ pub(crate) fn delivery_receipt(
         return Ok(format!("Delivered {id} to {target}."));
     }
     let open = format!("Open its terminal with 'facade attach {address}'");
-    let check =
-        format!("Check its terminal with 'facade attach {address}' or 'facade screen {address}'");
+    let check = format!(
+        "Check the recipient's terminal with 'facade attach {address}' or 'facade screen {address}'"
+    );
     let detail = match delivery.reason {
         Some(DeliveryFailure::Ended) => {
             return Err(stopped_send(
@@ -1087,17 +1088,18 @@ pub(crate) fn delivery_receipt(
         // MSG-54: what Facade Framework saw completes the sentence.
         Some(DeliveryFailure::InputUnknown) => match delivery.seen.and_then(DeliverySeen::words) {
             Some(seen) => format!(
-                "Facade Framework could not recognize its message input: {seen}.\n  \
+                "Facade Framework could not recognize the recipient's message input: {seen}.\n  \
                  Tip: {check}, then try again."
             ),
             None => format!(
-                "Facade Framework could not recognize its message input.\n  \
+                "Facade Framework could not recognize the recipient's message input.\n  \
                  Tip: {check}, then try again."
             ),
         },
         Some(DeliveryFailure::Timeout) => {
             format!(
-                "The delivery deadline passed before its terminal was ready.\n  Tip: {check}, then try again."
+                "The delivery deadline passed before its terminal was ready.\n  \
+                 Tip: Check its terminal with 'facade attach {address}' or 'facade screen {address}', then try again."
             )
         }
         _ => sentence(&delivery.failure_words(&address)),
@@ -1111,8 +1113,12 @@ pub(crate) fn delivery_receipt(
 /// (MSG-54).
 fn after_enter(delivery: &Delivery) -> &'static str {
     match delivery.seen {
-        Some(DeliverySeen::LineBreak) => "Its CLI took Enter as a line break.",
-        Some(DeliverySeen::DraftKept) => "Its input still showed the message.",
+        Some(DeliverySeen::LineBreak) => {
+            "The recipient's input showed a line break after Enter was pressed."
+        }
+        Some(DeliverySeen::DraftKept) => {
+            "The recipient's input still showed the message after Enter was pressed."
+        }
         _ => facade_base::model::message::UNCONFIRMED_SUBMISSION,
     }
 }
