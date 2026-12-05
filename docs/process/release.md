@@ -81,7 +81,7 @@ list of changes belongs in its changelog. Use these parts, in this order, and le
 2. **What's new.** Up to five points on what people will notice most. Combine related fixes into one point.
 3. **Known issues.** Leave this out unless the product owner asks for it. If it is included, use four sentences or
    fewer and link to the fixes.
-4. **Install.** Only the standard commands below, then one line on supported systems.
+4. **Install.** Only the standard commands below.
 
 Leave out the date, checksums, source commit and build details. The release page already shows the date, tag, commit
 and files.
