@@ -35,7 +35,7 @@ pub(super) fn check_send(arguments: &Map<String, Value>, problems: &mut Problems
 /// Refuses `after` and `last` together: each selects the messages itself.
 pub(super) fn check_read(arguments: &Map<String, Value>, problems: &mut Problems) {
     if arguments.contains_key("after") && arguments.contains_key("last") {
-        problems.add("give after or last, not both");
+        problems.add("Cannot combine after with last; use only one");
     }
 }
 
@@ -109,7 +109,7 @@ fn send_before_deadline() -> Value {
     envelope::failure(
         "timeout",
         format!(
-            "the send's {} seconds ran out before Facade could take it; nothing was sent",
+            "The {}-second deadline expired before the send was accepted; nothing was sent",
             SEND_TIMEOUT.as_secs()
         ),
     )
@@ -174,12 +174,12 @@ fn delivery_failed(sent: &SendResult) -> Value {
     let mut words = delivery.failure_words(to);
     if sent.withdrawn {
         words +=
-            &format!("; it was withdrawn from {to}'s inbox, so it is safe to send it again later");
+            &format!("; the message was withdrawn from {to}'s inbox and can be sent again later");
         if let Some(reference) = &sent.expected_reply_to {
             let message = &reference.message_id;
             words += &format!(
-                ". The Guest was waiting for a reply to {message}. If this was a reply, send it \
-                 again with reply_to: {message}."
+                ". The guest was waiting for a reply to {message}. If this was a reply, resend \
+                 with reply_to: {message}."
             );
         }
     } else if unconfirmed.is_some()
@@ -190,8 +190,8 @@ fn delivery_failed(sent: &SendResult) -> Value {
         && delivery.reason != Some(DeliveryFailure::InteractionAfterWrite)
     {
         words += &format!(
-            ". You can look at {to}'s screen for text still in its input; send the message again \
-             only if you establish that it did not arrive."
+            ". Use read_screen to check {to}'s terminal. Resend only after confirming that the \
+             message did not arrive."
         );
     }
     let reason = serde_json::to_value(delivery.reason.unwrap_or(DeliveryFailure::Unknown))

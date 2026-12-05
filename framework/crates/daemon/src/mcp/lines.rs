@@ -23,7 +23,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const CANCELLED: i64 = -32800;
-const CANCELLED_MESSAGE: &str = "the client cancelled this call; nothing was sent";
+const CANCELLED_MESSAGE: &str = "The client cancelled this call; nothing was sent";
 
 #[derive(Deserialize)]
 struct McpLine {
@@ -133,7 +133,7 @@ pub(super) fn internal_error(id: Option<Box<RawValue>>) -> Vec<u8> {
     Response::error(
         id,
         INTERNAL_ERROR,
-        "internal error: facade-mcp could not answer this request",
+        "Internal error: facade-mcp could not answer this request",
     )
     .into_line()
 }
@@ -166,13 +166,13 @@ pub(super) fn prepare(relay: &Relay, line: &[u8], arrived: Instant) -> Option<Pr
     let (parsed, context) = if line.starts_with(br#"{"relay_request":"#) {
         let frame: RelayFrame = match serde_json::from_slice(line) {
             Ok(frame) => frame,
-            Err(error) => return invalid(PARSE_ERROR, format!("not a relay request: {error}")),
+            Err(error) => return invalid(PARSE_ERROR, format!("Invalid relay request: {error}")),
         };
         (frame.request, Some(frame.relay_request))
     } else if line.first() == Some(&b'{') {
         match serde_json::from_slice(line) {
             Ok(request) => (request, None),
-            Err(error) => return invalid(PARSE_ERROR, format!("not JSON: {error}")),
+            Err(error) => return invalid(PARSE_ERROR, format!("Invalid JSON: {error}")),
         }
     } else {
         match serde_json::from_slice::<Value>(line) {
@@ -186,11 +186,11 @@ pub(super) fn prepare(relay: &Relay, line: &[u8], arrived: Instant) -> Option<Pr
                 }
                 return invalid(
                     INVALID_REQUEST,
-                    "batches are not supported; send one request per line".into(),
+                    "Batch requests are not supported; send one request per line".into(),
                 );
             }
-            Ok(_) => return invalid(INVALID_REQUEST, "not a JSON-RPC message".into()),
-            Err(error) => return invalid(PARSE_ERROR, format!("not JSON: {error}")),
+            Ok(_) => return invalid(INVALID_REQUEST, "Invalid JSON-RPC message".into()),
+            Err(error) => return invalid(PARSE_ERROR, format!("Invalid JSON: {error}")),
         }
     };
 
@@ -208,7 +208,7 @@ pub(super) fn prepare(relay: &Relay, line: &[u8], arrived: Instant) -> Option<Pr
         return Some(Prepared::Answer(Response::error(
             id,
             INVALID_REQUEST,
-            "the request names no method",
+            "The request is missing method",
         )));
     };
     let Some(id) = parsed.id else {
@@ -220,7 +220,7 @@ pub(super) fn prepare(relay: &Relay, line: &[u8], arrived: Instant) -> Option<Pr
     let Some(id_value) = id_value else {
         return invalid(
             INVALID_REQUEST,
-            "the request's id is neither a string nor a number".into(),
+            "The request id must be a string or number".into(),
         );
     };
     let replay = context.as_ref().map_or(Replay::First, |frame| frame.replay);
@@ -240,7 +240,7 @@ pub(super) fn prepare(relay: &Relay, line: &[u8], arrived: Instant) -> Option<Pr
     let Some(registration) = relay.requests.register(id_value.to_string(), cancelled) else {
         return invalid(
             INVALID_REQUEST,
-            "a request with this ID is still in flight".into(),
+            "A request with this ID is still pending".into(),
         );
     };
     let mut call = ToolCall::of(relay, &id_value, arrived, replay);
@@ -299,7 +299,7 @@ pub(super) async fn respond(
             call.output = output.map(|(outbox, link)| ReplyTarget::new(outbox, link, id.clone()));
             call_tool(relay, params, &call, send_turn).await?
         }
-        method => Err((METHOD_NOT_FOUND, format!("no method {method}"))),
+        method => Err((METHOD_NOT_FOUND, format!("Unknown method {method}"))),
     };
     Some(match answer {
         Ok(result) => Response::ok(id, result),
@@ -327,7 +327,7 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
         .map_err(|_| {
             (
                 INTERNAL_ERROR,
-                "could not load the managed run's instructions".into(),
+                "Could not load the managed agent's instructions".into(),
             )
         })?;
     let instructions = instructions.unwrap_or_else(facade_base::instructions::for_connection);
@@ -363,11 +363,11 @@ async fn call_tool(
     let Value::Object(mut params) = params else {
         return Some(Err((
             INVALID_PARAMS,
-            "tools/call needs an arguments object".into(),
+            "tools/call requires an arguments object".into(),
         )));
     };
     let Some(Value::String(name)) = params.shift_remove("name") else {
-        let why = "tools/call names its tool with a string name";
+        let why = "tools/call requires a string name for the tool";
         return Some(Err((INVALID_PARAMS, why.to_string())));
     };
     let given = params.shift_remove("arguments").unwrap_or(Value::Null);
@@ -379,7 +379,7 @@ async fn call_tool(
         verified_tools::ToolReply::Answered => return None,
         verified_tools::ToolReply::Cancelled => {
             let message = if matches!(name.as_str(), "read_messages" | "stop_agent") {
-                "the client cancelled this call"
+                "The client cancelled this call"
             } else {
                 CANCELLED_MESSAGE
             };
@@ -553,7 +553,7 @@ mod tests {
             json!({
                 "status": "failure",
                 "reason": "invalid_argument",
-                "message": "give after or last, not both; nothing was done",
+                "message": "Cannot combine after with last; use only one; The request was not executed",
             })
         );
     }
@@ -578,7 +578,7 @@ mod tests {
                 json!({
                     "status": "failure",
                     "reason": "invalid_argument",
-                    "message": "unknown argument 'last' for read_screen. Use 'lines'; nothing was done",
+                    "message": "Unknown argument 'last' for read_screen. Use 'lines'; The request was not executed",
                 })
             );
         }
@@ -591,7 +591,7 @@ mod tests {
             Box::pin(async move {
                 if meta.and_then(|value| value["nativeSession"].as_str()) != Some("own-session") {
                     return Err(facade_base::model::error::ErrorBody::refused(
-                        "this request does not match the relay's managed session",
+                        "This request does not match the relay's managed session",
                     ));
                 }
                 Ok(AuthenticatedActor {
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(answered("7")["error"]["code"], -32600);
         assert_eq!(
             answered(r#"{"jsonrpc":"2.0","id":5}"#)["error"],
-            json!({ "code": -32600, "message": "the request names no method" })
+            json!({ "code": -32600, "message": "The request is missing method" })
         );
         assert_eq!(answered(r#"{"jsonrpc":"2.0","id":5}"#)["id"], 5);
         assert_eq!(
@@ -645,7 +645,7 @@ mod tests {
         );
         assert_eq!(
             answered(r#"{"jsonrpc":"2.0","id":6,"method":"resources/list"}"#)["error"],
-            json!({ "code": -32601, "message": "no method resources/list" })
+            json!({ "code": -32601, "message": "Unknown method resources/list" })
         );
         assert!(
             Relay::for_test()
@@ -693,7 +693,7 @@ mod tests {
         );
         assert_eq!(
             batch["error"],
-            json!({ "code": -32600, "message": "batches are not supported; send one request per line" })
+            json!({ "code": -32600, "message": "Batch requests are not supported; send one request per line" })
         );
     }
 

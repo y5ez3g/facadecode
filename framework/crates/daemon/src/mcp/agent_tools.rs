@@ -18,7 +18,7 @@ pub(super) fn check_start(arguments: &Map<String, Value>, problems: &mut Problem
             .is_some_and(|value| value.chars().all(facade_base::settings::is_space));
         if blank {
             problems.add(format!(
-                "{field} must not be blank; leave it out for the CLI's own"
+                "{field} must not be blank; omit it to use the configured default"
             ));
         }
     }
@@ -55,7 +55,7 @@ pub(super) fn start_daemon_refused(error: &api_v1::ErrorBody) -> Value {
             kept.insert("folder".to_string(), json!(folder));
         }
         refused["message"] = json!(format!(
-            "{}; the worktree it made stays at {folder}",
+            "{}; the created worktree remains at {folder}",
             error.message
         ));
     }
@@ -85,7 +85,7 @@ mod tests {
         );
         assert_eq!(
             refused["message"],
-            "Git failed; the worktree it made stays at /work/review"
+            "Git failed; the created worktree remains at /work/review"
         );
         assert_eq!(error.data.details.unwrap()["kept"]["path"], "/work/review");
     }

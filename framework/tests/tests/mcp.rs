@@ -761,7 +761,7 @@ fn press_keys_checks_normalized_batches_before_typing() {
     let result = client.call("press_keys", json!({ "agent": agent.id, "keys": too_many }));
     assert_eq!(result["reason"], "invalid_argument", "{result}");
     assert!(
-        result["message"].as_str().unwrap().contains("at most 100"),
+        result["message"].as_str().unwrap().contains("maximum: 100"),
         "{result}"
     );
 
@@ -3014,7 +3014,7 @@ fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
         .expect("the cancelled call's answer");
     assert_eq!(
         answered["error"],
-        json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
+        json!({ "code": -32800, "message": "The client cancelled this call; nothing was sent" }),
         "{answered}"
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)

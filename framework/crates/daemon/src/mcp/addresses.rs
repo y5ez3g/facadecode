@@ -73,7 +73,10 @@ pub(super) fn machine_selector(
     selector::display_machine_selector(machine, machines).map_err(|error| {
         ErrorBody::new(
             Reason::AmbiguousReference,
-            format!("{error}; use machine rename to give it a unique name"),
+            format!(
+                "{error}; use the CLI command 'facade machine rename <MACHINE> <NAME>' to \
+                 assign a unique machine name"
+            ),
         )
     })
 }
