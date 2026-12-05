@@ -189,11 +189,11 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | typed (`typed_into_input`) | the CLI visibly took the message | no | no notice | `framework/crates/daemon/src/messages/outcome.rs` `Outcome::delivery()` |
 | read (`read_by_recipient`) | `read_messages` returned it | no | no notice | `framework/crates/daemon/src/messages/outcome.rs` `read_delivery()` |
-| `input_draft` | a draft held the input until the deadline | yes, if nothing was typed | "Facade withdrew the message. You can resend it." | `framework/crates/base/src/model/message.rs` `DeliveryFailure` |
+| `input_draft` | a draft held the input until the deadline | yes, if nothing was typed | "Facade Framework withdrew the message. You can resend it." | `framework/crates/base/src/model/message.rs` `DeliveryFailure` |
 | `input_interaction` | a menu, login or question held the input | yes, if nothing was typed | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
-| `input_unknown` | the input was never recognized as empty | yes, if nothing was typed | "Facade withdrew the message. Check the recipient's terminal before resending." | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
+| `input_unknown` | the input was never recognized as empty | yes, if nothing was typed | "Facade Framework withdrew the message. Check the recipient's terminal before resending." | `framework/crates/daemon/src/agent/typist/mod.rs` `unpasted_reason()` |
 | `timeout` | the box was usable, but paste and Enter did not both fit | yes, if nothing was typed | as above | `framework/crates/daemon/src/messages/settle.rs` `settle_by_deadline()` |
-| `submission_unconfirmed` | the paste began, the CLI was not seen taking it | no | "Check the recipient's terminal before retrying."; with the whole text and its Enter written, "Facade could not confirm the recipient submitted the message. Check the recipient's terminal before resending." | `framework/crates/daemon/src/messages/outcome.rs` `Outcome::UNCONFIRMED` |
+| `submission_unconfirmed` | the paste began, the CLI was not seen taking it | no | "Check the recipient's terminal before resending."; with the whole text and its Enter written, "Facade Framework could not confirm that the message was submitted. Check the recipient's terminal before resending." | `framework/crates/daemon/src/messages/outcome.rs` `Outcome::UNCONFIRMED` |
 | `interaction_after_write` | a menu or question opened after the write | no | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `saw_delivery_interaction()` |
 | `ended` | the recipient ended first | no | as above | `framework/crates/daemon/src/delivery.rs` `hand_message_typing()` |
 | `unsupported` | the CLI has no rule to read its input by | yes | as above | `framework/crates/daemon/src/agent/typist/mod.rs` `advance_delivery()` |
@@ -280,7 +280,7 @@ at 80 ms.
 - You run `facade send -r -t 120 a5@laptop "Run the tests and reply"`. The agent sees
   `📨 Message m9 from command line (c9@laptop)`, works, and calls `send_message` with `to` set to
   `c9@laptop`, `reply_to` set to `m9`, and its answer as `text`. You see the reply's text,
-  or, after 120 seconds, `error: No reply to m9@laptop within 120 seconds. The message was delivered.` (MSG-13,
+  or, after 120 seconds, `Error: No reply to m9@laptop was received within 120 seconds. The message was delivered.` (MSG-13,
   MSG-14).
 - You are a Guest: you send, then call `read_messages` with `{"timeout_seconds":30}`. The reply comes back as a row;
   a message to you that you do not read in about 30 seconds is withdrawn, and an agent or Guest that sent it gets

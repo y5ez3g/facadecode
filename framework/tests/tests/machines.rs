@@ -6064,7 +6064,7 @@ fn a_remote_childs_wait_notice_reaches_its_creator_once() {
     let title = format!("child ({address}), which you started, waits for permission.");
     let report_seconds = 30;
     let detail_text = format!(
-        "It has waited {report_seconds} seconds. Use `read_screen` to read its screen, then `press_keys` or `type_text` to respond."
+        "It has waited {report_seconds} seconds. Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond."
     );
     assert_eq!(row["from"], "facade", "{row}");
     assert_eq!(row["text"], format!("{title}\n{detail_text}"), "{row}");

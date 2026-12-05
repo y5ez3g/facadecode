@@ -1521,7 +1521,7 @@ mod tests {
         assert_eq!(
             entered_error(before.state, &reading).as_deref(),
             Some(
-                "is in Error because its Facade tools did not connect within 30 seconds of its \
+                "is in Error: its Facade tools did not connect within 30 seconds of its \
                  start. Its CLI keeps running"
             )
         );
@@ -1590,8 +1590,8 @@ mod tests {
         assert_eq!(
             entered_error(before.state, &reading).as_deref(),
             Some(
-                "is in Error because its CLI showed nothing of what it is doing within 30 seconds \
-                 of its start. Its CLI keeps running"
+                "is in Error: its CLI's activity could not be determined within 30 seconds of \
+                 startup. Its CLI keeps running"
             )
         );
 
@@ -1626,7 +1626,7 @@ mod tests {
         assert_eq!(
             entered_error(ManagedAgentState::Starting, &reading).as_deref(),
             Some(
-                "is in Error because its CLI stopped showing what it is doing 34 seconds after its start. Its CLI keeps running"
+                "is in Error: its CLI stopped showing what it is doing 34 seconds after its start. Its CLI keeps running"
             )
         );
         agent.startup_wrote(at(41), 1_024);
