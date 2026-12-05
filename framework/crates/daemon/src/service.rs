@@ -309,7 +309,10 @@ impl server::Service for Daemon {
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), api_v1::ErrorBody> {
         let Some(_active) = self.lifecycle.begin(Work::Call) else {
-            return Err(api::error("unavailable", "Facade is exiting"));
+            return Err(api::error(
+                "unavailable",
+                "Facade Framework is shutting down",
+            ));
         };
         let caller = self.local_caller(client).map_err(api::project_error)?;
         self.resize_active_viewer(&caller, viewer, size, colors)
@@ -409,7 +412,10 @@ impl Daemon {
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
                 let Some(_active) = self.lifecycle.begin(Work::Send) else {
-                    return Err(api::error("unavailable", "Facade is exiting"));
+                    return Err(api::error(
+                        "unavailable",
+                        "Facade Framework is shutting down",
+                    ));
                 };
                 self.route_send(caller, args, incoming, cancel, send)
                     .await
@@ -419,13 +425,16 @@ impl Daemon {
         }
         Box::pin(async move {
             let Some(_active) = self.lifecycle.begin(Work::Call) else {
-                return Err(api::error("unavailable", "Facade is exiting"));
+                return Err(api::error(
+                    "unavailable",
+                    "Facade Framework is shutting down",
+                ));
             };
             if let wire::DaemonCall::DaemonUpgrade(args) = call {
                 if incoming.is_some() || !matches!(caller, Caller::Terminal { .. }) {
                     return Err(api::error(
                         "refused",
-                        "only a local terminal can upgrade the daemon",
+                        "Only a local terminal can upgrade the daemon",
                     ));
                 }
                 return self
@@ -538,7 +547,7 @@ impl Daemon {
                 if forwarded && matches!(args.scope, Some(wire::SingleMachineScope::Machine { .. }))
                 {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded start needs local scope",
+                        "A forwarded start needs local scope",
                     ));
                 }
                 self.start_request(
@@ -712,7 +721,7 @@ impl Daemon {
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             _ => Err(ErrorBody::refused(
-                "the operation is unavailable on this connection",
+                "The operation is unavailable on this connection",
             )),
         }
     }
@@ -729,7 +738,7 @@ impl Daemon {
         let unattended = shell_unattended(caller, args.env.as_mut());
         if by_model && !args.args.is_empty() {
             return Err(ErrorBody::invalid_argument(
-                "start_agent accepts a configured CLI without trailing arguments",
+                "start_agent requires a configured CLI name without command-line arguments",
             ));
         }
         if let Some(name) = &args.name {
@@ -793,7 +802,7 @@ impl Daemon {
                     tokio::select! {
                         biased;
                         () = wait.cancel.requested() => {
-                            return Err(ErrorBody::new(Reason::Cancelled, "the start call was cancelled"));
+                            return Err(ErrorBody::new(Reason::Cancelled, "The start call was cancelled"));
                         }
                         result = forwarding => result?,
                     }
@@ -821,7 +830,7 @@ impl Daemon {
             && (!by_model || args.prompt.is_none() || result.machine_id != caller.machine_id())
         {
             return Err(ErrorBody::invalid_argument(
-                "the start result is not reserved on the creator's machine",
+                "The start result has no reservation on the creator's machine",
             ));
         }
         // The creator waits for this start's result over the connection the start came on. A
@@ -887,7 +896,7 @@ impl Daemon {
         if origin.wait.cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
-                "the start was cancelled before it ran",
+                "The start was cancelled before execution",
             ));
         }
         let started = self.start(args, origin).await?;
@@ -918,7 +927,7 @@ impl Daemon {
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded operation needs the exact local agent reference",
+                        "A forwarded operation needs the exact local agent reference",
                     ));
                 }
             }
@@ -1022,7 +1031,7 @@ impl Daemon {
         let Some(agent) = self.get_agent(&reference.agent_id) else {
             let address = self.agent_address(reference)?;
             let mut error =
-                ErrorBody::new(Reason::NotFound, format!("no agent {address:?} was found"));
+                ErrorBody::new(Reason::NotFound, format!("No agent matches {address:?}"));
             if !matches!(caller, Caller::Agent { .. }) {
                 error.data.record_removal =
                     blocking_in_place(|| self.store.removal_cause(&reference.agent_id))
@@ -1061,7 +1070,7 @@ impl Daemon {
         if operation == wire::AgentScreen::NAME {
             let mut screen: wire::ScreenText = decode_arguments(response)?;
             if api::agent_ref(screen.reference.clone()) != *reference {
-                return Err(ErrorBody::refused("the machine reported a different agent"));
+                return Err(ErrorBody::refused("The machine reported a different agent"));
             }
             screen.address = self.agent_address(reference)?;
             return Ok(value_of(screen));
@@ -1109,7 +1118,7 @@ impl Daemon {
         label: &mut AgentLabel,
     ) -> Result<(), ErrorBody> {
         if label.reference != *reference {
-            return Err(ErrorBody::refused("the machine reported a different agent"));
+            return Err(ErrorBody::refused("The machine reported a different agent"));
         }
         label.address = self.agent_address(reference)?;
         Ok(())
@@ -1433,7 +1442,10 @@ impl Daemon {
         let facts = tokio::time::timeout(INSPECT_TIMEOUT, inspected)
             .await
             .map_err(|_| {
-                ErrorBody::new(Reason::Unavailable, "the agent did not answer inspection")
+                ErrorBody::new(
+                    Reason::Unavailable,
+                    "The agent did not respond to inspection",
+                )
             })?
             .map_err(|_| actor_stopped(agent))?;
         // DAPI-17: the name the agent's record holds, for every caller.
@@ -1523,7 +1535,7 @@ impl Daemon {
         if typing_bytes.unwrap_or_else(|| input.most_bytes(None)) > MAX_INPUT_BYTES {
             return Err(ErrorBody::new(
                 Reason::CapacityExceeded,
-                "input is limited to 1 MiB a call",
+                "Input is limited to 1 MiB per call",
             ));
         }
         let wait = match when_full {
@@ -1802,7 +1814,7 @@ pub(crate) fn terminal_colors(
             })
             .map(Some)
         }
-        Some(_) => Err(ErrorBody::refused("only an editor sets terminal colors")),
+        Some(_) => Err(ErrorBody::refused("Only an editor sets terminal colors")),
         None => Ok(None),
     }
 }
@@ -1871,7 +1883,7 @@ fn input_of(
 
 pub(crate) fn check_size(cols: u16, rows: u16) -> Result<(), ErrorBody> {
     if cols < 2 || rows < 1 {
-        let message = "terminal size must be at least 2 columns and 1 row";
+        let message = "Terminal size must be at least 2 columns and 1 row";
         return Err(ErrorBody::invalid_argument(message));
     }
     Ok(())
@@ -1894,7 +1906,7 @@ fn start_folder(
     };
     if !Path::new(&folder).is_absolute() {
         return Err(ErrorBody::invalid_argument(format!(
-            "the folder must be an absolute path, not {folder}"
+            "folder must be an absolute path; received {folder}"
         )));
     }
     Ok(folder)
@@ -1925,12 +1937,15 @@ fn start_folders_default_only_when_omitted() {
 
 pub(crate) fn not_listed(id: &str) -> ErrorBody {
     facade_base::service::mark_for_test("refused-mcp-hello");
-    let message = format!("{id}, the agent this client acts for, is not listed");
+    let message = format!("The agent this client acts for, {id}, is not listed");
     ErrorBody::new(Reason::NotFound, message)
 }
 
 pub(crate) fn actor_stopped(agent: &AgentHandle) -> ErrorBody {
-    let message = format!("agent {} is unavailable: its actor stopped", agent.id());
+    let message = format!(
+        "Agent {} is unavailable: its internal actor stopped",
+        agent.id()
+    );
     ErrorBody::new(Reason::Unavailable, message)
 }
 

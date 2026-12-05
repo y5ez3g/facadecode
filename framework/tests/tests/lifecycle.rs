@@ -283,7 +283,7 @@ fn unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit() {
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("fresh Terminal connection")),
+            .is_some_and(|message| message.contains("new Terminal connection")),
         "{refused}"
     );
 

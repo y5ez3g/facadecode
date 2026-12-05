@@ -118,7 +118,7 @@ fn agent_label(
 #[test]
 fn shell_14_pending_stop_requires_a_resolved_number() {
     let agent = agent_label("a3", "laptop", "Painter", "idle", true);
-    let busy = "agent a3 is running or already resuming";
+    let busy = "Agent a3 is running or already resuming";
     let render = |input: &str, pending: Option<bool>| {
         let mut details = json!({ "agents": [agent] });
         if let Some(pending) = pending {
@@ -184,7 +184,8 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
             sleeping.into()
         )),
         "error: No agent or guest matches \"Later\".\nssh-us is sleeping and was not searched; use \
-         Later@ssh-us, or run 'facade resume' to list the agents you can resume there."
+         Later@ssh-us to target it, or run 'facade resume' to list resumable agents and sessions \
+         there."
     );
     let unreachable = refusal(
         "not_found",
@@ -383,7 +384,7 @@ fn a_reply_timeout_names_the_message_by_its_machine() {
 fn a_settings_file_that_cannot_be_used_gets_the_fix_tip() {
     let said = words(&refused(
         "configuration_invalid",
-        "/home/you/.facade/facade.json:3:7: expected a string; nothing was done",
+        "/home/you/.facade/facade.json:3:7: expected a string; the request was not executed",
     ));
     assert_eq!(
         said,
@@ -575,9 +576,9 @@ fn an_unsearched_machine_reads_as_the_daemon_says_it() {
 /// they say that nothing was installed and what installs it.
 #[test]
 fn a_query_without_an_installation_says_what_installs_it() {
-    let missing = "Facade Framework is not installed on sshlab@staging, and nothing was installed. \
-                   Starting an agent there over a direct connection installs it, as does adding \
-                   the machine directly with 'facade machine add'.";
+    let missing = "Facade Framework is not installed on sshlab@staging; nothing was installed. \
+                   Start an agent there over a direct connection, or use the CLI command \
+                   'facade machine add' to install it.";
     for command in ["list", "resume"] {
         let refused = refusal(
             "not_found",

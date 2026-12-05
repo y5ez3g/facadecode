@@ -244,7 +244,7 @@ impl Daemon {
                 id,
                 ErrorBody::new(
                     Reason::Unavailable,
-                    "the selected machine is no longer connected",
+                    "The selected machine is no longer connected",
                 ),
             ));
         }
@@ -344,7 +344,7 @@ impl Daemon {
                 id.clone(),
                 Err(ErrorBody::new(
                     Reason::Unavailable,
-                    "the machine did not answer within the call's time",
+                    "The machine did not respond before the request deadline",
                 )),
             );
         }
@@ -384,7 +384,7 @@ impl Daemon {
                     } else {
                         result.state = MachineState::Unreachable;
                         result.error =
-                            Some("the machine disconnected before it could be queried".into());
+                            Some("The machine disconnected before it could be queried".into());
                     }
                 }
                 result
@@ -614,7 +614,7 @@ impl Daemon {
         }
         let mut error = ErrorBody::new(
             Reason::Unavailable,
-            "The original start's outcome is unknown. Check the destination's agent list before repeating it.",
+            "The original start result is unknown. Check the destination's agent list before starting another agent.",
         );
         error.data.unavailable = Some(Unavailable {
             execution: ExecutionOutcome::OutcomeUnknown,
@@ -706,7 +706,7 @@ impl Daemon {
                                 WatchChange::Change(value) => Ok(value),
                                 WatchChange::Ended(error) => Err(error),
                                 WatchChange::Disconnect => {
-                                    Err(api::error("unavailable", "the watch fell behind"))
+                                    Err(api::error("unavailable", "The subscription fell behind"))
                                 }
                             };
                             let ended = change.is_err();
@@ -856,7 +856,7 @@ fn unanswered_lookup(machines: &[MachineQueryResult]) -> Option<ErrorBody> {
     let mut error = ErrorBody::new(
         Reason::Unavailable,
         format!(
-            "could not finish the lookup on {}",
+            "Could not complete the lookup on {}",
             unanswered
                 .iter()
                 .map(|machine| machine.name.as_str())
@@ -937,7 +937,7 @@ pub(crate) fn machine_query_failure(error: &ErrorBody) -> MachineQueryStatus {
 pub(crate) fn require_person(caller: &Caller) -> Result<(), ErrorBody> {
     if matches!(caller, Caller::Agent { .. }) {
         Err(ErrorBody::refused(
-            "only a person can change machine connections",
+            "Only a person can change machine connections",
         ))
     } else {
         Ok(())
@@ -1217,10 +1217,10 @@ mod tests {
             ssh_error: None,
             error: None,
         };
-        let not_found = || ErrorBody::new(Reason::NotFound, "no agent \"Later\" was found");
+        let not_found = || ErrorBody::new(Reason::NotFound, "No agent \"Later\" was found");
         let awake = [row("devbox", MachineState::Online)];
         let error = name_unsearched(not_found(), "Later", &awake);
-        assert_eq!(error.message, "no agent \"Later\" was found");
+        assert_eq!(error.message, "No agent \"Later\" was found");
         assert!(error.data.machines.is_empty());
 
         let one = [
@@ -1230,8 +1230,9 @@ mod tests {
         let error = name_unsearched(not_found(), "Later", &one);
         assert_eq!(
             error.message,
-            "no agent \"Later\" was found. ssh-us is sleeping and was not searched; use \
-             Later@ssh-us, or run 'facade resume' to list the agents you can resume there"
+            "No agent \"Later\" was found. ssh-us is sleeping and was not searched; use \
+             Later@ssh-us to target it, or run 'facade resume' to list resumable agents and \
+             sessions there"
         );
         assert_eq!(error.data.machines.len(), 1);
 
@@ -1243,9 +1244,9 @@ mod tests {
         let error = name_unsearched(not_found(), "Later", &three);
         assert!(
             error.message.ends_with(
-                "ssh-us, ssh-eu and ssh-asia are sleeping and were not searched; use an address \
-                 such as Later@ssh-us, or run 'facade resume' to list the agents you can resume \
-                 there"
+                "ssh-us, ssh-eu and ssh-asia are sleeping and were not searched; use a \
+                 machine-qualified address, e.g. Later@ssh-us, or run 'facade resume' to list \
+                 resumable agents and sessions there"
             ),
             "{}",
             error.message
@@ -1256,7 +1257,7 @@ mod tests {
         let error = name_unsearched(not_found(), "us-pi", &[relayed]);
         assert_eq!(
             error.message,
-            "no agent \"Later\" was found. ssh-us could not be searched: Could not reach \
+            "No agent \"Later\" was found. ssh-us could not be searched: Could not reach \
              laptop: it is not connected"
         );
         assert_eq!(error.data.machines.len(), 1);
@@ -1271,9 +1272,9 @@ mod tests {
             error.message
         );
 
-        let refused = ErrorBody::new(Reason::Refused, "that agent is outside your creation tree");
+        let refused = ErrorBody::new(Reason::Refused, "That agent is outside your creation tree");
         let error = name_unsearched(refused, "Later", &one);
-        assert_eq!(error.message, "that agent is outside your creation tree");
+        assert_eq!(error.message, "That agent is outside your creation tree");
     }
 
     /// The queries that wake: a person's status, CLI listing and resume, and a model's list of
@@ -1322,7 +1323,7 @@ mod tests {
                     .into(),
             ),
         };
-        let not_found = ErrorBody::new(Reason::NotFound, "no agent \"mix-eu\" was found");
+        let not_found = ErrorBody::new(Reason::NotFound, "No agent \"mix-eu\" was found");
         let wire = api::project_error(name_unsearched(not_found, "mix-eu", &[newer]));
         assert_eq!(wire.data.reason, "not_found");
         let machines = &wire.data.details.as_ref().expect("details")["machines"];

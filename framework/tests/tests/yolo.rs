@@ -260,8 +260,8 @@ fn a_run_with_yolo_off_starts_its_children_with_yolo_off() {
     .unwrap();
     assert!(
         notes.iter().any(|note| note
-            == "Kept YOLO off for this run, though this machine's setting is on, because the \
-                agent that started it has YOLO off."),
+            == "YOLO is off for this run because the agent that started it has YOLO off, \
+                overriding this machine's setting."),
         "{notes:?}"
     );
     let bea_init = McpTestClient::open(&home, bea_id).initialized();

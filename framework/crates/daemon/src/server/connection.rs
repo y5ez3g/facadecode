@@ -288,7 +288,7 @@ impl<S: Service> Connection<S> {
             return Next::Read;
         }
         let Some(client) = self.client.clone() else {
-            let refused = ErrorBody::invalid_argument("send hello first");
+            let refused = ErrorBody::invalid_argument("Send hello before other requests");
             self.outbox.answer(id, Err(refused)).await;
             return Next::Read;
         };
@@ -312,7 +312,8 @@ impl<S: Service> Connection<S> {
             // The client's answer to `closing`: it sends nothing more.
             methods::CLOSING => {
                 if id.is_some() {
-                    let error = ErrorBody::invalid_argument("closing is a notification");
+                    let error =
+                        ErrorBody::invalid_argument("closing must be sent as a notification");
                     self.outbox.answer(id, Err(error)).await;
                     return Next::Read;
                 }
@@ -321,8 +322,8 @@ impl<S: Service> Connection<S> {
             }
             other => {
                 let message = format!(
-                    "unknown method {other}; daemon protocol methods are hello, call, watch, \
-                     unwatch, and cancel"
+                    "Unknown method {other}; daemon protocol methods: hello, call, watch, \
+                     unwatch, cancel"
                 );
                 self.outbox
                     .answer(id, Err(ErrorBody::method_not_found(message)))
@@ -346,7 +347,7 @@ impl<S: Service> Connection<S> {
         if hello.kind == ClientKind::Mcp {
             let refused = operation_error(
                 "refused",
-                "an internal MCP connection requires a verified actor",
+                "An internal MCP connection requires a verified actor",
             );
             self.outbox.answer(Some(id), Err(refused)).await;
             return Next::End;
@@ -487,7 +488,7 @@ impl<S: Service> Connection<S> {
             }
             _ => Err(operation_error(
                 "refused",
-                "a dedicated Shell Attach connection accepts only raw input to its exact target and resize of its own watch",
+                "A dedicated Shell Attach connection accepts raw input only for its target and resize only for its own watch",
             )),
         }
     }
@@ -635,7 +636,7 @@ impl<S: Service> Connection<S> {
         if self.shell_attach.is_some() {
             return Err(operation_error(
                 "refused",
-                "a dedicated Shell Attach connection accepts only one watch",
+                "A dedicated Shell Attach connection accepts only one watch",
             ));
         }
         let watch = decode_watch(decode_arguments::<WatchParams>(params)?, client.kind)?;
@@ -648,7 +649,7 @@ impl<S: Service> Connection<S> {
         if topic == AttachShellTopic::NAME && !first_operation {
             return Err(operation_error(
                 "refused",
-                "open a fresh Terminal connection and request attach.shell first after hello",
+                "Open a new Terminal connection and send attach.shell immediately after hello",
             ));
         }
         if let Some(refused) = self.service.draining() {
@@ -726,7 +727,7 @@ impl<S: Service> Connection<S> {
         let not_found = || {
             operation_error(
                 "not_found",
-                format!("no active attach watch {watch} on this connection"),
+                format!("No active attach watch {watch} on this connection"),
             )
         };
         let watching = self
@@ -757,7 +758,7 @@ impl<S: Service> Connection<S> {
     async fn unwatch(&mut self, client: &Client, params: Value) -> Result<Value, ErrorBody> {
         let UnwatchParams { watch } = decode_arguments(params)?;
         let Some(watching) = self.watches.remove(&watch) else {
-            let message = format!("no watch {watch} on this connection");
+            let message = format!("No watch {watch} on this connection");
             return Err(operation_error("not_found", message));
         };
         Self::end(&self.service, client, watching).await;
@@ -827,7 +828,7 @@ fn is_attach(topic: &str) -> bool {
 pub(super) fn shell_ended() -> ErrorBody {
     operation_error(
         "ended",
-        "the terminal of this Shell Attach watch has exited",
+        "The terminal of this Shell Attach watch has exited",
     )
 }
 
@@ -862,7 +863,7 @@ fn supervise_shell_exit(
 fn foreground_requires_machine() -> ErrorBody {
     operation_error(
         "refused",
-        "only a machine hello can request foreground activity",
+        "Only a machine hello can request foreground activity",
     )
 }
 

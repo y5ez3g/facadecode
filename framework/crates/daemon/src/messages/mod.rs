@@ -540,7 +540,7 @@ impl Messages {
     ) -> Result<Option<Posted>, ErrorBody> {
         if message.to != recipient.agent_id {
             return Err(ErrorBody::invalid_argument(
-                "the start result names a different recipient",
+                "The start result names a different recipient",
             ));
         }
         let mut open = self.deliveries.lock();

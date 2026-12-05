@@ -33,11 +33,10 @@ use crate::store::{CleanupProgress, DraftDigest, DraftProof};
 const MAX_SUBMISSIONS: u8 = 3;
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
-const KNOWN_KEYS: &str = "keys are Enter (or Return), Escape (or Esc), Tab, Shift+Tab, Backspace, \
-                          Delete, Up, Down, Left, Right (or ArrowUp, \
-                          ArrowDown, ArrowLeft, ArrowRight), Home, End, PageUp, PageDown, Space, \
-                          and Ctrl+A to Ctrl+Z, in any letter case, or any one \
-                          character other than a control character";
+const KNOWN_KEYS: &str = "Supported keys: Enter (Return), Escape (Esc), Tab, Shift+Tab, Backspace, \
+                          Delete, Up, Down, Left, Right (ArrowUp, ArrowDown, ArrowLeft, \
+                          ArrowRight), Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z, or \
+                          one non-control Unicode character. Key names are case-insensitive";
 
 /// Terminal modes and compose controls sampled by the actor.
 #[derive(Clone, Copy, Debug, Default)]
@@ -161,7 +160,9 @@ impl Typing {
     ) -> Result<(Typing, TypingAnswer), String> {
         Self::validate_text(&text)?;
         if text.is_empty() && !enter {
-            return Err("text is empty and enter is false: there is nothing to type".into());
+            return Err(
+                "text is empty and enter is false; provide text or set enter to true".into(),
+            );
         }
         let submission = if enter && !text.is_empty() {
             Some(Box::new(Submission {
@@ -186,7 +187,7 @@ impl Typing {
     /// Resolves names into ordered keys synchronously, without locks.
     pub(crate) fn keys(names: &[String]) -> Result<(Typing, TypingAnswer), String> {
         if names.is_empty() {
-            return Err("keys is empty; give at least one key".into());
+            return Err("keys is empty; provide at least one key".into());
         }
         let mut strokes = VecDeque::new();
         let mut unknown = Vec::new();
@@ -200,7 +201,7 @@ impl Typing {
             Ok(Self::new(strokes, CallKind::Keys(names.len())))
         } else {
             Err(format!(
-                "unknown keys: {}; {KNOWN_KEYS}",
+                "Unknown keys: {}; {KNOWN_KEYS}",
                 unknown.join(", ")
             ))
         }
@@ -209,7 +210,7 @@ impl Typing {
     /// Validates the complete ordered batch before it can be queued.
     pub(crate) fn sequence(steps: Vec<InputStep>) -> Result<(Typing, TypingAnswer), String> {
         if steps.is_empty() {
-            return Err("Sequence is empty. Give at least one step.".into());
+            return Err("sequence is empty; provide at least one step".into());
         }
         let total = steps.len();
         let mut strokes = VecDeque::new();
@@ -240,7 +241,7 @@ impl Typing {
         }
         if keys > MAX_KEYS {
             return Err(format!(
-                "sequence allows at most {MAX_KEYS} keys, got {keys}"
+                "sequence accepts at most {MAX_KEYS} keys; received {keys}"
             ));
         }
         let (call, reply) = Self::new(strokes, CallKind::Sequence(total));
@@ -249,7 +250,7 @@ impl Typing {
         let bytes = call.most_bytes(None);
         if bytes > MAX_INPUT_BYTES {
             return Err(format!(
-                "sequence uses {bytes} input bytes; the limit is {MAX_INPUT_BYTES}"
+                "sequence uses {bytes} input bytes; maximum: {MAX_INPUT_BYTES}"
             ));
         }
         Ok((call, reply))
@@ -276,7 +277,7 @@ impl Typing {
     fn validate_text(text: &str) -> Result<(), String> {
         match first_control(text) {
             Some(problem) => Err(format!(
-                "{problem}; send Escape and other control keys as keys"
+                "{problem}; pass Escape and other control keys as keys, not text"
             )),
             None => Ok(()),
         }
@@ -330,7 +331,10 @@ impl Typing {
                 let (detail, written) = if done == 0 {
                     ("part of the text was typed", TextWritten::Partial)
                 } else {
-                    ("the text was typed but not its Enter", TextWritten::Full)
+                    (
+                        "the text was typed, but Enter was not pressed",
+                        TextWritten::Full,
+                    )
                 };
                 let mut error = interrupted(detail);
                 error.data.enter_written = Some(false);
@@ -339,7 +343,7 @@ impl Typing {
             }
             CallKind::Keys(total) => {
                 let detail = if partial {
-                    format!("{done} of {total} keys and part of the next were pressed")
+                    format!("{done} of {total} keys were pressed, plus part of the next key")
                 } else {
                     format!("{done} of {total} keys were pressed")
                 };
@@ -349,9 +353,9 @@ impl Typing {
             }
             CallKind::Sequence(total) => {
                 let detail = if partial {
-                    format!("{done} of {total} sequence steps were written, plus part of the next")
+                    format!("{done} of {total} input steps were written, plus part of the next")
                 } else {
-                    format!("{done} of {total} sequence steps were written")
+                    format!("{done} of {total} input steps were written")
                 };
                 ErrorBody::new(Reason::PartialInput, format!("{why}. {detail}."))
             }
@@ -1126,7 +1130,8 @@ impl Typist {
         {
             let info = &mut reading.info;
             info.state = InputState::Unknown;
-            info.evidence.push_str(", awaiting probe restoration");
+            info.evidence
+                .push_str(", waiting for the input to be restored after probing");
             return reading;
         }
         let verdict = reading
@@ -1142,7 +1147,7 @@ impl Typist {
         BoxReading {
             info: InputInfo {
                 state,
-                evidence: format!("{}; a probe found it {what}", reading.info.evidence),
+                evidence: format!("{}; a probe identified it as {what}", reading.info.evidence),
                 ..reading.info
             },
             unsure: false,
@@ -4118,7 +4123,7 @@ mod tests {
         let escape = Typing::text("ab\u{1b}[A".into(), false, Sender::person()).unwrap_err();
         assert!(
             escape.starts_with("text contains the control character U+001B at character 3;")
-                && escape.ends_with("as keys"),
+                && escape.ends_with("as keys, not text"),
             "{escape}"
         );
         assert!(
@@ -4129,7 +4134,7 @@ mod tests {
         );
         assert_eq!(
             Typing::text(String::new(), false, Sender::person()).unwrap_err(),
-            "text is empty and enter is false: there is nothing to type"
+            "text is empty and enter is false; provide text or set enter to true"
         );
         let (enter_alone, _) = Typing::text(String::new(), true, Sender::person()).unwrap();
         assert!(
@@ -4138,11 +4143,11 @@ mod tests {
         );
         assert_eq!(
             Typing::keys(&[]).unwrap_err(),
-            "keys is empty; give at least one key"
+            "keys is empty; provide at least one key"
         );
         let unknown = Typing::keys(&names(&["Esc", "F13", "yes"])).unwrap_err();
         assert!(
-            unknown.starts_with("unknown keys: \"F13\", \"yes\"; keys are Enter (or Return)"),
+            unknown.starts_with("Unknown keys: \"F13\", \"yes\"; Supported keys: Enter (Return)"),
             "{unknown}"
         );
     }
@@ -4451,11 +4456,17 @@ mod tests {
         );
         assert_eq!(
             stopped(text(), 0, 0),
-            failed("the text was typed but not its Enter", TextWritten::Full)
+            failed(
+                "the text was typed, but Enter was not pressed",
+                TextWritten::Full
+            )
         );
         assert_eq!(
             stopped(text(), 1, 1),
-            failed("the text was typed but not its Enter", TextWritten::Full)
+            failed(
+                "the text was typed, but Enter was not pressed",
+                TextWritten::Full
+            )
         );
         assert_eq!(stopped(text(), 1, 0), Ok(()));
         // Up and Escape go together, then Down and Enter after the pause.
@@ -4466,7 +4477,7 @@ mod tests {
         );
         assert_eq!(
             stopped(keys(), 0, 2),
-            pressed("0 of 4 keys and part of the next were pressed", 0)
+            pressed("0 of 4 keys were pressed, plus part of the next key", 0)
         );
         assert_eq!(
             stopped(keys(), 0, 1),

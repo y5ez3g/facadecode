@@ -1137,7 +1137,7 @@ impl Peer {
             }
             None => Err(wire::io_error(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "the request timed out while writing its machine frame",
+                "The request timed out while writing its machine frame",
             ))),
         }
     }
