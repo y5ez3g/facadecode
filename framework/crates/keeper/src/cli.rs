@@ -170,7 +170,7 @@ impl Cli {
             Err(err) => {
                 log(
                     "warn",
-                    &format!("{agent} ({}): cannot watch its end: {err}", process.pid),
+                    &format!("Cannot watch {agent}'s CLI ({}): {err}", process.pid),
                 );
                 Tie::Blind
             }

@@ -109,7 +109,7 @@ impl Keeper {
             },
             AdmittedRequest::Unknown(_) if has_terminal => Err(runtime::unexpected_terminal()),
             AdmittedRequest::Unknown(method) => Err(ErrorBody::method_not_found(format!(
-                "unknown method {method}; keeper protocol methods are hello and call"
+                "Unknown method {method}; keeper protocol methods: hello, call"
             ))),
         }
     }
