@@ -318,8 +318,8 @@ impl Entries {
             return;
         }
         let warning = format!(
-            "Could not restore the project configuration at {}: {error}. \
-             The original is saved in {}; copy it back to restore it.",
+            "Could not restore the project configuration at {}: {error}. The original is saved at \
+             {}. Please copy it back to restore the configuration.",
             file.display(),
             backup.display(),
         );
@@ -432,7 +432,7 @@ fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<S
     let before = match fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+        Err(error) => return Err(format!("Could not read {}: {error}", file.display())),
     };
     let text = entry.add(file, before.as_deref())?;
     Ok((before, text))

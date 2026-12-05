@@ -201,7 +201,7 @@ impl Preparation {
         if let facade_rules::Tools::NotGiven(why) = &tools {
             let why = redacted(why, credential);
             notes.push(format!(
-                "Could not give this run Facade's tools because {why}."
+                "Could not configure Facade Framework tools for this run: {why}."
             ));
         }
         let mut launch = StartCommand::from_words(command, request.cwd.to_owned());
@@ -217,9 +217,9 @@ impl Preparation {
             None => captures.then_some(new_session.as_deref()),
         };
         if session.is_some() {
-            notes.push(format!("Wrote {} in the run's private folder to track the native conversation. Facade removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
+            notes.push(format!("Wrote {} in this run's private folder to track the CLI session. Facade Framework removes it when the agent resumes or is removed.", facade_rules::SESSION_FILE));
         }
-        notes.push(format!("Wrote {} in the run's private folder for status. Facade removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
+        notes.push(format!("Wrote {} in this run's private folder to record the launch notes. Facade Framework removes it when the agent resumes or is removed.", folder::LAUNCH_NOTES));
         contents.push((
             folder::LAUNCH_NOTES.into(),
             serde_json::to_string(&notes).expect("launch notes are strings"),
@@ -588,7 +588,7 @@ mod tests {
         assert!(!preparation.hold_entry("a1", &cwd, &entry));
         let notes = folder::launch_notes(&run).join("\n");
         assert!(
-            notes.contains("Could not give this run Facade's tools"),
+            notes.contains("Could not configure Facade Framework tools for this run"),
             "{notes}"
         );
         assert!(
@@ -696,7 +696,7 @@ mod tests {
         let notes = folder::launch_notes(&run);
         assert!(
             notes.iter().any(|note| note
-                .starts_with("Could not give this run Facade's tools because ")
+                .starts_with("Could not configure Facade Framework tools for this run: ")
                 && note.contains("is a symbolic link")),
             "{notes:?}"
         );

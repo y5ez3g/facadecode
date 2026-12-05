@@ -116,7 +116,7 @@ fn a_full_start_queue_only_notifies_the_shell_request_and_refuses_mcp() {
     assert_eq!(refused["reason"], "unavailable");
     assert_eq!(
         refused["message"],
-        "This machine is already starting 2 agents. No agent was started; try again when one of them has started.",
+        "This machine is already starting 2 agents. No agent was started.\nTry again after one of them finishes starting.",
         "{refused}"
     );
     assert!(home.listed_agent("refused-model").is_none());

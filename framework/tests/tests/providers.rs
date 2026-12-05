@@ -1085,13 +1085,13 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     assert_ne!(restarted_pid, previous_pid);
     let copy = backup.with_extension("original");
     let prefix = "Could not restore the project configuration at ";
-    let instruction = "; copy it back to restore it.";
+    let instruction = ". Please copy it back to restore the configuration.";
     let diagnostics = stderr(&retried);
     let (warning, (failure, reported_copy)) = diagnostics
         .lines()
         .find_map(|line| {
             let body = line.strip_prefix(prefix)?.strip_suffix(instruction)?;
-            Some((line, body.split_once(". The original is saved in ")?))
+            Some((line, body.split_once(". The original is saved at ")?))
         })
         .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
     let (reported_config, reason) = failure.split_once(": ").unwrap();

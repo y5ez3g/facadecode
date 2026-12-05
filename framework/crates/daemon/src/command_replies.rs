@@ -45,7 +45,7 @@ impl CommandReplies {
         let mut waiting = self.0.lock().unwrap();
         let Entry::Vacant(entry) = waiting.entry(request_id.to_owned()) else {
             return Err(ErrorBody::invalid_argument(
-                "this command-line request ID is already in use",
+                "This command-line request ID is already in use",
             ));
         };
         let (answer, reply) = oneshot::channel();
@@ -78,7 +78,7 @@ impl CommandReplies {
             || answer.reference == answer.original
         {
             return Err(ErrorBody::invalid_argument(
-                "the original and reply must be distinct messages on the replying agent's machine",
+                "The original message and the reply must be different messages on the replying agent's machine",
             ));
         }
         let mut waiting = self.0.lock().unwrap();
@@ -87,7 +87,7 @@ impl CommandReplies {
             .ok_or_else(|| ended(&answer.original))?;
         if &waiter.recipient != sender {
             return Err(ErrorBody::refused(
-                "only the original recipient can answer the command line",
+                "Only the original recipient can reply to the command line",
             ));
         }
         if waiter.until <= Instant::now() || waiter.cancel.is_requested() {
