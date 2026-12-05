@@ -252,8 +252,13 @@ fn grok_records_and_resumes_the_session_its_words_name() {
 #[test]
 fn grok_refuses_a_start_that_does_not_name_its_session() {
     let home = TestHome::new("own-grok-refused");
-    let entry =
-        json!({ "clis": { "grok": { "type": "grok", "program": test_binaries().fakecli } } });
+    let clis: serde_json::Map<_, _> = facade_rules::rules()
+        .expect("the built-in CLI rules")
+        .iter()
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    let mut entry = json!({ "clis": clis });
+    entry["clis"]["grok"] = json!({ "type": "grok", "program": test_binaries().fakecli });
     std::fs::write(home.path.join("facade.json"), entry.to_string()).unwrap();
     let args = home.folder().join("launch.args");
     let output = home
@@ -264,14 +269,11 @@ fn grok_refuses_a_start_that_does_not_name_its_session() {
         .output()
         .unwrap();
     assert!(!output.status.success(), "{}", stdout(&output));
-    assert!(
-        stderr(&output).contains(
-            "Grok Build does not tell Facade which session --continue opens, so Facade could \
-             not resume this agent. Name the session with --resume <session ID>, or run \
-             'facade resume' to pick a saved session."
-        ),
-        "{}",
-        stderr(&output)
+    assert_eq!(
+        stderr(&output),
+        "Error: Grok Build does not report which session --continue opens, so Facade Framework \
+         could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, or \
+         run 'facade resume' to choose a saved session.\n"
     );
     assert!(!args.exists());
 }

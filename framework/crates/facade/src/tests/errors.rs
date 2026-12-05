@@ -478,6 +478,24 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
     );
 }
 
+/// LIFE-48: the Shell renders the session refusal with one Error prefix and a separate Tip.
+#[test]
+fn a_start_s_unnamed_session_refusal_separates_the_shell_tip() {
+    let message = "Grok Build does not report which session --continue opens, so Facade Framework \
+                   could not resume this agent. Use '--resume <session ID>' to name the session, \
+                   or run 'facade resume' to choose a saved session.";
+    for machine in [None, Some("devbox")] {
+        let error = start_failed("grok", machine, None, refused("invalid_argument", message));
+        assert_eq!(
+            words(&error),
+            "Error: Grok Build does not report which session --continue opens, so Facade Framework \
+             could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, \
+             or run 'facade resume' to choose a saved session."
+        );
+        assert_eq!(exit_code(&error), 1);
+    }
+}
+
 /// A start's missing program comes from `program_not_on_path`, not from the words around it; where
 /// the machine read PATH from the login shell, the file to change follows it.
 #[test]
