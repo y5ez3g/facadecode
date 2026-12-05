@@ -192,6 +192,17 @@ fn keeper_v1_native_fixture() {
     assert_eq!(error_reason(&duplicate), "invalid_argument", "{duplicate}");
     assert!(resource.is_none());
 
+    let (unknown, resource) = wire.request("unknown", json!({}), None);
+    assert_eq!(
+        unknown["error"],
+        json!({
+            "code": -32601,
+            "message": "Unknown method unknown; keeper protocol methods: hello, call",
+            "data": { "reason": "invalid_argument" },
+        })
+    );
+    assert!(resource.is_none());
+
     let program = home.command(&test_binaries().fakecli);
     let env: BTreeMap<_, _> = program
         .get_envs()
