@@ -10,8 +10,8 @@ use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use facade_base::api_v1::Size;
@@ -37,8 +37,8 @@ use tokio::time::Instant;
 use super::glyph::Glyph;
 use super::input_gate::InputGate;
 use super::person::{
-    ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN, HeldEnter, KeyOffset, PersonInput,
-    PersonKeys, Submitting,
+    ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN, HeldEnter, KeyOffset, MAX_ENTER_HELD,
+    PersonInput, PersonKeys, Submitting,
 };
 use super::readiness::{Press, Readiness, StartView};
 use super::screen::LoggedScreen;
@@ -267,6 +267,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         settling: None,
         drawn_at: None,
         input_drawn_at: None,
+        held_frame_since: None,
         delivery_frames: DeliveryFrames::default(),
         redraw_nudge: None,
         cleanup_frame_after_drain: false,
@@ -586,6 +587,8 @@ struct Actor {
     drawn_at: Option<Instant>,
     /// When CLI output last drew on the input cursor's row.
     input_drawn_at: Option<Instant>,
+    /// MSG-52. Since when the screen holds back a frame the CLI may still be drawing.
+    held_frame_since: Option<Instant>,
     delivery_frames: DeliveryFrames,
     redraw_nudge: Option<RedrawNudge>,
     /// A recovered cleanup observes paint only after the output already readable has been read.
@@ -770,6 +773,18 @@ impl Actor {
             {
                 let _ = reply.send(());
             }
+            // MSG-52. Nothing is written while the screen holds back a frame: what decided the
+            // write sees that frame first.
+            // MSG-52. Input waits for the held frame, but replies to the CLI's terminal queries
+            // go out at once: the CLI may wait for them before it draws the rest.
+            if self.held_frame_since.is_some()
+                && (self.terminal.queues_more_than_reports()
+                    || (self.pending_tool_write.is_some() && self.tool_write_can_issue()))
+            {
+                self.settle_frame();
+            }
+            let holds = self.held_frame_since.is_some();
+            let settle_at = self.frame_settle_at();
             let full = self.screen().is_full();
             let sync_at = self
                 .screen()
@@ -788,7 +803,7 @@ impl Actor {
                 Some(RedrawNudge::Restart(until)) => until,
                 _ => None,
             };
-            let can_issue = self.delivery_can_issue();
+            let can_issue = self.delivery_can_issue() && !holds;
             let can_write_tool = self.tool_write_can_issue();
             let protects_draft = self.typist.guards_current_delivery();
             let waiting = self.screen().checkpoint_waiting();
@@ -829,16 +844,21 @@ impl Actor {
                 _ = sleep_until(self.startup_at), if self.startup_at.is_some() => {
                     self.state_changed = true;
                 }
-                _ = sleep_until(reply_at), if reply_at.is_some() => self.finish_escape(Instant::now()),
+                _ = sleep_until(reply_at), if reply_at.is_some() => {
+                    self.settle_frame();
+                    self.finish_escape(Instant::now());
+                }
                 // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
                 slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
                 event = self.terminal.ready_with_input(wait, input, |action| update_write_fence(&mut self.typist, action)) => self.take_terminal(event),
+                // MSG-52. Output that is ready continues the held frame before it is seen.
+                _ = sleep_until(settle_at), if settle_at.is_some() => self.settle_frame(),
                 Ok(()) = self.links.tools_connections.changed() => {
                     self.state_changed = true;
                 }
-                _ = sleep_until(self.typist_at), if self.typist_at.is_some() => self.type_next(),
+                _ = sleep_until(self.typist_at), if self.typist_at.is_some() && !holds => self.type_next(),
                 // The start's steps read the screen, which a quiet agent reads no more.
-                _ = sleep_until(self.ready_at), if self.ready_at.is_some() && !self.quiet => {
+                _ = sleep_until(self.ready_at), if self.ready_at.is_some() && !self.quiet && !holds => {
                     self.step_start();
                     self.type_next();
                 }
@@ -855,13 +875,13 @@ impl Actor {
                 }
                 _ = sleep_until(self.publish_at), if self.publish_at.is_some() => self.publish_now(),
                 _ = sleep_until(self.catch_up_at), if self.catch_up_at.is_some() => self.catch_up(),
-                _ = sleep_until(self.screen_status_at), if self.screen_status_at.is_some() => {
+                _ = sleep_until(self.screen_status_at), if self.screen_status_at.is_some() && !holds => {
                     self.read_screen_status();
                 }
                 _ = sleep_until(self.state_at), if self.state_at.is_some() => {
                     self.state_changed = true;
                 }
-                _ = sleep_until(enter_at), if enter_at.is_some() => self.follow_enter(),
+                _ = sleep_until(enter_at), if enter_at.is_some() && !holds => self.follow_enter(),
                 // What this turn ends with lets the held input go.
                 _ = sleep_until(held_at), if held_at.is_some() => {}
             }
@@ -1052,6 +1072,14 @@ impl Actor {
 
     /// Answers one command. False once the actor is done.
     async fn take_command(&mut self, command: AgentCommand) -> bool {
+        // MSG-52. A command may write or change what the frame's readers know, so they see the
+        // frame the screen holds back first. Reading the screen or the actor changes neither.
+        if !matches!(
+            command,
+            AgentCommand::ReadScreen { .. } | AgentCommand::Inspect { .. }
+        ) {
+            self.settle_frame();
+        }
         match command {
             AgentCommand::WriteInput { input, run, reply } => {
                 let _ = reply.send(self.take_input(input, run));
@@ -1539,6 +1567,8 @@ impl Actor {
 
     /// Applies a resize or leaves it for the checkpoint writer to make room.
     fn take_size(&mut self, request: SizeRequest) {
+        // MSG-52. The frame the screen holds back is seen at the size it was drawn for.
+        self.settle_frame();
         if !self.can_resize() {
             return;
         }
@@ -1626,6 +1656,13 @@ impl Actor {
 
     /// What the terminal did.
     fn take_terminal(&mut self, event: TerminalEvent) {
+        // MSG-52. A closed or failed terminal sends no more of the frame the screen holds back.
+        if matches!(
+            event,
+            TerminalEvent::Closed { .. } | TerminalEvent::ReadFailed(_)
+        ) {
+            self.settle_frame();
+        }
         match event {
             TerminalEvent::Read => self.take_output(),
             TerminalEvent::Closed { checking_delivery } => {
@@ -1767,7 +1804,57 @@ impl Actor {
             facade_base::perf_mark!("c4.cli.output", self.id, self.run);
         }
         self.apply_output();
+        // MSG-52. What waits on the screen looks again once it holds a whole frame, or a frame
+        // held back for as long as one may wait.
+        match self.held_frame_since {
+            None => self.follow_output(),
+            Some(since) if Instant::now() >= since + Self::frame_hold().1 => self.settle_frame(),
+            Some(_) => {}
+        }
+    }
+
+    /// MSG-52. When the frame the screen holds back is seen even if the CLI is still drawing it:
+    /// once no output came for ENTER_DRAWN_AFTER, or MAX_ENTER_HELD after it was first held.
+    fn frame_settle_at(&self) -> Option<Instant> {
+        let since = self.held_frame_since?;
+        let drawn = self.drawn_at.unwrap_or(since);
+        let (quiet, longest) = Self::frame_hold();
+        Some((drawn + quiet).min(since + longest))
+    }
+
+    /// MSG-52. How long a held frame waits for more output, and the longest it waits while output
+    /// goes on. A debug build reads one length for both from `FACADE_TEST_FRAME_HELD_MS`, once,
+    /// so that a scenario does not depend on how soon its CLI draws the rest of a frame.
+    fn frame_hold() -> (Duration, Duration) {
+        static HOLD: OnceLock<(Duration, Duration)> = OnceLock::new();
+        *HOLD.get_or_init(|| {
+            if cfg!(debug_assertions)
+                && let Some(ms) = std::env::var("FACADE_TEST_FRAME_HELD_MS")
+                    .ok()
+                    .and_then(|ms| ms.parse().ok())
+            {
+                return (Duration::from_millis(ms), Duration::from_millis(ms));
+            }
+            (ENTER_DRAWN_AFTER, MAX_ENTER_HELD)
+        })
+    }
+
+    /// MSG-52. Lets the input readers see the frame the screen held back, then lets what waits on
+    /// the screen look again, the typist included.
+    fn settle_frame(&mut self) {
+        if self.held_frame_since.is_none() {
+            return;
+        }
+        self.show_held_frame();
         self.follow_output();
+    }
+
+    /// MSG-52. Lets the readers see the held frame, without acting on it yet.
+    fn show_held_frame(&mut self) {
+        if self.held_frame_since.is_some() {
+            self.feed_cli_output(None);
+            self.finish_composer_edit();
+        }
     }
 
     fn apply_output(&mut self) {
@@ -1806,7 +1893,7 @@ impl Actor {
         {
             self.screen_mut().mark_pending_frame_earlier();
         }
-        let (fed, drew_input) = self.feed_cli_output(&output);
+        let (fed, drew_input) = self.feed_cli_output(Some(output.as_slice()));
         self.finish_composer_edit();
         if !earlier && drew_input {
             self.input_drawn_at = Some(received);
@@ -2006,6 +2093,11 @@ impl Actor {
         let mut read = 0;
         while read < MAX_DRAIN_BYTES && !self.screen().is_full() {
             let Some(bytes) = self.terminal.read_now() else {
+                // MSG-52. So does a frame the CLI may still be drawing, until it is seen.
+                if self.held_frame_since.is_some() {
+                    self.typist_at = Some(Instant::now());
+                    return false;
+                }
                 return self.terminal.is_open();
             };
             read += bytes;
@@ -2015,7 +2107,7 @@ impl Actor {
     }
 
     /// Applies reports and complete frames in the order the CLI emitted them.
-    fn feed_cli_output(&mut self, output: &[u8]) -> (ParsedOutput, bool) {
+    fn feed_cli_output(&mut self, output: Option<&[u8]>) -> (ParsedOutput, bool) {
         let (rule, ended) = (self.input_rule, self.ended());
         let after_paste = self.terminal.output_follows_paste();
         let position = self.terminal.output_position();
@@ -2259,11 +2351,17 @@ impl Actor {
                 }
             }
         };
-        let fed = self
+        let screen = self
             .screen
             .as_mut()
-            .expect("the screen exists while the actor runs")
-            .feed_observing(output, &mut observe);
+            .expect("the screen exists while the actor runs");
+        // MSG-52. Without output, the frame the screen held back is seen.
+        let fed = match output {
+            Some(output) => screen.feed_observing(output, &mut observe),
+            None => screen.settle_frame(&mut observe),
+        };
+        let holds = screen.screen().holds_frame();
+        self.held_frame_since = holds.then(|| self.held_frame_since.unwrap_or_else(Instant::now));
         let drew_input = drew_input.unwrap_or(fed.cursor_row_cells_written);
         (fed, drew_input)
     }
@@ -2273,6 +2371,12 @@ impl Actor {
     fn read_ready_delivery_output(&mut self) -> std::io::Result<bool> {
         self.terminal.sample_ready_delivery_output()?;
         while self.terminal.delivery_output_pending() && !self.screen().is_full() {
+            // MSG-52. Output past the edit may answer it, so the frame the CLI drew before the
+            // edit is the last that can prove the earlier Enter (MSG-35): the readers see it as it
+            // stands.
+            if self.terminal.delivery_read_reaches_edit() {
+                self.show_held_frame();
+            }
             // Save the pre-edit state before consuming any frame drawn after that key.
             if self.terminal.delivery_read_reaches_edit()
                 && self
@@ -2293,7 +2397,9 @@ impl Actor {
 
     fn complete_delivery_frame(&self) -> bool {
         let reading = self.read_input_box(self.untouched_input);
-        self.screen().screen().output_frame_complete()
+        // MSG-52. A frame the CLI may still be drawing is no evidence yet.
+        self.held_frame_since.is_none()
+            && self.screen().screen().output_frame_complete()
             && (self.typist.interaction_after_write()
                 && self.typist.delivery_frame_state(&reading) == InputState::Unknown
                 || self.typist.accepts_empty_evidence(reading))
@@ -2584,7 +2690,7 @@ impl Actor {
             };
             read += n;
             let output = self.terminal.output().to_vec();
-            let (fed, _) = self.feed_cli_output(&output);
+            let (fed, _) = self.feed_cli_output(Some(output.as_slice()));
             self.take_parsed(fed);
             self.screen_mut().checkpoint_if_due();
         }
@@ -2767,6 +2873,11 @@ impl Actor {
             self.pending_delivery = None;
             return;
         }
+        // MSG-52. The typist decides on whole frames: it looks again once the screen holds one.
+        if self.held_frame_since.is_some() {
+            self.typist_at = Some(scheduled.unwrap_or_else(Instant::now));
+            return;
+        }
         let now = Instant::now();
         let drawn_after_write = self.drawn_since(self.terminal.input_through()).is_some();
         let may_settle = self.terminal.delivery_output_pending()
@@ -2780,6 +2891,11 @@ impl Actor {
                         .is_some_and(|draft| self.typist.shows_whole_paste(draft))));
         if may_settle {
             match self.read_ready_delivery_output() {
+                // MSG-52. The output read so far ends on a frame the CLI may still be drawing.
+                Ok(true) if self.held_frame_since.is_some() => {
+                    self.typist_at = Some(Instant::now());
+                    return;
+                }
                 Ok(true) => {}
                 Ok(false) => {
                     self.typist_at = scheduled.filter(|at| *at > Instant::now());
@@ -3304,6 +3420,11 @@ impl Actor {
         while let Some(held) = self.held.front()
             && !self.waits(held.came, &held.input)
         {
+            // MSG-52. The person's input goes on once the frame the screen holds back is seen.
+            if self.held_frame_since.is_some() {
+                self.settle_frame();
+                continue;
+            }
             // A fragmented sequence might edit the composer. Revoke the durable evidence
             // before the prefix goes on, while the typist waits for its classification.
             if matches!(&held.input, Input::Raw(keys) if self.person.edits(keys))
@@ -3459,6 +3580,8 @@ impl Actor {
             && self.state.native_wait().is_none()
             && self.input_gate.permits_probe()
             && screen.output_frame_complete()
+            // MSG-52.
+            && self.held_frame_since.is_none()
     }
 
     /// Examines this readable prefix without waiting before sending a probe key.
@@ -5463,6 +5586,7 @@ mod tests {
             recovered.screen_mut().checkpoint_if_due();
             assert!(!recovered.screen().is_full());
             recovered.after_checkpoint();
+            recovered.settle_frame();
             assert_eq!(
                 recovered.terminal.output_position(),
                 draft.len() as u64,
@@ -5887,6 +6011,14 @@ mod tests {
     }
 
     async fn read_buffered_frames(actor: &mut Actor, left: usize) {
+        read_held_frames(actor, left).await;
+        // MSG-52. The CLI writes nothing more, so the frame is seen as after ENTER_DRAWN_AFTER.
+        actor.settle_frame();
+    }
+
+    /// MSG-52. Reads buffered output with no quiet after it: a frame that no synchronized update
+    /// ended waits.
+    async fn read_held_frames(actor: &mut Actor, left: usize) {
         let end = actor.terminal.output_position() + left as u64;
         while actor.terminal.output_position() < end {
             let event = tokio::time::timeout(
@@ -8215,6 +8347,7 @@ mod tests {
         let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
         assert!(matches!(event, TerminalEvent::Read));
         actor.take_terminal(event);
+        actor.settle_frame();
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         assert!(actor.input_gate.blocked());
         assert_eq!(actor.terminal.written(), 0);
@@ -8266,6 +8399,7 @@ mod tests {
         let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
         assert!(matches!(event, TerminalEvent::Read));
         actor.take_terminal(event);
+        actor.settle_frame();
         assert_eq!(actor.terminal.written(), written);
         assert!(actor.pending_delivery.is_none() && settled.borrow().is_none());
 
@@ -8787,6 +8921,7 @@ mod tests {
             let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
             assert!(matches!(event, TerminalEvent::Read));
             actor.take_terminal(event);
+            actor.settle_frame();
             assert!(actor.input_gate.blocked());
 
             let empty = format!("{IDLE}\x1b[?25h{}", plain_claude_frame("", ""));
@@ -9184,6 +9319,7 @@ mod tests {
         .expect("the CLI's response reaches the actor");
         assert!(matches!(event, TerminalEvent::Read));
         actor.take_terminal(event);
+        actor.settle_frame();
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         if let Some(wake) = actor.typist_at {
             tokio::time::sleep_until(wake + Duration::from_millis(2)).await;
@@ -11210,6 +11346,7 @@ mod tests {
                 assert!(matches!(event, TerminalEvent::Read));
                 actor.take_terminal(event);
             }
+            actor.settle_frame();
             assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
             assert!(actor.pending_tool_write.is_none());
             actor
@@ -11825,6 +11962,7 @@ mod tests {
         let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
         assert!(matches!(event, TerminalEvent::Read));
         actor.take_terminal(event);
+        actor.settle_frame();
         assert!(!actor.delivery_can_issue());
         reach_receipt_deadline(&mut actor, deadline).await;
         assert_unconfirmed_paste(&settled, false);
@@ -12451,6 +12589,96 @@ mod tests {
             actor.terminal.written() - before,
             MESSAGE_PASTE.len() as u64 + 1
         );
+    }
+
+    /// A message pasted and entered, its Enter written for the CLI to answer.
+    async fn entered_message(
+        home: &Path,
+        messages: &Messages,
+    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+        let (mut actor, mut cli) = test_actor(home, messages).await;
+        let empty = plain_claude_frame("", "");
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+        let settled = receive_delivery(
+            &mut actor,
+            messages,
+            Instant::now() + Duration::from_secs(20),
+            "a message",
+        );
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, MESSAGE_PASTE);
+        let pasted = plain_claude_frame("a message ", "");
+        read_output(&mut actor, &mut cli, pasted.as_bytes()).await;
+        write_automatic_submission(&mut actor, &mut cli).await;
+        (actor, cli, settled)
+    }
+
+    async fn pass_time(by: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(by).await;
+        tokio::time::resume();
+    }
+
+    async fn read_held(actor: &mut Actor, cli: &mut TestCli, frame: &str) {
+        cli.write_output(frame.as_bytes()).unwrap();
+        read_held_frames(actor, frame.len()).await;
+    }
+
+    /// MSG-52. An empty input drawn after the Enter, with no synchronized update ended, settles
+    /// the delivery only once ENTER_DRAWN_AFTER passes without more output.
+    #[tokio::test]
+    async fn a_frame_no_update_ended_settles_a_delivery_after_quiet() {
+        let home = crate::test_folder::TestFolder::new("actor-whole-frame-quiet");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, settled) = entered_message(&home, &messages).await;
+        read_held(&mut actor, &mut cli, &plain_claude_frame("", "")).await;
+        let drawn = actor.drawn_at.expect("the CLI drew");
+        assert_eq!(actor.frame_settle_at(), Some(drawn + ENTER_DRAWN_AFTER));
+        actor.type_next();
+        assert!(settled.borrow().is_none(), "the CLI may still be drawing");
+        pass_time(ENTER_DRAWN_AFTER).await;
+        assert!(
+            actor
+                .frame_settle_at()
+                .is_some_and(|at| at <= Instant::now())
+        );
+        actor.settle_frame();
+        assert!(was_delivered(&settled));
+    }
+
+    /// MSG-52. An empty input drawn after the Enter in output that ends a synchronized update
+    /// settles the delivery at once.
+    #[tokio::test]
+    async fn a_closed_update_settles_a_delivery_at_once() {
+        let home = crate::test_folder::TestFolder::new("actor-whole-frame-closed");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, settled) = entered_message(&home, &messages).await;
+        let closed = format!("\x1b[?2026h{}\x1b[?2026l", plain_claude_frame("", ""));
+        read_held(&mut actor, &mut cli, &closed).await;
+        assert_eq!(actor.held_frame_since, None);
+        assert!(was_delivered(&settled));
+    }
+
+    /// MSG-52. While the CLI keeps drawing without ending a synchronized update, the delivery
+    /// settles on the screen as it is once MAX_ENTER_HELD has passed since a frame first waited.
+    #[tokio::test]
+    async fn a_delivery_settles_after_max_enter_held_while_the_cli_keeps_drawing() {
+        let home = crate::test_folder::TestFolder::new("actor-whole-frame-held");
+        let (messages, _) = messages();
+        let (mut actor, mut cli, settled) = entered_message(&home, &messages).await;
+        let empty = plain_claude_frame("", "");
+        read_held(&mut actor, &mut cli, &empty).await;
+        let since = actor.held_frame_since.expect("the frame waits");
+        for _ in 0..4 {
+            pass_time(ENTER_DRAWN_AFTER / 2).await;
+            read_held(&mut actor, &mut cli, &empty).await;
+            assert_eq!(actor.held_frame_since, Some(since));
+            assert!(settled.borrow().is_none(), "the CLI is still drawing");
+        }
+        pass_time(MAX_ENTER_HELD).await;
+        read_held(&mut actor, &mut cli, &empty).await;
+        assert_eq!(actor.held_frame_since, None);
+        assert!(was_delivered(&settled));
     }
 
     const DELAYED_DRAFT: &str = "my own draft";
