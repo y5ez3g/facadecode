@@ -1,0 +1,117 @@
+name: CI task probe
+
+# A one-time probe for FW-254: can this Windows runner run a scheduled task with the interactive token
+# in a signed-in desktop session, as Facade Framework does when SSH starts it? Nothing is checked out.
+on:
+  push:
+    branches: [feature/303-ci-task-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Sessions, then a one-shot interactive task
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Probe {
+            [DllImport("wtsapi32.dll", SetLastError=true)] static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr info, out int count);
+            [DllImport("wtsapi32.dll", SetLastError=true)] static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int cls, out IntPtr buffer, out int bytes);
+            [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
+            [DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(int pid, out int session);
+            [StructLayout(LayoutKind.Sequential)] struct Info { public int Id; public IntPtr Station; public int State; }
+            static string Query(int id, int cls) {
+              IntPtr b; int n;
+              if (!WTSQuerySessionInformationW(IntPtr.Zero, id, cls, out b, out n)) return "?" + Marshal.GetLastWin32Error();
+              string s = Marshal.PtrToStringUni(b); WTSFreeMemory(b); return s;
+            }
+            public static int Own() { int s; ProcessIdToSessionId(System.Diagnostics.Process.GetCurrentProcess().Id, out s); return s; }
+            public static string[] List() {
+              IntPtr info; int count;
+              if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out info, out count)) return new string[] { "enumerate failed " + Marshal.GetLastWin32Error() };
+              var rows = new string[count]; int size = Marshal.SizeOf(typeof(Info));
+              for (int i = 0; i < count; i++) {
+                var x = (Info)Marshal.PtrToStructure(new IntPtr(info.ToInt64() + i * size), typeof(Info));
+                rows[i] = x.Id + "|" + x.State + "|" + Marshal.PtrToStringUni(x.Station) + "|" + Query(x.Id, 7) + "|" + Query(x.Id, 5);
+              }
+              WTSFreeMemory(info); return rows;
+            }
+          }
+          '@
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent()
+          $sid = $me.User.Value
+          "account: " + $me.Name + " sid " + $sid
+          "this process: session " + [Probe]::Own() + ", elevated " + (New-Object Security.Principal.WindowsPrincipal $me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          "runner process tree:"
+          $p = Get-CimInstance Win32_Process -Filter "ProcessId=$PID"
+          for ($i = 0; $i -lt 8 -and $p; $i++) { "  {0} {1} session {2}" -f $p.ProcessId, $p.Name, $p.SessionId; $p = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $p.ParentProcessId) }
+          "sessions (id|state 0=Active 4=Disconnected|station|domain|user), with the same account's SID marked:"
+          foreach ($row in [Probe]::List()) {
+            $f = $row.Split('|'); $mark = ''
+            if ($f.Count -ge 5 -and $f[4] -and -not $f[4].StartsWith('?')) {
+              try { $s = (New-Object Security.Principal.NTAccount($f[3], $f[4])).Translate([Security.Principal.SecurityIdentifier]).Value; $mark = $(if ($s -eq $sid) { ' <- same account' } else { " (sid $s)" }) } catch { $mark = ' (no sid: ' + $_.Exception.Message + ')' }
+            }
+            "  " + $row + $mark
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'probe-task.txt'
+          Remove-Item $out -ErrorAction SilentlyContinue
+          $cmd = '$s = (Get-Process -Id $PID).SessionId; $pc = (Get-Process -Id $PID).PriorityClass; ' +
+                 '$il = (whoami /groups | Select-String "Mandatory Label").ToString().Trim(); ' +
+                 "Set-Content -Path '$out' -Value (""session `$s priority `$pc `$il"")"
+          $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+          $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $name = 'Facade Framework probe ' + ('{0:x16}' -f (Get-Random -Minimum 0 -Maximum ([long]::MaxValue)))
+          $xml = @"
+          <?xml version="1.0" encoding="UTF-16"?>
+          <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+            <Principals>
+              <Principal id="Author">
+                <UserId>$sid</UserId>
+                <LogonType>InteractiveToken</LogonType>
+                <RunLevel>LeastPrivilege</RunLevel>
+              </Principal>
+            </Principals>
+            <Settings>
+              <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+              <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+              <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+              <StartWhenAvailable>false</StartWhenAvailable>
+              <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+              <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+              <AllowStartOnDemand>true</AllowStartOnDemand>
+              <Enabled>true</Enabled>
+              <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+              <Priority>4</Priority>
+            </Settings>
+            <Actions Context="Author">
+              <Exec>
+                <Command>$ps</Command>
+                <Arguments>-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $enc</Arguments>
+              </Exec>
+            </Actions>
+          </Task>
+          "@
+          $file = Join-Path $env:RUNNER_TEMP 'probe-task.xml'
+          [IO.File]::WriteAllText($file, $xml, [Text.Encoding]::Unicode)
+          try {
+            $t0 = Get-Date
+            & schtasks.exe /create /tn $name /xml $file 2>&1 | ForEach-Object { "  create: $_" }
+            "create exit $LASTEXITCODE after " + [int]((Get-Date) - $t0).TotalMilliseconds + " ms"
+            $t1 = Get-Date
+            & schtasks.exe /run /tn $name 2>&1 | ForEach-Object { "  run: $_" }
+            "run exit $LASTEXITCODE"
+            $deadline = $t1.AddSeconds(30)
+            while (-not (Test-Path $out) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            if (Test-Path $out) { "task process wrote after " + [int]((Get-Date) - $t1).TotalMilliseconds + " ms: " + (Get-Content $out) }
+            else { "task process wrote nothing in 30 s" }
+            & schtasks.exe /query /tn $name /fo LIST /v 2>&1 | Select-String 'Status|Last Result|Logon Mode|Run As User' | ForEach-Object { "  query: " + $_.ToString().Trim() }
+          } finally {
+            & schtasks.exe /delete /tn $name /f 2>&1 | ForEach-Object { "  delete: $_" }
+            "delete exit $LASTEXITCODE; probe tasks left: " + @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Facade Framework probe*' }).Count
+          }
