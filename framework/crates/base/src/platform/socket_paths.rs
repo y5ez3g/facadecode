@@ -203,10 +203,18 @@ fn uid() -> u32 {
 /// `/tmp/facade-framework-<uid>/`, this user's socket folder, made where it is missing. Its path is
 /// short, so a socket's path in it stays within every system's limit. A folder another user owns,
 /// or that is not a folder, is refused; one others may open is made private again. Unix only.
+/// The folder is what keeps other users' processes from the daemon's socket: the daemon checks no
+/// peer's user itself (DAPI-3, SEC-14).
 #[cfg(unix)]
 pub fn socket_dir() -> anyhow::Result<PathBuf> {
+    user_socket_dir(Path::new("/tmp"), uid())
+}
+
+/// `facade-framework-<user>/` in `root`, made and checked for `user` as [`socket_dir`] says.
+#[cfg(unix)]
+fn user_socket_dir(root: &Path, user: u32) -> anyhow::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let dir = PathBuf::from(format!("/tmp/facade-framework-{}", uid()));
+    let dir = root.join(format!("facade-framework-{user}"));
     if let Err(err) = std::fs::DirBuilder::new().mode(0o700).create(&dir)
         && err.kind() != io::ErrorKind::AlreadyExists
     {
@@ -214,7 +222,7 @@ pub fn socket_dir() -> anyhow::Result<PathBuf> {
     }
     let meta = std::fs::symlink_metadata(&dir)?;
     anyhow::ensure!(
-        meta.is_dir() && meta.uid() == uid(),
+        meta.is_dir() && meta.uid() == user,
         "cannot use {}: it is not a folder owned by this user",
         dir.display()
     );
@@ -222,4 +230,61 @@ pub fn socket_dir() -> anyhow::Result<PathBuf> {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(dir)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::Path;
+
+    use super::{uid, user_socket_dir};
+    use crate::test_folder::TestFolder;
+
+    fn mode(path: &Path) -> u32 {
+        fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    /// DAPI-3, SEC-14: another user's process cannot reach the daemon's socket, because the folder
+    /// it is in lets in its own user alone. Naming another user as the one a folder of this test
+    /// must belong to makes it another user's folder.
+    #[test]
+    fn dapi_3_the_socket_folder_lets_in_its_own_user_alone() {
+        let root = TestFolder::new("socket-folder");
+        let user = uid();
+        let dir = user_socket_dir(&root, user).unwrap();
+        assert_eq!(dir, root.join(format!("facade-framework-{user}")));
+        assert_eq!(mode(&dir), 0o700, "a new folder is its user's alone");
+
+        fs::set_permissions(&dir, Permissions::from_mode(0o755)).unwrap();
+        user_socket_dir(&root, user).unwrap();
+        assert_eq!(
+            mode(&dir),
+            0o700,
+            "a folder others may open is made private again"
+        );
+
+        let other = user.wrapping_add(1);
+        fs::create_dir(root.join(format!("facade-framework-{other}"))).unwrap();
+        let refused = user_socket_dir(&root, other).unwrap_err().to_string();
+        assert!(
+            refused.contains("not a folder owned by this user"),
+            "{refused}"
+        );
+
+        for (case, place) in [("file", "a file"), ("link", "a symbolic link to a folder")] {
+            let root = root.join(case);
+            fs::create_dir(&root).unwrap();
+            let path = root.join(format!("facade-framework-{user}"));
+            match case {
+                "file" => fs::write(&path, "").unwrap(),
+                _ => symlink(&dir, &path).unwrap(),
+            }
+            let refused = user_socket_dir(&root, user).unwrap_err().to_string();
+            assert!(
+                refused.contains("not a folder owned by this user"),
+                "{place}: {refused}"
+            );
+        }
+    }
 }
