@@ -180,6 +180,7 @@ Windows differences:
 | Variables, folders | Variable names compare without case; folders compare lowercased with `\` | `framework/crates/daemon/src/runs/preparation/environment.rs` `remove()`, `framework/crates/base/src/platform/files/windows.rs` `folder_key()` |
 | Facade Extension | Reads the `windows` terminal settings; variable names without case | `extension/src/host/terminals.ts` `settingsPlatform()`, `extension/src/base/terminalEnvironment.ts` `caseless()` |
 | Services woken over SSH | Started in the account's signed-in desktop session by a one-shot scheduled task (NET-56). With the account signed out of the desktop they run in the SSH login, and each start and resume warns (START-65) | `framework/crates/base/src/platform/programs/desktop.rs` `start_in_desktop()`, `framework/crates/facade/src/commands.rs` `warn_outside_desktop()` |
+| SSH variables | A run gets its daemon's `SSH_CLIENT`, `SSH_CONNECTION` and `SSH_TTY`, not the starting command's (NET-57) | `framework/crates/base/src/platform/programs/desktop.rs` `replace_logon_variables()`, `framework/crates/daemon/src/runs/preparation/environment.rs` `build()` |
 
 ### Start modes
 

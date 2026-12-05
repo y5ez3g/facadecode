@@ -29,7 +29,7 @@ mod desktop;
 mod legacy;
 #[cfg(windows)]
 mod windows;
-pub use desktop::outside_desktop;
+pub use desktop::{outside_desktop, replace_logon_variables};
 #[cfg(windows)]
 use windows::{copy_from_start, place};
 #[cfg(windows)]

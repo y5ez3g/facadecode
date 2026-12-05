@@ -211,6 +211,11 @@ flowchart TD
     person reads says why; `machine serve` and SSH administration, whose standard error goes to the machine that
     dialed, do not. While the services run outside a desktop, each start and resume says so (START-65). SEC-46 says
     how the task runs.
+57. **NET-57** On Windows, what a run can reach depends on its daemon's login, not on the login of the command
+    that started it. So a run gets `SSH_CLIENT`, `SSH_CONNECTION` and `SSH_TTY` from the daemon, or not at all
+    when the daemon has none, in place of the command's. Some CLIs choose where to keep their sign-ins from these
+    variables: Antigravity keeps them in a file, not in the Credential Manager, when it sees either of the first
+    two.
 
 ### Saved SSH failure causes
 
@@ -484,6 +489,7 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
 | NET-54 | WHEN an authenticated saved dial opens a session, THE daemon MUST remember its reader for later dials. IF the early bootstrap or a saved reader fails before identifying the login, THE attempt MUST try the sequential bootstrap once before issuing a build decision or forwarded request. A saved hint requires fresh discovery. | `framework/crates/daemon/src/network/ssh.rs` `discover_reader()`, `Pipes::prepare()`, `framework/crates/daemon/src/network/mod.rs` `Registered::activate_with_saved()`, `framework/crates/daemon/src/store/machines.rs` `Store::remember_ssh_reader()` | `framework/tests/tests/machines.rs` `a_saved_reader_is_replaced_after_the_login_shell_changes`, `a_first_cold_dial_can_use_the_sequential_login` | implemented |
 | NET-55 | WHEN a background agents watch uses a new machine session, THE daemon MUST wait until the first foreground reply is read or queued, or 500 ms have elapsed since session activation with no foreground request in flight, or 3 s have elapsed since session activation. | `framework/crates/daemon/src/network/mod.rs` `Network::watch_with_observer()`, `framework/crates/daemon/src/network/session.rs` `Peer::wait_for_agent_watch()` | `framework/crates/daemon/src/network/tests.rs` `the_first_send_answers_before_the_agents_watch`, `framework/crates/daemon/src/network/session/tests.rs` `the_agents_watch_starts_after_the_idle_grace`, `the_agents_watch_waits_past_the_grace_for_a_reply_in_flight`, `the_agents_watch_starts_when_the_request_in_flight_is_abandoned`, `the_agents_watch_starts_at_the_cap_without_a_reply`, `framework/tests/tests/machines.rs` `an_idle_route_syncs_active_and_ended_agent_records` | implemented |
 | NET-56 | WHERE the platform is Windows, WHEN a command running in session 0 starts a sleeping home and a signed-in session belongs to the same account SID, THE Shell MUST select the programs, then start the services in that session through the one-shot scheduled task of SEC-46, which runs the selected build's `facade daemon --detach` through its `conpty\OpenConsole.exe --headless`; THE Shell MUST follow that start through the startup records and MUST delete the task once the start is underway or 10 seconds have passed. IF no such session exists, the task cannot be created or run, or no start is underway within 10 seconds, THEN THE Shell MUST start the keeper in its own login, and where the task failed it MUST record why in the startup attempt for the daemon (START-65) and, unless the command is `machine serve` or SSH administration, say why on stderr. | `framework/crates/base/src/platform/programs.rs` `start_keeper()`, `framework/crates/base/src/platform/programs/desktop.rs` `start_in_desktop()`, `own_desktop_session()`, `taken_over()`; `framework/crates/base/src/platform/startup.rs` `Attempt::note_desktop_failure`; `framework/crates/facade/src/daemon_client.rs` `StartedKeeper::check`, `shell_connection()`; `framework/crates/facade/src/main.rs` `run` | `framework/crates/base/src/platform/programs/desktop.rs` `net_56_only_a_signed_in_session_of_the_same_account_is_chosen`, `net_56_task_scheduler_takes_the_task_and_deletes_it`; `framework/tests/tests/lifecycle.rs` `net_56_a_command_without_a_desktop_has_the_desktop_start_the_services` | implemented |
+| NET-57 | WHERE the platform is Windows, WHEN the daemon prepares a run's environment, THE daemon MUST replace the `SSH_CLIENT`, `SSH_CONNECTION` and `SSH_TTY` that the starting command sent with its own values, and leave out those it does not have. | `framework/crates/base/src/platform/programs/desktop.rs` `replace_logon_variables()`; `framework/crates/daemon/src/runs/preparation/environment.rs` `build()` | `framework/crates/base/src/platform/programs/desktop.rs` `net_57_a_run_has_its_daemon_s_ssh_variables`; `framework/crates/daemon/src/runs/preparation/environment.rs` `net_57_a_run_has_the_daemon_s_ssh_variables_on_windows` | implemented |
 
 ### Invariants
 
@@ -532,9 +538,10 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   programs named by `FACADE_TEST_RELEASE_001` and `FACADE_TEST_RELEASE_002` in isolated homes.
   Build the candidate with `FACADE_BUILD` set to its source commit time and full hash, separated by
   a dot. The candidate must rank above the released 0.0.2 build.
-- Where services woken over SSH run on Windows (NET-56, SEC-46): `framework/crates/base/src/platform/programs/desktop.rs`.
-  Run its tests on Windows, then cold-start a test home over real SSH, once while the account is signed in to
-  the desktop and once while it is not.
+- Where services woken over SSH run on Windows, and the SSH variables their runs get (NET-56, NET-57, SEC-46):
+  `framework/crates/base/src/platform/programs/desktop.rs`. Run its tests on Windows, then cold-start a test home
+  over real SSH, once while the account is signed in to the desktop and once while it is not. From that SSH login,
+  start Antigravity: it should be signed in.
 - Docs: `docs/framework/islands/architecture.md` (A machine connects on demand),
   `docs/framework/spec/interfaces/daemon-api.md` (DAPI-15), `docs/framework/spec/overview.md`,
   `docs/framework/islands/daemon.md`, `docs/product.md`, and this page.
@@ -562,6 +569,8 @@ Code: `framework/crates/base/src/platform/ssh.rs` `bootstrap_action()`, `framewo
   follow folder links that users made, the Credential Manager does not open and the token is the full
   administrator one: Codex was not found, Copilot and Antigravity asked for a sign-in and Kiro warned that it
   ran as Administrator. They now start in the account's desktop session when it is signed in (NET-56).
+- A run started from an SSH login on Windows got that login's SSH variables, so Antigravity kept its sign-in in a
+  file and asked for one even while its daemon ran in the desktop. Runs now get their daemon's (NET-57).
 - Result holds were kept after a failed start; they are released on failure (commit `9c71a76b6`).
 - `machine connect` installed and upgraded through `Bootstrap::Serve`; it only wakes since commit `d6e02007d`.
 - A start or resume onto an older machine that was already connected ran on its build (commit `46bf81a6b`); one
