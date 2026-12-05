@@ -80,7 +80,12 @@ pub(super) fn connect_or_start_for_ssh() -> anyhow::Result<DaemonClient> {
 }
 
 fn shell_connection(deadline: Option<Instant>) -> anyhow::Result<DaemonClient> {
-    let client = first_connection(deadline).map_err(unreachable)?;
+    let client = first_connection(deadline);
+    // NET-56: this command started the services in its own login; say why the desktop did not.
+    if let Some(why) = DESKTOP_FAILURE.get() {
+        eprintln!("{}", errors::desktop_start_failed(why));
+    }
+    let client = client.map_err(unreachable)?;
     report_project_restore_warnings(&client);
     Ok(client)
 }
@@ -432,7 +437,7 @@ fn takeover_versions(supported: &[ApiVersion]) -> ApiVersions {
 /// The keeper one attempt started, if any, and its startup report.
 #[derive(Default)]
 struct StartedKeeper {
-    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<Option<Candidate>>>>,
+    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<programs::KeeperLaunch>>>,
     candidate: Option<Candidate>,
     retry: Option<Instant>,
 }
@@ -451,8 +456,10 @@ impl StartedKeeper {
         std::thread::Builder::new()
             .name("start-keeper".into())
             .spawn(move || {
-                if let Err(std::sync::mpsc::SendError(Ok(Some(candidate)))) =
-                    project.send(programs::start_keeper())
+                if let Err(std::sync::mpsc::SendError(Ok(programs::KeeperLaunch {
+                    candidate: Some(candidate),
+                    ..
+                }))) = project.send(programs::start_keeper())
                 {
                     candidate.into_process().reap_in_background();
                 }
@@ -467,7 +474,11 @@ impl StartedKeeper {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    self.candidate = result.map_err(permanent)?;
+                    let launch = result.map_err(permanent)?;
+                    if let Some(why) = launch.desktop_failure {
+                        let _ = DESKTOP_FAILURE.set(why);
+                    }
+                    self.candidate = launch.candidate;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -590,6 +601,11 @@ fn startup_timeout(logs: &Path, why: String) -> ConnectFailure {
 }
 
 static DISPATCHED_FAILURE: OnceLock<startup::DispatchedFailure> = OnceLock::new();
+
+/// Why the desktop did not start the services that this command then started in its own login
+/// (NET-56). Only the commands a person reads print it: what `machine serve` and SSH
+/// administration write to stderr goes to the machine that dialed.
+static DESKTOP_FAILURE: OnceLock<String> = OnceLock::new();
 
 /// Records a completed diagnostic after the command has written it to stderr.
 pub(super) fn acknowledge_startup_failure() {

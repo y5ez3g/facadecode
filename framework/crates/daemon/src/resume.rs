@@ -863,6 +863,7 @@ impl Daemon {
                 return Ok(wire::ResumeResult {
                     agent: self.public_agent(started.agent)?,
                     from_saved_session: Some(true),
+                    outside_desktop: self.outside_desktop,
                 });
             }
             (Err(error), None)
@@ -923,6 +924,7 @@ impl Daemon {
         Ok(wire::ResumeResult {
             agent: self.public_agent(resumed)?,
             from_saved_session: None,
+            outside_desktop: self.outside_desktop,
         })
     }
 

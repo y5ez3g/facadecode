@@ -545,7 +545,15 @@ fn run(command: Command) -> anyhow::Result<i32> {
         Command::Daemon {
             install_only: true, ..
         } => daemon_client::install_only(),
-        Command::Daemon { detach: true, .. } => {
+        Command::Daemon {
+            detach: true,
+            home_hex,
+            ..
+        } => {
+            if let Some(hex) = home_hex {
+                let home = facade_base::ssh::decode_home_hex(&hex)?;
+                select_home(Some(PathBuf::from(home)));
+            }
             let installed_relay =
                 std::env::var_os("FACADE_STARTUP_SELECT_HOME").is_some_and(|value| value == "1");
             if installed_relay {

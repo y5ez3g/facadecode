@@ -25,9 +25,11 @@ use std::fs::{OpenOptions, Permissions};
 #[cfg(unix)]
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
 
+mod desktop;
 mod legacy;
 #[cfg(windows)]
 mod windows;
+pub use desktop::outside_desktop;
 #[cfg(windows)]
 use windows::{copy_from_start, place};
 #[cfg(windows)]
@@ -331,19 +333,30 @@ pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
     Ok(Some(launcher))
 }
 
-/// Selects the installed programs and commits one keeper candidate for a sleeping home.
-pub fn start_keeper() -> anyhow::Result<Option<crate::service::Candidate>> {
+/// What starting the keeper for a sleeping home did.
+#[derive(Default)]
+pub struct KeeperLaunch {
+    /// The keeper this command started, if it started one.
+    pub candidate: Option<crate::service::Candidate>,
+    /// Why the account's desktop session could not start the services, which this command then
+    /// started in its own login (NET-56).
+    pub desktop_failure: Option<String>,
+}
+
+/// Selects the installed programs and commits one keeper candidate for a sleeping home. On Windows,
+/// a command in a login without a desktop has the account's desktop session start it (NET-56).
+pub fn start_keeper() -> anyhow::Result<KeeperLaunch> {
     use crate::service::{self, Service};
     use crate::startup::Attempt;
 
     let bin = Bin::here()?;
     let framework = crate::paths::framework_dir()?;
     let Some(reservation) = Attempt::reserve(&framework)? else {
-        return Ok(None);
+        return Ok(KeeperLaunch::default());
     };
     let attempt = &reservation.attempt;
     let Some(lock) = bin.try_lock()? else {
-        return Ok(None);
+        return Ok(KeeperLaunch::default());
     };
 
     let selected = (|| -> anyhow::Result<()> {
@@ -365,9 +378,18 @@ pub fn start_keeper() -> anyhow::Result<Option<crate::service::Candidate>> {
     }
 
     if crate::startup::live(&framework)? {
-        return Ok(None);
+        return Ok(KeeperLaunch::default());
     }
     attempt.record("launcher", "programs selected")?;
+    #[cfg(windows)]
+    let (reservation, desktop_failure) =
+        match desktop::start_in_desktop(&bin, &framework, reservation)? {
+            Some(kept) => kept,
+            None => return Ok(KeeperLaunch::default()),
+        };
+    #[cfg(unix)]
+    let desktop_failure = None;
+    let attempt = &reservation.attempt;
     service::gate_for_test("startup-before-keeper-create");
     let candidate = launch_selected(&bin, Service::Keeper, attempt, Some(&reservation.lease));
     let (_, candidate) = match candidate {
@@ -380,7 +402,10 @@ pub fn start_keeper() -> anyhow::Result<Option<crate::service::Candidate>> {
     service::mark_for_test(&format!("keeper-created-{}", candidate.pid()));
     service::gate_for_test("startup-after-keeper-create");
     attempt.candidate(candidate.pid())?;
-    Ok(Some(candidate))
+    Ok(KeeperLaunch {
+        candidate: Some(candidate),
+        desktop_failure,
+    })
 }
 
 /// Starts the daemon image from the installed selection in the already active attempt.

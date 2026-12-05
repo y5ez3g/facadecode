@@ -564,6 +564,10 @@ export interface Notification {
 	readonly params: unknown;
 }
 
+/** Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+ * some CLIs cannot find their programs or sign-ins (START-65). */
+export type OutsideDesktop = 'signed_out' | 'task_failed';
+
 /** Whether a start can choose a CLI's model and its effort. */
 export interface Overrides {
 	readonly model: boolean;
@@ -658,6 +662,7 @@ export interface ResumeListResult {
 export interface ResumeResult {
 	readonly agent: AgentInfo;
 	readonly from_saved_session?: boolean;
+	readonly outside_desktop?: OutsideDesktop;
 }
 
 export type ResumeTarget = { readonly kind: 'agent'; readonly reference: { readonly machine_id: string; readonly agent_id: string } } | { readonly kind: 'session'; readonly machine_id: string; readonly cli: string; readonly session: string; readonly folder: string } | { readonly kind: 'selector'; readonly selector: string; readonly scope?: SingleMachineScope; readonly folder?: string };
@@ -786,6 +791,7 @@ export interface StartResult {
 	readonly result_message_id?: string;
 	readonly result_message_machine_id?: string;
 	readonly repeated?: boolean;
+	readonly outside_desktop?: OutsideDesktop;
 }
 
 /** More about an agent's state. */

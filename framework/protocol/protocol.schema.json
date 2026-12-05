@@ -5074,6 +5074,14 @@
         "params"
       ]
     },
+    "OutsideDesktop": {
+      "type": "string",
+      "enum": [
+        "signed_out",
+        "task_failed"
+      ],
+      "description": "Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where\nsome CLIs cannot find their programs or sign-ins (START-65)."
+    },
     "Overrides": {
       "type": "object",
       "properties": {
@@ -5580,6 +5588,9 @@
         },
         "from_saved_session": {
           "type": "boolean"
+        },
+        "outside_desktop": {
+          "$ref": "#/$defs/OutsideDesktop"
         }
       },
       "required": [
@@ -6265,6 +6276,9 @@
         },
         "repeated": {
           "type": "boolean"
+        },
+        "outside_desktop": {
+          "$ref": "#/$defs/OutsideDesktop"
         }
       },
       "required": [
