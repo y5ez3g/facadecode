@@ -17,7 +17,6 @@ use facade_base::time::{iso_now, parse_iso_time};
 use facade_base::unix_process::{Observed, ProcessObservation};
 use facade_scenarios::perf::{self, ProcessRoots, ProcessSampler, service_identity};
 use facade_scenarios::serde_json::{self, Map, Value, json};
-use nix::sys::signal::Signal;
 use serde::Serialize;
 
 use super::audit::{NativeSession, Receipts};
@@ -26,6 +25,22 @@ use super::turns::Timestamp;
 
 #[path = "flower_site_evidence.rs"]
 pub(crate) mod sites;
+
+#[cfg(test)]
+#[path = "flower_evidence/cleanup_tests.rs"]
+mod cleanup_tests;
+
+#[cfg(windows)]
+#[path = "flower_evidence/windows.rs"]
+mod windows;
+
+/// Ends only the observed process (ENG-25), using its platform's identity check.
+fn force(watch: &ProcessObservation) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    return watch.signal(nix::sys::signal::Signal::SIGKILL);
+    #[cfg(windows)]
+    windows::force(watch)
+}
 
 /// `events.jsonl`: each observation as it is made, one JSON object a line, with its kind in
 /// `event` and its level's seat count in `level`.
@@ -790,6 +805,30 @@ impl ProcessExit {
     }
 }
 
+/// Ordered diagnostics from this tool's cleanup, without repeated polling errors.
+#[derive(Debug, Default)]
+struct CleanupErrors(Vec<String>);
+
+impl CleanupErrors {
+    fn record(&mut self, error: String) {
+        if !self.0.contains(&error) {
+            self.0.push(error);
+        }
+    }
+
+    fn finish(self) -> std::result::Result<(), Self> {
+        if self.0.is_empty() { Ok(()) } else { Err(self) }
+    }
+}
+
+impl std::fmt::Display for CleanupErrors {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0.join("; "))
+    }
+}
+
+impl std::error::Error for CleanupErrors {}
+
 /// Every process of the home seen in a sample or a service lock, watched by PID and birth until it
 /// ends, and the services' identities, whose change is a replacement.
 #[derive(Default)]
@@ -861,26 +900,72 @@ impl Processes {
     }
 
     fn poll_exits(&mut self, since: Option<Instant>) -> Result<()> {
-        for row in self.rows.values_mut() {
-            if let Some(watch) = &row.watch
-                && watch.ended()? == Some(true)
-            {
-                row.exit_observed_at = Some(iso_now());
-                row.exit_seconds = since.map(|start| start.elapsed().as_secs_f64());
-                row.watch = None;
-            }
-        }
-        Ok(())
+        self.poll_exits_with(since, ProcessObservation::ended)
+            .map_err(Into::into)
     }
 
-    /// Ends what still runs with SIGKILL, by PID and birth, and records which.
-    pub fn force_remaining(&mut self, began: Instant) -> Result<()> {
+    fn poll_exits_with(
+        &mut self,
+        since: Option<Instant>,
+        mut ended: impl FnMut(&ProcessObservation) -> std::io::Result<Option<bool>>,
+    ) -> std::result::Result<(), CleanupErrors> {
+        let mut errors = CleanupErrors::default();
         for row in self.rows.values_mut() {
             if let Some(watch) = &row.watch {
-                row.forced = watch.signal(Signal::SIGKILL)?;
+                match ended(watch) {
+                    Ok(Some(true)) => {
+                        row.exit_observed_at = Some(iso_now());
+                        row.exit_seconds = since.map(|start| start.elapsed().as_secs_f64());
+                        row.watch = None;
+                    }
+                    Ok(_) => {}
+                    Err(error) => errors.record(format!(
+                        "check process {} (birth {}): {error}",
+                        row.pid, row.birth
+                    )),
+                }
             }
         }
-        wait_for_exits(self, began, Duration::from_secs(5), true)
+        errors.finish()
+    }
+
+    /// Ends what still runs, by PID and birth, and records which (ENG-25).
+    pub fn force_remaining(&mut self, began: Instant) -> Result<()> {
+        self.force_remaining_with(began, force)
+    }
+
+    fn force_remaining_with(
+        &mut self,
+        began: Instant,
+        mut terminate: impl FnMut(&ProcessObservation) -> std::io::Result<bool>,
+    ) -> Result<()> {
+        let mut errors = CleanupErrors::default();
+        for row in self.rows.values_mut() {
+            if let Some(watch) = &row.watch {
+                match terminate(watch) {
+                    Ok(requested) => row.forced |= requested,
+                    Err(error) => errors.record(format!(
+                        "force process {} (birth {}): {error}",
+                        row.pid, row.birth
+                    )),
+                }
+            }
+        }
+        // ENG-25: every owned identity gets its one attempt before the unchanged final wait.
+        if let Err(error) = wait_for_exits(self, began, Duration::from_secs(5), true) {
+            errors.record(format!("{error:#}"));
+        }
+        for row in self
+            .rows
+            .values()
+            .filter(|row| row.exit_observed_at.is_none())
+        {
+            errors.record(format!(
+                "unresolved process {} (birth {}) after the final stop deadline",
+                row.pid, row.birth
+            ));
+        }
+        errors.finish().map_err(Into::into)
     }
 
     fn exited(&self, services: bool) -> bool {
@@ -921,6 +1006,9 @@ impl Processes {
             "last_seat_process_seconds": last(false),
             "services_ended_seconds": last(true),
             "still_running": count(&|row| row.exit_observed_at.is_none()),
+            "unresolved": self.rows.values().filter(|row| row.exit_observed_at.is_none())
+                .map(|row| json!({"pid": row.pid, "birth": row.birth, "role": row.role}))
+                .collect::<Vec<_>>(),
             "forced": count(&|row| row.forced),
             "replacements": self.replacements,
             "watchdog": watchdog,
@@ -937,12 +1025,15 @@ pub(super) fn wait_for_exits(
     services: bool,
 ) -> Result<()> {
     let deadline = Instant::now() + timeout;
+    let mut errors = CleanupErrors::default();
     loop {
-        processes
-            .poll_exits(Some(began))
-            .context("check recorded process exits")?;
+        if let Err(observed) = processes.poll_exits_with(Some(began), ProcessObservation::ended) {
+            for error in observed.0 {
+                errors.record(error);
+            }
+        }
         if processes.exited(services) || Instant::now() >= deadline {
-            return Ok(());
+            return errors.finish().map_err(Into::into);
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -973,6 +1064,23 @@ const METRICS: [&str; 11] = [
     "host_cpu_percent",
     "cpu_psi_some_avg10",
 ];
+
+/// Preserve the sampler's Windows groups and units; consoles remain outside facade_*.
+#[cfg(windows)]
+const PLATFORM_METRICS: &[&str] = &[
+    "facade_commit_mb",
+    "daemon_commit_mb",
+    "keeper_commit_mb",
+    "relays_commit_mb",
+    "consoles_mb",
+    "consoles_commit_mb",
+    "consoles_cpu_percent",
+    "consoles_cpu_host_percent",
+    "commit_mb",
+    "commit_limit_mb",
+];
+#[cfg(unix)]
+const PLATFORM_METRICS: &[&str] = &[];
 
 impl Samples {
     pub fn new(events: Events, level: usize) -> Self {
@@ -1014,7 +1122,7 @@ impl Samples {
 
     pub fn summary(&self, seats: &[Seat]) -> Value {
         let mut fields = BTreeMap::new();
-        for key in METRICS {
+        for key in METRICS.into_iter().chain(PLATFORM_METRICS.iter().copied()) {
             fields.insert(key, metric(self.load.iter().map(|row| row[key].as_f64())));
         }
         let available = self.load.iter().map(|row| {
@@ -1671,6 +1779,62 @@ fn cell(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ENG-25: exercise the real observation/termination path and the report, using only owned
+    /// fixture processes. The worker is this unit test waiting on its parent's input pipe.
+    #[test]
+    fn forced_cleanup_reports_the_owned_exit_and_preserves_an_unregistered_worker() -> Result<()> {
+        use facade_scenarios::{TestHome, process_identity};
+        use std::io::Read;
+        use std::process::{Child, Stdio};
+
+        const WORKER: &str = "FACADE_FLOWER_FORCE_WORKER";
+        if std::env::var_os(WORKER).is_some() {
+            std::io::stdin().read_to_end(&mut Vec::new())?;
+            return Ok(());
+        }
+        struct Worker(Child);
+        impl Drop for Worker {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let home = TestHome::new("flower-force-report");
+        let start = || -> Result<Worker> {
+            Ok(Worker(home.command(std::env::current_exe()?)
+                .args(["--exact", concat!(module_path!(), "::forced_cleanup_reports_the_owned_exit_and_preserves_an_unregistered_worker")
+                    .split_once("::").context("test crate prefix")?.1])
+                .env(WORKER, "1")
+                .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?))
+        };
+        let mut tracked = start()?;
+        let mut control = start()?;
+        let mut ended = start()?;
+        let mut processes = Processes::default();
+        processes.remember(process_identity(tracked.0.id() as i32), "fixture", None)?;
+        let ended_identity = process_identity(ended.0.id() as i32);
+        drop(ended.0.stdin.take());
+        assert!(ended.0.wait()?.success());
+        processes.remember(ended_identity, "already-ended", None)?;
+        processes.force_remaining(Instant::now())?;
+        tracked.0.wait()?;
+        assert!(control.0.try_wait()?.is_none());
+        processes.force_remaining(Instant::now())?;
+        let events = Events::create(&home.folder().join("events.jsonl"))?;
+        let report = processes.report(&home.path, &events, 1)?;
+        assert_eq!(report["processes"], 2, "{report:#}");
+        assert_eq!(report["forced"], 1, "{report:#}");
+        assert_eq!(report["still_running"], 0, "{report:#}");
+        let rows = fs::read_to_string(home.folder().join("events.jsonl"))?;
+        for line in rows.lines() {
+            let row: Value = serde_json::from_str(line)?;
+            assert_eq!(row["event"], "process");
+            assert!(row["exit_observed_at"].is_string(), "{row:#}");
+            assert!(!row["birth"].as_str().unwrap().is_empty(), "{row:#}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_daemon_send_line_gives_its_message_and_request() {

@@ -200,6 +200,7 @@ impl Worker {
         // Match the single-machine runner: the listed work folder and the process cwd must
         // name the same path, including macOS's /var -> /private/var alias.
         site.root = site.root.canonicalize()?;
+        environment::check_root(&site.root)?;
         if let Some(relative) = nested_home {
             site.home = site.root.join(relative);
         }
@@ -227,9 +228,7 @@ impl Worker {
         config.plan.min_available_mb = site
             .min_available_mb
             .unwrap_or(config.plan.min_available_mb);
-        let base: Vec<_> = std::env::vars_os()
-            .filter(|(name, _)| name.to_str().is_some_and(|name| PASSED.contains(&name)))
-            .collect();
+        let base = environment::passed();
         let events = Events::create(&site.root.join("events.jsonl"))?;
         let mut seats = Vec::new();
         for (index, cli) in seat_clis(&config.plan.mix, site.seats)
@@ -241,7 +240,9 @@ impl Worker {
             stage(&config.plan, &seat, config.gateway_port)?;
             seats.push(seat);
         }
-        let host = Host::open_with_environment(&site.home, &site.root, Some(base.clone()))?;
+        let mut controller = base.clone();
+        controller.extend(environment::profile(&site.root.join("controller"))?);
+        let host = Host::open_with_environment(&site.home, &site.root, Some(controller))?;
         let run = Run {
             id: config.run,
             plan: config.plan,
@@ -622,6 +623,10 @@ pub(super) fn run(options: &SuiteOptions, mut plan: super::Plan) -> Result<bool>
     let root = options.out.join("controller");
     ensure!(!root.exists(), "controller folder must be new");
     fs::create_dir_all(&root)?;
+    let root = root.canonicalize()?;
+    environment::check_root(&root)?;
+    let base = environment::passed();
+    plan.python = environment::resolve(&plan.python, &base, &std::env::current_dir()?)?;
     let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     plan.seed = Some(plan.seed.unwrap_or(millis));
     let id = format!("flower-{millis:x}-{:x}", std::process::id());
@@ -633,7 +638,7 @@ pub(super) fn run(options: &SuiteOptions, mut plan: super::Plan) -> Result<bool>
         plan: plan.clone(),
         root,
         script,
-        base: Vec::new(),
+        base,
         events,
         choice: Choice(plan.seed.unwrap_or(millis)),
         forwarded: 0,
@@ -641,7 +646,7 @@ pub(super) fn run(options: &SuiteOptions, mut plan: super::Plan) -> Result<bool>
         watch: None,
         cancelled: None,
     };
-    let mut gateway = Gateway::start(&run, plan.request_cap, plan.agents[0])?;
+    let mut gateway = Gateway::start(&run, plan.request_cap, plan.agents[0], &run.root)?;
     let local_command = vec![
         std::env::current_exe()?.to_string_lossy().into_owned(),
         "--flower-worker".into(),
