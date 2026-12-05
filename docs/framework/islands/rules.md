@@ -142,7 +142,7 @@ Rust regular expressions.
 | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
-| `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |
+| `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, and visible controls and placeholders for a pasted message |
 | `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), and for `launch` the options a start may hold only with a session ID (`needs_id`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just done, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |

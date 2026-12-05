@@ -4,8 +4,9 @@
 //! Reach decides which agents a client can find, list, read, type into, stop and send to. The
 //! person, through an editor window or a `facade` command acting for no agent, reaches every agent,
 //! and so does an agent whose run has YOLO on. An agent whose run has YOLO off reaches the agents of
-//! its creation tree: those with its root. A name outside reach names nothing; an ID outside reach
-//! is refused. Windows, locations and CLIs are not limited by reach.
+//! its creation tree: those with its root. An agent outside reach never matches a name or an ID,
+//! and a name or an ID that matches only such agents is refused. Windows, locations and CLIs are
+//! not limited by reach.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;

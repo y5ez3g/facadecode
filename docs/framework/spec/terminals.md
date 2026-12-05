@@ -134,7 +134,7 @@ always use paste markers, while `facade type` and `type_text` bracket only when 
 | Grok Build (`grok`) | Not recorded | No cursor field: the terminal's own cursor where the input ends | Rounded input box with a side at each end of every row (`sides`) and a scrollbar inside the right side (`scrolled`); `Starting session…` above the box until it takes input; startup question "Do you trust the contents of this directory?"; paced typing on Windows (`console`) |
 | Kiro (`kiro-cli`) | Main screen; DEC 2026; mouse modes on and off; focus reports; asks `CSI ?u` and OSC 11 | Drawn caret inside the synchronized frame (`drawn_cursor`) | Draws its hints without color when no terminal answers OSC 11 (`plain_hints`); reports state with OSC 7501 |
 | Muse Code (`muse`) | Not recorded | No cursor field | Prints only changed cells and answers a resize after about 280 ms, so the recovery nudge lasts until it draws; paced typing on Windows; Theme menu |
-| Oh My Pi (`omp`) | Not recorded | Visible terminal cursor (`hardware_cursor`), band layout | Switching to the alternate screen on resize is not in the code (open question) |
+| Oh My Pi (`omp`) | Not recorded | Visible terminal cursor (`hardware_cursor`), band layout | None recorded |
 | OpenCode (`opencode`) | Alternate screen; DEC 2026; mouse; focus; DEC 2027 and 2031 | No cursor field | Asks OSC 10/11, `?2026$p`, `CSI ?u`, XTGETTCAP, `CSI 14t`, OSC 7501; one-space gap below 44 columns (`narrow_below`) |
 | Pi (`pi`) | Alternate screen; DEC 2026; mouse 1000/1002/1003/1006; focus; DEC 2031; autowrap off; kitty flags pushed | Hides the terminal cursor and draws its own inverse caret (no `hardware_cursor`) | The caret identifies the input frame below the `Package Updates Available` notice (TERM-56). Asks OSC 10, 11, the 16 palette colors and OSC 7501. Pi uses the emoji width patch. |
 | Qoder (`qoder`) | Main screen; DEC 2026; focus reports | Hidden terminal cursor inside a complete frame (`hidden_cursor_in_frame`) | Asks `CSI ?u`, OSC 11, `CSI >q`, `CSI >4;?m`, DA1, OSC 7501; terminal-setup menu |
@@ -316,10 +316,6 @@ Then update the rule table here; a removed rule keeps its ID retired.
 
 ### Inconsistencies and open questions
 
-1. **Oh My Pi and the alternate screen on resize.** Said to switch to the alternate screen when resized; nothing
-   in `framework/rules/omp.json`, the rules crate, the tests or the recordings shows it. Effect, if true: every
-   shared-size change and every recovery nudge would move Oh My Pi to a grid without scrollback for Attach and
-   `read_screen`. Options: record a session and add a rules test; or drop the claim.
 2. **Colors are lost across a daemon restart.** `framework/crates/daemon/src/recovery.rs` `recover_agent()`
    starts each recovered actor with `TerminalColors::default()`. Effect: after a takeover or crash, later color
    queries get no reply until an editor resizes or a resume brings colors, and an MCP child of a recovered parent
@@ -345,9 +341,5 @@ Then update the rule table here; a removed rule keeps its ID retired.
 9. **The nudge can go below the minimum.** `framework/crates/daemon/src/agent/actor.rs` `Actor::begin()`
    narrows to `cols - 1` with a floor of 1, below the 2-column minimum of `framework/crates/daemon/src/service.rs`
    `check_size()`; it matters only for a 2-column agent. Options: skip the nudge there; accept.
-10. **Doc drift.** `docs/framework/islands/daemon.md` never describes the one-column recovery nudge, says the
-    cleanup nudge changes rows (it drops a column when there is one row) and carries stale line links;
-    `framework/vendor/README.md` omits the paint observation, cell-write tracking and `keep_cleared_screen`
-    patches. Option: fix with this document.
 11. **Rules without a covering test:** TERM-9, TERM-18, TERM-19, TERM-21, TERM-23, TERM-30 and TERM-42. The host
     color restoration in TERM-43 has no test either. Options: add a test for each; accept for rare paths.

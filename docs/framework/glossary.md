@@ -73,7 +73,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | settle | A delivery getting its outcome: delivered or failed | — |
 | withdraw | Remove a waiting message after a successful cancellation or when its delivery deadline passes. Clear a draft that still belongs to that message | retract |
 | reply | A message from the original recipient to the original sender, linked with `reply_to` | result (for this) |
-| result | A message Facade Framework sends about first-prompt delivery or an agent waiting. It is shown as a 🔔 notice from Facade and takes no reply | — |
+| result | A message Facade Framework sends when an agent's first prompt fails. It is shown as a 🔔 notice from Facade and takes no reply | — |
 | person | Someone using Facade Framework, addressed as "you" in help | user |
 | command line | The sender of a message from Shell, shown as "command line". A waiting command carries a command-line reply address. The structured sender is `command_line` | human, anonymous (for the sender) |
 | sender, recipient | Who sent a message and who it is for | from, to (outside the wire fields) |

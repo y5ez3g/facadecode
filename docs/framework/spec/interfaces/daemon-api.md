@@ -760,6 +760,3 @@ Operations available to `call`. Set `op` to the name and `args` to its arguments
   `terminal_send_window`.
 - DAPI-41 is a policy, not code: nothing checks the three-month window. Options: record each replaced version and
   its release date beside `SUPPORTED_API_VERSIONS`, or leave it to release review.
-- Comments in `framework/crates/relay/src/socket.rs` and `framework/crates/base/src/platform/socket_paths.rs` still
-  point at the removed `framework/protocol/DAEMON.md` and "the daemon protocol's guide". Effect: a reader is sent to a
-  missing file. Option: point them at this file.
