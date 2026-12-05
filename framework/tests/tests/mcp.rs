@@ -186,10 +186,19 @@ sleep 120
         // Recreate the v8 schema while the replacement waits before opening the store (STORE-4).
         home.wait_for_gate(startup_gate);
         let db = rusqlite::Connection::open(&database).unwrap();
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            version, 10,
+            "this turns a schema 10 store back into schema 8; when the schema moves on, undo here \
+             what each newer version adds"
+        );
         db.execute_batch(
             "DROP TABLE native_relay_bindings;
              ALTER TABLE machine DROP COLUMN legacy_relay_scope;
              ALTER TABLE machine DROP COLUMN legacy_relay_cutoff;
+             ALTER TABLE messages DROP COLUMN seen;
              PRAGMA user_version = 8;",
         )
         .unwrap();
