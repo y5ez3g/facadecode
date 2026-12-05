@@ -10,6 +10,7 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
 use facade_base::model::terminal::display_name;
+use facade_base::ssh;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
@@ -100,6 +101,19 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         return Err(error);
     }
     let name = print_removed(&removed, &machine);
+    // SEC-36: a connection that logs in with Facade Framework's own key was saved after an add
+    // installed that key on the other machine, which keeps it.
+    if removed
+        .transport
+        .as_ref()
+        .is_some_and(|transport| ssh::uses_dedicated_key(&transport.ssh_args))
+    {
+        eprintln!("Warning: {name} still has SSH authorization for this machine.");
+        eprintln!(
+            "  Tip: Run 'facade machine remove {}' on {name} to revoke it.",
+            daemon.hello_result.machine_id
+        );
+    }
     match authorization {
         Ok(_) => Ok(0),
         Err(RevocationFailure::Elevate(path)) => {
