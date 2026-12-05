@@ -522,9 +522,14 @@ untouched, including the predecessor's delivery-replay utility, which is not a m
 
 Each level runs in a new Facade home with YOLO on and the entries `flower-claude`, `flower-codex`, `flower-opencode`
 and `flower-pi`. Each seat starts with `facade start -d` from its own `HOME`, which holds its CLI's settings and
-sessions, and the CLI gets that environment (START-1) with the operator's `PATH`, user, shell, locale, `TMPDIR` and
-`TZ`. A CLI whose launcher looks for its runtime under `HOME`, as Pi's managed install does for its Node, needs that
-runtime on the operator's `PATH`. The settings turn off each CLI's web tools: Claude Code's `WebFetch` and
+sessions, and the CLI gets that environment (START-1) with the operator's `PATH`, user, shell, locale and `TZ`.
+The controller, version probes, gateway and seats each get isolated home and temporary folders. On Windows,
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `ProgramData` also name folders inside that profile; the system's
+launch variables are preserved. The plan's `python` may name the absolute installed Python executable.
+A CLI whose launcher looks for its runtime under its profile, as Pi's managed install does for Node under
+`HOME` or `LOCALAPPDATA`, needs that native runtime on the operator's `PATH`. The runtime is not copied from a
+profile, and isolating CLI state does not restore the operator's settings. Fake plans disable the built-in
+entries and start only their explicit fake aliases. The settings turn off each CLI's web tools: Claude Code's `WebFetch` and
 `WebSearch`, Codex's web search, and OpenCode's `webfetch` and `websearch`; Pi has none. All seats start at once;
 the daemon queues the excess (START-63). A seat is ready once it is idle with Facade's tools available, and a
 seat whose CLI ends before then fails the level. A question or an error on its screen can pass: the daemon answers a
@@ -547,7 +552,9 @@ ended too, and the report counts it. Then the level puts the flowers `FLOWER <ru
 that receives one sends the same text to another seat with MCP `send_message`. After `seconds`, or when the gateway
 stops, the gateway refuses new calls, the accepted messages get `drain_seconds`, and one `facade stop --all` ends
 the seats (SHELL-12). Each process of the home is watched by PID and birth until it ends. The daemon and the keeper
-end on their own (LIFE-39, LIFE-40); what still runs after `stop_seconds` is ended by PID and counted. While the
+end on their own (LIFE-39, LIFE-40); what still runs after `stop_seconds` is ended by its recorded identity and
+counted. On Windows, the termination handle's creation time must match the recorded birth before that same
+handle is used to terminate; the original observation handle confirms exit. While the
 seats start, open, pass flowers and drain, the host's memory is checked several times a second. The level adds no
 more load and goes straight to the stop when the available memory, as the samples measure it, falls below
 `min_available_mb`, when macOS reports memory pressure at its warning level, or when the machine has swapped out
@@ -573,7 +580,10 @@ line for it, and counts the turns that ended on a CLI's error. A stop whose mess
 never reached its model and counts as not seen; Facade's counts do not include the other stops. A flower moves from
 the load's start until it stops; when the flowers kept moving for less than 80% of the load's flower time, the level
 is inconclusive instead of complete. Resources sum the daemon, the keeper and every seat's `facade-mcp` in the same
-sample, with service replacements, the lowest available memory and, on Linux, CPU pressure.
+sample, with service replacements, the lowest available memory and, on Linux, CPU pressure. Windows console
+hosts are a separate group, not part of `facade_*`; the machine-readable resource summary also keeps their
+CPU and private working set and the sampled Windows private commit values. Missing native input evidence
+stays unknown and does not establish exactly-once delivery.
 
 The results folder holds `manifest.json` (the build, the package's hash, the plan without local paths and the CLI
 versions), `events.jsonl` (each sample, model call, delivery and process), `summary.json`, `summary.txt` (four

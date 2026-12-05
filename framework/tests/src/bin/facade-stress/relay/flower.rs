@@ -27,7 +27,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -46,25 +46,13 @@ use super::ledger::Reader;
 #[path = "flower_sites.rs"]
 pub(super) mod sites;
 
+#[path = "flower/environment.rs"]
+mod environment;
+
 const GATEWAY: &str = include_str!("../../../../../scripts/perf/flower_gateway.py");
 const CLIS: [&str; 4] = ["claude", "codex", "opencode", "pi"];
 /// What the CLIs send as their key; the gateway replaces it with the provider's.
 const PLACEHOLDER: &str = "flower-gateway";
-/// The variables a seat takes from this program's environment; everything else is set for it.
-/// A test of a debug build asks with the last for links to its programs in place of copies.
-const PASSED: [&str; 11] = [
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TMPDIR",
-    "TZ",
-    "FACADE_TEST_LINK_PROGRAMS",
-];
 /// What the machine may swap out during a level before the memory guard ends it, in MB.
 const SWAP_LINE_MB: f64 = 256.0;
 
@@ -277,7 +265,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         .flower
         .as_ref()
         .context("--suite flower needs --flower <plan.json>")?;
-    let plan: Plan = serde_json::from_slice(&fs::read(path).context("read the flower plan")?)
+    let mut plan: Plan = serde_json::from_slice(&fs::read(path).context("read the flower plan")?)
         .context("parse the flower plan")?;
     plan.validate()?;
     if plan.sites.is_some() {
@@ -296,6 +284,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
     );
     fs::create_dir_all(&root)?;
     let root = root.canonicalize()?;
+    environment::check_root(&root)?;
     let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let id = format!("flower-{millis:x}-{:x}", std::process::id());
     let mut fields = Map::new();
@@ -311,9 +300,8 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         recorded.as_object_mut().map(|plan| plan.remove(local));
     }
     fields.insert("plan".into(), recorded);
-    let base: Vec<_> = std::env::vars_os()
-        .filter(|(name, _)| name.to_str().is_some_and(|name| PASSED.contains(&name)))
-        .collect();
+    let base = environment::passed();
+    plan.python = environment::resolve(&plan.python, &base, &std::env::current_dir()?)?;
     fields.insert("cli_versions".into(), cli_versions(&plan, &base, &root));
     let manifest = perf::manifest(&options.role, fields);
     perf::write_json(&options.out.join("manifest.json"), &manifest)?;
@@ -351,23 +339,25 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
     Ok(complete)
 }
 
-/// The `--version` of each CLI that runs as itself (`Plan::runs_itself`), run from an empty `HOME`.
+/// The `--version` of each CLI that runs as itself, from its own isolated profile (ENG-24).
 fn cli_versions(plan: &Plan, base: &[(OsString, OsString)], root: &Path) -> Value {
-    let home = root.join("versions");
     let versions: Map<String, Value> = CLIS
         .iter()
         .filter(|&&cli| plan.runs_itself(cli))
         .map(|&cli| {
-            let output = fs::create_dir_all(&home).and_then(|()| {
-                Command::new(cli)
-                    .arg("--version")
-                    .env_clear()
-                    .envs(base.iter().cloned())
-                    .env("HOME", &home)
-                    .current_dir(&home)
-                    .stdin(Stdio::null())
-                    .output()
-            });
+            let output = (|| -> Result<_> {
+                let seat = Seat::new("version".into(), cli, root.join("versions").join(cli));
+                stage(plan, &seat, 0)?;
+                let mut variables = base.to_vec();
+                variables.extend(environment(plan, &seat, 0)?);
+                let rule = facade_rules::find(cli).map_err(anyhow::Error::msg)?;
+                Ok(
+                    environment::command(Path::new(cli), rule, &variables, &seat.stage)?
+                        .arg("--version")
+                        .stdin(Stdio::null())
+                        .output()?,
+                )
+            })();
             let version = match output {
                 Ok(output) if output.status.success() => {
                     json!(String::from_utf8_lossy(&output.stdout).trim())
@@ -430,28 +420,42 @@ fn drive(run: &mut Run, dir: &Path, seats: &mut [Seat], level: &mut Value) -> Re
     )?;
     let cap = run.plan.request_cap.saturating_sub(run.forwarded);
     ensure!(cap > 0, "the run's request cap is spent");
-    let mut gateway = Gateway::start(run, cap, agents)?;
+    let mut gateway = Gateway::start(run, cap, agents, dir)?;
     for seat in seats.iter() {
         stage(&run.plan, seat, gateway.port)?;
     }
     let mut samples = Samples::new(run.events.clone(), agents);
-    let mut host = Host::open_with_environment(&home, dir, Some(run.base.clone()))?;
-    if run.plan.hour_observation {
-        run.watch = Some(Watch::start(&home, run.events.clone(), agents)?);
-    }
+    let mut controller = run.base.clone();
+    controller.extend(environment::profile(&dir.join("controller"))?);
     let mut window = None;
-    let loaded = load(
-        run,
-        &mut host,
-        &mut gateway,
-        &mut samples,
-        seats,
-        level,
-        &mut window,
-    );
-    // The stop runs whatever happened before it.
-    gateway.seal();
-    level["stop"] = stop(run, host, &mut samples, seats);
+    let loaded = match Host::open_with_environment(&home, dir, Some(controller)) {
+        Ok(mut host) => {
+            let loaded = (|| {
+                if run.plan.hour_observation {
+                    run.watch = Some(Watch::start(&home, run.events.clone(), agents)?);
+                }
+                load(
+                    run,
+                    &mut host,
+                    &mut gateway,
+                    &mut samples,
+                    seats,
+                    level,
+                    &mut window,
+                )
+            })();
+            gateway.seal();
+            level["stop"] = stop(run, host, &mut samples, seats);
+            loaded
+        }
+        Err(error) => {
+            // The Host can reject its version after starting this new home's daemon. No seat
+            // has started, but the service still needs an observed exit and a stop report.
+            gateway.seal();
+            level["stop"] = stop_unstarted(run, &home, &mut samples, agents);
+            Err(error)
+        }
+    };
     if let Some(watch) = run.watch.take() {
         level["observation"] = watch.finish();
     }
@@ -471,13 +475,7 @@ fn drive(run: &mut Run, dir: &Path, seats: &mut [Seat], level: &mut Value) -> Re
             Err(error) => evidence_error = Some(error),
         }
     }
-    let halt = loaded?;
-    if let Some(error) = level["stop"]["errors"]
-        .as_array()
-        .and_then(|errors| errors.first())
-    {
-        bail!("the stop: {}", error.as_str().unwrap_or_default());
-    }
+    let halt = after_stop(loaded, &level["stop"])?;
     if let Some(error) = evidence_error {
         return Err(error.context("read the delivery evidence"));
     }
@@ -532,6 +530,18 @@ fn drive(run: &mut Run, dir: &Path, seats: &mut [Seat], level: &mut Value) -> Re
         ),
         _ => "complete".to_owned(),
     })
+}
+
+/// Keep the original load failure while the completed stop report retains its cleanup evidence.
+pub(super) fn after_stop(loaded: Result<Option<String>>, stop: &Value) -> Result<Option<String>> {
+    let halt = loaded?;
+    if let Some(error) = stop["errors"].as_array().and_then(|errors| errors.first()) {
+        bail!("the stop: {}", error.as_str().unwrap_or_default());
+    }
+    if let Some(remaining) = stop["still_running"].as_u64().filter(|count| *count > 0) {
+        bail!("the stop: {remaining} recorded processes have no confirmed exit");
+    }
+    Ok(halt)
 }
 
 /// From the starts to the end of the drain. `window` is set once the flowers go in.
@@ -611,7 +621,7 @@ fn start(
         let name = format!("{}-{}", run.id, seat.key);
         let mut command = host.start_command(&name, &profile(seat), None, workdir);
         command
-            .envs(environment(&run.plan, seat, port))
+            .envs(environment(&run.plan, seat, port)?)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         children.push(Some(command.spawn().context("run facade start")?));
@@ -1222,6 +1232,38 @@ fn stop_scope(
     if let Some(watch) = &run.watch {
         watch.phase("post_stop");
     }
+    let mut report = finish_stop(run, &home, samples, seats.len(), began, errors);
+    report["accepted_seconds"] = json!(accepted_seconds);
+    report["exit_status"] = json!(status);
+    report["seats_without_receipt"] = json!(receipts);
+    report
+}
+
+/// ENG-25: a failed Host has released its connection but may have started this home's service.
+/// No seat exists yet, so there is no Shell stop or receipt to claim.
+fn stop_unstarted(run: &Run, home: &Path, samples: &mut Samples, agents: usize) -> Value {
+    let mut errors = Vec::new();
+    let began = Instant::now();
+    samples.register(ProcessRoots::services(home));
+    if let Err(error) = samples.take(home, "stop") {
+        errors.push(format!("sample after the failed host: {error:#}"));
+    }
+    let mut report = finish_stop(run, home, samples, agents, began, errors);
+    report["accepted_seconds"] = Value::Null;
+    report["exit_status"] = Value::Null;
+    report["seats_without_receipt"] = Value::Null;
+    report
+}
+
+fn finish_stop(
+    run: &Run,
+    home: &Path,
+    samples: &mut Samples,
+    agents: usize,
+    began: Instant,
+    mut errors: Vec<String>,
+) -> Value {
+    let timeout = Duration::from_secs(run.plan.stop_seconds);
     if let Err(error) = evidence::wait_for_exits(&mut samples.processes, began, timeout, true) {
         errors.push(format!("{error:#}"));
     }
@@ -1230,14 +1272,11 @@ fn stop_scope(
     }
     let mut report = samples
         .processes
-        .report(&home, &run.events, seats.len())
+        .report(home, &run.events, agents)
         .unwrap_or_else(|error| {
             errors.push(format!("{error:#}"));
             json!({})
         });
-    report["accepted_seconds"] = json!(accepted_seconds);
-    report["exit_status"] = json!(status);
-    report["seats_without_receipt"] = json!(receipts);
     report["errors"] = json!(errors);
     report
 }
@@ -1264,9 +1303,9 @@ const KEY_VARIABLE: &str = "FLOWER_GATEWAY_KEY";
 
 /// The seat's own variables, on top of the passed ones: its `HOME`, and its CLI's settings and
 /// route to the gateway.
-fn environment(plan: &Plan, seat: &Seat, port: u16) -> Vec<(&'static str, OsString)> {
+fn environment(plan: &Plan, seat: &Seat, port: u16) -> Result<Vec<(OsString, OsString)>> {
     let path = |part: &str| seat.stage.join(part).into_os_string();
-    let mut variables = vec![("HOME", seat.stage.clone().into_os_string())];
+    let mut variables = Vec::new();
     match seat.cli {
         "claude" => {
             variables.push(("CLAUDE_CONFIG_DIR", path("claude")));
@@ -1313,7 +1352,13 @@ fn environment(plan: &Plan, seat: &Seat, port: u16) -> Vec<(&'static str, OsStri
         }
         _ => {}
     }
-    variables
+    let mut profile = environment::profile(&seat.stage)?;
+    profile.extend(
+        variables
+            .into_iter()
+            .map(|(name, value)| (OsString::from(name), value)),
+    );
+    Ok(profile)
 }
 
 /// Writes the seat's CLI settings: the gateway route, the plan's model, and no first-run prompts
@@ -1412,8 +1457,18 @@ struct Metered {
 }
 
 impl Gateway {
-    fn start(run: &Run, cap: u64, level: usize) -> Result<Self> {
-        let mut child = Command::new(&run.plan.python)
+    fn start(run: &Run, cap: u64, level: usize, dir: &Path) -> Result<Self> {
+        let home = dir.join("gateway");
+        let mut variables = run.base.clone();
+        variables.extend(environment::profile(&home)?);
+        // Only the gateway receives this reference. Never read or copy the provider's key here.
+        if let Some(file) = std::env::var_os("FACADE_FLOWER_KEY_FILE") {
+            variables.push((
+                "FACADE_FLOWER_KEY_FILE".into(),
+                std::path::absolute(file)?.into(),
+            ));
+        }
+        let mut child = environment::command(&run.plan.python, None, &variables, &home)?
             .args(["-I", "-B"])
             .arg(&run.script)
             .stdin(Stdio::piped())
