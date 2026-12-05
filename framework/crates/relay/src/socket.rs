@@ -47,7 +47,7 @@ fn facade_home() -> Result<(PathBuf, bool), String> {
         Some(home) if home.is_absolute() => return Ok((home, false)),
         Some(home) => {
             return Err(format!(
-                "FACADE_HOME must be an absolute path; got {}",
+                "FACADE_HOME must be an absolute path; received {}",
                 home.display()
             ));
         }
@@ -61,6 +61,6 @@ fn facade_home() -> Result<(PathBuf, bool), String> {
         return Ok((home, true));
     }
     default.map(|home| (home, false)).ok_or_else(|| {
-        "cannot find the Facade home: FACADE_HOME, HOME and USERPROFILE are unset".into()
+        "Could not locate the Facade Framework data folder: FACADE_HOME, HOME, and USERPROFILE are not set".into()
     })
 }

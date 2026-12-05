@@ -129,7 +129,7 @@ impl OpeningLink {
             if !expected.lock_matches(framework, pid) {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
-                    "the daemon at the socket differs from the startup candidate",
+                    "The daemon at the socket differs from the startup candidate",
                 ));
             }
         }
@@ -154,9 +154,11 @@ impl OpeningLink {
             stream.set_write_timeout(Some(left))?;
         }
         crate::perf::perf_mark!("c4.relay.hello", crate::perf::agent());
-        stream
-            .write_all(&hello.to_line())
-            .map_err(|err| fail(format!("cannot say hello to {PRODUCT_NAME} at {at}: {err}")))?;
+        stream.write_all(&hello.to_line()).map_err(|err| {
+            fail(format!(
+                "Could not initialize the connection to {PRODUCT_NAME} at {at}: {err}"
+            ))
+        })?;
         let (lines, response) = read_hello_response(&mut stream, socket, until)?;
         crate::perf::perf_mark!("c4.relay.hello_answer", crate::perf::agent());
         if jsonrpc::read(&response)
@@ -167,7 +169,7 @@ impl OpeningLink {
         {
             let said = String::from_utf8_lossy(&response);
             return Err(fail(format!(
-                "{PRODUCT_NAME} at {at} refused the hello: {}",
+                "{PRODUCT_NAME} at {at} rejected the initial connection request: {}",
                 said.trim_end()
             )));
         }
@@ -179,7 +181,7 @@ impl OpeningLink {
             if !expected.lock_matches(framework, pid) {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
-                    "the daemon changed while the relay was saying hello",
+                    "The daemon changed during the initial connection request",
                 ));
             }
         }
@@ -218,7 +220,7 @@ impl OpeningLink {
             if !expected.lock_matches(framework, pid) || expected.expired() {
                 return Err(io::Error::new(
                     io::ErrorKind::ConnectionAborted,
-                    "the startup socket no longer belongs to the current candidate",
+                    "The startup socket no longer belongs to the current candidate",
                 ));
             }
         }
@@ -279,7 +281,7 @@ impl DaemonLink {
 fn installation_changed() -> io::Error {
     io::Error::new(
         io::ErrorKind::ConnectionAborted,
-        "the daemon at the socket does not hold this installation's lock",
+        "The daemon at the socket does not hold this installation's lock",
     )
 }
 
@@ -291,7 +293,11 @@ pub(crate) struct StartReport {
 /// The Shell launcher beside this relay.
 pub(crate) fn facade_program() -> io::Result<PathBuf> {
     std::env::current_exe()
-        .map_err(|err| io::Error::other(format!("cannot find facade-mcp's own folder: {err}")))
+        .map_err(|err| {
+            io::Error::other(format!(
+                "Could not locate the facade-mcp program folder: {err}"
+            ))
+        })
         .map(|program| {
             program.with_file_name(if cfg!(windows) {
                 "facade.exe"
@@ -324,20 +330,20 @@ pub(crate) fn start_facade(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|err| io::Error::other(format!("cannot run {}: {err}", program.display())))?;
+        .map_err(|err| io::Error::other(format!("Could not run {}: {err}", program.display())))?;
     let mut stdout = String::new();
     let read = child
         .stdout
         .take()
-        .ok_or_else(|| io::Error::other("missing startup output pipe"))?
+        .ok_or_else(|| io::Error::other("Missing startup output pipe"))?
         .take(16 * 1024 + 1)
         .read_to_string(&mut stdout);
     let status = child.wait().map_err(|err| {
-        io::Error::other(format!("could not wait for {}: {err}", program.display()))
+        io::Error::other(format!("Could not wait for {}: {err}", program.display()))
     })?;
     read.map_err(|err| {
         io::Error::other(format!(
-            "could not read {}'s startup report: {err}",
+            "Could not read the startup response from {}: {err}",
             program.display()
         ))
     })?;
@@ -366,7 +372,9 @@ pub(crate) fn start_facade(
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
             {
-                return Err(io::Error::other("invalid Facade startup home key"));
+                return Err(io::Error::other(
+                    "Invalid Facade Framework startup home key",
+                ));
             }
             Ok(crate::socket::socket_for_key(key))
         })
@@ -384,13 +392,16 @@ fn peer_pid(stream: &UnixStream) -> io::Result<u32> {
     let pid = getsockopt(stream, sockopt::PeerCredentials)?.pid();
     #[cfg(target_os = "macos")]
     let pid = getsockopt(stream, sockopt::LocalPeerPid)?;
-    u32::try_from(pid).map_err(|_| io::Error::other("the daemon socket has no peer process"))
+    u32::try_from(pid).map_err(|_| io::Error::other("The daemon socket has no peer process"))
 }
 
 fn cannot_reach(socket: &Path, err: &io::Error) -> io::Error {
     io::Error::new(
         err.kind(),
-        format!("cannot reach {PRODUCT_NAME} at {}: {err}", socket.display()),
+        format!(
+            "Could not reach {PRODUCT_NAME} at {}: {err}",
+            socket.display()
+        ),
     )
 }
 
@@ -407,12 +418,12 @@ fn verify_peer_user(stream: &UnixStream, socket: &Path, account: Uid) -> io::Res
     let at = socket.display();
     let user = user.map_err(|err| {
         io::Error::other(format!(
-            "cannot tell whose {PRODUCT_NAME} is at {at}: {err}"
+            "Could not identify the owner of {PRODUCT_NAME} at {at}: {err}"
         ))
     })?;
     if user != account {
         return Err(io::Error::other(format!(
-            "the {PRODUCT_NAME} at {at} is another user's"
+            "The {PRODUCT_NAME} instance at {at} belongs to another user account"
         )));
     }
     Ok(())
