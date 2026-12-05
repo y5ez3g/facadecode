@@ -489,10 +489,15 @@ fn no_real_cli_can_start_in_a_test() {
     } else {
         &[]
     };
-    let own = ["FACADE_HOME", "FAKECLI_LOG", "FACADE_TEST_LINK_PROGRAMS"]
-        .into_iter()
-        .chain(startup.iter().copied())
-        .chain(home.isolating_env().into_iter().map(|(name, _)| name));
+    let own = [
+        "FACADE_HOME",
+        "FAKECLI_LOG",
+        "FACADE_TEST_LINK_PROGRAMS",
+        "FACADE_TEST_START_LIMIT",
+    ]
+    .into_iter()
+    .chain(startup.iter().copied())
+    .chain(home.isolating_env().into_iter().map(|(name, _)| name));
     let allowed: Vec<&str> = own.chain(PASSED_THROUGH.iter().copied()).collect();
     let unexpected: Vec<_> = given
         .lines()

@@ -1,13 +1,20 @@
 //! START-63: launch admission on the daemon that owns the CLI process.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+};
 
 use facade_base::model::error::{ErrorBody, Reason};
 use tokio::sync::Semaphore;
 
 use crate::{Cancel, lifecycle::Lifecycle};
 
+/// START-63: each core starts up to two CLIs at once, so that a CLI among many still finishes
+/// starting within its 30 seconds (START-44), and a machine starts at most 32.
+const STARTS_PER_CORE: u32 = 2;
 const START_LIMIT: u32 = 32;
+const STOP_LIMIT: u32 = 32;
 
 pub(crate) type StartupNotice = Box<dyn FnOnce(u32) + Send>;
 
@@ -28,20 +35,19 @@ pub(crate) struct StartupSlot(Arc<StartupSlots>);
 
 impl StartupSlots {
     pub(crate) fn for_machine() -> Arc<Self> {
+        let limit = limit_for(std::thread::available_parallelism().map_or(1, NonZeroUsize::get));
         #[cfg(debug_assertions)]
         let limit = std::env::var("FACADE_TEST_START_LIMIT")
             .ok()
             .and_then(|value| value.parse::<u32>().ok())
             .filter(|limit| (1..=START_LIMIT).contains(limit))
-            .unwrap_or(START_LIMIT);
-        #[cfg(not(debug_assertions))]
-        let limit = START_LIMIT;
+            .unwrap_or(limit);
         Self::new(limit)
     }
 
-    /// LIFE-12: Stops wait in a separate pool with the same per-machine capacity.
+    /// LIFE-12: Stops wait in a separate pool of their own.
     pub(crate) fn for_stops() -> Arc<Self> {
-        Self::new(START_LIMIT)
+        Self::new(STOP_LIMIT)
     }
 
     fn new(limit: u32) -> Arc<Self> {
@@ -115,6 +121,14 @@ impl StartupSlots {
     }
 }
 
+/// START-63: how many CLI starts and resumes a machine with these cores runs at once.
+fn limit_for(cores: usize) -> u32 {
+    u32::try_from(cores)
+        .unwrap_or(u32::MAX)
+        .saturating_mul(STARTS_PER_CORE)
+        .min(START_LIMIT)
+}
+
 impl Drop for StartupSlot {
     fn drop(&mut self) {
         let mut excess = self.0.restored_excess.lock().unwrap();
@@ -153,6 +167,14 @@ mod tests {
         assert!(launch.is_ok(), "the start pool is independent");
         drop(held.pop());
         let _granted = extra.await;
+    }
+
+    #[test]
+    fn start_63_a_machine_starts_two_clis_a_core_and_at_most_32() {
+        assert_eq!(limit_for(1), 2);
+        assert_eq!(limit_for(6), 12);
+        assert_eq!(limit_for(16), 32);
+        assert_eq!(limit_for(64), 32);
     }
 
     #[tokio::test]
