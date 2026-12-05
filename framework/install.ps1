@@ -14,24 +14,24 @@ $PSNativeCommandUseErrorActionPreference = $false
 $versionPattern = '[0-9]+\.[0-9]+\.[0-9]+'
 $buildPattern = "$versionPattern(?:\+(?:framework\.(?:dev|[0-9]+\.[0-9a-f]{40})|(?:[0-9]+\.)?[0-9A-Za-z]+))?"
 if ($PSBoundParameters.ContainsKey('Version') -and $Version -notmatch "\A$versionPattern\z") {
-    throw 'Use a release version such as 0.0.1.'
+    throw 'Invalid version format. Use X.Y.Z, such as 0.0.4.'
 }
 if ($PSBoundParameters.ContainsKey('ExpectedBuild') -and $ExpectedBuild -cnotmatch "\A$buildPattern\z") {
-    throw 'Use a valid Facade Framework BUILD for -ExpectedBuild.'
+    throw 'Invalid build format for -ExpectedBuild. Use the build ID from the Facade Framework release you want to install.'
 }
 if (-not $InstallRoot) {
     $profileHome = if ($env:HOME) { $env:HOME } else { $env:USERPROFILE }
     $InstallRoot = [IO.Path]::Combine($profileHome, '.facade')
 }
 if ($InstallRoot -notmatch '^(?:[a-zA-Z]:[/\\]|\\\\[^\\]+\\[^\\]+)') {
-    throw 'The Facade home must be an absolute path.'
+    throw 'The Facade Framework home folder path is not absolute. Please set -InstallRoot or FACADE_HOME to an absolute path.'
 }
 # Select the host's package even when Windows PowerShell is running under emulation.
 $processor = Get-CimInstance -ClassName Win32_Processor -Property Architecture | Select-Object -First 1
 $arch = switch ($processor.Architecture) {
     9 { 'x64' }
     12 { 'arm64' }
-    default { throw 'Facade Framework is available for Windows on x64 and arm64.' }
+    default { throw 'This processor architecture is not supported. Facade Framework supports Windows on x64 and arm64.' }
 }
 $releases = 'https://github.com/y5ez3g/facadecode/releases'
 $mirror = 'https://facadecode.com'
@@ -41,7 +41,7 @@ $bin = [IO.Path]::Combine($InstallRoot, 'framework', 'bin')
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
 $target = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\') + '\'
 if ($temp.StartsWith($target, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'Use a temporary directory outside the Facade home.'
+    throw 'The temporary folder is inside the Facade Framework home folder. Please set TEMP and TMP to a folder outside it and rerun the installer.'
 }
 $work = Join-Path $temp ('facade-install-' + [guid]::NewGuid())
 $downloadFailure = @{ Asset = ''; Http = '-' }
@@ -230,17 +230,17 @@ function Update-StandalonePath {
         try {
             Remove-LegacyInstall $legacy
         } catch [IO.IOException], [UnauthorizedAccessException] {
-            Write-Warning "Could not remove all files from the old Facade Framework installation. Close any running Shell from that installation. $($_.Exception.Message)"
+            Write-Warning "Some files from the previous Facade Framework installation could not be removed. Please stop any facade commands still running from that installation. $($_.Exception.Message)"
         }
     }
     return $change
 }
 
 function Write-PathSummary([hashtable] $Change) {
-    if ($Change.Added) { Write-Host '  PATH:     added to your user PATH' } else { Write-Host '  PATH:     already in your user PATH' }
+    if ($Change.Added) { Write-Host '  PATH: Added to your user PATH' } else { Write-Host '  PATH: Already in your user PATH' }
     Write-Host ''
-    Write-Host '  Next: facade --help'
-    if (-not $Change.Reachable) { Write-Host '        Terminals that were open before this one need to be reopened.' }
+    Write-Host '  Next: Run facade --help'
+    if (-not $Change.Reachable) { Write-Host '        Reopen other terminals to use the updated PATH.' }
 }
 
 $previousHome = $env:FACADE_HOME
@@ -258,9 +258,9 @@ try {
             if (-not (Get-Download "$releases/latest/download/facade-framework-version.txt" $versionFile) -and
                 -not (Get-Download "$mirror/facade-framework-version.txt" $versionFile)) {
                 Write-DownloadFailure
-                throw 'Could not download the stable Facade Framework version from GitHub or facadecode.com.'
+                throw 'Could not check the latest stable Facade Framework version on GitHub or facadecode.com. Please check your connection and try again.'
             }
-            $latestBuild = Read-Build $versionFile 'The stable release did not provide a valid BUILD.'
+            $latestBuild = Read-Build $versionFile 'The latest stable release has invalid or missing build information. Please try again later.'
             $Version = ($latestBuild -split '\+', 2)[0]
         }
         if ($forPerson) {
@@ -280,35 +280,35 @@ try {
         }
         if (!$available) {
             Write-DownloadFailure
-            $message = "Could not download $asset and its checksums for Facade Framework $Version from GitHub or facadecode.com."
-            if ($ExpectedBuild -or $latestBuild) { $message += ' Supply the matching release archive with -Package.' }
+            $message = "Could not download $asset and its SHA256SUMS file for Facade Framework $Version from GitHub or facadecode.com. Please check your connection and try again."
+            if ($ExpectedBuild -or $latestBuild) { $message += ' You can also pass a matching release package to -Package, with its SHA256SUMS file in the same folder.' }
             throw $message
         }
     }
     $expected = @(Get-Content -LiteralPath $checksums | ForEach-Object {
         $record = [regex]::Match($_, '\A([0-9a-fA-F]{64})  (\S+)\z')
-        if (-not $record.Success) { throw "SHA-256 verification failed for $asset." }
+        if (-not $record.Success) { throw "SHA-256 verification failed for $asset. Please rerun the installer to download fresh files. If you use -Package, download the package and its matching SHA256SUMS file again first." }
         if ($record.Groups[2].Value -ceq $asset) { $record.Groups[1].Value }
     })
     if ($expected.Count -ne 1 -or $expected[0] -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash) {
-        throw "SHA-256 verification failed for $asset."
+        throw "SHA-256 verification failed for $asset. Please rerun the installer to download fresh files. If you use -Package, download the package and its matching SHA256SUMS file again first."
     }
 
     $stage = Join-Path $work 'payload'
     Expand-Archive -LiteralPath $archive -DestinationPath $stage
-    $build = Read-Build (Join-Path $stage 'VERSION') 'The package did not provide a valid BUILD.'
+    $build = Read-Build (Join-Path $stage 'VERSION') 'The installation package has invalid or missing build information. Please download the package again and rerun the installer.'
     $pin = if ($ExpectedBuild) { $ExpectedBuild } else { $latestBuild }
     if ($pin -and $build -cne $pin) {
-        throw "Expected Facade Framework build $pin, found $build in the package. Supply the matching release archive with -Package."
+        throw "Expected Facade Framework build $pin, but the installation package contains $build. Please pass the matching release package to -Package and keep its SHA256SUMS file in the same folder."
     }
-    if ($Version -and ($build -split '\+', 2)[0] -cne $Version) { throw "Expected Facade Framework $Version, found $build in the package." }
+    if ($Version -and ($build -split '\+', 2)[0] -cne $Version) { throw "Expected Facade Framework $Version, but the installation package contains $build. Please download the package for the requested version and rerun the installer." }
     foreach ($program in $programs) {
-        if (-not [IO.File]::Exists((Join-Path $stage $program))) { throw "The package has no $program." }
+        if (-not [IO.File]::Exists((Join-Path $stage $program))) { throw "The installation package is missing $program. Please download the package again and rerun the installer." }
     }
     $candidate = Join-Path $stage 'facade.exe'
     $reported = & $candidate --version
     if ($LASTEXITCODE -ne 0 -or $reported -isnot [string] -or $reported -cne "facade $build") {
-        throw "The packaged executable does not report Facade Framework build $build. Supply the matching release archive with -Package."
+        throw "The executable in the installation package did not report Facade Framework build $build. Please pass the matching release package to -Package and keep its SHA256SUMS file in the same folder."
     }
 
     $env:FACADE_HOME = $InstallRoot
@@ -316,14 +316,14 @@ try {
     $before = $null
     if ([IO.File]::Exists($launcher)) {
         $before = & $launcher --version
-        if ($LASTEXITCODE -ne 0) { throw 'Could not read the home launcher BUILD.' }
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read build information from the installed facade command. Please check that it can run, then rerun the installer.' }
     }
     $mode = if ($NoActivate) { '--install-only' } else { '--takeover' }
     & $candidate daemon $mode
-    if ($LASTEXITCODE -ne 0) { throw "Could not select Facade Framework $build (exit $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ne 0) { throw "Could not finish installing Facade Framework build $build (exit code $LASTEXITCODE). Please resolve any errors above and rerun the installer." }
     $reported = & $launcher --version
     if ($LASTEXITCODE -ne 0 -or $reported -isnot [string] -or -not ($reported -cmatch "\Afacade ($buildPattern)\z")) {
-        throw 'The home launcher did not report a valid Facade Framework BUILD.'
+        throw 'The installed facade command did not report valid Facade Framework build information. Please rerun the installer.'
     }
     $selected = $Matches[1]
     $upToDate = $reported -ceq $before -or $selected -cne $build
@@ -348,19 +348,19 @@ if (-not $forPerson) {
 } elseif ($upToDate) {
     Write-Host ''
     Write-Host $check -ForegroundColor Green -NoNewline
-    Write-Host " Facade Framework $version is already installed$(Get-BuildNote $selected)"
+    Write-Host " Facade Framework $version is already installed$(Get-BuildNote $selected)."
     Write-Host "  Location: $location"
 } else {
     $previous = if ($before -is [string]) { $before -replace '\Afacade ', '' } else { '' }
     $previousVersion = ($previous -split '\+', 2)[0]
     if (-not $previous) {
-        $headline = "Facade Framework $version installed$(Get-BuildNote $selected)"
+        $headline = "Installed Facade Framework $version$(Get-BuildNote $selected)."
     } elseif ($previousVersion -cne $version) {
-        $headline = "Facade Framework updated $previousVersion $arrow $version$(Get-BuildNote $selected)"
+        $headline = "Updated Facade Framework $previousVersion $arrow $version$(Get-BuildNote $selected)."
     } else {
         $old = (Get-BuildNote $previous) -replace '\A \(build |\)\z', ''
         $new = (Get-BuildNote $selected) -replace '\A \(build |\)\z', ''
-        $headline = "Facade Framework $version updated (build $old $arrow $new)"
+        $headline = "Updated Facade Framework $version (build $old $arrow $new)."
     }
     Write-Host ''
     Write-Host $check -ForegroundColor Green -NoNewline
@@ -368,9 +368,9 @@ if (-not $forPerson) {
     Write-Host ''
     Write-Host "  Location: $location"
     if ($NoPath) {
-        Write-Host '  PATH:     unchanged'
+        Write-Host '  PATH: Unchanged'
         Write-Host ''
-        Write-Host "  Next: add $bin to your PATH, then: facade --help"
+        Write-Host "  Next: Add $bin to your PATH, then run facade --help"
     } else {
         Write-PathSummary $pathChange
     }
