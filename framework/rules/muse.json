@@ -34,7 +34,7 @@
 		"retry_submit_ms": 1782,
 		"placeholders": [
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars" },
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "after_first_character": true }
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "amid_text": true }
 		]
 	},
 	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--continue"], "subcommands": ["resume"] },

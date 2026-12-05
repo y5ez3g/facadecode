@@ -356,13 +356,32 @@ pub struct PastePlaceholder {
     /// true. A numbered count has one capture for the size shown. An unmeasured form has none.
     pub pattern: Pattern,
     pub count: PasteCount,
-    /// The CLI types a paste's first character itself where it is not ASCII, and shows the
-    /// placeholder for the rest after it.
+    /// The placeholder can stand among text of the paste the CLI shows as typed: the CLI folds
+    /// each run of the paste it takes at once and types the rest itself, such as a first
+    /// character it takes alone. Its count is of characters, and its pattern, without its `^` and
+    /// `$`, finds it among that text (MSG-34).
     #[serde(default)]
-    pub after_first_character: bool,
+    pub amid_text: bool,
     /// Runs of spaces in the placeholder stay as one space rather than going.
     #[serde(default)]
     pub spaced: bool,
+    /// The pattern without its anchors, made once where it is needed.
+    #[serde(skip)]
+    among: std::sync::OnceLock<Regex>,
+}
+
+impl PastePlaceholder {
+    /// The pattern that finds the placeholder among other text, for `amid_text`.
+    pub(crate) fn among_text(&self) -> &Regex {
+        self.among.get_or_init(|| {
+            let source = self.pattern.as_str();
+            let inner = source
+                .strip_prefix('^')
+                .and_then(|rest| rest.strip_suffix('$'))
+                .unwrap_or(source);
+            Regex::new(inner).expect("checked when the rule was read")
+        })
+    }
 }
 
 /// How a paste's size is shown in its placeholder.
@@ -409,6 +428,18 @@ impl PasteCount {
             self,
             Self::SingleLine | Self::Unmeasured | Self::Kilobytes | Self::Megabytes
         )
+    }
+
+    /// What each character of a paste adds to a count that counts its characters one by one,
+    /// after CRLF became one line ending; `None` for any other count.
+    pub(crate) fn weight(self) -> Option<fn(char) -> usize> {
+        match self {
+            Self::UnicodeScalars => Some(|_| 1),
+            Self::TabExpandedScalars => Some(|c| if c == '\t' { 4 } else { 1 }),
+            Self::Utf16 => Some(char::len_utf16),
+            Self::Utf8Bytes => Some(char::len_utf8),
+            _ => None,
+        }
     }
 }
 
@@ -1223,6 +1254,25 @@ impl PasteRule {
                     "paste.placeholders[{index}].pattern must have {expected} captures for {:?}",
                     each.count
                 ));
+            }
+            if each.amid_text {
+                if each.count.weight().is_none() {
+                    return Err(format!(
+                        "paste.placeholders[{index}].amid_text needs a character count, not {:?}",
+                        each.count
+                    ));
+                }
+                let source = each.pattern.as_str();
+                if !source.starts_with('^') || !source.ends_with('$') {
+                    return Err(format!(
+                        "paste.placeholders[{index}].pattern must start with ^ and end with $"
+                    ));
+                }
+                if Regex::new(&source[1..source.len() - 1]).is_err() {
+                    return Err(format!(
+                        "paste.placeholders[{index}].pattern must stay valid without ^ and $"
+                    ));
+                }
             }
         }
         Ok(())
