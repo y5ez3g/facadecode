@@ -1,9 +1,14 @@
 Connect to a remote machine temporarily over SSH.
 
-Keeps the connection open while this command runs (press Ctrl+C to
-disconnect) without saving it. Runs SSH in this terminal. Does not install or
-upgrade Facade Framework; use 'facade machine add' for that. Put '--home' before
-SSH options and destination; everything after is passed to ssh.
+SSH runs in this terminal, and the connection stays open while this
+command runs. Press Ctrl+C to disconnect. The connection is not saved.
+
+This command does not install or upgrade Facade Framework.
+Use 'facade machine add' to install it and save the connection.
+
+Put '--home' before SSH options and the destination. The SSH options
+and destination are passed to ssh unchanged. If you specify '--home',
+use an absolute path; '~' is not expanded on the remote machine.
 
 Usage: facade machine connect [--home <PATH>] <SSH_ARGS>...
 
@@ -12,8 +17,9 @@ Examples
   facade machine connect -p 2222 user@devbox
 
 Arguments
-  <SSH_ARGS>...  SSH flags and destination, passed directly to ssh
+  <SSH_ARGS>...  SSH options and destination, passed directly to ssh
 
 Options
-      --home <PATH>  Facade home directory on the remote machine (default: ~/.facade)
+      --home <PATH>  Remote Facade Framework data folder
+                     (default: ~/.facade; specify an absolute path)
   -h, --help         Show help
