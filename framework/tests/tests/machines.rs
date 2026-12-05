@@ -1912,7 +1912,7 @@ fn a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_
     .unwrap();
     let login_advice = |message: &str| {
         message.contains("was not found on the login shell's PATH in ")
-            && message.contains("Facade reads PATH from ")
+            && message.contains("Facade Framework reads PATH from ")
             && message.contains(" as a login shell without a terminal")
     };
 
@@ -1941,8 +1941,8 @@ fn a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_
     assert_eq!(agent.status.code(), Some(1), "{said}");
     assert!(
         said.starts_with(&format!(
-            "Error: Could not resume Ada ({}). no-such-cli was not found on PATH. Facade reads \
-             PATH from ",
+            "Error: Could not resume Ada ({}). no-such-cli was not found on PATH. Facade Framework \
+             reads PATH from ",
             ada.address
         )) && said.contains(" as a login shell without a terminal"),
         "{said}"
@@ -4936,8 +4936,8 @@ fn start_folder_uses_the_remote_login_folder_and_requires_absolute_paths() {
     #[cfg(unix)]
     assert!(
         said.contains(
-            "Could not start \"gone\" on second. no-such-cli was not found on PATH. Facade reads \
-             PATH from "
+            "Could not start \"gone\" on second. no-such-cli was not found on PATH. Facade \
+             Framework reads PATH from "
         ) && said.contains(" as a login shell without a terminal"),
         "{said}"
     );

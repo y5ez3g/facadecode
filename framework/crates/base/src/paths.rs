@@ -42,7 +42,7 @@ pub(crate) fn home_from(
         Some(named) if named.as_os_str().is_empty() => {}
         Some(named) if named.is_absolute() => return Ok(named),
         Some(named) => anyhow::bail!(
-            "FACADE_HOME must be an absolute path; got {}",
+            "FACADE_HOME must be an absolute path, but was set to {}.",
             named.display()
         ),
         None => {}
@@ -51,7 +51,10 @@ pub(crate) fn home_from(
         .into_iter()
         .find_map(variable)
         .ok_or_else(|| {
-            anyhow::anyhow!("cannot locate the Facade home: HOME and USERPROFILE are unset")
+            anyhow::anyhow!(
+                "Could not locate the Facade Framework data folder because HOME and USERPROFILE are \
+                 not set.\n  Tip: Please set FACADE_HOME to an absolute path."
+            )
         })?;
     Ok(PathBuf::from(user).join(".facade"))
 }

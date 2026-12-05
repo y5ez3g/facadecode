@@ -663,9 +663,9 @@ printf 'Installed Facade %s in qa-bin.\n' "$expected"
         assert_eq!(output.status.code(), Some(1), "{error}");
         assert!(stdout(&output).is_empty(), "{}", stdout(&output));
         assert!(
-            error.contains("Installer temporary directory")
-                && error.contains("inside the selected Facade home")
-                && error.contains("outside it and retry"),
+            error.contains("The installer temporary folder")
+                && error.contains("is inside the Facade Framework data folder")
+                && error.contains("outside the data folder, then try again"),
             "{error}"
         );
         assert!(
@@ -2372,12 +2372,13 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
     assert!(deferred.status.success(), "{}", stderr(&deferred));
     let notice = stderr(&deferred);
     assert!(
-        notice.starts_with("Could not check the earlier Facade for running agents")
-            && notice.trim_end().ends_with(&format!(
-                "The launchers in {} still start that version.\n  Tip: Let its agents finish or \
+        notice.starts_with(
+            "Could not check the previous version of Facade Framework for running agents"
+        ) && notice.trim_end().ends_with(&format!(
+            "The launchers in {} still start that version.\n  Tip: Let its agents finish or \
                  stop them, then run the installer again.",
-                bin.display()
-            )),
+            bin.display()
+        )),
         "{notice}"
     );
     for name in ["facade", "facade-mcp"] {
@@ -2399,7 +2400,10 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
         diagnostic.contains(launcher.to_str().unwrap()),
         "{diagnostic}"
     );
-    assert!(diagnostic.contains("rerun the installer"), "{diagnostic}");
+    assert!(
+        diagnostic.contains("then run the installer again"),
+        "{diagnostic}"
+    );
     let cause = std::io::Error::from_raw_os_error(libc::EINVAL).to_string();
     assert!(diagnostic.contains(cause.as_str()), "{diagnostic}");
     assert_eq!(std::fs::read(&launcher).unwrap(), b"previous build");
