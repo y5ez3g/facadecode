@@ -47,6 +47,12 @@
 //! `--relay-zigzag <plan.json>` adds one or two stations to the ring. Each station
 //! runs the same tool with `--relay-station <site.json>` as its observer command.
 //! `--relay-calibration <file.json>` applies reviewed CLI timing evidence for idle and busy totals.
+//!
+//! `--suite flower --flower <plan.json> --out <folder> --bin-dir <package> [--role <machine role>]`
+//! has real CLI agents pass flowers to random peers through MCP send_message and reports Facade's
+//! side of every pass; `relay/flower.rs` describes the plan, and
+//! `framework/scripts/perf/flower.example.json` is one. The gateway reads the provider key from
+//! the file that the variable `FACADE_FLOWER_KEY_FILE` names.
 
 #[path = "facade-stress/suites.rs"]
 mod suites;
@@ -150,6 +156,7 @@ fn options() -> Options {
         cooldown_seconds: 300,
         real: None,
         relay: None,
+        flower: None,
         ready_timeout_seconds: 180,
         busy_timeout_seconds: 600,
         soak_seconds: 0,
@@ -195,6 +202,7 @@ fn options() -> Options {
             "--relay-zigzag" => {
                 relay.zigzag = Some(args.next().expect("--relay-zigzag takes a plan").into())
             }
+            "--flower" => suite.flower = Some(args.next().expect("--flower takes a plan").into()),
             "--relay-calibration" => {
                 relay.calibration = Some(
                     args.next()
@@ -280,6 +288,9 @@ fn options() -> Options {
         relay.workdir = workdir.expect("relay needs --workdir <folder>").into();
         assert!(suite.bin_dir.is_some(), "relay needs --bin-dir <package>");
         suite.relay = Some(relay);
+    } else if suite.suite == "flower" {
+        assert!(suite.flower.is_some(), "flower needs --flower <plan.json>");
+        assert!(suite.bin_dir.is_some(), "flower needs --bin-dir <package>");
     } else if real {
         suite.real = Some(suites::RealOptions {
             clis: clis.expect("--real needs --clis <file>").into(),
@@ -675,7 +686,7 @@ fn main() {
         return;
     }
     if let Some(suite) = options.suite.take() {
-        if suite.real.is_some() || suite.relay.is_some() {
+        if suite.real.is_some() || suite.relay.is_some() || suite.flower.is_some() {
             // A real-CLI suite names its home with --home and sets it on every command it runs;
             // the operator's own FACADE_HOME, if set, is never used, and the test-home guard
             // would refuse it.
