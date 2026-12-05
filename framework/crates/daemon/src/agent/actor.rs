@@ -4516,9 +4516,11 @@ mod tests {
         };
         assert_eq!(agent.state, ManagedAgentState::Error);
         assert_eq!(agent.tools_reason, Some(ToolsReason::NotConnected));
+        let detail = agent.state_detail.unwrap();
         assert_eq!(
-            agent.state_detail.unwrap().text.as_deref(),
-            Some("its Facade tools did not connect within 30 seconds of its start")
+            (detail.reason, detail.text),
+            (Some(StateReason::NotReady), None),
+            "a CLI that has not finished starting is not ready (START-44)"
         );
         assert!(actor.start_prompt_ready());
 
@@ -4533,7 +4535,12 @@ mod tests {
             panic!("expected the agent update");
         };
         assert_eq!(agent.state, ManagedAgentState::Error);
-        assert!(agent.state_detail.unwrap().text.unwrap().ends_with(hint));
+        assert_eq!(
+            agent.state_detail.unwrap().text,
+            Some(format!(
+                "its CLI showed nothing of what it is doing within 30 seconds of its start. {hint}"
+            ))
+        );
     }
 
     // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are

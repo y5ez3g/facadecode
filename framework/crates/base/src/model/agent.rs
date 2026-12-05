@@ -457,6 +457,8 @@ pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
 
 pub fn error_words(detail: Option<&StateDetail>, tools: Option<ToolsReason>) -> String {
     let reason = detail.and_then(|detail| detail.reason);
+    // START-44: a CLI that has not finished starting is not ready, whatever its tools say.
+    let tools = tools.filter(|_| reason != Some(StateReason::NotReady));
     if let Some(text) = detail.and_then(|detail| detail.text.as_deref()) {
         let text = crate::model::terminal::display_name(text);
         if matches!(
