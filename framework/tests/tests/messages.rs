@@ -1016,7 +1016,7 @@ fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
 fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     let home = TestHome::new("shell-send-managed-reply");
     let worker = home.start_named_fake("worker", &[]);
-    let other = home.start_named_fake("c1", &[]);
+    let other = home.start_named_fake("other", &[]);
     let machine = home.hello_result().unwrap()["machine_id"]
         .as_str()
         .unwrap()
@@ -1058,7 +1058,7 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     assert_eq!(wrong_actor["status"], "failure", "{wrong_actor}");
     let without_link = worker_tools.call(
         "send_message",
-        json!({"to": original["from"], "text": "must not reach the agent named c1"}),
+        json!({"to": original["from"], "text": "must not reach another agent"}),
     );
     assert_eq!(without_link["reason"], "invalid_argument", "{without_link}");
     assert!(read_messages(&mut other_tools, json!({"last": 1})).is_empty());

@@ -314,7 +314,9 @@ Records owns agent numbers, default names and target lookup within the caller's 
 - The SQLite number is committed before a start can use it. Removing a record never lowers the
   counter. The running machine chooses a default from its configured pool using the same roster
   as `list`, plus its own pending reservations. It can reuse a name when the pool is full. A
-  person's explicit name may repeat.
+  person's explicit name may repeat. `check_given_name` refuses one that reads as a number or an
+  address, such as `a42`, `42`, `c42` or `a42@gpu`, as Base's `refused_name` says; the start and the
+  rename call it before they look for a machine or an agent, and stored names are never checked (LIFE-9).
 - `lookup` consumes Base's parsed number or name and applies the operation's capability and the
   caller's reach. A name selects a live match in preference to an ended one among eligible records.
   Identical eligible names and numbers across machines can be ambiguous. Diagnostic labels

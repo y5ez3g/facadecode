@@ -2480,6 +2480,50 @@ fn reconnect_diagnostics(
     );
 }
 
+/// start_agent refuses a name that reads as a number or an address, and starts nothing: an agent
+/// number, a bare number, a command-line reply address, or an agent and a machine. Names that only
+/// begin like one start (LIFE-9).
+#[test]
+fn start_agent_refuses_a_name_that_reads_as_a_number_or_an_address() {
+    let home = TestHome::new("mcprefusedname");
+    let agent = home.start_named_fake("boss", &[]);
+    let mut boss = McpTestClient::open_stripped(&home, &agent.id);
+    let requested = home.folder().join("requested-folder");
+    std::fs::create_dir(&requested).unwrap();
+    let folder = facade_base::files::real_path(&requested).unwrap();
+    let start = |name: &str| json!({ "name": name, "cli": "fake", "folder": folder });
+    let own_address = agent.address.clone();
+    for (given, name) in [
+        ("a5", "a5"),
+        ("#a5", "#a5"),
+        ("5", "5"),
+        ("c174", "c174"),
+        ("#c1", "#c1"),
+        (" c1@gpu ", "c1@gpu"),
+        (own_address.as_str(), own_address.as_str()),
+        ("Nova@gpu", "Nova@gpu"),
+    ] {
+        let refused = boss.call("start_agent", start(given));
+        assert_eq!(
+            (&refused["status"], &refused["reason"], &refused["message"]),
+            (
+                &json!("failure"),
+                &json!("invalid_argument"),
+                &json!(format!(
+                    "the name {name} reads as a number or an address; choose another name"
+                ))
+            ),
+            "{given:?}: {refused}"
+        );
+    }
+    assert_eq!(home.agents().len(), 1, "the refused starts started nothing");
+    for name in ["c1x", "cat", "codex", "a5x", "m17"] {
+        let started = boss.call("start_agent", start(name));
+        assert_eq!(started["status"], "success", "{started}");
+        assert_eq!(started["data"]["name"], name, "{started}");
+    }
+}
+
 /// A start from facade-mcp gets its agent's environment, read from that agent's CLI, whatever the
 /// CLI gives its MCP server: here nothing but FACADE_HOME and FACADE_AGENT. A creator whose
 /// environment cannot be read starts nothing.

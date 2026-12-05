@@ -282,12 +282,13 @@ Each detail below belongs to the rule named at its end.
 - A delivery failure after inbox admission is reported as a Facade Framework message to a live, authenticated agent
   sender. A replay, and a pending send across a takeover, keep the original send's notification decision.
   A forwarding hop that only relays keeps `wait_for`. (DAPI-25, DAPI-26)
-- A command address can also be written `c42` on the recipient's machine, or with the legacy `#c` prefix; for a new
-  send a numbered command address wins over an agent name. The holder checks the original request and the replying
-  actor; an authenticated peer hands the reply to the origin with `internal.command_reply`. The reply's receipt shows
-  the canonical address in `message.to`. The waiting Shell gets `reply: {reference, text}` after confirmed
-  delivery; a wait that expires after delivery returns `reply_timeout`. A verified MCP actor waits in its own inbox
-  instead. (DAPI-27)
+- A command address can also be written `c42` on the recipient's machine, or with the legacy `#c` prefix; for a new send
+  a numbered command address wins over an agent name, so a start or rename refuses a name of that form, as it refuses
+  every name that reads as a number or an address ([LIFE-9](../lifecycle.md#rules)). The holder checks the original
+  request and the replying actor; an authenticated peer hands the reply to the origin with `internal.command_reply`. The
+  reply's receipt shows the canonical address in `message.to`. The waiting Shell gets `reply: {reference, text}` after
+  confirmed delivery; a wait that expires after delivery returns `reply_timeout`. A verified MCP actor waits in its own
+  inbox instead. (DAPI-27)
 - `from` is `command_line` or `facade` for those senders, and `from_name` shows `command line` or `Facade` where a
   display name is given; neither takes a reply. (DAPI-27)
 - A request ID outside its hour, or a different one, may run again. The Shell gives an explicit wait call the same
