@@ -17,8 +17,12 @@
 //! new model calls and the messages already accepted get `drain_seconds` to be delivered. Then
 //! one `facade stop --all` ends the seats, and every process of the home is watched until it
 //! ends. `flower_evidence.rs` reads the evidence and writes the reports.
+//!
+//! With `start_only`, a level ends once its seats are ready: it times the cold start of that many
+//! CLIs at once, from the request and from each CLI's process start, and counts the seats that went
+//! into Error before they were ready, then stops them the same way.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -28,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
-use facade_base::time::iso_now;
+use facade_base::time::{iso_now, parse_iso_time};
 use facade_scenarios::perf::{self, ProcessRoots};
 use facade_scenarios::serde_json::{self, Map, Value, json};
 use serde::{Deserialize, Serialize};
@@ -89,6 +93,8 @@ struct Plan {
     seed: Option<u64>,
     /// Replaces a CLI's `facade.json` entry, as tests do with their test CLI.
     clis: BTreeMap<String, Value>,
+    /// Ends each level once its seats are ready, with no opening and no flowers.
+    start_only: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -117,6 +123,7 @@ impl Default for Plan {
             python: "python3".into(),
             seed: None,
             clis: BTreeMap::new(),
+            start_only: false,
         }
     }
 }
@@ -169,6 +176,14 @@ impl Plan {
             })
             .collect();
         json!({"yolo": true, "clis": clis})
+    }
+
+    /// Whether `cli` runs as itself: the plan leaves its entry alone, or keeps its type and program
+    /// and changes what it passes, such as its arguments. A test CLI does not.
+    fn runs_itself(&self, cli: &str) -> bool {
+        self.clis
+            .get(cli)
+            .is_none_or(|entry| entry["type"] == cli && entry.get("program").is_none())
     }
 }
 
@@ -304,12 +319,12 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
     Ok(complete)
 }
 
-/// Each real CLI's `--version`, run from an empty `HOME`; a test CLI is not asked.
+/// The `--version` of each CLI that runs as itself (`Plan::runs_itself`), run from an empty `HOME`.
 fn cli_versions(plan: &Plan, base: &[(OsString, OsString)], root: &Path) -> Value {
     let home = root.join("versions");
     let versions: Map<String, Value> = CLIS
         .iter()
-        .filter(|cli| !plan.clis.contains_key(**cli))
+        .filter(|&&cli| plan.runs_itself(cli))
         .map(|&cli| {
             let output = fs::create_dir_all(&home).and_then(|()| {
                 Command::new(cli)
@@ -345,7 +360,7 @@ fn run_level(run: &mut Run, agents: usize) -> Value {
     }
     let mut level = json!({
         "agents": agents, "flowers": run.plan.flowers, "seconds": run.plan.seconds,
-        "mix": mix, "outcome": "running",
+        "start_only": run.plan.start_only, "mix": mix, "outcome": "running",
     });
     let dir = run.root.join(format!("L{agents}"));
     let mut seats: Vec<Seat> = clis
@@ -452,8 +467,11 @@ fn load(
     window: &mut Option<Window>,
 ) -> Result<Option<String>> {
     let started = start(run, host, seats, gateway.port, samples);
-    level["start"] = start_summary(seats);
+    level["start"] = start_summary(&host.home, seats);
     started?;
+    if run.plan.start_only {
+        return Ok(gateway.halt());
+    }
     roster(host, seats)?;
     let (seconds, errors) = opening(run, host, samples, seats)?;
     level["opening"] = json!({"seconds": seconds, "ended_on_error": errors});
@@ -486,8 +504,10 @@ fn load(
     Ok(halt)
 }
 
-/// Starts every seat at once, past 32 queued by the daemon (START-63), and waits until each is
-/// ready for messages.
+/// Starts every seat at once, the daemon queuing the excess (START-63), and waits until each is
+/// ready for messages. A queued start returns only once its CLI runs, so the seats are watched from
+/// the first start on. Every start returns before the level goes on or stops, even after an error:
+/// a start still queued would begin after the stop.
 fn start(
     run: &Run,
     host: &mut Host,
@@ -497,7 +517,8 @@ fn start(
 ) -> Result<()> {
     let began = Instant::now();
     let mut children = Vec::with_capacity(seats.len());
-    for seat in seats.iter() {
+    let mut names = HashMap::new();
+    for (index, seat) in seats.iter().enumerate() {
         let workdir = seat.stage.join("work");
         let workdir = workdir.to_str().context("a seat's folder is not UTF-8")?;
         let name = format!("{}-{}", run.id, seat.key);
@@ -506,72 +527,64 @@ fn start(
             .envs(environment(&run.plan, seat, port))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        children.push(command.spawn().context("run facade start")?);
+        children.push(Some(command.spawn().context("run facade start")?));
+        names.insert(name, index);
     }
     let mut failures = Vec::new();
-    for (seat, child) in seats.iter_mut().zip(children) {
-        let output = child.wait_with_output()?;
-        match host.started(&profile(seat), None, &output) {
-            Ok(agent) => {
-                seat.machine = agent.id.machine;
-                seat.id = agent.id.agent;
-                seat.address = agent.address;
-            }
-            Err(error) => failures.push(format!("{}: {error:#}", seat.key)),
-        }
-    }
-    let mut roots = ProcessRoots::services(&host.home);
-    for seat in seats.iter().filter(|seat| !seat.id.is_empty()) {
-        let identity = host
-            .reader
-            .registered_identity(&run.id, &seat.id)
-            .map_err(|error| format!("{}: {error:#}", seat.key));
-        roots.agent_identity(seat.cli, identity);
-    }
-    samples.register(roots);
-    samples.take(&host.home, "start")?;
-    ensure!(
-        failures.is_empty(),
-        "{} of {} starts failed, such as {}",
-        failures.len(),
-        seats.len(),
-        failures[0]
-    );
-    let deadline = began + Duration::from_secs(run.plan.ready_seconds);
-    let mut waiting: Vec<usize> = (0..seats.len()).collect();
+    let mut failed = None;
+    let mut registered = false;
     let mut next = Instant::now();
-    while !waiting.is_empty() {
-        memory_guard(run, "start")?;
-        let mut still = Vec::new();
-        let mut first = String::new();
-        for index in waiting {
-            let seat = &mut seats[index];
-            let info = host.inspect(&seat.address)?;
-            let state = info["state"].as_str().unwrap_or("unknown");
-            if matches!(state, "idle" | "just_done") && info["tools_state"] == "available" {
-                ensure!(info["yolo"] == true, "{} started without YOLO", seat.key);
-                seat.ready_seconds = Some(began.elapsed().as_secs_f64());
-                seat.pid = info["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
-            } else if state == "ended" {
-                bail!("{} before it was ready", seat_state(seat, &info));
-            } else {
-                // Waiting for you can pass: the daemon answers a startup trust question itself
-                // (SEC-4). So can an error the CLI recovers from. The deadline tells a state
-                // that stays.
-                if first.is_empty() {
-                    first = seat_state(seat, &info);
+    loop {
+        for (seat, child) in seats.iter_mut().zip(children.iter_mut()) {
+            let Some(running) = child else {
+                continue;
+            };
+            if failed.is_none() && running.try_wait()?.is_none() {
+                continue;
+            }
+            let output = child.take().context("a start")?.wait_with_output()?;
+            match host.started(&profile(seat), None, &output) {
+                Ok(agent) => {
+                    seat.machine = agent.id.machine;
+                    seat.id = agent.id.agent;
+                    seat.address = agent.address;
                 }
-                still.push(index);
+                Err(error) => failures.push(format!("{}: {error:#}", seat.key)),
             }
         }
-        waiting = still;
-        if !waiting.is_empty() {
+        if !registered && children.iter().all(Option::is_none) {
+            let mut roots = ProcessRoots::services(&host.home);
+            for seat in seats.iter().filter(|seat| !seat.id.is_empty()) {
+                let identity = host
+                    .reader
+                    .registered_identity(&run.id, &seat.id)
+                    .map_err(|error| format!("{}: {error:#}", seat.key));
+                roots.agent_identity(seat.cli, identity);
+            }
+            samples.register(roots);
+            samples.take(&host.home, "start")?;
+            registered = true;
+            if let Some(error) = failed.take() {
+                return Err(error);
+            }
             ensure!(
-                Instant::now() < deadline,
-                "{} seats were not ready after {} s, such as {first}",
-                waiting.len(),
-                run.plan.ready_seconds,
+                failures.is_empty(),
+                "{} of {} starts failed, such as {}",
+                failures.len(),
+                seats.len(),
+                failures[0]
             );
+        }
+        match watch(run, host, seats, &names, began) {
+            Ok(0) if registered => return Ok(()),
+            Ok(_) => {}
+            Err(error) if registered => return Err(error),
+            Err(error) => {
+                failed = Some(error);
+                continue;
+            }
+        }
+        if registered {
             sample_due(
                 samples,
                 &host.home,
@@ -579,20 +592,197 @@ fn start(
                 &mut next,
                 run.plan.sample_seconds,
             )?;
-            std::thread::sleep(Duration::from_millis(200));
         }
+        std::thread::sleep(Duration::from_millis(200));
     }
-    Ok(())
 }
 
-fn start_summary(seats: &[Seat]) -> Value {
+/// One round of the start's watch: lists the home's agents once, inspects the seats that list as
+/// idle, and marks ready those idle with Facade's tools available. The list holds active agents
+/// only, so it also inspects each seat whose start has returned but that the list leaves out, and
+/// fails at once on a seat that ended before it was ready. Returns how many seats are still
+/// waiting, and fails once the plan's `ready_seconds` have passed.
+fn watch(
+    run: &Run,
+    host: &mut Host,
+    seats: &mut [Seat],
+    names: &HashMap<String, usize>,
+    began: Instant,
+) -> Result<usize> {
+    memory_guard(run, "start")?;
+    let reply = host
+        .wire
+        .call("agent.list", json!({"scope": {"kind": "local"}}));
+    let listed = reply["result"]["agents"]
+        .as_array()
+        .with_context(|| format!("agent.list failed: {}", reply["error"]))?
+        .clone();
+    let mut first = String::new();
+    let mut in_list = vec![false; seats.len()];
+    for agent in &listed {
+        let Some(&index) = agent["name"].as_str().and_then(|name| names.get(name)) else {
+            continue;
+        };
+        in_list[index] = true;
+        let seat = &mut seats[index];
+        if seat.ready_at.is_some() {
+            continue;
+        }
+        if seat.started_at.is_none() {
+            seat.started_at = agent["started_at"].as_str().map(str::to_owned);
+        }
+        let state = agent["state"].as_str().unwrap_or("unknown");
+        if !matches!(state, "idle" | "just_done" | "ended") {
+            // Waiting for you can pass: the daemon answers a startup trust question itself
+            // (SEC-4). So can an error the CLI recovers from. The deadline tells a state that
+            // stays.
+            if first.is_empty() {
+                first = seat_state(seat, agent);
+            }
+            continue;
+        }
+        let address = agent["address"]
+            .as_str()
+            .context("a listed agent's address")?;
+        let info = host.inspect(address)?;
+        let state = info["state"].as_str().unwrap_or("unknown");
+        if matches!(state, "idle" | "just_done") && info["tools_state"] == "available" {
+            ensure!(info["yolo"] == true, "{} started without YOLO", seat.key);
+            seat.ready_seconds = Some(began.elapsed().as_secs_f64());
+            seat.ready_at = Some(iso_now());
+            seat.pid = info["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok());
+        } else if state == "ended" {
+            bail!("{} before it was ready", seat_state(seat, &info));
+        } else if first.is_empty() {
+            first = seat_state(seat, &info);
+        }
+    }
+    // A CLI that ends at its start takes its seat out of the list, often before any round saw it
+    // there. A seat the list left out once its start has returned either ended or returned after
+    // the list was read.
+    for (index, seat) in seats.iter().enumerate() {
+        if in_list[index] || seat.ready_at.is_some() || seat.address.is_empty() {
+            continue;
+        }
+        let info = host.inspect(&seat.address)?;
+        if info["state"] == "ended" {
+            bail!("{} before it was ready", seat_state(seat, &info));
+        }
+        if first.is_empty() {
+            first = seat_state(seat, &info);
+        }
+    }
+    let waiting = seats.iter().filter(|seat| seat.ready_at.is_none()).count();
+    if waiting > 0 && began.elapsed() >= Duration::from_secs(run.plan.ready_seconds) {
+        if first.is_empty() {
+            first = "one still waiting to start".into();
+        }
+        bail!(
+            "{waiting} seats were not ready after {} s, such as {first}",
+            run.plan.ready_seconds
+        );
+    }
+    Ok(waiting)
+}
+
+/// The level's starts. `ready_within_30_s` and `request_to_ready_s` count from the request, just
+/// before the first `facade start -d`; `process_to_ready_s` from each CLI's process start, the
+/// agent's `started_at`, which leaves out a start's wait in the daemon's queue (START-63). Both end
+/// at the poll that saw the seat ready. `most_starting_at_once` is the most seats between their
+/// process start and ready at the same time, and `errors_before_ready` the seats that went into
+/// Error before they were ready, by the daemon log.
+fn start_summary(home: &Path, seats: &[Seat]) -> Value {
     let ready: Vec<f64> = seats.iter().filter_map(|seat| seat.ready_seconds).collect();
+    let from_process: Vec<f64> = seats.iter().filter_map(process_to_ready).collect();
+    let errors = evidence::start_errors(home, seats);
+    let mut errors_by_cli = Map::new();
+    let by_cli: Map<String, Value> = CLIS
+        .iter()
+        .filter_map(|&cli| {
+            let own: Vec<&Seat> = seats.iter().filter(|seat| seat.cli == cli).collect();
+            (!own.is_empty()).then(|| {
+                let request: Vec<f64> = own.iter().filter_map(|seat| seat.ready_seconds).collect();
+                let process = own
+                    .iter()
+                    .filter_map(|seat| process_to_ready(seat))
+                    .collect();
+                if let Ok(errors) = &errors {
+                    let own = errors.iter().filter(|error| error.seat.cli == cli).count();
+                    errors_by_cli.insert(cli.to_owned(), json!(own));
+                }
+                let summary = json!({
+                    "seats": own.len(),
+                    "ready": request.len(),
+                    "request_to_ready_s": perf::distribution(request),
+                    "process_to_ready_s": perf::distribution(process),
+                });
+                (cli.to_owned(), summary)
+            })
+        })
+        .collect();
+    let errors = match errors {
+        Ok(errors) => {
+            let mut words = BTreeMap::<&str, usize>::new();
+            for error in &errors {
+                *words.entry(&error.words).or_default() += 1;
+            }
+            let first: Vec<_> = errors
+                .iter()
+                .map(|error| {
+                    json!({
+                        "seat": error.seat.key, "cli": error.seat.cli, "at": error.at,
+                        "words": error.words,
+                    })
+                })
+                .collect();
+            json!({"seats": errors.len(), "by_cli": errors_by_cli, "words": words, "first": first})
+        }
+        Err(error) => json!({"error": format!("{error:#}")}),
+    };
     json!({
         "ready": ready.len(),
         "all_ready_seconds": (ready.len() == seats.len())
             .then(|| ready.iter().copied().fold(0.0, f64::max)),
         "ready_within_30_s": ready.iter().filter(|seconds| **seconds <= 30.0).count(),
+        "ready_within_30_s_of_process_start":
+            from_process.iter().filter(|seconds| **seconds <= 30.0).count(),
+        "request_to_ready_s": perf::distribution(ready),
+        "process_to_ready_s": perf::distribution(from_process),
+        "most_starting_at_once": most_starting(seats),
+        "errors_before_ready": errors,
+        "by_cli": by_cli,
     })
+}
+
+/// Seconds from the seat's process start to the poll that saw it ready.
+fn process_to_ready(seat: &Seat) -> Option<f64> {
+    let started = parse_iso_time(seat.started_at.as_deref()?)?;
+    let ready = parse_iso_time(seat.ready_at.as_deref()?)?;
+    Some(ready.duration_since(started).ok()?.as_secs_f64())
+}
+
+/// The most seats between their process start and ready at the same time; a seat that never got
+/// ready counts until the end.
+fn most_starting(seats: &[Seat]) -> usize {
+    let mut changes: Vec<(SystemTime, i32)> = Vec::new();
+    for seat in seats {
+        let Some(started) = seat.started_at.as_deref().and_then(parse_iso_time) else {
+            continue;
+        };
+        changes.push((started, 1));
+        if let Some(ready) = seat.ready_at.as_deref().and_then(parse_iso_time) {
+            changes.push((ready, -1));
+        }
+    }
+    // A seat that became ready as another started leaves first.
+    changes.sort();
+    let mut starting = 0;
+    let mut most = 0;
+    for (_, change) in changes {
+        starting += change;
+        most = most.max(starting);
+    }
+    most as usize
 }
 
 /// The home's agents, as the seats' own `list_agents` would show them, are the seats alone.
@@ -1295,6 +1485,55 @@ mod tests {
         let clis = seat_clis(&uneven, 10);
         assert_eq!(clis.iter().filter(|cli| **cli == "codex").count(), 8);
         assert_eq!(clis.iter().filter(|cli| **cli == "pi").count(), 2);
+    }
+
+    #[test]
+    fn a_start_counts_from_the_cli_and_the_most_starting_at_once() {
+        let seat = |started: &str, ready: Option<&str>| {
+            let mut seat = Seat::new(String::new(), "pi", PathBuf::new());
+            seat.started_at = Some(format!("2026-12-05T06:10:{started}Z"));
+            seat.ready_at = ready.map(|at| format!("2026-12-05T06:10:{at}Z"));
+            seat
+        };
+        let mut seats = vec![
+            seat("00.000", Some("10.000")),
+            seat("05.000", Some("12.500")),
+            // Starts as the first gets ready, which leaves first.
+            seat("10.000", Some("20.000")),
+        ];
+        assert_eq!(process_to_ready(&seats[1]), Some(7.5));
+        assert_eq!(most_starting(&seats), 2);
+        // A seat never ready counts until the end.
+        seats.push(seat("11.000", None));
+        assert_eq!(process_to_ready(&seats[3]), None);
+        assert_eq!(most_starting(&seats), 3);
+    }
+
+    #[test]
+    fn the_start_example_is_a_start_only_level_of_25_seats_per_cli() {
+        let example = include_str!("../../../../../scripts/perf/start.example.json");
+        let plan: Plan = serde_json::from_str(example).unwrap();
+        plan.validate().unwrap();
+        assert!(plan.start_only);
+        assert_eq!(plan.agents, [100]);
+        let clis = seat_clis(&plan.mix, 100);
+        for cli in CLIS {
+            assert_eq!(clis.iter().filter(|seat| **seat == cli).count(), 25);
+        }
+    }
+
+    #[test]
+    fn a_cli_given_only_arguments_runs_itself_and_a_test_cli_does_not() {
+        let plan: Plan = serde_json::from_value(json!({"clis": {
+            "claude": {"type": "claude", "model": "m", "args": ["--strict-mcp-config"]},
+            "codex": {"type": "fake", "program": "facade-fakecli"},
+            "opencode": {"type": "opencode", "program": "opencode-build"},
+        }}))
+        .unwrap();
+        assert!(plan.runs_itself("claude"));
+        assert!(!plan.runs_itself("codex"));
+        assert!(!plan.runs_itself("opencode"));
+        assert!(plan.runs_itself("pi"));
     }
 
     #[test]
