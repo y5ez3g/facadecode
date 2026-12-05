@@ -329,6 +329,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and the source IP observed by the remote sshd. Dedicated keys live in the Facade home's `framework/ssh/` folder,
   with owner-only access to the private file. `SshKeyProof` checks the dedicated key used by an independent
   OpenSSH login. Authorization changes and host trust changes carry the exact entries to roll back.
+  A failure to start `ssh-keygen` says whether it was creating or validating the Framework key,
+  with the underlying cause; a process that starts but fails keeps its separate diagnostic.
   Authorization removal uses the Facade Framework machine ID. Windows administrators use the shared OpenSSH authorization
   file with its required access list. For an unknown return host, the authenticated server key goes in a safe
   configured native user known_hosts file. The strict proof and saved reconnect apply OpenSSH's configured
