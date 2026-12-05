@@ -263,7 +263,9 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   workspace; where the workspace has a `facade` plugin, the run's plugin takes another name and a
   discovery manifest in that root skips the workspace's.
   Preparation removes that private plugin on run exit. A Devin, Grok Build or Kiro run holds its
-  shared project entry as it starts, after a resume has let go of the previous run. Devin merges a
+  shared project entries as it starts, after a resume has let go of the previous run. A run holds
+  each file separately; Grok Build also holds its whole `.grok/hooks/facade.json` native session hook.
+  The existing per-file version 1 write records and last-user restoration apply to both entries. Devin merges a
   server into `.devin/mcp_config.local.json`. Grok Build appends a TOML table to `.grok/config.toml`,
   known by its values however the file lays it out and taken out alone, so the person's other settings
   stay, also where Grok Build saved its settings to that file meanwhile (`~/.grok/config.toml`, the
@@ -281,7 +283,8 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   project files whose last participating run ended during downtime and retries restores that failed.
   A failed restore keeps its record. If the retry fails, `Entries::warn_failed_restore` saves a private copy
   of the original bytes and makes the warning available to the local Terminal hello (DAPI-8). Active runs
-  keep their entries until they end.
+  keep all their entries until they end. Recovery recognizes old single-entry records unchanged;
+  it never inserts a hook into an already running CLI that did not start with it.
   A workspace plugin Facade Framework 0.0.1
   placed goes only after the last recovered run using it ends, and only when its ownership record
   and current files still match.

@@ -330,3 +330,95 @@ fn a_record_saved_with_the_choice_resumes_the_recorded_session_once() {
         "{resumed:?}"
     );
 }
+
+/// LIFE-48: shared native hooks select their own concurrent run, reject a nested CLI and resume B.
+#[test]
+fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
+    let home = TestHome::new("own-grok-switch");
+    let clis: serde_json::Map<_, _> = facade_rules::rules()
+        .unwrap()
+        .iter()
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    let mut settings = json!({ "clis": clis });
+    settings["clis"]["grok"] = json!({
+        "type": "grok", "program": test_binaries().fakecli,
+        "env": { "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" },
+    });
+    std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
+    let run = Run {
+        args: home.folder().join("launch.args"),
+        home,
+    };
+    run.facade(&["start", "-d", "--name", "worker", "grok", "-s", CHOSEN]);
+    run.launched();
+    run.records(CHOSEN);
+    run.facade(&["start", "-d", "--name", "other", "grok"]);
+    run.launched();
+    let other = run.home.agent_from_watch("other").unwrap();
+    let other_session = other["session"].clone();
+    let hook_file = run.home.project.join(".grok/hooks/facade.json");
+    assert!(hook_file.is_file());
+
+    type_raw(
+        &mut connect(&run.home),
+        "worker",
+        &format!("/session {REPORTED}\r"),
+    );
+    assert!(wait_for_screen_text(
+        &run.home,
+        "worker",
+        &format!("session {REPORTED}")
+    ));
+    type_raw(&mut connect(&run.home), "worker", "conversation B\r");
+    run.records(REPORTED);
+    assert_eq!(
+        run.home.agent_from_watch("other").unwrap()["session"],
+        other_session
+    );
+
+    // Give the nested report a saved session so rejection cannot be explained by an unsaved ID.
+    let nested = "a6da4482-2bae-4a45-b193-a5664c19826c";
+    let cwd = facade_base::files::real_path(&run.home.project).unwrap();
+    save_grok_session(&run.home.user_home(), nested, &cwd, None, true);
+    let session_file = std::fs::read_dir(run.home.path.join("framework/runs/a1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("session");
+    let before = std::fs::read(&session_file).unwrap();
+    type_raw(
+        &mut connect(&run.home),
+        "worker",
+        &format!("/fake nested-session {nested}\r"),
+    );
+    assert!(wait_for_screen_text(
+        &run.home,
+        "worker",
+        "nested session hook finished"
+    ));
+    assert_eq!(std::fs::read(&session_file).unwrap(), before);
+    assert_eq!(run.agent()["session"], REPORTED);
+
+    run.facade(&["stop", "worker"]);
+    run.home.wait_for_agent_end("worker");
+    assert!(hook_file.is_file(), "the other run still holds the hook");
+    run.facade(&["stop", "other"]);
+    run.home.wait_for_agent_end("other");
+    assert!(wait_until(secs(10), || !hook_file.exists()));
+    run.facade(&["resume", "-d", "worker"]);
+    let resumed = run.launched();
+    assert!(
+        resumed
+            .windows(2)
+            .any(|words| words == ["--resume", REPORTED])
+    );
+    assert!(wait_for_screen_text(
+        &run.home,
+        "worker",
+        &format!("session {REPORTED}")
+    ));
+    run.records(REPORTED);
+}

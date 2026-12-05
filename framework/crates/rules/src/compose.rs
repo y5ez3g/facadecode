@@ -64,6 +64,8 @@ pub struct CommandLine {
     /// The `facade` server the runs in the folder the CLI starts in share in a project file,
     /// which holds no run's identity.
     pub project_entry: Option<wiring::ProjectEntry>,
+    /// A shared native session hook, independent of whether the MCP entry could be supplied.
+    pub session_entry: Option<wiring::ProjectEntry>,
     /// How the CLI was given Facade Framework's tools.
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.
@@ -218,6 +220,7 @@ pub fn start_managed_launch_command(
         files: [wiring.files, hooked.files, settings_files].concat(),
         plugin: wiring.plugin,
         project_entry: wiring.project_entry,
+        session_entry: wiring.session_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
@@ -304,6 +307,7 @@ pub fn resume_managed_launch_command(
         files: [wiring.files, hooked.files, settings_files].concat(),
         plugin: wiring.plugin,
         project_entry: wiring.project_entry,
+        session_entry: wiring.session_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),

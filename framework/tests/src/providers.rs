@@ -175,8 +175,19 @@ impl Native {
                 }
                 None => None,
             },
-            // Facade Framework names Grok Build's session at launch: it reports nothing.
-            Native::Grok => None,
+            Native::Grok => {
+                let file = cwd.join(".grok/hooks/facade.json");
+                if file.is_file() {
+                    let settings = json_file(&file)?;
+                    Some(Reporter::Shell(
+                        grouped_hooks(&settings["hooks"]["SessionStart"])
+                            .filter_map(|hook| Some(hook["command"].as_str()?.to_string()))
+                            .collect(),
+                    ))
+                } else {
+                    None
+                }
+            }
             Native::Kiro => kiro_agent(arguments, user, cwd)?.map(|agent| {
                 Reporter::Shell(
                     agent["hooks"]
@@ -200,14 +211,14 @@ impl Native {
         transcript: Option<&Path>,
     ) -> Option<Value> {
         Some(match self {
-            Native::Devin | Native::Kiro => json!({
+            Native::Devin | Native::Kiro | Native::Grok => json!({
                 "hook_event_name": "SessionStart", "session_id": id, "source": source,
             }),
             Native::Qoder => json!({
                 "hook_event_name": "SessionStart", "session_id": id, "source": source,
                 "transcript_path": transcript?, "cwd": cwd, "model": "Auto",
             }),
-            Native::Grok | Native::Omp => return None,
+            Native::Omp => return None,
         })
     }
 

@@ -304,9 +304,13 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill]`, `session-prompt <file> <cli>`
+`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>]`, `session-prompt <file> <cli>`
 and `title <file> [command]` write the session report only to the current run's private session file.
-`session-start` uses `FACADE_AGENT` when called without a file, as Kiro's shared hook does.
+`session-start` uses `FACADE_AGENT` when called without a file, as the shared hooks do.
+For Grok Build, `--cli grok` cannot be combined with an explicit session file and additionally reads the active run's existing PID and birth identity through
+`facade_daemon::session_hook_run`. The nearest CLI ancestor must match that exact identity before the
+hook writes the session file. Rules identifies CLI executables; Base reads process identities and parents.
+A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
 configured title command. `instructions <cli>` uses
 the local run hint to read only the managed instructions file. `approve <cli>` uses the rule for approval of

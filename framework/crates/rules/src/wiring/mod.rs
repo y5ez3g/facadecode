@@ -61,6 +61,14 @@ pub fn project_entry(cli: &str, program: &str, facade: &str) -> Option<ProjectEn
     }
 }
 
+/// The independent native session hook shared by a CLI's runs in the project.
+pub fn session_project_entry(cli: &str, facade: &str) -> Option<ProjectEntry> {
+    match cli {
+        "grok" => Some(grok::session_entry(facade)),
+        _ => None,
+    }
+}
+
 /// A managed CLI that can run its project's relay under a separate Guest identity.
 pub fn managed_cli_for_project_guest(guest_cli: &str) -> Option<&'static str> {
     match guest_cli {
@@ -161,6 +169,8 @@ pub(crate) struct Wiring {
     /// The `facade` server the runs in the folder the CLI starts in share in a project file.
     /// It holds no run's identity.
     pub(crate) project_entry: Option<ProjectEntry>,
+    /// A native session hook shared independently of the MCP entry.
+    pub(crate) session_entry: Option<ProjectEntry>,
 }
 
 /// The managed run's wiring and how it gets Facade Framework's tools.
@@ -316,6 +326,10 @@ pub(crate) fn report_session(
             wiring.hooks.push(("SessionStart".into(), command));
         }
         "copilot" => copilot::report(wiring, session),
+        "grok" => {
+            wiring.session_entry = session_project_entry(cli, session.facade);
+            wiring.captures = true;
+        }
         _ => return false,
     }
     true

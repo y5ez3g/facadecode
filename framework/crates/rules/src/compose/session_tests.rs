@@ -82,6 +82,7 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         files: Vec::new(),
         plugin: Vec::new(),
         project_entry: None,
+        session_entry: None,
         tools: Tools::NotInjected,
         tools_config: None,
         launch_notes: vec!["Added --no-daemon.".into()],
@@ -1109,6 +1110,22 @@ fn a_grok_start_picks_its_session_id() {
     assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
     assert!(first.captures);
     assert_eq!(
+        first.session_entry,
+        crate::session_project_entry("grok", report.facade)
+    );
+    let resumed = resume_managed_launch_command(
+        rule("grok"),
+        &id,
+        &[],
+        Some(&report),
+        None,
+        &BTreeMap::new(),
+        PERSON,
+    )
+    .unwrap();
+    assert!(resumed.captures);
+    assert_eq!(resumed.session_entry, first.session_entry);
+    assert_eq!(
         first.command,
         words(&[
             "grok",
@@ -1131,6 +1148,7 @@ fn a_grok_start_picks_its_session_id() {
     );
     assert_ne!(start(Some(&report)).new_session, Some(id));
     let unreported = start(None);
+    assert!(unreported.session_entry.is_none());
     assert_eq!(unreported.new_session, None);
     assert!(!unreported.command.iter().any(|arg| arg == "-s"));
 }
