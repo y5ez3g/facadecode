@@ -25,6 +25,7 @@ paths in `.github/`, `ci/`, `docs/` and `extension/`, which are relative to the 
 | 0.0.2 | [0.0.2.md](0.0.2.md) | Released 2026-12-01 |
 | 0.0.3 | [0.0.3.md](0.0.3.md) | Released 2026-12-02 |
 | 0.0.4 | [0.0.4.md](0.0.4.md) | Released 2026-12-04 |
+| 0.0.5 | [0.0.5.md](0.0.5.md) | In development |
 | — | [backlog.md](backlog.md) | Work on branches with no target release |
 
 The records for 0.0.1 to 0.0.3, FW-163 to FW-192 and the items left in `backlog.md` were reconstructed from the Git

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use facade_base::api_v1::keeper::{HeldAgent, SyncArgs};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
@@ -28,11 +28,11 @@ pub(super) enum RunRole {
 pub(super) enum StopState {
     None,
     Requested,
-    Confirmed(Option<AgentRef>),
+    Confirmed(Option<Stopper>),
 }
 
 impl StopState {
-    pub fn from_holder(stopping: bool, stopped_by: Option<AgentRef>) -> Self {
+    pub fn from_holder(stopping: bool, stopped_by: Option<Stopper>) -> Self {
         if stopping {
             Self::Confirmed(stopped_by)
         } else {

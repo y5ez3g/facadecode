@@ -11,8 +11,10 @@ use facade_base::model::agent::AgentCreator;
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
 use facade_base::model::agent::AgentState;
+use facade_base::model::agent::AgentStopper;
 use facade_base::model::agent::CreatorKind;
 use facade_base::model::agent::ManagedAgent;
+use facade_base::model::agent::Stopper;
 use facade_base::model::machine::location_id;
 use facade_base::model::message::StartOutcome;
 use facade_base::model::message::{Message, sender_role_label};
@@ -957,7 +959,7 @@ impl Daemon {
             let result = match action {
                 AgentAction::Inspect => self.inspect(&agent).await?,
                 AgentAction::Remove => {
-                    self.remove(&agent).await?;
+                    self.remove(&agent, caller).await?;
                     CallResult::serialized(wire::RemoveResult {
                         reference: api::wire_ref(&reference),
                         address,
@@ -1074,6 +1076,17 @@ impl Daemon {
             if let Some(creator) = info.creator {
                 response["started_by"]["address"] =
                     value_of(self.agent_address(&api::agent_ref(creator))?);
+            }
+        }
+        // LIFE-15: the stopping agent's address in this machine's view, as for its creator.
+        if operation == wire::AgentInspect::NAME && response["stopped_by"]["kind"] == "agent" {
+            let info: wire::AgentInfo = decode_arguments(response["agent"].clone())?;
+            if let Some(stopper) = info
+                .state_detail
+                .and_then(|detail| detail.stopped_by)
+                .and_then(|stopper| stopper.agent_ref())
+            {
+                response["stopped_by"]["address"] = value_of(self.agent_address(&stopper)?);
             }
         }
         if operation == wire::AgentType::NAME
@@ -1360,11 +1373,35 @@ impl Daemon {
         })
     }
 
+    /// LIFE-15: who asked for the stop that ended `agent`, with an agent's address in this machine's
+    /// view.
+    fn stopped_by(&self, agent: &wire::AgentInfo) -> Result<Option<AgentStopper>, ErrorBody> {
+        let stopper = agent
+            .state_detail
+            .as_ref()
+            .and_then(|detail| detail.stopped_by.as_ref());
+        Ok(match stopper {
+            Some(Stopper::Agent {
+                machine_id,
+                agent_id,
+            }) => Some(AgentStopper::Agent {
+                address: self.agent_address(&AgentRef {
+                    machine_id: machine_id.clone(),
+                    agent_id: agent_id.clone(),
+                })?,
+            }),
+            Some(Stopper::CommandLine) => Some(AgentStopper::CommandLine),
+            Some(Stopper::VsCode) => Some(AgentStopper::VsCode),
+            Some(Stopper::Unrecognized) | None => None,
+        })
+    }
+
     async fn inspect(self: &Arc<Self>, agent: &AgentHandle) -> Result<CallResult, ErrorBody> {
         if agent.is_guest() {
             let result = wire::InspectResult {
                 agent: self.public_agent(agent.info())?,
                 started_by: None,
+                stopped_by: None,
                 rule: None,
                 input: InputInfo {
                     state: InputState::Unknown,
@@ -1400,6 +1437,7 @@ impl Daemon {
         info.title = facts.title;
         let result = wire::InspectResult {
             started_by: self.started_by(&info)?,
+            stopped_by: self.stopped_by(&info)?,
             agent: info,
             rule: agent.rule().map(str::to_owned),
             input: facts.input,

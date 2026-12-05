@@ -298,10 +298,14 @@ pub struct StateDetail {
     /// Untrusted text on one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework
-    /// did not stop it; `exit.reason` says what is known.
+    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop
+    /// ended it; `exit.reason` says what is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<HowEnded>,
+    /// Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop
+    /// accepted before the daemon was replaced, or one saved by an earlier build (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<Stopper>,
     /// Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an
     /// `error` it found: a start that showed nothing, or tools the CLI cannot use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -410,7 +414,7 @@ impl WaitKind {
 pub enum HowEnded {
     /// It exited with code 0.
     Normal,
-    /// Facade Framework stopped it.
+    /// A stop that a person or an agent asked for ended it; `stopped_by` says who, where known.
     Stopped,
     /// It exited with another code, or a signal ended it.
     Crashed,
@@ -567,6 +571,55 @@ pub enum AgentCreator {
     VsCode,
 }
 
+/// Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade
+/// Extension (LIFE-15).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stopper {
+    Agent {
+        machine_id: String,
+        agent_id: String,
+    },
+    CommandLine,
+    VsCode,
+    /// A kind this build does not recognize, kept by a later build.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unrecognized,
+}
+
+impl Stopper {
+    pub fn agent(agent: &AgentRef) -> Self {
+        Self::Agent {
+            machine_id: agent.machine_id.clone(),
+            agent_id: agent.agent_id.clone(),
+        }
+    }
+
+    /// The stopping agent, for a stop an agent asked for.
+    pub fn agent_ref(&self) -> Option<AgentRef> {
+        match self {
+            Self::Agent {
+                machine_id,
+                agent_id,
+            } => Some(AgentRef {
+                machine_id: machine_id.clone(),
+                agent_id: agent_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Who asked for an agent's stop, as displayed to the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentStopper {
+    Agent { address: String },
+    CommandLine,
+    VsCode,
+}
+
 /// A saved session that matched the requested session ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionMatch {
@@ -711,6 +764,11 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<TextWritten>("\"most\"").unwrap(),
             TextWritten::Unrecognized
+        );
+        // LIFE-15: a stopper of a kind a later build adds, with fields of its own.
+        assert_eq!(
+            serde_json::from_str::<Stopper>(r#"{"kind":"timer","after_ms":5}"#).unwrap(),
+            Stopper::Unrecognized
         );
     }
 }

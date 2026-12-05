@@ -195,7 +195,7 @@ fn every_state_has_its_words() {
         ),
         (
             ended(json!({ "code": 0, "at": at }), "stopped"),
-            "Ended (stopped by Facade Framework)",
+            "Ended (stopped)",
         ),
         (
             ended(json!({ "code": 0, "at": at }), "normal"),
@@ -216,7 +216,11 @@ fn every_state_has_its_words() {
         (json!({ "state": "unknown" }), "Unknown"),
         (json!({ "type": "guest", "state": "online" }), "Online"),
     ] {
-        assert_eq!(state_words(&agent(changes.clone())), words, "{changes}");
+        assert_eq!(
+            state_words(&agent(changes.clone()), None),
+            words,
+            "{changes}"
+        );
     }
 }
 
@@ -409,6 +413,34 @@ fn inspect_describes_custom_programs_guests_and_ended_agents() {
     );
     assert_eq!(field(&ended, "State").as_deref(), Some("Ended (code 0)"));
     assert_eq!(field(&ended, "PID").as_deref(), Some("-"));
+
+    // LIFE-15: a stopped agent names who asked for the stop, where the daemon knows it.
+    let stopped_agent = agent(json!({
+        "process": "ended", "state": "ended", "state_detail": { "how": "stopped" },
+        "exit": { "signal": "SIGHUP", "at": before(60) },
+    }));
+    for (stopped_by, words) in [
+        (
+            json!({ "kind": "agent", "address": "a2@devbox" }),
+            "Ended (stopped by a2@devbox)",
+        ),
+        (
+            json!({ "kind": "command_line" }),
+            "Ended (stopped by Shell)",
+        ),
+        (json!({ "kind": "vs_code" }), "Ended (stopped by VS Code)"),
+        (Value::Null, "Ended (stopped)"),
+    ] {
+        let mut inspected =
+            serde_json::to_value(inspection(&stopped_agent, Some("claude"), &[], None)).unwrap();
+        inspected["stopped_by"] = stopped_by.clone();
+        let text = inspect_text(&serde_json::from_value(inspected).unwrap(), &HashMap::new());
+        assert_eq!(
+            field(&text, "State").as_deref(),
+            Some(words),
+            "{stopped_by}"
+        );
+    }
 }
 
 #[test]

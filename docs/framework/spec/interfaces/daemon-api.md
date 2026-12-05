@@ -235,6 +235,12 @@ Each detail below belongs to the rule named at its end.
   fills these fields from the same committed launch details it uses to project each agent.
   Active peer records still carry the outer `AgentLookupCandidate.session_name` used by released peers.
   (DAPI-17, DAPI-22)
+- `StateDetail.stopped_by` and `InspectResult.stopped_by` are new optional fields. With `how: stopped`,
+  `stopped_by` names the stop's caller: `{kind: agent, machine_id, agent_id}`, `{kind: command_line}` or
+  `{kind: vs_code}`. `InspectResult.stopped_by` shows it as `started_by` shows the start, an agent by its address
+  as the answering machine shows it. Both are left out when the caller is not known: a stop that a replaced daemon
+  accepted, or one that Facade Framework 0.0.4 or earlier saved. Decoders of Facade Framework 0.0.1 to 0.0.4 and
+  the Facade Extension ignore them. (LIFE-15)
 - State can come from the CLI's own Program Status Protocol reports (OSC 7501) or from recognized screens. A wait's
   detail can name a permission, a question or authentication. `said` records the latest observed submission with
   its sender. (DAPI-19)

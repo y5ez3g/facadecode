@@ -102,6 +102,9 @@ export type AgentRemoval = 'expired' | 'removed';
 /** The agent's current state. */
 export type AgentState = 'starting' | 'working' | 'waiting_for_you' | 'just_done' | 'idle' | 'error' | 'ended' | 'unknown' | 'online';
 
+/** Who asked for an agent's stop, as displayed to the caller. */
+export type AgentStopper = { readonly kind: 'agent'; readonly address: string } | { readonly kind: 'command_line' } | { readonly kind: 'vs_code' };
+
 export type AgentSyncState = 'synced' | 'pending' | 'unreachable';
 
 export type AgentTarget = string | { readonly machine_id: string; readonly agent_id: string };
@@ -358,6 +361,7 @@ export interface InspectResult {
 	readonly viewers: string[];
 	readonly rule?: string;
 	readonly started_by?: AgentCreator;
+	readonly stopped_by?: AgentStopper;
 	readonly attachments?: AttachmentInfo[];
 	readonly launch_command?: string;
 	readonly launch_notes?: string[];
@@ -789,6 +793,7 @@ export interface StateDetail {
 	readonly kind?: WaitKind;
 	readonly text?: string;
 	readonly how?: HowEnded;
+	readonly stopped_by?: Stopper;
 	readonly reason?: StateReason;
 }
 
@@ -824,6 +829,10 @@ export interface StopArgs {
 export type StopItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
 
 export type StopSelection = { readonly kind: 'targets'; readonly targets: AgentTarget[] } | { readonly kind: 'all'; readonly scope: Scope };
+
+/** Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade
+ * Extension (LIFE-15). */
+export type Stopper = { readonly kind: 'agent'; readonly machine_id: string; readonly agent_id: string } | { readonly kind: 'command_line' } | { readonly kind: 'vs_code' };
 
 export interface TerminalColors {
 	readonly foreground?: string;

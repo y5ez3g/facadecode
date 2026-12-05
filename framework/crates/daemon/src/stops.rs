@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use facade_base::api_v1::daemon::Caller;
-use facade_base::model::agent::{AgentLabel, ManagedAgent};
+use facade_base::model::agent::{AgentLabel, ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessExit;
 use tokio::sync::watch;
@@ -193,10 +193,12 @@ impl Daemon {
         if job.agent.run() != job.ticket.run {
             return Err(agent_stopped(job.agent.id()));
         }
-        let stopped_by = match &job.caller {
-            Some(Caller::Agent { agent, .. }) => Some(crate::api::agent_ref(agent.clone())),
-            _ => None,
-        };
+        // LIFE-15: the run's state keeps who asked for its stop.
+        let stopped_by = job.caller.as_ref().map(|caller| match caller {
+            Caller::Agent { agent, .. } => Stopper::agent(&crate::api::agent_ref(agent.clone())),
+            Caller::Terminal { .. } => Stopper::CommandLine,
+            Caller::Ide { .. } => Stopper::VsCode,
+        });
         let result = self
             .stop_run(&job.agent, stopped_by)
             .await

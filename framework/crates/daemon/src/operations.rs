@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::instructions::{self, Creator, ManagedRun};
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
@@ -977,7 +978,7 @@ impl Daemon {
     pub(crate) async fn stop_run(
         &self,
         agent: &AgentHandle,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     ) -> Result<StopResult, ErrorBody> {
         let id = agent.id().to_string();
         let mut exit = agent.exit();
@@ -999,7 +1000,9 @@ impl Daemon {
             return Err(agent_stopped(&id));
         }
         let (run, info) = agent.installed_record();
-        let by_creator = stopped_by.is_some() && stopped_by == info.creator_ref();
+        let by_creator = info.creator_ref().is_some_and(|creator| {
+            stopped_by.as_ref().and_then(Stopper::agent_ref) == Some(creator)
+        });
         let exit_by = tokio::time::Instant::now() + STOP_TIMEOUT;
         let running = match self.runs.stop(&id, run, stopped_by, by_creator).await {
             Ok(running) => running,
@@ -1134,14 +1137,18 @@ impl Daemon {
         }
     }
 
-    /// Removes an agent: stops it first, then deletes its record with its inbox in one transaction,
-    /// then its actor, run, screen and run folders.
-    pub(crate) async fn remove(self: &Arc<Self>, agent: &AgentHandle) -> Result<(), ErrorBody> {
+    /// Removes an agent: stops it first, as `caller` asked, then deletes its record with its inbox
+    /// in one transaction, then its actor, run, screen and run folders.
+    pub(crate) async fn remove(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        caller: &Caller,
+    ) -> Result<(), ErrorBody> {
         let changing = agent.lock_run_change().await;
         if agent.info().exit.is_some() {
             return self.remove_stopped(agent, RemovalCause::Removed).await;
         }
-        let stop = match self.accept_stop(agent, None, &Cancel::default(), None) {
+        let stop = match self.accept_stop(agent, Some(caller), &Cancel::default(), None) {
             Ok((stop, _)) => stop,
             Err(error) if error.data.reason == Reason::Ended && agent.info().exit.is_some() => {
                 return self.remove_stopped(agent, RemovalCause::Removed).await;

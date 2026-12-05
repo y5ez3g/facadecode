@@ -35,7 +35,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{AgentRef, AgentsUpdate, ManagedAgent},
+    model::agent::{AgentsUpdate, ManagedAgent, Stopper},
     model::terminal::InputInfo,
 };
 use facade_screen::{Screen, ScreenView, TerminalColors, VisibleCell};
@@ -236,13 +236,13 @@ pub(crate) enum AgentCommand {
     Inspect {
         reply: oneshot::Sender<Inspection>,
     },
-    /// Run `run` ended, `stopped` where Facade Framework stopped it. An earlier run's exit is ignored; the
-    /// exit of a run still being installed waits until it is.
+    /// Run `run` ended, `stopped` where a stop ended it, asked for by `stopped_by` where known. An
+    /// earlier run's exit is ignored; the exit of a run still being installed waits until it is.
     ProcessExited {
         run: u64,
         exit: ProcessExit,
         stopped: bool,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     },
     /// Enables reports to the creator once the startup prompt is registered.
     WatchCreator {
