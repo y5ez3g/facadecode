@@ -223,17 +223,19 @@ impl ToolsReason {
     }
 
     /// The reason as words a person reads after the tools' state:
-    /// `its Facade server's connection closed`.
+    /// `its connection to the Facade Framework server closed`.
     pub fn words(self) -> &'static str {
         match self {
-            ToolsReason::NotGiven => "Facade gave its CLI no tools; its launch notes say why",
-            ToolsReason::NotConnected => {
-                "its Facade tools did not connect within 30 seconds of its start"
+            ToolsReason::NotGiven => {
+                "Facade Framework tools were not provided to its CLI; its launch notes explain why"
             }
-            ToolsReason::NotStarted => "its first turn may run without Facade's tools",
-            ToolsReason::Disconnected => "its Facade server's connection closed",
+            ToolsReason::NotConnected => {
+                "its Facade Framework tools did not connect within 30 seconds of startup"
+            }
+            ToolsReason::NotStarted => "its first turn may run without Facade Framework tools",
+            ToolsReason::Disconnected => "its connection to the Facade Framework server closed",
             ToolsReason::Ended => "its CLI ended",
-            ToolsReason::Unknown => "a reason this build does not recognize",
+            ToolsReason::Unknown => "a reason this version does not recognize",
         }
     }
 }
@@ -349,22 +351,25 @@ impl StateReason {
         }
     }
 
-    /// The reason as words a person reads after the state: `its CLI took back what it reported`.
+    /// The reason as words a person reads after the state: `its CLI's previous status no longer
+    /// applies`.
     pub fn words(self) -> &'static str {
         match self {
-            StateReason::NotShown => {
-                "its CLI has shown nothing of what it is doing since it started"
-            }
+            StateReason::NotShown => "its CLI's activity has not been determined since startup",
             StateReason::Asked => {
-                "its CLI asked to report what it is doing and has not reported since"
+                "its CLI checked for status reporting support but has not reported its status since then"
             }
-            StateReason::TakenBack => "its CLI took back what it reported",
-            StateReason::Unrecognized => "its screen shows nothing its CLI's rule recognizes",
+            StateReason::TakenBack => "its CLI's previous status no longer applies",
+            StateReason::Unrecognized => {
+                "its CLI's activity could not be determined from its screen"
+            }
             StateReason::NotReady => {
-                "its CLI showed nothing of what it is doing within 30 seconds of its start"
+                "its CLI's activity could not be determined within 30 seconds of startup"
             }
-            StateReason::ToolsUnavailable => "its CLI cannot use the Facade tools it was given",
-            StateReason::Unknown => "a reason this build does not recognize",
+            StateReason::ToolsUnavailable => {
+                "its CLI cannot use the Facade Framework tools it was given"
+            }
+            StateReason::Unknown => "a reason this version does not recognize",
         }
     }
 }
@@ -465,26 +470,26 @@ pub fn error_words(detail: Option<&StateDetail>, tools: Option<ToolsReason>) -> 
             reason,
             Some(StateReason::NotReady | StateReason::ToolsUnavailable)
         ) {
-            format!("is in Error because {text}")
+            format!("is in Error: {text}")
         } else {
             format!("reported an error: {text}")
         }
     } else if tools == Some(ToolsReason::NotConnected) {
-        format!("is in Error because {}", ToolsReason::NotConnected.words())
+        format!("is in Error: {}", ToolsReason::NotConnected.words())
     } else if let Some(reason) = tools {
         format!(
             "is in Error because its Facade tools are unavailable: {}",
             reason.words()
         )
     } else if let Some(reason) = reason {
-        format!("is in Error because {}", reason.words())
+        format!("is in Error: {}", reason.words())
     } else {
         "is in Error".into()
     }
 }
 
 pub const ANSWER_WAIT: &str =
-    "Use `read_screen` to read its screen, then `press_keys` or `type_text` to respond.";
+    "Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond.";
 
 /// The latest submission through an agent's terminal, from a person, an `agent.type` call with
 /// `enter`, or a message Facade Framework delivered.

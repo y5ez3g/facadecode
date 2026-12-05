@@ -102,7 +102,10 @@ impl Default for Settings {
 const SETTINGS: [(&str, &str); 4] = [
     ("yolo", "yolo must be true or false"),
     ("names", NAMES_ARE_STRINGS),
-    ("clis", "clis must be an object of CLIs by name"),
+    (
+        "clis",
+        "clis must be an object mapping CLI names to configurations",
+    ),
     ("$schema", "$schema must be a string"),
 ];
 
@@ -110,7 +113,7 @@ const SETTINGS: [(&str, &str); 4] = [
 /// ([`Json::shown_choice`]).
 const FIXED_CHOICES: [&str; 1] = ["yolo"];
 
-const NAMES_ARE_STRINGS: &str = "names must be a list of strings";
+const NAMES_ARE_STRINGS: &str = "names must be an array of strings";
 
 /// The path to the settings file of the Facade home, even before the file exists.
 pub fn settings_file() -> anyhow::Result<PathBuf> {
@@ -170,7 +173,7 @@ pub fn read_file(file: &Path) -> Result<Settings, String> {
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
-        Err(err) => return Err(format!("{shown} could not be read: {err}")),
+        Err(err) => return Err(format!("Could not read {shown}: {err}")),
     };
     parse(&String::from_utf8_lossy(&bytes), &shown).map_err(|problems| problems.join("; "))
 }
@@ -200,14 +203,11 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
     // Past the first place the text stops being JSON with comments, it reads wrong: that place is
     // said alone. A key twice in one object is said wherever it is, as the editor's reader says it.
     if let Err(at) = document {
-        problems.push(format!(
-            "{}: this is not valid JSON with comments",
-            place(at)
-        ));
+        problems.push(format!("{}: Invalid JSON with comments", place(at)));
     }
     problems.extend(duplicate_keys(text).into_iter().map(|(key, at)| {
         format!(
-            "{}: {} appears twice in the same object",
+            "{}: Duplicate key {} in the same object",
             place(at),
             quoted(&key)
         )
@@ -224,7 +224,7 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
         }) => members,
         Some(other) => {
             return Err(vec![format!(
-                "{shown} must hold one object, such as {{}}; it holds {}",
+                "{shown} must contain a JSON object, such as {{}}; received {}",
                 other.json.shown()
             )]);
         }
@@ -248,7 +248,7 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
                     format!("{}: {must}; received {received}", place(at))
                 }
                 None => format!(
-                    "{}: {} is not a Facade setting; the settings are yolo, names and clis",
+                    "{}: {} is not a Facade Framework setting. Valid keys: yolo, names, clis and $schema",
                     place(at),
                     quoted(key)
                 ),
@@ -285,7 +285,7 @@ fn read_names<'a>(
                 }
             }
             Json::String(_) => problems.push(format!(
-                "{}: the name at position {} must not be empty or only spaces",
+                "{}: The name at position {} must not be empty or contain only whitespace",
                 place(name.at),
                 index + 1
             )),
@@ -741,7 +741,7 @@ mod tests {
         );
         assert!(
             names(r#"{"names": ["\ufeff"]}"#).unwrap_err()[0]
-                .ends_with("the name at position 1 must not be empty or only spaces")
+                .ends_with("The name at position 1 must not be empty or contain only whitespace")
         );
         let text = concat!(
             "\u{feff}{\"clis\": {\"y\": [\"😀\", 1],\r\n",
@@ -796,32 +796,34 @@ mod tests {
         assert_eq!(
             said("[]"),
             [format!(
-                "{FILE} must hold one object, such as {{}}; it holds an array"
+                "{FILE} must contain a JSON object, such as {{}}; received an array"
             )]
         );
         assert_eq!(
             said("7"),
             [format!(
-                "{FILE} must hold one object, such as {{}}; it holds 7"
+                "{FILE} must contain a JSON object, such as {{}}; received 7"
             )]
         );
         assert_eq!(
             said(r#"{"color": 1}"#),
             [format!(
-                r#"{FILE}:1:2: "color" is not a Facade setting; the settings are yolo, names and clis"#
+                r#"{FILE}:1:2: "color" is not a Facade Framework setting. Valid keys: yolo, names, clis and $schema"#
             )]
         );
         assert_eq!(
             said(r#"{"names": "Ada"}"#),
             [format!(
-                "{FILE}:1:2: names must be a list of strings; received a string"
+                "{FILE}:1:2: names must be an array of strings; received a string"
             )]
         );
         assert_eq!(
             said(r#"{"names": ["Ada", 3, " "]}"#),
             [
-                format!("{FILE}:1:19: names must be a list of strings; received 3"),
-                format!("{FILE}:1:22: the name at position 3 must not be empty or only spaces")
+                format!("{FILE}:1:19: names must be an array of strings; received 3"),
+                format!(
+                    "{FILE}:1:22: The name at position 3 must not be empty or contain only whitespace"
+                )
             ]
         );
         // LIFE-9: a name that reads as a number or an address, as a start or rename refuses it
@@ -845,7 +847,7 @@ mod tests {
         assert_eq!(
             said(r#"{"clis": []}"#),
             [format!(
-                "{FILE}:1:2: clis must be an object of CLIs by name; received an array"
+                "{FILE}:1:2: clis must be an object mapping CLI names to configurations; received an array"
             )]
         );
         assert_eq!(
@@ -878,7 +880,7 @@ mod tests {
         assert_eq!(
             said(r#"{"clis": "sk-live-secret"}"#),
             [format!(
-                "{FILE}:1:2: clis must be an object of CLIs by name; received a string"
+                "{FILE}:1:2: clis must be an object mapping CLI names to configurations; received a string"
             )]
         );
     }
@@ -890,14 +892,14 @@ mod tests {
         assert_eq!(
             read(r#"{"yolo": false, "yolo": true}"#).unwrap_err(),
             [format!(
-                r#"{FILE}:1:17: "yolo" appears twice in the same object"#
+                r#"{FILE}:1:17: Duplicate key "yolo" in the same object"#
             )]
         );
         let nested = r#"{"clis": {"a": {"x": 1}, "b": {"x": 1, "x": 2}}}"#;
         assert_eq!(
             read(nested).unwrap_err(),
             [format!(
-                r#"{FILE}:1:40: "x" appears twice in the same object"#
+                r#"{FILE}:1:40: Duplicate key "x" in the same object"#
             )]
         );
     }
@@ -911,7 +913,7 @@ mod tests {
         let syntax = |text: &str| read(text).unwrap_err();
         let at = |line: usize, column: usize| {
             [format!(
-                "{FILE}:{line}:{column}: this is not valid JSON with comments"
+                "{FILE}:{line}:{column}: Invalid JSON with comments"
             )]
         };
         assert_eq!(syntax("/* unfinished"), at(1, 1));
@@ -936,7 +938,7 @@ mod tests {
     /// JSON with comments.
     #[test]
     fn problems_are_placed_as_the_editor_places_them() {
-        let at_quote = [format!("{FILE}:1:10: this is not valid JSON with comments")];
+        let at_quote = [format!("{FILE}:1:10: Invalid JSON with comments")];
         for text in [
             "{\"yolo\": \"a\u{1}b\"}",
             "{\"yolo\": \"a\nb\"}",
@@ -948,14 +950,14 @@ mod tests {
         assert_eq!(
             read(r#"{"yolo": tru, "yolo": true}"#).unwrap_err(),
             [
-                format!("{FILE}:1:10: this is not valid JSON with comments"),
-                format!(r#"{FILE}:1:15: "yolo" appears twice in the same object"#)
+                format!("{FILE}:1:10: Invalid JSON with comments"),
+                format!(r#"{FILE}:1:15: Duplicate key "yolo" in the same object"#)
             ]
         );
         assert_eq!(
             read(r#"{"a\u0062": 1, "ab": 2}"#).unwrap_err(),
             [format!(
-                r#"{FILE}:1:16: "ab" appears twice in the same object"#
+                r#"{FILE}:1:16: Duplicate key "ab" in the same object"#
             )],
             "as decoded"
         );
@@ -976,7 +978,7 @@ mod tests {
         std::fs::create_dir(&file).unwrap();
         let unreadable = read_file(&file).unwrap_err();
         assert!(
-            unreadable.starts_with(&format!("{} could not be read: ", shown(&file))),
+            unreadable.starts_with(&format!("Could not read {}: ", shown(&file))),
             "{unreadable}"
         );
     }

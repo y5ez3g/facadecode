@@ -111,7 +111,7 @@ fn a_settings_file_that_cannot_be_read_refuses_every_start() {
     settings(&home, "{\n  \"yolo\": \"false\",\n  \"colour\": 1\n}");
     let said = format!(
         "{file}:2:3: yolo must be true or false; received \"false\"; {file}:3:3: \"colour\" is not a \
-         Facade setting; the settings are yolo, names and clis"
+         Facade Framework setting. Valid keys: yolo, names, clis and $schema"
     );
     let mut command = home.command(&test_binaries().facade);
     let refused = command
