@@ -5,8 +5,8 @@ use facade_base::model::error::Reason;
 use facade_base::{
     model::agent::ManagedAgent,
     model::message::{
-        DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, MAX_MESSAGES_LIMIT, Message,
-        MessagesSnapshot, MessagesWatchArgs, TextWritten,
+        DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, MAX_MESSAGES_LIMIT,
+        Message, MessagesSnapshot, MessagesWatchArgs, TextWritten,
     },
 };
 use tokio::sync::watch;
@@ -163,6 +163,54 @@ fn a_request_id_posts_one_message_found_while_delivered_and_once_settled() {
         .post(fresh("a3"), Some("r1"), Some("win-1"), false)
         .unwrap();
     assert!(matches!(different, Posted::New(message, _) if message.message_id == "m2"));
+}
+
+/// MSG-4, MSG-54: a send repeated with its request ID gets the result its first send got, with
+/// what Facade Framework saw of the input, also from a daemon that opens the store again.
+#[test]
+fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
+    let folder = TestFolder::new("messages-request-seen");
+    let (post, store) = messages_on_disk(&folder);
+    let machine_id = post.deliveries.machine_id.clone();
+    let fresh = || Message {
+        at: facade_base::time::iso_now(),
+        from: HUMAN.into(),
+        ..message(0, "a2")
+    };
+    let Posted::New(..) = post
+        .post(fresh(), Some("r1"), Some("win-1"), false)
+        .unwrap()
+    else {
+        panic!("a new message")
+    };
+    post.settle(
+        &[1],
+        Outcome::Failed {
+            reason: DeliveryFailure::SubmissionUnconfirmed,
+            text_written: TextWritten::Full,
+            enter_written: Some(true),
+            seen: Some(DeliverySeen::LineBreak),
+        },
+    );
+    let Some(Earlier::Settled(first)) = post
+        .find_request(&machine_id, HUMAN, "a2", "r1", None)
+        .unwrap()
+    else {
+        panic!("settled")
+    };
+    assert_eq!(first.delivery.seen, Some(DeliverySeen::LineBreak));
+    let again = |post: &Messages| match post
+        .post(fresh(), Some("r1"), Some("win-1"), false)
+        .unwrap()
+    {
+        Posted::Earlier(Earlier::Settled(message)) => message,
+        _ => panic!("not the first send's result"),
+    };
+    assert_eq!(again(&post), first);
+    // The messages table keeps it, so a daemon that opens the store again answers the same.
+    drop((post, store));
+    let (reopened, _store) = messages_on_disk(&folder);
+    assert_eq!(again(&reopened), first);
 }
 
 /// A cancellation takes a message out of the inbox and keeps its receipt for a repeated send.
