@@ -11,21 +11,12 @@ param([string]$Log)
 $ErrorActionPreference = 'Stop'
 $framework = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $Log) { $Log = Join-Path $framework 'target\test-all.log' }
-# The run's folder, its TEMP and TMP, lies beside the checkout, in `.test-temp\` of the checkout's parent folder:
-# outside every checkout, so that no Git call of a test finds the real repository above its folders, and beside the
-# build, so that an antivirus exclusion of the folder holding the checkouts covers every copy of a Facade Framework program a test
-# makes.
-$checkout = (git -C $framework rev-parse --show-toplevel)
-if (-not $checkout) { [Console]::Error.WriteLine("$framework is not in a Git checkout"); exit 2 }
-$tmp = Join-Path (Split-Path ([IO.Path]::GetFullPath($checkout))) ('.test-temp\facade-test-all.' + [IO.Path]::GetRandomFileName())
-$home_ = Join-Path $tmp 'home'
-$roaming = Join-Path $home_ 'AppData\Roaming'
-$local = Join-Path $home_ 'AppData\Local'
-New-Item -ItemType Directory -Force $roaming, $local | Out-Null
-New-Item -ItemType Directory -Force (Split-Path $Log) | Out-Null
 
-# The tests' environment, put back at the end for a caller who dot-sources this script.
+# The tests' environment, put back at the end for a caller who dot-sources this script. The inherited Facade Framework
+# variables are cleared first, and so are those in Git's own list of the variables that tie a command to one
+# repository, such as the GIT_DIR that `git rebase -x` passes on.
 $inherited = @(Get-ChildItem Env: | Where-Object Name -Match '^(FACADE_|CLAUDE_)' | Select-Object -ExpandProperty Name)
+$inherited += @(git rev-parse --local-env-vars | Where-Object { Test-Path "Env:$_" })
 $names = @('FACADE_HOME', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA',
 	'TMP', 'TEMP', 'TMPDIR', 'CARGO_HOME', 'RUSTUP_HOME', 'CARGO_INCREMENTAL', 'CARGO_BUILD_JOBS', 'GIT_CONFIG_GLOBAL', 'PATH',
 	'VSCMD_SKIP_SENDTELEMETRY', 'FACADE_TEST_BINARIES_BUILT') + $inherited
@@ -34,6 +25,22 @@ foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvironmentVariabl
 $profile_ = $env:USERPROFILE
 Push-Location $framework
 try {
+	foreach ($name in $inherited) {
+		[Environment]::SetEnvironmentVariable($name, $null, 'Process')
+	}
+	# The run's folder, its TEMP and TMP, lies beside the checkout, in `.test-temp\` of the checkout's parent folder:
+	# outside every checkout, so that no Git call of a test finds the real repository above its folders, and beside
+	# the build, so that an antivirus exclusion of the folder holding the checkouts covers every copy of a Facade
+	# Framework program a test makes.
+	$checkout = (git -C $framework rev-parse --show-toplevel)
+	if (-not $checkout) { [Console]::Error.WriteLine("$framework is not in a Git checkout"); exit 2 }
+	$tmp = Join-Path (Split-Path ([IO.Path]::GetFullPath($checkout))) ('.test-temp\facade-test-all.' + [IO.Path]::GetRandomFileName())
+	$home_ = Join-Path $tmp 'home'
+	$roaming = Join-Path $home_ 'AppData\Roaming'
+	$local = Join-Path $home_ 'AppData\Local'
+	New-Item -ItemType Directory -Force $roaming, $local | Out-Null
+	New-Item -ItemType Directory -Force (Split-Path $Log) | Out-Null
+
 	# rustup puts cargo here; a new shell may not have it on its PATH.
 	if (-not $env:CARGO_HOME) { $env:CARGO_HOME = Join-Path $profile_ '.cargo' }
 	if (-not $env:RUSTUP_HOME) { $env:RUSTUP_HOME = Join-Path $profile_ '.rustup' }
@@ -45,9 +52,6 @@ try {
 	$env:VSCMD_SKIP_SENDTELEMETRY = '1'
 	$env:GIT_CONFIG_GLOBAL = Join-Path $tmp 'gitconfig'
 	[IO.File]::WriteAllLines($env:GIT_CONFIG_GLOBAL, @('[user]', '    name = Facade Framework QA', '    email = qa@example.invalid'))
-	foreach ($name in $inherited) {
-		[Environment]::SetEnvironmentVariable($name, $null, 'Process')
-	}
 
 	$head = git rev-parse --short HEAD
 	$changed = @(git status --porcelain -- .).Count

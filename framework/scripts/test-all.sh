@@ -34,6 +34,9 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/facade-test-all.XXXXXX") || exit 2
 for name in $(env | cut -d= -f1 | grep -E '^(FACADE_|CLAUDE_)[A-Za-z0-9_]*$'); do
 	unset "$name"
 done
+# Git's own list of the variables that tie a command to one repository, such as the GIT_DIR that `git rebase -x`
+# passes on: inherited, they would point every test's Git at that repository.
+unset $(git rev-parse --local-env-vars)
 # rustup puts cargo here; a non-interactive shell may not have it on its PATH.
 [ -d "${CARGO_HOME:-$HOME/.cargo}/bin" ] && PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
