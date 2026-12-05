@@ -1077,11 +1077,11 @@ fn muse_code_is_not_given_the_tools_beside_a_facade_server_of_its_own_or_a_proje
     refused("settings.json defines a facade server");
     std::fs::remove_file(home.join(".config/muse/settings.json")).unwrap();
     for (file, text, expected) in [
-        (cwd.join(".mcp.json"), server, "names a facade server"),
+        (cwd.join(".mcp.json"), server, "defines a facade server"),
         (
             repository.join(".mcp.json"),
             server,
-            "names a facade server",
+            "defines a facade server",
         ),
         (
             cwd.join(".mcp.json"),
