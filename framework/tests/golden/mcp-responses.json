@@ -17,7 +17,7 @@
           "name": "facade",
           "version": "<version>"
         },
-        "instructions": "Facade managed agent. To answer a 📨 message whose sender shows an address in parentheses, call send_message(to=that address, reply_to=its message number, text=your answer): only send_message reaches the sender.\nA 📨 from plain \"command line\", with no address, is answered in your terminal.\nA 🔔 line is a Facade notice: use it for your task and never reply to it. It says a delivery failed, or that an agent you started needs input, is in Error, or ended. An ended agent sends no more replies; judge its result from its work.\nTo start a conversation, call send_message without reply_to. When you have sent a message or started an agent and need the answer, end your turn: replies arrive as input and resume the same task. Do not call read_messages to wait. Keep track of the replies you expect and finish when all have arrived.\nCall read_messages only after a notice says a message could not be typed into your input. send_message returns once the message is queued; start_agent returns at launch. If your client has tool search, load the Facade tools you need in one search.\nYOLO is on: you can reach agents on all reachable machines. Your address is a1@golden-host. You were started from the command line in <test>/project on golden-host."
+        "instructions": "Facade Framework: reply to a 📨 whose sender shows an address in parentheses, like (a3@pc), only with send_message(to=<address>, reply_to=its message number); with no address, reply in your terminal. After sending, end your turn.\nOmit reply_to to start a new conversation.\n🔔 is a notice, not a message to answer. It reports delivery failure or that an agent you started needs input, is in Error, or ended. For an ended agent, assess its work instead of waiting for another reply.\nsend_message returns when queued, not when delivered; start_agent returns at launch. When you need a reply, end your turn; incoming messages resume the same task. Track required replies; do not complete the task while any are pending.\nDo not wait within a turn in any way, such as rereading your inbox, listing agents, rereading a screen, sleeping, or setting a timer. If tool search is available, load the Facade Framework tools you need in one search.\nYOLO is on: you can reach agents on all reachable machines. Your address is a1@golden-host. You were started from the command line in <test>/project on golden-host."
       }
     }
   },
@@ -68,7 +68,7 @@
                 },
                 "prompt": {
                   "type": "string",
-                  "description": "First message; must not be blank. Maximum: 8,000 characters and 540 lines."
+                  "description": "First message; must not be blank. Maximum: 8,000 characters and 540 lines. Omit it to start without a first message."
                 },
                 "model": {
                   "type": "string",
@@ -168,7 +168,7 @@
               "idempotentHint": false,
               "openWorldHint": false
             },
-            "description": "Receive messages from your inbox.\nA Guest receives every reply and message only here: pass {\"timeout_seconds\":30} to wait, and call again until the replies you expect have arrived. A managed agent receives messages as input instead: it ends its turn to wait, and calls this only after a notice says a message could not be typed in.\nReturned unread messages are marked delivered; last, after and reply_to also return delivered ones. Each row's id is its message number. Answer a row with send_message to its from address and reply_to its id; rows from command_line or facade take no reply, and from_name gives the display name. For a Guest, an unread message is withdrawn after about 30 seconds.",
+            "description": "Receive inbox messages.\nGuests: call with {\"timeout_seconds\":30} to wait; repeat until required replies arrive. Managed agents: end your turn to wait.\nReturned unread messages are marked delivered. last, after, and reply_to can also return previously delivered messages; handle each id once.\nReply with send_message(to=<row.from>, reply_to=<row.id>, text=<reply>). id = message number; from_name = display name. Do not reply to rows whose from is command_line or facade.\nFor guests, unread messages are withdrawn after about 30 seconds.",
             "inputSchema": {
               "type": "object",
               "properties": {

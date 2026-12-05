@@ -483,12 +483,14 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The managed first line gives the reply rule for an addressed message
-  in at most 250 characters for Codex. The second line covers plain Shell messages.
+  unnumbered `🔔` notices. The managed first line holds the whole reply rule in at most 250
+  characters, because Codex shows only that line: an address in parentheses means `send_message`,
+  no address means the terminal, and the turn ends after sending.
   A Guest repeats 30-second reads while awaiting replies and answers a new
   message using the inbox row. A managed agent copies the sender's address and the delivered
-  message number and passes its answer as `text`. It answers a plain Shell message in its terminal.
-  It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
+  message number. It answers a message without an address in its terminal. It omits `reply_to`
+  for a new message, ends its turn to wait for replies to arrive as input, and does not wait inside a
+  turn in any way.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.
