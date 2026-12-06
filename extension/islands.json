@@ -14,7 +14,7 @@
 		},
 		"Terminal view": {
 			"Editor tabs": ["host/framework/terminals.ts", "host/terminal/agentTerminals.ts"],
-			"Terminal data and input": ["base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
+			"Terminal data and input": ["base/displayErases.ts", "base/mouseModes.ts", "base/mouseReports.ts", "base/terminalReplies.ts", "host/terminal/agentPty.ts", "host/terminal/terminalColours.ts"]
 		},
 		"Launch and locations": {
 			"Directory catalog and history": ["host/framework/catalog.ts"],
