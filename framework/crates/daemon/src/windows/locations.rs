@@ -830,7 +830,7 @@ mod tests {
     fn a_branch_folder_drops_the_prefix_replaces_what_folders_cannot_hold_and_refuses_unholdable_names()
      {
         assert_eq!(
-            branch_folder("aaron/review-api", Some("aaron/")).as_deref(),
+            branch_folder("user1/review-api", Some("user1/")).as_deref(),
             Some("review-api")
         );
         assert_eq!(
@@ -844,7 +844,7 @@ mod tests {
             assert_eq!(branch_folder(refused, None), None, "{refused:?}");
         }
         assert_eq!(
-            branch_folder("aaron/", Some("aaron/")),
+            branch_folder("user1/", Some("user1/")),
             None,
             "the prefix alone leaves no name"
         );
@@ -927,8 +927,8 @@ mod tests {
         };
         let made = create(
             &repo,
-            &worktree("aaron/review-api", "HEAD"),
-            Some("aaron/"),
+            &worktree("user1/review-api", "HEAD"),
+            Some("user1/"),
             &creations,
         )
         .await
@@ -938,15 +938,15 @@ mod tests {
             made,
             WorkingLocation {
                 location_id: location_id(&path),
-                label: "aaron/review-api".into(),
+                label: "user1/review-api".into(),
                 path,
                 kind: LocationKind::Worktree,
             }
         );
         let again = create(
             &repo,
-            &worktree("aaron/review-api", "HEAD"),
-            Some("aaron/"),
+            &worktree("user1/review-api", "HEAD"),
+            Some("user1/"),
             &creations,
         )
         .await
@@ -955,7 +955,7 @@ mod tests {
             (again.data.reason, again.message.as_str()),
             (
                 Reason::InvalidArgument,
-                "Branch aaron/review-api already exists; use a new branch name"
+                "Branch user1/review-api already exists; use a new branch name"
             )
         );
         // The legacy prefix produced this folder for a different branch. A new start keeps its
