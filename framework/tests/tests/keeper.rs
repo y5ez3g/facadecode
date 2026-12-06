@@ -608,9 +608,6 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
     );
 }
 
-/// A CLI stopped with SIGSTOP has not ended: it stays running, and once continued, a stop ends it
-/// as Facade Framework's stop.
-#[cfg(unix)]
 /// START-66: on macOS the keeper runs from the home's fixed file as its own responsible process,
 /// and the daemon and every CLI answer to it. So does the keeper the daemon starts after one ends.
 #[cfg(target_os = "macos")]
@@ -675,6 +672,9 @@ fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
     );
 }
 
+/// A CLI stopped with SIGSTOP has not ended: it stays running, and once continued, a stop ends it
+/// as Facade Framework's stop.
+#[cfg(unix)]
 #[test]
 fn a_stopped_cli_is_still_running_and_a_stop_ends_it() {
     let home = TestHome::new("sigstop");
