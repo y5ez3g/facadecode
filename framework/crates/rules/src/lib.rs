@@ -268,6 +268,8 @@ pub struct ConsoleTyping {
     pub line_break: Option<KeyRecord>,
     /// The key pressed after the text, which ends the CLI's paste burst before Enter.
     pub burst_end_key: Option<KeyRecord>,
+    /// Trial only: the whole paste, its brackets and line breaks too, goes as key-down records.
+    pub paste_records: bool,
 }
 
 /// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
@@ -311,10 +313,12 @@ fn perf_wait_ms(folder: &std::path::Path, setting: &str, cli: &str) -> Option<u6
 /// rule with a `console` section. Elsewhere the CLI reads the terminal's bytes and needs nothing
 /// more.
 pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
-    let console = rule
-        .console
-        .as_ref()
-        .filter(|_| SYSTEM == System::Windows)?;
+    console_typing_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`console_typing`] as on Windows when `windows`, and as elsewhere otherwise.
+pub fn console_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
+    let console = rule.console.as_ref().filter(|_| windows)?;
     Some(ConsoleTyping {
         per_char: Duration::from_millis(console.per_char_ms),
         records_above_bmp: console.records_above_bmp,
@@ -322,6 +326,43 @@ pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
         burst_end_key: perf_burst_end_key(&rule.cli)
             .unwrap_or(console.burst_end_key)
             .map(BurstEndKey::record),
+        paste_records: false,
+    })
+}
+
+/// Trial only, never delivered: how the typist writes pastes on Windows for the FW-293 comparison.
+/// `FACADE_TRIAL_PASTE=omp` writes Oh My Pi's pastes as key-down records, `vt` those of every CLI
+/// without a `console` section; any other value, or none, changes nothing.
+pub fn trial_typing(rule: &Rule, console: Option<ConsoleTyping>) -> Option<ConsoleTyping> {
+    let mode = std::env::var_os("FACADE_TRIAL_PASTE");
+    let mode = mode
+        .as_ref()
+        .and_then(|mode| mode.to_str())
+        .unwrap_or("off");
+    trial_typing_for(rule, console, mode, SYSTEM == System::Windows)
+}
+
+/// [`trial_typing`] for the trial setting `mode`, as on Windows when `windows`.
+pub fn trial_typing_for(
+    rule: &Rule,
+    console: Option<ConsoleTyping>,
+    mode: &str,
+    windows: bool,
+) -> Option<ConsoleTyping> {
+    if !windows || console.is_some() {
+        return console;
+    }
+    let records = match mode {
+        "omp" => rule.cli == "omp",
+        "vt" => true,
+        _ => false,
+    };
+    records.then_some(ConsoleTyping {
+        per_char: Duration::ZERO,
+        records_above_bmp: true,
+        line_break: None,
+        burst_end_key: None,
+        paste_records: true,
     })
 }
 

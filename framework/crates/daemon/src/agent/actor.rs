@@ -1353,7 +1353,7 @@ impl Actor {
             AgentCommand::AwaitPrompt { text, ready } => {
                 if !self.ended() {
                     self.start_prompt_bytes =
-                        Some(MessageTyping::bytes_for(&text, self.typist.console()));
+                        Some(MessageTyping::bytes_for(&text, self.typist.typing()));
                     self.prompt_ready = Some(ready);
                 }
             }
@@ -1365,7 +1365,7 @@ impl Actor {
                 if let Some(prompt) = prompt {
                     if run != self.run || self.exit.is_some() || !self.terminal.is_open() {
                         self.typist.fail_prompt(prompt, DeliveryFailure::Ended);
-                    } else if prompt.most_bytes(self.typist.console()) > MAX_INPUT_BYTES {
+                    } else if prompt.most_bytes(self.typist.typing()) > MAX_INPUT_BYTES {
                         self.typist.fail_prompt(prompt, DeliveryFailure::Timeout);
                     } else {
                         // The prompt takes the room held by its reservation.
@@ -1390,7 +1390,7 @@ impl Actor {
         {
             return Err(InputRejection::AgentExited);
         }
-        let bytes = input.most_bytes(self.typist.console());
+        let bytes = input.most_bytes(self.typist.typing());
         if bytes > MAX_INPUT_BYTES {
             return Err(InputRejection::TooLarge(bytes));
         }
@@ -1488,7 +1488,7 @@ impl Actor {
     /// The room left for input, after queued input and the first prompt's reservation.
     fn room(&self) -> usize {
         let enter = self.held_enter.is_some();
-        let console = self.typist.console();
+        let console = self.typist.typing();
         let held: usize = self
             .held
             .iter()
@@ -4766,6 +4766,7 @@ mod tests {
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
             burst_end_key: None,
+            paste_records: false,
         };
         actor.typist = Typist::new(
             &actor.id,
@@ -4821,6 +4822,7 @@ mod tests {
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
             burst_end_key: None,
+            paste_records: false,
         };
         actor.typist = Typist::new(
             &actor.id,
@@ -6291,6 +6293,7 @@ mod tests {
                 records_above_bmp: console.records_above_bmp,
                 line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
                 burst_end_key: None,
+                paste_records: false,
             }),
             messages.delivery_handle(),
         );

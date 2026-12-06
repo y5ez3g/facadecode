@@ -409,8 +409,17 @@ impl MessageTyping {
     /// Maximum bytes for the text and its paste brackets, as the `console` takes them where the
     /// CLI reads console input records, and the one-byte submission key.
     pub(crate) fn most_bytes(&self, console: Option<ConsoleTyping>) -> usize {
+        let space = if paste_records(console) {
+            key_down_records_len(" ")
+        } else {
+            1
+        };
         Self::bytes_for(&self.text, console)
-            + usize::from(!self.prompt && needs_paste_space(&self.text))
+            + if !self.prompt && needs_paste_space(&self.text) {
+                space
+            } else {
+                0
+            }
     }
 
     /// The input to reserve for a message or a start prompt while it waits.
@@ -1021,6 +1030,8 @@ pub(crate) struct Typist {
     rule: Option<&'static Rule>,
     /// How the CLI takes typing where it reads console input records.
     console: Option<ConsoleTyping>,
+    /// How the typist writes for the CLI: `console`, or the trial's paste records.
+    typing: Option<ConsoleTyping>,
     calls: VecDeque<Typing>,
     current: Option<Typing>,
     inbox: VecDeque<MessageTyping>,
@@ -1156,6 +1167,7 @@ impl Typist {
             deliveries,
             rule,
             console,
+            typing: rule.map_or(console, |rule| facade_rules::trial_typing(rule, console)),
             calls: VecDeque::new(),
             current: None,
             inbox: VecDeque::new(),
@@ -1902,14 +1914,14 @@ impl Typist {
     pub(crate) fn paste_rule(&self) -> Option<&'static PasteRule> {
         self.rule.map(|rule| &rule.paste)
     }
-    /// How the CLI takes typing where it reads console input records.
-    pub(crate) fn console(&self) -> Option<ConsoleTyping> {
-        self.console
+    /// How the typist writes for the CLI, which sizes its input.
+    pub(crate) fn typing(&self) -> Option<ConsoleTyping> {
+        self.typing
     }
     /// Reads queued input's maximum size as the CLI's terminal takes it, excluding bytes already
     /// emitted; no I/O or locks.
     pub(crate) fn held_bytes(&self) -> usize {
-        let console = self.console;
+        let console = self.typing;
         self.calls
             .iter()
             .map(|call| call.most_bytes(console))
@@ -2350,7 +2362,7 @@ impl Typist {
         let mut result = Step::default();
         while let Some(stroke) = call.strokes.pop_front() {
             let before = result.write.len();
-            stroke.write(modes, self.console, &mut result.write);
+            stroke.write(modes, self.typing, &mut result.write);
             match &stroke {
                 Stroke::Paste(text) => {
                     ComposerKey::append_text(&mut result.composer, text.as_bytes())
@@ -2774,7 +2786,7 @@ impl Typist {
         write_paste(
             &batch.draft.paste.text,
             rule.brackets_delivery(),
-            self.console,
+            self.typing,
             &mut write,
         );
         let wake = (now + READ_INTERVAL).min(batch.deadline().expect("paste to deliver"));
@@ -3605,6 +3617,29 @@ fn records_above_bmp(console: Option<ConsoleTyping>) -> bool {
     console.is_some_and(|console| console.records_above_bmp)
 }
 
+/// Trial only: whether the whole paste goes as key-down records.
+fn paste_records(console: Option<ConsoleTyping>) -> bool {
+    console.is_some_and(|console| console.paste_records)
+}
+
+/// Trial only: the characters a paste of `text` types, as the terminal path writes them without a
+/// console line break key: between the brackets each line break as a return, and without them the
+/// text as it is.
+fn paste_records_text(text: &str, bracketed: bool) -> String {
+    if !bracketed {
+        return text.to_string();
+    }
+    let mut all = String::from("\x1b[200~");
+    for (index, line) in text.replace("\r\n", "\n").split(['\n', '\r']).enumerate() {
+        if index > 0 {
+            all.push('\r');
+        }
+        all.push_str(line);
+    }
+    all.push_str("\x1b[201~");
+    all
+}
+
 #[derive(Debug)]
 enum Stroke {
     Paste(String),
@@ -3615,6 +3650,9 @@ impl Stroke {
     /// Its bytes, as the `console` takes them where the CLI reads console input records.
     fn write(&self, modes: Modes, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
         match self {
+            Self::Key(Key::Character(c)) if paste_records(console) => {
+                bytes.extend(key_down_records(c.encode_utf8(&mut [0; 4])));
+            }
             Self::Key(Key::Character(c)) => {
                 write_text(
                     c.encode_utf8(&mut [0; 4]),
@@ -3631,6 +3669,9 @@ impl Stroke {
     fn most_bytes(&self, console: Option<ConsoleTyping>) -> usize {
         match self {
             Self::Paste(text) => paste_size(text, console),
+            Self::Key(Key::Character(c)) if paste_records(console) => {
+                key_down_records_len(c.encode_utf8(&mut [0; 4]))
+            }
             Self::Key(Key::Character(c)) => {
                 text_size(c.encode_utf8(&mut [0; 4]), records_above_bmp(console))
             }
@@ -3667,6 +3708,10 @@ fn write_paste_text(
     console: Option<ConsoleTyping>,
     bytes: &mut Vec<u8>,
 ) {
+    if paste_records(console) {
+        bytes.extend(key_down_records(&paste_records_text(text, bracketed)));
+        return;
+    }
     let records = records_above_bmp(console);
     let line_break = console.and_then(|console| console.line_break);
     if !bracketed && line_break.is_none() {
@@ -3693,6 +3738,10 @@ fn write_paste_text(
 /// The most bytes [`write_paste`] writes for `text`, with the paste brackets or without, as the
 /// `console` takes it.
 fn paste_size(text: &str, console: Option<ConsoleTyping>) -> usize {
+    if paste_records(console) {
+        return key_down_records_len(&paste_records_text(text, true))
+            .max(key_down_records_len(text));
+    }
     let brackets = PASTE_START.len() + PASTE_END.len();
     let burst_end = console
         .and_then(|console| console.burst_end_key)
@@ -4048,6 +4097,7 @@ mod tests {
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
         burst_end_key: None,
+        paste_records: false,
     };
     #[test]
     fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
@@ -4156,6 +4206,7 @@ mod tests {
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
         burst_end_key: None,
+        paste_records: false,
     };
     /// Alt+Enter pressed: going down, then up.
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
@@ -5911,7 +5962,7 @@ mod tests {
     fn a_rule_without_a_retry_time_presses_enter_again_after_the_default_wait() {
         let post = test_messages();
         let mut terminal = Terminal::default();
-        let mut typist = typist_for("omp", &post);
+        let mut typist = typist_for("devin", &post);
         let start = Instant::now();
         let deadline = start + Duration::from_secs(30);
         let (typing, number) = message(&post, "hello", deadline);
@@ -5923,7 +5974,7 @@ mod tests {
         terminal.reading = input(InputState::Draft, Some("hello"));
         let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
         terminal.step(&mut typist, first, ANY);
-        let retry = facade_rules::find("omp")
+        let retry = facade_rules::find("devin")
             .unwrap()
             .unwrap()
             .paste
@@ -10210,6 +10261,60 @@ mod tests {
             terminal.step(&mut typist, at + Duration::from_secs(1), ANY);
             assert!(terminal.write_all().is_empty());
             assert_eq!(became(&post, next.unwrap()), PENDING);
+        }
+    }
+
+    /// What ConPTY gives a CLI that did not ask for win32-input-mode for vk-0 key-down records: each
+    /// record's UTF-16 unit as a character (`TerminalInput::HandleKey`, `_makeCharOutput`).
+    fn characters_of_records(bytes: &[u8]) -> Vec<u8> {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let units: Vec<u16> = text
+            .split_terminator('_')
+            .map(|record| {
+                let fields: Vec<&str> = record.strip_prefix("\x1b[").unwrap().split(';').collect();
+                assert_eq!(
+                    (fields[0], fields[1], fields[3], fields[4]),
+                    ("0", "0", "1", "0")
+                );
+                fields[2].parse().unwrap()
+            })
+            .collect();
+        String::from_utf16(&units).unwrap().into_bytes()
+    }
+
+    /// Trial (FW-293): the bytes of a message and its Enter, for each built-in CLI as on Windows,
+    /// under each trial setting. `omp` changes Oh My Pi's only, `vt` those of every CLI without a
+    /// console section, and a CLI that did not ask for win32-input-mode gets the same characters.
+    #[test]
+    fn trial_paste_records_change_only_the_chosen_clis() {
+        let text = "📨 Message m35 from command line · no reply address: answer in your \
+                    terminal\nperf-busy-25-11\ncount from 1 to 3, no tools ";
+        for rule in facade_rules::rules().unwrap() {
+            let console = facade_rules::console_typing_on(rule, true);
+            let bytes = |mode: &str| {
+                let typing = facade_rules::trial_typing_for(rule, console, mode, true);
+                let mut paste = Vec::new();
+                Stroke::Paste(text.into()).write(ANY, typing, &mut paste);
+                assert!(paste.len() <= Stroke::Paste(text.into()).most_bytes(typing));
+                let mut enter = Vec::new();
+                Stroke::Key(Key::Enter).write(ANY, typing, &mut enter);
+                (paste, enter)
+            };
+            let off = bytes("off");
+            let (omp, vt) = (bytes("omp"), bytes("vt"));
+            let cli = rule.cli.as_str();
+            assert_eq!(off.1, b"\r", "{cli}");
+            assert_eq!(omp.1, off.1, "{cli}");
+            assert_eq!(vt.1, off.1, "{cli}");
+            assert_eq!(omp.0 != off.0, cli == "omp", "{cli}");
+            assert_eq!(vt.0 != off.0, console.is_none(), "{cli}");
+            if console.is_none() {
+                assert_eq!(characters_of_records(&vt.0), off.0, "{cli}");
+            }
+            if cli == "omp" {
+                assert_eq!(omp, vt);
+                assert!(off.0.starts_with(b"\x1b[200~\xf0\x9f\x93\xa8"));
+            }
         }
     }
 }

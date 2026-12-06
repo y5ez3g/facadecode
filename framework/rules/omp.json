@@ -49,6 +49,7 @@
 	"paste": {
 		"bracketed": true,
 		"enter_ms": 0,
+		"retry_submit_ms": 0,
 		"placeholders": [
 			{ "pattern": "^\\[Paste #\\d+, \\+(\\d+) lines\\]$", "count": "lines", "spaced": true },
 			{ "pattern": "^\\[Paste #\\d+, (\\d+) chars\\]$", "count": "chars", "spaced": true },
