@@ -3136,8 +3136,8 @@ impl Typist {
         let retry = if (!batch.draft.edited || restored) && batch.submissions < MAX_SUBMISSIONS {
             self.receipt
                 .as_ref()
-                .and_then(|receipt| receipt.arrived)
-                .map(|sent| sent + rule.retry_submit_time())
+                .and_then(|receipt| receipt.arrived.zip(rule.retry_submit_time()))
+                .map(|(sent, time)| sent + time)
         } else {
             None
         };
@@ -3164,7 +3164,6 @@ impl Typist {
                     .draft
                     .added_final_line_breaks(rule, reading, batch.submissions);
                 if retry.is_some_and(|retry| now >= retry)
-                    && (breaks.is_some() || rule.retries_unchanged_draft())
                     && (restored
                         || breaks.is_some()
                         || !self.checks_paste_end(rule)
@@ -5789,69 +5788,58 @@ mod tests {
         assert_eq!(became(&post, number), TYPED);
     }
 
-    /// MSG-36, MSG-37: an Enter that the CLI took as a line break is removed before the next one,
-    /// also for Qoder, which presses Enter only once over a draft left as it was. Three Enters go
-    /// at most, the deadline erases the draft with the blank row the last one added, and the
-    /// sender learns that the CLI took Enter as a line break (MSG-54).
+    /// MSG-36, MSG-37: an Enter that the CLI took as a line break is removed before the next one.
+    /// Three Enters go at most, the deadline erases the draft with the blank row the last one
+    /// added, and the sender learns that the CLI took Enter as a line break (MSG-54).
     #[test]
     fn an_enter_taken_as_a_line_break_is_removed_before_the_next() {
-        for cli in ["fake", "qoder"] {
-            let post = test_messages();
-            let mut terminal = Terminal::default();
-            let mut typist = typist_for(cli, &post);
-            let start = Instant::now();
-            let deadline = start + Duration::from_secs(30);
-            let (typing, number) = message(&post, "hello", deadline);
-            typist.deliver(typing);
-            terminal.reading = input(InputState::Usable, None);
-            terminal.step(&mut typist, start, ANY);
-            assert!(terminal.write_all().starts_with(b"\x1b[200~"));
-            terminal.step(&mut typist, start, ANY);
-            let mut reading = input(InputState::Draft, Some("hello"));
-            reading.trailing_blank_rows = Some(0);
-            terminal.reading = reading.clone();
-            let mut entered =
-                terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let mut typist = typist_for("fake", &post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let (typing, number) = message(&post, "hello", deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        let mut reading = input(InputState::Draft, Some("hello"));
+        reading.trailing_blank_rows = Some(0);
+        terminal.reading = reading.clone();
+        let mut entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, entered, ANY);
+        reading.trailing_blank_rows = Some(1);
+        terminal.reading = reading;
+        let retry = facade_rules::find("fake")
+            .unwrap()
+            .unwrap()
+            .paste
+            .retry_submit_time()
+            .expect("the test CLI's rule sets a retry time");
+        for _ in 0..2 {
+            terminal.step(&mut typist, entered + retry - Duration::from_millis(1), ANY);
+            assert!(terminal.write_all().is_empty());
+            entered += retry;
             terminal.step(&mut typist, entered, ANY);
-            reading.trailing_blank_rows = Some(1);
-            terminal.reading = reading;
-            let retry = facade_rules::find(cli)
-                .unwrap()
-                .unwrap()
-                .paste
-                .retry_submit_time();
-            for _ in 0..2 {
-                terminal.step(&mut typist, entered + retry - Duration::from_millis(1), ANY);
-                assert!(terminal.write_all().is_empty(), "{cli}");
-                entered += retry;
-                terminal.step(&mut typist, entered, ANY);
-                assert_eq!(terminal.write_all(), b"\x7f\r", "{cli}");
-                terminal.step(&mut typist, entered, ANY);
-                assert_eq!(became(&post, number), PENDING);
-            }
-            terminal.step(&mut typist, entered + retry, ANY);
-            assert!(
-                terminal.write_all().is_empty(),
-                "{cli}: three Enters at most"
-            );
-            terminal.step(&mut typist, deadline, ANY);
-            assert_eq!(
-                terminal.write_all(),
-                vec![0x7f; "hello ".len() + 1],
-                "{cli}"
-            );
-            terminal.reading = input(InputState::Usable, None);
-            terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
-            let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
-            assert_eq!(
-                (delivery.reason, delivery.seen),
-                (
-                    Some(DeliveryFailure::SubmissionUnconfirmed),
-                    Some(DeliverySeen::LineBreak)
-                ),
-                "{cli}"
-            );
+            assert_eq!(terminal.write_all(), b"\x7f\r");
+            terminal.step(&mut typist, entered, ANY);
+            assert_eq!(became(&post, number), PENDING);
         }
+        terminal.step(&mut typist, entered + retry, ANY);
+        assert!(terminal.write_all().is_empty(), "three Enters at most");
+        terminal.step(&mut typist, deadline, ANY);
+        assert_eq!(terminal.write_all(), vec![0x7f; "hello ".len() + 1]);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+        let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+        assert_eq!(
+            (delivery.reason, delivery.seen),
+            (
+                Some(DeliveryFailure::SubmissionUnconfirmed),
+                Some(DeliverySeen::LineBreak)
+            )
+        );
     }
 
     /// MSG-35, MSG-36, MSG-37: after Enter the draft shows a blank row that the reading cannot
@@ -5905,10 +5893,13 @@ mod tests {
         );
     }
 
-    /// MSG-36: a CLI whose rule sets no retry time gets Enter again over its unchanged draft after
-    /// the default wait, and nothing is removed.
+    /// MSG-36, MSG-54: a CLI whose rule sets no retry time, as Oh My Pi's, gets one Enter. Its
+    /// draft stays as it was and no other Enter goes; at the deadline the typist erases its own
+    /// draft (MSG-37) and the sender learns that the input still showed the message after Enter.
     #[test]
-    fn a_rule_without_a_retry_time_presses_enter_again_after_the_default_wait() {
+    fn a_rule_without_a_retry_time_presses_enter_once_and_says_the_draft_stayed() {
+        let rule = facade_rules::find("omp").unwrap().unwrap();
+        assert_eq!(rule.paste.retry_submit_time(), None);
         let post = test_messages();
         let mut terminal = Terminal::default();
         let mut typist = typist_for("omp", &post);
@@ -5921,22 +5912,38 @@ mod tests {
         assert!(terminal.write_all().starts_with(b"\x1b[200~"));
         terminal.step(&mut typist, start, ANY);
         terminal.reading = input(InputState::Draft, Some("hello"));
-        let first = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
-        terminal.step(&mut typist, first, ANY);
-        let retry = facade_rules::find("omp")
-            .unwrap()
-            .unwrap()
-            .paste
-            .retry_submit_time();
-        assert_eq!(retry, Duration::from_secs(1));
-        terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
-        assert!(terminal.write_all().is_empty());
-        terminal.step(&mut typist, first + retry, ANY);
-        assert_eq!(terminal.write_all(), b"\r");
-        terminal.step(&mut typist, first + retry, ANY);
+        let entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+        terminal.step(&mut typist, entered, ANY);
+        let mut now = entered;
+        while now + Duration::from_millis(100) < deadline {
+            now += Duration::from_millis(100);
+            terminal.step(&mut typist, now, ANY);
+            let wrote = terminal.write_all();
+            assert!(
+                wrote.is_empty(),
+                "{:?} after Enter: {wrote:?}",
+                now - entered
+            );
+            assert_eq!(became(&post, number), PENDING);
+        }
+        terminal.step(&mut typist, deadline, ANY);
+        let erase = terminal.write_all();
+        assert!(
+            !erase.is_empty() && erase.iter().all(|&key| key == 0x7f),
+            "{erase:?}"
+        );
         terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut typist, first + retry + Duration::from_millis(10), ANY);
-        assert_eq!(became(&post, number), TYPED);
+        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+        let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+        assert_eq!(
+            (delivery.status, delivery.reason, delivery.seen),
+            (
+                DeliveryStatus::Failure,
+                Some(DeliveryFailure::SubmissionUnconfirmed),
+                Some(DeliverySeen::DraftKept)
+            ),
+            "{delivery:?}"
+        );
     }
 
     fn qoder_after_first_enter(
@@ -9813,7 +9820,7 @@ mod tests {
         let mut terminal = Terminal::default();
         let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
         let retry = facade_rules::find("grok").unwrap().unwrap();
-        let retry = retry.paste.retry_submit_time();
+        let retry = retry.paste.retry_submit_time().expect("Grok Build retries");
         terminal.after_write = false;
         terminal.undrawn = true;
         terminal.step(&mut typist, first + retry - Duration::from_millis(1), ANY);
@@ -9838,7 +9845,7 @@ mod tests {
         let mut terminal = Terminal::default();
         let (mut typist, number, first, _) = grok_m24_entered(&post, &mut terminal);
         let rule = facade_rules::find("grok").unwrap().unwrap();
-        let retry = rule.paste.retry_submit_time();
+        let retry = rule.paste.retry_submit_time().unwrap();
         terminal.reading = grok_recorded("grok-1.0.97-windows/cleared");
         terminal.step(&mut typist, first + Duration::from_millis(30), ANY);
         assert_eq!(became(&post, number), TYPED);

@@ -65,10 +65,6 @@ pub use wrappers::direct_command;
 /// The argument that precedes the credential for a managed run's MCP relay.
 pub const RUN_CREDENTIAL_ARG: &str = "--run-credential";
 
-/// MSG-36: the wait after a submission key before another over the same draft, where the CLI's
-/// rule sets none. It is the middle of the built-in rules' times, Grok Build's measured 1000 ms.
-const DEFAULT_RETRY_SUBMIT: Duration = Duration::from_millis(1000);
-
 /// The MCP server for one managed run, with the relay's arguments kept separately
 /// from the CLI's arguments and environment.
 #[derive(Clone, Copy)]
@@ -365,9 +361,7 @@ pub struct PasteRule {
     /// The measured upper bound from the submission key to an empty input, in milliseconds.
     #[serde(default)]
     submit_clear_ms: Option<u64>,
-    /// Delay before repeating a submission key over a draft the CLI still shows (MSG-36). Without
-    /// it the typist waits `DEFAULT_RETRY_SUBMIT`. With 0 it presses another only after removing a
-    /// line break that the key left.
+    /// Delay before repeating a submission key proven harmless on an empty input.
     #[serde(default)]
     retry_submit_ms: Option<u64>,
     /// The CLI was seen to swallow a submission key without drawing anything: an input it never
@@ -1285,17 +1279,9 @@ impl PasteRule {
         self.submit_clear_ms.map(Duration::from_millis)
     }
 
-    /// How long to wait after a submission key before repeating it over the same draft (MSG-36).
-    pub fn retry_submit_time(&self) -> Duration {
-        self.retry_submit_ms
-            .filter(|ms| *ms != 0)
-            .map_or(DEFAULT_RETRY_SUBMIT, Duration::from_millis)
-    }
-
-    /// Whether a draft the CLI still shows as it was after a submission key gets another (MSG-36).
-    /// A draft with a line break that the key left gets one either way, once the break is removed.
-    pub fn retries_unchanged_draft(&self) -> bool {
-        self.retry_submit_ms != Some(0)
+    /// How long to wait before repeating a submission key over the same draft.
+    pub fn retry_submit_time(&self) -> Option<Duration> {
+        self.retry_submit_ms.map(Duration::from_millis)
     }
 
     /// Whether an input the CLI never redrew after the submission key still shows its draft.
