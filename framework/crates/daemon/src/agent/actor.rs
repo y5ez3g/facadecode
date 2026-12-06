@@ -21,8 +21,7 @@ use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::unix_process;
 use facade_base::{
     model::agent::{
-        AgentsUpdate, ManagedAgent, ManagedAgentState, StateReason, Stopper, ToolsReason,
-        ToolsState, WaitKind,
+        AgentsUpdate, ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind,
     },
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputInfo, InputState},
 };
@@ -734,14 +733,12 @@ impl Actor {
     }
 
     fn publish(&self) {
-        let agent = self.links.shared.record.lock().unwrap().info.clone();
-        self.publish_record(agent);
-    }
-
-    fn publish_record(&self, agent: ManagedAgent) {
-        let _ = self.links.changes.send(AgentsUpdate::Updated {
-            agent: Box::new(agent),
-        });
+        self.links
+            .shared
+            .record
+            .lock()
+            .unwrap()
+            .publish(&self.links.changes);
     }
 
     fn publish_soon(&mut self) {

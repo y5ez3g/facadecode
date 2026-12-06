@@ -146,7 +146,8 @@ impl Daemon {
         let work = self.lifecycle.begin(Work::Stop).ok_or_else(|| {
             ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
         })?;
-        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper)) else {
+        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper), &self.changes)
+        else {
             let address = self.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(
                 Reason::Ended,
@@ -175,7 +176,7 @@ impl Daemon {
         // LIFE-12: A single dispatcher admits work in queue order. Each task owns its permit.
         while let Some(job) = self.stops.next() {
             if let Some(ended) = self.queued_exit(&job) {
-                job.agent.finish_stop(&job.ticket);
+                job.agent.finish_stop(&job.ticket, &self.changes);
                 job.ticket.reply.send_replace(Some(Ok(ended)));
                 continue;
             }
@@ -191,7 +192,7 @@ impl Daemon {
                     );
                 }
                 job.ticket.reply.send_replace(Some(result));
-                job.agent.finish_stop(&job.ticket);
+                job.agent.finish_stop(&job.ticket, &daemon.changes);
             });
         }
     }

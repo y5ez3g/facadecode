@@ -647,9 +647,11 @@ impl Daemon {
         reach: &Reach,
         addresses: &mut AgentAddresses,
     ) -> Result<Vec<wire::AgentInfo>, ErrorBody> {
+        // DAPI-13: the records as the topic publishes them.
         let agents: Vec<_> = self
-            .agent_infos()
-            .into_iter()
+            .agents()
+            .iter()
+            .map(AgentHandle::published)
             .filter(|agent| reach.reaches(agent))
             .collect();
         let mut projection = self.agent_projection(&agents, addresses)?;

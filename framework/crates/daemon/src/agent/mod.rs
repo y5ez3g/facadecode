@@ -35,7 +35,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{AgentsUpdate, ManagedAgent, Stopper},
+    model::agent::{AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper},
     model::terminal::InputInfo,
 };
 use facade_screen::{Screen, ScreenView, TerminalColors, VisibleCell};
@@ -437,7 +437,7 @@ pub(crate) fn spawn_with_trust(
 
 /// What the actor and its handles share about the agent and its runs.
 struct Shared {
-    /// A leaf lock: held only for a copy or a field update.
+    /// A leaf lock: held only for a copy, a field update or a publication, which never waits.
     record: Mutex<Record>,
     /// The run that newly admitted input is for, advanced before its terminal is installed.
     run: AtomicU64,
@@ -461,6 +461,36 @@ impl Record {
                 .as_ref()
                 .is_some_and(|stop| stop.run == run && stop.pending())
     }
+
+    /// DAPI-13: the record the `agents` topic gives, and `agent.inspect` gives the Shell and MCP: a
+    /// run whose stop was accepted shows as ended by that stop until it settles.
+    fn published(&self) -> ManagedAgent {
+        let mut info = self.info.clone();
+        if self.stop_pending(self.installed_run) {
+            let stopper = self.stop.as_ref().and_then(|stop| stop.stopper.clone());
+            ended_by_stop(&mut info, stopper);
+        }
+        info
+    }
+
+    /// DAPI-19: sent while the record's lock is held, so that publications follow the stop's state.
+    fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
+        let _ = changes.send(AgentsUpdate::Updated {
+            agent: Box::new(self.published()),
+        });
+    }
+}
+
+/// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
+/// follows when the CLI has exited.
+fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
+    info.process = ProcessState::Ended;
+    info.state = ManagedAgentState::Ended;
+    info.state_detail = Some(StateDetail {
+        how: Some(HowEnded::Stopped),
+        stopped_by: stopper,
+        ..Default::default()
+    });
 }
 
 impl Shared {
@@ -533,6 +563,16 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().info.clone()
     }
 
+    /// The record as the `agents` topic gives it (DAPI-13).
+    pub(crate) fn published(&self) -> ManagedAgent {
+        self.shared.record.lock().unwrap().published()
+    }
+
+    /// Tells the `agents` topic the record as it gives it now (DAPI-13, DAPI-19).
+    pub(crate) fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
+        self.shared.record.lock().unwrap().publish(changes);
+    }
+
     pub(crate) fn prompt_result_facts(&self) -> (ManagedAgent, u64) {
         let record = self.shared.record.lock().unwrap();
         (record.info.clone(), record.incident)
@@ -565,10 +605,11 @@ impl AgentHandle {
     }
 
     /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
-    /// `stopper` where known (LIFE-15).
+    /// `stopper` where known (LIFE-15). A new stop is published at once (DAPI-19).
     pub(crate) fn accept_stop(
         &self,
         stopper: Option<Stopper>,
+        changes: &broadcast::Sender<AgentsUpdate>,
     ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
         let mut record = self.shared.record.lock().unwrap();
         if record.info.process != ProcessState::Running || record.info.exit.is_some() {
@@ -581,13 +622,19 @@ impl AgentHandle {
         }
         let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run, stopper));
         record.stop = Some(stop.clone());
+        record.publish(changes);
         let info = record.info.clone();
         drop(record);
         self.room.notify_waiters();
         Some((stop, info, true))
     }
 
-    pub(crate) fn finish_stop(&self, stop: &Arc<crate::stops::StopTicket>) {
+    /// LIFE-12: Clears the settled stop. A run that it did not end shows as running again.
+    pub(crate) fn finish_stop(
+        &self,
+        stop: &Arc<crate::stops::StopTicket>,
+        changes: &broadcast::Sender<AgentsUpdate>,
+    ) {
         let mut record = self.shared.record.lock().unwrap();
         if record
             .stop
@@ -595,6 +642,9 @@ impl AgentHandle {
             .is_some_and(|current| Arc::ptr_eq(current, stop))
         {
             record.stop = None;
+            if record.info.process == ProcessState::Running {
+                record.publish(changes);
+            }
         }
     }
 

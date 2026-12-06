@@ -1448,21 +1448,18 @@ impl Daemon {
                 )
             })?
             .map_err(|_| actor_stopped(agent))?;
-        // DAPI-17: the name the agent's record holds, for every caller.
-        let mut info = self.public_agent(facts.agent)?;
+        crate::gate_for_test("after-agent-inspection");
         // DAPI-13: where lists omit a run whose stop was accepted, it shows as stopped, by whoever
-        // asked for the stop (LIFE-15).
-        if !matches!(caller, Caller::Ide { .. })
-            && let Some(stop) = agent.pending_stop(agent.run())
-        {
-            info.process = wire::ProcessState::Ended;
-            info.state = AgentState::Ended;
-            info.state_detail = Some(facade_base::model::agent::StateDetail {
-                how: Some(facade_base::model::agent::HowEnded::Stopped),
-                stopped_by: stop.stopper.clone(),
-                ..Default::default()
-            });
-        }
+        // asked for the stop (LIFE-15). The record and its stop are read together after the agent
+        // answered, as lists read them: a stop that settled meanwhile has written its exit. The
+        // editor restores Pins from the actual record.
+        let record = if matches!(caller, Caller::Ide { .. }) {
+            facts.agent
+        } else {
+            agent.published()
+        };
+        // DAPI-17: the name the agent's record holds, for every caller.
+        let mut info = self.public_agent(record)?;
         let session_name = info.session_name.clone();
         info.title = facts.title;
         let result = wire::InspectResult {
