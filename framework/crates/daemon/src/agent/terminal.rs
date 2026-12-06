@@ -201,8 +201,6 @@ pub(crate) struct Terminal {
     composer_edit: Option<OutputBoundary>,
     original_draft: Option<OutputBoundary>,
     composer_input_through: u64,
-    /// MSG-52. Where the queued input other than terminal reports ends.
-    unreported_input_through: u64,
     submissions: VecDeque<SubmissionOrder>,
     /// The current automatic submission or erase, with the first external key after it.
     delivery_write: Option<SubmissionOrder>,
@@ -234,7 +232,6 @@ impl Terminal {
             composer_edit: None,
             original_draft: None,
             composer_input_through: 0,
-            unreported_input_through: 0,
             submissions: VecDeque::new(),
             delivery_write: None,
         };
@@ -979,15 +976,6 @@ impl Terminal {
         if matches!(kind, InputWrite::Composer) {
             self.composer_input_through = self.sent + self.input.len() as u64;
         }
-        if !matches!(kind, InputWrite::Report) {
-            self.unreported_input_through = self.sent + self.input.len() as u64;
-        }
-    }
-
-    /// MSG-52. Whether queued input holds more than replies to the CLI's terminal queries, which
-    /// answer the CLI whatever its input box shows.
-    pub(crate) fn queues_more_than_reports(&self) -> bool {
-        !self.input.is_empty() && self.unreported_input_through > self.sent
     }
 
     #[cfg(test)]
@@ -1009,9 +997,6 @@ impl Terminal {
             self.writing = 0;
         }
         self.input.truncate(self.writing);
-        self.unreported_input_through = self
-            .unreported_input_through
-            .min(self.sent + self.input.len() as u64);
         self.delivery_output = None;
         self.paste = None;
         self.paste_end = None;
@@ -1555,32 +1540,6 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), event)
             .await
             .expect("an event")
-    }
-
-    /// MSG-52. Replies to the CLI's terminal queries alone leave a held frame waiting; other
-    /// queued input does not, until it is written or dropped.
-    #[test]
-    fn only_input_other_than_reports_needs_the_held_frame_seen() {
-        let mut terminal = Terminal::new(None).unwrap();
-        terminal.push_input(b"\x1b[?6c", InputWrite::Report);
-        assert!(!terminal.queues_more_than_reports());
-        terminal.push_input(b"x", InputWrite::Composer);
-        terminal.push_input(b"\x1b[0n", InputWrite::Report);
-        assert!(terminal.queues_more_than_reports());
-        terminal.input.drain(..6);
-        terminal.sent += 6;
-        assert!(
-            !terminal.queues_more_than_reports(),
-            "only a report is left"
-        );
-        terminal.push_input(b"\x1b", InputWrite::EscapePrefix);
-        assert!(terminal.queues_more_than_reports());
-        terminal.clear();
-        terminal.push_input(b"\x1b[?6c", InputWrite::Report);
-        assert!(
-            !terminal.queues_more_than_reports(),
-            "the dropped input waits no more"
-        );
     }
 
     #[test]

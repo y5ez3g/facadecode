@@ -389,11 +389,10 @@ impl LoggedScreen {
     pub(crate) fn recovered(
         folder: PathBuf,
         agent_id: &str,
-        mut screen: Screen,
+        screen: Screen,
         mut log: Option<ScreenLog>,
     ) -> LoggedScreen {
         let title = log.as_mut().and_then(|log| log.recovered_title.take());
-        screen.hold_frame_ends();
         Self {
             folder,
             id: agent_id.into(),
@@ -462,7 +461,6 @@ impl LoggedScreen {
         self.screen.get_or_insert_with(|| {
             let mut screen = Screen::new(2, 1, 0);
             screen.set_colors(colors);
-            screen.hold_frame_ends();
             Box::new(screen)
         })
     }
@@ -500,15 +498,6 @@ impl LoggedScreen {
         let parsed = self.mutable_screen().feed_observing(bytes, Some(observe));
         self.record_title(&parsed);
         parsed
-    }
-
-    /// MSG-52. Lets the reader see the frame held at the last read, which the CLI has not
-    /// changed since. Logs nothing, as no output came, and a released screen holds no frame.
-    pub(crate) fn settle_frame(&mut self, observe: &mut dyn FnMut(InputEvent<'_>)) -> ParsedOutput {
-        match self.screen.as_mut() {
-            Some(screen) => screen.settle_frame(observe),
-            None => ParsedOutput::default(),
-        }
     }
 
     fn append_output(&mut self, bytes: &[u8]) {
@@ -757,7 +746,6 @@ impl LoggedScreen {
 
     fn keep_screen(&mut self, mut screen: Screen) {
         screen.set_colors(self.colors);
-        screen.hold_frame_ends();
         self.screen = Some(Box::new(screen));
         self.held = true;
     }
