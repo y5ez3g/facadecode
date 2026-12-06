@@ -4433,6 +4433,7 @@ fn read_gate_box(
 
 #[cfg(test)]
 mod tests {
+    mod codex_m307;
     mod devin_m121;
     mod kiro_windows_probe;
     mod m129;
@@ -6314,12 +6315,15 @@ mod tests {
     }
 
     /// Replays the paste excerpt from the screen journal. A test can alter the final frame before
-    /// its normal close so that the actor never sees the unaltered finished draft.
+    /// its normal close so that the actor never sees the unaltered finished draft. With `stall`,
+    /// one more synchronized update opens after that frame and closes at its timeout, which clears
+    /// the paint observations: only the literal draft and its caret can then show the paste's end.
     async fn replay_codex_console_paste(
         actor: &mut Actor,
         cli: &mut TestCli,
         log: &[u8],
         final_change: &[u8],
+        stall: bool,
     ) {
         let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
         let mut timeouts = 0;
@@ -6344,46 +6348,57 @@ mod tests {
         }
         assert!(rest.is_empty());
         assert_eq!(timeouts, 6);
+        if stall {
+            read_output(actor, cli, b"\x1b[?2026h").await;
+            actor.end_sync();
+        }
         assert!(actor.screen().screen().output_frame_complete());
         let reading = actor.read_screen_input();
         assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
-        assert!(reading.paste_drawing.is_none(), "{reading:?}");
+        // Without a stall the paint shows the end: the cells ConPTY left as they were lie on rows
+        // with other glyphs painted after the paste, and the last glyph has paint too (MSG-34).
+        assert_eq!(reading.paste_drawing.is_none(), stall, "{reading:?}");
     }
 
     /// MSG-34: ConPTY reused two glyphs from the header after the daemon closed a stalled
-    /// synchronized update. The Windows L25 messages m40 and m47 lost paint for those cells.
+    /// synchronized update. The Windows L25 messages m40 and m47 lost paint for those cells, but
+    /// each row keeps other painted glyphs, and so does the end. Once a later stall clears that
+    /// paint too, the complete literal draft and its caret show the end.
     #[tokio::test]
-    async fn codex_console_submits_each_complete_literal_draft_after_sync_timeouts() {
+    async fn msg_34_codex_console_submits_each_complete_literal_draft_after_sync_timeouts() {
         for (log, text) in [
             (CODEX_WINDOWS_M47, CODEX_WINDOWS_M47_TEXT),
             (CODEX_WINDOWS_M40, CODEX_WINDOWS_M40_TEXT),
         ] {
-            let home = crate::test_folder::TestFolder::new("actor-codex-console-literal");
-            let (mut actor, mut cli, settled) = codex_console_paste(&home, text, false).await;
-            let pasted = actor.terminal.input_through();
-            replay_codex_console_paste(&mut actor, &mut cli, log, b"").await;
-            assert_eq!(actor.read_screen_input().draft.as_deref(), Some(text));
-            assert!(settled.borrow().is_none());
-            write_automatic_submission(&mut actor, &mut cli).await;
+            for stall in [false, true] {
+                let home = crate::test_folder::TestFolder::new("actor-codex-console-literal");
+                let (mut actor, mut cli, settled) = codex_console_paste(&home, text, false).await;
+                let pasted = actor.terminal.input_through();
+                replay_codex_console_paste(&mut actor, &mut cli, log, b"", stall).await;
+                assert_eq!(actor.read_screen_input().draft.as_deref(), Some(text));
+                assert!(settled.borrow().is_none());
+                write_automatic_submission(&mut actor, &mut cli).await;
 
-            let empty = synchronized(CODEX_WINDOWS_COMPOSER);
-            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-            actor.type_next();
-            assert!(was_delivered(&settled));
-            assert_eq!(actor.terminal.input_through(), pasted + 1);
-            assert!(actor.pending_delivery.is_none());
+                let empty = synchronized(CODEX_WINDOWS_COMPOSER);
+                read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+                actor.type_next();
+                assert!(was_delivered(&settled), "stall {stall}");
+                assert_eq!(actor.terminal.input_through(), pasted + 1);
+                assert!(actor.pending_delivery.is_none());
+            }
         }
     }
 
     /// MSG-39. The Windows literal-delta path must use the same last-write frame as other Enters.
+    /// A stall after the draft clears its paint, so only the literal draft shows the end.
     #[tokio::test]
-    async fn codex_console_does_not_submit_a_guarded_literal_without_a_post_write_frame() {
+    async fn msg_39_codex_console_does_not_submit_a_guarded_literal_without_a_post_write_frame() {
         let home = crate::test_folder::TestFolder::new("actor-codex-guarded-delta");
         let (mut actor, mut cli, settled) =
             codex_console_paste(&home, CODEX_WINDOWS_M47_TEXT, true).await;
         let deadline = actor.typist.draft_deadline().unwrap();
         let before = actor.terminal.written();
-        replay_codex_console_paste(&mut actor, &mut cli, CODEX_WINDOWS_M47, b"").await;
+        replay_codex_console_paste(&mut actor, &mut cli, CODEX_WINDOWS_M47, b"", true).await;
         let reading = actor.read_screen_input();
         let rule = actor.typist.paste_rule().unwrap();
         assert!(reading.shows_literal_paste(rule, &format!("{CODEX_WINDOWS_M47_TEXT} ")));
@@ -6403,9 +6418,10 @@ mod tests {
         );
     }
 
-    /// MSG-34: the paint-free proof must locate the actual text and the caret after it.
+    /// MSG-34: the paint-free proof must locate the actual text and the caret after it. A stall
+    /// after the altered frame clears its paint.
     #[tokio::test]
-    async fn codex_console_requires_literal_text_and_a_real_caret_at_the_end() {
+    async fn msg_34_codex_console_requires_literal_text_and_a_real_caret_at_the_end() {
         for (reason, change, text_matches) in [
             ("different text", "\x1b[27;52Hx\x1b[27;54H", false),
             ("caret past the pasted space", "\x1b[27;55H", true),
@@ -6424,8 +6440,14 @@ mod tests {
             let (mut actor, mut cli, settled) =
                 codex_console_paste(&home, CODEX_WINDOWS_M47_TEXT, false).await;
             let pasted = actor.terminal.input_through();
-            replay_codex_console_paste(&mut actor, &mut cli, CODEX_WINDOWS_M47, change.as_bytes())
-                .await;
+            replay_codex_console_paste(
+                &mut actor,
+                &mut cli,
+                CODEX_WINDOWS_M47,
+                change.as_bytes(),
+                true,
+            )
+            .await;
             assert_eq!(
                 actor.read_screen_input().draft.as_deref() == Some(CODEX_WINDOWS_M47_TEXT),
                 text_matches,

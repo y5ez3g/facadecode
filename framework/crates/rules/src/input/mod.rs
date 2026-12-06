@@ -953,19 +953,26 @@ impl Reading {
             let row = top + index;
             let cells = view.rows.get(row)?;
             let mut bytes = line.len();
+            // ConPTY prints only the cells a frame changes and moves over the others, blanks
+            // and glyphs alike. A row of the draft needs paint from this paste on one of its
+            // glyphs, and the draft's last glyph needs it to place the end (MSG-34). The tail
+            // counts printed spaces separately.
+            let (mut painted, mut unpainted) = (false, false);
             for cell in cells.iter().skip_while(|cell| cell.column < start) {
                 if bytes == 0 {
                     break;
                 }
                 let text = cell.text();
                 bytes = bytes.saturating_sub(text.len());
-                // ConPTY can move over blanks between words without printing them. Every glyph
-                // still needs paint from this paste. The tail counts printed spaces separately.
                 if text != " " {
-                    end = Some((cell.column + 1, row, screen.painted_at(row, cell.column)?));
+                    let order = screen.painted_at(row, cell.column);
+                    painted |= order.is_some();
+                    unpainted |= order.is_none();
+                    end = Some((cell.column + 1, row, order));
                 }
             }
             if bytes != 0
+                || (unpainted && !painted)
                 || (line.is_empty()
                     && screen.line_feed_at(row).is_none()
                     && !screen.has_painted(row, start..start + 1))
@@ -973,7 +980,8 @@ impl Reading {
                 return None;
             }
         }
-        painted_paste_end(view, screen, cursor, start, end?)
+        let (column, row, order) = end?;
+        painted_paste_end(view, screen, cursor, start, (column, row, order?))
     }
 
     fn plain_draft(

@@ -364,11 +364,14 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       additionally checks each size against the paste, tells it.
       The typist uses its observed marker to retain the paste's identity.
     - `shows_paste_end(&BoxReading, text)` identifies the logical end for incremental input.
-      `read_box_for_screen` attaches evidence from cells painted since the paste began. Soft
-      wraps join one logical line. Painted horizontal blanks, including Unicode spaces, and
-      line feeds can prove the tail after the last glyph. The reader compares canonical text
-      using the draft summary's logical layout rules. A unique visible suffix and its painted
-      tail can locate the original last glyph with the start of the draft scrolled out.
+      `read_box_for_screen` attaches evidence from cells painted since the paste began. Each
+      row of the draft that holds glyphs needs one of them painted since then, and the last
+      glyph needs paint too. ConPTY prints only the cells a frame changes, so the other glyphs
+      and blanks need no paint of their own (MSG-34). Soft wraps join one logical line. Painted
+      horizontal blanks, including Unicode spaces, and line feeds can prove the tail after the
+      last glyph. The reader compares canonical text using the draft summary's logical layout
+      rules. A unique visible suffix and its painted tail can locate the original last glyph
+      with the start of the draft scrolled out.
       The blank count starts after the actual final grapheme, including a retained zero-width one.
       The caller establishes ownership of the box.
     - `BoxReading::shows_literal_paste(&PasteRule, text)` checks the entire visible prompt draft
