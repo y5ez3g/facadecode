@@ -383,8 +383,11 @@ impl ArgsGrammar {
 
     /// `args` without each of `options` and its value, in every spelling the CLI reads, and
     /// without a run of short options that holds one. Where the first argument that is no option's
-    /// is one of `subcommands`, it goes too, with the next argument that is no option's. Nothing after
-    /// the end of the options goes (START-64).
+    /// is one of `subcommands`, it goes too, with the next argument that is no option's. An option
+    /// this grammar does not describe reads the next argument as its value; where that argument is
+    /// one of `subcommands`, the CLI reads the option alone and the argument as the subcommand, so
+    /// the option stays and the subcommand goes. Nothing after the end of the options goes
+    /// (START-64).
     pub fn without(
         &self,
         args: &[String],
@@ -400,7 +403,27 @@ impl ArgsGrammar {
                     written: Written::Run,
                     ..
                 } => self.named_in_run(&args[index], options).is_some(),
-                Kind::Option { name, .. } => options.iter().any(|each| self.is_option(&name, each)),
+                Kind::Option { name, .. }
+                    if options.iter().any(|each| self.is_option(&name, each)) =>
+                {
+                    true
+                }
+                Kind::Option {
+                    name,
+                    written: Written::Apart,
+                    values,
+                } if first
+                    && !self.describes(&name)
+                    && values
+                        .first()
+                        .is_some_and(|value| subcommands.contains(value)) =>
+                {
+                    kept.push(args[index].clone());
+                    first = false;
+                    names_session = true;
+                    true
+                }
+                Kind::Option { .. } => false,
                 Kind::Positional if names_session => {
                     names_session = false;
                     true
@@ -687,6 +710,14 @@ impl ArgsGrammar {
             name.split('=').next().unwrap_or(name).to_string()
         };
         bare(written) == bare(option)
+    }
+
+    /// Whether this grammar says how `option` takes a value: none, the next argument whatever it
+    /// is, several, or one glued on.
+    fn describes(&self, option: &str) -> bool {
+        [&self.flags, &self.required, &self.variadic, &self.attached]
+            .iter()
+            .any(|names| names.iter().any(|each| self.is_option(option, each)))
     }
 
     /// Whether `option` takes the next argument whatever it looks like.
@@ -1031,7 +1062,8 @@ mod tests {
     #[test]
     fn an_argument_that_is_no_option_s_value_is_refused() {
         assert_eq!(refused("codex", &["fix the bug"]), ["0:positional"]);
-        assert!(refused("codex", &["--search", "resume"]).is_empty());
+        assert!(refused("codex", &["--a-later-option", "resume"]).is_empty());
+        assert_eq!(refused("codex", &["--search", "resume"]), ["1:positional"]);
         assert_eq!(
             refused("codex", &["--profile", "resume", "more"]),
             ["2:positional"]
@@ -1142,6 +1174,27 @@ mod tests {
             ("claude", &[glued.as_str()], &[]),
             ("claude", &["--fork-session", "--session-id", id], &[]),
             ("codex", &["resume", id], &[]),
+            ("codex", &["--search", "resume", id], &["--search"]),
+            (
+                "codex",
+                &["--a-later-flag", "resume", id],
+                &["--a-later-flag"],
+            ),
+            (
+                "muse",
+                &["--no-parallel-tool-calls", "resume", id],
+                &["--no-parallel-tool-calls"],
+            ),
+            (
+                "muse",
+                &["--a-later-flag", "resume", id],
+                &["--a-later-flag"],
+            ),
+            (
+                "codex",
+                &["--search", "fork", "--last", "-m", "gpt-5"],
+                &["--search", "-m", "gpt-5"],
+            ),
             (
                 "codex",
                 &["-m", "gpt-5", "resume", "--last", "-c", "x=1"],

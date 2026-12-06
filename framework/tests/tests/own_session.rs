@@ -171,6 +171,22 @@ fn codex_resumes_after_its_own_resume_subcommand() {
     run.resumes(&["-m", "gpt-5"], REPORTED, &["resume", REPORTED]);
 }
 
+/// An option that takes no value before the subcommand stays, and the subcommand and its session
+/// go: one the rule lists, and one it does not, as a later version of the CLI may add.
+#[test]
+fn codex_resumes_after_its_own_resume_subcommand_behind_an_option_without_a_value() {
+    let (run, _) = Run::start("codex", &["--no-alt-screen", "resume", CHOSEN]);
+    run.report(REPORTED);
+    run.resumes(&["--no-alt-screen"], REPORTED, &["resume", REPORTED]);
+}
+
+#[test]
+fn muse_resumes_after_its_own_resume_subcommand_behind_an_option_it_does_not_list() {
+    let (run, _) = Run::start("muse", &["--a-later-flag", "resume", CHOSEN]);
+    run.report(REPORTED);
+    run.resumes(&["--a-later-flag"], REPORTED, &["resume", REPORTED]);
+}
+
 #[test]
 fn antigravity_resumes_after_its_own_resume_option() {
     let (run, _) = Run::start("agy", &["--resume", CHOSEN]);
