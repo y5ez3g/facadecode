@@ -337,8 +337,10 @@ at 80 ms.
   record FW-25 in `docs/framework/changes/0.0.1.md`).
 - A draft is never typed over: it may be the person's work, and Enter would submit both
   (`framework/crates/base/src/model/message.rs` `DeliveryFailure`).
-- Only the screen proves delivery: CLIs drop, queue or swallow an Enter, so the typist waits for an empty frame or
-  the CLI's own hint (`framework/crates/daemon/src/agent/typist/mod.rs` `confirmed_submission()`).
+- Only the screen proves delivery: CLIs drop, queue or swallow an Enter, so the typist waits for an empty frame or the
+  CLI's own hint (`framework/crates/daemon/src/agent/typist/mod.rs` `confirmed_submission()`). A message is delivered
+  once it is in the CLI's conversation or in the CLI's own queue of follow-up inputs: the CLI then gives it to its model
+  by itself, and when that happens is up to the CLI (record FW-272 in `docs/framework/changes/0.0.5.md`).
 - The trailing space keeps a pasted message from leaving a completion menu open
   (`framework/crates/daemon/src/agent/typist/mod.rs` `needs_paste_space()`).
 - The probe exists because a plain hint and a draft with the same text look alike, for example under NO_COLOR
