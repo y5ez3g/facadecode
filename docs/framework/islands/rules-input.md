@@ -73,7 +73,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Its legacy hooks migration waits for a key after the migration warning. Devin's model chooser
     matches its search prompt and confirmation footer.
     Kiro's option menus read as interactions by the footer below their selected `❯` row, so its
-    trust-all-tools warning does at any window height.
+    trust-all-tools warning does at any window height. A terminal too narrow for the footer
+    `esc to cancel · ↑↓ to navigate · ↵ to select` wraps it, as Kiro 3.8.2 does 40 columns wide,
+    so its first line counts cut after any of its words from `cancel` on (MSG-53).
     When the workspace trust heading scrolls away, the selected workspace choice and the nearby
     `esc to exit` footer identify the question.
   - Frame, editor and prompt rules use a `scrolled` object that identifies the scroll layout by `position`.

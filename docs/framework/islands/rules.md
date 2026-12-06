@@ -303,6 +303,9 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
     resolved working folder, lowercased on Windows as Codex keys a project there.
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
+    A terminal too narrow for the title or the consent text wraps them, as Kiro 3.8.2 does 40
+    columns wide, so the first line of each counts cut after any of its words, from `running` in
+    the title and from `confirm` in the consent text on (START-13).
   - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
     `start_agent`, Shell `start -d` and Shell `resume -d`. Muse Code sets
     `MUSE_LAUNCHER_INSTALL=0` together with `MUSE_NO_AUTO_UPDATE=1` for these launches.
