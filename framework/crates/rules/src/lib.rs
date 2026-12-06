@@ -543,6 +543,10 @@ pub struct SessionRule {
     /// and the start is refused (LIFE-48).
     #[serde(default)]
     pub needs_id: Vec<String>,
+    /// How the CLI takes a start prompt, which the words saved for a resume leave out (START-64).
+    /// Without it, they keep the prompt.
+    #[serde(default)]
+    pub prompt: args::Prompt,
 }
 
 /// How a running CLI reports its session.
@@ -1159,8 +1163,20 @@ impl Rule {
         }
     }
 
-    /// A captured session must be resumable, and only a captured one is.
+    /// A captured session must be resumable, and only a captured one is. Each option that takes the
+    /// start prompt is written as the CLI takes it, with its dashes.
     fn session_problem(&self) -> Result<(), String> {
+        if let Some(option) = self
+            .session
+            .prompt
+            .options
+            .iter()
+            .find(|option| !option.starts_with('-'))
+        {
+            return Err(format!(
+                "session.prompt.options {option:?} must be an option, written with its dashes"
+            ));
+        }
         let resume = self.session.resume.as_deref();
         match self.session.capture {
             Capture::None if resume.is_some() => {
@@ -1209,10 +1225,16 @@ impl Rule {
     }
 
     /// The words of a start that a resume can replay: `words` without the CLI's own choice of a
-    /// session, which a resume makes with `session.resume` (START-64).
+    /// session, which a resume makes with `session.resume`, and without the start prompt, which the
+    /// session already holds (START-64).
     pub fn replayable(&self, words: &[String]) -> Vec<String> {
-        self.arguments
-            .without(words, &self.session.options, &self.session.subcommands)
+        let session = &self.session;
+        self.arguments.without(
+            words,
+            &session.options,
+            &session.subcommands,
+            &session.prompt,
+        )
     }
 
     /// The first option of `session.needs_id` in `words` without a session ID as its value, as
@@ -2025,6 +2047,28 @@ mod tests {
         assert!(refused.contains("unknown variant"), "{refused}");
     }
 
+    /// START-64: a rule without `session.prompt` keeps the start prompt in the words a resume
+    /// replays, as before, and a prompt option is written as an option.
+    #[test]
+    fn a_rule_without_a_start_prompt_keeps_it_and_a_prompt_option_has_its_dashes() {
+        let codex = FILES[1].1;
+        let field = ", \"prompt\": {\"words\": \"all\"}";
+        assert_eq!(codex.matches(field).count(), 1);
+        let without = Rule::parse("codex", &codex.replacen(field, "", 1)).unwrap();
+        let words = ["-m", "gpt-5", "Fix the bug"].map(String::from);
+        assert_eq!(without.replayable(&words), words);
+        assert_eq!(
+            find("codex").unwrap().unwrap().replayable(&words),
+            ["-m", "gpt-5"]
+        );
+        let unwritten = ", \"prompt\": {\"options\": [\"prompt\"]}";
+        let refused = refusal("codex", &codex.replacen(field, unwritten, 1));
+        assert!(
+            refused.contains("session.prompt.options \"prompt\" must be an option"),
+            "{refused}"
+        );
+    }
+
     #[test]
     fn every_rule_file_reads_with_its_name_and_a_unique_program() {
         let names: Vec<&str> = rules()
@@ -2317,7 +2361,7 @@ mod tests {
                 "\"session\": { \"capture\": \"session_start\", \"resume\": [\"--resume\", \
                  \"${session_id}\"], \"options\": [\"--resume\", \"-r\", \"--continue\", \"-c\", \
                  \"--fork-session\", \"--session-id\", \"--resume-session-at\", \"--from-pr\", \
-                 \"--teleport\"] }",
+                 \"--teleport\"], \"prompt\": {\"words\": \"all\"} }",
                 session,
                 1,
             )
@@ -2382,7 +2426,8 @@ mod tests {
      {
         let session = "\"session\": { \"capture\": \"session_start\", \"resume\": \
                        [\"--conversation\", \"${session_id}\"], \"options\": [\"--conversation\", \
-                       \"--resume\", \"-r\", \"--continue\", \"-c\"] }";
+                       \"--resume\", \"-r\", \"--continue\", \"-c\"], \"prompt\": {\"options\": \
+                       [\"--prompt-interactive\", \"-i\"]} }";
         let twin = FILES[2]
             .1
             .replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1)

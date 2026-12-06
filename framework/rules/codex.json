@@ -66,7 +66,7 @@
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars", "amid_text": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--all", "--include-non-interactive"], "subcommands": ["resume", "fork"] },
+	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--all", "--include-non-interactive"], "subcommands": ["resume", "fork"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [], "session_meta_key": "sessionId" },
 	"status": {
 		"mechanism": "background_correction",

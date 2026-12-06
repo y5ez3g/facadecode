@@ -77,7 +77,7 @@
 			{ "pattern": "^\\[Pastedtext#\\d+\\]$", "count": "single_line" }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--from-pr", "--teleport"] },
+	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--from-pr", "--teleport"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [] },
 	"status": { "mechanism": "background_report", "background": " still running$" },
 	"status_glyph": { "working": ["◐", "◑"], "resting": "✳", "frame_ms": 960 },

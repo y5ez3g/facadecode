@@ -73,6 +73,31 @@ pub struct ConfigGrammar {
     pub reserved: Vec<String>,
 }
 
+/// How a CLI takes a start prompt, its rule's `session.prompt`: the words that are no option's that
+/// `words` names, or the value of one of `options`, in every spelling the CLI takes. The words saved
+/// for a resume leave it out, as a resume would give the CLI its first task again (START-64).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prompt {
+    #[serde(default)]
+    pub words: PromptWords,
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+/// Which of a start's words that are no option's are its prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptWords {
+    /// None of them, as for a rule without `session.prompt`.
+    #[default]
+    None,
+    /// All of them.
+    All,
+    /// Those after the end of the options; the ones before mean something else, as Devin's paths.
+    AfterEnd,
+}
+
 /// An option found among a CLI's arguments: where it is, how many arguments it spans, and its
 /// value where it has one.
 #[derive(Debug, PartialEq)]
@@ -381,19 +406,24 @@ impl ArgsGrammar {
         option.unwrap_or(config)
     }
 
-    /// `args` without each of `options` and its value, in every spelling the CLI reads, and
-    /// without a run of short options that holds one. Where the first argument that is no option's
-    /// is one of `subcommands`, it goes too, with the next argument that is no option's. An option
-    /// this grammar does not describe reads the next argument as its value; where that argument is
-    /// one of `subcommands`, the CLI reads the option alone and the argument as the subcommand, so
-    /// the option stays and the subcommand goes. Nothing after the end of the options goes
-    /// (START-64).
+    /// `args` without the CLI's own choice of a session and without its start prompt, read as the
+    /// CLI reads them (START-64). Each of `options` and of `prompt.options` goes with its value, in
+    /// every spelling the CLI reads, and so does a run of short options that holds one. Where the
+    /// first argument that is no option's is one of `subcommands`, it goes too, with the next
+    /// argument that is no option's. An option this grammar does not describe reads the next
+    /// argument as its value; where that argument is one of `subcommands`, the CLI reads the option
+    /// alone and the argument as the subcommand, so the option stays and the subcommand goes. The
+    /// arguments that are no option's that `prompt.words` names go too. Where those after the end
+    /// of the options are among them, the end goes with them; otherwise nothing after it goes.
     pub fn without(
         &self,
         args: &[String],
         options: &[String],
         subcommands: &[String],
+        prompt: &Prompt,
     ) -> Vec<String> {
+        let options: Vec<String> = options.iter().chain(&prompt.options).cloned().collect();
+        let options = options.as_slice();
         let mut kept = Vec::new();
         let mut first = true;
         let mut names_session = false;
@@ -431,13 +461,16 @@ impl ArgsGrammar {
                 Kind::Positional if first => {
                     first = false;
                     names_session = subcommands.contains(&args[index]);
-                    names_session
+                    names_session || prompt.words == PromptWords::All
                 }
+                Kind::Positional => prompt.words == PromptWords::All,
                 Kind::End => {
-                    kept.extend_from_slice(&args[index..]);
+                    if prompt.words == PromptWords::None {
+                        kept.extend_from_slice(&args[index..]);
+                    }
                     break;
                 }
-                Kind::Positional | Kind::Override { .. } => false,
+                Kind::Override { .. } => false,
             };
             if !left_out {
                 kept.extend_from_slice(&args[index..index + span]);
@@ -1148,10 +1181,10 @@ mod tests {
         crate::find(cli).unwrap().unwrap().replayable(&words)
     }
 
-    /// START-64: a start's words keep all but the CLI's own choice of a session, read as the CLI
-    /// reads it: an option with its value in each spelling, a flag without one, a run of short
-    /// options that holds one, and a subcommand with the session it names. After `--`, or as a
-    /// task, the same words stay.
+    /// START-64: a start's words keep all but the CLI's own choice of a session and its start
+    /// prompt, read as the CLI reads them: an option with its value in each spelling, a flag
+    /// without one, a run of short options that holds one, and a subcommand with the session it
+    /// names.
     #[test]
     fn a_session_the_words_choose_is_left_out_as_its_cli_reads_it() {
         let id = "86da4482-2bae-4a45-b193-a5664c19826a";
@@ -1160,7 +1193,7 @@ mod tests {
         let equals = format!("--resume={id}");
         let prompt = "What did we discuss?";
         for (cli, words, kept) in [
-            ("claude", &["--continue", prompt][..], &[prompt][..]),
+            ("claude", &["--continue", prompt][..], &[][..]),
             (
                 "claude",
                 &["--resume", id, "--model", "opus"],
@@ -1200,14 +1233,10 @@ mod tests {
                 &["-m", "gpt-5", "resume", "--last", "-c", "x=1"],
                 &["-m", "gpt-5", "-c", "x=1"],
             ),
-            ("codex", &["resume", id, "Go on"], &["Go on"]),
+            ("codex", &["resume", id, "Go on"], &[]),
             ("codex", &["fork", "--last"], &[]),
-            (
-                "codex",
-                &["Fix the bug", "resume"],
-                &["Fix the bug", "resume"],
-            ),
-            ("codex", &["--", "resume", id], &["--", "resume", id]),
+            ("codex", &["Fix the bug", "resume"], &[]),
+            ("codex", &["--", "resume", id], &[]),
             (
                 "muse",
                 &["--provider", "x", "resume", id],
@@ -1215,7 +1244,7 @@ mod tests {
             ),
             ("agy", &["-conversation", id, "-continue"], &[]),
             ("opencode", &[attached.as_str(), "-c"], &[]),
-            ("pi", &["--continue", prompt], &[prompt]),
+            ("pi", &["--continue", prompt], &[]),
             ("pi", &["--session=x"], &["--session=x"]),
             (
                 "kiro-cli",
@@ -1225,8 +1254,52 @@ mod tests {
             ("qoder", &["-cr", id, "--model", "m"], &["--model", "m"]),
             ("grok", &["--resume", id, "--restore-code"], &[]),
             ("copilot", &[equals.as_str()], &[]),
-            ("omp", &["--continue", prompt], &[prompt]),
+            ("omp", &["--continue", prompt], &[]),
             ("devin", &["-r", "--model", "m"], &["--model", "m"]),
+        ] {
+            assert_eq!(replayable(cli, words), kept, "{cli} {words:?}");
+        }
+    }
+
+    /// START-64: a start prompt goes in the form its CLI takes it, as its rule's `session.prompt`
+    /// says: the words that are no option's, only those after the end of the options for Devin,
+    /// whose words before it are paths, or the value of a prompt option in each spelling, where
+    /// OpenCode's folder stays.
+    #[test]
+    fn a_start_prompt_is_left_out_in_the_form_its_cli_takes_it() {
+        let prompt = "Fix the bug";
+        let equals = format!("--prompt={prompt}");
+        for (cli, words, kept) in [
+            (
+                "claude",
+                &["--model", "opus", prompt][..],
+                &["--model", "opus"][..],
+            ),
+            ("codex", &["-m", "gpt-5", prompt], &["-m", "gpt-5"]),
+            ("codex", &["--search", prompt], &["--search"]),
+            ("codex", &["--", prompt], &[]),
+            (
+                "muse",
+                &["--no-parallel-tool-calls", prompt],
+                &["--no-parallel-tool-calls"],
+            ),
+            ("grok", &[prompt, "and", "more"], &[]),
+            ("qoder", &[prompt], &[]),
+            (
+                "kiro-cli",
+                &["--agent", "mine", prompt],
+                &["--agent", "mine"],
+            ),
+            ("pi", &["@notes.md", prompt], &[]),
+            ("omp", &[prompt], &[]),
+            ("devin", &["src", "--", prompt], &["src"]),
+            ("opencode", &["--prompt", prompt], &[]),
+            ("opencode", &["src", equals.as_str()], &["src"]),
+            ("copilot", &["-i", prompt], &[]),
+            ("copilot", &["--interactive", prompt], &[]),
+            ("agy", &["-prompt-interactive", prompt], &[]),
+            ("agy", &["--prompt-interactive", prompt], &[]),
+            ("agy", &["-i", prompt], &[]),
         ] {
             assert_eq!(replayable(cli, words), kept, "{cli} {words:?}");
         }

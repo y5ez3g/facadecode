@@ -40,7 +40,7 @@
 			{ "pattern": "^\\[paste #\\d+ (\\d+) chars?\\]$", "count": "visible_utf16", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--session", "${session_id}"], "options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"] },
+	"session": { "capture": "session_start", "resume": ["--session", "${session_id}"], "options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
 	"yolo": { "startup": { "args": ["--approve"] } }
 }

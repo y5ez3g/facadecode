@@ -45,7 +45,7 @@
 			{ "pattern": "^\\[Pasted Text: (\\d+) lines?(?: #\\d+)?\\]$", "count": "lines", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--resume-drops-turn", "--remote-session"] },
+	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--resume-drops-turn", "--remote-session"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [] },
 	"status": {
 		"mechanism": "composer",

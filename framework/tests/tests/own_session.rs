@@ -1,7 +1,8 @@
 //! START-64: a start chooses its session with the CLI's own words. The CLI gets them unchanged, the
 //! agent saves its words without that choice, and `facade resume` names the session the agent
 //! recorded once, with the rule's resume arguments, for each built-in CLI. A record that holds the
-//! choice, as an earlier version saved it, resumes the same way.
+//! choice, as an earlier version saved it, resumes the same way. A start prompt goes to the CLI at
+//! the start and not at a resume.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ use facade_scenarios::*;
 const CHOSEN: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 /// The session the CLI reports, as after a fork or `--continue`.
 const REPORTED: &str = "96da4482-2bae-4a45-b193-a5664c19826b";
+/// A start prompt.
+const PROMPT: &str = "Fix the bug";
 
 /// A home whose entry for one CLI runs the test CLI, which writes each launch's arguments to a file.
 struct Run {
@@ -122,7 +125,8 @@ impl Run {
 
     /// Stops the agent and resumes it. It saved `kept` of its words, and the resume runs the rule's
     /// `resume` arguments, which name `session` once, then `kept`, with nothing of the choice.
-    fn resumes(&self, kept: &[&str], session: &str, resume: &[&str]) {
+    /// Returns the resume's arguments.
+    fn resumes(&self, kept: &[&str], session: &str, resume: &[&str]) -> Vec<String> {
         assert_eq!(self.agent()["args"], json!(kept), "{}", self.agent());
         let resumed = self.stopped_and_resumed();
         let at = resumed
@@ -144,6 +148,7 @@ impl Run {
             kept.is_empty() || resumed[at..].windows(kept.len()).any(|words| words == kept),
             "{kept:?} after {resume:?} in {resumed:?}"
         );
+        resumed
     }
 
     fn stopped_and_resumed(&self) -> Vec<String> {
@@ -185,6 +190,32 @@ fn muse_resumes_after_its_own_resume_subcommand_behind_an_option_it_does_not_lis
     let (run, _) = Run::start("muse", &["--a-later-flag", "resume", CHOSEN]);
     run.report(REPORTED);
     run.resumes(&["--a-later-flag"], REPORTED, &["resume", REPORTED]);
+}
+
+/// A start prompt as the words that are no option's, as Codex takes it, reaches the CLI at the
+/// start and not at the resume.
+#[test]
+fn codex_gets_its_start_prompt_at_the_start_only() {
+    let (run, _) = Run::start("codex", &["-m", "gpt-5", PROMPT]);
+    run.report(REPORTED);
+    let resumed = run.resumes(&["-m", "gpt-5"], REPORTED, &["resume", REPORTED]);
+    assert!(
+        !resumed.iter().any(|word| word.contains(PROMPT)),
+        "{resumed:?}"
+    );
+}
+
+/// A start prompt as an option's value, as OpenCode takes it, reaches the CLI at the start and not
+/// at the resume.
+#[test]
+fn opencode_gets_its_start_prompt_at_the_start_only() {
+    let (run, _) = Run::start("opencode", &["--prompt", PROMPT]);
+    run.report(REPORTED);
+    let resumed = run.resumes(&[], REPORTED, &["--session", REPORTED]);
+    assert!(
+        !resumed.iter().any(|word| word.contains(PROMPT)),
+        "{resumed:?}"
+    );
 }
 
 #[test]

@@ -126,7 +126,7 @@ fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
 
 impl Configured {
     /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
-    /// session, which the CLI still gets at start (START-64).
+    /// session and without its start prompt, which the CLI still gets at start (START-64).
     pub(crate) fn saved_options(&self) -> LaunchOptions {
         let mut options = self.options.clone();
         if let Some(rule) = self.rule {

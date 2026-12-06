@@ -143,7 +143,7 @@ Rust regular expressions.
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
 | `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, and visible controls and placeholders for a pasted message |
-| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), and for `launch` the options a start may hold only with a session ID (`needs_id`) |
+| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), for `launch` the options a start may hold only with a session ID (`needs_id`), and how the CLI takes a start prompt (`prompt`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just finished, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
@@ -164,7 +164,13 @@ reports the
 session it opened. The words saved for a resume leave out each of these options with its value, a run of
 short options that holds one, and the subcommand with the argument that names the session. A resume
 leaves them out of the saved words again, so a record from an earlier version resumes the same way
-(START-64). How an option takes its value is read as the CLI's own parser reads it: one of
+(START-64). The saved words leave out the start prompt as well, so a resumed agent does not get its first
+task again. `session.prompt` says how the CLI takes it: `words` names the arguments that are no option's
+that are the prompt, `all` of them, as for Codex, or `after_end`, those after the end of the options, as for
+Devin, whose words before it are paths; `options` names the options whose value is the prompt, as OpenCode's
+`--prompt`, whose other words name a folder and stay. Where the words after the end of the options, `--`, are
+the prompt, the `--` goes with them. A rule without the field keeps the prompt in the saved words. How an
+option takes its value is read as the CLI's own parser reads it: one of
 `arguments.flags` takes none, so `--continue "What did we discuss?"` keeps its prompt; one of
 `arguments.required` takes the next argument whatever it is; any other takes `=value`, a value glued to
 one of `arguments.attached`, or else the next argument unless that starts with `-`. That last way also

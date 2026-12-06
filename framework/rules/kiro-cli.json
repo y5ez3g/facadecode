@@ -51,7 +51,7 @@
 			{ "pattern": "^\\[paste #\\d+ (\\d+) chars\\]$", "count": "chars", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume-id", "${session_id}"], "options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"] },
+	"session": { "capture": "session_start", "resume": ["--resume-id", "${session_id}"], "options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [{ "executable": "bun" }, { "executable": "node" }] },
 	"status": {
 		"mechanism": "composer",
