@@ -45,7 +45,7 @@ jobs:
           - os: windows-11-arm
             target: win32-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.target == 'darwin-x64' && 75 || 60 }}
+    timeout-minutes: ${{ (matrix.target == 'darwin-x64' || (matrix.target == 'win32-x64' && github.event_name == 'workflow_dispatch')) && 75 || 60 }}
     defaults:
       run:
         shell: bash
@@ -149,6 +149,27 @@ jobs:
             framework/target/test-all.log
             framework/target/test-all.log.full
           if-no-files-found: ignore
+      # A manual run also builds the flower tool for performance runs on Windows, after every check:
+      # facade-stress with the test CLI it needs beside it, kept for a day. Pull requests skip it,
+      # and its failure leaves the job green.
+      - name: Build the Windows performance tools
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && matrix.target == 'win32-x64' }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          cargo build --release --locked -p facade-scenarios --bin facade-stress --bin facade-fakecli
+          sha256sum target/release/facade-stress.exe target/release/facade-fakecli.exe
+      - name: Keep the Windows performance tools
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && matrix.target == 'win32-x64' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: framework-perf-tools-win32-x64
+          path: |
+            framework/target/release/facade-stress.exe
+            framework/target/release/facade-fakecli.exe
+          if-no-files-found: error
+          retention-days: 1
 
   each-commit:
     name: Framework at each commit
