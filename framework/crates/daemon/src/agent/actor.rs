@@ -53,7 +53,7 @@ use super::typist::{
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
     ActorStart, AgentCommand, FIRST_RUN, Input, InputRejection, Inspection, MAX_INPUT_BYTES,
-    ScreenStart, Shared, Submission, ToolsConnections, WatchdogSink,
+    SLOWEST_DRAW, ScreenStart, Shared, Submission, ToolsConnections, WatchdogSink,
 };
 use crate::messages::{DeliveryHandle, PromptNotice, PromptWatch, Settled};
 use crate::startup_slots::StartupSlot;
@@ -232,6 +232,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         ready_at: None,
         person: PersonKeys::default(),
         composer_edit: None,
+        unshown_text_until: None,
         escape_may_edit: false,
         held_enter: None,
         submitting: VecDeque::new(),
@@ -362,6 +363,11 @@ struct ComposerEdit {
     drawn_at: Option<u64>,
     /// The last complete interaction when these keys were queued.
     menu_at: Option<u64>,
+    /// Some keys were queued while a complete frame could not read the input: a prompt of the
+    /// CLI's own that its rule does not know may have taken them.
+    unread_input: bool,
+    /// Since when the complete frames after these keys have shown the input empty.
+    empty_since: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -480,6 +486,31 @@ impl ComposerEdit {
             _ => (may_restore || reading.unsure) && !draft_expected && !line_start_uncertain,
         };
         self.drawn_at = shown.then_some(position);
+        self.empty_since = match reading.info.state {
+            InputState::Usable => self.empty_since.or_else(|| Some(Instant::now())),
+            _ => None,
+        };
+    }
+
+    /// Whether these keys stop holding delivery although no frame showed their effect, once the
+    /// input reads empty (MSG-39). The CLI can ignore keys that leave no text, such as an Escape
+    /// with nothing to cancel. A menu can close on a key that answers it, and a prompt of the
+    /// CLI's own can take keys queued while a complete frame could not read the input: those end
+    /// once the input has read empty for the slowest draw. Other text, and a clear to the line
+    /// start that may leave text unshown, wait for their frame.
+    fn ends_unshown(&self, written_at: Instant, now: Instant) -> bool {
+        let since = match self.effect {
+            _ if self.menu_at.is_some() => self.empty_since,
+            ComposerEffect::Draft(_) if self.unread_input => self.empty_since,
+            ComposerEffect::Draft(_)
+            | ComposerEffect::LineStart {
+                may_leave_unshown_text: true,
+            } => None,
+            ComposerEffect::Clear | ComposerEffect::LineStart { .. } | ComposerEffect::Changed => {
+                Some(written_at)
+            }
+        };
+        since.is_some_and(|since| now >= since.max(written_at) + SLOWEST_DRAW)
     }
 }
 
@@ -533,6 +564,9 @@ struct Actor {
     ready_at: Option<Instant>,
     person: PersonKeys,
     composer_edit: Option<ComposerEdit>,
+    /// Until when text that an edit wrote may still show although delivery stopped waiting for
+    /// it: messages that come meanwhile overlap that edit (MSG-39).
+    unshown_text_until: Option<Instant>,
     /// An undecided escape sequence in the input box's context.
     escape_may_edit: bool,
     held_enter: Option<HeldEnter>,
@@ -2787,6 +2821,7 @@ impl Actor {
         self.terminal.finish_delivery_output();
         let now = Instant::now();
         self.finish_escape(now);
+        self.end_unshown_composer_edit(now);
         let expired_recovered = self.typist.expired_recovered_draft(now);
         let cleanup_frame = expired_recovered || self.typist.awaiting_cleanup_frame();
         let deferred = std::mem::take(&mut self.cleanup_frame_after_drain);
@@ -3164,6 +3199,9 @@ impl Actor {
         self.composer_edit
             .as_ref()
             .is_some_and(|edit| edit.menu_at.is_none())
+            || self
+                .unshown_text_until
+                .is_some_and(|until| Instant::now() < until)
             || self.held_enter.is_some()
             || self.person.unshown_until().is_some()
             || self.person.is_pasting()
@@ -3781,6 +3819,8 @@ impl Actor {
                 },
                 drawn_at: None,
                 menu_at: None,
+                unread_input: false,
+                empty_since: None,
             });
             // The draft seen before a clear is still known while that write awaits its first
             // frame. Paint already observed after a write must match the sampled prefix.
@@ -3802,10 +3842,14 @@ impl Actor {
                 ..ComposerPaint::default()
             };
             edit.drawn_at = None;
+            edit.empty_since = None;
             edit.menu_at = self
                 .menu_may_take_keys(current)
                 .then(|| self.terminal.output_position());
             if edit.menu_at.is_none() {
+                // A frame still being drawn does not tell what the input is: its keys wait.
+                edit.unread_input |= current
+                    .is_some_and(|state| !matches!(state, InputState::Usable | InputState::Draft));
                 self.typist.guard_waiting_deliveries();
             }
             self.terminal.observe_composer_edit(edit.through);
@@ -3829,6 +3873,30 @@ impl Actor {
             self.terminal.finish_observing_composer_edit();
             self.person.edit_shown();
         }
+    }
+
+    /// Ends an edit whose effect no frame showed once the input reads empty (MSG-39). The messages
+    /// then waiting overlap it, and so do those that come while text it wrote may still show.
+    fn end_unshown_composer_edit(&mut self, now: Instant) {
+        let Some(edit) = self.composer_edit.as_ref().filter(|edit| {
+            self.terminal.input_through() >= edit.through
+                && self
+                    .terminal
+                    .written_at()
+                    .is_some_and(|written_at| edit.ends_unshown(written_at, now))
+        }) else {
+            return;
+        };
+        if self.complete_input_state() != Some(InputState::Usable) {
+            return;
+        }
+        if matches!(edit.effect, ComposerEffect::Draft(_)) {
+            self.unshown_text_until = Some(now + SLOWEST_DRAW);
+        }
+        self.composer_edit = None;
+        self.terminal.finish_observing_composer_edit();
+        self.person.edit_shown();
+        self.typist.guard_waiting_deliveries();
     }
 
     /// Through which byte the input is queued.
@@ -13869,6 +13937,411 @@ mod tests {
             "a message ".len(),
             "the menu took the Escape"
         );
+    }
+
+    /// The keys of a key call for `name`.
+    fn key_call(name: &str) -> Input {
+        Input::Typed(Typing::keys(&[name.into()]).unwrap().0)
+    }
+
+    /// A prompt of the CLI's own that Claude Code's rule does not read.
+    const UNREAD_PROMPT: &[u8] = b"\x1b[2J\x1b[H How did it go? [1] Good  [2] Bad  [0] Skip";
+
+    /// `keys` reach the CLI, which then draws `after`, if anything.
+    async fn press(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        (keys, sent): (Input, &[u8]),
+        after: Option<&str>,
+    ) {
+        actor.take_input(keys, actor.run).unwrap();
+        write_input(actor).await;
+        actor.take_terminal(TerminalEvent::Wrote);
+        expect_cli_input(cli, sent);
+        if let Some(after) = after {
+            read_output(actor, cli, after.as_bytes()).await;
+        }
+    }
+
+    /// A message comes after `keys`, and their edit holds it (MSG-39).
+    async fn a_message_after_keys(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        messages: &Messages,
+        keys: (Input, &[u8]),
+        after: Option<&str>,
+    ) -> watch::Receiver<Option<Settled>> {
+        press(actor, cli, keys, after).await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let settled = receive_delivery(actor, messages, deadline, "a message");
+        assert!(actor.composer_edit.is_some(), "the edit awaits its frame");
+        assert_eq!(pending_delivery_bytes(actor), 0, "the edit holds delivery");
+        settled
+    }
+
+    async fn type_after(actor: &mut Actor, wait: Duration) {
+        tokio::time::pause();
+        tokio::time::advance(wait).await;
+        actor.type_next();
+        tokio::time::resume();
+    }
+
+    async fn type_after_the_slowest_draw(actor: &mut Actor) {
+        type_after(actor, SLOWEST_DRAW + Duration::from_millis(1)).await;
+    }
+
+    /// The paste goes in and the CLI shows it as `shown`: it gets its Enter.
+    async fn submit_over(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        settled: &watch::Receiver<Option<Settled>>,
+        shown: &str,
+    ) {
+        issue_delivery(actor).await;
+        expect_cli_input(cli, MESSAGE_PASTE);
+        read_output(actor, cli, plain_claude_frame(shown, "").as_bytes()).await;
+        write_automatic_submission(actor, cli).await;
+        read_output(actor, cli, plain_claude_frame("", "").as_bytes()).await;
+        assert!(was_delivered(settled), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn keys_a_prompt_of_the_cli_took_stop_holding_delivery_once_the_input_stays_empty() {
+        // The message comes while the edit holds delivery or just after it stopped, and its paste
+        // shows as its text or as Claude Code's placeholder.
+        for (during, shown) in [
+            (true, "a message "),
+            (true, "[Pasted text #1 +0 lines]"),
+            (false, "a message "),
+            (false, "[Pasted text #1 +0 lines]"),
+        ] {
+            let home = crate::test_folder::TestFolder::new("actor-keys-to-an-unknown-prompt");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            actor.feed_own(UNREAD_PROMPT);
+            assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
+            let empty = plain_claude_frame("", "");
+            press(&mut actor, &mut cli, (key_call("0"), b"0"), Some(&empty)).await;
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let early =
+                during.then(|| receive_delivery(&mut actor, &messages, deadline, "a message"));
+            assert_eq!(pending_delivery_bytes(&actor), 0);
+            type_after_the_slowest_draw(&mut actor).await;
+            assert!(actor.composer_edit.is_none(), "the prompt took the key");
+            let settled = early
+                .unwrap_or_else(|| receive_delivery(&mut actor, &messages, deadline, "a message"));
+            submit_over(&mut actor, &mut cli, &settled, shown).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_that_change_nothing_stop_holding_delivery_after_the_slowest_draw() {
+        let home = crate::test_folder::TestFolder::new("actor-ignored-escape");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        draw_input(&mut actor, "");
+        let keys = (key_call("Esc"), &b"\x1b"[..]);
+        let settled = a_message_after_keys(&mut actor, &mut cli, &messages, keys, None).await;
+        type_after_the_slowest_draw(&mut actor).await;
+        assert!(actor.composer_edit.is_none(), "the CLI ignored the Escape");
+        submit_over(&mut actor, &mut cli, &settled, "a message ").await;
+    }
+
+    // Muse 1.4.25, 100 columns by 40 rows, from a test run: an Escape after /usage leaves its
+    // empty input as it was, and the output after it only moves the cursor back there.
+    #[tokio::test]
+    async fn an_escape_muse_ignored_stops_holding_delivery_after_the_slowest_draw() {
+        let home = crate::test_folder::TestFolder::new("actor-muse-ignored-escape");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "muse", 100, 40).await;
+        let frames = recorded_output(include_bytes!("muse-1.4.25-escape-unshown.log"));
+        // The earlier records negotiate terminal modes. Then /usage shows its usage above the input.
+        replay_muse_output(&mut actor, &mut cli, &frames[6..21]).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+        actor.take_input(key_call("Esc"), actor.run).unwrap();
+        write_input(&mut actor).await;
+        actor.take_terminal(TerminalEvent::Wrote);
+        expect_cli_input(&mut cli, b"\x1b");
+        replay_muse_output(&mut actor, &mut cli, &frames[21..31]).await;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let _settled = receive_delivery(&mut actor, &messages, deadline, "a message");
+        assert!(actor.composer_edit.is_some(), "the Escape awaits its frame");
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        type_after_the_slowest_draw(&mut actor).await;
+        assert!(actor.composer_edit.is_none(), "Muse ignored the Escape");
+        assert!(
+            matches!(
+                actor.pending_delivery.as_ref().map(|write| write.kind),
+                Some(DeliveryWrite::Paste)
+            ),
+            "the message goes into the empty input"
+        );
+    }
+
+    #[tokio::test]
+    async fn keys_a_menu_took_stop_holding_delivery_once_the_input_stays_empty() {
+        for person in [true, false] {
+            let home = crate::test_folder::TestFolder::new("actor-menu-key-empty");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            actor.feed_own(claude_trust_frame(false).as_bytes());
+            assert_eq!(
+                actor.read_screen_input().info.state,
+                InputState::Interaction
+            );
+            let keys = if person {
+                Input::Raw(b"2".to_vec())
+            } else {
+                key_call("2")
+            };
+            let empty = plain_claude_frame("", "");
+            let settled =
+                a_message_after_keys(&mut actor, &mut cli, &messages, (keys, b"2"), Some(&empty))
+                    .await;
+            type_after(&mut actor, SLOWEST_DRAW - Duration::from_millis(100)).await;
+            assert!(
+                actor.composer_edit.is_some(),
+                "the input has not stayed empty long enough"
+            );
+            type_after(&mut actor, Duration::from_millis(101)).await;
+            assert!(actor.composer_edit.is_none(), "the menu took the key");
+            submit_over(&mut actor, &mut cli, &settled, "a message ").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_a_menu_shows_ends_its_edit_with_the_menu_s_frame() {
+        for person in [true, false] {
+            let home = crate::test_folder::TestFolder::new("actor-menu-key-shown");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            actor.feed_own(claude_trust_frame(false).as_bytes());
+            let keys = if person {
+                Input::Raw(b"2".to_vec())
+            } else {
+                key_call("2")
+            };
+            press(&mut actor, &mut cli, (keys, b"2"), None).await;
+            assert!(actor.composer_edit.is_some());
+            let moved = claude_trust_frame(true);
+            read_output(&mut actor, &mut cli, moved.as_bytes()).await;
+            assert!(actor.composer_edit.is_none(), "the menu showed the key");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let _settled = receive_delivery(&mut actor, &messages, deadline, "a message");
+            type_after_the_slowest_draw(&mut actor).await;
+            assert_eq!(
+                pending_delivery_bytes(&actor),
+                0,
+                "no message goes into a menu"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_enter_that_answers_a_menu_ends_its_edit_with_the_empty_input() {
+        for person in [true, false] {
+            let home = crate::test_folder::TestFolder::new("actor-menu-enter");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            actor.feed_own(claude_trust_frame(false).as_bytes());
+            if person {
+                actor
+                    .take_input(Input::Raw(b"\r".to_vec()), actor.run)
+                    .unwrap();
+                actor.let_enter_go();
+            } else {
+                actor.take_input(key_call("Enter"), actor.run).unwrap();
+            }
+            write_input(&mut actor).await;
+            actor.take_terminal(TerminalEvent::Wrote);
+            expect_cli_input(&mut cli, b"\r");
+            assert!(actor.composer_edit.is_some());
+            let empty = plain_claude_frame("", "");
+            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+            assert!(
+                actor.composer_edit.is_none(),
+                "the empty input shows the Enter"
+            );
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let settled = receive_delivery(&mut actor, &messages, deadline, "a message");
+            submit_over(&mut actor, &mut cli, &settled, "a message ").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn text_typed_after_a_menu_closed_ends_the_edit_with_its_draft() {
+        let home = crate::test_folder::TestFolder::new("actor-menu-then-text");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor(&home, &messages).await;
+        actor.feed_own(claude_trust_frame(false).as_bytes());
+        let empty = plain_claude_frame("", "");
+        let keys = (Input::Raw(b"2".to_vec()), &b"2"[..]);
+        let _settled =
+            a_message_after_keys(&mut actor, &mut cli, &messages, keys, Some(&empty)).await;
+        type_after(&mut actor, Duration::from_secs(1)).await;
+        write_person_bytes(&mut actor, &mut cli, b"h").await;
+        type_after(&mut actor, Duration::from_secs(1)).await;
+        assert!(actor.composer_edit.is_some(), "the text may still show");
+        assert_eq!(pending_delivery_bytes(&actor), 0);
+        read_output(&mut actor, &mut cli, plain_claude_frame("h", "").as_bytes()).await;
+        assert!(actor.composer_edit.is_none(), "the text showed");
+        for _ in 0..2 {
+            type_after_the_slowest_draw(&mut actor).await;
+            assert_eq!(
+                pending_delivery_bytes(&actor),
+                0,
+                "no message over the text"
+            );
+        }
+        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("h"));
+    }
+
+    #[tokio::test]
+    async fn text_typed_into_a_readable_input_holds_delivery_until_its_draft_shows() {
+        // A frame still being drawn when the key goes does not count as an unreadable input.
+        for open_frame in [false, true] {
+            let home = crate::test_folder::TestFolder::new("actor-typed-text-unshown");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            draw_input(&mut actor, "");
+            let mut empty = plain_claude_frame("", "");
+            if open_frame {
+                actor.feed_own(b"\x1b[?2026h");
+                assert_eq!(actor.complete_input_state(), None);
+                empty.insert_str(0, "\x1b[?2026l");
+            }
+            let keys = (key_call("x"), &b"x"[..]);
+            let _settled =
+                a_message_after_keys(&mut actor, &mut cli, &messages, keys, Some(&empty)).await;
+            for _ in 0..2 {
+                type_after_the_slowest_draw(&mut actor).await;
+                assert!(actor.composer_edit.is_some(), "the draft may still show");
+                assert_eq!(pending_delivery_bytes(&actor), 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn text_typed_while_the_input_could_not_be_read_ends_its_edit_when_it_shows() {
+        for person in [true, false] {
+            let home = crate::test_folder::TestFolder::new("actor-unread-text-shows");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            actor.feed_own(UNREAD_PROMPT);
+            let keys = if person {
+                Input::Raw(b"x".to_vec())
+            } else {
+                key_call("x")
+            };
+            let empty = plain_claude_frame("", "");
+            let _settled =
+                a_message_after_keys(&mut actor, &mut cli, &messages, (keys, b"x"), Some(&empty))
+                    .await;
+            type_after(&mut actor, Duration::from_secs(2)).await;
+            assert!(actor.composer_edit.is_some(), "the text may still show");
+            assert_eq!(pending_delivery_bytes(&actor), 0);
+            read_output(&mut actor, &mut cli, plain_claude_frame("x", "").as_bytes()).await;
+            assert!(actor.composer_edit.is_none(), "the text showed");
+            for _ in 0..2 {
+                type_after_the_slowest_draw(&mut actor).await;
+                assert_eq!(
+                    pending_delivery_bytes(&actor),
+                    0,
+                    "no message over the text"
+                );
+            }
+            assert_eq!(actor.read_screen_input().draft.as_deref(), Some("x"));
+        }
+    }
+
+    /// When a message comes, against the keys whose text shows late.
+    #[derive(Clone, Copy, Debug)]
+    enum Arrival {
+        BeforeTheKeys,
+        DuringTheEdit,
+        AfterTheEdit,
+    }
+
+    #[tokio::test]
+    async fn text_shown_after_the_input_stayed_empty_is_never_submitted_or_erased() {
+        // The person's text shows only once the input has read empty for the slowest draw. A
+        // paste that has not gone waits behind it; one that went in with it gets no Enter and
+        // stays, whenever the message came, also after a key a menu could take.
+        for (menu, arrival, paste_written) in [
+            (false, Arrival::DuringTheEdit, false),
+            (false, Arrival::BeforeTheKeys, true),
+            (false, Arrival::DuringTheEdit, true),
+            (false, Arrival::AfterTheEdit, true),
+            (true, Arrival::DuringTheEdit, true),
+        ] {
+            let case = format!("menu={menu} {arrival:?} written={paste_written}");
+            let home = crate::test_folder::TestFolder::new("actor-unread-text-late");
+            let (messages, _) = messages();
+            let (mut actor, mut cli) = test_actor(&home, &messages).await;
+            let (screen, key) = if menu {
+                (claude_trust_frame(false).into_bytes(), "2")
+            } else {
+                (UNREAD_PROMPT.to_vec(), "x")
+            };
+            actor.feed_own(&screen);
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let mut settled = matches!(arrival, Arrival::BeforeTheKeys)
+                .then(|| receive_delivery(&mut actor, &messages, deadline, "a message"));
+            write_person_bytes(&mut actor, &mut cli, key.as_bytes()).await;
+            read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
+            if matches!(arrival, Arrival::DuringTheEdit) {
+                settled = Some(receive_delivery(
+                    &mut actor,
+                    &messages,
+                    deadline,
+                    "a message",
+                ));
+            }
+            type_after_the_slowest_draw(&mut actor).await;
+            assert!(
+                actor.composer_edit.is_none(),
+                "{case}: the input stayed empty"
+            );
+            let settled = settled
+                .unwrap_or_else(|| receive_delivery(&mut actor, &messages, deadline, "a message"));
+            assert_eq!(
+                pending_delivery_bytes(&actor),
+                MESSAGE_PASTE.len(),
+                "{case}"
+            );
+            let shown = if paste_written {
+                issue_delivery(&mut actor).await;
+                expect_cli_input(&mut cli, MESSAGE_PASTE);
+                format!("{key}a message ")
+            } else {
+                key.to_owned()
+            };
+            read_output(
+                &mut actor,
+                &mut cli,
+                plain_claude_frame(&shown, "").as_bytes(),
+            )
+            .await;
+            let written = actor.terminal.written();
+            reach_receipt_deadline(&mut actor, deadline).await;
+            assert!(
+                actor.pending_delivery.is_none(),
+                "{case}: no Enter and no erasing"
+            );
+            assert_eq!(actor.terminal.written(), written, "{case}");
+            assert_eq!(actor.terminal.queued(), 0, "{case}");
+            let draft = actor.read_screen_input().draft;
+            assert_eq!(draft.as_deref(), Some(shown.trim_end()), "{case}");
+            if paste_written {
+                assert_unconfirmed_paste(&settled, false);
+            } else {
+                assert!(matches!(
+                    settled.borrow().as_ref(),
+                    Some(Settled::Withdrawn(message))
+                        if message.delivery.reason == Some(DeliveryFailure::InputDraft)
+                ));
+            }
+        }
     }
 
     async fn draft_after_split_focus(
