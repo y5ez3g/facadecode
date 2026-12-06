@@ -614,6 +614,47 @@ fn flower_suite_times_the_start_alone_when_the_plan_says_start_only() {
 }
 
 #[test]
+fn flower_suite_names_a_seat_whose_cli_ended_before_it_was_ready() {
+    let home = TestHome::new("flower-ended");
+    let bins = test_binaries();
+    let test_cli = json!({
+        "type": "fake", "program": bins.fakecli,
+        "env": {"FAKECLI_FLOWER": "1", "FAKECLI_STATUS": "1", "FAKECLI_TURN_MS": "150"},
+    });
+    // Its variables' file is in a folder that does not exist, so this test CLI ends at its start.
+    // The agent list shows active agents only: the seat leaves it as soon as its CLI ends.
+    let ending = json!({
+        "type": "fake", "program": bins.fakecli,
+        "env": {
+            "FAKECLI_STATUS": "1",
+            "FAKECLI_ENV": home.folder().join("missing").join("observed.json"),
+            "FAKECLI_ENV_KEYS": "HOME",
+        },
+    });
+    let (output, out) = run_suite(
+        &home,
+        json!({
+            "start_only": true,
+            "clis": {"claude": ending, "codex": test_cli, "opencode": test_cli, "pi": test_cli},
+        }),
+    );
+    assert!(!output.status.success(), "{}", stdout(&output));
+    let summary: Value =
+        serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();
+    let outcome = summary["levels"][0]["outcome"].as_str().unwrap();
+    assert!(
+        outcome.starts_with("failed: seat-")
+            && outcome.contains(" (claude) was ended")
+            && outcome.ends_with(" before it was ready"),
+        "{outcome}"
+    );
+    assert!(
+        home.processes().is_empty(),
+        "the run left owned processes behind"
+    );
+}
+
+#[test]
 fn flower_suite_is_inconclusive_when_a_seat_sends_during_the_opening() {
     // The Codex seat makes up a flower in the opening, as a model did on a real run; the others
     // would pass it on. The level stops before its load.

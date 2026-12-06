@@ -697,7 +697,9 @@ fn start(
 }
 
 /// One round of the start's watch: lists the home's agents once, inspects the seats that list as
-/// idle, and marks ready those idle with Facade's tools available. Returns how many seats are still
+/// idle, and marks ready those idle with Facade's tools available. The list holds active agents
+/// only, so it also inspects each seat whose start has returned but that the list leaves out, and
+/// fails at once on a seat that ended before it was ready. Returns how many seats are still
 /// waiting, and fails once the plan's `ready_seconds` have passed.
 fn watch(
     run: &Run,
@@ -715,10 +717,12 @@ fn watch(
         .with_context(|| format!("agent.list failed: {}", reply["error"]))?
         .clone();
     let mut first = String::new();
+    let mut in_list = vec![false; seats.len()];
     for agent in &listed {
         let Some(&index) = agent["name"].as_str().and_then(|name| names.get(name)) else {
             continue;
         };
+        in_list[index] = true;
         let seat = &mut seats[index];
         if seat.ready_at.is_some() {
             continue;
@@ -749,6 +753,21 @@ fn watch(
         } else if state == "ended" {
             bail!("{} before it was ready", seat_state(seat, &info));
         } else if first.is_empty() {
+            first = seat_state(seat, &info);
+        }
+    }
+    // A CLI that ends at its start takes its seat out of the list, often before any round saw it
+    // there. A seat the list left out once its start has returned either ended or returned after
+    // the list was read.
+    for (index, seat) in seats.iter().enumerate() {
+        if in_list[index] || seat.ready_at.is_some() || seat.address.is_empty() {
+            continue;
+        }
+        let info = host.inspect(&seat.address)?;
+        if info["state"] == "ended" {
+            bail!("{} before it was ready", seat_state(seat, &info));
+        }
+        if first.is_empty() {
             first = seat_state(seat, &info);
         }
     }
