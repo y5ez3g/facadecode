@@ -1054,11 +1054,18 @@ fn pi_screens_read_as_recorded() {
 
 #[test]
 fn pi_package_update_notice_keeps_the_input_usable() {
-    // TERM-56, MSG-29. The release capture shows the full notice above the reply. The live
-    // 1.5.1 capture keeps the package list and its closing rule while the third turn works.
+    // TERM-56, MSG-29, MSG-53. The release capture shows the full notice above the reply. The
+    // live 1.5.1 capture keeps the package list and its closing rule while the third turn works.
+    // Scrolled further, the closing rule stands on the screen's first row, or right under the
+    // notice's body row with the title out of view.
     let pi = find("pi").unwrap().unwrap();
     let full = "pi-1.5.1/package-updates-before-second-send";
-    for label in [full, "pi-1.5.1/package-updates-scrolled-while-working"] {
+    for (label, row) in [
+        (full, 25),
+        ("pi-1.5.1/package-updates-scrolled-while-working", 25),
+        ("pi-1.5.1-23rows/package-notice-rule-at-top", 18),
+        ("pi-1.5.1-15rows/package-notice-rule-under-body", 10),
+    ] {
         let view = view_of(&screen_of("pi", label));
         let reading = read_box_for_typing(&pi.input, &view, false);
         assert_eq!(
@@ -1066,7 +1073,7 @@ fn pi_package_update_notice_keeps_the_input_usable() {
             InputState::Usable,
             "{label}: {reading:?}"
         );
-        assert_eq!(reading.line.unwrap().row, 25);
+        assert_eq!(reading.line.unwrap().row, row, "{label}");
         assert_eq!(reading.wait_kind, None);
     }
 

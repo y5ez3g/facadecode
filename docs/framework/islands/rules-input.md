@@ -102,11 +102,13 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     input can stand under such rows too.
     The question fallback, and the editor's upper rule, skip a rule that closes a notice in the
     transcript: `transcript_notice` matches the rows from the previous rule or the viewport's first
-    row. Pi recognizes its `Package Updates Available` notice with its `Packages:` list, or the
-    list's last items alone once the notice's first rows have scrolled out of view, as its closing
-    rule can still stand above a reply (TERM-56, MSG-29). A rule on the viewport's first row may
-    close something out of view, so the fallback reads it as unknown. Rows that a notice or a rule
-    adds between the question and the editor are passed over.
+    row. Pi recognizes its `Package Updates Available` notice by its `Packages:` list under any of
+    the notice's rows, with or without its title, or by the list's last items alone once the rows
+    over them have scrolled out of view, as its closing rule can still stand above a reply (TERM-56,
+    MSG-29, MSG-53). A rule on the viewport's first row may close something out of view: over a cut
+    footer the fallback reads it as unknown, and over a whole footer as no question's rule, as a
+    question that reaches the first row has had its footer cut. Rows that a notice or a rule adds
+    between the question and the editor are passed over.
   - Muse Code's frame also scrolls without a mark (`scrolls_unmarked`), its prompt row with the
     draft's first rows. A frame without its prompt row is then a draft cut above, as Pi's cut editor
     is, where it ends in the cursor's row, behind the text, and no menu shows.
