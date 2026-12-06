@@ -1502,6 +1502,136 @@ fn copilot_reads_a_one_line_login_notice_above_wrapped_context() {
     assert_eq!(read.wait_kind, Some(WaitKind::Auth));
 }
 
+fn copilot_screen(file: &str, label: &str) -> serde_json::Value {
+    recorded::screens("input", file)
+        .into_iter()
+        .find(|screen| screen["label"] == label)
+        .unwrap()
+}
+
+/// MSG-53. In a terminal 40 columns wide, Copilot 1.0.121 has no room for the hints after the
+/// permission in its footer, so a single space parts the permission from the model's name; at 48
+/// columns it cuts the hints with `…`. The footer still names the mode and the permission, and the
+/// editor reads as it does in a wider terminal. A footer that names another mode, or a permission
+/// cut without its `…`, still keeps the message out.
+#[test]
+fn copilot_reads_its_footer_when_a_narrow_terminal_leaves_one_space_before_the_model() {
+    let rule = find("copilot").unwrap().unwrap();
+    for label in [
+        "copilot-1.0.121-macos-40/started",
+        "copilot-1.0.121-macos-48/started",
+    ] {
+        let read = read_box(&rule.input, &view_of(&copilot_screen("copilot", label)));
+        assert_eq!(
+            read.info.state,
+            InputState::Usable,
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let read = |cols: u16, footer: &str| {
+        let border = "─".repeat(usize::from(cols));
+        let mut screen = Screen::new(cols, 24, 0);
+        screen
+            .feed(format!("\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[22;3H").as_bytes());
+        read_input(&rule.input, &screen.view()).state
+    };
+    for (cols, footer) in [
+        // Recorded at 40 columns.
+        (40, " Interactive · Allow All Copilot Fusion"),
+        // Made from the recorded Allow All footer, not recorded: another permission and a cut
+        // model's name.
+        (40, " Interactive · Manual Approval Copilot…"),
+        // Made from the recorded Allow All footer for the pattern only: Copilot 1.0.121 still
+        // draws ` · / commands` after the permission at 60 columns.
+        (
+            60,
+            " Interactive · Manual Approval Copilot Fusion → mai-code-…",
+        ),
+        // Made from the recorded Allow All footer, not recorded: another mode and permission.
+        (48, " Plan · Assisted Permissions Copilot Fusion"),
+        // Made from the recorded Allow All footer, not recorded: a cut right after the permission.
+        (32, " Interactive · Allow All…"),
+    ] {
+        assert_eq!(read(cols, footer), InputState::Usable, "{footer}");
+    }
+    // Made from the recorded Allow All footer, not recorded.
+    for (cols, footer) in [
+        (40, " Interactive · Allow All · Shell"),
+        (48, " Interactive · Allow All · Autopilot (limited)"),
+        (40, " Interactive · Allow"),
+        (48, " Interactive · Allow Allowed Copilot Fusion"),
+    ] {
+        assert_eq!(read(cols, footer), InputState::Unknown, "{footer}");
+    }
+}
+
+/// MSG-53, START-13. In a terminal 40 columns wide, Copilot 1.0.121 wraps the question of its
+/// folder trust dialog and its second answer, but its title stays on one row. The dialog reads as a
+/// question there as it does at 120 columns, and the trust question is found with its trusting
+/// answer selected, so an unattended start with YOLO on answers it. The title without a selected
+/// answer under it, or the title's words outside the dialog, are no question.
+#[test]
+fn copilot_reads_its_folder_trust_dialog_wrapped_by_a_narrow_terminal() {
+    let rule = find("copilot").unwrap().unwrap();
+    let question = rule.yolo.question.as_ref().unwrap();
+    let shows = |screen: &serde_json::Value, pattern: &Pattern| {
+        view_of(screen).rows.iter().any(|row| {
+            let text: String = row.iter().map(|cell| cell.text()).collect();
+            pattern.is_match(text.trim_end())
+        })
+    };
+    let narrow = copilot_screen("copilot", "copilot-1.0.121-macos-40/folder-trust");
+    for screen in [
+        copilot_screen(
+            "copilot-platforms",
+            "copilot-1.0.120-windows-nocolor/folder-trust",
+        ),
+        narrow.clone(),
+    ] {
+        let read = read_box(&rule.input, &view_of(&screen));
+        assert_eq!(
+            read.info.state,
+            InputState::Interaction,
+            "{}: {}",
+            screen["label"],
+            read.info.evidence
+        );
+        assert!(shows(&screen, &question.shown), "{}", screen["label"]);
+        assert!(shows(&screen, &question.answer), "{}", screen["label"]);
+        assert!(shows(&screen, &question.selected), "{}", screen["label"]);
+    }
+
+    let mut unselected = narrow.clone();
+    let rows = unselected["rows"].as_array_mut().unwrap();
+    let yes = rows
+        .iter()
+        .position(|row| row["cells"].as_str().unwrap().starts_with("│ ❯ 1. Yes "))
+        .unwrap();
+    let cells = rows[yes]["cells"].as_str().unwrap().replace('❯', " ");
+    rows[yes]["cells"] = serde_json::json!(cells);
+    let read = read_box(&rule.input, &view_of(&unselected));
+    assert_eq!(
+        read.info.state,
+        InputState::Unknown,
+        "{}",
+        read.info.evidence
+    );
+    assert!(!shows(&unselected, &question.selected));
+
+    let mut quoted = copilot_screen("copilot", "copilot-1.0.121-macos-40/started");
+    quoted["rows"][28]["cells"] = serde_json::json!(" Confirm folder trust");
+    quoted["rows"][29]["cells"] = serde_json::json!(" ❯ 1. Yes");
+    let read = read_box(&rule.input, &view_of(&quoted));
+    assert_eq!(
+        read.info.state,
+        InputState::Usable,
+        "{}",
+        read.info.evidence
+    );
+    assert!(!shows(&quoted, &question.shown));
+}
+
 fn kiro_screen(label: &str) -> ScreenView {
     let label = format!("kiro-3.6.2/{label}");
     let screen = recorded("kiro-cli")

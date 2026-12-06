@@ -19,7 +19,7 @@
 		"rail": {
 			"fallback_prompt": "❯ ",
 			"hidden_cursor_in_rail": true,
-			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot) · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
+			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot) · (?:Manual Approval|Assisted Permissions|Allow All)(?: |…|$)",
 			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+(?: B)?|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
 			"other_modes": ["Shell", "Autopilot (limited)", "esc exit shell mode"],
 			"live_notice": { "text": "Please use /login to sign in to use Copilot", "wait_kind": "auth" }
@@ -32,6 +32,9 @@
 		"menus": [{
 			"selected": "^│ Do you trust the files in this folder\\? +│ *$",
 			"hint": { "pattern": "^│ ❯ (?:1\\. Yes|2\\. Yes, and remember this folder for future sessions|3\\. No \\(Esc\\)) +│ *$", "within": 4 }
+		}, {
+			"selected": "^│ Confirm folder trust +│ *$",
+			"hint": { "pattern": "^│ ❯ [1-3]\\. (?:Yes|No)\\b" }
 		}, {
 			"selected": "^ Session only\\. Copilot Fusion chooses a model;",
 			"hint": { "pattern": "(?:^| )esc to cancel$|^ *(?:to )?cancel$", "within": 15 }
@@ -54,7 +57,7 @@
 	"yolo": {
 		"work": { "args": ["--allow-all"] },
 		"question": {
-			"shown": "^│ Do you trust the files in this folder\\? +│$",
+			"shown": "^│ (?:Confirm folder trust|Do you trust the files in this folder\\?) +│$",
 			"answer": "^│ ❯ 1\\. Yes +│$",
 			"selected": "^│ ❯ 1\\. Yes +│$",
 			"keys": [],
