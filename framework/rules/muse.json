@@ -42,7 +42,7 @@
 	"status": {
 		"mechanism": "frame_transcript",
 		"footer": "^ {2}\\S.* · \\S.* · \\S.*$",
-		"working": "^[◈◆◇] \\S.*\\besc to interrupt\\)$",
+		"working": "^[◈◆◇] \\S.*\\besc to interrupt\\)$|^[◈◆◇] \\S[^(]* \\(\\d+[hms]\\b",
 		"usage": "^⚠ Usage ",
 		"queued": "^◆ Queued input(?: ·|$)",
 		"queue_continuation": "└ ",

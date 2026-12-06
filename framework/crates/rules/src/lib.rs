@@ -954,7 +954,8 @@ pub struct TurnError {
 pub struct FrameTranscript {
     /// The one line under the frame, which completes it.
     pub footer: Pattern,
-    /// The line above the frame while a turn goes on.
+    /// The line above the frame while a turn goes on, whole or cut short after its time. A line
+    /// that starts with `answer` drawn bold is an answer, not this line.
     pub working: Pattern,
     /// A usage warning, which may stand between the working line and the frame.
     pub usage: Pattern,
