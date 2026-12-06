@@ -587,7 +587,6 @@ impl Daemon {
                 .await
             }
             AgentRename(args) => {
-                records::check_given_name(&args.name)?;
                 self.agent_operation(
                     caller,
                     AgentAction::Rename(args.name),
@@ -740,9 +739,6 @@ impl Daemon {
             return Err(ErrorBody::invalid_argument(
                 "start_agent requires a configured CLI name without command-line arguments",
             ));
-        }
-        if let Some(name) = &args.name {
-            records::check_given_name(name)?;
         }
         // A managed MCP start carries the verified caller's terminal colors.
         let colors = args

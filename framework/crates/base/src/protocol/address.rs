@@ -83,42 +83,6 @@ mod tests {
         );
     }
 
-    /// A name a person gives is refused exactly when a reference reads it as a number or an
-    /// address (LIFE-9): every form the parsers read as something else, and no other name.
-    #[test]
-    fn a_name_that_reads_as_a_number_or_an_address_is_refused() {
-        for name in [
-            "a5",
-            "#a5",
-            " a5 ",
-            "5",
-            "c5",
-            "#c5",
-            "c5@gpu",
-            "a5@gpu",
-            "#a5@gpu",
-            "Nova@gpu",
-            "Nova@3f9a2c1d",
-            "a5@Bad_Host",
-            "c5@bad_host",
-        ] {
-            assert_eq!(
-                selector::refused_name(name),
-                Some(format!(
-                    "Facade Framework treats {} as a number or an address. Choose a different name",
-                    name.trim()
-                )),
-                "{name:?}"
-            );
-        }
-        for name in [
-            "", "  ", "c1x", "cat", "codex", "a5x", "ax", "m17", "#Nova", "Nova", "my agent",
-            "@gpu", "me@",
-        ] {
-            assert_eq!(selector::refused_name(name), None, "{name:?}");
-        }
-    }
-
     #[test]
     fn id_selectors_are_the_shortest_that_select_one_machine() {
         let machines = [

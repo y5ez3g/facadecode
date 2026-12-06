@@ -3934,7 +3934,7 @@ fn two_framework_builds_cold_dial_each_other() {
 
 #[test]
 fn bare_agent_names_find_peers_over_a_saved_route() {
-    saved_route_agent_names(&test_binaries().facade, false);
+    saved_route_agent_names(&test_binaries().facade);
 }
 
 #[test]
@@ -3948,14 +3948,12 @@ fn bare_agent_names_find_a_146_peer_over_a_saved_route() {
         std::fs::read(&peer).unwrap() != std::fs::read(&test_binaries().facade).unwrap(),
         "provide a separately built 146 program"
     );
-    saved_route_agent_names(&peer, true);
+    saved_route_agent_names(&peer);
 }
 
 /// An unqualified name uses the same passive reach as the roster. Automatic naming only looks
-/// at agents already visible, and a name containing "@" can match both ways. This build refuses
-/// to give such a name (LIFE-9), so only a holder that `takes_address_names`, as 146 did, has
-/// agents named so; they keep their names.
-fn saved_route_agent_names(holder: &Path, takes_address_names: bool) {
+/// at agents already visible, and a name containing "@" can match both ways.
+fn saved_route_agent_names(holder: &Path) {
     let caller = TestHome::new("saved-name-caller");
     let remote = TestHome::new("saved-name-holder");
     let programs = test_binaries();
@@ -3980,22 +3978,8 @@ fn saved_route_agent_names(holder: &Path, takes_address_names: bool) {
         started_ref(&out).to_owned()
     };
     let worker = start_remote("PeerWorker");
-    let address_names = ["Literal@unlisted", "Pixel@caller"];
-    let named = if takes_address_names {
-        Some(address_names.map(start_remote))
-    } else {
-        for name in address_names {
-            let refused = run_using(&remote, holder, &["start", "-d", "-n", name, "qa-fake"]);
-            assert!(!refused.status.success(), "{name}");
-            let error = format!("{}{}", stdout(&refused), stderr(&refused)).to_lowercase();
-            let reason = format!(
-                "Facade Framework treats {name} as a number or an address. Choose a different name"
-            )
-            .to_lowercase();
-            assert!(error.contains(&reason), "{error}");
-        }
-        None
-    };
+    let literal = start_remote("Literal@unlisted");
+    let remote_pixel = start_remote("Pixel@caller");
     add_saved(&caller, "holder", &remote);
     assert!(!ssh_attempts(&remote).is_empty());
     caller.kill_home_processes();
@@ -4010,11 +3994,7 @@ fn saved_route_agent_names(holder: &Path, takes_address_names: bool) {
     );
     caller.kill_home_processes();
 
-    let mut selectors = vec![("PeerWorker", worker)];
-    if let Some([literal, _]) = &named {
-        selectors.push(("Literal@unlisted", literal.clone()));
-    }
-    for (selector, address) in selectors {
+    for (selector, address) in [("PeerWorker", worker), ("Literal@unlisted", literal)] {
         let before = ssh_serves(&remote);
         let inspected = connect(&caller).call_ok("agent.inspect", json!({ "target": selector }));
         assert_eq!(inspected["agent"]["address"], address, "{inspected}");
@@ -4026,22 +4006,20 @@ fn saved_route_agent_names(holder: &Path, takes_address_names: bool) {
         caller.kill_home_processes();
     }
 
-    if let Some([_, remote_pixel]) = &named {
-        let local_pixel = caller.start_named_fake("Pixel", &[]);
-        let before = ssh_serves(&remote);
-        let refused = connect(&caller).call("agent.inspect", json!({ "target": "Pixel@caller" }));
-        assert_eq!(error_reason(&refused), "ambiguous_reference", "{refused}");
-        let candidates = refused["error"]["data"]["details"]["candidates"]
-            .as_array()
-            .unwrap();
-        assert_eq!(candidates.len(), 2, "{refused}");
-        assert!(
-            candidates.contains(&json!(local_pixel.address)),
-            "{refused}"
-        );
-        assert!(candidates.contains(&json!(remote_pixel)), "{refused}");
-        assert_eq!(ssh_serves(&remote), format!("{before}no-start\n"));
-    }
+    let local_pixel = caller.start_named_fake("Pixel", &[]);
+    let before = ssh_serves(&remote);
+    let refused = connect(&caller).call("agent.inspect", json!({ "target": "Pixel@caller" }));
+    assert_eq!(error_reason(&refused), "ambiguous_reference", "{refused}");
+    let candidates = refused["error"]["data"]["details"]["candidates"]
+        .as_array()
+        .unwrap();
+    assert_eq!(candidates.len(), 2, "{refused}");
+    assert!(
+        candidates.contains(&json!(local_pixel.address)),
+        "{refused}"
+    );
+    assert!(candidates.contains(&json!(remote_pixel)), "{refused}");
+    assert_eq!(ssh_serves(&remote), format!("{before}no-start\n"));
     assert_eq!(remote.hello_result().unwrap()["pid"], holder_pid);
     println!(
         "API v1 caller {} and holder {} resolved names over the passive saved route; holder daemon kept PID {holder_pid}",

@@ -204,22 +204,6 @@ pub fn parse_command_reply_address(
     Ok(Some(CommandReplyAddress { number, machine }))
 }
 
-/// Why a person cannot give `name` to an agent: where an agent is named, it reads as a number or
-/// an address, such as `a42`, `#a42`, `42`, `c42`, `#c42`, `c42@gpu`, `a42@gpu` or `Pixel@gpu`, so
-/// it would not name that agent (LIFE-9). None for any other name, a blank one included. The two
-/// parsers above decide, so a refused name is exactly one they read as something else.
-pub fn refused_name(name: &str) -> Option<String> {
-    let name = name.trim_matches(is_space);
-    let named = matches!(parse_command_reply_address(name), Ok(None))
-        && matches!(
-            parse_agent_address(name),
-            Ok(AgentAddress::Local(AgentKey::Name(_))) | Err(AddressError::EmptyAgent)
-        );
-    (!named).then(|| {
-        format!("Facade Framework treats {name} as a number or an address. Choose a different name")
-    })
-}
-
 pub fn format_agent_address(agent_id: &str, machine: &str) -> String {
     format!("{agent_id}@{machine}")
 }

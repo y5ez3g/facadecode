@@ -841,66 +841,6 @@ fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
     assert!(said.contains("is not in this build"), "{said}");
 }
 
-/// An agent an older version named like a number or an address keeps its name after an upgrade:
-/// stored names are never checked, so it is listed and resumed with it, and a rename away from it
-/// works while a rename back to it is refused (LIFE-9).
-#[test]
-fn an_agent_an_older_version_named_like_a_number_keeps_its_name() {
-    let home = TestHome::new("resume-old-name");
-    // A running agent keeps the keeper, which starts the next daemon after the kill below.
-    home.start_named_fake("worker", &[]);
-    let old = home.start_named_fake("old", &[("FAKECLI_SESSION", FIRST)]);
-    assert!(
-        wait_until(LOADED_TIMEOUT, || {
-            inspected_agent(&home, &old.address)["session"] == FIRST
-        }),
-        "the session was not recorded"
-    );
-    home.run_facade_ok(&["stop", &old.address]);
-    assert!(wait_until(LOADED_TIMEOUT, || {
-        inspected_agent(&home, &old.address)["process"] == "ended"
-    }));
-    // The name a 0.0.4 daemon could save.
-    rusqlite::Connection::open(home.path.join("framework/facade.db"))
-        .unwrap()
-        .execute(
-            "UPDATE agents SET name = 'c174' WHERE agent_id = ?1",
-            [&old.id],
-        )
-        .unwrap();
-    let killed = home.kill_daemon();
-    home.wait_for_daemon_after(killed, secs(30))
-        .expect("the keeper starts the next daemon");
-
-    let listed = Table::parse(&home.run_facade_ok(&["resume"]));
-    let row = listed
-        .row("Reference", &old.address)
-        .unwrap_or_else(|| panic!("the old agent is listed: {listed:?}"));
-    assert_eq!(listed.cell(row, "Name"), "c174");
-    home.run_facade_ok(&["resume", "-d", &old.address]);
-    assert!(
-        wait_until(LOADED_TIMEOUT, || {
-            let agent = inspected_agent(&home, &old.address);
-            agent["process"] == "running" && agent["name"] == "c174"
-        }),
-        "resumed with its name: {}",
-        inspected_agent(&home, &old.address)
-    );
-    let back = home.run_facade(&["rename", &old.address, "c174"]);
-    assert_eq!(
-        (stderr(&back), back.status.code()),
-        (
-            "Error: Facade Framework treats c174 as a number or an address. Choose a different name\n"
-                .into(),
-            Some(2)
-        )
-    );
-    assert_eq!(
-        home.run_facade_ok(&["rename", &old.address, "fresh"]),
-        format!("Renamed \"c174\" to \"fresh\" ({}).\n", old.address)
-    );
-}
-
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
 /// default or in the background with `-d`.
 #[test]
