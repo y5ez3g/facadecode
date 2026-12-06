@@ -409,8 +409,15 @@ impl MessageTyping {
     /// Maximum bytes for the text and its paste brackets, as the `console` takes them where the
     /// CLI reads console input records, and the one-byte submission key.
     pub(crate) fn most_bytes(&self, console: Option<ConsoleTyping>) -> usize {
-        Self::bytes_for(&self.text, console)
-            + usize::from(!self.prompt && needs_paste_space(&self.text))
+        let space = match (
+            !self.prompt && needs_paste_space(&self.text),
+            key_records(console),
+        ) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => key_down_records_len(" "),
+        };
+        Self::bytes_for(&self.text, console) + space
     }
 
     /// The input to reserve for a message or a start prompt while it waits.
@@ -1021,6 +1028,9 @@ pub(crate) struct Typist {
     rule: Option<&'static Rule>,
     /// How the CLI takes typing where it reads console input records.
     console: Option<ConsoleTyping>,
+    /// How the typist writes for the CLI: as `console` says, else with its paste as key-down
+    /// records where the CLI's rule asks for that on Windows (MSG-33).
+    typing: Option<ConsoleTyping>,
     calls: VecDeque<Typing>,
     current: Option<Typing>,
     inbox: VecDeque<MessageTyping>,
@@ -1156,6 +1166,7 @@ impl Typist {
             deliveries,
             rule,
             console,
+            typing: console.or_else(|| rule.and_then(facade_rules::key_records_typing)),
             calls: VecDeque::new(),
             current: None,
             inbox: VecDeque::new(),
@@ -1902,14 +1913,20 @@ impl Typist {
     pub(crate) fn paste_rule(&self) -> Option<&'static PasteRule> {
         self.rule.map(|rule| &rule.paste)
     }
-    /// How the CLI takes typing where it reads console input records.
-    pub(crate) fn console(&self) -> Option<ConsoleTyping> {
-        self.console
+    /// How the typist writes for the CLI, which sizes the input it holds.
+    pub(crate) fn typing(&self) -> Option<ConsoleTyping> {
+        self.typing
+    }
+    /// Sets how the typist writes for the CLI, as [`Typist::new`] takes it on one system or another,
+    /// so that a test checks the same writes on every host (MSG-33).
+    #[cfg(test)]
+    pub(crate) fn set_typing(&mut self, typing: Option<ConsoleTyping>) {
+        self.typing = typing;
     }
     /// Reads queued input's maximum size as the CLI's terminal takes it, excluding bytes already
     /// emitted; no I/O or locks.
     pub(crate) fn held_bytes(&self) -> usize {
-        let console = self.console;
+        let console = self.typing;
         self.calls
             .iter()
             .map(|call| call.most_bytes(console))
@@ -2350,7 +2367,7 @@ impl Typist {
         let mut result = Step::default();
         while let Some(stroke) = call.strokes.pop_front() {
             let before = result.write.len();
-            stroke.write(modes, self.console, &mut result.write);
+            stroke.write(modes, self.typing, &mut result.write);
             match &stroke {
                 Stroke::Paste(text) => {
                     ComposerKey::append_text(&mut result.composer, text.as_bytes())
@@ -2774,7 +2791,7 @@ impl Typist {
         write_paste(
             &batch.draft.paste.text,
             rule.brackets_delivery(),
-            self.console,
+            self.typing,
             &mut write,
         );
         let wake = (now + READ_INTERVAL).min(batch.deadline().expect("paste to deliver"));
@@ -3603,6 +3620,28 @@ fn records_above_bmp(console: Option<ConsoleTyping>) -> bool {
     console.is_some_and(|console| console.records_above_bmp)
 }
 
+/// Whether the whole paste goes as key-down records (MSG-33).
+fn key_records(console: Option<ConsoleTyping>) -> bool {
+    console.is_some_and(|console| console.key_records)
+}
+
+/// The characters of a paste of `text` without a console line break key: between the brackets
+/// each line break as one return, and without them the text as it is.
+fn paste_characters(text: &str, bracketed: bool) -> String {
+    if !bracketed {
+        return text.to_owned();
+    }
+    let mut characters = String::from("\x1b[200~");
+    for (index, line) in text.replace("\r\n", "\n").split(['\n', '\r']).enumerate() {
+        if index > 0 {
+            characters.push('\r');
+        }
+        characters.push_str(line);
+    }
+    characters.push_str("\x1b[201~");
+    characters
+}
+
 #[derive(Debug)]
 enum Stroke {
     Paste(String),
@@ -3652,6 +3691,8 @@ impl Stroke {
 /// A paste of `text`, between the paste brackets when `bracketed`. Its line breaks go
 /// as the `console`'s line break key where it has one. Otherwise they go as returns between the
 /// brackets, and as they are without brackets. The console's burst end key follows the text.
+/// Where the `console` types key records, every character of the paste, brackets and line breaks
+/// too, goes as a key-down record (MSG-33).
 fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
     write_paste_text(text, bracketed, console, bytes);
     if let Some(key) = console.and_then(|console| console.burst_end_key) {
@@ -3665,6 +3706,10 @@ fn write_paste_text(
     console: Option<ConsoleTyping>,
     bytes: &mut Vec<u8>,
 ) {
+    if key_records(console) {
+        bytes.extend(key_down_records(&paste_characters(text, bracketed)));
+        return;
+    }
     let records = records_above_bmp(console);
     let line_break = console.and_then(|console| console.line_break);
     if !bracketed && line_break.is_none() {
@@ -3691,6 +3736,9 @@ fn write_paste_text(
 /// The most bytes [`write_paste`] writes for `text`, with the paste brackets or without, as the
 /// `console` takes it.
 fn paste_size(text: &str, console: Option<ConsoleTyping>) -> usize {
+    if key_records(console) {
+        return key_down_records_len(&paste_characters(text, true)).max(key_down_records_len(text));
+    }
     let brackets = PASTE_START.len() + PASTE_END.len();
     let burst_end = console
         .and_then(|console| console.burst_end_key)
@@ -4046,6 +4094,7 @@ mod tests {
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
         burst_end_key: None,
+        key_records: false,
     };
     #[test]
     fn a_named_non_bmp_key_has_one_composer_character_and_keeps_its_console_receipt() {
@@ -4154,6 +4203,7 @@ mod tests {
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::ALT_ENTER),
         burst_end_key: None,
+        key_records: false,
     };
     /// Alt+Enter pressed: going down, then up.
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
@@ -4298,6 +4348,8 @@ mod tests {
             burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
             ..CONSOLE
         };
+        let keys =
+            facade_rules::key_records_typing_on(facade_rules::find("omp").unwrap().unwrap(), true);
         let texts = [
             String::new(),
             "plain".into(),
@@ -4315,6 +4367,7 @@ mod tests {
                 Some(records_only),
                 Some(key_only),
                 Some(burst_end),
+                keys,
             ] {
                 let counted = paste_size(text, console);
                 for bracketed in [true, false] {
@@ -4787,6 +4840,16 @@ mod tests {
         )
     }
 
+    /// The bytes that carry `characters` with `typing`: the characters themselves, or one key-down
+    /// record for each where the typing sends key records, as Oh My Pi's does on Windows (MSG-33).
+    fn typed(characters: &str, typing: Option<ConsoleTyping>) -> Vec<u8> {
+        if typing.is_some_and(|typing| typing.key_records) {
+            key_down_records(characters)
+        } else {
+            characters.as_bytes().to_vec()
+        }
+    }
+
     /// A message from #a2 Nova to #a1, kept in `post`, as its recipient's terminal shows `text`.
     /// Returns it for the typist, and its number.
     fn message(post: &Messages, text: &str, deadline: Instant) -> (MessageTyping, u64) {
@@ -4884,9 +4947,11 @@ mod tests {
         for cli in [
             "agy", "claude", "copilot", "devin", "grok", "muse", "omp", "opencode", "pi", "qoder",
         ] {
-            for cols in [80, 120] {
+            for (cols, windows) in [(80, false), (80, true), (120, false), (120, true)] {
                 let post = test_messages();
                 let mut typist = typist_for(cli, &post);
+                let rule = facade_rules::find(cli).unwrap().unwrap();
+                typist.typing = facade_rules::key_records_typing_on(rule, windows);
                 let now = Instant::now();
                 let (typing, number) = message(&post, &text, now + Duration::from_secs(30));
                 typist.deliver(typing);
@@ -4898,22 +4963,23 @@ mod tests {
                 assert_eq!(
                     terminal.reading.info.state,
                     InputState::Usable,
-                    "{cli} {cols}: {:?}",
+                    "{cli} {cols} windows {windows}: {:?}",
                     terminal.reading
                 );
                 terminal.step(&mut typist, now, ANY);
                 assert!(
-                    terminal.write_all().starts_with(b"\x1b[200~"),
-                    "{cli} {cols}"
+                    terminal
+                        .write_all()
+                        .starts_with(&typed("\x1b[200~", typist.typing)),
+                    "{cli} {cols} windows {windows}"
                 );
 
                 screen.observe_paint(true);
                 terminal.reading = bordered_input(cli, &mut screen, &format!("{text} "));
-                let rule = facade_rules::find(cli).unwrap().unwrap();
                 assert_eq!(
                     terminal.reading.info.state,
                     InputState::Draft,
-                    "{cli} {cols}: {:?}",
+                    "{cli} {cols} windows {windows}: {:?}",
                     terminal.reading
                 );
                 assert!(
@@ -4923,20 +4989,26 @@ mod tests {
                         &text,
                         terminal.reading.draft_hidden()
                     ),
-                    "{cli} {cols}: {:?}",
+                    "{cli} {cols} windows {windows}: {:?}",
                     terminal.reading
                 );
                 let pressed = terminal.submit_draft(&mut typist, now + Duration::from_millis(20));
                 terminal.step(&mut typist, pressed, ANY);
-                assert!(terminal.write_all().is_empty(), "{cli} {cols}");
+                assert!(
+                    terminal.write_all().is_empty(),
+                    "{cli} {cols} windows {windows}"
+                );
                 terminal.reading = bordered_input(cli, &mut screen, "");
                 terminal.step(&mut typist, pressed + Duration::from_millis(1), ANY);
                 terminal.step(&mut typist, pressed + Duration::from_secs(5), ANY);
-                assert!(terminal.write_all().is_empty(), "{cli} {cols}");
+                assert!(
+                    terminal.write_all().is_empty(),
+                    "{cli} {cols} windows {windows}"
+                );
                 assert_eq!(
                     delivered_via(&post, number),
                     Some(DeliveredVia::TypedIntoInput),
-                    "{cli} {cols}"
+                    "{cli} {cols} windows {windows}"
                 );
             }
         }
@@ -4947,9 +5019,13 @@ mod tests {
         let mut unframed = Vec::new();
         for cli in ["copilot", "devin", "grok", "kiro-cli", "omp", "qoder"] {
             for prompt in [false, true] {
-                for bracketed_paste in [false, true] {
+                for (bracketed_paste, windows) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
                     let post = test_messages();
                     let mut typist = typist_for(cli, &post);
+                    let rule = facade_rules::find(cli).unwrap().unwrap();
+                    typist.typing = facade_rules::key_records_typing_on(rule, windows);
                     let mut terminal = Terminal {
                         reading: input(InputState::Usable, None),
                         ..Terminal::default()
@@ -4975,15 +5051,18 @@ mod tests {
                         },
                     );
                     let bytes = terminal.write_all();
-                    let expected = if prompt {
-                        &b"\x1b[200~Message header\rline one\rline two\x1b[201~"[..]
-                    } else {
-                        &b"\x1b[200~Message header\rline one\rline two \x1b[201~"[..]
-                    };
+                    let expected = typed(
+                        if prompt {
+                            "\x1b[200~Message header\rline one\rline two\x1b[201~"
+                        } else {
+                            "\x1b[200~Message header\rline one\rline two \x1b[201~"
+                        },
+                        typist.typing,
+                    );
                     if bytes != expected {
                         let rendered = String::from_utf8_lossy(&bytes);
                         unframed.push(format!(
-                            "{cli}, first={prompt}, reported={bracketed_paste}: {rendered:?}"
+                            "{cli}, first={prompt}, reported={bracketed_paste}, windows={windows}: {rendered:?}"
                         ));
                     }
                 }
@@ -5845,50 +5924,58 @@ mod tests {
     fn a_rule_without_a_retry_time_presses_enter_once_and_says_the_draft_stayed() {
         let rule = facade_rules::find("omp").unwrap().unwrap();
         assert_eq!(rule.paste.retry_submit_time(), None);
-        let post = test_messages();
-        let mut terminal = Terminal::default();
-        let mut typist = typist_for("omp", &post);
-        let start = Instant::now();
-        let deadline = start + Duration::from_secs(30);
-        let (typing, number) = message(&post, "hello", deadline);
-        typist.deliver(typing);
-        terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut typist, start, ANY);
-        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
-        terminal.step(&mut typist, start, ANY);
-        terminal.reading = input(InputState::Draft, Some("hello"));
-        let entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
-        terminal.step(&mut typist, entered, ANY);
-        let mut now = entered;
-        while now + Duration::from_millis(100) < deadline {
-            now += Duration::from_millis(100);
-            terminal.step(&mut typist, now, ANY);
-            let wrote = terminal.write_all();
+        for windows in [false, true] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let mut typist = typist_for("omp", &post);
+            typist.typing = facade_rules::key_records_typing_on(rule, windows);
+            let start = Instant::now();
+            let deadline = start + Duration::from_secs(30);
+            let (typing, number) = message(&post, "hello", deadline);
+            typist.deliver(typing);
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, start, ANY);
             assert!(
-                wrote.is_empty(),
-                "{:?} after Enter: {wrote:?}",
-                now - entered
+                terminal
+                    .write_all()
+                    .starts_with(&typed("\x1b[200~", typist.typing)),
+                "windows {windows}"
             );
-            assert_eq!(became(&post, number), PENDING);
+            terminal.step(&mut typist, start, ANY);
+            terminal.reading = input(InputState::Draft, Some("hello"));
+            let entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
+            terminal.step(&mut typist, entered, ANY);
+            let mut now = entered;
+            while now + Duration::from_millis(100) < deadline {
+                now += Duration::from_millis(100);
+                terminal.step(&mut typist, now, ANY);
+                let wrote = terminal.write_all();
+                assert!(
+                    wrote.is_empty(),
+                    "{:?} after Enter: {wrote:?}",
+                    now - entered
+                );
+                assert_eq!(became(&post, number), PENDING);
+            }
+            terminal.step(&mut typist, deadline, ANY);
+            let erase = terminal.write_all();
+            assert!(
+                !erase.is_empty() && erase.iter().all(|&key| key == 0x7f),
+                "{erase:?}"
+            );
+            terminal.reading = input(InputState::Usable, None);
+            terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
+            let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
+            assert_eq!(
+                (delivery.status, delivery.reason, delivery.seen),
+                (
+                    DeliveryStatus::Failure,
+                    Some(DeliveryFailure::SubmissionUnconfirmed),
+                    Some(DeliverySeen::DraftKept)
+                ),
+                "{delivery:?}"
+            );
         }
-        terminal.step(&mut typist, deadline, ANY);
-        let erase = terminal.write_all();
-        assert!(
-            !erase.is_empty() && erase.iter().all(|&key| key == 0x7f),
-            "{erase:?}"
-        );
-        terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
-        let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
-        assert_eq!(
-            (delivery.status, delivery.reason, delivery.seen),
-            (
-                DeliveryStatus::Failure,
-                Some(DeliveryFailure::SubmissionUnconfirmed),
-                Some(DeliverySeen::DraftKept)
-            ),
-            "{delivery:?}"
-        );
     }
 
     fn qoder_after_first_enter(
@@ -10162,6 +10249,90 @@ mod tests {
             terminal.step(&mut typist, at + Duration::from_secs(1), ANY);
             assert!(terminal.write_all().is_empty());
             assert_eq!(became(&post, next.unwrap()), PENDING);
+        }
+    }
+
+    /// The characters that the console host gives a CLI not in win32-input-mode for key-down
+    /// records with virtual key 0: each record's UTF-16 unit (`TerminalInput::HandleKey`).
+    fn characters_of_records(bytes: &[u8]) -> Vec<u8> {
+        let units: Vec<u16> = std::str::from_utf8(bytes)
+            .unwrap()
+            .split_terminator('_')
+            .map(|record| {
+                let fields: Vec<&str> = record.strip_prefix("\x1b[").unwrap().split(';').collect();
+                assert_eq!(
+                    (fields[0], fields[1], fields[3], fields[4], fields[5]),
+                    ("0", "0", "1", "0", "1"),
+                    "{record:?}"
+                );
+                fields[2].parse().unwrap()
+            })
+            .collect();
+        String::from_utf16(&units).unwrap().into_bytes()
+    }
+
+    /// MSG-33: on Windows, Oh My Pi's message goes in as key-down records, its paste brackets and
+    /// line breaks too. Oh My Pi turns on win32-input-mode itself and keeps a plain paste's content
+    /// as it arrives, where the console host has made each return an Enter record.
+    #[test]
+    fn msg_33_omp_gets_its_message_as_key_records_on_windows() {
+        let post = test_messages();
+        let mut typist = typist_for("omp", &post);
+        typist.typing = facade_rules::key_records_typing_on(typist.rule.unwrap(), true);
+        let mut terminal = Terminal {
+            reading: input(InputState::Usable, None),
+            ..Terminal::default()
+        };
+        let start = Instant::now();
+        let (typing, _) = message(&post, "📨 first\nsecond", start + Duration::from_secs(8));
+        typist.deliver(typing);
+        terminal.step(&mut typist, start, ANY);
+        let paste = terminal.write_all();
+        assert_eq!(
+            paste,
+            key_down_records("\x1b[200~📨 first\rsecond \x1b[201~"),
+            "{:?}",
+            String::from_utf8_lossy(&paste)
+        );
+    }
+
+    /// MSG-33: on Windows only Oh My Pi's rule asks for key records, and only for its paste. Every
+    /// other built-in CLI writes the same bytes as before, and every CLI's keys go as before. Oh My
+    /// Pi's records carry the characters of the paste it got before, which the console host gives
+    /// it where it is not in win32-input-mode.
+    #[test]
+    fn msg_33_on_windows_only_omp_pastes_key_records() {
+        let text = "📨 Message m35 from command line · no reply address: answer in your \
+                    terminal\nperf-busy-25-11\r\ncount from 1 to 3, no tools ";
+        for rule in facade_rules::rules().unwrap() {
+            let cli = rule.cli.as_str();
+            let console = facade_rules::console_typing_on(rule, true);
+            let typing = console.or_else(|| facade_rules::key_records_typing_on(rule, true));
+            let bytes = |typing: Option<ConsoleTyping>| {
+                let mut paste = Vec::new();
+                Stroke::Paste(text.into()).write(ANY, typing, &mut paste);
+                assert!(
+                    paste.len() <= Stroke::Paste(text.into()).most_bytes(typing),
+                    "{cli}"
+                );
+                let mut keys = Vec::new();
+                for key in [
+                    Key::Character('x'),
+                    Key::Character('界'),
+                    Key::Character('📨'),
+                    Key::Enter,
+                ] {
+                    Stroke::Key(key).write(ANY, typing, &mut keys);
+                }
+                (paste, keys)
+            };
+            let (before, now) = (bytes(console), bytes(typing));
+            assert_eq!(before.0 != now.0, cli == "omp", "{cli}");
+            assert_eq!(now.1, before.1, "{cli}");
+            if cli == "omp" {
+                assert_eq!(characters_of_records(&now.0), before.0);
+                assert!(before.0.starts_with(b"\x1b[200~\xf0\x9f\x93\xa8"));
+            }
         }
     }
 }

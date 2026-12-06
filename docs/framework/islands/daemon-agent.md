@@ -406,6 +406,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The recorded delivery outcome stays available for replay.
   - The start prompt is pasted alone; a paste an earlier daemon began is never typed again.
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
+  - With key-records typing, which a CLI without console typing gets on Windows where its rule asks, the whole paste, its brackets and line breaks too, goes as key-down records; keys, Enter among them, go as before (MSG-33).
   - An input whose row may be a hint or a draft (it reads unsure) is probed by its child `probe`.
     The typist remembers the verdict until external input edits or a new run. The probe types a
     Space where the input starts. Space and Backspace pass the same
@@ -483,7 +484,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   `input_edited()` where the person's keys may change the input. For probes, `recall(reading)`
   uses a prior probe's result, `want_probe()`
   requests a probe and `clear_probes()` starts a run with fresh probe evidence. The actor reads
-  `take_submitted()`, `take_entered()`, `held_bytes()`, `console()`, `paste_rule()`, `busy()`,
+  `take_submitted()`, `take_entered()`, `held_bytes()`, `typing()`, `paste_rule()`, `busy()`,
   `pasting()`, `occupies_input()`, `paste_hold_until()`, `types_calls()`, `reads_input()` and
   `probing()`. Through `DeliveryHandle` it asks `still_to_type(number)`, records
   `begin_paste(numbers)` and settles a delivery with `settle(numbers, outcome)`.

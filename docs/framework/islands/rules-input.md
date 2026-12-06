@@ -342,6 +342,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       when native keys arrive far apart. For automatic delivery, these console rules and OpenCode's
       Windows paste rule require evidence that the end of the draft has appeared.
       [Console rule conversion](../../../framework/crates/rules/src/lib.rs) · [Daemon typist](../../../framework/crates/daemon/src/agent/typist/mod.rs) · [Delivery rules](../spec/messaging.md#per-cli)
+    - `key_records_typing(&Rule)` types the whole paste, brackets and line breaks too, as key-down records on
+      Windows, where the rule sets `paste.key_records_on_windows`, and adds no wait; keys go as before. Oh My Pi's
+      rule sets it: Oh My Pi turns on win32-input-mode itself and keeps a paste's content as it arrives (MSG-33).
     - `PasteRule::submit_clear_time() -> Option<Duration>` gives the hold limit once the submission key
       reaches the terminal. Where measured, `submit_clear_ms` uses the larger of the idle and working
       p99.9 times from key write to complete empty input under load, rounded up to a millisecond.
