@@ -155,6 +155,24 @@ suite('An agent\'s terminal draws its run as it stands, from its screen (TAB-7)'
 		assert.strictEqual(drawn[drawn.length - 1], 'after');
 	});
 
+	test('a full display erase its CLI writes reaches the terminal as an erase in place, whole or cut off; the erase of the history and the selective erase come as they are, and a screen drawn anew drops what was cut off (TAB-45)', () => {
+		const { pty, drawn, taken, binding } = load();
+		pty.open({ columns: 80, rows: 24 });
+		pty.bind(binding);
+		taken[0]('\x1b[Hscreen', 1);
+		// Kiro's redraw after a resize
+		pty.output(2, '\x1b[?2026h\x1b[3J\x1b[2J\x1b[Hframe');
+		assert.strictEqual(drawn[drawn.length - 1], '\x1b[?2026h\x1b[3J\x1b[1J\x1b[J\x1b[Hframe');
+		pty.output(3, 'a\x1b[2');
+		assert.strictEqual(drawn[drawn.length - 1], 'a\x1b[', 'its parameters wait for its final byte');
+		pty.output(4, 'Jb\x1b[?2J');
+		assert.strictEqual(drawn[drawn.length - 1], '1J\x1b[Jb\x1b[?2J');
+		pty.output(5, '\x1b[2');
+		taken[0]('\x1b[Hscreen at 6', 6);
+		pty.output(7, 'J');
+		assert.strictEqual(drawn[drawn.length - 1], 'J');
+	});
+
 	test('a screen sent to the watch of an opening before the last is not drawn: the last opening\'s screen and what comes after it are (TAB-23)', () => {
 		const { pty, drawn, taken, binding } = load();
 		pty.bind(binding);
