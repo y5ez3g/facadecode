@@ -2808,7 +2808,12 @@ impl<'a> Screen<'a> {
             return None;
         }
         let footer = (1..=question.footer_rows).all(|row| shown(lower + row));
-        // A rule on the screen's first row may close something above the screen.
+        // A rule on the screen's first row may close something above the screen, such as a notice
+        // in the transcript. Over a whole footer it is no question's: a question that reaches the
+        // first row has had the footer cut (MSG-53).
+        if top == 0 && footer {
+            return None;
+        }
         Some((top, !footer && top > 0))
     }
 
