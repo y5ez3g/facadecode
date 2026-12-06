@@ -48,7 +48,7 @@
 		"bracketed": true,
 		"placeholders": [{ "pattern": "^\\[Paste #\\d+ - (\\d+) lines\\]$", "count": "lines", "spaced": true }]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "--session-id", "--new-session-id", "--connect"] },
+	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "--session-id", "--new-session-id", "--connect"], "prompt": {"options": ["--interactive", "-i"]} },
 	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
 	"yolo": {
 		"work": { "args": ["--allow-all"] },

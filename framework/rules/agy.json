@@ -37,7 +37,7 @@
 			{ "pattern": "^\\[Pasted text #\\d+ (\\d+) chars\\]$", "count": "unicode_scalars", "spaced": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--conversation", "${session_id}"], "options": ["--conversation", "--resume", "-r", "--continue", "-c"] },
+	"session": { "capture": "session_start", "resume": ["--conversation", "${session_id}"], "options": ["--conversation", "--resume", "-r", "--continue", "-c"], "prompt": {"options": ["--prompt-interactive", "-i"]} },
 	"mcp": { "native_relay_chain": [], "session_meta_key": "antigravity.google/root_conversation_id", "managed_instructions_from_hook": true },
 	"ready_tools": { "text": "/mcp", "typed": "^> /mcp\\s*$", "ready": "✓\\s+(?:facade|facaderun)_facade\\b", "opened": "^MCP Servers\\s*$|\\besc Exit\\b", "close": "Escape" },
 	"yolo": {

@@ -1237,6 +1237,57 @@ fn a_resume_leaves_out_the_session_the_saved_words_chose() {
     }
 }
 
+/// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
+/// says, and a resume leaves it out, also from saved words that still hold it, as an earlier
+/// version saved them.
+#[test]
+fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
+    use crate::args::PromptWords;
+    let prompt = "Fix the bug";
+    let session = "96da4482-2bae-4a45-b193-a5664c19826b";
+    for rule in crate::rules()
+        .unwrap()
+        .iter()
+        .filter(|rule| rule.cli != "fake")
+    {
+        let given = match rule.session.prompt.words {
+            PromptWords::All => words(&[prompt]),
+            PromptWords::AfterEnd => words(&["--", prompt]),
+            PromptWords::None => words(&[rule.session.prompt.options[0].as_str(), prompt]),
+        };
+        let start = start_managed_launch_command(
+            rule,
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        let cli = &rule.cli;
+        assert!(
+            start.command.iter().any(|word| word == prompt),
+            "{cli}: {:?}",
+            start.command
+        );
+        assert!(rule.replayable(&given).is_empty(), "{cli}");
+        let resume = resume_managed_launch_command(
+            rule,
+            session,
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        assert!(
+            !resume.command.iter().any(|word| word.contains(prompt)),
+            "{cli}: {:?}",
+            resume.command
+        );
+    }
+}
+
 /// LIFE-48: a Grok Build start whose words name its session passes no `-s` of Facade Framework's
 /// and records that session; words that name none get a new one.
 #[test]

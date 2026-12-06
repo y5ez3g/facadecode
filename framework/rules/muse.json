@@ -37,7 +37,7 @@
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "amid_text": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--continue"], "subcommands": ["resume"] },
+	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--continue"], "subcommands": ["resume"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [], "session_env_key": "MUSE_SESSION_ID", "managed_instructions_from_hook": true },
 	"status": {
 		"mechanism": "frame_transcript",

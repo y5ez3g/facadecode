@@ -224,7 +224,9 @@ Facade Framework picks a new session's ID at launch and passes it with `-s`, so 
 (LIFE-48). The resume arguments come from each rule in `framework/rules/<cli>.json`. A start may choose the session
 with the CLI's own words, such as `claude --continue`, `codex resume <id>` or `kiro-cli chat --resume-id <id>`: the
 CLI reports the session it opened, and a resume uses only the arguments below, since the saved words leave the
-choice out (START-64). Each rule lists those words in `session.options` and `session.subcommands`.
+choice out (START-64). Each rule lists those words in `session.options` and `session.subcommands`. The saved words
+leave out the start prompt too, as `facade start codex "Fix the bug"` gives it, in the form `session.prompt` says the
+CLI takes it, so a resumed agent does not get its first task again (START-64).
 
 | CLI (rule) | Resume arguments | Saved history session required |
 | --- | --- | --- |
