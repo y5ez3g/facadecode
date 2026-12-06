@@ -5,6 +5,7 @@
 	"launch": { "agent_env": { "COPILOT_AUTO_UPDATE": "false" } },
 	"arguments": {
 		"reserved": ["-h", "--help", "-v", "--version", "--print-debug-info", "--collect-debug-logs", "-p", "--prompt", "-i", "--interactive", "--attachment", "--assisted-approval", "--trust-folder", "--acp", "--server", "--headless", "--ahp", "--environment", "--remote", "--cloud", "--connect", "-r", "--resume", "--continue", "--session-id", "--new-session-id", "-w", "--worktree", "-C", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo"], "flags": ["--continue"],
+		"variadic": ["--allow-tool", "--allow-url", "--available-tools", "--deny-tool", "--deny-url", "--excluded-tools", "--secret-env-vars"],
 		"clusters": ["-C", "-i", "-n", "-p", "-r", "-w"]
 	},
 	"choices": {

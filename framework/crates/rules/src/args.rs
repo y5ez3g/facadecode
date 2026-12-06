@@ -1116,6 +1116,66 @@ mod tests {
         assert!(refused("codex", &["--image", "a.png", "b.png"]).is_empty());
     }
 
+    /// What `cli`'s grammar refuses when each of `options` is given two values, `<option> a b`, each
+    /// as `<option> index:positional`.
+    fn second_values_refused(cli: &str, options: &[&str]) -> Vec<String> {
+        options
+            .iter()
+            .flat_map(|&option| {
+                let said = refused(cli, &[option, "a", "b"]);
+                said.into_iter().map(move |each| format!("{option} {each}"))
+            })
+            .collect()
+    }
+
+    /// SET-11: each option Copilot's help writes with `[<tools>...]` takes every argument up to the
+    /// next option, as Copilot reads it, so an entry written as the help shows is no problem. A
+    /// value after `=` is the option's only one, and an option the help gives one value, as
+    /// `--add-dir`, takes one.
+    #[test]
+    fn copilot_s_list_options_take_every_value_up_to_the_next_option() {
+        let lists = [
+            "--allow-tool",
+            "--allow-url",
+            "--available-tools",
+            "--deny-tool",
+            "--deny-url",
+            "--excluded-tools",
+            "--secret-env-vars",
+        ];
+        assert_eq!(second_values_refused("copilot", &lists), [""; 0]);
+        assert_eq!(
+            refused(
+                "copilot",
+                &["--excluded-tools=web_fetch", "session_history"]
+            ),
+            ["1:positional"]
+        );
+        assert_eq!(
+            refused("copilot", &["--add-dir", "/a", "/b"]),
+            ["2:positional"]
+        );
+    }
+
+    /// SET-11: Qoder's help gives `--add-dir`, `--allowed-mcp-server-names`, `--allowed-tools`,
+    /// `--attachment` and `--disallowed-tools` one value each, so the argument after it is Qoder's
+    /// query, refused; `--tools <tools...>` takes every argument up to the next option.
+    #[test]
+    fn qoder_s_options_take_as_many_values_as_its_help_gives_them() {
+        let single = [
+            "--add-dir",
+            "--allowed-mcp-server-names",
+            "--allowed-tools",
+            "--attachment",
+            "--disallowed-tools",
+        ];
+        assert_eq!(
+            second_values_refused("qoder", &single),
+            single.map(|option| format!("{option} 2:positional"))
+        );
+        assert!(refused("qoder", &["--tools", "a", "b", "--add-dir", "c"]).is_empty());
+    }
+
     /// Antigravity, a Go program, reads each option after one dash or two and a value after `=`: a
     /// reserved one is refused in every such spelling, short aliases too, unless another option
     /// takes it as its value.
