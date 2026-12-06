@@ -1721,6 +1721,8 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         network,
         runs,
     ));
+    // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
+    let mut published = daemon.changes.subscribe();
     let stopped = tokio::spawn({
         let agent = agent.clone();
         async move {
@@ -1741,6 +1743,18 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
     assert_eq!(request["method"], keeper::methods::CALL);
     assert_eq!(request["params"]["op"], "agent.stop");
     assert!(agent.stop_projection().1);
+    let Ok(AgentsUpdate::Updated { agent: stopping }) = published.try_recv() else {
+        panic!("the accepted stop is published before the keeper is asked");
+    };
+    assert_eq!(
+        (stopping.process, stopping.state),
+        (ProcessState::Ended, ManagedAgentState::Ended)
+    );
+    assert_eq!(
+        stopping.state_detail.and_then(|detail| detail.how),
+        Some(HowEnded::Stopped)
+    );
+    assert!(stopping.exit.is_none());
     if disconnect_before_reply {
         drop(relay.take());
         assert!(agent.tools.borrow().held_during_stop.is_some());
@@ -1759,6 +1773,13 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         None
     };
     let error = stopped.await.unwrap().expect_err("the stop failed");
+    let Ok(Ok(AgentsUpdate::Updated { agent: restored })) =
+        tokio::time::timeout(Duration::from_secs(5), published.recv()).await
+    else {
+        panic!("LIFE-12: the failed stop publishes the running agent again");
+    };
+    assert_eq!(restored.process, ProcessState::Running);
+    assert_ne!(restored.state, ManagedAgentState::Ended);
     let (record, stop_pending) = agent.stop_projection();
     assert!(
         !stop_pending,

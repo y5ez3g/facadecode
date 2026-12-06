@@ -64,7 +64,8 @@ fn stop_confirms_each_explicit_target_once() {
     assert!(alive(&first.process), "the holder has not signalled w1");
     assert!(alive(&second.process), "w2 stopped too");
     assert_eq!(home.list_state("w1"), None);
-    // DAPI-13: the Shell sees an accepted stop as ended; the editor sees the run as it is.
+    // DAPI-13: the Shell sees an accepted stop as ended; the editor's list and inspection see the
+    // run as it is, and the agents watch shows it ended by the stop.
     assert_eq!(
         home.inspect_agent(&first.address)["agent"]["process"],
         "ended"
@@ -91,14 +92,30 @@ fn stop_confirms_each_explicit_target_once() {
         1
     );
     let roster = editor.request("watch", json!({"topic": "agents", "args": {}}));
-    for agents in [
-        &roster["result"]["snapshot"]["agents"],
-        &editor.call_ok("agent.list", json!({}))["agents"],
-    ] {
-        assert!(agents.as_array().unwrap().iter().any(|agent| {
-            agent["reference"]["agent_id"] == first.id && agent["state"] != "ended"
-        }));
-    }
+    let watched = roster["result"]["snapshot"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|agent| agent["reference"]["agent_id"] == first.id)
+        .expect("the agents watch lists w1")
+        .clone();
+    assert_eq!(
+        (
+            &watched["process"],
+            &watched["state"],
+            &watched["state_detail"]["how"]
+        ),
+        (&json!("ended"), &json!("ended"), &json!("stopped")),
+        "{watched}"
+    );
+    assert!(watched.get("exit").is_none(), "{watched}");
+    assert!(
+        editor.call_ok("agent.list", json!({}))["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|agent| agent["reference"]["agent_id"] == first.id && agent["state"] != "ended")
+    );
     assert_eq!(
         editor.call_ok("agent.inspect", json!({"target": &first.address}))["agent"]["process"],
         "running"

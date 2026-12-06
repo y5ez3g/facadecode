@@ -283,7 +283,8 @@ impl Daemon {
         self.agents.lock().unwrap().get(id).cloned()
     }
 
-    /// Tells the `agents` topic that `info` is an agent's record now.
+    /// Tells the `agents` topic that `info` is a guest's record now. A managed agent's record goes
+    /// through its handle (DAPI-13).
     pub(crate) fn publish(&self, info: ManagedAgent) {
         let _ = self.changes.send(AgentsUpdate::Updated {
             agent: Box::new(info),
@@ -881,7 +882,7 @@ impl Daemon {
             let mut agents = self.agents.lock().unwrap();
             agents.insert(id.clone(), handle.clone());
             release_name();
-            self.publish(info.clone());
+            handle.publish(&self.changes);
             self.runs.installed_run(&id, agent::FIRST_RUN)
         };
         self.watch_creator(&handle, watch_prompt).await;

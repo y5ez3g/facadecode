@@ -474,7 +474,7 @@ impl Daemon {
         })
         .await
         {
-            Ok(true) => self.publish(agent.info()),
+            Ok(true) => agent.publish(&self.changes),
             Ok(false) => {}
             Err(error) => crate::log(
                 "warn",

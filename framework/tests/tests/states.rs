@@ -354,6 +354,118 @@ fn a_wait_for_the_person_is_published_at_once() {
     );
 }
 
+/// DAPI-13: `facade status` reads the agent's record and its stop together, once the agent has
+/// answered, so a stop that settles in between shows the agent ended by that stop.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug inspect gate")]
+fn status_shows_a_stop_that_settles_while_it_reads() {
+    let home = TestHome::new("statusstop");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "after-agent-inspection")]);
+    let agent = home.start_fake("w1");
+    let status = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| home.run_facade_ok(&["status", "w1"]));
+        // The agent has answered with its record from before the stop.
+        home.wait_for_gate("after-agent-inspection");
+        home.run_facade_ok(&["stop", "w1"]);
+        // The stop logs this just before it settles.
+        let stopped = format!("#command_line stopped #{}", agent.id);
+        assert!(
+            wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&stopped)),
+            "{}",
+            home.daemon_log()
+        );
+        home.release_gate("after-agent-inspection");
+        reading.join().unwrap()
+    });
+    assert_eq!(
+        status_field(&status, "State"),
+        Some("Ended (stopped by Shell)"),
+        "{status}"
+    );
+}
+
+/// DAPI-13, DAPI-19: Once its stop is accepted, the agents watch shows the agent ended by that stop,
+/// what it publishes while the stop goes on shows it so too, and its exit follows.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn an_accepted_stop_shows_the_agent_ended_until_its_exit() {
+    let home = TestHome::new("stopshown");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let agent = home.start_fake("w1");
+    let mut editor = DaemonTestClient::open(&home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    let published = |editor: &DaemonTestClient| -> Vec<Value> {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == agent.id)
+            .collect()
+    };
+    home.run_facade_ok(&["stop", &agent.address]);
+    assert!(
+        wait_until(secs(10), || published(&editor)
+            .iter()
+            .any(|record| record["process"] == "ended")),
+        "{:?}",
+        published(&editor)
+    );
+    let stopped = published(&editor)
+        .into_iter()
+        .find(|record| record["process"] == "ended")
+        .unwrap();
+    assert_eq!(
+        (&stopped["state"], &stopped["state_detail"]["how"]),
+        (&json!("ended"), &json!("stopped")),
+        "{stopped}"
+    );
+    assert!(stopped.get("exit").is_none(), "{stopped}");
+
+    // The editor can still resize the real terminal; the record that follows stays ended.
+    home.wait_for_gate("before-keeper-stop");
+    let attached = editor.request(
+        "watch",
+        json!({ "topic": "attach", "args": { "target": &agent.address } }),
+    );
+    let view = attached["result"]["watch"]
+        .as_u64()
+        .expect("the editor attaches");
+    editor.call_ok(
+        "attach.resize",
+        json!({ "watch": view, "size": { "cols": 97, "rows": 29 } }),
+    );
+    assert!(
+        wait_until(secs(10), || published(&editor)
+            .iter()
+            .any(|record| record["size"]["cols"] == 97)),
+        "{:?}",
+        published(&editor)
+    );
+    home.release_gate("before-keeper-stop");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published(&editor)
+            .iter()
+            .any(|record| record.get("exit").is_some())),
+        "{:?}",
+        published(&editor)
+    );
+    let records = published(&editor);
+    let from = records
+        .iter()
+        .position(|record| record["process"] == "ended")
+        .unwrap();
+    assert!(
+        records[from..]
+            .iter()
+            .all(|record| record["process"] == "ended" && record["state"] == "ended"),
+        "{records:?}"
+    );
+}
+
 /// The agent's CLI record once its last input is `text`.
 fn said(home: &TestHome, name: &str, text: &str) -> Value {
     let mut agent = Value::Null;
