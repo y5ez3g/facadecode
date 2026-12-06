@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
 use super::startup_window::{StartupOutput, StartupWindow};
-use super::{CatalogReload, Submission, ToolsConnections, ToolsStage};
+use super::{Submission, ToolsConnections, ToolsStage};
 use crate::ToolsGiven;
 
 const WORK_HOLD: Duration = Duration::from_secs(1);
@@ -105,6 +105,8 @@ pub(crate) struct StateTracker {
     /// The update already open at the question report cannot settle it.
     question_frame_open_at_report: bool,
     connection: Connection,
+    /// START-46: When the kept stage of the last relay to disconnect stops counting.
+    tools_hold_ends: Option<Instant>,
     started: Instant,
     native_startup: StartupWindow,
     tools_startup: StartupWindow,
@@ -143,7 +145,6 @@ impl StateTracker {
         let tools_pending = self.tools_hold_start(tools);
         let starting = now < start_deadline && (!self.evidence.shown || tools_pending);
         let tools_deadline = match self.connection {
-            Connection::Reconnecting(until) if tools == ToolsState::Connecting => Some(until),
             Connection::Pending if tools_pending && !self.question.pauses_start => {
                 Some(self.tools_startup.deadline())
             }
@@ -153,6 +154,7 @@ impl StateTracker {
             held_until,
             (starting && !self.question.pauses_start).then_some(start_deadline),
             tools_deadline,
+            self.tools_hold_ends.filter(|ends| now < *ends),
         ]
         .into_iter()
         .flatten()
@@ -230,6 +232,7 @@ impl StateTracker {
             question: Question::default(),
             question_frame_open_at_report: false,
             connection: Connection::Pending,
+            tools_hold_ends: None,
             started,
             native_startup: StartupWindow::new(started),
             tools_startup: StartupWindow::new(started),
@@ -521,10 +524,6 @@ impl StateTracker {
         self.saved.tools
     }
 
-    pub(super) fn allows_catalog_reload(&self) -> bool {
-        self.rule.is_some_and(|rule| rule.mcp.reconnects_on_startup)
-    }
-
     /// Records that readiness could not start the CLI's tool server.
     pub(crate) fn tools_not_started(&mut self) {
         self.saved.tools_not_started = true;
@@ -554,19 +553,19 @@ impl StateTracker {
                 since(at)
             ));
         }
-        // START-46: Project the last relay's presence until the stopping run ends.
-        let (initialized, listed) = match connections.held_during_stop {
+        // START-46: Keep the last relay's stage after it disconnects, for 2 seconds or, during a
+        // stop, until the run ends.
+        let (initialized, listed) = match connections.held.map(|held| held.stage) {
             Some(ToolsStage::Initialized) => (1, 0),
             Some(ToolsStage::Listed | ToolsStage::AssumedListed) => (0, 1),
             None => (connections.initialized, connections.listed),
         };
+        self.tools_hold_ends = connections.held.and_then(|held| held.until);
         self.saved.tools_listed |= listed > 0;
         self.connection = if listed > 0 || (initialized > 0 && self.saved.tools_listed) {
             Connection::Listed
         } else if initialized > 0 {
             Connection::Initialized
-        } else if let CatalogReload::GraceUntil(until) = connections.catalog_reload {
-            Connection::Reconnecting(until)
         } else if connections.verified {
             Connection::Lost
         } else {
@@ -593,11 +592,15 @@ impl StateTracker {
         } else if self.saved.tools == ToolsGiven::NotGiven {
             Some(ToolsReason::NotGiven)
         } else {
-            match self.connection {
+            // START-46: Once the hold ends, the last relay is lost.
+            let connection = match self.tools_hold_ends {
+                Some(ends) if now >= ends => Connection::Lost,
+                _ => self.connection,
+            };
+            match connection {
                 Connection::Listed => return (ToolsState::Available, None),
                 Connection::Initialized => return (ToolsState::Connecting, None),
-                Connection::Reconnecting(until) if now < until => None,
-                Connection::Reconnecting(_) | Connection::Lost => Some(ToolsReason::Disconnected),
+                Connection::Lost => Some(ToolsReason::Disconnected),
                 Connection::Pending if self.question.pauses_start => None,
                 Connection::Pending if self.saved.tools_not_started => {
                     Some(ToolsReason::NotStarted)
@@ -685,7 +688,6 @@ enum Connection {
     Pending,
     Initialized,
     Listed,
-    Reconnecting(Instant),
     Lost,
 }
 
@@ -1015,7 +1017,7 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 
 #[cfg(test)]
 mod tests {
-    use crate::agent::{CATALOG_RELOAD_GRACE, FIRST_RUN, START_TIMEOUT, ToolsStage};
+    use crate::agent::{DISCONNECT_HOLD, FIRST_RUN, START_TIMEOUT, ToolsStage};
     use crate::{HUMAN, Sender};
     use facade_screen::Screen;
 
@@ -1385,8 +1387,10 @@ mod tests {
         );
     }
 
+    /// START-46: Each disconnect of the last relay keeps the tools' reading for two seconds, and a
+    /// relay that connects within them ends the hold, as when Grok Build replaces its connection.
     #[test]
-    fn the_first_unused_catalog_disconnect_has_one_grace_after_startup() {
+    fn start_46_a_last_relay_disconnect_keeps_the_reading_for_two_seconds() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
             Some(grok_rule()),
@@ -1397,7 +1401,6 @@ mod tests {
         );
         agent.evidence.observe(Some(ScreenState::Working));
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.allow_catalog_reload();
         let closed = started + START_TIMEOUT * 2;
         connections.connect(ToolsStage::Listed);
         connections.disconnect(ToolsStage::Listed, closed);
@@ -1408,8 +1411,8 @@ mod tests {
             (reading.state, reading.tools, reading.wake),
             (
                 ManagedAgentState::Working,
-                ToolsState::Connecting,
-                Some(closed + CATALOG_RELOAD_GRACE),
+                ToolsState::Available,
+                Some(closed + DISCONNECT_HOLD),
             )
         );
 
@@ -1418,46 +1421,32 @@ mod tests {
         agent.tools_connections(connections);
         let reading = agent.read(replaced, Viewing::Unwatched);
         assert_eq!(
-            (reading.state, reading.tools),
-            (ManagedAgentState::Working, ToolsState::Available)
+            (reading.state, reading.tools, reading.wake),
+            (ManagedAgentState::Working, ToolsState::Available, None)
         );
 
         connections.disconnect(ToolsStage::Listed, replaced);
         agent.tools_connections(connections);
-        let reading = agent.read(replaced, Viewing::Unwatched);
+        let ends = replaced + DISCONNECT_HOLD;
+        let reading = agent.read(ends - Duration::from_millis(1), Viewing::Unwatched);
         assert_eq!(
-            (reading.state, reading.tools_reason),
-            (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
-        );
-    }
-
-    #[test]
-    fn a_catalog_disconnect_becomes_unavailable_when_the_grace_ends() {
-        let started = Instant::now();
-        let closed = started + START_TIMEOUT * 2;
-        let deadline = closed + CATALOG_RELOAD_GRACE;
-        let mut agent = StateTracker::new(
-            Some(grok_rule()),
-            started,
-            Kept::new_run(ToolsGiven::Injected),
-            None,
-            None,
-        );
-        agent.evidence.observe(Some(ScreenState::Idle));
-        let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.allow_catalog_reload();
-        connections.connect(ToolsStage::Listed);
-        connections.disconnect(ToolsStage::Listed, closed);
-        agent.tools_connections(connections);
-        let reading = agent.read(deadline - Duration::from_millis(1), Viewing::Unwatched);
-        assert_eq!(
-            (reading.tools, reading.wake),
-            (ToolsState::Connecting, Some(deadline))
-        );
-        let reading = agent.read(deadline, Viewing::Unwatched);
-        assert_eq!(
-            (reading.tools, reading.tools_reason, reading.wake),
+            (reading.state, reading.tools, reading.wake),
             (
+                ManagedAgentState::Working,
+                ToolsState::Available,
+                Some(ends)
+            )
+        );
+        let reading = agent.read(ends, Viewing::Unwatched);
+        assert_eq!(
+            (
+                reading.state,
+                reading.tools,
+                reading.tools_reason,
+                reading.wake
+            ),
+            (
+                ManagedAgentState::Error,
                 ToolsState::Unavailable,
                 Some(ToolsReason::Disconnected),
                 None
@@ -1466,7 +1455,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_connection_lost_after_use_reports_an_error_during_startup() {
+    fn a_tool_connection_lost_during_startup_reports_an_error_when_the_hold_ends() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
             Some(grok_rule()),
@@ -1477,13 +1466,11 @@ mod tests {
         );
         agent.evidence.observe(Some(ScreenState::Idle));
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.allow_catalog_reload();
         connections.connect(ToolsStage::Listed);
-        connections.catalog_reload = CatalogReload::Spent;
         let closed = started + Duration::from_secs(4);
         connections.disconnect(ToolsStage::Listed, closed);
         agent.tools_connections(connections);
-        let reading = agent.read(closed, Viewing::Unwatched);
+        let reading = agent.read(closed + DISCONNECT_HOLD, Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools, reading.tools_reason),
             (
@@ -1661,9 +1648,9 @@ mod tests {
         assert_eq!(agent.advance_startup(ready, true, || panic!()), None);
     }
 
-    /// START-46: a catalog reload wakes at its own deadline, then only native startup can wake.
+    /// START-46: a held disconnect wakes when its hold ends, then only native startup can wake.
     #[test]
-    fn a_reconnecting_relay_keeps_only_the_extended_native_wake() {
+    fn a_held_relay_disconnect_keeps_only_the_extended_native_wake() {
         let start = Instant::now();
         let mut agent = StateTracker::new(
             Some(grok_rule()),
@@ -1673,16 +1660,15 @@ mod tests {
             None,
         );
         let first_bound = start + START_TIMEOUT;
-        let closed = first_bound - Duration::from_secs(1);
+        let closed = first_bound - Duration::from_secs(3);
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
-        connections.allow_catalog_reload();
         connections.connect(ToolsStage::Listed);
         connections.disconnect(ToolsStage::Listed, closed);
         agent.tools_connections(connections);
         let reading = agent.read(closed, Viewing::Unwatched);
         assert_eq!(
             (reading.tools, reading.wake),
-            (ToolsState::Connecting, Some(closed + CATALOG_RELOAD_GRACE))
+            (ToolsState::Available, Some(closed + DISCONNECT_HOLD))
         );
 
         agent.startup_wrote(closed, 64);
@@ -1764,6 +1750,48 @@ mod tests {
         assert_eq!(
             agent.read(now, Viewing::Unwatched).tools,
             ToolsState::Connecting
+        );
+    }
+
+    /// START-46: A stop that begins within the two seconds keeps the reading until the run ends, and
+    /// a refused one gives back the actual reading. A stop that begins after them changes nothing.
+    #[test]
+    fn start_46_a_stop_within_the_hold_keeps_the_reading_until_the_run_ends() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(60);
+        let mut agent = tracker(Some("codex"), now);
+        agent.restarted(now, ToolsGiven::Injected);
+        agent.take(vec![report("state=idle")]);
+        let disconnected = || {
+            let mut connections = ToolsConnections::new(FIRST_RUN, true);
+            connections.connect(ToolsStage::Listed);
+            connections.disconnect(ToolsStage::Listed, now);
+            connections
+        };
+
+        let mut connections = disconnected();
+        connections.stop(now + Duration::from_secs(1));
+        agent.tools_connections(connections);
+        let reading = agent.read(later, Viewing::Unwatched);
+        assert_eq!(
+            (reading.state, reading.tools),
+            (ManagedAgentState::Idle, ToolsState::Available)
+        );
+        connections.clear_stop();
+        agent.tools_connections(connections);
+        let reading = agent.read(later, Viewing::Unwatched);
+        assert_eq!(
+            (reading.state, reading.tools_reason),
+            (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
+        );
+
+        let mut connections = disconnected();
+        connections.stop(now + DISCONNECT_HOLD);
+        agent.tools_connections(connections);
+        let reading = agent.read(later, Viewing::Unwatched);
+        assert_eq!(
+            (reading.state, reading.tools_reason),
+            (ManagedAgentState::Error, Some(ToolsReason::Disconnected))
         );
     }
 

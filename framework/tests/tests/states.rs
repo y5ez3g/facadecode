@@ -466,6 +466,53 @@ fn an_accepted_stop_shows_the_agent_ended_until_its_exit() {
     );
 }
 
+/// START-46: A CLI that replaces its tool connection, as Grok Build does when it starts working, or
+/// that closes it and exits, as on /exit, shows no Error at any point.
+#[test]
+fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
+    let home = TestHome::new("exitnoerror");
+    let agent = reporting(&home, "w1", &[]);
+    let record = || home.agent_record(&agent.id).unwrap_or_default();
+    assert!(
+        wait_until(secs(10), || record()["tools_state"] == "available"),
+        "{}",
+        record()
+    );
+    let mut editor = DaemonTestClient::open(&home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    let published = |editor: &DaemonTestClient| -> Vec<Value> {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == agent.id)
+            .collect()
+    };
+
+    submit(&home, "w1", "/fake mcp restart");
+    // The replacement connects within the two seconds; past them the tools still read available.
+    std::thread::sleep(secs(3));
+    assert_eq!(record()["tools_state"], "available", "{}", record());
+
+    submit(&home, "w1", "/fake exit 0 500");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published(&editor)
+            .iter()
+            .any(|record| record.get("exit").is_some())),
+        "{:?}",
+        published(&editor)
+    );
+    let records = published(&editor);
+    assert!(
+        records.iter().all(|record| record["state"] != "error"),
+        "{records:?}"
+    );
+}
+
 /// The agent's CLI record once its last input is `text`.
 fn said(home: &TestHome, name: &str, text: &str) -> Value {
     let mut agent = Value::Null;

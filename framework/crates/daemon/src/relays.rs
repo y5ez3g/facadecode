@@ -221,7 +221,6 @@ impl Daemon {
                                     current,
                                     generation,
                                 }) => {
-                                    current.handle.note_tool_use(generation);
                                     let acquire =
                                         (!deferred_tool_list(&current.handle)).then(|| {
                                             prepare_tool_presence(

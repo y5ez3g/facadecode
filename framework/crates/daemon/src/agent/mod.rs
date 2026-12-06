@@ -725,8 +725,7 @@ impl AgentHandle {
             if tools.run != run || !tools.accepting || !tools.stopping {
                 return false;
             }
-            tools.stopping = false;
-            tools.held_during_stop = None;
+            tools.clear_stop();
             true
         });
     }
@@ -773,20 +772,6 @@ impl AgentHandle {
         });
     }
 
-    /// Records a verified tool request on the live run.
-    pub(crate) fn note_tool_use(&self, run: u64) {
-        self.tools.send_if_modified(|connections| {
-            if connections.run != run
-                || !connections.accepting
-                || matches!(connections.catalog_reload, CatalogReload::Spent)
-            {
-                return false;
-            }
-            connections.catalog_reload = CatalogReload::Spent;
-            true
-        });
-    }
-
     /// Sends `command` to the actor, waiting for room. False where no actor takes it.
     pub(crate) async fn send(&self, command: AgentCommand) -> bool {
         self.commands.send(command).await.is_ok()
@@ -819,16 +804,16 @@ pub(crate) enum ToolsStage {
     AssumedListed,
 }
 
-/// START-46: one replacement of the first verified catalog, before any tool call.
-#[derive(Clone, Copy)]
-enum CatalogReload {
-    AwaitingList,
-    Listed,
-    GraceUntil(Instant),
-    Spent,
-}
+/// START-46: how long a run keeps its tools' reading after its last verified relay disconnects.
+const DISCONNECT_HOLD: Duration = Duration::from_secs(2);
 
-const CATALOG_RELOAD_GRACE: Duration = Duration::from_millis(500);
+/// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
+#[derive(Clone, Copy)]
+struct Held {
+    stage: ToolsStage,
+    /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.
+    until: Option<Instant>,
+}
 
 #[derive(Clone, Copy)]
 struct ToolsConnections {
@@ -839,10 +824,9 @@ struct ToolsConnections {
     listed: usize,
     /// Keeps proof of a connection even if it closed before the actor read the watch.
     verified: bool,
+    /// A stop of this run began.
     stopping: bool,
-    /// The last verified relay's stage when it disconnected during a stop.
-    held_during_stop: Option<ToolsStage>,
-    catalog_reload: CatalogReload,
+    held: Option<Held>,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
     /// When this run's tools were first listed: verified and usable.
@@ -858,28 +842,22 @@ impl ToolsConnections {
             listed: 0,
             verified: false,
             stopping: false,
-            held_during_stop: None,
-            catalog_reload: CatalogReload::Spent,
+            held: None,
             connected_at: None,
             listed_at: None,
         }
     }
 
-    fn allow_catalog_reload(&mut self) {
-        self.catalog_reload = CatalogReload::AwaitingList;
-    }
-
     fn connect(&mut self, stage: ToolsStage) {
         *self.count(stage) += 1;
         self.verified = true;
+        // A reconnect ends a two-second hold, not a stop's.
+        if self.held.is_some_and(|held| held.until.is_some()) {
+            self.held = None;
+        }
         if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
             self.listed_at.get_or_insert_with(Instant::now);
         }
-        self.catalog_reload = match (self.catalog_reload, stage) {
-            (CatalogReload::AwaitingList, ToolsStage::Listed) => CatalogReload::Listed,
-            (CatalogReload::GraceUntil(_), _) => CatalogReload::Spent,
-            (reload, _) => reload,
-        };
     }
 
     fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
@@ -887,11 +865,25 @@ impl ToolsConnections {
         if !self.accepting || self.listed != 0 || self.initialized != 0 {
             return;
         }
-        if self.stopping {
-            self.held_during_stop.get_or_insert(stage);
+        let until = (!self.stopping).then_some(now + DISCONNECT_HOLD);
+        self.held.get_or_insert(Held { stage, until });
+    }
+
+    /// A stop that begins while a hold lasts keeps it until the run ends.
+    fn stop(&mut self, now: Instant) {
+        self.stopping = true;
+        if let Some(held) = &mut self.held
+            && held.until.is_some_and(|until| now < until)
+        {
+            held.until = None;
         }
-        if matches!(self.catalog_reload, CatalogReload::Listed) {
-            self.catalog_reload = CatalogReload::GraceUntil(now + CATALOG_RELOAD_GRACE);
+    }
+
+    /// A refused stop gives back the actual reading.
+    fn clear_stop(&mut self) {
+        self.stopping = false;
+        if self.held.is_some_and(|held| held.until.is_none()) {
+            self.held = None;
         }
     }
 
