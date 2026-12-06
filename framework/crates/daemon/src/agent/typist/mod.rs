@@ -1086,7 +1086,7 @@ impl FailureNote {
             Outcome::Typed => (DeliveryFailure::Unknown, None, None),
         };
         let mut line = format!(
-            "{}: input {evidence}",
+            "{}: {evidence}",
             crate::messages::failure_warning(&self.from, self.number, to, reason)
         );
         if reason == DeliveryFailure::SubmissionUnconfirmed
@@ -7859,7 +7859,7 @@ mod tests {
             assert_eq!(
                 failures[0].line("a1", "no cursor", "fake", Some((1, 7))),
                 format!(
-                    "#a1 m{number} to #a1 failed (input_unknown): input no cursor; cli fake; \
+                    "#a1 m{number} to #a1 failed (input_unknown): no cursor; cli fake; \
                      screen a1/1.log record 7"
                 )
             );

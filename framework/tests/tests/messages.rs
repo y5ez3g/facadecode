@@ -1427,7 +1427,7 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     // MSG-54: the daemon logs the failure with what the input showed, the CLI and the screen
     // record to look at.
     let warning = format!(
-        "failed (input_unknown): input {}; cli fake; screen ",
+        "failed (input_unknown): {}; cli fake; screen ",
         input["evidence"].as_str().unwrap()
     );
     assert!(
