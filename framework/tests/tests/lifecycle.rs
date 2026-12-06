@@ -135,9 +135,9 @@ fn net_56_a_failed_desktop_start_says_why() {
     // The first command installs the build; the services then go to sleep.
     home.run_facade_ok(&["list"]);
     home.wait_for_idle_exit();
-    let host = std::fs::read_dir(home.path.join("framework/bin"))
+    let host = std::fs::read_dir(home.path.join("framework").join("bin"))
         .unwrap()
-        .map(|entry| entry.unwrap().path().join("conpty/OpenConsole.exe"))
+        .map(|entry| entry.unwrap().path().join("conpty").join("OpenConsole.exe"))
         .find(|host| host.is_file())
         .expect("the installed build has a console host");
     let hidden = host.with_extension("exe.hidden");

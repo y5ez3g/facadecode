@@ -1214,10 +1214,9 @@ fn an_entry_s_command_runs_in_place_of_its_type_s_program() {
             "{cli} listed available: {rows}"
         );
     }
-    assert!(
-        refused(&home, "conflict")
-            .contains("clis.conflict.program conflicts with command. Keep program.")
-    );
+    assert!(refused(&home, "conflict").contains(
+        "clis.conflict.program and command are both set. Remove command and keep program."
+    ));
     assert!(home.listed_agent("nope").is_none());
 }
 
