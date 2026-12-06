@@ -156,7 +156,11 @@ existing session by ID or name, the most recent, the CLI's picker, a fork, the I
 how the chosen one goes on, as Grok Build's `--restore-code`. `session.options` lists those options in
 every spelling the CLI takes, and `session.subcommands` the subcommands that do it, as Codex's `resume`
 and `fork` and Muse Code's `resume`. A subcommand counts only as the first argument that is no option's,
-and the next such argument after it names the session. The CLI gets the words unchanged and reports the
+and the next such argument after it names the session. It counts too as the value of an option the rule
+does not describe, as one a later version of the CLI adds: the option stays in the saved words without a
+value, and the subcommand goes. Where that option does take a value named like a subcommand, as a profile
+named `resume`, the saved words keep the option without that value. The CLI gets the words unchanged and
+reports the
 session it opened. The words saved for a resume leave out each of these options with its value, a run of
 short options that holds one, and the subcommand with the argument that names the session. A resume
 leaves them out of the saved words again, so a record from an earlier version resumes the same way
