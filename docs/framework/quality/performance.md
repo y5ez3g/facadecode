@@ -205,6 +205,102 @@ target with the worker count and blocking policy held fixed. [Storage](../spec/i
 Each platform's sizing trials held its native I/O and startup mechanisms fixed. The architecture records the
 parameters for those mechanisms. [Native process and I/O parameters](../islands/architecture.md#native-process-and-io-parameters)
 
+### 100 agents starting at once in 0.0.5
+
+The hour below began by starting its 100 seats together, under conditions that differ from those of 0.0.4's 44 to 52
+seconds above. It ran on the US VM (6 vCPUs, 32 GB) with a 0.0.5 candidate package (`42e85785f`) and 25 seats each of
+Claude Code 2.1.335, Codex 0.172.0, OpenCode 2.2.0 and Pi 1.6.1; the 0.0.4 runs used OpenCode 2.1.4, on a six-core, 32
+GB Linux VM that their record does not name. The candidate lacks four later changes of the release, and none of them
+reaches these seats: FW-309, FW-310 and FW-311 change how Copilot's, Muse Code's and Grok Build's screens are read, and
+FW-312 how a message that ends in a line break is submitted on Windows. Since FW-282, a machine allows two starts in
+progress for each core the daemon can use, at most 32 (START-63): 12 on this VM, where 0.0.4 allowed 32. The seats
+reached a model through the suite's gateway and made no model request before their opening turn.
+
+All 100 were ready 86.9 seconds after the first start, and none went into Error before it was ready. The six cores were
+at 95% or more for 85 of those seconds. The daemon log splits the time. The 100 start requests were made within 0.27
+seconds. Each start then waited for a place in the queue: the daemon started its CLI 38.7 seconds after the request at
+the median and 79.0 at most. From its process start, a CLI listed Facade's tools in 10.9 seconds at the median and 21.4
+at most: Pi 7.0, Claude Code 9.9, Codex 11.9 and OpenCode 14.1 seconds at the median. The last seat's CLI began 79.1
+seconds after the first request and listed its tools 7.3 seconds later.
+
+The same VM with the same four CLI versions has earlier starts of 100 seats to set beside this one:
+
+| Package | Starts at a time | Model | Runs | All 100 ready | Seats in Error before ready |
+| --- | ---: | --- | ---: | --- | --- |
+| 0.0.4, 2026-12-05 | 32 | not reachable | 4 | 64.8-66.8 s | 13-19 in each run, all Codex |
+| 0.0.5 before FW-282 (`a2745d69c`), 2026-12-05 | 32 | not reachable | 4 | 66.1-68.4 s | 15-19 in each run, all Codex |
+| 0.0.5 candidate (`42e85785f`), 2026-12-06 | 12 | through the gateway | 1 | 86.9 s | none |
+
+This is FW-282's trade. With 12 starts at a time on six cores, the last of 100 seats was ready later in this run, and no
+seat was marked in Error. With 32 at a time, 0.0.4 had all 100 ready sooner on the same VM, and in every run 13 to 19
+Codex seats were marked in Error while their CLI was still starting. A start leaves the count once it settles, which can
+come before its tools connect, such as while Claude Code asks whether to trust its folder; at most 17 seats were between
+their CLI's start and the listing of their tools at the same time.
+
+### Daemon memory over an hour of real-CLI load in 0.0.5
+
+FW-265 in the [0.0.5 change register](../changes/0.0.5.md) asks whether the daemon's memory keeps growing under a steady
+load of real CLIs. The same 0.0.5 candidate for Linux x64 (`42e85785f`, the static musl build of Extension checks run
+47720944890) ran on the US VM (6 vCPUs, 32 GB, no swap, Ubuntu 24.04) on 2026-12-06. Its 100 seats, the start above,
+passed 10 flowers among them for 3,600 seconds, from 17:29:05 to 18:29:05 PST, and each CLI called
+deepseek-v4.1-flash-1017 through the suite's gateway. The suite sampled the daemon's and keeper's PSS every second. The
+first 600 seconds of the load were warm-up, and the memory verdict reads the last 30 minutes.
+
+| | Final package, one hour |
+| --- | --- |
+| Messages confirmed | 12,233; none lost, unconfirmed, misdelivered or doubled; all in the recipients' session records |
+| Handoff p50 / p95 / max | 0.06 / 0.30 / 1.25 s |
+| Daemon PSS, ten-minute medians | 65.9, 68.0, 69.0, 69.3, 69.5, 69.7 MiB |
+| Daemon PSS, ten-minute slopes | 0.153, 0.202, 0.041, 0.047, 0.016, 0.026 MiB a minute |
+| Daemon PSS, minute 10 to minute 60 | 66.67 to 69.74 MiB, +3.07 MiB |
+| Daemon PSS, last 30 minutes | +0.64 MiB from minute 30 to 60; +0.66 MiB at the least-squares slope; tolerance 2 MiB |
+| Keeper PSS | 2.69 MiB throughout |
+| Facade's peak | 23% of a core, 100 MiB; no daemon or keeper replacement |
+| Host CPU in the load, 1 s samples | 53% median, 80% p95, 99.7% at most; never 95% for 60 s |
+| Model calls through the gateway | 23,591, 23,551 of them forwarded; none refused with 429 |
+| Samples | 3,599, at most 1.007 s apart |
+| Stop | accepted in 0.05 s; the last agent process ended 10.2 s later |
+| Suite's verdict | `failed: daemon PSS grew persistently; heap cause not established` |
+
+FW-265 reads the last 30 minutes of the load, after ten minutes of warm-up. Its tolerance is 0.5 MiB for the keeper and,
+for the daemon, the larger of 2 MiB and 1% of its PSS at minute 30: 2 MiB here. Over those 30 minutes the daemon's PSS
+rose 0.64 MiB from the sample at minute 30 to the one at minute 60, and 0.66 MiB at the least-squares slope of the 30
+minutes. Both are within the tolerance, so no trend was detected in the last 30 minutes; the keeper's PSS stayed at 2.69
+MiB. From minute 10 to minute 60 the daemon's PSS rose 3.07 MiB, from 66.67 to 69.74 MiB, more than the tolerance, and
+its ten-minute slopes were all positive, smaller in the last 20 minutes than in the first 20. The suite's verdict for
+the hour was failed, as the daemon's PSS grew in every window, and it did not establish the cause in the heap. FW-265 is
+Deferred in the change register. On 2026-12-05, on the same VM, a build that had FW-272 and FW-285 had the daemon's PSS
+rise from 95 to 313 MiB over 27 minutes of load, in the suite's five-second samples, still rising when the load ended.
+
+The first attempt on the same package and VM, at 17:13 PST, stopped 61 seconds after its observation began, before its
+load: the suite's CPU line, which then counted every phase but the stop, saw the six cores at 95% or more for 60
+seconds while the seats were still starting. 53 seats were ready, no model request had been made, and the suite began
+its stop 41 seconds later, once every queued start had returned. For the hour above, the suite was built from
+`42e85785f` with one change: its CPU line counts only the samples of the load, as its handoff line does, and the CPU
+of every phase is still recorded. The hour would have stopped if its seats had not all been ready within 600 seconds.
+
+An earlier comparison on the same VM explains why the Linux package's daemon is built with musl. It is not a result of
+the package above: it ran the earlier candidate `ae3afa990`, its seats were the test CLI drawn as Claude Code, and no
+model was called. 100 seats passed 10 flowers for 45 minutes on the candidate's static musl package from CI, and for 25
+minutes on the same source built on the VM with glibc.
+
+| | musl package | glibc build of the same source |
+| --- | --- | --- |
+| Load | 45 min | 25 min |
+| Daemon PSS, five-minute medians | 69.7-70.0 MiB throughout | 87.3, 88.7, 89.6, 90.1, 90.6 MiB |
+| Change in the last window | +0.38 MiB over minutes 30-45, span 0.50 MiB | +1.55 MiB over minutes 10-25, 0.10 MiB a minute |
+| Anonymous PSS | 57.2-57.5 MiB | 74.8-78.1 MiB |
+| Keeper PSS | 2.74 MiB | 3.28 MiB |
+| Daemon PSS 30 s after the stop | 30.7 MiB | 80.9 MiB |
+| Messages confirmed | 389,144; none lost, unconfirmed, misdelivered or doubled | 243,616; the same |
+
+The musl daemon held its memory flat from the first five minutes. The glibc build of the same code held more, still
+grew slowly at 25 minutes with falling ten-minute slopes (0.33, 0.11 and 0.08 MiB a minute), and kept most of it after
+the stop. Since the same code stays flat on musl, the glibc growth is most likely memory its allocator holds on to,
+not data the daemon keeps. The test CLI drawn as Claude Code ran Claude Code's rule, typist and screen reading for
+every seat. Idle processes of a separate Facade 0.0.3 installation shared the VM during that comparison and used about
+5 seconds of CPU in all.
+
 ### SQLite writes during local delivery
 
 A successful local delivery writes four times. Each transaction records facts the daemon knows
