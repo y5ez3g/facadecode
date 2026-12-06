@@ -82,6 +82,11 @@ impl Preparation {
             environment::build(request.inherited.clone(), request.cwd, &home, request.id);
         let mut notes = request.notes.clone();
         notes.extend(built);
+        notes.extend(environment::entry_changes(
+            &mut env,
+            &request.inherited,
+            &request.entry_variables,
+        ));
         let Some(rule) = request.rule else {
             let launch = StartCommand {
                 program: request.program.unwrap_or(request.plain_program).to_owned(),
@@ -757,6 +762,7 @@ mod tests {
             program: Some(wrapper.to_str().unwrap()),
             plain_program: "muse",
             inherited: BTreeMap::from([("PATH".into(), cwd.into())]),
+            entry_variables: Vec::new(),
             cwd,
             policy: facade_rules::LaunchPolicy {
                 origin: facade_rules::LaunchOrigin::Person,

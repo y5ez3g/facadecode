@@ -135,6 +135,11 @@ impl Configured {
         options
     }
 
+    /// The variables its entry's `env` sets or removes (SET-10).
+    pub(crate) fn entry_variables(&self) -> Vec<String> {
+        entry_variables(&self.entry)
+    }
+
     /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
     /// (a worktree it asks for: SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry
     /// or its type names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45).
@@ -254,6 +259,8 @@ pub(crate) struct Resumed {
     pub(crate) words: Vec<String>,
     pub(crate) program: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
+    /// The variables its entry's `env` sets or removes in `env` (SET-10).
+    pub(crate) entry_variables: Vec<String>,
 }
 
 /// The entry an agent of `rule`, that ran entry `cli`, resumes with in `cwd` and environment
@@ -314,7 +321,13 @@ pub(crate) fn resume_entry(
         words,
         program: Some(program.to_string_lossy().into_owned()),
         env,
+        entry_variables: entry_variables(entry),
     })
+}
+
+/// The variables `entry`'s `env` sets or removes (SET-10).
+fn entry_variables(entry: &Entry) -> Vec<String> {
+    entry.env.iter().map(|(name, _)| name.clone()).collect()
 }
 
 /// `text` quoted as a problem quotes it: a JSON string.
@@ -322,9 +335,10 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).expect("a string is JSON")
 }
 
-/// The environment a creator's CLI started with, `read` from its process, less the wiring its
-/// the rule added, so one CLI's settings never reach another's. The caller read the running
-/// process by its keeper-verified identity.
+/// The environment a creator's CLI started with, `read` from its process, less the wiring and
+/// launch settings its rule added and what its entry's `env` set or removed, so one CLI's settings
+/// never reach another's (START-41, START-57). The caller read the running process by its
+/// keeper-verified identity.
 pub(crate) fn creator_environment(
     read: Option<BTreeMap<String, String>>,
     rule: Option<&Rule>,
