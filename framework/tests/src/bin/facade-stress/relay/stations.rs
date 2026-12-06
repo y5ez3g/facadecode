@@ -245,7 +245,6 @@ impl Pipe {
     }
 
     /// FW-253: phase commands use the station's existing standard-input pipe.
-    #[cfg(unix)]
     pub(super) fn send(&mut self, value: &Value) -> Result<()> {
         let input = self
             .child
@@ -257,7 +256,6 @@ impl Pipe {
         Ok(())
     }
 
-    #[cfg(unix)]
     pub(super) fn poll(&mut self) -> Result<Option<String>> {
         match self.output.try_recv() {
             Ok(line) => Ok(Some(line?)),
