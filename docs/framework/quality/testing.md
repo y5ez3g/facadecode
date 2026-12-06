@@ -68,11 +68,10 @@ A fix for a real regression is checked at four points of the [release process](.
 Replay an assertion at its original width, launch source, terminal, configuration and connection path when any of
 those is part of the failure. How real-device checks are run is in [acceptance](acceptance.md).
 
-For Grok Build's first-turn MCP reload (START-46), verify that the prior relay listed tools and handled no calls.
-Send the first turn after the 30-second startup window and record the old stdin close and the replacement tool
-list. The state tests cover a timely reconnect, a disconnect that outlasts 500 ms and a subsequent disconnect.
-The tool state returns to `Available` when the replacement connects. A lost connection becomes `Unavailable`
-at the end of its grace. [Startup rule](../spec/startup.md#rules)
+For Grok Build's first-turn MCP reload (START-46), send the first turn after the 30-second startup window and
+record the old stdin close and the replacement tool list. The state tests cover a timely reconnect, a disconnect
+that outlasts the two-second hold and a later disconnect. The tools stay `Available` while the replacement
+connects. A lost connection becomes `Unavailable` when its hold ends. [Startup rule](../spec/startup.md#rules)
 
 ## Reference
 

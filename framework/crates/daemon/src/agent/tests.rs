@@ -1757,7 +1757,7 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
     assert!(stopping.exit.is_none());
     if disconnect_before_reply {
         drop(relay.take());
-        assert!(agent.tools.borrow().held_during_stop.is_some());
+        assert!(held_until_the_run_ends(&agent));
     }
     let _refusing_peer = if refused {
         let error = crate::api::project_error(ErrorBody::refused("the keeper refused the stop"));
@@ -1798,10 +1798,19 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         );
     } else {
         assert_eq!(error.data.reason, Reason::Unavailable);
-        assert!(agent.tools.borrow().held_during_stop.is_some());
+        assert!(held_until_the_run_ends(&agent));
         assert_eq!(agent.info().tools_state, ToolsState::Available);
     }
     harness.stop().await;
+}
+
+/// START-46: The tools keep the last relay's reading until the run ends, as during a stop.
+fn held_until_the_run_ends(agent: &AgentHandle) -> bool {
+    agent
+        .tools
+        .borrow()
+        .held
+        .is_some_and(|held| held.until.is_none())
 }
 
 /// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
@@ -2074,10 +2083,7 @@ async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
         assert_eq!(handle.info().tools_state, ToolsState::Connecting);
         let relay = handle.tools_connected();
         drop(relay);
-        assert_eq!(
-            handle.tools.borrow().held_during_stop.is_some(),
-            keeper_stopping
-        );
+        assert_eq!(held_until_the_run_ends(&handle), keeper_stopping);
         remove_actor(&handle).await;
     }
 }

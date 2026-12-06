@@ -57,7 +57,7 @@
 	},
 	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "alt_enter" },
 	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--restore-code", "--session-id", "-s"], "needs_id": ["--resume", "-r", "--continue", "-c", "--fork-session"], "prompt": {"words": "all"} },
-	"mcp": { "native_relay_chain": [], "reconnects_on_startup": true },
+	"mcp": { "native_relay_chain": [] },
 	"status": {
 		"mechanism": "composer",
 		"working": ["^   \\S .+ \\[stop\\]$"],

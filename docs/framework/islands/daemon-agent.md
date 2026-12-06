@@ -256,12 +256,13 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
-  - A CLI configured to reload its first MCP catalog gets one 500 ms grace after its last verified relay
-    disconnects, once it has listed its tools and before its first verified tool call (START-46).
-    The connection watch retains the disconnect deadline even if the actor misses an intermediate snapshot.
-    The actor publishes `Connecting` during the grace and checks again at the deadline. A replacement relay
-    uses up the grace. The rule applies independently of the startup deadline and the daemon does not renew
-    it on recovery.
+  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds
+    (START-46), so a CLI that exits by itself ends without showing Error. The connection watch keeps the
+    disconnected stage and the hold's end even if the actor misses an intermediate snapshot, and the actor
+    checks again at that end. A relay that connects within the two seconds ends the hold. A stop that has
+    begun, or that begins within the two seconds, keeps the reading until the run ends, and a refused stop
+    gives back the actual reading. The hold applies independently of the startup deadline and the daemon
+    does not renew it on recovery.
   - For a CLI that defers its tool catalog, a live authenticated initializer keeps the tools `Connecting`
     without adding a startup overlay or tools timeout. Native startup keeps its own deadline. The initial
     prompt can proceed when native startup is shown and no question is open, or after the existing

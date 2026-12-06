@@ -186,10 +186,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
     };
     if recovered {
         tracker.recovered(Instant::now());
-    } else if tracker.allows_catalog_reload() {
-        links
-            .tools
-            .send_modify(ToolsConnections::allow_catalog_reload);
     }
     let mut input_gate = InputGate::default();
     input_gate.report(tracker.native_wait());
@@ -1303,7 +1299,9 @@ impl Actor {
             }
             AgentCommand::LetGoBeforeStop { reply } => {
                 // START-46: Mark the stop before releasing the signal pipe.
-                self.links.tools.send_modify(|tools| tools.stopping = true);
+                self.links
+                    .tools
+                    .send_modify(|tools| tools.stop(Instant::now()));
                 self.terminal.let_go_before_stop();
                 let _ = reply.send(());
             }
@@ -2672,11 +2670,9 @@ impl Actor {
         self.record_title();
         // Input bound to the ended run is refused from now on, also for senders waiting for room.
         self.run = run;
-        let mut tools = ToolsConnections::new(run, false);
-        if self.state.allows_catalog_reload() {
-            tools.allow_catalog_reload();
-        }
-        self.links.tools.send_replace(tools);
+        self.links
+            .tools
+            .send_replace(ToolsConnections::new(run, false));
         self.links.shared.run.store(run, Ordering::SeqCst);
         self.stop_input(&format!("{} is resuming", self.id));
         self.pending_size = None;
@@ -5049,15 +5045,37 @@ mod tests {
         assert_eq!(agent.tools_reason, Some(ToolsReason::Ended));
     }
 
-    /// START-46: Losing a verified relay while the CLI runs reports Error.
-    #[tokio::test]
-    async fn start_46_a_disconnect_without_a_stop_reports_error() {
+    /// START-46: Losing a verified relay while the CLI runs keeps the agent as it was for two
+    /// seconds, long enough for a CLI that exits by itself to end, then reports Error.
+    #[tokio::test(start_paused = true)]
+    async fn start_46_a_disconnect_without_a_stop_reports_error_after_two_seconds() {
+        // The clock moves only when the test advances it.
+        let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
+        let blocked = tokio::task::spawn_blocking(move || {
+            let _ = clock.recv_timeout(Duration::from_secs(15));
+        });
         let home = crate::test_folder::TestFolder::new("live-run-tools-lost");
         let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
+        let before = actor.links.shared.record.lock().unwrap().info.state;
         let mut changes = actor.links.changes.subscribe();
+        let closed = Instant::now();
         drop(relay);
         actor.publish_state();
+        {
+            let record = actor.links.shared.record.lock().unwrap();
+            assert_eq!(
+                (record.info.state, record.info.tools_state),
+                (before, ToolsState::Available)
+            );
+        }
+        assert_eq!(actor.state_at, Some(closed + super::super::DISCONNECT_HOLD));
+        assert!(matches!(
+            changes.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
 
+        tokio::time::advance(super::super::DISCONNECT_HOLD).await;
+        actor.publish_state();
         let AgentsUpdate::Updated { agent } = changes.try_recv().expect("the error is published")
         else {
             panic!("expected the agent update");
@@ -5065,6 +5083,8 @@ mod tests {
         assert_eq!(agent.state, ManagedAgentState::Error);
         assert_eq!(agent.tools_state, ToolsState::Unavailable);
         assert_eq!(agent.tools_reason, Some(ToolsReason::Disconnected));
+        drop(keep_clock);
+        blocked.await.unwrap();
     }
 
     #[tokio::test]
