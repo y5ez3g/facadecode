@@ -42,8 +42,6 @@ fn replay(actor: &mut Actor, record: Option<&[u8]>) {
         Some(bytes) => {
             let event = actor.terminal.replay_read(bytes);
             actor.take_terminal(event);
-            // MSG-52. As in the recorded run, the daemon sees each read's frame.
-            actor.settle_frame();
         }
         None => actor.end_sync(),
     }

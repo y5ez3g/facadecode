@@ -197,7 +197,6 @@ fn restore(input: &mut Input) -> Result<Screen> {
         let title = std::str::from_utf8(&title)?;
         measured(|| screen.restore_title(title));
     }
-    screen.hold_frame_ends();
     Ok(screen)
 }
 
@@ -336,9 +335,7 @@ fn main() -> Result<()> {
             "{}",
             json!({"phase":"initial_state","source":"assumed_empty","cols":size.0,"rows":size.1,"checkpoint_missing":true})
         )?;
-        let mut screen = measured(|| Screen::new(size.0, size.1, HISTORY_ROWS));
-        screen.hold_frame_ends();
-        screen
+        measured(|| Screen::new(size.0, size.1, HISTORY_ROWS))
     };
     report(&mut out, "restored", 0, 0, Some(&screen))?;
     let (records, bytes) = replay(input, &mut screen, &mut out, has_checkpoint)?;
