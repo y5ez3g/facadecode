@@ -455,7 +455,9 @@ uses the recipient's clock.
 `--suite flower` has real agents pass messages to random peers and reports Facade's side of each pass. Build
 `facade-stress` and `facade-fakecli` as for the relay and keep them together; Python 3.12 runs the model gateway,
 `framework/scripts/perf/flower_gateway.py`. Put the provider key in a file only the operator can read and name it
-in `FACADE_FLOWER_KEY_FILE`: only the gateway reads it, and the CLIs get a placeholder.
+in `FACADE_FLOWER_KEY_FILE`, or give the key itself in `FACADE_FLOWER_KEY`, which wins when both are set. Only the
+gateway gets the key: `facade-stress` takes `FACADE_FLOWER_KEY` out of its own environment as it starts, so neither
+Facade nor the CLIs inherit it, and the CLIs get a placeholder.
 
 ```sh
 FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \

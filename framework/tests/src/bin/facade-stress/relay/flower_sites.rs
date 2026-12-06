@@ -198,8 +198,9 @@ impl Worker {
             .ok()
             .map(Path::to_path_buf);
         // Match the single-machine runner: the listed work folder and the process cwd must
-        // name the same path, including macOS's /var -> /private/var alias.
-        site.root = site.root.canonicalize()?;
+        // name the same path, including macOS's /var -> /private/var alias, and Windows spells
+        // it without the `\\?\` prefix.
+        site.root = facade_base::files::real_path(&site.root)?;
         environment::check_root(&site.root)?;
         if let Some(relative) = nested_home {
             site.home = site.root.join(relative);
@@ -623,7 +624,7 @@ pub(super) fn run(options: &SuiteOptions, mut plan: super::Plan) -> Result<bool>
     let root = options.out.join("controller");
     ensure!(!root.exists(), "controller folder must be new");
     fs::create_dir_all(&root)?;
-    let root = root.canonicalize()?;
+    let root = facade_base::files::real_path(&root)?;
     environment::check_root(&root)?;
     let base = environment::passed();
     plan.python = environment::resolve(&plan.python, &base, &std::env::current_dir()?)?;

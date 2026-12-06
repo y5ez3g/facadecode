@@ -28,14 +28,15 @@ impl AgentId {
 }
 
 pub(super) fn test_home(path: &Path) -> Result<PathBuf> {
-    let selected = path
-        .canonicalize()
-        .context("resolve the explicit relay test home")?;
+    // The home's paths reach each CLI's tool settings. Windows spells them without the `\\?\`
+    // prefix, as a login's own home is, and the paths it compares with them the same way.
+    let selected =
+        facade_base::files::real_path(path).context("resolve the explicit relay test home")?;
     let login = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .context("relay needs the login home to verify its isolation")?;
-    let login = PathBuf::from(login).canonicalize()?;
+    let login = facade_base::files::real_path(&PathBuf::from(login))?;
     let daily = login.join(".facade");
-    let resolved_daily = daily.canonicalize().unwrap_or_else(|_| daily.clone());
+    let resolved_daily = facade_base::files::real_path(&daily).unwrap_or_else(|_| daily.clone());
     ensure!(
         selected != login && !selected.starts_with(daily) && !selected.starts_with(resolved_daily),
         "relay needs a separate, prepared test home"
@@ -47,7 +48,7 @@ pub(super) fn test_home(path: &Path) -> Result<PathBuf> {
     let framework = selected.join("framework");
     if framework.exists() {
         ensure!(
-            framework.canonicalize()?.starts_with(&selected),
+            facade_base::files::real_path(&framework)?.starts_with(&selected),
             "the relay's framework state must stay in its test home"
         );
     }

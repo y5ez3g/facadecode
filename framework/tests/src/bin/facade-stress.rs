@@ -55,8 +55,9 @@
 //! `--suite flower --flower <plan.json> --out <folder> --bin-dir <package> [--role <machine role>]`
 //! has real CLI agents pass flowers to random peers through MCP send_message and reports Facade's
 //! side of every pass; `relay/flower.rs` describes the plan, and
-//! `framework/scripts/perf/flower.example.json` is one. The gateway reads the provider key from
-//! the file that the variable `FACADE_FLOWER_KEY_FILE` names.
+//! `framework/scripts/perf/flower.example.json` is one. The gateway gets the provider key from
+//! the variable `FACADE_FLOWER_KEY`, which no other command inherits, or else reads it from the
+//! file that the variable `FACADE_FLOWER_KEY_FILE` names.
 
 #[path = "facade-stress/suites.rs"]
 mod suites;
@@ -669,6 +670,10 @@ fn compare(report: &Value, baseline: &Value) -> Result<Vec<String>, String> {
 }
 
 fn main() {
+    // Only the flower suite's gateway gets the provider key: the variable leaves this program's
+    // environment before any command starts, so that none inherits it.
+    // SAFETY: no other thread runs yet to read the environment meanwhile.
+    unsafe { suites::relay::take_provider_key() };
     if let Some(result) = suites::relay::station_entry() {
         if let Err(error) = result {
             eprintln!("relay station: {error:#}");

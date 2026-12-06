@@ -38,6 +38,7 @@ use facade_scenarios::serde_json::{self, json};
 use super::SuiteOptions;
 use capture::{Capture, Observer};
 use fleet::Fleet;
+pub(crate) use flower::take_provider_key;
 use host::{Agent, Host, TargetWall};
 use ledger::{AgentId, Baton, Delivery, Ledger};
 use stations::RemoteObserver;

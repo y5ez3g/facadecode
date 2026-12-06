@@ -6,8 +6,9 @@
 //! by default. Each seat is started with `facade start -d` from its own `HOME`, which holds its
 //! CLI's settings and sessions; the CLI gets that environment (START-1) and reaches the plan's one
 //! model through `flower_gateway.py`, which meters every request on the seat's own route. Only
-//! the gateway reads the provider key, from the file the variable `FACADE_FLOWER_KEY_FILE` names;
-//! the CLIs get a placeholder.
+//! the gateway gets the provider key: from the variable `FACADE_FLOWER_KEY`, which this program
+//! takes out of its own environment as it starts, or else from the file the variable
+//! `FACADE_FLOWER_KEY_FILE` names. The CLIs get a placeholder.
 //!
 //! A level starts every seat at once and times the cold start, checks that `agent.list` holds the
 //! seats and nothing else, has each seat call `list_agents` and waits for that turn to end
@@ -28,7 +29,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -55,6 +56,25 @@ const CLIS: [&str; 4] = ["claude", "codex", "opencode", "pi"];
 const PLACEHOLDER: &str = "flower-gateway";
 /// What the machine may swap out during a level before the memory guard ends it, in MB.
 const SWAP_LINE_MB: f64 = 256.0;
+/// The variable that may hold the provider key itself.
+const PROVIDER_KEY_VARIABLE: &str = "FACADE_FLOWER_KEY";
+/// The provider key [`take_provider_key`] took out of this program's environment.
+static PROVIDER_KEY: OnceLock<OsString> = OnceLock::new();
+
+/// Takes the provider key out of this program's environment, so that no command it runs, Facade's
+/// among them, inherits it; [`Gateway::start`] passes it to the gateway alone. Nothing prints or
+/// writes it.
+///
+/// # Safety
+///
+/// No other thread may read or write the environment meanwhile.
+pub(crate) unsafe fn take_provider_key() {
+    if let Some(key) = std::env::var_os(PROVIDER_KEY_VARIABLE) {
+        // SAFETY: the caller keeps every other thread away from the environment.
+        unsafe { std::env::remove_var(PROVIDER_KEY_VARIABLE) };
+        let _ = PROVIDER_KEY.set(key);
+    }
+}
 
 /// The plan file. Every field but `model`, `upstreams` and `request_cap` has a default.
 #[derive(Clone, Deserialize, Serialize)]
@@ -283,7 +303,9 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         "the flower homes need a new or empty folder"
     );
     fs::create_dir_all(&root)?;
-    let root = root.canonicalize()?;
+    // Every seat path starts here. Windows spells it without the `\\?\` prefix, as a login's
+    // own paths are, so that a path a CLI joins with `/` still names a file.
+    let root = facade_base::files::real_path(&root)?;
     environment::check_root(&root)?;
     let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let id = format!("flower-{millis:x}-{:x}", std::process::id());
@@ -1480,7 +1502,11 @@ impl Gateway {
         let home = dir.join("gateway");
         let mut variables = run.base.clone();
         variables.extend(environment::profile(&home)?);
-        // Only the gateway receives this reference. Never read or copy the provider's key here.
+        // Only the gateway receives the provider key, or the file that holds it. Nothing here
+        // prints or writes the key, and nothing here reads the file.
+        if let Some(key) = PROVIDER_KEY.get() {
+            variables.push((PROVIDER_KEY_VARIABLE.into(), key.clone()));
+        }
         if let Some(file) = std::env::var_os("FACADE_FLOWER_KEY_FILE") {
             variables.push((
                 "FACADE_FLOWER_KEY_FILE".into(),
@@ -1770,6 +1796,8 @@ mod tests {
             "../../../../../scripts/perf/flower-sites.example.json"
         ))
         .unwrap();
+        // The example's two sites are Linux machines: its paths are absolute on Unix only.
+        #[cfg(unix)]
         plan.validate().unwrap();
         plan.hour_observation = true;
         assert_eq!(
@@ -1815,5 +1843,35 @@ mod tests {
             let options = entry.launch_options(None, None, &[]).expect(cli);
             assert_eq!(options.model.as_deref(), model, "{cli}: {:?}", options.args);
         }
+    }
+
+    /// The key leaves this program's environment, so that a command started without clearing the
+    /// environment does not inherit it, and stays for the gateway. A copy of this test program runs
+    /// the check alone, so that the environment of the tests beside it stays as it is.
+    #[test]
+    fn take_provider_key_leaves_the_key_out_of_the_environment() {
+        const COPY: &str = "FLOWER_TAKE_KEY_COPY";
+        let key = OsString::from("sk-flower-take-5d1c08e2a7");
+        if std::env::var_os(COPY).is_some() {
+            // SAFETY: this copy runs this test alone, and no other thread uses the environment.
+            unsafe { take_provider_key() };
+            assert_eq!(std::env::var_os(PROVIDER_KEY_VARIABLE), None);
+            assert_eq!(PROVIDER_KEY.get(), Some(&key));
+            return;
+        }
+        let path = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let name = format!("{path}::take_provider_key_leaves_the_key_out_of_the_environment");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name.as_str(), "--exact", "--test-threads=1"])
+            .env(COPY, "1")
+            .env(PROVIDER_KEY_VARIABLE, &key)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}{stderr}");
+        // A name that matched no test would pass as well.
+        assert!(stdout.contains("1 passed"), "{stdout}");
     }
 }

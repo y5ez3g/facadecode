@@ -18,9 +18,10 @@ pub(super) type Environment = Vec<(OsString, OsString)>;
 pub(super) fn check_root(root: &Path) -> Result<()> {
     let login = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .context("flower needs the login home to verify its isolation")?;
-    let login = PathBuf::from(login).canonicalize()?;
+    // Spelled as the root is, without Windows' `\\?\` prefix, so that the paths compare.
+    let login = facade_base::files::real_path(&PathBuf::from(login))?;
     let daily = login.join(".facade");
-    let resolved_daily = daily.canonicalize().unwrap_or_else(|_| daily.clone());
+    let resolved_daily = facade_base::files::real_path(&daily).unwrap_or_else(|_| daily.clone());
     ensure!(
         root != login && !root.starts_with(daily) && !root.starts_with(resolved_daily),
         "flower needs a separate test root"
