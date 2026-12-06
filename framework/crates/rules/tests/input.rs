@@ -2407,34 +2407,57 @@ fn codex_counts_the_blank_rows_after_its_draft_through_the_caret() {
     assert_eq!(blank_rows(&screen), None);
 }
 
+// MSG-34: ConPTY prints only the cells a frame changes and moves over the others, blanks and
+// glyphs alike. A word the paste leaves unchanged on a row it prints still shows the paste's end;
+// an unchanged last word, or a row the paste never printed, does not.
 #[test]
-fn a_positioned_console_redraw_can_skip_the_blanks_between_fresh_words() {
+fn msg_34_a_console_redraw_can_skip_unchanged_cells_of_a_printed_row() {
     let rule = find("codex").unwrap().unwrap();
     let text = "first word\nsecond word ";
-    for stale_word in [false, true] {
+    // What the screen showed before the paste, what the paste's frame printed, and whether the
+    // reading shows the paste's end.
+    let cases: [(&str, &[u8], &[u8], bool); 4] = [
+        (
+            "every word printed",
+            b"",
+            b"\x1b[27;3Hfirst\x1b[27;9Hword\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C",
+            true,
+        ),
+        (
+            "an unchanged word on a printed row",
+            b"\x1b[27;9Hword",
+            b"\x1b[27;3Hfirst\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C",
+            true,
+        ),
+        (
+            "an unchanged last word",
+            b"\x1b[28;10Hword",
+            b"\x1b[27;3Hfirst\x1b[27;9Hword\x1b[28;3Hsecond\x1b[28;15H",
+            false,
+        ),
+        (
+            "an unchanged row",
+            b"\x1b[27;3Hfirst word",
+            b"\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C",
+            false,
+        ),
+    ];
+    for (case, before, frame, end) in cases {
         let mut screen = facade_screen::Screen::new(80, 31, 0);
         screen.feed("\x1b[27;1H› \x1b[30;1H  model · C:\\fixture\x1b[27;3H".as_bytes());
-        if stale_word {
-            screen.feed(b"\x1b[27;9Hword");
-        }
+        screen.feed(before);
         screen.observe_paint(true);
-        screen.feed(b"\x1b[?2026h\x1b[27;3Hfirst");
-        if !stale_word {
-            screen.feed(b"\x1b[27;9Hword");
-        }
-        screen.feed(b"\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C\x1b[?2026l");
+        screen.feed(b"\x1b[?2026h");
+        screen.feed(frame);
+        screen.feed(b"\x1b[?2026l");
 
         let reading = read_box_for_screen(&rule.input, &screen, false);
-        assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
-        assert_eq!(reading.draft.as_deref(), Some(text.trim_end()));
-        assert_eq!(
-            shows_paste_end(&reading, text),
-            !stale_word,
-            "stale word: {stale_word}, frame: {reading:?}",
-        );
+        assert_eq!(reading.info.state, InputState::Draft, "{case}: {reading:?}");
+        assert_eq!(reading.draft.as_deref(), Some(text.trim_end()), "{case}");
+        assert_eq!(shows_paste_end(&reading, text), end, "{case}: {reading:?}");
         assert!(
             !shows_paste_end(&reading, "first word\nsecond word\u{a0}"),
-            "cursor movement does not print trailing whitespace",
+            "{case}: cursor movement does not print trailing whitespace",
         );
     }
 }
