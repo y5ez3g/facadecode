@@ -455,6 +455,8 @@ fn a_forwarded_mcp_start_keeps_agent_policy_and_uses_the_destination_yolo() {
     check_cli(&destination, "claude", &args, &env, true, false);
 }
 
+/// A child of a managed caller gets neither the switch the caller's rule generated nor a value
+/// the caller's entry set (SET-10, START-57).
 #[test]
 fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
     let home = TestHome::new("launch-env-reuse");
@@ -477,9 +479,81 @@ fn a_managed_callers_environment_reuse_removes_its_generated_updater_switch() {
     let (args, child_env) = capture.read();
 
     assert_eq!(args, ["--trust-workspace", "native argument"]);
-    assert_eq!(child_env["LAUNCH_QA_MARKER"], "from-source");
+    assert_eq!(source_env["LAUNCH_QA_MARKER"], "from-source");
+    assert!(child_env.get("LAUNCH_QA_MARKER").is_none(), "{child_env}");
     assert_eq!(source_env["DISABLE_AUTOUPDATER"], "1");
     assert!(child_env.get("DISABLE_AUTOUPDATER").is_none());
+}
+
+/// A Claude Code driver whose entry sets `CODEX_HOME` and a gateway key starts Codex agents of the
+/// `codex` entry, which sets neither. Each one, started with the driver's tools or with
+/// `facade start` in the driver's terminal, gets the daemon's own `CODEX_HOME` and no key
+/// (SET-10, START-41, START-57).
+#[test]
+fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
+    let home = TestHome::new("launch-driver-codex");
+    let daemon_codex = home.folder().join("daemon-codex");
+    let driver_codex = home.folder().join("driver-codex");
+    for folder in [&daemon_codex, &driver_codex] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    // The daemon starts with this command's environment: its own CODEX_HOME, and no key.
+    let listed = home
+        .command(&test_binaries().facade)
+        .env("CODEX_HOME", &daemon_codex)
+        .arg("list")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{}", stderr(&listed));
+
+    let capture = Capture::new(&home);
+    let watched = |mut entry: Value| {
+        let keys = entry["env"]["FAKECLI_ENV_KEYS"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        entry["env"]["FAKECLI_ENV_KEYS"] = json!(format!("{keys},CODEX_HOME,GATEWAY_KEY"));
+        entry
+    };
+    let mut driver = watched(capture.entry());
+    driver["type"] = json!("claude");
+    driver["env"]["CODEX_HOME"] = json!(driver_codex);
+    driver["env"]["GATEWAY_KEY"] = json!("driver-key");
+    let codex = watched(capture.entry());
+    set_clis(&home, true, &json!({ "driver": driver, "codex": codex }));
+
+    let root = home.start_fake("root");
+    let mut root_tools = McpTestClient::open(&home, &root.id);
+    mcp_start(&home, &mut root_tools, "driver", "driver");
+    let (_, driver_env) = capture.read();
+    assert_eq!(driver_env["CODEX_HOME"], json!(driver_codex));
+    assert_eq!(driver_env["GATEWAY_KEY"], "driver-key");
+
+    let daemon_value = daemon_codex.to_str().unwrap();
+    let check = |how: &str, child: &Value| {
+        assert_eq!(child["CODEX_HOME"], daemon_value, "{how}: {child}");
+        assert!(child.get("GATEWAY_KEY").is_none(), "{how}: {child}");
+    };
+    let driver_record = record(&home, "driver");
+    let driver_id = driver_record["reference"]["agent_id"].as_str().unwrap();
+    let mut driver_tools = McpTestClient::open(&home, driver_id);
+    mcp_start(&home, &mut driver_tools, "codex", "tool-child");
+    check("start_agent", &capture.read().1);
+
+    let pid = driver_record["pid"].as_i64().unwrap() as i32;
+    let terminal = facade_base::unix_process::environment(&process_identity(pid))
+        .unwrap()
+        .expect("the driver CLI's environment");
+    let started = home
+        .command(&test_binaries().facade)
+        .envs(&terminal)
+        .args(["start", "-d", "--name", "shell-child", "codex"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    check("facade start", &capture.read().1);
 }
 
 #[test]
@@ -491,7 +565,8 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
     let mut differences = Vec::new();
 
     // Each row names the source CLI, its generated switch, and any explicit values set by
-    // the source entry, destination start, and destination resume.
+    // the source entry, destination start, and destination resume. What the source entry set
+    // stays with the source: the destination has its own entry's value, or none (START-57).
     for (name, cli, key, generated, prior, start_value, resume_value) in [
         (
             "claude",
@@ -570,7 +645,10 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
 
         let person = format!("person-{name}");
         let mut check = |operation: &str, result: &Value, expected: Option<&str>| {
-            assert_eq!(result["LAUNCH_QA_MARKER"], name, "{operation} from {name}");
+            assert!(
+                result.get("LAUNCH_QA_MARKER").is_none(),
+                "{operation} from {name}: {result}"
+            );
             let actual = result[key].as_str();
             if actual != expected {
                 differences.push(format!(
@@ -597,7 +675,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
                 stderr(&output)
             );
             let (args, result) = capture.read();
-            check(operation, &result, configured.or(prior));
+            check(operation, &result, configured);
             if operation == "resume" {
                 assert_eq!(option(&args, "--resume"), Some(SESSION));
             }
@@ -614,7 +692,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
             let mut source_tools = McpTestClient::open(&home, id);
             mcp_start(&home, &mut source_tools, "fake", "matching-mcp-child");
             let (_, result) = capture.read();
-            check("MCP start", &result, Some(generated));
+            check("MCP start", &result, None);
         }
         home.run_facade_ok(&["stop", &source_name]);
     }

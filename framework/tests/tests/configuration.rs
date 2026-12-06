@@ -1366,7 +1366,7 @@ fn dumper(home: &TestHome) -> (Value, std::path::PathBuf) {
     (
         json!({
             "type": "custom", "command": SH.as_str(), "args": ["-c", script],
-            "env": { "COPY": "${env:PROVIDER_KEY}" },
+            "env": { "COPY": "${env:PROVIDER_KEY}", "DROPPED": null },
         }),
         dumped,
     )
@@ -1386,9 +1386,11 @@ fn dumped(file: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
-/// An agent inherits the environment of the agent that starts it from its tools, as a shell started
-/// from another inherits its variables: what the creator's entry set or removed reaches the CLIs it
-/// starts, and their own entries apply on top (SET-6, SET-8, SET-17, SET-10).
+/// An agent that starts agents from its tools gives them its environment, except what its own
+/// entry's `env` set or removed: each of those variables has the daemon's value, or none where the
+/// daemon has none, so no agent it starts reads the key its entry set. The started CLI's own entry
+/// applies on top: a string, a `null` and a missing reference (SET-10, LIFE-29, START-41,
+/// START-57).
 #[test]
 fn an_agent_starts_agents_with_its_own_environment() {
     let home = TestHome::new("configenvtools");
@@ -1406,10 +1408,22 @@ fn an_agent_starts_agents_with_its_own_environment() {
                          "env": { "COPY": "${env:FACADE_CI_MISSING_ENV}" } },
         } }),
     );
+    // The daemon starts with this command's environment, so it has its own PROVIDER_KEY and KEPT.
+    let listed = facade(
+        &home,
+        &["list"],
+        &[("PROVIDER_KEY", "daemon-key"), ("KEPT", "daemon-kept")],
+    );
+    assert!(listed.status.success(), "{}", stderr(&listed));
     let started = facade(
         &home,
         &["start", "-d", "--name", "ada", "fake work"],
-        &[("PROVIDER_KEY", "person-key"), ("KEPT", "kept")],
+        &[
+            ("PROVIDER_KEY", "person-key"),
+            ("KEPT", "kept"),
+            ("SHARED", "person-shared"),
+            ("DROPPED", "person-dropped"),
+        ],
     );
     assert!(started.status.success(), "{}", stderr(&started));
     assert!(
@@ -1427,27 +1441,48 @@ fn an_agent_starts_agents_with_its_own_environment() {
         assert_eq!(started["status"], "success", "{started}");
     }
     assert!(
-        wait_until(secs(30), || home.screen("kid").contains("work-provider")),
-        "kid inherits ada's FAKECLI_NAME: {}",
+        wait_until(secs(30), || home
+            .screen("kid")
+            .contains("(Facade Framework test CLI)")),
+        "{}",
+        home.screen("kid")
+    );
+    assert!(
+        home.screen("kid")
+            .contains("fakecli (Facade Framework test CLI)"),
+        "kid does not get ada's FAKECLI_NAME: {}",
         home.screen("kid")
     );
     let env = dumped(&file);
+    let leaked: Vec<&String> = env.iter().filter(|line| line.contains("sk-work")).collect();
+    assert!(
+        leaked.is_empty(),
+        "a child reads ada's entry key: {leaked:?}"
+    );
     let mut ours: Vec<&str> = env
         .iter()
         .map(String::as_str)
         .filter(|line| {
-            ["PROVIDER_KEY=", "COPY=", "KEPT=", "FAKECLI_NAME="]
-                .iter()
-                .any(|name| line.starts_with(name))
+            [
+                "PROVIDER_KEY=",
+                "COPY=",
+                "KEPT=",
+                "FAKECLI_NAME=",
+                "SHARED=",
+                "DROPPED=",
+            ]
+            .iter()
+            .any(|name| line.starts_with(name))
         })
         .collect();
     ours.sort_unstable();
     assert_eq!(
         ours,
         [
-            "COPY=sk-work",
-            "FAKECLI_NAME=work-provider",
-            "PROVIDER_KEY=sk-work"
+            "COPY=daemon-key",
+            "KEPT=daemon-kept",
+            "PROVIDER_KEY=daemon-key",
+            "SHARED=person-shared"
         ],
         "{ours:?}"
     );

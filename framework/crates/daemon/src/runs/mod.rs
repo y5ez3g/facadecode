@@ -106,6 +106,8 @@ pub(crate) struct RunRequest<'a> {
     pub(crate) plain_program: &'a str,
     /// The environment the settings give the CLI; Facade Framework's variables go on top.
     pub(crate) inherited: BTreeMap<String, String>,
+    /// The variables its CLI entry's `env` sets or removes in `inherited` (SET-10).
+    pub(crate) entry_variables: Vec<String>,
     pub(crate) cwd: &'a str,
     pub(crate) policy: LaunchPolicy<'a>,
     /// The session the command line continues: a resume's, or a start's that continues one. None

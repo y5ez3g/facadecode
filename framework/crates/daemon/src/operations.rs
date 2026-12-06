@@ -633,6 +633,7 @@ impl Daemon {
             program: configured.program.as_deref(),
             plain_program: &args.cli,
             inherited: configured.env.clone(),
+            entry_variables: configured.entry_variables(),
             cwd: &folder,
             policy,
             session: session.as_deref(),
@@ -936,8 +937,9 @@ impl Daemon {
         })
     }
 
-    /// The environment agent `id`'s CLI started with, less what its rule added, for a start its
-    /// Facade Framework server asks for. A guest's is the one its hooks or server gave.
+    /// The environment agent `id`'s CLI started with, less what its rule added and what its entry's
+    /// `env` set or removed (START-57), for a start its Facade Framework server asks for. A guest's
+    /// is the one its hooks or server gave.
     pub(crate) async fn environment_of(
         &self,
         id: &str,
@@ -1403,6 +1405,7 @@ impl Daemon {
             program: resumed.program.as_deref(),
             plain_program: &rule.cli,
             inherited: resumed.env.clone(),
+            entry_variables: resumed.entry_variables.clone(),
             cwd: &info.cwd,
             policy: LaunchPolicy {
                 origin: LaunchOrigin::Person,
