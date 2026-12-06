@@ -173,12 +173,12 @@ fn shell_14_pending_stop_requires_a_resolved_number() {
 fn a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed() {
     let missing = refused(
         "not_found",
-        "Facade Framework is not installed on sshlab@devbox. Starting an agent there installs it.",
+        "Facade Framework is not installed on tester@devbox. Starting an agent there installs it.",
     );
     assert_eq!(
         words(&cli_list_failed("devbox", missing)),
         "Error: Could not list the CLIs on \"devbox\": Facade Framework is not installed on \
-         sshlab@devbox. Starting an agent there installs it.\n  \
+         tester@devbox. Starting an agent there installs it.\n  \
          Tip: Specify a CLI to start, for example 'facade start --machine devbox codex'."
     );
 }
@@ -240,14 +240,14 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
             json!({ "machines": [{
                 "machine_id": "eu-id", "short_id": "eu", "name": "ssh-eu", "selector": "ssh-eu",
                 "state": "unreachable", "status": "unavailable",
-                "error": "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade \
+                "error": "Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade \
                           local Facade Framework and retry.",
             }] }),
         );
         assert_eq!(
             words(&agent_failed(command, "mix-eu", newer.into())),
             "Error: No active agent or guest matches \"mix-eu\".\nssh-eu could not be searched: \
-             Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local Facade \
+             Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade local Facade \
              Framework and retry."
         );
     }
@@ -657,7 +657,7 @@ fn an_unsearched_machine_reads_as_the_daemon_says_it() {
 /// they say that nothing was installed and what installs it.
 #[test]
 fn a_query_without_an_installation_says_what_installs_it() {
-    let missing = "Facade Framework is not installed on sshlab@staging; nothing was installed. \
+    let missing = "Facade Framework is not installed on tester@staging; nothing was installed. \
                    Start an agent there over a direct connection, or use the CLI command \
                    'facade machine add' to install it.";
     for command in ["list", "resume"] {

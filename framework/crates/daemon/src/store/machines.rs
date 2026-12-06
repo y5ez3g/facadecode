@@ -474,10 +474,10 @@ mod tests {
         let ssh = SavedSsh {
             config: SavedConnection {
                 machine_id: machine_id.into(),
-                ssh_destination: "sshlab@eu".into(),
+                ssh_destination: "tester@eu".into(),
                 remote_home: None,
             },
-            argv: vec!["sshlab@eu".into()],
+            argv: vec!["tester@eu".into()],
             reader: None,
         };
         let (_, first) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();

@@ -1318,7 +1318,7 @@ mod tests {
             last_seen: None,
             ssh_error: None,
             error: Some(
-                "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local \
+                "Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade local \
                  Facade Framework and retry."
                     .into(),
             ),
