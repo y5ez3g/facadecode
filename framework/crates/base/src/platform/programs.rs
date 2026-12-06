@@ -429,6 +429,10 @@ pub fn start_daemon(
     })
 }
 
+/// The reason a service cannot start when the home has no selected build: the daemon or keeper
+/// start, and the program a keeper that the daemon starts runs from.
+const NO_PUBLISHED_VERSION: &str = "No Facade Framework version has been published";
+
 fn launch_selected(
     bin: &Bin,
     service: crate::service::Service,
@@ -467,9 +471,7 @@ fn launch_selected(
         drop(held);
         Ok((image, candidate?))
     };
-    let build = bin
-        .current()
-        .context("No Facade Framework version has been published")?;
+    let build = bin.current().context(NO_PUBLISHED_VERSION)?;
     launch(&build).or_else(|error| {
         if let Some(newer) = bin.current().filter(|newer| newer != &build) {
             launch(&newer)
@@ -486,7 +488,7 @@ pub fn keeper_program() -> anyhow::Result<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let bin = Bin::here()?;
-        let build = bin.current().context("no Facade build was published")?;
+        let build = bin.current().context(NO_PUBLISHED_VERSION)?;
         let image = bin.build(&build)?.join(PROGRAMS[0]);
         bin.keeper_image(&image)
     }
