@@ -249,7 +249,8 @@ impl LineBreakKey {
     }
 }
 
-/// How the typist types into a CLI where it reads console input records.
+/// How the typist types into a CLI on Windows: where it reads console input records, or where it
+/// turns on win32-input-mode itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConsoleTyping {
     /// The wait before submission for each UTF-16 code unit of the text typed.
@@ -261,6 +262,9 @@ pub struct ConsoleTyping {
     pub line_break: Option<KeyRecord>,
     /// The key pressed after the text, which ends the CLI's paste burst before Enter.
     pub burst_end_key: Option<KeyRecord>,
+    /// The whole paste, its brackets and line breaks too, goes as key-down records, for a CLI that
+    /// turns on win32-input-mode itself. Keys go as they would without it (MSG-33).
+    pub key_records: bool,
 }
 
 /// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
@@ -304,10 +308,12 @@ fn perf_wait_ms(folder: &std::path::Path, setting: &str, cli: &str) -> Option<u6
 /// rule with a `console` section. Elsewhere the CLI reads the terminal's bytes and needs nothing
 /// more.
 pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
-    let console = rule
-        .console
-        .as_ref()
-        .filter(|_| SYSTEM == System::Windows)?;
+    console_typing_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`console_typing`] as on Windows when `windows`, else as on other systems.
+pub fn console_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
+    let console = rule.console.as_ref().filter(|_| windows)?;
     Some(ConsoleTyping {
         per_char: Duration::from_millis(console.per_char_ms),
         records_above_bmp: console.records_above_bmp,
@@ -315,6 +321,26 @@ pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
         burst_end_key: perf_burst_end_key(&rule.cli)
             .unwrap_or(console.burst_end_key)
             .map(BurstEndKey::record),
+        key_records: false,
+    })
+}
+
+/// How to type into `rule`'s CLI where it turns on win32-input-mode itself and keeps a bracketed
+/// paste's content as it arrives: Some only on Windows, for a rule whose `paste` section sets
+/// `key_records_on_windows`. The whole paste goes as key-down records, with no wait for each
+/// character, and keys go as before (MSG-33).
+pub fn key_records_typing(rule: &Rule) -> Option<ConsoleTyping> {
+    key_records_typing_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`key_records_typing`] as on Windows when `windows`, else as on other systems.
+pub fn key_records_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
+    (windows && rule.paste.key_records_on_windows).then_some(ConsoleTyping {
+        per_char: Duration::ZERO,
+        records_above_bmp: false,
+        line_break: None,
+        burst_end_key: None,
+        key_records: true,
     })
 }
 
@@ -368,6 +394,11 @@ pub struct PasteRule {
     /// The CLI can draw the paste in pieces on Windows even without console input settings.
     #[serde(default)]
     check_paste_end_on_windows: bool,
+    /// On Windows the CLI turns on win32-input-mode itself and keeps a bracketed paste's content as
+    /// it arrives, so the whole paste goes as key-down records (MSG-33). A CLI with a `console`
+    /// section types as that section says.
+    #[serde(default)]
+    key_records_on_windows: bool,
     /// What the input shows in place of a long paste.
     #[serde(default)]
     pub placeholders: Vec<PastePlaceholder>,

@@ -83,7 +83,8 @@ command line together. The children never use each other. They may use the layer
 - `lib.rs`: `Rule` and the type of each section, `parse` and the checks. Each section checks
   itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `EditorComposer`, `StatusGlyph`, and the state mechanisms
   that read the screen). `Rule` returns the first problem and names the file. Also `find`, `rules`,
-  the MCP keys and `console_typing`. Every child's public items are re-exported at the crate root.
+  the MCP keys, `console_typing` and `key_records_typing`. Every child's public items are re-exported at the crate
+  root.
 - `wrappers.rs`: `direct_command`, and the two wrappers it reads: Pi's `pi.cmd`, whole as Pi's
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
   on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
@@ -142,7 +143,7 @@ Rust regular expressions.
 | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
-| `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, and visible controls and placeholders for a pasted message |
+| `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, visible controls and placeholders for a pasted message, and whether on Windows the paste goes as key-down records |
 | `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), for `launch` the options a start may hold only with a session ID (`needs_id`), and how the CLI takes a start prompt (`prompt`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just finished, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
@@ -236,6 +237,9 @@ read every rule file, so a release never carries one that fails its checks.
 - `console_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI that reads
   console input records, the wait before submission for each UTF-16 code unit typed, whether
   characters above U+FFFF go as key-down records and the key a line break goes as.
+- `key_records_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI whose rule sets
+  `paste.key_records_on_windows`, the whole paste as key-down records, with no wait for each character; keys go
+  as before (MSG-33).
 - The input, state, sessions and wiring functions listed under each child below.
 - `AGY_PLUGIN_ROOT`, the workspace root in a run's folder that holds its Antigravity plugin, which
   preparation retires with the run and recovery checks to tell a run that used a plugin Facade
