@@ -114,6 +114,11 @@ struct Gateway {
 
 impl Gateway {
     fn start(home: &TestHome, upstream: u16, cap: u64) -> Self {
+        Self::start_with(home, upstream, cap, &[])
+    }
+
+    /// Starts the gateway with the key in its file, and these variables besides.
+    fn start_with(home: &TestHome, upstream: u16, cap: u64, variables: &[(&str, &str)]) -> Self {
         let folder = home.folder();
         let key = folder.join("provider.key");
         std::fs::write(&key, format!("{KEY}\n")).unwrap();
@@ -121,6 +126,8 @@ impl Gateway {
             .command(python())
             .args(["-I", "-B", GATEWAY])
             .env("FACADE_FLOWER_KEY_FILE", &key)
+            .env_remove("FACADE_FLOWER_KEY")
+            .envs(variables.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -389,16 +396,51 @@ fn flower_gateway_stops_at_its_cap_and_at_the_first_rate_limit() {
     assert_eq!(limited.heads.lock().unwrap().len(), 1);
 }
 
+#[test]
+fn flower_gateway_takes_the_key_from_its_variable_before_the_file() {
+    const VARIABLE_KEY: &str = "sk-flower-variable-8e41b07c3a";
+    let home = TestHome::new("flower-gateway-variable");
+    let provider = upstream(vec![stream(&["[DONE]"])]);
+    // The key file holds KEY; the variable's key, with the line end a shell may leave, goes to the
+    // provider instead.
+    let variable = format!("{VARIABLE_KEY}\n");
+    let gateway = Gateway::start_with(
+        &home,
+        provider.port,
+        10,
+        &[("FACADE_FLOWER_KEY", variable.as_str())],
+    );
+    assert_eq!(
+        gateway.post("/seat-001/pi/v1/chat/completions", MODEL).0,
+        200
+    );
+    let lines = gateway.finish();
+    assert!(lines.iter().all(|line| !line.contains(VARIABLE_KEY)));
+    let heads = provider.heads.lock().unwrap().clone();
+    assert_eq!(heads.len(), 1);
+    let head = heads[0].to_ascii_lowercase();
+    assert!(
+        head.contains(&format!(
+            "authorization: bearer {}",
+            VARIABLE_KEY.to_ascii_lowercase()
+        )),
+        "the provider did not get the variable's key"
+    );
+    assert!(!head.contains(&KEY.to_ascii_lowercase()));
+}
+
 /// One run of the suite with test CLIs, its plan's fields replaced by `changes`; returns the
 /// program's output and the results folder.
 fn run_suite(home: &TestHome, changes: Value) -> (std::process::Output, std::path::PathBuf) {
-    run_suite_from(home, changes, test_binaries().facade.parent().unwrap())
+    run_suite_from(home, changes, test_binaries().facade.parent().unwrap(), &[])
 }
 
+/// One run of the suite with the programs in `package`, and these variables besides.
 fn run_suite_from(
     home: &TestHome,
     changes: Value,
     package: &Path,
+    variables: &[(&str, &str)],
 ) -> (std::process::Output, PathBuf) {
     let bins = test_binaries();
     let folder = home.folder();
@@ -433,8 +475,10 @@ fn run_suite_from(
         .arg("--bin-dir")
         .arg(package)
         .env("FACADE_FLOWER_KEY_FILE", &key)
+        .env_remove("FACADE_FLOWER_KEY")
         .env_remove("CARGO")
         .env("FLOWER_OWNER_CONFIG", "must-not-reach-a-seat")
+        .envs(variables.iter().copied())
         .output()
         .unwrap();
     (output, out)
@@ -850,7 +894,8 @@ fn flower_two_sites_stop_both_owned_shares_when_either_guard_fires() {
     }
 }
 
-/// ENG-23: duplicate profiles must still give each native process its own writable state.
+/// ENG-23: duplicate profiles must still give each native process its own writable state, and
+/// the provider key reaches the gateway alone.
 #[test]
 fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
     let home = TestHome::new("flower-state");
@@ -858,16 +903,24 @@ fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
         "type": "fake", "program": test_binaries().fakecli,
         "env": {
             "FAKECLI_STATUS": "1", "FAKECLI_ENV": "${env:HOME}/observed.json",
-            "FAKECLI_ENV_KEYS": "HOME,USERPROFILE,APPDATA,LOCALAPPDATA,ProgramData,TEMP,TMP,TMPDIR,FACADE_HOME,CLAUDE_CONFIG_DIR,CODEX_HOME,OPENCODE_CONFIG,XDG_DATA_HOME,PI_CODING_AGENT_DIR,SystemRoot,ComSpec,PATHEXT,FLOWER_OWNER_CONFIG"
+            "FAKECLI_ENV_KEYS": "HOME,USERPROFILE,APPDATA,LOCALAPPDATA,ProgramData,TEMP,TMP,TMPDIR,FACADE_HOME,CLAUDE_CONFIG_DIR,CODEX_HOME,OPENCODE_CONFIG,XDG_DATA_HOME,PI_CODING_AGENT_DIR,SystemRoot,ComSpec,PATHEXT,FLOWER_OWNER_CONFIG,FACADE_FLOWER_KEY,FACADE_FLOWER_KEY_FILE"
         }
     });
     let root = home.folder().join("flower state");
-    let (output, out) = run_suite(
+    // The key comes in its variable alone: the key file does not exist, so the gateway starts
+    // only if the suite hands it the variable.
+    let missing = home.folder().join("no key file");
+    let (output, out) = run_suite_from(
         &home,
         json!({
             "root": root, "agents": [8], "start_only": true,
             "clis": {"claude": fake, "codex": fake, "opencode": fake, "pi": fake},
         }),
+        test_binaries().facade.parent().unwrap(),
+        &[
+            ("FACADE_FLOWER_KEY", KEY),
+            ("FACADE_FLOWER_KEY_FILE", missing.to_str().unwrap()),
+        ],
     );
     assert!(
         output.status.success(),
@@ -881,7 +934,17 @@ fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
         let stage = root.join("L8/seats").join(format!("seat-{index:03}"));
         let variables: Value =
             serde_json::from_slice(&std::fs::read(stage.join("observed.json")).unwrap()).unwrap();
-        assert_eq!(variables["FLOWER_OWNER_CONFIG"], Value::Null);
+        for passed in [
+            "FACADE_FLOWER_KEY",
+            "FACADE_FLOWER_KEY_FILE",
+            "FLOWER_OWNER_CONFIG",
+        ] {
+            assert_eq!(
+                variables[passed],
+                Value::Null,
+                "{passed} reached seat {index}"
+            );
+        }
         for key in ["HOME", "TEMP", "TMP", "TMPDIR"] {
             let path = Path::new(variables[key].as_str().unwrap());
             assert!(path.starts_with(&stage), "{key}: {variables:#}");
@@ -925,6 +988,35 @@ fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
         home.processes().is_empty(),
         "the run left owned processes behind"
     );
+    // No file of the run holds the key: not its results, not the Facade home, not a seat's.
+    for folder in [&out, &root] {
+        let holding = files_holding(folder, KEY);
+        assert!(holding.is_empty(), "the key is in {holding:?}");
+    }
+}
+
+/// The files under `folder`, at any depth, that hold `needle`.
+fn files_holding(folder: &Path, needle: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_file()
+                && std::fs::read(entry.path()).is_ok_and(|bytes| {
+                    bytes
+                        .windows(needle.len())
+                        .any(|window| window == needle.as_bytes())
+                })
+            {
+                found.push(entry.path());
+            }
+        }
+    }
+    found
 }
 
 /// ENG-23: reject the daily home before a version probe or gateway creates writable state.
@@ -1026,7 +1118,7 @@ fn flower_suite_reports_and_cleans_services_when_host_validation_fails() {
             std::fs::copy(file.path(), conpty.join(file.file_name())).unwrap();
         }
     }
-    let (output, out) = run_suite_from(&home, json!({"start_only": true}), &package);
+    let (output, out) = run_suite_from(&home, json!({"start_only": true}), &package, &[]);
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     let summary: Value =
         serde_json::from_slice(&std::fs::read(out.join("summary.json")).unwrap()).unwrap();

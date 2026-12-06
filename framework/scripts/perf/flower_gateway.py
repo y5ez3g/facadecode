@@ -4,8 +4,9 @@ The controller writes one JSON line with the upstreams, the model and the reques
 a base URL as ANTHROPIC_BASE_URL takes it, `openai` one that ends with its version), then reads
 one JSON line per event from stdout: `ready` with the port, a row per request, and `halt` when the
 round stops at the cap or at a provider's rate limit. `seal` on stdin refuses new requests; the end
-of stdin ends the gateway. Only this process reads the provider key, from the file the variable
-FACADE_FLOWER_KEY_FILE names, and nothing it writes holds the key, a header or a body.
+of stdin ends the gateway. Only this process reads the provider key: from the variable
+FACADE_FLOWER_KEY when it is set, or else from the file the variable FACADE_FLOWER_KEY_FILE names.
+Nothing it writes holds the key, a header or a body.
 """
 
 import datetime
@@ -20,6 +21,7 @@ import threading
 import urllib.parse
 
 
+KEY = "FACADE_FLOWER_KEY"
 KEY_FILE = "FACADE_FLOWER_KEY_FILE"
 ROUTES = {
     "claude": ("anthropic", "messages", "messages/count_tokens", "models"),
@@ -431,6 +433,13 @@ def make_server(config, key, emit):
 
 
 def read_key():
+    # Once set, the variable is the key: empty or invalid, it is refused, not replaced by the file.
+    key = os.environ.get(KEY)
+    if key is not None:
+        key = key.strip()
+        if not valid_key(key):
+            raise StartError("key_variable_invalid")
+        return key
     path = os.environ.get(KEY_FILE)
     if not path:
         raise StartError("key_file_variable_missing")
@@ -439,9 +448,13 @@ def read_key():
             key = source.read(8192).strip()
     except (OSError, ValueError):
         raise StartError("key_file_unreadable") from None
-    if not key or any(not 33 <= ord(char) <= 126 for char in key):
+    if not valid_key(key):
         raise StartError("key_file_invalid")
     return key
+
+
+def valid_key(key):
+    return bool(key) and all(33 <= ord(char) <= 126 for char in key)
 
 
 def main():
