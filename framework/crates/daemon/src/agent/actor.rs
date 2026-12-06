@@ -4434,6 +4434,7 @@ fn read_gate_box(
 #[cfg(test)]
 mod tests {
     mod devin_m121;
+    mod kiro_windows_probe;
     mod m129;
 
     use std::path::Path;
