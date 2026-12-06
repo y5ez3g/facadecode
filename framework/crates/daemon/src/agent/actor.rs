@@ -12725,7 +12725,12 @@ mod tests {
         write_automatic_submission(&mut actor, &mut cli).await;
 
         let before = actor.terminal.written();
-        let retry = actor.typist.paste_rule().unwrap().retry_submit_time();
+        let retry = actor
+            .typist
+            .paste_rule()
+            .unwrap()
+            .retry_submit_time()
+            .unwrap();
         tokio::time::pause();
         tokio::time::advance(retry + Duration::from_millis(10)).await;
         actor.type_next();
@@ -12772,7 +12777,12 @@ mod tests {
                 .original_is_current(&actor.terminal, &reading)
         );
         assert!(!actor.terminal.paste_is_last_composer_write());
-        let retry = actor.typist.paste_rule().unwrap().retry_submit_time();
+        let retry = actor
+            .typist
+            .paste_rule()
+            .unwrap()
+            .retry_submit_time()
+            .unwrap();
         tokio::time::pause();
         tokio::time::advance(retry + Duration::from_millis(10)).await;
         actor.type_next();
