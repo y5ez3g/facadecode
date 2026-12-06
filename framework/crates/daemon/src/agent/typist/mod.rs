@@ -3049,7 +3049,7 @@ impl Typist {
                         .trim_end_matches([' ', '\t'])
                         .ends_with(['\r', '\n']);
             }
-            return self.send_submission(batch, 0);
+            return self.send_submission(batch);
         }
         self.batch = Some(batch);
         // Where someone else's keys go first, the next output or their end looks again.
@@ -3070,9 +3070,8 @@ impl Typist {
         }
     }
 
-    /// MSG-36: the submission key, after a Backspace for each line break earlier ones left.
-    fn send_submission(&mut self, batch: Batch, breaks: usize) -> Step {
-        let mut write = vec![0x7f; breaks];
+    fn send_submission(&mut self, batch: Batch) -> Step {
+        let mut write = Vec::new();
         Key::Enter.write(false, &mut write);
         self.batch = Some(batch);
         crate::gate_for_test("message-enter");
@@ -3158,19 +3157,19 @@ impl Typist {
                 }))
         {
             if batch.draft.is_same(reading) {
-                // An Enter that the CLI took as a line break left a blank row after the draft, with
-                // the caret at its start: Backspaces remove what the Enters added before the next.
-                let breaks = batch
-                    .draft
-                    .added_final_line_breaks(rule, reading, batch.submissions);
                 if retry.is_some_and(|retry| now >= retry)
                     && (restored
-                        || breaks.is_some()
                         || !self.checks_paste_end(rule)
-                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven))
+                        || batch.draft.sees_paste_end(rule, reading, unmeasured_proven)
+                        || (batch.submissions == 1
+                            && batch.draft.added_final_line_breaks(
+                                rule,
+                                reading,
+                                batch.submissions,
+                            ) == Some(1)))
                 {
                     facade_base::perf_count!("typist.retry_submit", 1);
-                    return self.send_submission(batch, breaks.unwrap_or_default());
+                    return self.send_submission(batch);
                 }
             } else if !guarded && !batch.replaced && seen.after_write {
                 let until = now + RESPONSE_GRACE;
@@ -5786,60 +5785,6 @@ mod tests {
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, first + Duration::from_secs(3), ANY);
         assert_eq!(became(&post, number), TYPED);
-    }
-
-    /// MSG-36, MSG-37: an Enter that the CLI took as a line break is removed before the next one.
-    /// Three Enters go at most, the deadline erases the draft with the blank row the last one
-    /// added, and the sender learns that the CLI took Enter as a line break (MSG-54).
-    #[test]
-    fn an_enter_taken_as_a_line_break_is_removed_before_the_next() {
-        let post = test_messages();
-        let mut terminal = Terminal::default();
-        let mut typist = typist_for("fake", &post);
-        let start = Instant::now();
-        let deadline = start + Duration::from_secs(30);
-        let (typing, number) = message(&post, "hello", deadline);
-        typist.deliver(typing);
-        terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut typist, start, ANY);
-        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
-        terminal.step(&mut typist, start, ANY);
-        let mut reading = input(InputState::Draft, Some("hello"));
-        reading.trailing_blank_rows = Some(0);
-        terminal.reading = reading.clone();
-        let mut entered = terminal.submit_draft(&mut typist, start + Duration::from_millis(200));
-        terminal.step(&mut typist, entered, ANY);
-        reading.trailing_blank_rows = Some(1);
-        terminal.reading = reading;
-        let retry = facade_rules::find("fake")
-            .unwrap()
-            .unwrap()
-            .paste
-            .retry_submit_time()
-            .expect("the test CLI's rule sets a retry time");
-        for _ in 0..2 {
-            terminal.step(&mut typist, entered + retry - Duration::from_millis(1), ANY);
-            assert!(terminal.write_all().is_empty());
-            entered += retry;
-            terminal.step(&mut typist, entered, ANY);
-            assert_eq!(terminal.write_all(), b"\x7f\r");
-            terminal.step(&mut typist, entered, ANY);
-            assert_eq!(became(&post, number), PENDING);
-        }
-        terminal.step(&mut typist, entered + retry, ANY);
-        assert!(terminal.write_all().is_empty(), "three Enters at most");
-        terminal.step(&mut typist, deadline, ANY);
-        assert_eq!(terminal.write_all(), vec![0x7f; "hello ".len() + 1]);
-        terminal.reading = input(InputState::Usable, None);
-        terminal.step(&mut typist, deadline + Duration::from_millis(20), ANY);
-        let delivery = post.message(&format!("m{number}")).expect("kept").delivery;
-        assert_eq!(
-            (delivery.reason, delivery.seen),
-            (
-                Some(DeliveryFailure::SubmissionUnconfirmed),
-                Some(DeliverySeen::LineBreak)
-            )
-        );
     }
 
     /// MSG-35, MSG-36, MSG-37: after Enter the draft shows a blank row that the reading cannot
