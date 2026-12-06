@@ -267,8 +267,8 @@ pub fn parse(text: &str, shown: &str) -> Result<Settings, Vec<String>> {
     }
 }
 
-/// The names of `names`, each trimmed; each one that is not a string, is only spaces, or reads as
-/// a number or an address (LIFE-9) is a problem placed by `place`.
+/// The names of `names`, each trimmed; each one that is not a string, or is only spaces, is a
+/// problem placed by `place`.
 fn read_names<'a>(
     names: Vec<Node>,
     place: &impl Fn(usize) -> SourceLocation<'a>,
@@ -278,10 +278,7 @@ fn read_names<'a>(
     for (index, name) in names.into_iter().enumerate() {
         match name.json {
             Json::String(text) if !text.chars().all(is_space) => {
-                match crate::address::selector::refused_name(&text) {
-                    Some(refused) => problems.push(format!("{}: {refused}", place(name.at))),
-                    None => kept.push(text.trim_matches(is_space).to_owned()),
-                }
+                kept.push(text.trim_matches(is_space).to_owned());
             }
             Json::String(_) => problems.push(format!(
                 "{}: The name at position {} must not be empty or contain only whitespace",
@@ -822,24 +819,6 @@ mod tests {
                 format!("{FILE}:1:19: names must be an array of strings; received 3"),
                 format!(
                     "{FILE}:1:22: The name at position 3 must not be empty or contain only whitespace"
-                )
-            ]
-        );
-        // LIFE-9: a name that reads as a number or an address, as a start or rename refuses it
-        assert_eq!(
-            said(r#"{"names": ["c1x", "c1", " #a5 ", "5", "Nova@gpu", "cat"]}"#),
-            [
-                format!(
-                    "{FILE}:1:19: Facade Framework treats c1 as a number or an address. Choose a different name"
-                ),
-                format!(
-                    "{FILE}:1:25: Facade Framework treats #a5 as a number or an address. Choose a different name"
-                ),
-                format!(
-                    "{FILE}:1:34: Facade Framework treats 5 as a number or an address. Choose a different name"
-                ),
-                format!(
-                    "{FILE}:1:39: Facade Framework treats Nova@gpu as a number or an address. Choose a different name"
                 )
             ]
         );
