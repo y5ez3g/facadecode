@@ -283,7 +283,9 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         "the flower homes need a new or empty folder"
     );
     fs::create_dir_all(&root)?;
-    let root = root.canonicalize()?;
+    // Every seat path starts here. Windows spells it without the `\\?\` prefix, as a login's
+    // own paths are, so that a path a CLI joins with `/` still names a file.
+    let root = facade_base::files::real_path(&root)?;
     environment::check_root(&root)?;
     let millis = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let id = format!("flower-{millis:x}-{:x}", std::process::id());
@@ -1751,6 +1753,8 @@ mod tests {
             "../../../../../scripts/perf/flower-sites.example.json"
         ))
         .unwrap();
+        // The example's two sites are Linux machines: its paths are absolute on Unix only.
+        #[cfg(unix)]
         plan.validate().unwrap();
         plan.hour_observation = true;
         assert_eq!(

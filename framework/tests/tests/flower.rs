@@ -834,7 +834,8 @@ fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
         stdout(&output),
         stderr(&output)
     );
-    let root = root.canonicalize().unwrap();
+    // The suite spells its paths as facade_base::files::real_path does: on Windows without `\\?\`.
+    let root = facade_base::files::real_path(&root).unwrap();
     for index in 1..=8 {
         let stage = root.join("L8/seats").join(format!("seat-{index:03}"));
         let variables: Value =
@@ -846,8 +847,7 @@ fn flower_suite_isolates_each_seats_profile_and_temporary_paths() {
         }
         let expected = root.join("L8/home");
         assert_eq!(
-            Path::new(variables["FACADE_HOME"].as_str().unwrap())
-                .canonicalize()
+            facade_base::files::real_path(Path::new(variables["FACADE_HOME"].as_str().unwrap()))
                 .unwrap(),
             expected
         );
