@@ -3660,6 +3660,91 @@ fn grok_stable_reads_its_square_box() {
     }
 }
 
+/// MSG-53. A reading does not change with the width. Grok Build ends its lower rule with its label
+/// and one dash; where the box is too narrow for the label, it cuts the label and ends it with `…`
+/// right before that dash, as 1.0.104 does 25 columns wide on Windows. The recorded screen reads
+/// usable, and so does the same screen narrower, each row cut to the width and the box drawn for
+/// it, rounded or square, down to a label cut to `…` alone. Its footer stays under the box, so a box
+/// without a lower rule does not read as an open one. In place of the lower rule, a row that is no
+/// lower rule leaves the input unread: a rule without a label, text ending in `…`, a cut rule
+/// without its corner, and a rule set in further.
+#[test]
+fn msg_53_grok_reads_its_box_whose_label_is_cut_at_any_width() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let recorded = screen_of("grok", "grok-1.0.104-windows/idle-25-cols");
+    let mut screens = vec![(
+        "the recorded screen".to_string(),
+        recorded.clone(),
+        InputState::Usable,
+    )];
+
+    // The box spans all but two columns on each side, and the label keeps what fits before `…─`:
+    // up to a word, up to a space, or nothing.
+    let label = "Grok 4.5 (high) · always-approve";
+    for [upper_left, upper_right, lower_left, lower_right, prompt] in
+        [["╭", "╮", "╰", "╯", "❯"], ["┌", "┐", "└", "┘", ">"]]
+    {
+        for cols in [20, 16, 15, 12, 10] {
+            let mut screen = recorded.clone();
+            screen["cols"] = cols.into();
+            for row in screen["rows"].as_array_mut().unwrap() {
+                let text: String = row["cells"].as_str().unwrap().chars().take(cols).collect();
+                *row = serde_json::json!({ "cells": text });
+            }
+            let cut: String = label.chars().take(cols - 10).collect();
+            let lower = format!("  {lower_left}─ {cut}…─{lower_right}");
+            screen["rows"][35] = serde_json::json!({
+                "cells": format!("  {upper_left}{}{upper_right}", "─".repeat(cols - 6))
+            });
+            screen["rows"][36] = serde_json::json!({
+                "cells": format!("  │ {prompt}{}│", " ".repeat(cols - 8))
+            });
+            screen["rows"][37] = serde_json::json!({ "cells": lower.as_str() });
+            screens.push((
+                format!("{cols} columns, {lower:?}"),
+                screen,
+                InputState::Usable,
+            ));
+        }
+    }
+
+    for row in [
+        "  ╰───────────────────╯",
+        "  data, e.g., prompts,…",
+        "  ╰─ Grok 4.5 (high)…─",
+        "    ╰─ paste again…─╯",
+    ] {
+        let mut screen = recorded.clone();
+        screen["rows"][37] = serde_json::json!({ "cells": row });
+        screens.push((format!("25 columns, {row:?}"), screen, InputState::Unknown));
+    }
+
+    let wrong: Vec<String> = screens
+        .iter()
+        .filter_map(|(name, screen, expected)| {
+            let reading = read_box(rule, &view_of(screen));
+            let cursor = reading.line.as_ref().map(|line| line.cursor);
+            let right = reading.info.state == *expected
+                && (*expected != InputState::Usable || cursor == Some((6, 36)));
+            (!right).then(|| {
+                format!(
+                    "{name}: {} at {cursor:?} ({}), expected {}",
+                    reading.info.state.as_str(),
+                    reading.info.evidence,
+                    expected.as_str()
+                )
+            })
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} screens read wrong:\n{}",
+        wrong.len(),
+        screens.len(),
+        wrong.join("\n")
+    );
+}
+
 /// A paste taller than the box scrolls; the scrollbar's thumb in the box's right margin says the
 /// draft's start is out of sight, so only its end has to match the message.
 #[test]

@@ -17,7 +17,7 @@
 		"alternate_prompt": ">",
 		"gap": " ",
 		"upper": "^  [╭┌]─+[╮┐] *$",
-		"lower": "^  [╰└]─+ .+ ─[╯┘] *$",
+		"lower": "^  [╰└]─+ (?:.+ |.*…)─[╯┘] *$",
 		"scrolled": { "position": "scrollbar", "thumb": ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"], "inset": 2 },
 		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$"],
 		"menus": [
