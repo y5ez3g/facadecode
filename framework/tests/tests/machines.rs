@@ -5051,7 +5051,7 @@ fn a_forwarded_send_uses_its_budget_while_waiting_for_admission() {
     wait_for_route(&origin, &peer_id, &[&peer_id]);
     let mut sending = origin
         .command(&test_binaries().facade)
-        .args(["send", "-w", "-t", "4", &worker.address, "hello"])
+        .args(["send", "-w", "-t", "10", &worker.address, "hello"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

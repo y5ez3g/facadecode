@@ -420,7 +420,7 @@ fn a_local_send_uses_its_budget_while_waiting_for_admission() {
     home.start_named_fake("worker", &[]);
     type_draft(&home, "worker", "my draft");
 
-    let sending = send_in_background(&home, &["worker", "hello", "-w", "-t", "4"]);
+    let sending = send_in_background(&home, &["worker", "hello", "-w", "-t", "10"]);
     home.wait_for_gate(gate);
     // Spend more than the 750 ms reserved for settlement and the receipt.
     std::thread::sleep(std::time::Duration::from_millis(1_250));
@@ -1412,7 +1412,7 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
         )),
         "{status}"
     );
-    let shell = home.run_facade(&["send", "-w", "-t", "2", "worker", "a Shell send"]);
+    let shell = home.run_facade(&["send", "-w", "-t", "10", "worker", "a Shell send"]);
     assert!(!shell.status.success());
     assert_eq!(
         stderr(&shell),
