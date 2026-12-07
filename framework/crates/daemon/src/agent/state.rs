@@ -96,6 +96,41 @@ pub(crate) struct StateReading {
     pub(crate) wake: Option<Instant>,
 }
 
+/// MSG-48: how long a published Idle or Just finished outlasts a reading that fell to Unknown.
+const UNKNOWN_HOLD: Duration = Duration::from_secs(2);
+
+/// MSG-48: the published state of a CLI that clears its screen to exit, or stops drawing a state
+/// for a moment, stays Idle or Just finished for up to two seconds. Only what the actor publishes
+/// changes; it decides everything else from the reading.
+#[derive(Debug, Default)]
+pub(crate) struct UnknownHold {
+    /// When the reading fell from the published Idle or Just finished to Unknown.
+    since: Option<Instant>,
+}
+
+impl UnknownHold {
+    /// When the published state stays in place of `reading`, the time it stops staying; `None`
+    /// publishes `reading`.
+    pub(crate) fn until(
+        &mut self,
+        now: Instant,
+        published: ManagedAgentState,
+        reading: ManagedAgentState,
+    ) -> Option<Instant> {
+        let holds = reading == ManagedAgentState::Unknown
+            && matches!(
+                published,
+                ManagedAgentState::Idle | ManagedAgentState::JustDone
+            );
+        if !holds {
+            self.since = None;
+            return None;
+        }
+        let ends = *self.since.get_or_insert(now) + UNKNOWN_HOLD;
+        (now < ends).then_some(ends)
+    }
+}
+
 /// Evidence, run lifecycle, turn progress and tool connection for one agent.
 pub(crate) struct StateTracker {
     rule: Option<&'static Rule>,
@@ -1071,6 +1106,119 @@ mod tests {
             reason,
             stopped_by: None,
         })
+    }
+
+    /// MSG-48: once Idle or Just finished is published, an Unknown reading, as when a CLI clears
+    /// its screen to exit, is published as the earlier state for two seconds, then as Unknown. A
+    /// reading of any other state ends the hold; the next Unknown reading holds from its own start.
+    #[test]
+    fn msg_48_idle_or_just_done_outlasts_an_unknown_reading_by_two_seconds() {
+        use ManagedAgentState::{Idle, JustDone, Unknown};
+        let now = Instant::now();
+        for shown in [Idle, JustDone] {
+            let mut hold = UnknownHold::default();
+            let ends = now + UNKNOWN_HOLD;
+            assert_eq!(hold.until(now, shown, Unknown), Some(ends), "{shown:?}");
+            let almost = ends - Duration::from_millis(100);
+            assert_eq!(hold.until(almost, shown, Unknown), Some(ends), "{shown:?}");
+            assert_eq!(
+                hold.until(ends, shown, Unknown),
+                None,
+                "{shown:?}: two seconds"
+            );
+            assert_eq!(
+                hold.until(ends, Unknown, Unknown),
+                None,
+                "{shown:?}: published"
+            );
+
+            let later = ends + Duration::from_secs(5);
+            assert_eq!(
+                hold.until(later, Unknown, shown),
+                None,
+                "{shown:?}: reads again"
+            );
+            assert_eq!(
+                hold.until(later, shown, Unknown),
+                Some(later + UNKNOWN_HOLD),
+                "{shown:?}"
+            );
+            let read = later + Duration::from_secs(1);
+            assert_eq!(
+                hold.until(read, shown, shown),
+                None,
+                "{shown:?}: reads again"
+            );
+            let again = read + Duration::from_millis(500);
+            assert_eq!(
+                hold.until(again, shown, Unknown),
+                Some(again + UNKNOWN_HOLD),
+                "{shown:?}: a new hold"
+            );
+        }
+    }
+
+    /// MSG-48: an Unknown reading after any state but Idle or Just finished, as while a CLI
+    /// starts or waits for the person, is published at once, and the hold never stands in for a
+    /// reading other than Unknown.
+    #[test]
+    fn msg_48_an_unknown_reading_after_any_other_state_is_published_at_once() {
+        use ManagedAgentState::*;
+        let now = Instant::now();
+        let mut hold = UnknownHold::default();
+        for shown in [Starting, Working, WaitingForYou, Error, Unknown, Ended] {
+            assert_eq!(hold.until(now, shown, Unknown), None, "{shown:?}");
+        }
+        for shown in [Idle, JustDone] {
+            for reading in [
+                Starting,
+                Working,
+                JustDone,
+                Idle,
+                WaitingForYou,
+                Error,
+                Ended,
+            ] {
+                assert_eq!(
+                    hold.until(now, shown, reading),
+                    None,
+                    "{shown:?}, {reading:?}"
+                );
+            }
+        }
+    }
+
+    /// MSG-48, START-44: a starting CLI publishes each reading as it is. Until its screen shows a
+    /// state its rule recognizes, an unrecognized screen reads Starting and then the not-ready
+    /// Error, never Unknown, so nothing is held; only a later Unknown is.
+    #[test]
+    fn msg_48_a_starting_cli_publishes_each_reading_as_it_is() {
+        use ManagedAgentState::{Error, Idle, Starting, Unknown};
+        let now = Instant::now();
+        let mut muse = tracker(Some("muse"), now);
+        let mut hold = UnknownHold::default();
+        let mut published = Starting;
+        let mut publish = |tracker: &mut StateTracker, at: Instant| {
+            let reading = tracker.read(at, Viewing::Unwatched).state;
+            if hold.until(at, published, reading).is_none() {
+                published = reading;
+            }
+            (published, reading)
+        };
+        muse.evidence.observe(None);
+        assert_eq!(publish(&mut muse, now), (Starting, Starting));
+        let late = now + START_TIMEOUT;
+        assert_eq!(publish(&mut muse, late), (Error, Error), "not ready");
+        muse.evidence.observe(Some(ScreenState::Idle));
+        assert_eq!(publish(&mut muse, late), (Idle, Idle));
+        muse.evidence.observe(None);
+        assert_eq!(
+            publish(&mut muse, late),
+            (Idle, Unknown),
+            "held once Idle showed"
+        );
+        let past = late + UNKNOWN_HOLD;
+        assert_eq!(publish(&mut muse, past), (Unknown, Unknown));
     }
 
     #[test]

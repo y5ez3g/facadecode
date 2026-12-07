@@ -42,7 +42,7 @@ use super::person::{
 use super::readiness::{Press, Readiness, StartView};
 use super::screen::LoggedScreen;
 use super::startup_diagnostic::StartupDiagnostic;
-use super::state::{Kept, StateTracker, Viewing, keep};
+use super::state::{Kept, StateTracker, UnknownHold, Viewing, keep};
 use super::terminal::{
     CheckedInput, DeliveryInput, InputWrite, MAX_READ_BYTES, ProbeKey, Terminal, TerminalEvent,
     TerminalWait, WriteFenceAction,
@@ -211,6 +211,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         keeping: None,
         state_changed: false,
         state_at: None,
+        unknown_hold: UnknownHold::default(),
         startup_at: None,
         start_process: state.process,
         start_slot: state.start_slot,
@@ -558,6 +559,8 @@ struct Actor {
     deliveries: DeliveryHandle,
     /// When to read the state again though nothing changed.
     state_at: Option<Instant>,
+    /// MSG-48: keeps a published Idle or Just finished while the reading is Unknown for a moment.
+    unknown_hold: UnknownHold,
     /// Next sample or deadline while the CLI or its relay starts.
     startup_at: Option<Instant>,
     start_process: Option<ProcessIdentity>,
@@ -4265,6 +4268,13 @@ impl Actor {
         if self.process == ProcessState::Ended {
             info.process = self.process;
             info.exit.clone_from(&self.exit);
+        }
+        // MSG-48: what clients see stays Idle or Just finished while the reading is Unknown for
+        // less than two seconds, as when a CLI clears its screen to exit. Everything above went by
+        // the reading itself.
+        if let Some(ends) = self.unknown_hold.until(now, info.state, reading.state) {
+            (reading.state, reading.detail) = (info.state, info.state_detail.clone());
+            self.state_at = Some(self.state_at.map_or(ends, |at| at.min(ends)));
         }
         let same = info.state == reading.state
             && info.state_detail == reading.detail

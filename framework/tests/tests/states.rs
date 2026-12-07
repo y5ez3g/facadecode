@@ -513,6 +513,116 @@ fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
     );
 }
 
+/// Starts the test CLI drawn as Grok Build, whose screen Grok Build's rule reads, as agent `name`,
+/// with every other CLI off, and waits until it is idle. Returns the agent's ID.
+fn start_drawn_as_grok(home: &TestHome, name: &str) -> String {
+    let clis: facade_scenarios::serde_json::Map<_, _> = facade_rules::rules()
+        .unwrap()
+        .iter()
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    let mut settings = json!({ "clis": clis });
+    settings["clis"]["grok"] = json!({
+        "type": "grok", "program": test_binaries().fakecli,
+        "env": { "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" },
+    });
+    std::fs::create_dir_all(&home.path).unwrap();
+    std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
+    home.run_facade_ok(&["start", "-d", "--name", name, "grok"]);
+    reaches(home, name, "idle")["reference"]["agent_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The records of agent `id` that the agents topic publishes to an editor from now on, each time
+/// the returned closure is called.
+fn watch_records(home: &TestHome, id: String) -> impl Fn() -> Vec<Value> {
+    let mut editor = DaemonTestClient::open(home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    move || {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == id)
+            .collect()
+    }
+}
+
+/// MSG-48: a CLI that clears its screen and exits within two seconds, as Grok Build does on
+/// /exit, shows Idle until it ended, never Unknown.
+#[test]
+fn msg_48_a_cli_that_clears_its_screen_to_exit_shows_no_unknown() {
+    let home = TestHome::new("vanish");
+    let id = start_drawn_as_grok(&home, "w1");
+    let published = watch_records(&home, id);
+    let term = attach(&home, "w1");
+    term.send(b"/fake vanish 800\r");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published()
+            .iter()
+            .any(|record| record["state"] == "ended")),
+        "{:?}",
+        published()
+    );
+    let records = published();
+    assert!(
+        records
+            .iter()
+            .all(|record| record["state"] != "unknown" && record["state"] != "error"),
+        "{records:?}"
+    );
+    assert_eq!(
+        records.last().unwrap()["state_detail"],
+        json!({ "how": "normal" }),
+        "{records:?}"
+    );
+}
+
+/// MSG-48: a screen that stays unrecognized for more than two seconds after Idle is Unknown, two
+/// seconds after it was cleared.
+#[test]
+fn msg_48_a_screen_unreadable_for_over_two_seconds_is_unknown() {
+    let home = TestHome::new("blank");
+    let id = start_drawn_as_grok(&home, "w1");
+    let published = watch_records(&home, id);
+    let term = attach(&home, "w1");
+    let cleared = Instant::now();
+    term.send(b"/fake vanish 6000\r");
+    let unknown = || {
+        published()
+            .into_iter()
+            .find(|record| record["state"] == "unknown")
+    };
+    assert!(
+        wait_until(secs(5), || unknown().is_some()),
+        "{:?}",
+        published()
+    );
+    let held = cleared.elapsed();
+    assert!(held >= secs(1) + secs(1) / 2, "Unknown after {held:?}");
+    assert_eq!(
+        unknown().unwrap()["state_detail"],
+        json!({ "reason": "unrecognized" })
+    );
+    let records = published();
+    let first = records
+        .iter()
+        .position(|record| record["state"] == "unknown")
+        .unwrap();
+    assert!(
+        records[..first]
+            .iter()
+            .all(|record| record["state"] == "idle"),
+        "{records:?}"
+    );
+}
+
 /// The agent's CLI record once its last input is `text`.
 fn said(home: &TestHome, name: &str, text: &str) -> Value {
     let mut agent = Value::Null;

@@ -133,6 +133,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     A dedicated Shell viewer signals the watched run's terminal exit independently of queued screen changes.
     Inspect includes the authenticated client kind and source machine of shell and editor viewers.
   - A CLI waiting for the person or reporting an error is published at once; other changes of the record within 200 ms go out together.
+  - The actor publishes the state through `UnknownHold` (MSG-48). Startup and the title glyph go by
+    the reading itself, and delivery by the input. What decides from the published record, such as
+    notices, viewers and session-name following, looks for `Starting`, `Working`, `WaitingForYou`,
+    `Error`, a change from `Working` or a first input; the hold neither shows, makes nor hides
+    any of them.
   - If a configured Facade Framework server fails to connect by the managed run's startup deadline, the
     actor logs the configuration path supplied when the run was prepared.
   - At most `MAX_INPUT_BYTES` (1 MiB) of input waits, counted as the CLI's terminal takes it.
@@ -221,6 +226,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     `Working` and retains any unseen completion. Next come `JustDone`, the brief `Working` hold,
     `Starting`, `Idle`, a failed start (`Error`), and `Unknown`.
   - A recognized input interaction supplies its wait kind when known. Other input interactions use `unknown`.
+  - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls
+    from it to `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the
+    actor publishes.
   - When no earlier state wins, work that stops reads `Working` for one more second. A turn
     someone asked for that ends unwatched records a completion until a terminal shows the agent.
   - Under `background_report`, a `working` report with matching words becomes idle evidence.

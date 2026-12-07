@@ -111,7 +111,9 @@
 //! supply the program through `FAKECLI_MCP`.
 //! `/fake mcp stop` ends the server while the CLI goes on, and `/fake mcp restart` then starts it
 //! again, as Grok Build replaces its first connection. `FAKECLI_MCP_DELAY_MS` starts it that
-//! long after the CLI's start, as a server that starts slowly does.
+//! long after the CLI's start, as a server that starts slowly does. `/fake vanish <ms>`, with or
+//! without status reports, clears the screen and ends with code 0 that many milliseconds later,
+//! as a CLI that clears its screen on /exit does.
 //!
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
@@ -944,6 +946,14 @@ impl FakeCli {
         }
         if let Some(question) = first.trim().strip_prefix("/fake menu ") {
             self.menu = Some(question.to_string());
+            return;
+        }
+        if let Some(ms) = first.trim().strip_prefix("/fake vanish ") {
+            let mut out = std::io::stdout();
+            let _ = out.write_all(b"\x1b[2J\x1b[H");
+            let _ = out.flush();
+            std::thread::sleep(Duration::from_millis(ms.trim().parse().unwrap_or(0)));
+            self.exit = Some(0);
             return;
         }
         if first.trim() == "/fake mcp stop"
