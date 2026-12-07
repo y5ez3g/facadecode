@@ -235,8 +235,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     `Giving this request a little extra thought` title and `Dismiss and keep waiting` option
     across both terminal wrapping and continuation rows.
     The model line is the footer row where ` · ` leads from the model to the folder. In a narrow
-    window Codex wraps the footer, and that row can end anywhere after the dot, also right at it,
-    after a drive letter or after the letter's colon, with the folder on the next row.
+    window Codex wraps the footer, and that row can end right at the dot, after a drive letter or
+    after the letter's colon. `wrapped_model_line` takes such a row only with the next row going on
+    with the folder: a drive, `~` or `/` after the dot, the backslash after the colon, or the colon
+    and backslash after the letter. Text that only ends in a dot or a letter is no model line.
     A wrapped footer can end with a shortcuts row that may include aligned status, the
     `tab to queue message` hint, or a standalone warning count ending in `f2 to view` with at least
     20 leading spaces. When a draft hides the hint, a colored model label identifies the

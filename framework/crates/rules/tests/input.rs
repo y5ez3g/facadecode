@@ -625,12 +625,23 @@ fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
                 }
             }
         }
-        // Made, not recorded: text under the input that has a dot but is no footer.
+        // Made, not recorded: text under the input that has a dot but is no footer. A row that
+        // ends at the dot or after a letter is a model line only where the folder goes on below
+        // it, and the row over a model line is blank.
         for text in [
             &["  Choose red · green"][..],
             &["  3 files changed · Review them"],
+            &["  Pick a color ·"],
+            &["  enter select ·", "  esc back"],
+            &["  Total · 3"],
+            &["  Total · 3", "  :\\work"],
+            &["  Pick · AB"],
+            &["  Pick · AB", "  \\work"],
+            &["  Pick · AB", "  :\\work"],
+            &["  Pick · C", "  \\work"],
+            &["  see below", "  Pick a color ·", "  /work"],
             &["  Pick a color ·", "done", "done"],
-            &["Pick a color ·"],
+            &["Pick a color ·", "  /work"],
         ] {
             let read = read_box_for_typing(&rule.input, &screen(cols, "", text), true);
             if read.info.state != InputState::Unknown {

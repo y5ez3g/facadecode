@@ -2176,7 +2176,14 @@ impl<'a> Screen<'a> {
         let Some(bottom) = (0..self.height()).rev().find(|&y| !self.blank(y)) else {
             return missing_model();
         };
-        let model_at = |y: usize| y >= 2 && rule.model_line.is_match(&self.lines[y]);
+        let wraps_at = |y: usize| {
+            let rows = rule.wrapped_model_line.as_ref().zip(self.lines.get(y + 1));
+            rows.is_some_and(|(pattern, next)| {
+                pattern.is_match(&format!("{}\n{next}", self.lines[y].trim_end()))
+            })
+        };
+        let model_at =
+            |y: usize| y >= 2 && (rule.model_line.is_match(&self.lines[y]) || wraps_at(y));
         let model = [Some(bottom), bottom.checked_sub(1)]
             .into_iter()
             .flatten()

@@ -710,6 +710,10 @@ pub struct Prompt {
     #[serde(default)]
     pub alternate_prompt: Option<String>,
     pub model_line: Pattern,
+    /// A model line that a narrow window ends before the folder, matched against that row, its
+    /// final blanks left out, a line feed and the row below it, where the folder goes on.
+    #[serde(default)]
+    pub wrapped_model_line: Option<Pattern>,
     /// A bottom hint that can follow several indented rows of the model footer.
     #[serde(default)]
     pub wrapped_footer_hint: Option<Pattern>,
