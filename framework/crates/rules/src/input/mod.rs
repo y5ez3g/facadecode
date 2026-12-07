@@ -2112,7 +2112,7 @@ impl<'a> Screen<'a> {
             }
         }
         // MSG-56: the rows under the cursor's row that each show one of the CLI's suggestions, down
-        // to the lower rule, as Muse Code's for a command, are no part of the draft.
+        // to the lower rule, are no part of the draft.
         let end = match &frame.suggestion {
             Some(suggestion) => (cursor_row + 1..lower)
                 .find(|&y| {
@@ -2637,8 +2637,8 @@ impl<'a> Screen<'a> {
         // after text that is not, is no part of the draft.
         if let Some(row) = cursor_line {
             lines[row] = without_prediction(lines[row], column);
-            // A rule can also describe one drawn in the typed text's own style, after a command
-            // that starts the draft.
+            // A rule can also describe a command's argument hint drawn in the typed text's own
+            // style, after that command at the start of the draft.
             if row == 0
                 && let Some(hint) = &rail.argument_hint
             {

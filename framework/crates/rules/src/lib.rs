@@ -665,8 +665,8 @@ pub struct Frame {
     /// A native menu can leave the input frame intact after removing its drawn cursor.
     #[serde(default)]
     pub(crate) menus_overlay_frame: bool,
-    /// A row of the CLI's suggestions for what is typed, after the input's margin, as Muse Code's
-    /// `/usage  Show session usage` under the draft inside its frame. The draft ends above the rows
+    /// A row of the CLI's suggestions for what is typed, after the input's margin, such as a
+    /// command and its description under the draft inside its frame. The draft ends above the rows
     /// under the cursor's row that match it down to the lower rule (MSG-56).
     #[serde(default)]
     pub(crate) suggestion: Option<Pattern>,
