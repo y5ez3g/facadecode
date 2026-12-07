@@ -106,9 +106,46 @@ const UNKNOWN_HOLD: Duration = Duration::from_secs(2);
 pub(crate) struct UnknownHold {
     /// When the reading fell from the published Idle or Just finished to Unknown.
     since: Option<Instant>,
+    /// The run whose last input came from a person's keys in an attached terminal.
+    person_keys: Option<u64>,
 }
 
+/// A state and its detail as the record publishes them.
+pub(crate) type Published<'a> = (ManagedAgentState, &'a Option<StateDetail>);
+
 impl UnknownHold {
+    /// A person's keys from an attached terminal reached the CLI of run `run`.
+    pub(crate) fn person_typed(&mut self, run: u64) {
+        self.person_keys = Some(run);
+    }
+
+    /// Facade typed into the CLI.
+    pub(crate) fn facade_typed(&mut self) {
+        self.person_keys = None;
+    }
+
+    /// The state and detail that stay published in place of `reading` in run `run`, and when they
+    /// stop staying; `None` publishes `reading`. The state compared is the one `recorded`. After a
+    /// person's keys in this run, until Facade types, the one last `sent` to clients counts too,
+    /// so that a state recorded since and not yet sent, such as Working reported for an exit
+    /// command, does not end the hold.
+    pub(crate) fn stays(
+        &mut self,
+        now: Instant,
+        run: u64,
+        recorded: Published,
+        sent: Published,
+        reading: ManagedAgentState,
+    ) -> Option<(Instant, ManagedAgentState, Option<StateDetail>)> {
+        let (state, detail) = if !holds_over(recorded.0) && self.person_keys == Some(run) {
+            sent
+        } else {
+            recorded
+        };
+        let ends = self.until(now, state, reading)?;
+        Some((ends, state, detail.clone()))
+    }
+
     /// When the published state stays in place of `reading`, the time it stops staying; `None`
     /// publishes `reading`.
     pub(crate) fn until(
@@ -117,18 +154,18 @@ impl UnknownHold {
         published: ManagedAgentState,
         reading: ManagedAgentState,
     ) -> Option<Instant> {
-        let holds = reading == ManagedAgentState::Unknown
-            && matches!(
-                published,
-                ManagedAgentState::Idle | ManagedAgentState::JustDone
-            );
-        if !holds {
+        if reading != ManagedAgentState::Unknown || !holds_over(published) {
             self.since = None;
             return None;
         }
         let ends = *self.since.get_or_insert(now) + UNKNOWN_HOLD;
         (now < ends).then_some(ends)
     }
+}
+
+/// MSG-48: whether a published `state` stays in place of an Unknown reading.
+fn holds_over(state: ManagedAgentState) -> bool {
+    matches!(state, ManagedAgentState::Idle | ManagedAgentState::JustDone)
 }
 
 /// Evidence, run lifecycle, turn progress and tool connection for one agent.
@@ -1156,6 +1193,59 @@ mod tests {
                 "{shown:?}: a new hold"
             );
         }
+    }
+
+    /// MSG-48: after a person's keys in a run, until Facade types or a new run starts, the state
+    /// last sent to clients counts too: an Unknown reading after a Working recorded and not yet
+    /// sent stays the Idle or Just finished last sent. A recorded Idle or Just finished stays as
+    /// before, and a Working last sent does not stay.
+    #[test]
+    fn msg_48_after_a_persons_keys_the_state_last_sent_counts_too() {
+        use ManagedAgentState::{Idle, JustDone, Unknown, Working};
+        let now = Instant::now();
+        let ends = now + UNKNOWN_HOLD;
+        let none = None;
+        let shown = Some(StateDetail {
+            text: Some("sent".into()),
+            ..Default::default()
+        });
+        let mut wrong = Vec::new();
+        for sent in [Idle, JustDone] {
+            let mut hold = UnknownHold::default();
+            let mut check =
+                |hold: &mut UnknownHold,
+                 run: u64,
+                 recorded: Published,
+                 expected: Option<(Instant, ManagedAgentState, Option<StateDetail>)>,
+                 case: &str| {
+                    let got = hold.stays(now, run, recorded, (sent, &shown), Unknown);
+                    if got != expected {
+                        wrong.push(format!("{sent:?}, {case}: {got:?}"));
+                    }
+                };
+            check(&mut hold, 1, (Working, &none), None, "no keys");
+            hold.person_typed(1);
+            let kept = Some((ends, sent, shown.clone()));
+            check(&mut hold, 1, (Working, &none), kept, "keys");
+            check(
+                &mut hold,
+                1,
+                (Idle, &none),
+                Some((ends, Idle, None)),
+                "Idle recorded",
+            );
+            check(&mut hold, 2, (Working, &none), None, "a new run");
+            hold.person_typed(1);
+            hold.facade_typed();
+            check(&mut hold, 1, (Working, &none), None, "Facade typed");
+        }
+        let mut hold = UnknownHold::default();
+        hold.person_typed(1);
+        let working = hold.stays(now, 1, (Working, &none), (Working, &shown), Unknown);
+        if working.is_some() {
+            wrong.push(format!("Working sent: {working:?}"));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// MSG-48: an Unknown reading after any state but Idle or Just finished, as while a CLI

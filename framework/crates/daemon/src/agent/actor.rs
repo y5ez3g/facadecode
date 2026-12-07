@@ -3041,6 +3041,9 @@ impl Actor {
         let mut step = self
             .typist
             .step(now, written, queued, modes, writes, &observe);
+        if !step.write.is_empty() {
+            self.unknown_hold.facade_typed();
+        }
         self.log_failed_deliveries();
         let still_probing = self.typist.probing();
         if still_probing && !step.write.is_empty() {
@@ -3584,6 +3587,7 @@ impl Actor {
     /// The person's keys. An Enter that may submit the input waits, with the keys after it, until
     /// the input can be read; a CLI without a rule has no input to read.
     fn take_keys(&mut self, came: Instant, mut keys: Vec<u8>, startup_menu_keys: bool) {
+        self.unknown_hold.person_typed(self.run);
         self.typist.note_reveal_input();
         let PersonInput {
             edits,
@@ -4269,6 +4273,7 @@ impl Actor {
         let said = self.state.said_line().cloned();
         let prompt_waiting = self.start_prompt_waiting();
         let mut record = self.links.shared.record.lock().unwrap();
+        let record = &mut *record;
         record.observed_end = self.observed_end && self.process == ProcessState::Ended;
         let info = &mut record.info;
         if self.process == ProcessState::Ended {
@@ -4278,8 +4283,14 @@ impl Actor {
         // MSG-48: what clients see stays Idle or Just finished while the reading is Unknown for
         // less than two seconds, as when a CLI clears its screen to exit. Everything above went by
         // the reading itself.
-        if let Some(ends) = self.unknown_hold.until(now, info.state, reading.state) {
-            (reading.state, reading.detail) = (info.state, info.state_detail.clone());
+        if let Some((ends, state, detail)) = self.unknown_hold.stays(
+            now,
+            self.run,
+            (info.state, &info.state_detail),
+            (record.sent.0, &record.sent.1),
+            reading.state,
+        ) {
+            (reading.state, reading.detail) = (state, detail);
             self.state_at = Some(self.state_at.map_or(ends, |at| at.min(ends)));
         }
         let same = info.state == reading.state
@@ -4531,6 +4542,7 @@ fn read_gate_box(
 
 #[cfg(test)]
 mod tests {
+    mod claude_exit;
     mod codex_m307;
     mod codex_w264_a1;
     mod devin_m121;
