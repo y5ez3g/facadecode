@@ -301,6 +301,37 @@ not data the daemon keeps. The test CLI drawn as Claude Code ran Claude Code's r
 every seat. Idle processes of a separate Facade 0.0.3 installation shared the VM during that comparison and used about
 5 seconds of CPU in all.
 
+### Saved Unix cold connect in 0.0.5
+
+On 2026-12-06 the cold connect of [0.0.4's section](#saved-unix-cold-connect-in-004) was measured again at the 120 ms
+setting, on a six-vCPU Linux VM (Intel Xeon at 2.80 GHz, Ubuntu 24.04.5) instead of the two-vCPU CentOS Stream 10 host
+that measured 0.0.4. Both builds were measured again on this VM: the released Linux x64 0.0.4 package (`a1553e593`) and
+the CI package of `b09f4c153` from run 47735716210, each checked against its package checksums. The only Facade
+Framework change between `b09f4c153` and `6b4672f5f` is FW-312, how a message that ends in a line break is submitted on
+Windows, which this measurement does not reach. The numbers below compare the two builds with each other, not with the
+0.0.4 section's.
+
+The route is a veth pair between two network namespaces with 60 ms of netem delay at each end: 120.0 ms by ping and
+120.1 ms over TCP. Each build completed 24 pairs in each of two runs, one pair a round, alternating which command starts
+first, with test CLIs only. Unlike 0.0.4's runs, the SSH server was a test sshd in the namespace with its own
+configuration and port; both builds were installed in the remote test home before `facade machine add`, as the namespace
+has no route out for it to download them; each home's `facade machine link` was ended before the pairs, so that the
+session the tool ends is the daemon's own; and the tool was built from `b09f4c153` without its `perf` feature.
+
+| Run | 0.0.4 extra p50 / p95 | Candidate extra p50 / p95 | Candidate extra less TCP RTT, p50 | Median saving (95% interval) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 127.1 / 128.1 ms | 126.8 / 484.1 ms | 6.7 ms | −0.2 ms (−1.1 to 0.8 ms) |
+| 2 | 126.3 / 127.9 ms | 126.9 / 480.0 ms | 6.9 ms | −1.0 ms (−2.4 to 0.6 ms) |
+
+At the median there is no difference: both intervals span zero. A plain SSH login, the control of each pair, took
+1,777.8 to 1,778.5 ms at the median with either build, and a listing 1,903.9 to 1,904.9 ms.
+
+The candidate's p95 comes from two listings in each run that took about 350 to 400 ms more than the median. Pauses of
+the same size fell on control logins, which do not go through Facade Framework: one in each run, on the candidate's side
+in the first and on 0.0.4's in the second. 0.0.4's one first listing in the second run took 541.0 ms more than its
+login, against 126.8 to 129.7 ms for the other first listings. Of the 48 empty-roster listings of each build, the
+candidate's paused 4 times and 0.0.4's none. The cause of these pauses was not established.
+
 ### Agents each machine carries in 0.0.5
 
 FW-264 in the [0.0.5 change register](../changes/0.0.5.md#fw-264--find-each-machines-agent-limit-with-agent-relays)
