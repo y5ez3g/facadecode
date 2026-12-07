@@ -894,19 +894,17 @@ impl DraftCheck {
         Some(rule.backspace_count(&self.paste.text).max(drawn))
     }
 
-    /// MSG-57. Whether a draft that changed after Enter still begins as the paste does, or is the
-    /// paste's placeholder. Other text, such as a CLI's hint or a frame read half drawn, may stand
-    /// in the box after the CLI took the message.
-    fn keeps_its_start(&self, rule: &PasteRule, reading: &BoxReading) -> bool {
+    /// MSG-57. Whether a draft that changed after Enter still begins as the paste does. Other text,
+    /// such as a CLI's hint or a frame read half drawn, may stand in the box after the CLI took the
+    /// message.
+    fn keeps_its_start(&self, reading: &BoxReading) -> bool {
         reading.draft.as_deref().is_some_and(|shown| {
             let start: String = shown
                 .chars()
                 .filter(|ch| !ch.is_whitespace())
                 .take(START_CHARS)
                 .collect();
-            facade_rules::is_paste_placeholder(rule, shown)
-                || !start.is_empty()
-                    && facade_rules::could_be_paste_prefix(&self.paste.text, &start)
+            !start.is_empty() && facade_rules::could_be_paste_prefix(&self.paste.text, &start)
         })
     }
 
@@ -3268,7 +3266,7 @@ impl Typist {
             } else if !guarded
                 && !batch.replaced
                 && seen.after_write
-                && batch.draft.keeps_its_start(rule, reading)
+                && batch.draft.keeps_its_start(reading)
             {
                 let until = now + RESPONSE_GRACE;
                 let text = &batch.draft.paste.text;
@@ -6437,6 +6435,50 @@ mod tests {
             assert!(!written.starts_with(b"\x1b[200~"), "{changed:?}");
             assert_eq!(became(&post, number), PENDING, "{changed:?}");
         }
+    }
+
+    // MSG-57. A paste placeholder that changed after Enter has no count of Backspaces: it is neither
+    // erased nor pasted again, and the delivery ends at its deadline as unconfirmed.
+    #[test]
+    fn msg_57_a_changed_placeholder_is_not_replaced() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let mut typist = typist_for("claude", &post);
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let text = "hello\nsecond\nthird";
+        let (message, number, _) = message_told(&post, text, deadline);
+        typist.deliver(message);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(terminal.write_all().starts_with(b"\x1b[200~"));
+        terminal.step(&mut typist, start, ANY);
+        terminal.reading = input(InputState::Draft, Some(text));
+        terminal.step(&mut typist, start + Duration::from_millis(200), ANY);
+        let first = start + Duration::from_millis(280);
+        terminal.step(&mut typist, first, ANY);
+        assert_eq!(terminal.write_all(), b"\r");
+        terminal.step(&mut typist, first, ANY);
+
+        let placeholder = "[Pasted text #1 +2 lines]";
+        terminal.reading = BoxReading {
+            line: row(placeholder, 2 + placeholder.len(), false).line,
+            ..input(InputState::Draft, Some(placeholder))
+        };
+        terminal.step(&mut typist, first + Duration::from_millis(600), ANY);
+        assert!(terminal.write_all().is_empty());
+        assert_eq!(became(&post, number), PENDING);
+        terminal.step(&mut typist, deadline, ANY);
+        terminal.step(&mut typist, deadline + RESPONSE_GRACE, ANY);
+        assert!(terminal.write_all().is_empty());
+        assert_eq!(
+            became(&post, number),
+            failed(
+                DeliveryFailure::SubmissionUnconfirmed,
+                TextWritten::Full,
+                true
+            )
+        );
     }
 
     #[test]
