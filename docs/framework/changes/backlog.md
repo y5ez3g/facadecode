@@ -12,6 +12,8 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | FW-182 | `test` | Messages | Check that new pastes keep the header version 0.0.3 reads | Rejected |
 | FW-183 | `bugfix` | Grok Build | Deliver long Grok Build drafts on Windows through its prompt editor | Implemented |
 | FW-185 | `feature` | MCP | Tell a CLI how to reopen a relay that lost its binding | Implemented |
+| FW-317 | `bugfix` | Codex | Stop answering Codex's model notice from a fixed list | Approved |
+| FW-319 | `bugfix` | macOS | Start the keeper when macOS lacks the calls that FW-260 uses | Approved |
 
 ## Records
 
@@ -98,3 +100,101 @@ Facade Framework tools.
 the same CLI.
 
 **Commits.** `4f7d6e605` on branches `feature/230-native-relay-reconnect-help` and `feature/232-native-relay-recovery`.
+
+### FW-317 · Stop answering Codex's model notice from a fixed list
+
+**Problem.** In an unattended start with YOLO on, Facade Framework gives Codex `-c notice.model_migrations={…}` with
+four pairs of model names, so that Codex does not ask whether to move to a newer model. The list was written by hand and
+never updated: a later model change is not in it, so the setting stops doing anything once Codex moves on, and it takes
+away a question that Codex asks a person who starts it alone.
+
+**Cause.** START-12's table lists the setting among Codex's startup settings for unattended starts.
+
+**Change.** Facade Framework no longer passes the setting; Codex's startup arguments only trust the starting folder
+(START-12). When Codex moves to a new model, it asks its own question and the person answers it. The launch notes no
+longer describe the setting or name it among the keys set by Facade Framework, and the startup documentation's tables
+and scenario stop listing it. Still to do: the settings template's comment on Codex, with approved words, and a check
+that Codex's rule reads the question as waiting for the person, with a rule that knows it by the menu's shape and no
+model names if it does not.
+
+**Files.** `rules/codex.json`, `crates/rules/src/args.rs`, `crates/rules/src/compose/launch_notes.rs`,
+`tests/tests/yolo/launch.rs` and `docs/framework/spec/startup.md`; still to change:
+`crates/base/src/texts/settings.jsonc`.
+
+**Verification.** CI: the test of Codex's launches checks that no launch, attended or unattended, in either YOLO mode,
+sets any of Codex's notice settings; before the change it found the setting. Not checked yet: no recorded screen and no
+test shows Codex's question about switching to a newer model.
+
+**Source.** The night's code review of 0.0.5's commits, 2026-12-06.
+
+**Visible.** Yes: after Codex moves to a new model, an unattended Codex agent may wait once for an answer to its
+question. The settings template's text changes once its words are approved (REL-11).
+
+**DRI.** Boot-Opus, Senior Engineer (Claude Opus 5.5).
+
+**Commits.** `3e92e8fe7` on branch `feature/386-codex-model-migrations`.
+
+**History.**
+
+- 2026-12-06 Proposed from the code review: the owner asked the night's code review of 0.0.5 to find shortcuts “such as
+  hard-coding a version so that it stops working after an upgrade, or a hard hack around what is plainly a CLI's bug”
+  (translated, relayed by the TPM). The review found the list hard-coded, with no approval of these model names.
+- 2026-12-06 Approved by the TPM on the owner's words “None of these. If it does not work, fix it properly; and we do
+  not handle CLI bugs” (translated, relayed by the TPM): the setting goes, with no trial of a real Codex, and the known
+  issue says in general terms that Codex may ask once after a model change.
+- 2026-12-06 Partly implemented in `3e92e8fe7`: the setting, the launch notes, the startup documentation and the launch
+  test. The settings template's comment waits for approved words, and the question's screen is not checked.
+- 2026-12-06 Taken out of 0.0.5 by the owner: “Publish the pre-release. Then put the cut corners into 0.0.6, not into
+  0.0.5.” (translated, relayed by the TPM). Approved for 0.0.6. No work starts before the 0.0.5 pre-release; when it is
+  done, and with how much quota, is the owner's decision.
+
+### FW-319 · Start the keeper when macOS lacks the calls that FW-260 uses
+
+**Problem.** FW-260 starts the keeper on macOS as its own responsible process through two private libSystem calls,
+`responsibility_spawnattrs_setdisclaim` and `responsibility_get_pid_responsible_for_pid`, so that macOS asks for folder
+access for Facade Framework. When either call is missing, preparing the start fails with the start error that says the
+keeper could not be verified, so a macOS that drops them would leave Facade Framework unable to start at all.
+
+**Cause.** FW-260 treats a missing call like a keeper that cannot answer for itself, which stops the start.
+
+**Change.** The responsibility module finds both calls together. Where macOS lacks either, the starter, which is the
+Shell, a relay or the daemon, starts the keeper as 0.0.4 did, without changing its responsible process and without the
+check, and writes one warning line to the keeper's log (START-66). Where both calls exist, the start and the check are
+unchanged. Still to do: where both calls exist but macOS does not say which process is responsible for a running keeper,
+or names another process, the keeper also starts as in 0.0.4 with the same warning and the start does not fail; and the
+warning's words, approved.
+
+**Files.** `crates/base/src/platform/responsibility.rs`, `crates/base/src/platform/service.rs`,
+`crates/base/src/log.rs`, `tests/tests/keeper.rs` and `docs/framework/spec/startup.md`.
+
+**Verification.** CI: a debug build acts as if both calls were missing where `FACADE_TEST_GATES` lists
+`macos-responsibility-missing`. A scenario test starts Facade Framework that way and checks that the keeper, the daemon,
+the CLI and a keeper the daemon starts again answer to the test's responsible process, with one warning for each keeper
+start; before the change the start failed. A unit test checks that the interface needs both calls. The full suites and
+the Linux and Windows checks have not run on it.
+
+**Source.** The night's code review of 0.0.5's commits, 2026-12-06.
+
+**Visible.** Only when macOS lacks the calls: Facade Framework starts, and the keeper's log says why folder access
+follows the program that started it. The warning's words await approval (REL-11).
+
+**DRI.** Resp-Opus, Senior Engineer (Claude Opus 5.5, high effort).
+
+**Commits.** `121d25e68` on branch `feature/385-macos-responsibility-fallback`.
+
+**History.**
+
+- 2026-12-06 Proposed from the code review: the owner asked the night's code review of 0.0.5 to find shortcuts “such as
+  hard-coding a version so that it stops working after an upgrade, or a hard hack around what is plainly a CLI's bug”
+  (translated, relayed by the TPM). A macOS without the calls would stop Facade Framework from starting.
+- 2026-12-06 Approved by the TPM on the owner's words “None of these. If it does not work, fix it properly; and we do
+  not handle CLI bugs” (translated, relayed by the TPM): when the calls are missing, the keeper starts as in 0.0.4 with
+  a warning, and a test makes the calls missing.
+- 2026-12-06 The TPM decided the other two cases: where macOS does not say which process is responsible for a running
+  keeper, or names another process, the keeper starts as in 0.0.4 with the same warning, and the start does not fail.
+  The warning goes only to the keeper's log.
+- 2026-12-06 Partly implemented in `121d25e68`: the fallback for missing calls, its warning and both tests. The other
+  two cases and the warning's approved words remain.
+- 2026-12-06 Taken out of 0.0.5 by the owner: “Publish the pre-release. Then put the cut corners into 0.0.6, not into
+  0.0.5.” (translated, relayed by the TPM). Approved for 0.0.6. No work starts before the 0.0.5 pre-release; when it is
+  done, and with how much quota, is the owner's decision.
