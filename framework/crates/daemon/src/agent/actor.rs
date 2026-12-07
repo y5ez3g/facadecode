@@ -6620,6 +6620,99 @@ mod tests {
         assert!(settled.borrow().is_none());
     }
 
+    /// The scenario test's message: Facade's header and a body of four lines, the last one ending
+    /// in a character above U+FFFF. The delivery adds a space after it.
+    const CONSOLE_KEYS_MESSAGE: &str =
+        "📨 Message m1 from command line\none\nrun: cargo test\n\nlast line, 📨";
+
+    /// The placeholder Codex shows for `count` characters.
+    fn codex_placeholder(count: usize) -> String {
+        format!("[Pasted Content {count} chars]")
+    }
+
+    /// Codex on Windows takes the message key by key. Once the text it took holds a line break, it
+    /// shows `[Pasted Content N chars]`, N counting the characters taken so far, as the scenario
+    /// test's CLI does. ConPTY prints only the cells each frame changes: the header, then the
+    /// whole placeholder once, then the digits of each next count, up to `last`. The actor reads
+    /// each frame alone.
+    async fn fold_console_keys(actor: &mut Actor, cli: &mut TestCli, last: usize) {
+        let header = CONSOLE_KEYS_MESSAGE.split_once('\n').unwrap().0;
+        // The CLI counts characters, not cells, so its caret stands on the header's last letter.
+        let caret = 3 + header.chars().count();
+        let frame = synchronized(&format!("\x1b[27;3H\x1b[K{header}\x1b[27;{caret}H"));
+        read_output(actor, cli, frame.as_bytes()).await;
+        let first = header.chars().count() + 1;
+        let frame = synchronized(&format!(
+            "\x1b[27;3H[Pasted Content {first}\x1b[27;22Hchars]\x1b[K\x1b[27;28H"
+        ));
+        read_output(actor, cli, frame.as_bytes()).await;
+        for count in first + 1..=last {
+            let frame = synchronized(&format!("\x1b[27;19H{count}\x1b[27;28H"));
+            read_output(actor, cli, frame.as_bytes()).await;
+        }
+    }
+
+    /// Whether the typist's next write, within two seconds, is Enter.
+    async fn enter_follows_console(actor: &mut Actor) -> bool {
+        for _ in 0..400 {
+            actor.type_next();
+            if let Some(write) = &actor.pending_delivery {
+                return matches!(write.kind, DeliveryWrite::Submit);
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        false
+    }
+
+    /// Presses the Enter that follows, and confirms the delivery by the empty composer after it.
+    async fn submit_console_paste(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        settled: &watch::Receiver<Option<Settled>>,
+        pasted: u64,
+    ) {
+        assert!(enter_follows_console(actor).await, "the Enter");
+        issue_delivery(actor).await;
+        expect_cli_input(cli, b"\r");
+        let empty = synchronized(CODEX_WINDOWS_COMPOSER);
+        read_output(actor, cli, empty.as_bytes()).await;
+        actor.type_next();
+        assert!(was_delivered(settled));
+        assert_eq!(actor.terminal.input_through(), pasted + 1);
+    }
+
+    /// MSG-34. Codex folds the message's keys into its placeholder as it takes them. The actor
+    /// read the frame drawn after the message's last character and before the space the delivery
+    /// adds: that placeholder counts the message without the space, and the next one counts the
+    /// space too. Both count the message, so Enter follows once the paste's keys had their time.
+    #[tokio::test]
+    async fn msg_34_codex_console_gets_its_enter_after_its_placeholder_counts_the_final_space() {
+        let home = crate::test_folder::TestFolder::new("actor-codex-console-final-space");
+        let (mut actor, mut cli, settled) =
+            codex_console_paste(&home, CONSOLE_KEYS_MESSAGE, false).await;
+        let pasted = actor.terminal.input_through();
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let text = format!("{CONSOLE_KEYS_MESSAGE} ");
+        let whole = text.chars().count();
+        fold_console_keys(&mut actor, &mut cli, whole - 1).await;
+        let reading = actor.read_screen_input();
+        let before_space = codex_placeholder(whole - 1);
+        assert_eq!(reading.draft.as_deref(), Some(before_space.as_str()));
+        assert!(reading.paste_drawing.is_some());
+        assert!(facade_rules::shows_paste_placeholder(
+            &rule.paste,
+            &before_space,
+            &text
+        ));
+
+        let frame = synchronized(&format!("\x1b[27;19H{whole}\x1b[27;28H"));
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        let reading = actor.read_screen_input();
+        assert_eq!(reading.draft, Some(codex_placeholder(whole)));
+        assert!(reading.paste_drawing.is_some());
+        submit_console_paste(&mut actor, &mut cli, &settled, pasted).await;
+    }
+
     #[tokio::test]
     async fn an_automatic_enter_needs_an_empty_frame_after_its_write() {
         let empty = synchronized(&plain_claude_frame("", ""));

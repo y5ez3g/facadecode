@@ -802,11 +802,14 @@ impl DraftCheck {
 
     /// A live paste owns the readable draft in the empty box it took until someone edits it.
     /// A CLI's paste marker also has to match the size and the marker already seen for this paste.
+    /// A console CLI folds the keys it takes into its marker, so while `growing` the marker can
+    /// change into another one that also counts the paste (MSG-34).
     fn owns_draft(
         &mut self,
         rule: &PasteRule,
         reading: &BoxReading,
         unmeasured_proven: bool,
+        growing: bool,
     ) -> bool {
         if self.edited || reading.info.state != InputState::Draft {
             return false;
@@ -826,10 +829,9 @@ impl DraftCheck {
             .shown
             .as_deref()
             .is_some_and(|before| facade_rules::is_paste_placeholder(rule, before));
-        (!is_marker
-            || unmeasured_proven
-            || facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text))
-            && (!saw_marker || self.is_same(reading))
+        let counts = facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text);
+        (!is_marker || unmeasured_proven || counts)
+            && (!saw_marker || self.is_same(reading) || (growing && counts))
     }
 
     /// A read can end while the CLI is printing the same paste marker in an unsynchronized redraw.
@@ -874,7 +876,7 @@ impl DraftCheck {
         reading: &BoxReading,
         checks_end: bool,
     ) -> Option<usize> {
-        if !self.owns_draft(rule, reading, false) {
+        if !self.owns_draft(rule, reading, false, false) {
             return None;
         }
         if self.shows_own(rule, reading) {
@@ -2987,7 +2989,8 @@ impl Typist {
         let owns_box = !draft.recovered;
         let owned = may_submit
             && !collapsed
-            && (restored || draft.owns_draft(rule, reading, unmeasured_proven));
+            && (restored
+                || draft.owns_draft(rule, reading, unmeasured_proven, self.console.is_some()));
         let own = owned
             && if revealed {
                 may_reveal
@@ -3210,7 +3213,10 @@ impl Typist {
             && batch.submissions < MAX_SUBMISSIONS
             && !rule.shows_tab_to_expand(reading)
             && (batch.draft.reveal != PasteReveal::Attempted || batch.draft.is_original_in(reading))
-            && (restored || batch.draft.owns_draft(rule, reading, unmeasured_proven))
+            && (restored
+                || batch
+                    .draft
+                    .owns_draft(rule, reading, unmeasured_proven, false))
             && (!batch.draft.recovered
                 || self.draft_proof.is_some_and(|(number, proof)| {
                     number == batch.messages[0].number
@@ -3403,7 +3409,7 @@ impl Typist {
             && !rule.shows_tab_to_expand(reading)
             && let Some(number) = number
         {
-            let own = fresh && draft.owns_draft(rule, reading, false);
+            let own = fresh && draft.owns_draft(rule, reading, false, false);
             if may_write && own && !draft.recovered && cleanup.queued_after.is_none() {
                 self.observe_live_draft(number, reading, &draft.paste.text);
             }
@@ -3922,12 +3928,12 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let mut draft = DraftCheck::new(text, Instant::now(), Instant::now(), false);
-        assert!(draft.owns_draft(&rule.paste, &reading, false));
+        assert!(draft.owns_draft(&rule.paste, &reading, false, false));
         draft.recovered = true;
-        assert!(!draft.owns_draft(&rule.paste, &reading, false));
+        assert!(!draft.owns_draft(&rule.paste, &reading, false, false));
         draft.recovered = false;
         draft.edited = true;
-        assert!(!draft.owns_draft(&rule.paste, &reading, false));
+        assert!(!draft.owns_draft(&rule.paste, &reading, false, false));
     }
 
     /// An input reading: its state and a draft's text.
@@ -8588,6 +8594,47 @@ mod tests {
             .as_ref()
             .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Clearing(_)));
         clearing || became(post, number) != PENDING
+    }
+
+    /// MSG-34. Codex folds console keys into its placeholder as it takes them, so on a Windows
+    /// console the placeholder that counted the paste without its trailing space can grow into the
+    /// one that also counts the space, and the grown one gets the Enter. A paste without console
+    /// typing keeps the placeholder it showed first, so a changed one gets none.
+    #[test]
+    fn msg_34_only_a_console_paste_s_placeholder_can_grow() {
+        let mut entered = Vec::new();
+        for console in [true, false] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let times = (start, start + Duration::from_secs(30));
+            let mut typist = if console {
+                console_pasted(&post, &mut terminal, "hello\nworld", times).0
+            } else {
+                let mut typist = typist_for("codex", &post);
+                let (typing, _) = message(&post, "hello\nworld", times.1);
+                typist.deliver(typing);
+                terminal.reading = input(InputState::Usable, None);
+                terminal.step(&mut typist, start, ANY);
+                assert!(!terminal.write_all().is_empty(), "the paste");
+                terminal.step(&mut typist, start, ANY);
+                typist
+            };
+            terminal.reading = input(InputState::Draft, Some("[Pasted Content 11 chars]"));
+            // Read while the typist may not write yet, as while the CLI takes the console keys.
+            let at = start + Duration::from_millis(10);
+            terminal.step_after(&mut typist, at, ANY, BoxWrites::ObserveOnly, None);
+            let mut written = terminal.write_all();
+            terminal.reading = input(InputState::Draft, Some("[Pasted Content 12 chars]"));
+            for step in 1..=20 {
+                terminal.step(&mut typist, start + Duration::from_millis(100 * step), ANY);
+                written.extend(terminal.write_all());
+            }
+            if written.contains(&b'\r') {
+                entered.push(console);
+            }
+        }
+        assert_eq!(entered, [true]);
     }
 
     /// Codex typing `text` as Windows console input into an empty input at `start`, due by

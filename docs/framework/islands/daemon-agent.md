@@ -351,7 +351,10 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     tail when a changed last glyph needs a following space or line break. For live Windows console
     submission from a prompt composer, a complete unstyled draft with its caret at the end can
     supply the evidence when its entire literal text matches and the completed paste is still
-    the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
+    the terminal's last input (MSG-34). The CLI folds console keys into its placeholder as it
+    takes them. A placeholder that counted the message without its trailing space can therefore
+    grow into one that also counts the space, and both are the message's own draft (MSG-34).
+    Recovery matches the text or paste placeholder.
     A delivery that overlaps a possible composer edit needs a complete frame with the original draft
     or one paste placeholder. An exact size must match. A placeholder without an exact size also
     needs the last composer write to end at the paste's last byte. The actor keeps this requirement
