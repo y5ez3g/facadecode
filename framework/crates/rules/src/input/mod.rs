@@ -84,6 +84,9 @@ pub struct BoxReading {
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
     pub paste_drawing: Option<PasteDrawing>,
+    /// The caret stands on the blank row under a draft painted during this paste, where the CLI
+    /// draws it once a row of input is full.
+    pub caret_below: Option<CaretBelow>,
     /// A single chip in the visible draft has a complete preview box with the same number.
     pub paste_preview: bool,
     /// A complete prompt draft has unstyled text and a visible terminal cursor.
@@ -120,6 +123,15 @@ pub enum UnknownCause {
 pub struct PasteDrawing {
     pub final_spaces: usize,
     pub final_line_breaks: usize,
+}
+
+/// A caret on the blank row under a draft's last text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaretBelow {
+    /// The columns the last text's row has left before the input's right edge.
+    pub room: usize,
+    /// The caret's column, counted from where the input's text starts.
+    pub column: usize,
 }
 
 /// The location of a one-row paste disclosure before its key was written.
@@ -203,6 +215,7 @@ impl BoxReading {
             paste_tail: None,
             line: None,
             paste_drawing: None,
+            caret_below: None,
             paste_preview: false,
             plain_draft: false,
             trailing_blank_rows: None,
@@ -399,6 +412,31 @@ impl BoxReading {
                     last_row.len() + text.len() - visible.len(),
                     draft.bytes().filter(|&byte| byte == b'\n').count(),
                 ))
+    }
+
+    /// MSG-34: whether the caret under the draft is where the CLI puts it after the paste `text`
+    /// filled its last row: the spaces that end the paste take the row's room and then as many
+    /// columns of the next one. The draft shows the paste to its end, from its start unless rows
+    /// are hidden above. A paste that ends in a line break moves the caret down for that reason.
+    pub fn shows_full_row_end(&self, text: &str) -> bool {
+        let Some((caret, draft)) = self.caret_below.zip(self.draft.as_deref()) else {
+            return false;
+        };
+        let body = text.trim_end_matches(' ');
+        let hidden = self.draft_hidden();
+        if body.ends_with(['\n', '\r'])
+            || hidden.is_some_and(|rows| rows.below != 0)
+            || (text.len() - body.len()).checked_sub(caret.room) != Some(caret.column)
+        {
+            return false;
+        }
+        let body = body.replace("\r\n", "\n").replace('\r', "\n");
+        let (body, draft) = (canonical_text(&body), canonical_text(draft));
+        wraps_literal_text(&draft, &body)
+            || (hidden.is_some()
+                && body
+                    .char_indices()
+                    .any(|(start, _)| wraps_literal_text(&draft, &body[start..])))
     }
 
     /// MSG-34: whether a complete frame's draft shows all of the paste `text` as the CLI's
@@ -609,6 +647,12 @@ fn read_box_in_frame(
         reading.paste_tail = None;
     }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
+    let caret_below = match paint {
+        BoxPaint::Paste(paint) if !screen.cursor_inferred => {
+            reading.caret_below(rule, view, paint, cursor)
+        }
+        _ => None,
+    };
     let (paste_drawing, plain_draft, paste_screen) = match paint {
         BoxPaint::Paste(paint) if !screen.cursor_inferred => {
             let drawing = reading.paste_drawing(view, paint, cursor);
@@ -735,6 +779,7 @@ fn read_box_in_frame(
             paste_tail,
             line,
             paste_drawing,
+            caret_below,
             paste_preview,
             plain_draft,
             trailing_blank_rows,
@@ -929,6 +974,33 @@ impl Reading {
             .count();
         let padding = trailing_cells + (row - last_row - 1) * view.cols + column;
         Some((last_line.len() + padding, last_offset))
+    }
+
+    fn caret_below(
+        &self,
+        rule: &InputRule,
+        view: &ScreenView,
+        screen: &facade_screen::Screen,
+        (column, row): (usize, usize),
+    ) -> Option<CaretBelow> {
+        let InputRule::Prompt(prompt) = rule else {
+            return None;
+        };
+        let margin = prompt.wrap_margin?;
+        let (left, top) = self.draft_start?;
+        let blank = view.rows.get(row)?.iter().all(|cell| cell.text() == " ");
+        if !blank || row <= top || !view.cursor_visible || (column, row) != view.cursor {
+            return None;
+        }
+        let last = view.rows[row - 1]
+            .iter()
+            .rfind(|cell| cell.column >= left && cell.text() != " ")?;
+        screen.painted_at(row - 1, last.column)?;
+        let end = last.column + unicode_width::UnicodeWidthStr::width(last.text()).max(1);
+        Some(CaretBelow {
+            room: view.cols.checked_sub(margin)?.checked_sub(end)?,
+            column: column.checked_sub(left)?,
+        })
     }
 
     fn painted(

@@ -861,12 +861,13 @@ impl DraftCheck {
         reading: &BoxReading,
         unmeasured_proven: bool,
     ) -> bool {
-        reading.paste_drawing.is_some()
-            && reading.draft.as_deref().is_some_and(|shown| {
-                facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
-                    || (unmeasured_proven && facade_rules::is_paste_placeholder(rule, shown))
-                    || facade_rules::shows_paste_end(reading, &self.paste.text)
-            })
+        reading.shows_full_row_end(&self.paste.text)
+            || (reading.paste_drawing.is_some()
+                && reading.draft.as_deref().is_some_and(|shown| {
+                    facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
+                        || (unmeasured_proven && facade_rules::is_paste_placeholder(rule, shown))
+                        || facade_rules::shows_paste_end(reading, &self.paste.text)
+                }))
     }
 
     /// Bounds the erase by the draft the input actually shows and the CLI's deletion unit.

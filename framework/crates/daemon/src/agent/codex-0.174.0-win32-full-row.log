@@ -1,0 +1,865 @@
+facade screen log
+output 14
+[?2026h[1;1H
+output 3
+[J
+output 6
+[?25l
+output 1023
+[3;2H[0m[K[4;4H[0m[K[5;2H[0m[K[7;2H[0m[K[12;2H[0m[K[13;5H[0m[K[14;2H[0m[K[16;2H[0m[K[21;2H[0m[K[22;5H[0m[K[23;2H[0m[K[25;2H[0m[K[1;1H[1m[2m[38;2;238;238;238;48;2;68;68;68m› [22m1+2=几[1;9H？[1;11H只[1;13H回[1;15H答[1;17H数[1;19H字[1;21H                                        [2;1H                                                            [3;1H[39;49m [4;1H[2m• [22m3[5;1H [6;1H[2m  Worked for 1s • 6:04 AM                                   [7;1H[22m [8;1H[38;2;238;238;238;48;2;68;68;68m                                                            [9;1H[1m[2m› [22m📨[9;5H Message m32 from command line                          [10;1H  宽[10;5H度[10;7H 80 列[10;13H的[10;15H投[10;17H递[10;19H测[10;21H试[10;23H：[10;25H只[10;27H在[10;29H终[10;31H端[10;33H回[10;35H一[10;37H个[10;39H字[10;41H：[10;43H好[10;45H                [11;1H                                                            [12;1H
+output 1024
+[39;49m [13;1H[2m• [22m好[14;1H [15;1H[2m  Worked for 1s • 6:08 AM                                   [16;1H[22m [17;1H[38;2;238;238;238;48;2;68;68;68m                                                            [18;1H[1m[2m› [22m📨[18;5H Message m33 from command line                          [19;1H  宽[19;5H度[19;7H 60 列[19;13H的[19;15H投[19;17H递[19;19H测[19;21H试[19;23H：[19;25H只[19;27H在[19;29H终[19;31H端[19;33H回[19;35H一[19;37H个[19;39H字[19;41H：[19;43H好[19;45H                [20;1H                                                            [21;1H[39;49m [22;1H[2m• [22m好[23;1H [24;1H[2m  Worked for 1s • 6:09 AM                                   [25;1H[22m [26;1H[38;2;238;238;238;48;2;68;68;68m                                                            [27;1H[1m[2m› [22mwidth 40: 1+2? reply with the number only                 [28;1H                                                            [30;1H[2m[39;49m•
+output 1024
+ [22m3[32;1H[2m  Worked for 1s • 6:15 AM                                   [34;1H[22m[38;2;128;128;128;49m────────────────────────────────────────────────────────────[35;1H[1m[39;49m›[35;3H[22m[2mAsk Codex to do anything[36;1H[22m[38;2;128;128;128;49m────────────────────────────────────────────────────────────[37;3H[38;2;246;226;183;49mdeepseek-v4.1-flash-1017 low[37;32H[39;49m·[37;34H[38;2;171;223;167;49mC:\relayrun1\work[37;52H[39;49m·[37;54H[38;2;242;205;205;49m📨[38;3HMessage m4 from w-driver (a1@works-pc) 1+1=几[38;48H？[38;50H用[39;3Hsend_messa…[40;3H[1m[39;49m←[40;5H[22mfor[40;9Hagents[40;16H·[40;18H[1m?[40;20H[22mfor[40;24Hshortcuts[40;36H⚠[40;38H[38;2;196;167;103;49m1 warning[40;48H[39;49m·[40;50H[1
+output 51
+mf2[40;53H[22mto[40;56Hview[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 14
+[?25h[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 14
+[?25h[?2026l
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 126
+[35;4H[0m[K[35;3Hw[40;3H [40;5H   [40;9H      [40;16H [40;18H [40;20H   [40;24H         [39m[49m[0m[35;4H[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;4H
+output 14
+[?25h[?2026l
+output 57
+[?2026h[?25l[35;4Hi[39m[49m[0m[35;5H[?25h[?2026l
+output 29
+[?2026h[39m[49m[0m[35;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[35;5Hd[39m[49m[0m[35;6H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;6H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 35
+[35;6Ht[39m[49m[0m[35;7H[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;7H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 35
+[35;7Hh[39m[49m[0m[35;8H[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;8H[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;9H[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;9H
+output 6
+[?25h
+output 8
+[?2026l
+output 44
+[?2026h[?25l[35;9H6[39m[49m[0m[35;10H
+output 14
+[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;10H
+output 6
+[?25h
+output 8
+[?2026l
+output 45
+[?2026h[?25l[35;10H0[39m[49m[0m[35;11H
+output 6
+[?25h
+output 8
+[?2026l
+output 36
+[?2026h[39m[49m[0m[35;11H[?25h
+output 8
+[?2026l
+output 45
+[?2026h[?25l[35;11H:[39m[49m[0m[35;12H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;12H
+output 14
+[?25h[?2026l
+output 36
+[?2026h[39m[49m[0m[35;13H[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;13H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;13H1[39m[49m[0m[35;14H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;14H
+output 14
+[?25h[?2026l
+output 45
+[?2026h[?25l[35;14H+[39m[49m[0m[35;15H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;15H
+output 6
+[?25h
+output 8
+[?2026l
+output 45
+[?2026h[?25l[35;15H2[39m[49m[0m[35;16H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;16H
+output 14
+[?25h[?2026l
+output 45
+[?2026h[?25l[35;16H?[39m[49m[0m[35;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;17H
+output 14
+[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;18H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;18Hr[39m[49m[0m[35;19H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;19H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;19He[39m[49m[0m[35;20H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;20H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;20Hp[39m[49m[0m[35;21H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;21H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;21Hl[39m[49m[0m[35;22H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;22H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;22Hy[39m[49m[0m[35;23H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;23H
+output 14
+[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;24H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;24H
+output 14
+[?25h[?2026l
+output 45
+[?2026h[?25l[35;24Hw[39m[49m[0m[35;25H
+output 14
+[?25h[?2026l
+output 36
+[?2026h[39m[49m[0m[35;25H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;25Hi[39m[49m[0m[35;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;26H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;26Ht[39m[49m[0m[35;27H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;27H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;27Hh[39m[49m[0m[35;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;29H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;29H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;29Ht[39m[49m[0m[35;30H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;30H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 37
+[35;30Hh[39m[49m[0m[35;31H[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;31H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 45
+[35;31He[39m[49m[0m[35;32H[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;32H
+output 14
+[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;33H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;33H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;33Hn[39m[49m[0m[35;34H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;34H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;34Hu[39m[49m[0m[35;35H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;35H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 37
+[35;35Hm[39m[49m[0m[35;36H[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;36H
+output 14
+[?25h[?2026l
+output 45
+[?2026h[?25l[35;36Hb[39m[49m[0m[35;37H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;37H
+output 14
+[?25h[?2026l
+output 45
+[?2026h[?25l[35;37He[39m[49m[0m[35;38H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;38H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;38Hr[39m[49m[0m[35;39H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;39H
+output 14
+[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;40H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;40H
+output 6
+[?25h
+output 8
+[?2026l
+output 45
+[?2026h[?25l[35;40Ho[39m[49m[0m[35;41H
+output 14
+[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;41H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 45
+[35;41Hn[39m[49m[0m[35;42H[?25h[?2026l
+output 30
+[?2026h[39m[49m[0m[35;42H
+output 14
+[?25h[?2026l
+output 45
+[?2026h[?25l[35;42Hl[39m[49m[0m[35;43H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;43H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[35;43Hy[39m[49m[0m[35;44H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[35;44H
+output 6
+[?25h
+output 8
+[?2026l
+output 32
+]7501;state=working:app=codex\
+output 14
+[?2026h[?25l
+output 1024
+[8;2H[0m[K[9;5H[0m[K[10;2H[0m[K[17;2H[0m[K[18;5H[0m[K[19;2H[0m[K[26;4H[0m[K[27;2H[0m[K[35;27H[0m[K[2;1H[2m  Worked for 1s • 6:04 AM                                   [4;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [5;1H[1m[2m› [22m📨[5;5H Message m32 from command line                          [6;1H  宽[6;5H度[6;7H 80 列[6;13H的[6;15H投[6;17H递[6;19H测[6;21H试[6;23H：[6;25H只[6;27H在[6;29H终[6;31H端[6;33H回[6;35H一[6;37H个[6;39H字[6;41H：[6;43H好[6;45H                [7;1H                                                            [8;1H[39;49m [9;1H[2m• [22m好[10;1H [11;1H[2m  Worked for 1s • 6:08 AM                                   [13;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [14;1H[1m[2m› [22m📨[14;5H Message m33 from command line                          [15;1H  宽[15;5H度[15;7H 60 列[
+output 1024
+15;13H的[15;15H投[15;17H递[15;19H测[15;21H试[15;23H：[15;25H只[15;27H在[15;29H终[15;31H端[15;33H回[15;35H一[15;37H个[15;39H字[15;41H：[15;43H好[15;45H                [16;1H                                                            [17;1H[39;49m [18;1H[2m• [22m好[19;1H [20;1H[2m  Worked for 1s • 6:09 AM                                   [22;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [23;1H[1m[2m› [22mwidth 40: 1+2? reply with the number only                 [24;1H                                                            [26;1H[2m[39;49m• [22m3[27;1H [28;1H[2m  Worked for 1s • 6:15 AM                                   [30;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [31;1H[1m[2m› [22mwidth 60: 1+2? reply with the number only                 [32;1H                                                            [35;3H[2m[39;49mAs
+output 152
+k Codex to do anything[40;3H[22m[1m←[40;5H[22mfor[40;9Hagents[40;16H·[40;18H[1m?[40;20H[22mfor[40;24Hshortcuts[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠼ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 14
+[?2026h[?25l
+output 1024
+[1;2H[0m[K[6;2H[0m[K[7;5H[0m[K[15;2H[0m[K[16;5H[0m[K[23;2H[0m[K[24;4H[0m[K[31;2H[0m[K[32;34H[0m[K[1;1H [2;1H[38;2;238;238;238;48;2;68;68;68m                                                            [3;1H[1m[2m› [22m📨[3;5H Message m32 from command line                          [4;3H宽[4;5H度[4;8H80[4;11H列[4;13H的[4;15H投[4;17H递[4;19H测[4;21H试[4;23H：[4;25H只[4;27H在[4;29H终[4;31H端[4;33H回[4;35H一[4;37H个[4;39H字[4;41H：[4;43H好[5;1H    [5;6H       [5;14H   [5;18H    [5;23H       [5;31H    [6;1H[39;49m [7;1H[2m• [22m好[9;1H[2m [9;3HWorked for 1s • 6:08 AM                                   [11;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [12;1H[1m[2m› [22m📨[12;5H Message m33 from command line                          [13;3H宽[13;5H度[13;8H60[13;11H列[13;13H的[13;15H投[13;17H递[13;19H测[13;21H试[13;23H：[13;25H只[13;27H在[
+output 920
+13;29H终[13;31H端[13;33H回[13;35H一[13;37H个[13;39H字[13;41H：[13;43H好[14;1H    [14;6H       [14;14H   [14;18H    [14;23H       [14;31H    [15;1H[39;49m [16;1H[2m• [22m好[18;1H[2m [18;3HWorked for 1s • 6:09 AM                                   [20;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [21;1H[1m[2m› [22mwidth 40: 1+2? reply with the number only                 [23;1H[39;49m [24;1H[2m• [22m3[26;1H[2m [26;3HWorked for 1s • 6:15 AM                                   [28;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [29;1H[1m[2m› [22mwidth 60: 1+2? reply with the number only                 [31;1H[39;49m [32;1H[1m[38;2;128;128;128;49m•[22m[39;49m [2mWorking[22m [2m(0s • [22m[1mesc[22m[2m to interrupt)[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠴ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠦ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠧ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠇ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠏ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠋ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠙ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠹ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 14
+[?2026h[?25l
+output 57
+[32;1H[1m[38;2;138;138;138;49m•[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 71
+[32;1H[1m[38;2;167;167;167;49m•[39m[49m[0m[35;3H[?25h[?2026l
+output 67
+]0;⠸ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 63
+[32;1H[1m[38;2;202;202;202;49m•[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠼ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 14
+[?2026h[?25l
+output 34
+[32;12H[2m1[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 71
+[?2026h[?25l[32;1H[1m[38;2;231;231;231;49m•[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠴ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 71
+[?2026h[?25l[32;1H[1m[38;2;242;242;242;49m•[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠦ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 57
+[32;1H[1m[38;2;231;231;231;49m•[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠧ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 57
+[32;1H[1m[38;2;202;202;202;49m•[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠇ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 77
+[?2026h[?25l[32;1H[1m[38;2;167;167;167;49m•[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠏ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 85
+[?2026h[?25l[32;1H[1m[38;2;138;138;138;49m•[39m[49m[0m[35;3H[?25h[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠋ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 14
+[?2026h[?25l
+output 57
+[32;1H[1m[38;2;128;128;128;49m•[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠙ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠹ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 14
+[?25h[?2026l
+output 67
+]0;⠸ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 14
+[?25h[?2026l
+output 67
+]0;⠼ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 14
+[?2026h[?25l
+output 34
+[32;12H[2m2[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 35
+[?2026h[39m[49m[0m[35;3H[?25h
+output 8
+[?2026l
+output 67
+]0;⠴ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 67
+]0;⠦ 📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 14
+[?2026h[?25l
+output 89
+[32;4H[0m[K[32;1H[2m• [22m3[40;18H[1mesc[22m to interrupt[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1024
+[4;2H[0m[K[5;5H[0m[K[13;2H[0m[K[14;5H[0m[K[21;2H[0m[K[22;4H[0m[K[29;2H[0m[K[30;4H[0m[K[1;1H[1m[2m[38;2;238;238;238;48;2;68;68;68m› [22m📨[1;5H Message m32 from command line                          [2;3H宽[2;5H度[2;8H80[2;11H列[2;13H的[2;15H投[2;17H递[2;19H测[2;21H试[2;23H：[2;25H只[2;27H在[2;29H终[2;31H端[2;33H回[2;35H一[2;37H个[2;39H字[2;41H：[2;43H好[3;1H    [3;6H       [3;14H   [3;18H    [3;23H       [3;31H    [4;1H[39;49m [5;1H[2m• [22m好[7;1H[2m [7;3HWorked for 1s • 6:08 AM                                   [9;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [10;1H[1m[2m› [22m📨[10;5H Message m33 from command line                          [11;3H宽[11;5H度[11;8H60[11;11H列[11;13H的[11;15H投[11;17H递[11;19H测[11;21H试[11;23H：[11;25H只[11;27H在[11;29H终[11;31H端[11;33H回[11;35H一[11;37H个[11;39H字[11;41H：[11;43H好[
+output 889
+12;1H    [12;6H       [12;14H   [12;18H    [12;23H       [12;31H    [13;1H[39;49m [14;1H[2m• [22m好[16;1H[2m [16;3HWorked for 1s • 6:09 AM                                   [18;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [19;1H[1m[2m› [22mwidth 40: 1+2? reply with the number only                 [21;1H[39;49m [22;1H[2m• [22m3[24;1H[2m [24;3HWorked for 1s • 6:15 AM                                   [26;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [27;1H[1m[2m› [22mwidth 60: 1+2? reply with the number only                 [29;1H[39;49m [30;1H[2m• [22m3[32;1H[1m[38;2;128;128;128;49m•[22m[39;49m [2mWorking[32;11H(2s • [22m[1mesc[22m[2m to interrupt)[40;18H[22m[1m?[22m for shortcuts [39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 63
+]0;📨 Message m4 from w-driver (a1@works-pc) 1+1=... | work
+output 29
+]7501;state=done:app=codex\
+output 14
+[?2026h[?25l
+output 111
+[32;1H[2m  [32;7Hed for 2s[32;17H• 6:21[32;24HAM                                   [39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 123
+[35;5H[0m[K[35;3H📨[40;3H [40;5H   [40;9H      [40;16H [40;18H [40;20H   [40;24H         [39m[49m[0m[35;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[35;5H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 1967
+[2;2H[0m[K[3;5H[0m[K[11;2H[0m[K[12;5H[0m[K[19;2H[0m[K[20;4H[0m[K[27;2H[0m[K[28;4H[0m[K[34;59H[0m[K[35;2H[0m[K[1;1H[38;2;238;238;238;48;2;68;68;68m    [1;6H       [1;14H   [1;18H    [1;23H       [1;31H    [2;1H[39;49m [3;1H[2m• [22m好[5;1H[2m [5;3HWorked for 1s • 6:08 AM                                   [7;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [8;1H[1m[2m› [22m📨[8;5H Message m33 from command line                          [9;3H宽[9;5H度[9;8H60[9;11H列[9;13H的[9;15H投[9;17H递[9;19H测[9;21H试[9;23H：[9;25H只[9;27H在[9;29H终[9;31H端[9;33H回[9;35H一[9;37H个[9;39H字[9;41H：[9;43H好[10;1H    [10;6H       [10;14H   [10;18H    [10;23H       [10;31H    [11;1H[39;49m [12;1H[2m• [22m好[14;1H[2m [14;3HWorked for 1s • 6:09 AM                                   [16;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [17;1H[1m[2m› [22mwidth 40: 1+2? reply with the number only                 [19;1H[39;49m [20;1H[2m• [22m3[22;1H[2m [22;3HWorked for 1s • 6:15 AM                                   [24;1H[22m[38;2;238;238;238;48;2;68;68;68m                                                            [25;1H[1m[2m› [22mwidth 60: 1+2? reply with the number only                 [27;1H[39;49m [28;1H[2m• [22m3[30;1H[2m [30;3HWorked for 2s • 6:21 AM                                   [32;1H[22m[38;2;128;128;128;49m────────────────────────────────────────────────────────────[33;1H[1m[39;49m›[33;3H[22m📨[33;6HMessage[33;14Hm38[33;18Hfrom[33;23Hcommand[33;31Hline[34;1H  width 60 try 1 : reply with one word in the terminal: ok[35;1H [39m[49m[0m[35;3H[?25h[?2026l
+output 29
+[?2026h[39m[49m[0m[35;3H
+output 6
+[?25h
+output 8
+[?2026l

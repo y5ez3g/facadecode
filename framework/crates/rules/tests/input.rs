@@ -554,6 +554,86 @@ fn codex_screens_read_as_recorded() {
     reads_as_recorded("codex");
 }
 
+/// MSG-33, MSG-34. Codex draws the caret on the next row itself once a row of its input is full,
+/// which here is a column short of the terminal's width. The screens are made after the one
+/// recorded 60 columns wide: under a last row that the paste and its space fill, the caret is the
+/// paste's end; under any other row it can only follow a line break, and Enter waits.
+#[test]
+fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
+    let rule = find("codex").unwrap().unwrap();
+    // `rows` is the draft's rows, drawn after the paste began; the caret goes `below` rows under
+    // the last of them, in `column`. A draft with hidden rows has Codex's mark in the last column
+    // and no model line.
+    let shows = |rows: &[&str], (below, column): (usize, usize), hidden: bool, text: &str| {
+        let border = "─".repeat(60);
+        let footer = if hidden {
+            String::new()
+        } else {
+            "\r\n  GPT-6-Luna low · ~".to_string()
+        };
+        let mut screen = Screen::new(60, 24, 0);
+        screen.feed(format!("\x1b[11;1H{border}").as_bytes());
+        screen.observe_paint(true);
+        for (index, row) in rows.iter().enumerate() {
+            let prompt = if index == 0 { "› " } else { "  " };
+            screen.feed(format!("\x1b[{};1H{prompt}{row}", 12 + index).as_bytes());
+        }
+        if hidden {
+            screen.feed(b"\x1b[12;60H\x1b[2m\xe2\x86\x91\x1b[22m");
+        }
+        screen.feed(format!("\x1b[{};1H{border}{footer}", 13 + rows.len()).as_bytes());
+        screen.feed(format!("\x1b[{};{}H", 11 + rows.len() + below, column + 1).as_bytes());
+        read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+    };
+    let header = "📨 Message m1 from command line";
+    let (short, full, over) = ("a".repeat(40), "a".repeat(56), "a".repeat(57));
+    let message = |body: &str, end: &str| format!("{header}\n{body}{end}");
+    // The space takes the row's last column, and the caret starts the next row.
+    assert!(shows(&[header, &full], (1, 2), false, &message(&full, " ")));
+    // The text takes the whole row, and the space the first column of the next.
+    assert!(shows(&[header, &over], (1, 3), false, &message(&over, " ")));
+    // Rows hidden above: the draft shows the message's end, not its start.
+    let long = format!("hidden\nshown\n{full} ");
+    assert!(shows(&["shown", &full], (1, 2), true, &long));
+    // A row with room left: the caret under it follows a line break.
+    assert!(!shows(
+        &[header, &short],
+        (1, 2),
+        false,
+        &message(&short, " ")
+    ));
+    // The caret is not where the space leaves it.
+    assert!(!shows(
+        &[header, &full],
+        (1, 3),
+        false,
+        &message(&full, " ")
+    ));
+    assert!(!shows(
+        &[header, &full],
+        (2, 2),
+        false,
+        &message(&full, " ")
+    ));
+    // The message ends in a line break, typed as one where Enter does not wait on this reading.
+    assert!(!shows(
+        &[header, &full],
+        (1, 2),
+        false,
+        &message(&full, "\n")
+    ));
+    // Only the first of two rows is drawn: the rest of the message is still to come.
+    let two = format!("{full}\n{short} ");
+    assert!(!shows(&[&full], (1, 2), false, &two));
+    // The same full row of another message.
+    assert!(!shows(
+        &[header, &full],
+        (1, 2),
+        false,
+        &message(&short, " ")
+    ));
+}
+
 /// MSG-53. In a narrow terminal Codex wraps its footer, and the row with the model can then end
 /// anywhere after the dot that leads to the folder. The recorded screen
 /// `codex-0.174.0-windows-40/folder-wraps-after-drive` ends after the drive. These footers are made
