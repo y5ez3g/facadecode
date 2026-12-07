@@ -861,6 +861,19 @@ pub(crate) struct EditorRail {
     pub(crate) other_modes: Vec<String>,
     #[serde(default)]
     pub(crate) live_notice: Option<EditorLiveNotice>,
+    #[serde(default)]
+    pub(crate) argument_hint: Option<ArgumentHint>,
+}
+
+/// A command's argument hint that the CLI can draw after the cursor in the typed text's own style,
+/// as Copilot's `[print]` after `/exit` (MSG-56).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArgumentHint {
+    /// The draft's first row before the cursor.
+    pub(crate) command: Pattern,
+    /// The rest of that row.
+    pub(crate) hint: Pattern,
 }
 
 /// A notice the CLI keeps above its editor while it waits for the person, on whole rows anywhere

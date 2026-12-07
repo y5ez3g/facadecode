@@ -22,7 +22,8 @@
 			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot)(?: · (?:Manual Approval|Assisted Permissions|Allow All)(?: |…|$)| {2,}\\S)",
 			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+(?: B)?|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
 			"other_modes": ["Shell", "Autopilot (limited)", "esc exit shell mode"],
-			"live_notice": { "text": "Please use /login to sign in to use Copilot", "wait_kind": "auth" }
+			"live_notice": { "text": "Please use /login to sign in to use Copilot", "wait_kind": "auth" },
+			"argument_hint": { "command": "^/\\S+$", "hint": "^ \\[[^\\[\\]]+\\]$" }
 		},
 		"upper": "^─+$",
 		"lower": "^─+$",
