@@ -865,8 +865,8 @@ pub(crate) struct EditorRail {
     pub(crate) argument_hint: Option<ArgumentHint>,
 }
 
-/// A command's argument hint that the CLI can draw after the cursor in the typed text's own style,
-/// as Copilot's `[print]` after `/exit` (MSG-56).
+/// A command's argument hint that the CLI can draw after the cursor in the typed text's own style
+/// (MSG-56).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ArgumentHint {
