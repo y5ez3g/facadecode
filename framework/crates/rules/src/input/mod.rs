@@ -370,18 +370,24 @@ impl BoxReading {
         (self.info.hidden).or(cut.then_some(HiddenRows { above: 1, below: 0 }))
     }
 
-    /// MSG-34: compares the whole literal paste, including the caret after its final spaces.
+    /// MSG-34: compares the whole literal paste, including the caret after its final spaces, as a
+    /// byte offset in the draft's last row. The CLI may wrap the draft's rows itself, between two
+    /// words or two characters.
     pub fn shows_literal_paste(&self, rule: &PasteRule, text: &str) -> bool {
         let visible = text.trim_end_matches(' ');
+        let Some(draft) = self.draft.as_deref() else {
+            return false;
+        };
+        let last_row = draft.rsplit('\n').next().unwrap_or_default();
         self.plain_draft
             && self.info.state == InputState::Draft
             && self.draft_hidden().is_none()
-            && self.draft.as_deref() == Some(visible)
+            && wraps_literal_text(draft, visible)
             && !is_paste_placeholder(rule, visible)
             && self.draft_cursor
                 == Some((
-                    text.rsplit('\n').next().unwrap_or_default().len(),
-                    visible.bytes().filter(|&byte| byte == b'\n').count(),
+                    last_row.len() + text.len() - visible.len(),
+                    draft.bytes().filter(|&byte| byte == b'\n').count(),
                 ))
     }
 
@@ -390,6 +396,22 @@ impl BoxReading {
     pub fn is_unread(&self) -> bool {
         self.info.state == InputState::Unknown && self.line.is_none()
     }
+}
+
+/// Whether `draft` shows `text` as typed, in order. A row break where the text has no line break is
+/// where the CLI wrapped the row, and takes the spaces it replaced, if any.
+fn wraps_literal_text(draft: &str, text: &str) -> bool {
+    let mut text = text.chars().peekable();
+    for shown in draft.chars() {
+        if shown == '\n' && text.peek() != Some(&'\n') {
+            while text.next_if_eq(&' ').is_some() {}
+            continue;
+        }
+        if text.next() != Some(shown) {
+            return false;
+        }
+    }
+    text.next().is_none()
 }
 
 /// Rendered rows do not preserve trailing spaces. Keep internal line breaks and compare

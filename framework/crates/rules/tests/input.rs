@@ -2777,6 +2777,174 @@ fn msg_34_a_console_redraw_can_skip_unchanged_cells_of_a_printed_row() {
     }
 }
 
+/// MSG-34. The rows a timed-out update drew lost their paint, so only the literal draft can show
+/// the paste: its text in order, with the caret after its typed space as a byte offset in the last
+/// row. The CLI may wrap a row between two words or two characters of the paste.
+#[test]
+fn msg_34_a_literal_paste_can_show_rows_its_cli_wrapped() {
+    let rule = find("codex").unwrap().unwrap();
+    let words = "first second third ";
+    let han = "一二三四五六七八九十甲乙丙丁 ";
+    let lines = "first\nsecond third ";
+    // 78 characters fill a row after the prompt.
+    let full = "abcdefghij".repeat(7) + "abcdefgh";
+    let full_typed = format!("{full} ");
+    // The draft's rows from row 26, the caret's row and column, the paste with its typed space, and
+    // whether the reading shows that paste.
+    type Case<'a> = (&'a str, &'a [&'a str], (usize, usize), &'a str, bool);
+    let cases: [Case; 19] = [
+        ("one row", &["first second third"], (26, 22), words, true),
+        (
+            "rows wrapped between words",
+            &["first second", "third"],
+            (27, 9),
+            words,
+            true,
+        ),
+        (
+            "rows wrapped where two spaces were",
+            &["first second", "third"],
+            (27, 9),
+            "first second  third ",
+            true,
+        ),
+        (
+            "a path wrapped inside a word",
+            &["https://example.com/a-long-pa", "th/to/a-page"],
+            (27, 16),
+            "https://example.com/a-long-path/to/a-page ",
+            true,
+        ),
+        (
+            "Han rows wrapped between two characters",
+            &["一二三四五六七八九十", "甲乙丙丁"],
+            (27, 12),
+            han,
+            true,
+        ),
+        (
+            "an emoji in the last row",
+            &["first 📨 second"],
+            (26, 19),
+            "first 📨 second ",
+            true,
+        ),
+        (
+            "a line break of the text",
+            &["first", "second third"],
+            (27, 16),
+            lines,
+            true,
+        ),
+        (
+            "a line break and a wrap",
+            &["first", "second", "third"],
+            (28, 9),
+            lines,
+            true,
+        ),
+        (
+            "a character missing",
+            &["first secnd", "third"],
+            (27, 9),
+            words,
+            false,
+        ),
+        (
+            "the last character missing",
+            &["first second", "thir"],
+            (27, 8),
+            words,
+            false,
+        ),
+        (
+            "a character more",
+            &["first second", "thirdd"],
+            (27, 10),
+            words,
+            false,
+        ),
+        (
+            "a Han character missing",
+            &["一二三四五六七八九十", "甲乙丁"],
+            (27, 10),
+            han,
+            false,
+        ),
+        (
+            "the caret before the typed space",
+            &["first second", "third"],
+            (27, 8),
+            words,
+            false,
+        ),
+        (
+            "the caret after a second space",
+            &["first second", "third"],
+            (27, 10),
+            words,
+            false,
+        ),
+        (
+            "the caret on an earlier row",
+            &["first second", "third"],
+            (26, 16),
+            words,
+            false,
+        ),
+        (
+            "a line break of the text shown as a space",
+            &["first second third"],
+            (26, 22),
+            lines,
+            false,
+        ),
+        (
+            "a line break of the text missing at a wrap",
+            &["first second", "third"],
+            (27, 9),
+            "first\nsecond\nthird ",
+            false,
+        ),
+        // After a full row the typed space goes past the row's end. The reader drops the blank row
+        // below the draft, so a caret there, before or after a cell for the space, never matches.
+        (
+            "the caret at the start of the row after a full row",
+            &[&full, ""],
+            (27, 3),
+            &full_typed,
+            false,
+        ),
+        (
+            "the caret after a space at the start of the row after a full row",
+            &[&full, ""],
+            (27, 4),
+            &full_typed,
+            false,
+        ),
+    ];
+    for (case, rows, (row, column), text, literal) in cases {
+        let mut screen = facade_screen::Screen::new(80, 31, 0);
+        screen.feed("\x1b[30;1H  model · C:\\fixture".as_bytes());
+        for (index, shown) in rows.iter().enumerate() {
+            let prompt = if index == 0 { "› " } else { "  " };
+            screen.feed(format!("\x1b[{};1H{prompt}{shown}", 26 + index).as_bytes());
+        }
+        // A timed-out update took the rows' paint: only the caret's move follows the paste.
+        screen.observe_paint(true);
+        screen.feed(format!("\x1b[{row};{column}H").as_bytes());
+
+        let reading = read_box_for_screen(&rule.input, &screen, false);
+        assert_eq!(reading.info.state, InputState::Draft, "{case}: {reading:?}");
+        assert_eq!(reading.paste_drawing, None, "{case}");
+        assert_eq!(
+            reading.shows_literal_paste(&rule.paste, text),
+            literal,
+            "{case}: {reading:?}"
+        );
+    }
+}
+
 #[test]
 fn a_unicode_paste_tail_is_counted_after_the_last_drawn_grapheme() {
     let rule = find("fake").unwrap().unwrap();
