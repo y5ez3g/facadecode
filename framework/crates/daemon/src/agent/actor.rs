@@ -2010,7 +2010,12 @@ impl Actor {
             && typist.delivery_batch().is_some()
         {
             *over = typist.shows_whole_paste(&frame).then(|| Box::new(frame));
-        } else if over.is_some() && Submitting::is_taken(&frame) {
+        } else if over.as_deref().is_some_and(|draft| {
+            // A CLI may show its hint where the input is empty. After an Enter over Facade's own
+            // paste only the empty input counts, so a message settles as before (MSG-35).
+            Submitting::is_taken(&frame)
+                || !typist.shows_whole_paste(draft) && typist.shows_submission_hint(&frame)
+        }) {
             *cleared_at = empty_at;
         }
     }
@@ -4530,6 +4535,7 @@ mod tests {
     mod devin_m121;
     mod kiro_windows_probe;
     mod m129;
+    mod said_hint;
 
     use std::path::Path;
     use std::time::SystemTime;

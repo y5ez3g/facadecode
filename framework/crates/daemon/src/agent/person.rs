@@ -787,7 +787,7 @@ impl Submitting {
 
     /// Whether `reading`, a whole frame the CLI drew after a sent Enter reached it, shows that the
     /// CLI took the draft the Enter went over: the input reads empty. A menu, a question or a row
-    /// that may be a hint shows nothing of it.
+    /// that may be a hint shows nothing of it by itself.
     pub(super) fn is_taken(reading: &BoxReading) -> bool {
         reading.info.state == InputState::Usable
     }

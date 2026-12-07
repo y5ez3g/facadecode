@@ -2099,6 +2099,12 @@ impl Typist {
             .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Submitting))
     }
 
+    /// Whether the input shows the hint its CLI restores once a submission cleared it.
+    pub(super) fn shows_submission_hint(&self, reading: &BoxReading) -> bool {
+        self.rule
+            .is_some_and(|rule| rule.input.shows_submission_hint(reading))
+    }
+
     /// A redrawn native hint can confirm the Enter already sent for this batch.
     pub(super) fn delivery_frame_state(&self, reading: &BoxReading) -> InputState {
         if reading.unsure
