@@ -4702,6 +4702,7 @@ mod tests {
         messages: &Messages,
         frames: &[&[u8]],
         deadline: Instant,
+        text: &str,
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "muse", 120, 30).await;
         let rule = facade_rules::find("muse").unwrap().unwrap();
@@ -4723,11 +4724,11 @@ mod tests {
         replay_muse_output(&mut actor, &mut cli, &frames[6..24]).await;
         let (kept, settled) = post_new(messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
-            MUSE_WINDOWS_DRAFT.into(),
+            text.into(),
             crate::messages::number(&kept),
             deadline,
             Submission {
-                text: MUSE_WINDOWS_DRAFT.into(),
+                text: text.into(),
                 sender: Sender::person(),
             },
         ));
@@ -4740,6 +4741,8 @@ mod tests {
         replay_muse_output(&mut actor, &mut cli, &frames[24..123]).await;
         tokio::time::advance(Duration::from_millis(120)).await;
         actor.type_next();
+        let enter = actor.pending_delivery.as_ref().expect("the first Enter");
+        assert!(matches!(enter.kind, DeliveryWrite::Submit));
         issue_delivery(&mut actor).await;
         expect_cli_input(&mut cli, b"\r");
         (actor, cli, settled)
@@ -4757,6 +4760,7 @@ mod tests {
         messages: &Messages,
         frames: &[&[u8]],
         deadline: Instant,
+        text: &str,
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
         let rule = facade_rules::find("codex").unwrap().unwrap();
@@ -4780,11 +4784,11 @@ mod tests {
         expect_cli_input(&mut cli, b"\x1b[?6c");
         let (kept, settled) = post_new(messages, message(0, "a1"));
         actor.typist.deliver(MessageTyping::new(
-            CODEX_WINDOWS_DRAFT.into(),
+            text.into(),
             crate::messages::number(&kept),
             deadline,
             Submission {
-                text: CODEX_WINDOWS_DRAFT.into(),
+                text: text.into(),
                 sender: Sender::person(),
             },
         ));
@@ -4828,7 +4832,8 @@ mod tests {
         assert_eq!(frames.len(), 116);
         let deadline = Instant::now() + Duration::from_secs(30);
         let (mut actor, mut cli, settled) =
-            codex_windows_first_enter(&home, &messages, &frames, deadline).await;
+            codex_windows_first_enter(&home, &messages, &frames, deadline, CODEX_WINDOWS_DRAFT)
+                .await;
         replay_muse_output(&mut actor, &mut cli, &frames[113..]).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
         while Instant::now() + Duration::from_millis(100) < deadline {
@@ -4894,7 +4899,7 @@ mod tests {
         assert_eq!(frames.len(), 299);
         let deadline = Instant::now() + Duration::from_secs(30);
         let (mut actor, mut cli, first) =
-            muse_windows_first_enter(&home, &messages, &frames, deadline).await;
+            muse_windows_first_enter(&home, &messages, &frames, deadline, MUSE_WINDOWS_DRAFT).await;
         let retry_at = Instant::now() + Duration::from_millis(1782);
         assert_eq!(actor.typist_at, Some(retry_at));
 
@@ -4974,6 +4979,43 @@ mod tests {
         blocked.await.unwrap();
     }
 
+    /// MSG-33: on their recorded Windows screens, Muse Code and Codex get a message that ends in
+    /// line breaks and other whitespace as the same keys as the message without them, the space
+    /// after its last visible character included. The first Enter goes over the drawn draft, and
+    /// Muse Code's emptied composer delivers the message.
+    #[tokio::test(start_paused = true)]
+    async fn msg_33_a_message_that_ends_in_line_breaks_is_submitted_on_windows() {
+        let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
+        let blocked = tokio::task::spawn_blocking(move || {
+            let _ = clock.recv_timeout(Duration::from_secs(15));
+        });
+        let muse = muse_windows_output();
+        let codex = recorded_output(include_bytes!("codex-0.174.0-win32-line-break.log"));
+        for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
+            let home = crate::test_folder::TestFolder::new("actor-muse-final-line-break");
+            let (posts, _) = messages();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let text = format!("{MUSE_WINDOWS_DRAFT}{ending}");
+            let (mut actor, mut cli, settled) =
+                muse_windows_first_enter(&home, &posts, &muse, deadline, &text).await;
+            replay_muse_output(&mut actor, &mut cli, &muse[123..125]).await;
+            let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
+            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+            tokio::time::advance(Duration::from_millis(1782)).await;
+            actor.type_next();
+            assert!(actor.pending_delivery.is_none(), "{ending:?}");
+            assert!(was_delivered(&settled), "{ending:?}");
+
+            let home = crate::test_folder::TestFolder::new("actor-codex-final-line-break");
+            let (posts, _) = messages();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let text = format!("{CODEX_WINDOWS_DRAFT}{ending}");
+            codex_windows_first_enter(&home, &posts, &codex, deadline, &text).await;
+        }
+        drop(keep_clock);
+        blocked.await.unwrap();
+    }
+
     /// MSG-36: a completed submission cancels the retry.
     #[tokio::test(start_paused = true)]
     async fn muse_does_not_retry_enter_when_the_composer_empties() {
@@ -4986,7 +5028,7 @@ mod tests {
         let frames = muse_windows_output();
         let deadline = Instant::now() + Duration::from_secs(30);
         let (mut actor, mut cli, settled) =
-            muse_windows_first_enter(&home, &messages, &frames, deadline).await;
+            muse_windows_first_enter(&home, &messages, &frames, deadline, MUSE_WINDOWS_DRAFT).await;
         replay_muse_output(&mut actor, &mut cli, &frames[123..125]).await;
         let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
         read_output(&mut actor, &mut cli, empty.as_bytes()).await;

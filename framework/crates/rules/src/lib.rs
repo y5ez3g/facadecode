@@ -1350,9 +1350,10 @@ impl PasteRule {
         self.retry_undrawn
     }
 
-    /// Whether delivery on this platform must see the end of the paste before submitting.
-    pub fn checks_paste_end(&self) -> bool {
-        cfg!(windows) && self.check_paste_end_on_windows
+    /// Whether delivery must see the end of the paste before submitting, on Windows when
+    /// `windows`, else on other systems.
+    pub fn checks_paste_end_on(&self, windows: bool) -> bool {
+        windows && self.check_paste_end_on_windows
     }
 
     fn check(&self) -> Result<(), String> {

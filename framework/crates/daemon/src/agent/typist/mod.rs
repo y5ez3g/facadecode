@@ -1031,6 +1031,9 @@ pub(crate) struct Typist {
     /// How the typist writes for the CLI: as `console` says, else with its paste as key-down
     /// records where the CLI's rule asks for that on Windows (MSG-33).
     typing: Option<ConsoleTyping>,
+    /// Whether the typist runs on Windows, where a rule can ask to see the end of the paste
+    /// before Enter. Tests set it to check that path on every host.
+    windows: bool,
     calls: VecDeque<Typing>,
     current: Option<Typing>,
     inbox: VecDeque<MessageTyping>,
@@ -1167,6 +1170,7 @@ impl Typist {
             rule,
             console,
             typing: console.or_else(|| rule.and_then(facade_rules::key_records_typing)),
+            windows: cfg!(windows),
             calls: VecDeque::new(),
             current: None,
             inbox: VecDeque::new(),
@@ -1603,11 +1607,14 @@ impl Typist {
         observed: Option<DraftProof>,
     ) {
         match (self.rule, self.batch.is_none()) {
-            (Some(_), true) => {
+            (Some(rule), true) => {
                 self.draft_proof = observed
                     .zip(messages.first())
                     .map(|(proof, first)| (first.number, proof));
-                let text = joined(&messages);
+                let mut text = joined(&messages);
+                if self.checks_paste_end(&rule.paste) {
+                    text.truncate(without_final_breaks(&text).len());
+                }
                 self.read_settle_overrides();
                 let hold_until = self.holds_keys_until(Instant::now(), &text);
                 let mut draft = DraftCheck::new(text, hold_until, false);
@@ -2651,6 +2658,9 @@ impl Typist {
                 self.draft_proof = None;
                 self.read_settle_overrides();
                 let mut text = next.text.clone();
+                if self.checks_paste_end(rule) {
+                    text.truncate(without_final_breaks(&text).len());
+                }
                 if !next.prompt && needs_paste_space(&text) {
                     text.push(' ');
                 }
@@ -2881,7 +2891,7 @@ impl Typist {
     }
 
     fn checks_paste_end(&self, rule: &PasteRule) -> bool {
-        self.console.is_some() || rule.checks_paste_end()
+        self.console.is_some() || rule.checks_paste_end_on(self.windows)
     }
 
     /// One step of a paste whose submission key has not gone. Only an allowed write can send
@@ -3596,6 +3606,19 @@ fn needs_paste_space(text: &str) -> bool {
     !text.ends_with(char::is_whitespace)
 }
 
+/// `text` as typed where Enter waits for the end of the paste on Windows: without the whitespace
+/// that ends it where that whitespace holds a line break (MSG-33). A line break typed last leaves
+/// the caret on an empty row under the text, which the console host draws by moving the cursor,
+/// so the end of the paste never shows and no Enter would go.
+fn without_final_breaks(text: &str) -> &str {
+    let body = text.trim_end();
+    if text[body.len()..].contains(['\n', '\r']) {
+        body
+    } else {
+        text
+    }
+}
+
 fn joined(messages: &[MessageTyping]) -> String {
     let mut text = String::new();
     for (index, message) in messages.iter().enumerate() {
@@ -4305,6 +4328,213 @@ mod tests {
         at += Duration::from_secs(1);
         terminal.step(&mut typist, at, ANY);
         assert_eq!(terminal.write_all(), b"\r", "the whole message shows");
+    }
+
+    /// MSG-33: on Windows, where Enter waits for the end of the paste (Codex, Grok Build and Muse
+    /// Code, typed as keys, and OpenCode's paste), a message whose final whitespace holds a line
+    /// break goes as the same keys as the message without that whitespace, the space after its
+    /// last visible character included. Line breaks inside it stay, a blank line among them, and
+    /// final whitespace with no line break stays. Oh My Pi, Claude Code and Pi on Windows, and
+    /// every CLI on another system, keep every line break.
+    #[test]
+    fn msg_33_a_message_goes_without_its_final_line_breaks_where_the_paste_end_must_show() {
+        let typed = |cli: &str, windows: bool, text: &str| {
+            let post = test_messages();
+            let start = Instant::now();
+            let (message, _) = message(&post, text, start + Duration::from_secs(30));
+            let rule = facade_rules::find(cli).unwrap().unwrap();
+            let console = facade_rules::console_typing_on(rule, windows);
+            let mut typist = Typist::new("a1", Some(rule), console, post.delivery_handle());
+            typist.windows = windows;
+            typist.typing = console.or_else(|| facade_rules::key_records_typing_on(rule, windows));
+            let mut terminal = Terminal {
+                reading: input(InputState::Usable, None),
+                ..Terminal::default()
+            };
+            typist.deliver(message);
+            terminal.step(&mut typist, start, ANY);
+            (terminal.write_all(), typist.typing)
+        };
+        let paste = |text: &str, typing: Option<ConsoleTyping>| {
+            let mut bytes = Vec::new();
+            write_paste(text, true, typing, &mut bytes);
+            bytes
+        };
+        for cli in ["codex", "grok", "muse", "opencode"] {
+            let (whole, typing) = typed(cli, true, "a\n\nb");
+            assert_eq!(whole, paste("a\n\nb ", typing), "{cli}");
+            for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
+                let text = format!("a\n\nb{ending}");
+                assert_eq!(typed(cli, true, &text).0, whole, "{cli}: {ending:?}");
+            }
+            let spaces = "a\n\nb \t";
+            assert_eq!(typed(cli, true, spaces).0, paste(spaces, typing), "{cli}");
+        }
+        for (cli, windows) in [
+            ("omp", true),
+            ("claude", true),
+            ("pi", true),
+            ("codex", false),
+            ("grok", false),
+            ("muse", false),
+            ("opencode", false),
+        ] {
+            let (pasted, typing) = typed(cli, windows, "a\n\nb\n");
+            assert_eq!(
+                pasted,
+                paste("a\n\nb\n", typing),
+                "{cli}, Windows: {windows}"
+            );
+        }
+    }
+
+    /// MSG-33: OpenCode draws a paste of two lines as typed. On Windows a message of two lines
+    /// that ends in line breaks goes without them, and Enter goes once the box shows it with the
+    /// space after it. No recording shows a paste of two lines that ends in a line break: this
+    /// case is included from the code, and the box is synthesized as OpenCode draws two lines.
+    #[test]
+    fn msg_33_opencode_on_windows_submits_two_lines_that_end_in_line_breaks_in_a_synthesized_box() {
+        let shown = "📨 Message m2 from command line\ncheck 1";
+        for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
+            let post = test_messages();
+            let start = Instant::now();
+            let text = format!("{shown}{ending}");
+            let (typing, _) = message(&post, &text, start + Duration::from_secs(30));
+            let rule = facade_rules::find("opencode").unwrap().unwrap();
+            let mut typist = Typist::new("a1", Some(rule), None, post.delivery_handle());
+            typist.windows = true;
+            let mut screen = facade_screen::Screen::new(120, 30, 0);
+            let mut terminal = Terminal {
+                reading: bordered_input("opencode", &mut screen, ""),
+                ..Terminal::default()
+            };
+            typist.deliver(typing);
+            terminal.step(&mut typist, start, ANY);
+            assert!(terminal.write_all().starts_with(PASTE_START), "{ending:?}");
+            screen.observe_paint(true);
+            terminal.reading = bordered_input("opencode", &mut screen, &format!("{shown} "));
+            let mut at = start;
+            for _ in 0..2 {
+                at += Duration::from_secs(1);
+                terminal.step(&mut typist, at, ANY);
+            }
+            assert_eq!(terminal.write_all(), b"\r", "{ending:?}");
+        }
+    }
+
+    /// MSG-33: OpenCode 2.2.4 on Windows drew a paste of three or of five lines that ended in a
+    /// line break as `[Pasted ~N lines]`, counting the lines of the paste trimmed, as recorded.
+    /// The message goes without its final line breaks, the recorded placeholder is its draft,
+    /// and Enter goes.
+    #[test]
+    fn msg_33_opencode_on_windows_submits_its_recorded_placeholder_of_lines_that_end_in_a_break() {
+        let frames = include_str!("../../../../rules/tests/input/opencode.json");
+        let recorded: Vec<serde_json::Value> = serde_json::from_str(frames).unwrap();
+        for label in [
+            "opencode-2.2.4/pasted-3-lines-final-break",
+            "opencode-2.2.4/pasted-5-lines-final-break",
+        ] {
+            let frame = recorded.iter().find(|frame| frame["label"] == label);
+            let pasted = frame.unwrap()["paste"].as_str().unwrap();
+            let lines = pasted.strip_suffix('\n').unwrap();
+            for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
+                let post = test_messages();
+                let start = Instant::now();
+                let text = format!("{lines}{ending}");
+                let (typing, _) = message(&post, &text, start + Duration::from_secs(30));
+                let rule = facade_rules::find("opencode").unwrap().unwrap();
+                let mut typist = Typist::new("a1", Some(rule), None, post.delivery_handle());
+                typist.windows = true;
+                let mut terminal = Terminal {
+                    reading: input(InputState::Usable, None),
+                    ..Terminal::default()
+                };
+                typist.deliver(typing);
+                terminal.step(&mut typist, start, ANY);
+                assert!(terminal.write_all().starts_with(PASTE_START), "{label}");
+                terminal.reading = painted_recording("opencode", frames, label);
+                let mut at = start;
+                for _ in 0..2 {
+                    at += Duration::from_secs(1);
+                    terminal.step(&mut typist, at, ANY);
+                }
+                assert_eq!(terminal.write_all(), b"\r", "{label}: {ending:?}");
+            }
+        }
+    }
+
+    /// MSG-33: Grok Build on a Windows console gets a message that ends in line breaks without
+    /// them, and Enter goes once its box shows the message with the space after it.
+    #[test]
+    fn msg_33_grok_on_a_windows_console_submits_a_message_that_ends_in_line_breaks() {
+        for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
+            let post = test_messages();
+            let start = Instant::now();
+            let text = format!("{GROK_WINDOWS_M41}{ending}");
+            let (typing, _) = message(&post, &text, start + Duration::from_secs(30));
+            let mut typist = Typist::new(
+                "a1",
+                Some(facade_rules::find("grok").unwrap().unwrap()),
+                Some(GROK_CONSOLE),
+                post.delivery_handle(),
+            );
+            let mut screen = facade_screen::Screen::new(120, 30, 0);
+            let mut terminal = Terminal {
+                reading: bordered_input("grok", &mut screen, ""),
+                ..Terminal::default()
+            };
+            typist.deliver(typing);
+            terminal.step(&mut typist, start, ANY);
+            assert!(terminal.write_all().starts_with(PASTE_START), "{ending:?}");
+            screen.observe_paint(true);
+            let shown = format!("{GROK_WINDOWS_M41} ");
+            terminal.reading = bordered_input("grok", &mut screen, &shown);
+            let mut at = start;
+            for _ in 0..2 {
+                at += Duration::from_secs(1);
+                terminal.step(&mut typist, at, ANY);
+            }
+            assert_eq!(terminal.write_all(), b"\r", "{ending:?}");
+        }
+    }
+
+    /// MSG-33: an earlier daemon typed a message that ends in line breaks into Grok Build's
+    /// Windows console without them, with the space after it, and saw its box show that. After a
+    /// restart the paste is compared with the same text, the box shows it, and Enter goes.
+    #[test]
+    fn msg_33_a_restarted_daemon_submits_a_windows_console_paste_typed_without_its_final_breaks() {
+        let typed = format!("{GROK_WINDOWS_M41} ");
+        for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
+            let post = test_messages();
+            let start = Instant::now();
+            let text = format!("{GROK_WINDOWS_M41}{ending}");
+            let (typing, number) = message(&post, &text, start + Duration::from_secs(30));
+            let mut screen = facade_screen::Screen::new(120, 30, 0);
+            screen.observe_paint(true);
+            let shown = bordered_input("grok", &mut screen, &typed);
+            let deliveries = post.delivery_handle();
+            deliveries.begin_paste(&[number], None);
+            let digest = draft_digest(&shown, &typed).expect("the typed paste's digest");
+            assert!(deliveries.observe_paste(number, &digest));
+            let saved = post.paste_messages(number).unwrap().draft;
+            let mut restarted = Typist::new(
+                "a1",
+                Some(facade_rules::find("grok").unwrap().unwrap()),
+                Some(GROK_CONSOLE),
+                post.delivery_handle(),
+            );
+            restarted.finish_paste(vec![typing], None, saved);
+            let mut terminal = Terminal {
+                reading: shown,
+                ..Terminal::default()
+            };
+            let mut at = start;
+            for _ in 0..2 {
+                at += Duration::from_secs(1);
+                terminal.step(&mut restarted, at, ANY);
+            }
+            assert_eq!(terminal.write_all(), b"\r", "{ending:?}");
+        }
     }
 
     /// MSG-33: a console rule's burst end key goes once, pressed, after the whole text and
@@ -9811,6 +10041,27 @@ mod tests {
         screen.feed(drawn.as_bytes());
         let rule = facade_rules::find(cli).unwrap().unwrap();
         facade_rules::read_box(&rule.input, &screen.view())
+    }
+
+    /// The screen `label` recorded in the rules' tests for `cli`, all of it drawn after a paste,
+    /// as the typist reads it.
+    fn painted_recording(cli: &str, frames: &str, label: &str) -> BoxReading {
+        let frames: Vec<serde_json::Value> = serde_json::from_str(frames).unwrap();
+        let frame = frames.iter().find(|frame| frame["label"] == label).unwrap();
+        let rows = frame["rows"].as_array().unwrap();
+        let cols = frame["cols"].as_u64().unwrap() as u16;
+        let mut screen = facade_screen::Screen::new(cols, rows.len() as u16, 0);
+        screen.observe_paint(true);
+        let mut drawn = String::from("\x1b[H\x1b[2J");
+        for (y, row) in rows.iter().enumerate() {
+            let cells = row["cells"].as_str().unwrap();
+            drawn.push_str(&format!("\x1b[{};1H{cells}", y + 1));
+        }
+        let (x, y) = (frame["cursor"]["x"].as_u64(), frame["cursor"]["y"].as_u64());
+        drawn.push_str(&format!("\x1b[{};{}H", y.unwrap() + 1, x.unwrap() + 1));
+        screen.feed(drawn.as_bytes());
+        let rule = facade_rules::find(cli).unwrap().unwrap();
+        facade_rules::read_box_for_screen(&rule.input, &screen, false)
     }
 
     /// An OpenCode 2.1.4 screen recorded in the rules' tests, as the typist reads it.
