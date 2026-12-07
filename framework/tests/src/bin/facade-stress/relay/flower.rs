@@ -109,6 +109,9 @@ struct Plan {
     clis: BTreeMap<String, Value>,
     /// Ends each level once its seats are ready, with no opening and no flowers.
     start_only: bool,
+    /// A folder each Codex seat's home starts as a copy of, such as a home Codex has already
+    /// migrated, as the one a person's Codex agents share is.
+    codex_home: Option<PathBuf>,
     /// FW-265: observe Linux service PSS through shutdown and apply the fixed hour gates.
     hour_observation: bool,
 }
@@ -141,6 +144,7 @@ impl Default for Plan {
             seed: None,
             clis: BTreeMap::new(),
             start_only: false,
+            codex_home: None,
             hour_observation: false,
         }
     }
@@ -155,11 +159,13 @@ impl Plan {
             !self.hour_observation || (cfg!(target_os = "linux") && !self.start_only),
             "hour_observation needs Linux and a flower load"
         );
+        // A flower goes from one seat to another; a start alone needs one seat.
+        let fewest = if self.start_only { 1 } else { 2 };
         ensure!(
             !self.agents.is_empty()
-                && self.agents[0] >= 2
+                && self.agents[0] >= fewest
                 && self.agents.windows(2).all(|pair| pair[0] < pair[1]),
-            "agents: levels of at least two seats, increasing"
+            "agents: increasing levels of at least two seats, or one with start_only"
         );
         ensure!(self.flowers > 0, "flowers must be positive");
         ensure!(
@@ -184,6 +190,13 @@ impl Plan {
             self.clis.keys().all(|cli| CLIS.contains(&cli.as_str())),
             "clis: entries for claude, codex, opencode or pi"
         );
+        if let Some(home) = &self.codex_home {
+            ensure!(
+                home.is_dir(),
+                "codex_home is not a folder: {}",
+                home.display()
+            );
+        }
         Ok(())
     }
 
@@ -208,6 +221,16 @@ impl Plan {
             clis.insert(name.into(), json!({"enabled": false}));
         }
         json!({"yolo": true, "clis": clis})
+    }
+
+    /// The CLIs whose versions the run records: those with a share of the seats that run as
+    /// themselves. A probe runs the real CLI, so a CLI without seats is not run.
+    fn versioned_clis(&self) -> Vec<&'static str> {
+        CLIS.iter()
+            .copied()
+            .filter(|cli| self.mix.get(*cli).is_some_and(|share| *share > 0))
+            .filter(|cli| self.runs_itself(cli))
+            .collect()
     }
 
     /// Whether `cli` runs as itself: the plan leaves its entry alone, or keeps its type and program
@@ -318,7 +341,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
     }
     // The plan without its local paths.
     let mut recorded = serde_json::to_value(&plan)?;
-    for local in ["root", "python"] {
+    for local in ["root", "python", "codex_home"] {
         recorded.as_object_mut().map(|plan| plan.remove(local));
     }
     fields.insert("plan".into(), recorded);
@@ -363,10 +386,10 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
 
 /// The `--version` of each CLI that runs as itself, from its own isolated profile (ENG-24).
 fn cli_versions(plan: &Plan, base: &[(OsString, OsString)], root: &Path) -> Value {
-    let versions: Map<String, Value> = CLIS
-        .iter()
-        .filter(|&&cli| plan.runs_itself(cli))
-        .map(|&cli| {
+    let versions: Map<String, Value> = plan
+        .versioned_clis()
+        .into_iter()
+        .map(|cli| {
             let output = (|| -> Result<_> {
                 let seat = Seat::new("version".into(), cli, root.join("versions").join(cli));
                 stage(plan, &seat, 0)?;
@@ -1425,17 +1448,23 @@ fn stage(plan: &Plan, seat: &Seat, port: u16) -> Result<()> {
             )?;
             write(".claude.json", state)
         }
-        "codex" => write(
-            "codex/config.toml",
-            format!(
-                "model = {model}\nmodel_provider = \"flower\"\nweb_search = \"disabled\"\n\n\
-                 [model_providers.flower]\n\
-                 name = \"flower\"\nbase_url = {url}\nenv_key = \"{KEY_VARIABLE}\"\n\
-                 wire_api = \"responses\"\n",
-                model = json!(model),
-                url = json!(url),
-            ),
-        ),
+        "codex" => {
+            // Its own copy: Codex writes to its home.
+            if let Some(home) = &plan.codex_home {
+                copy_folder(home, &seat.stage.join("codex"))?;
+            }
+            write(
+                "codex/config.toml",
+                format!(
+                    "model = {model}\nmodel_provider = \"flower\"\nweb_search = \"disabled\"\n\n\
+                     [model_providers.flower]\n\
+                     name = \"flower\"\nbase_url = {url}\nenv_key = \"{KEY_VARIABLE}\"\n\
+                     wire_api = \"responses\"\n",
+                    model = json!(model),
+                    url = json!(url),
+                ),
+            )
+        }
         "opencode" => {
             let mut models = Map::new();
             models.insert(model.to_owned(), json!({"name": model}));
@@ -1660,6 +1689,25 @@ impl Drop for Gateway {
     }
 }
 
+/// Copies the files and folders in `from` into `to`. A link is refused, so that the copy holds
+/// no path back into `from`.
+fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from).with_context(|| format!("read {}", from.display()))? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_folder(&source, &target)?;
+        } else if kind.is_file() {
+            fs::copy(&source, &target).with_context(|| format!("copy {}", source.display()))?;
+        } else {
+            bail!("not a file or a folder: {}", source.display());
+        }
+    }
+    Ok(())
+}
+
 fn label(value: &Value) -> String {
     value
         .as_str()
@@ -1788,6 +1836,101 @@ mod tests {
         .unwrap();
         plan.validate().unwrap();
         assert!(serde_json::from_value::<Plan>(json!({"agent": [4]})).is_err());
+    }
+
+    #[test]
+    fn a_start_alone_may_have_one_seat_and_a_flower_load_needs_two() {
+        let plan = |start_only| -> Plan {
+            serde_json::from_value(json!({
+                "agents": [1], "model": "m", "request_cap": 1, "start_only": start_only,
+                "upstreams": {"anthropic": "https://a.example", "openai": "https://o.example"},
+            }))
+            .unwrap()
+        };
+        plan(true).validate().unwrap();
+        assert_eq!(
+            plan(false).validate().unwrap_err().to_string(),
+            "agents: increasing levels of at least two seats, or one with start_only"
+        );
+    }
+
+    #[test]
+    fn only_the_clis_with_seats_are_asked_their_version() {
+        let plan: Plan = serde_json::from_value(json!({"mix": {"codex": 1, "pi": 0}})).unwrap();
+        assert_eq!(plan.versioned_clis(), ["codex"]);
+        assert_eq!(Plan::default().versioned_clis(), CLIS);
+        let plan: Plan = serde_json::from_value(json!({
+            "clis": {"codex": {"type": "fake", "program": "facade-fakecli"}},
+        }))
+        .unwrap();
+        assert_eq!(plan.versioned_clis(), ["claude", "opencode", "pi"]);
+    }
+
+    #[test]
+    fn each_codex_seat_starts_from_its_own_copy_of_the_codex_home() {
+        let dir =
+            std::env::temp_dir().join(format!("facade-flower-codex-home-{}", std::process::id()));
+        let template = dir.join("template");
+        let skills = Path::new("skills").join(".system").join("marker");
+        fs::create_dir_all(template.join(&skills).parent().unwrap()).unwrap();
+        fs::write(template.join("state_5.sqlite"), "migrated").unwrap();
+        fs::write(template.join(&skills), "skills").unwrap();
+        fs::write(template.join("config.toml"), "the template's settings").unwrap();
+        let plan: Plan = serde_json::from_value(json!({
+            "agents": [2], "model": "m", "request_cap": 1, "start_only": true,
+            "upstreams": {"anthropic": "https://a.example", "openai": "https://o.example"},
+            "codex_home": template,
+        }))
+        .unwrap();
+        plan.validate().unwrap();
+        let seat_at = |key: &str, cli| Seat::new(key.into(), cli, dir.join(key));
+        for seat in [
+            seat_at("a", "codex"),
+            seat_at("b", "codex"),
+            seat_at("c", "pi"),
+        ] {
+            stage(&plan, &seat, 9).unwrap();
+        }
+        // Codex writes to its home: one seat's writes reach neither another seat nor the folder.
+        fs::write(
+            dir.join("a").join("codex").join("state_5.sqlite"),
+            "written",
+        )
+        .unwrap();
+        let codex = dir.join("b").join("codex");
+        assert_eq!(
+            fs::read_to_string(codex.join("state_5.sqlite")).unwrap(),
+            "migrated"
+        );
+        assert_eq!(
+            fs::read_to_string(template.join("state_5.sqlite")).unwrap(),
+            "migrated"
+        );
+        assert_eq!(fs::read_to_string(codex.join(&skills)).unwrap(), "skills");
+        // The seat's own settings replace the folder's.
+        let settings = fs::read_to_string(codex.join("config.toml")).unwrap();
+        assert!(
+            settings.contains("base_url = \"http://127.0.0.1:9/b/codex/v1\""),
+            "{settings}"
+        );
+        assert!(!dir.join("c").join("codex").exists());
+        // A link in the folder is refused, not followed.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&template, template.join("link")).unwrap();
+            assert!(stage(&plan, &seat_at("d", "codex"), 9).is_err());
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        let gone = Plan {
+            codex_home: Some(dir),
+            ..plan
+        };
+        assert!(
+            gone.validate()
+                .unwrap_err()
+                .to_string()
+                .starts_with("codex_home is not a folder")
+        );
     }
 
     #[test]

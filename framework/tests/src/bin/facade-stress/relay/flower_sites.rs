@@ -41,6 +41,10 @@ impl Plan {
             "hour_observation does not support sites"
         );
         ensure!(
+            plan.codex_home.is_none(),
+            "codex_home does not support sites"
+        );
+        ensure!(
             plan.agents == [self.local.seats + self.remote.seats] && !plan.start_only,
             "two sites need one total seat level and a flower load"
         );

@@ -719,7 +719,7 @@ The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `agents` | `[100]` | The seats of each level, increasing |
+| `agents` | `[100]` | The seats of each level, increasing: at least two, or one with `start_only` |
 | `flowers` | 10 | Flowers put into random seats from the command line |
 | `seconds` | 600 | The load |
 | `drain_seconds` | 60 | Time after the load for accepted messages to be delivered |
@@ -736,6 +736,7 @@ The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`.
 | `seed` | the start time | Chooses the seats that get the flowers |
 | `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
 | `start_only` | false | Ends each level once its seats are ready, with no opening and no flowers |
+| `codex_home` | absent | A folder each Codex seat's home starts as a copy of, before its settings are written |
 | `hour_observation` | false | Linux service observation, CPU and handoff stop lines, and the fixed one-hour memory analysis below |
 | `sites` | absent | Two explicit station configurations and one shared gateway; described below |
 
@@ -837,17 +838,17 @@ hosts are a separate group, not part of `facade_*`; the machine-readable resourc
 CPU and private working set and the sampled Windows private commit values. Missing native input evidence
 stays unknown and does not establish exactly-once delivery.
 
-The results folder holds `manifest.json` (the build, the package's hash, the plan without local paths and the CLI
-versions), `events.jsonl` (each sample, model call, delivery and process), `summary.json`, `summary.txt` (four
-lines: what ran, what it looked for, when it finished, and the result) and `table.md` (environment, scenario,
-metric and value). Published numbers come from the release package CI built.
+The results folder holds `manifest.json` (the build, the package's hash, the plan without local paths and the
+versions of the CLIs with seats), `events.jsonl` (each sample, model call, delivery and process), `summary.json`,
+`summary.txt` (four lines: what ran, what it looked for, when it finished, and the result) and `table.md`
+(environment, scenario, metric and value). Published numbers come from the release package CI built.
 
 ##### Two-machine flower
 
 `framework/scripts/perf/flower-sites.example.json` selects the two-station path (FW-253). Run the
 controller on the `local` machine. Each station has a role, a new or empty absolute `root`, an isolated
 absolute `home`, an absolute `bin_dir` for its installed package, and its seat count. The single value
-in `agents` must equal their sum; `start_only` and `hour_observation` are not supported with `sites`.
+in `agents` must equal their sum; `start_only`, `hour_observation` and `codex_home` are not supported with `sites`.
 The shared `mix` is apportioned within
 each station: 80 and 20 seats with equal shares mean 20 and 5 seats per CLI. An optional station
 `min_available_mb` overrides the common line. Real runs keep the guard enabled.
@@ -914,6 +915,11 @@ FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bi
 
 The seats get no prompt. A CLI that calls the model while it starts goes through the gateway, and the level's
 gateway count shows it.
+
+Codex migrates its databases the first time it starts in a new home, with nothing on its screen. With 32 CLIs starting
+at once on Windows, that took longer than START-44's 30 seconds. A person's Codex agents share a home that Codex has
+already migrated, and `codex_home` gives the seats one: a folder made by one earlier start of the same Codex version,
+without its sessions, logs and settings. Each Codex seat's home starts as its own copy of it.
 
 Every level times its start this way. The clock starts just before the first `facade start -d`. A queued start
 (START-63) returns only once its CLI runs, so the seats are watched from the first start on: each round lists the home's
