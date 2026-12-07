@@ -66,6 +66,10 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     frame shows an empty box or the same owned draft. The actor observes reports and frames in
     output order, even when one read contains several of them.
   - A message's paste, probe, submission key and erasing wait for the person's queued keys, the rest of a paste or escape sequence they started, and what the input has yet to show of their keys in order. Text leaves a draft. Enter or another key that can clear it leaves an empty input. A slow CLI that still shows an earlier line has yet to show the next one. What never shows is waited for until neither a key went in nor the input changed for `SLOWEST_DRAW`.
+  - The line last said to the agent takes the draft a person's Enter went over once a complete frame
+    after it reads the input empty. Where the rule has a `submission_hint`, that hint in the input
+    counts too, except after an Enter over the whole of a message's paste: there only the empty
+    input proves the delivery, as below (MSG-35).
   - A person's Enter can prove delivery from two frames in output order. After the paste is issued,
     a complete frame shows the whole message. A complete frame on the Enter's side of the output
     then writes or erases cells on the input cursor's row and reads empty. Buffered frames can prove
