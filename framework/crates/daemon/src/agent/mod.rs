@@ -450,6 +450,8 @@ struct Record {
     stop: Option<Arc<crate::stops::StopTicket>>,
     title: Option<String>,
     observed_end: bool,
+    /// MSG-48: the state and detail the `agents` topic last carried.
+    sent: (ManagedAgentState, Option<StateDetail>),
 }
 
 impl Record {
@@ -474,9 +476,11 @@ impl Record {
     }
 
     /// DAPI-19: sent while the record's lock is held, so that publications follow the stop's state.
-    fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
+    fn publish(&mut self, changes: &broadcast::Sender<AgentsUpdate>) {
+        let agent = self.published();
+        self.sent = (agent.state, agent.state_detail.clone());
         let _ = changes.send(AgentsUpdate::Updated {
-            agent: Box::new(self.published()),
+            agent: Box::new(agent),
         });
     }
 }
@@ -495,6 +499,7 @@ fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
 
 impl Shared {
     fn new(info: ManagedAgent) -> Self {
+        let sent = (info.state, info.state_detail.clone());
         Self {
             record: Mutex::new(Record {
                 info,
@@ -503,6 +508,7 @@ impl Shared {
                 stop: None,
                 title: None,
                 observed_end: false,
+                sent,
             }),
             run: AtomicU64::new(FIRST_RUN),
         }

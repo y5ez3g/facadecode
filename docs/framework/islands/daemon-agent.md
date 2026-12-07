@@ -137,7 +137,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     the reading itself, and delivery by the input. What decides from the published record, such as
     notices, viewers and session-name following, looks for `Starting`, `Working`, `WaitingForYou`,
     `Error`, a change from `Working` or a first input; the hold neither shows, makes nor hides
-    any of them.
+    any of them. After a person's keys from an attached terminal, until the typist next writes or a
+    new run starts, the hold also compares the state `Record::publish` last sent, so a state
+    recorded since and not yet sent, such as Claude's `Working` for `/exit`, does not end it. The
+    topic never carried that state and the hold still puts back only `Idle` or `JustDone`, so this
+    too neither shows, makes nor hides any of them.
   - If a configured Facade Framework server fails to connect by the managed run's startup deadline, the
     actor logs the configuration path supplied when the run was prepared.
   - At most `MAX_INPUT_BYTES` (1 MiB) of input waits, counted as the CLI's terminal takes it.
