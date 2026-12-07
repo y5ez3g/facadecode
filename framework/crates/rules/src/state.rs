@@ -76,7 +76,11 @@ fn composer_state(
             .saturating_sub(1)
     });
     let bottom = page.climb(page.len().checked_sub(1), |at| page.blank(at))?;
-    let start = composer.unwrap_or(bottom).saturating_sub(8);
+    // A CLI may draw other rows between its working cue and a recognized composer.
+    let start = match composer {
+        Some(_) if status.working_anywhere_above => 0,
+        _ => composer.unwrap_or(bottom).saturating_sub(8),
+    };
     let shows = |range: std::ops::Range<usize>, patterns: &[Pattern]| {
         range.filter(|&at| page.whole(at)).any(|at| {
             patterns

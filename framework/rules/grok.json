@@ -61,6 +61,7 @@
 	"status": {
 		"mechanism": "composer",
 		"working": ["^   \\S .+ \\[stop\\]$"],
+		"working_anywhere_above": true,
 		"authentication": ["^ +Select ↑/↓ \\| Continue Enter \\| Continue signed out Esc \\| Quit Ctrl\\+q$"],
 		"permission": ["^ +Do you trust the contents of this directory\\?$", "^  [0-9]+/[0-9]+:select  │ "]
 	},

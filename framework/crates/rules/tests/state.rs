@@ -252,6 +252,54 @@ fn grok_state_screens_read_as_recorded() {
     );
 }
 
+/// Grok Build 1.0.104 draws its `Help improve Grok` notice, and the messages it has queued,
+/// between its spinner row and its box. 40 columns wide they put the spinner row 10 and 13 rows
+/// over the box's prompt row, past the eight rows the composer reader looks through by default,
+/// so above a recognized box Grok's spinner row counts at any distance. A row in the conversation,
+/// which starts five columns in or more, is no spinner row even when it ends in `[stop]`. Where no
+/// box shows, as under a question form, the eight rows over the screen's last row still bound the
+/// search, and the question is what reads.
+#[test]
+fn grok_reads_its_spinner_row_at_any_distance_above_its_box() {
+    let rule = find("grok").unwrap().unwrap();
+    let screen = |folder: &str, label: &str| {
+        recorded::screens(folder, "grok")
+            .into_iter()
+            .find(|screen| screen["label"] == label)
+            .unwrap_or_else(|| panic!("no screen {label}"))
+    };
+    let state = |screen: &serde_json::Value| written(read_state(rule, &recorded::view_of(screen)));
+    for label in [
+        "grok-1.0.104-windows-40/working",
+        "grok-1.0.104-windows-40/working-queued",
+    ] {
+        assert_eq!(state(&screen("state", label)), "working", "{label}");
+    }
+
+    // The turn is over, and the conversation quotes the spinner row seven and five columns in.
+    let done = screen("state", "grok-1.0.104-windows-120/done");
+    let mut quoted = done.clone();
+    quoted["rows"][27] =
+        serde_json::json!({ "cells": "       \\ Waiting for…   0.0s ↓1.81k [stop]" });
+    quoted["rows"][12] = serde_json::json!({ "cells": "     / Thinking…      2.1s ↓2.25k [stop]" });
+    assert_eq!(state(&done), "idle");
+    assert_eq!(state(&quoted), "idle");
+
+    // Grok Build draws a row three columns in that ends in `[stop]` only while it works, and it
+    // redraws its whole screen, so no such row stays once a turn is over; none does in the runs
+    // recorded. The reader takes one even at the top of the screen for the spinner row.
+    let mut far = done.clone();
+    far["rows"][2] = serde_json::json!({ "cells": "   / Thinking…      2.1s ↓2.25k [stop]" });
+    assert_eq!(state(&far), "working");
+
+    for label in [
+        "grok-1.0.104-windows-120/ask-question",
+        "grok-1.0.104-windows-40/ask-question",
+    ] {
+        assert_eq!(state(&screen("input", label)), "none", "{label}");
+    }
+}
+
 /// A CLI may move its cursor by tabs. One over a blank cell leaves it blank, and the screen reads as
 /// it did.
 #[test]

@@ -934,6 +934,11 @@ pub enum StateRule {
 pub struct ComposerStatus {
     #[serde(default)]
     pub working: Vec<Pattern>,
+    /// The working cues count anywhere above a recognized composer, not only in the eight rows
+    /// over it, for a CLI that draws other rows between them. Where no composer shows, the eight
+    /// rows over the screen's last row still bound every cue.
+    #[serde(default)]
+    pub working_anywhere_above: bool,
     #[serde(default)]
     pub authentication: Vec<Pattern>,
     #[serde(default)]
