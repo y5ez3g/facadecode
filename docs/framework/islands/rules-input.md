@@ -194,8 +194,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     the text before it. The reading leaves that out of the draft.
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
     require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
-    footer below the editor. Where a segment of that footer, between ` · `, is one of the rail's
-    `other_modes` (`Shell`, `Autopilot (limited)`, `esc exit shell mode`), the editor takes no
+    footer below the editor. After the mode comes ` · ` and the whole permission (`Manual Approval`,
+    `Assisted Permissions` or `Allow All`), or, where a narrow terminal leaves no room for the
+    permission beside the model's name, two or more spaces and that name (MSG-53). Where a segment
+    of that footer, between ` · `, is one of the rail's `other_modes` (`Shell`,
+    `Autopilot (limited)`, `esc exit shell mode`), the editor takes no
     message and reads as no input box. Each mode is visible text without edge whitespace or ` · `. Copilot parks the caret when it hides it on focus loss.
     `hidden_cursor_in_rail` can use that position inside the complete editor after checking for a
     menu. Copilot can clear the editor and switch to a working footer in the same drawing.

@@ -1566,6 +1566,56 @@ fn copilot_reads_its_footer_when_a_narrow_terminal_leaves_one_space_before_the_m
     }
 }
 
+/// MSG-53, MSG-29. Once Copilot Fusion has picked a model, Copilot 1.0.121 names it after
+/// `Copilot Fusion →` in its footer. In a terminal 40 columns wide that leaves no room for the
+/// permission, so the footer shows the mode alone, then spaces up to the model's name; at 48 and 60
+/// columns the permission stays. The editor reads as it does before the pick. A footer that names
+/// another mode reads as no input box with or without the permission, so nothing is pasted into
+/// shell mode, where it would run as a command.
+#[test]
+fn copilot_reads_its_footer_after_copilot_fusion_picks_a_model() {
+    let rule = find("copilot").unwrap().unwrap();
+    for label in [
+        "copilot-1.0.121-macos-40/model-picked",
+        "copilot-1.0.121-macos-48/model-picked",
+        "copilot-1.0.121-macos-60/model-picked",
+    ] {
+        let read = read_box(&rule.input, &view_of(&copilot_screen("copilot", label)));
+        assert_eq!(
+            read.info.state,
+            InputState::Usable,
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let read = |footer: &str| {
+        let border = "─".repeat(40);
+        let mut screen = Screen::new(40, 24, 0);
+        screen
+            .feed(format!("\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[22;3H").as_bytes());
+        read_box_for_typing(&rule.input, &screen.view(), true)
+            .info
+            .state
+    };
+    // Recorded at 40 columns.
+    assert_eq!(
+        read(" Interactive         Copilot Fusion → …"),
+        InputState::Usable
+    );
+    // Made from the recorded footer, not recorded: another mode that takes messages.
+    assert_eq!(
+        read(" Plan                Copilot Fusion → …"),
+        InputState::Usable
+    );
+    // Made from the recorded footer, not recorded: modes that take no message.
+    for footer in [
+        " Shell               Copilot Fusion → …",
+        " Autopilot (limited) Copilot Fusion → …",
+    ] {
+        assert_eq!(read(footer), InputState::Unknown, "{footer}");
+    }
+}
+
 /// MSG-53, START-13. In a terminal 40 columns wide, Copilot 1.0.121 wraps the question of its
 /// folder trust dialog and its second answer, but its title stays on one row. The dialog reads as a
 /// question there as it does at 120 columns, and the trust question is found with its trusting
