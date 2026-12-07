@@ -391,14 +391,17 @@ This VM's limit: 175 seats ran to the end, 200 was inconclusive, and at 225 the 
 #### Windows desktop
 
 On 2026-12-06 a Windows 11 desktop (build 26300) with 16 logical processors (AMD family 23, model 96) and 40,829 MiB of
-memory ran 25, 50 and 75 seats, passing 2, 5 and 7 flowers for 180 seconds, and 75 seats a second time on a later
-package. The programs were the Windows x64 package of `b6c4f1d59`, from Extension checks run 47726206420, with Claude
-Code 2.1.337, Codex 0.174.0, OpenCode 2.2.4 and Pi 1.4.0; the second run at 75 seats used the package of `6b4672f5f`,
-from run 47742629265. The package of `b6c4f1d59` lacks FW-310 and FW-311, which read Muse Code's and Grok Build's
-screens through fields that only their rules set, and FW-312, which changes how a message that ends in a line break is
-typed on Windows. No seat ran either of those two CLIs, and no message of these runs held a line break, so none of the
-three changes touches them. The suite was built from `b6c4f1d59` by Framework checks run 47726203319 and ran with both
-packages. Memory figures are private working sets.
+memory ran 25, 50 and 75 seats, passing 2, 5 and 7 flowers for 180 seconds, and 75 seats twice more on later packages.
+The programs were the Windows x64 package of `b6c4f1d59`, from Extension checks run 47726206420, with Claude Code
+2.1.337, Codex 0.174.0, OpenCode 2.2.4 and Pi 1.4.0; the second run at 75 seats used the package of `6b4672f5f`, from
+run 47742629265, and the third the package of `e3a62acf6`, from run 47760272134, with the same CLIs. The package of
+`b6c4f1d59` lacks FW-310 and FW-311, which read Muse Code's and Grok Build's screens through fields that only their
+rules set, and FW-312, which changes how a message that ends in a line break is typed on Windows. No seat ran either of
+those two CLIs, and no message of these runs held a line break, so none of the three changes touches them. The suite was
+built from `b6c4f1d59` by Framework checks run 47726203319 and ran every run but the third at 75 seats. That run used a
+build made on this machine from `92ab700d8` with FW-264's addition to the suite, which starts every Codex seat from a
+copy of a given Codex home, and gave each Codex seat a copy of a home that Codex 0.174.0 had already migrated. Memory
+figures are private working sets.
 
 | Seats | Package | Result | All ready | Messages in the load | Handoff p50 / p95 / max | Host CPU in the load, median / peak | Lowest memory available in a sample | Model calls forwarded |
 | ---: | --- | --- | ---: | --- | --- | --- | ---: | ---: |
@@ -406,10 +409,20 @@ packages. Memory figures are private working sets.
 | 50 | `b6c4f1d59` | complete: the flowers kept moving for 82% of the load | 35.9 s | 282 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.08 / 0.20 / 0.21 s | 11.0% / 17.8% | 21,954 MiB | 698 |
 | 75 | `b6c4f1d59` | failed in the opening: three Codex openings typed, never submitted | 54.0 s | none: no load | none | none | 17,817 MiB | 212 |
 | 75 | `6b4672f5f` | failed in the opening: four Codex openings typed, never submitted | 53.5 s | none: no load | none | none | 16,919 MiB | 216 |
+| 75 | `e3a62acf6` | complete | 50.2 s | 365 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.12 / 1.15 / 2.86 s | 23.0% / 99.9% | 15,773 MiB | 923 |
 
 No model call met a 429. Codex seats went into Error before they were ready, each because its CLI's activity could not
-be determined within 30 seconds of its start, and each was ready later: none at 25 seats, one at 50, and 15 and 14 of
-the 19 Codex seats in the two runs at 75.
+be determined within 30 seconds of its start, and each was ready later: none at 25 seats, one at 50, and 15, 14 and 5 of
+the 19 Codex seats in the three runs at 75. In the first two runs at 75 every Codex seat started in a new Codex home,
+where Codex 0.174.0 migrates five databases before it draws anything. In the 29 seats in Error, the 64 migrations of
+Codex's state database took 11.0 to 27.6 seconds in all, Codex wrote its first log row 34.0 to 44.8 seconds after its
+start, and in the five seconds before the deadline START-44 found neither 100 ms of CPU time nor 64 terminal bytes. The
+daemon reads the same counter as the runs' process samples, the process's user and kernel time from `GetProcessTimes`,
+and does not log what it reads. A person's agents share one Codex home, migrated once at its first use (FW-297), so that
+wait belongs to this test's setup, and FW-314, which proposed counting a CLI's disk writes as a sign of progress, was
+rejected. In the third run no Codex seat migrated at its start, and Codex wrote its first log row 8.6 to 25.6 seconds
+after its start; the 5 seats in Error connected their Facade server 36.3 to 38.4 seconds after their CLI started, and
+what they waited for was not established.
 
 The suite could not check the CLIs' own sessions on Windows. It compares each session store's canonical path, which
 Windows gives with a `\\?\` prefix, with the test stage's plain path, so every store looked outside the stage and every
@@ -423,37 +436,46 @@ as a message to be submitted after its next tool call, closed its open model cal
 its next turn passed on only the second flower. The first stayed in that seat's conversation for the last 164 seconds of
 the load. The flowers kept moving for 82% of the load, above the 80% line.
 
-At 75 seats both runs failed in the opening, the first turn of every seat. All 75 seats were ready after 54.0 and 53.5
-seconds, but Facade Framework never submitted the opening message of three Codex seats in the first run and of four in
-the second. It typed each message in full. On Windows, Codex takes a message as key presses and Enter waits for the end
-of the paste, which ends with the one space added after the message's last visible character (MSG-33); the typist
-presses Enter once the message's own draft has shown unchanged for the CLI's settle time (MSG-34). For these seats it
-never saw that end drawn after the write: the host was busy, Codex's synchronized updates often stayed open for 150 ms,
-the daemon then ended them (TERM-57), and that cleared what they had drawn. Each send failed as unconfirmed about 29
-seconds after it was sent, with the whole message in the input box. In the 40.8 and 48.8 seconds before each stop's
-sample the host's CPU was 96.3% and 91.6% busy. The messages held no line break, and the later package failed the same
-way, so FW-312 does not account for it. FW-313 follows up these openings, and FW-314 the Codex seats in Error before
-they were ready. A defect of Facade Framework is not a limit of the machine, so these runs set no limit.
+At 75 seats the first two runs failed in the opening, the first turn of every seat. All 75 seats were ready after 54.0
+and 53.5 seconds, but Facade Framework never submitted the opening message of three Codex seats in the first run and of
+four in the second. It typed each message in full. On Windows, Facade Framework types a message into Codex's console
+input as key records, and Enter waits for the end of the paste, which ends with the one space added after the message's
+last visible character (MSG-33). While 75 agents started, Codex kept its synchronized updates open past the screen's
+limit of 150 ms (TERM-57); each time the limit ended one, the screen dropped the paint it saw since the paste, and Codex
+prints only the cells that change, so the end of the paste was never proven. The typist's other way to press Enter, once
+the message's own draft has shown unchanged for the CLI's settle time (MSG-34), compared the draft with the text byte
+for byte, but Codex wraps the opening of 633 characters over six rows, so it never matched. Under load Codex also took
+the console keys of the opening slowly: in 5 of the 7 failures the whole draft first showed in the frame read at its
+29.5-second deadline (MSG-18), and in the other 2 earlier. Each delivery failed as unconfirmed, with the whole message
+in the input box. In the 40.8 and 48.8 seconds before each stop's sample the host's CPU was 96.3% and 91.6% busy. The
+messages held no line break, and the later package failed the same way, so FW-312 does not account for it. FW-313 reads
+a draft that the CLI wrapped and moves a delivery's deadline on while its draft grows; the package of the third run
+holds the first of those two changes, and in that run every opening was submitted. A defect of Facade Framework is not a
+limit of the machine, so the first two runs set no limit.
 
 Facade Framework's processes held at most 86.5 MiB at 50 seats, all of them together; the daemon's own peak was 42.8
-MiB, the keeper's 1.0 and the 50 MCP relays' 43.1. On this machine the commit charge, the memory Windows has promised to
-all processes, nears its limit before the memory available nears the suite's line. The limit, the physical memory and
-the page file together, was 43,389 MiB all evening. The commit charge peaked at 18,681 MiB at 25 seats and 29,091 at 50,
-and at 38,003 and 38,351 in the two runs at 75, 88% of the limit in the second run's opening. Both readings at 75 seats
-are the stop's sample, taken in the opening; those runs have no readings from a load. Between 25 and 50 seats the commit
-charge rose about 416 MiB a seat, while the lowest memory available fell about 237 MiB a seat, from 27,886 to 21,954
-MiB. The suite's memory line watches only the memory available. The machine is the owner's desktop, signed in at its
-console throughout, and both measures count all of its programs, not the seats alone; the rates per seat are differences
-between two levels, which cancel most of that background but not necessarily all of it.
+MiB, the keeper's 1.0 and the 50 MCP relays' 43.1. In the third run at 75 seats they held at most 118.1 MiB, the
+daemon's peak 53.2 MiB, the keeper's 1.0 and the 75 relays' 64.0. On this machine the commit charge, the memory Windows
+has promised to all processes, nears its limit before the memory available nears the suite's line. The limit, the
+physical memory and the page file together, was 43,389 MiB all evening. The commit charge peaked at 18,681 MiB at 25
+seats and 29,091 at 50, and at 38,003 and 38,351 in the first two runs at 75, 88% of the limit in the second run's
+opening; both of those readings are the stop's sample, taken in the opening, and those runs have no readings from a
+load. The third run at 75 peaked at 40,512 MiB, 93.4% of the limit, in its opening, and at 40,422 in its load. Between
+25 and 50 seats the commit charge rose about 416 MiB a seat, while the lowest memory available fell about 237 MiB a
+seat, from 27,886 to 21,954 MiB. The suite's memory line watches only the memory available. The machine is the owner's
+desktop, signed in at its console throughout, and both measures count all of its programs, not the seats alone; the
+rates per seat are differences between two levels, which cancel most of that background but not necessarily all of it.
 
-Two estimates follow from those rates; neither was measured, and neither is this machine's limit. From the 38,351 MiB of
-the second run at 75 seats, at about 416 MiB a seat, the commit charge would reach its limit near 87 seats. From the
-21,954 MiB available at 50 seats, at about 237 MiB a seat, the memory available would reach the 3,072 MiB line near 130
-seats. Whether Windows manages this machine's page file and would enlarge it was not checked: if it would, the limit
-would rise and the first estimate is low; if not, it stands.
+Two estimates follow from those rates; neither was measured. From the 40,512 MiB of the third run at 75 seats, at about
+416 MiB a seat, the commit charge would reach its limit near 82 seats. From the 15,773 MiB available at that run's
+lowest, at about 237 MiB a seat, the memory available would reach the 3,072 MiB line near 129 seats. This machine's one
+page file has a size that Windows manages, 2,560 MiB when checked that evening, on a drive with 211.6 GiB free. Windows
+may enlarge such a file, which would raise the limit and the first estimate, but in none of these runs did the limit
+move, the third run's 93.4% included.
 
-This machine carries at least 50 seats: 50 ran to the end without reaching a line, and both runs at 75 seats stopped on
-a defect before the load.
+With this mix this machine carries 75 seats, its limit: the third run at 75 seats ran to the end, with all 365 messages
+of its load confirmed and every opening submitted, and its commit charge peaked at 40,512 MiB, 93.4% of its limit, past
+the 80% of the limit above which these runs started no larger level.
 
 ### SQLite writes during local delivery
 
