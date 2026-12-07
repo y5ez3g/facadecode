@@ -495,3 +495,9 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    and the end notice after a removal of a running child (`Daemon::remove` passes its caller to the stop, so a
    creator that removes its child gets no end notice, as for any stop it asks for). The forwarded resume of LIFE-28 is now tested by
    `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path`.
+10. **OpenCode's first start, several at once.** OpenCode creates its database the first time it runs with a new data
+    folder, as on a machine or account where it has not run before. When several OpenCode agents start at once then,
+    some of them stop with OpenCode's own `database is locked` while another one creates the database, and their
+    screen shows `Error: Standalone server exited before reporting readiness`. Once the database exists, OpenCode
+    agents start: three started at once all did. Effect: an agent that failed this way has to be started again.
+    Decided: keep. The lock is OpenCode's own, and Facade Framework does not work around it.
