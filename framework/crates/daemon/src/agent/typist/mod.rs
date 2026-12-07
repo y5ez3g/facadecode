@@ -8639,6 +8639,106 @@ mod tests {
         assert_eq!(entered, [true]);
     }
 
+    /// MSG-34. While console keys go in, a marker already seen for the paste can change only into
+    /// another marker that also counts the paste. Without console typing it cannot change at all,
+    /// and other text is never the message's own draft once a marker showed.
+    #[test]
+    fn msg_34_a_seen_marker_changes_only_into_one_that_counts_the_paste() {
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let text = "hello\nworld ".to_string();
+        let mut draft = DraftCheck::new(text, Instant::now(), Instant::now(), false);
+        draft.shown = Some("[Pasted Content 11 chars]".into());
+        let mut owns = |shown: &str, growing: bool| {
+            let reading = input(InputState::Draft, Some(shown));
+            draft.owns_draft(&rule.paste, &reading, false, growing)
+        };
+        assert!(owns("[Pasted Content 11 chars]", false), "the same marker");
+        assert!(owns("[Pasted Content 12 chars]", true), "a grown marker");
+        assert!(
+            !owns("[Pasted Content 12 chars]", false),
+            "a grown marker without console typing"
+        );
+        assert!(
+            !owns("[Pasted Content 5 chars]", true),
+            "a marker that does not count the paste"
+        );
+        assert!(!owns("something else", true), "other text");
+    }
+
+    /// MSG-34. Enter went over a console placeholder that grew after the typist last saw the draft
+    /// painted, and the input still shows it. Checking the submission still needs the marker the
+    /// typist saw, so it neither erases the grown one nor pastes again.
+    #[test]
+    fn msg_34_after_enter_a_marker_that_grew_unseen_is_neither_erased_nor_pasted_again() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let times = (start, start + Duration::from_secs(30));
+        let (mut typist, _) = console_pasted(&post, &mut terminal, "hello\nworld", times);
+        // The placeholder before the final space, painted, while the CLI takes the console keys.
+        terminal.reading = input(InputState::Draft, Some("[Pasted Content 11 chars]"));
+        let at = start + Duration::from_millis(10);
+        terminal.step_after(&mut typist, at, ANY, BoxWrites::ObserveOnly, None);
+        assert!(terminal.write_all().is_empty());
+        // The grown one, after a synchronized update lost its paint.
+        let mut grown = input(InputState::Draft, Some("[Pasted Content 12 chars]"));
+        grown.paste_drawing = None;
+        terminal.reading = grown;
+        let mut written = Vec::new();
+        for step in 1..=40 {
+            terminal.step(&mut typist, start + Duration::from_millis(100 * step), ANY);
+            written.extend(terminal.write_all());
+        }
+        let enter = written.iter().position(|&byte| byte == b'\r');
+        assert_eq!(
+            enter.map(|at| &written[at..]),
+            Some(&b"\r"[..]),
+            "{written:?}"
+        );
+    }
+
+    /// MSG-34. The deadline passes while the input shows a console placeholder that grew after the
+    /// typist last saw the draft painted, and input queued after the paste held its Enter back.
+    /// Cleaning up still needs the marker the typist saw: the delivery fails as unconfirmed with
+    /// its text written, and the typist keeps no proof of the grown placeholder and is free for the
+    /// next message.
+    #[test]
+    fn msg_34_cleanup_lets_go_of_a_marker_that_grew_unseen() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(30);
+        let (mut typist, number) =
+            console_pasted(&post, &mut terminal, "hello\nworld", (start, deadline));
+        terminal.reading = input(InputState::Draft, Some("[Pasted Content 11 chars]"));
+        let at = start + Duration::from_millis(10);
+        terminal.step_after(&mut typist, at, ANY, BoxWrites::ObserveOnly, None);
+        assert!(terminal.write_all().is_empty());
+        let mut grown = input(InputState::Draft, Some("[Pasted Content 12 chars]"));
+        grown.paste_drawing = None;
+        terminal.reading = grown;
+        terminal.queued.extend(b"\x1b[I");
+        let mut written = Vec::new();
+        for step in 1..=310 {
+            terminal.step(&mut typist, start + Duration::from_millis(100 * step), ANY);
+            written.extend(terminal.write_all());
+        }
+        assert_eq!(written, b"\x1b[I", "only the report queued after the paste");
+        assert_eq!(
+            became(&post, number),
+            failed(
+                DeliveryFailure::SubmissionUnconfirmed,
+                TextWritten::Full,
+                false
+            )
+        );
+        assert!(
+            typist.draft_proof.is_none(),
+            "a proof of the grown placeholder"
+        );
+        assert!(!typist.busy(), "still cleaning up");
+    }
+
     /// Codex typing `text` as Windows console input into an empty input at `start`, due by
     /// `deadline`. Its Enter waits for a drawing of the paste's end, so a part of the draft never gets
     /// one.
