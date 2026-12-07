@@ -142,11 +142,17 @@ fn command_line() -> Sender {
 }
 
 /// A Claude run played from `records` up to its first Idle, with Idle on the `agents` topic.
-/// Returns the record after it.
+/// Returns the record after it, and the messages the run delivers.
 async fn at_idle(
     name: &str,
     records: &[&'static [u8]],
-) -> (Actor, TestCli, broadcast::Receiver<AgentsUpdate>, usize) {
+) -> (
+    Actor,
+    TestCli,
+    broadcast::Receiver<AgentsUpdate>,
+    usize,
+    Arc<Messages>,
+) {
     let home = crate::test_folder::TestFolder::new(&format!("claude-{name}"));
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "claude", 120, 30).await;
@@ -159,7 +165,7 @@ async fn at_idle(
         Some(&ManagedAgentState::Idle),
         "{name}"
     );
-    (actor, cli, changes, idle + 1)
+    (actor, cli, changes, idle + 1, messages)
 }
 
 /// The turn in `records` from `next` through its `done` report, if there is one before the exit:
@@ -208,7 +214,7 @@ async fn exit_typed(
     enter: Keys,
 ) -> (ManagedAgentState, Vec<ManagedAgentState>) {
     let records = recorded_output(log);
-    let (mut actor, mut cli, mut changes, idle) = at_idle(name, &records).await;
+    let (mut actor, mut cli, mut changes, idle, _) = at_idle(name, &records).await;
     let next = turn_done_unwatched(&mut actor, &mut cli, &mut changes, &records, idle).await;
     let shown = if next == idle {
         ManagedAgentState::Idle
@@ -274,12 +280,56 @@ async fn msg_48_facade_typing_after_a_persons_keys_compares_the_recorded_state_a
     assert_eq!(sent, [ManagedAgentState::Unknown, ManagedAgentState::Ended]);
 }
 
+// MSG-48. A typist step that writes nothing is not Facade typing: a message arrives as Claude exits
+// after a person's /exit, its input already gone, and the typist looks at the input and writes
+// nothing. The card keeps its state.
+#[tokio::test]
+async fn msg_48_a_typist_step_that_writes_nothing_is_not_facade_typing() {
+    let mut wrong = Vec::new();
+    for (name, log) in EXITS {
+        let records = recorded_output(log);
+        let (mut actor, mut cli, mut changes, idle, messages) = at_idle(name, &records).await;
+        let next = turn_done_unwatched(&mut actor, &mut cli, &mut changes, &records, idle).await;
+        let shown = if next == idle {
+            ManagedAgentState::Idle
+        } else {
+            ManagedAgentState::JustDone
+        };
+        let _terminal = attach(&mut actor).await;
+        write_person_bytes(&mut actor, &mut cli, b"/exit").await;
+        let working = report(&records, next, "working");
+        replay(&mut actor, &mut cli, &records[next..working]).await;
+        person_enters(&mut actor, &mut cli).await;
+        let clear = report(&records, working, "clear");
+        replay(&mut actor, &mut cli, &records[working..clear]).await;
+        let written = actor.terminal.written();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let _settled = receive_delivery(&mut actor, &messages, deadline, "a message");
+        assert!(actor.typist.reads_input(), "{name}: the message waits");
+        replay(&mut actor, &mut cli, &records[clear..]).await;
+        assert!(
+            actor.pending_delivery.is_none() && actor.terminal.written() == written,
+            "{name}: the typist wrote nothing"
+        );
+        actor.publish_now();
+        exits(&mut actor).await;
+        let sent = sent(&mut changes);
+        let kept = sent.split_last().is_some_and(|(last, before)| {
+            *last == ManagedAgentState::Ended && before.iter().all(|state| *state == shown)
+        });
+        if !kept {
+            wrong.push(format!("{name}: {shown:?} then {sent:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 // MSG-48. After a person's keys the hold still stands in only for Unknown: the Working Claude
 // reports for the person's prompt is published, not kept as Idle.
 #[tokio::test]
 async fn msg_48_claude_working_on_a_persons_prompt_is_published() {
     let records = recorded_output(EXITS[1].1);
-    let (mut actor, mut cli, mut changes, next) = at_idle("person-prompt", &records).await;
+    let (mut actor, mut cli, mut changes, next, _) = at_idle("person-prompt", &records).await;
     let _terminal = attach(&mut actor).await;
     write_person_bytes(&mut actor, &mut cli, b"What is 1+1?").await;
     person_enters(&mut actor, &mut cli).await;
@@ -296,7 +346,7 @@ async fn msg_48_claude_working_on_a_persons_prompt_is_published() {
 async fn msg_48_an_idle_not_yet_sent_still_holds_after_a_persons_keys() {
     let (name, log) = EXITS[3];
     let records = recorded_output(log);
-    let (mut actor, mut cli, mut changes, next) = at_idle(name, &records).await;
+    let (mut actor, mut cli, mut changes, next, _) = at_idle(name, &records).await;
     let _terminal = attach(&mut actor).await;
     write_person_bytes(&mut actor, &mut cli, b"What is 1+1?").await;
     person_enters(&mut actor, &mut cli).await;
