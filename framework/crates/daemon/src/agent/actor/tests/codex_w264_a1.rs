@@ -26,7 +26,14 @@ const DRAWN: usize = 319;
 /// daemon read when m2's deadline passed. The working folder's name and the run's token are
 /// replaced with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let log: &'static [u8] = include_bytes!("codex-w264-a1.log");
+    let records = records_of(include_bytes!("codex-w264-a1.log"));
+    assert_eq!(records.len(), DRAWN);
+    records
+}
+
+/// The records of a Windows console journal: each terminal output, or None where a synchronized
+/// update ended.
+fn records_of(log: &'static [u8]) -> Vec<Option<&'static [u8]>> {
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {
@@ -44,7 +51,6 @@ fn journal() -> Vec<Option<&'static [u8]>> {
         bytes = tail.strip_prefix(b"\n").unwrap();
         records.push(Some(output));
     }
-    assert_eq!(records.len(), DRAWN);
     records
 }
 
@@ -67,6 +73,20 @@ async fn paste_m2(
     records: &[Option<&'static [u8]>],
     text: &str,
 ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    paste_after(home, messages, &records[..BEFORE_PASTE], text, deadline).await
+}
+
+/// Plays `before` from a journal's start, which ends with Codex waiting with its input empty, then
+/// types `text` with Codex's Windows console typing, due by `deadline`, on every host playing the
+/// recorded output, and reads the paste from the CLI's input.
+async fn paste_after(
+    home: &Path,
+    messages: &Messages,
+    before: &[Option<&'static [u8]>],
+    text: &str,
+    deadline: Instant,
+) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
     let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
     let rule = facade_rules::find("codex").unwrap().unwrap();
     let console = facade_rules::ConsoleTyping {
@@ -82,7 +102,7 @@ async fn paste_m2(
         Some(console),
         messages.delivery_handle(),
     );
-    for record in &records[..BEFORE_PASTE] {
+    for record in before {
         replay(&mut actor, *record);
         read_queued_probe_input(&mut actor, &mut cli).await;
     }
@@ -92,7 +112,7 @@ async fn paste_m2(
     actor.typist.deliver(MessageTyping::new(
         text.into(),
         crate::messages::number(&kept),
-        Instant::now() + Duration::from_secs(30),
+        deadline,
         Submission {
             text: text.into(),
             sender: Sender::person(),
@@ -229,4 +249,101 @@ async fn msg_34_codex_gets_no_enter_over_a_draft_a_person_edited() {
     assert!(!reading.shows_literal_paste(&rule.paste, &format!("{M2} ")));
 
     assert!(!enter_follows(&mut actor).await);
+}
+
+/// Five Codex seats of the two W264-75 runs whose opening message failed. Codex took the message's
+/// keys so slowly under load that its draft was still growing when the deadline passed, and it
+/// first showed the whole message in the frame the daemon read then, each journal's last record.
+/// Each agent had its own message number. The working folders and the runs' tokens are replaced
+/// with equal-width text, so each body is M2's.
+const SLOW_SEATS: [(&str, u32, &[u8]); 5] = [
+    ("W264-75 a42", 42, include_bytes!("codex-w264-75-a42.log")),
+    ("W264-75 a46", 46, include_bytes!("codex-w264-75-a46.log")),
+    (
+        "W264-75-b a42",
+        42,
+        include_bytes!("codex-w264-75b-a42.log"),
+    ),
+    (
+        "W264-75-b a49",
+        50,
+        include_bytes!("codex-w264-75b-a49.log"),
+    ),
+    (
+        "W264-75-b a74",
+        54,
+        include_bytes!("codex-w264-75b-a74.log"),
+    ),
+];
+
+/// How many of `records` Codex had drawn when it last waited with its input empty before it showed
+/// any of `text`: where the typist pasted it.
+fn paste_point(records: &[Option<&[u8]>], text: &str) -> usize {
+    let rule = facade_rules::find("codex").unwrap().unwrap();
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    let mut empty = None;
+    for (index, record) in records.iter().enumerate() {
+        let _ = match record {
+            Some(bytes) => screen.feed(bytes),
+            None => screen.end_synchronized_update(),
+        };
+        let reading = facade_rules::read_box(&rule.input, &screen.view());
+        if reading.typed_paste_len(text).is_some_and(|typed| typed > 0) {
+            return empty.expect("an empty input before the draft");
+        }
+        if reading.info.state == InputState::Usable {
+            empty = Some(index + 1);
+        }
+    }
+    panic!("no frame shows the message")
+}
+
+// MSG-55. Codex drew the opening message of each seat over more than its deadline, and first showed
+// all of it in the frame the daemon read when the deadline passed, so the message failed. The
+// replay keeps each seat's frames and their order, and puts the deadline 2 s after the paste, after
+// every frame but that last one. The frames before it show the draft growing, and each that shows
+// more of the message moves the deadline on, so the last one gets its Enter.
+#[tokio::test]
+async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() {
+    let body = M2.split_once('\n').unwrap().1;
+    let mut missed = Vec::new();
+    for (seat, number, log) in SLOW_SEATS {
+        let records = records_of(log);
+        let text = format!("📨 Message m{number} from command line\n{body}");
+        let pasted = paste_point(&records, &text);
+        let home = crate::test_folder::TestFolder::new("codex-w264-slow-draft");
+        let (messages, _) = messages();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let (mut actor, mut cli, settled) =
+            paste_after(&home, &messages, &records[..pasted], &text, deadline).await;
+        let (last, growing) = records[pasted..].split_last().unwrap();
+        for record in growing {
+            replay(&mut actor, *record);
+            actor.type_next();
+            assert!(
+                actor.pending_delivery.is_none(),
+                "{seat}: no key over part of it"
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{seat}: the draft grew before the deadline"
+        );
+        tokio::time::sleep_until(deadline + Duration::from_millis(100)).await;
+        replay(&mut actor, *last);
+        if !enter_follows(&mut actor).await {
+            missed.push(seat);
+            continue;
+        }
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+        assert!(
+            settled.borrow().is_none(),
+            "{seat}: delivered once Codex shows it"
+        );
+    }
+    assert!(
+        missed.is_empty(),
+        "no Enter over the whole draft: {missed:?}"
+    );
 }

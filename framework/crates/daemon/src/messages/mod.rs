@@ -217,6 +217,8 @@ struct Open {
     message: Message,
     /// Whether its paste began: the compatibility read can still take it.
     pasted: bool,
+    /// The later deadline its typist moved it to while its draft grew (MSG-55).
+    moved_deadline: Option<Instant>,
     /// Whether it is a start's prompt, which has no send call to cancel.
     prompt: bool,
     /// The result it owes, where it is a start's prompt from an agent or guest.
@@ -334,6 +336,7 @@ impl Deliveries {
         let delivery = Open {
             message,
             pasted,
+            moved_deadline: None,
             prompt,
             owes,
             expected_reply_to: None,

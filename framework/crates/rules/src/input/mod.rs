@@ -370,6 +370,16 @@ impl BoxReading {
         (self.info.hidden).or(cut.then_some(HiddenRows { above: 1, below: 0 }))
     }
 
+    /// MSG-55: how many bytes from the start of the paste `text` the draft shows typed so far, in
+    /// order, with the CLI's own row wraps as [`Self::shows_literal_paste`] reads them. None where the
+    /// input shows no draft from its first row, or anything but the paste's beginning.
+    pub fn typed_paste_len(&self, text: &str) -> Option<usize> {
+        if self.info.state != InputState::Draft || self.draft_hidden().is_some() {
+            return None;
+        }
+        typed_prefix_len(self.draft.as_deref()?, text)
+    }
+
     /// MSG-34: compares the whole literal paste, including the caret after its final spaces, as a
     /// byte offset in the draft's last row. The CLI may wrap the draft's rows itself, between two
     /// words or two characters.
@@ -398,20 +408,24 @@ impl BoxReading {
     }
 }
 
-/// Whether `draft` shows `text` as typed, in order. A row break where the text has no line break is
-/// where the CLI wrapped the row, and takes the spaces it replaced, if any.
+/// Whether `draft` shows `text` as typed, in order.
 fn wraps_literal_text(draft: &str, text: &str) -> bool {
-    let mut text = text.chars().peekable();
+    typed_prefix_len(draft, text) == Some(text.len())
+}
+
+/// How many bytes from the start of `text` `draft` shows as typed, in order, or None where it shows
+/// anything else. A row break where the text has no line break is where the CLI wrapped the row,
+/// and takes the spaces it replaced, if any.
+fn typed_prefix_len(draft: &str, text: &str) -> Option<usize> {
+    let mut rest = text;
     for shown in draft.chars() {
-        if shown == '\n' && text.peek() != Some(&'\n') {
-            while text.next_if_eq(&' ').is_some() {}
+        if shown == '\n' && !rest.starts_with('\n') {
+            rest = rest.trim_start_matches(' ');
             continue;
         }
-        if text.next() != Some(shown) {
-            return false;
-        }
+        rest = rest.strip_prefix(shown)?;
     }
-    text.next().is_none()
+    Some(text.len() - rest.len())
 }
 
 /// Rendered rows do not preserve trailing spaces. Keep internal line breaks and compare

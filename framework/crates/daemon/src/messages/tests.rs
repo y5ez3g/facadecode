@@ -782,6 +782,44 @@ async fn a_send_whose_typist_never_answers_settles_after_the_deadline_and_two_gr
     );
 }
 
+/// MSG-55. A deadline the typist moved on while the draft grew holds the send that long, a move
+/// made within the last grace too, and a move never makes it earlier: the message fails as
+/// unconfirmed two graces after the last deadline it was moved to.
+#[tokio::test(start_paused = true)]
+async fn msg_55_a_send_waits_for_the_deadline_its_typist_moved() {
+    let (post, _store) = messages();
+    let mut settled = self::post(&post, 1, "a2");
+    let handle = post.delivery_handle();
+    assert_eq!(handle.begin_paste(&[1], None), Some(vec![1]));
+    let deadline = Instant::now() + Duration::from_millis(50);
+    let moved = deadline + Duration::from_secs(10);
+    let last = moved + Duration::from_secs(10);
+    handle.move_deadline(&[1], moved);
+    handle.move_deadline(&[1], deadline);
+    let mover = async {
+        tokio::time::sleep_until(moved + RESPONSE_GRACE + RESPONSE_GRACE / 2).await;
+        handle.move_deadline(&[1], last);
+    };
+    tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(post.settle_by_deadline(1, &mut settled, deadline), mover)
+    })
+    .await
+    .expect("the send is answered");
+    let waited = Instant::now() - last;
+    assert!(
+        waited >= RESPONSE_GRACE * 2 && waited < RESPONSE_GRACE * 3,
+        "answered {waited:?} after the last moved deadline"
+    );
+    let delivery = post.message("m1").unwrap().delivery;
+    assert_eq!(
+        (delivery.status, delivery.reason),
+        (
+            DeliveryStatus::Failure,
+            Some(DeliveryFailure::SubmissionUnconfirmed)
+        )
+    );
+}
+
 /// A send whose recipient's inbox goes before its message is settled returns at once, with
 /// nothing settled.
 #[tokio::test(start_paused = true)]

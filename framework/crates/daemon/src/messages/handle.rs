@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use facade_base::model::{agent::ManagedAgent, message::DeliveryFailure};
+use tokio::time::Instant;
 
 use super::{Deliveries, Outcome, PromptNotice, PromptWatch, warn};
 use crate::store::{DraftDigest, DraftProof};
@@ -85,6 +86,17 @@ impl DeliveryHandle {
             }
         }
         Some(granted)
+    }
+
+    /// MSG-55: moves the deadline of the open deliveries among `numbers` on to `until`, for the
+    /// settlement that waits for them.
+    pub(crate) fn move_deadline(&self, numbers: &[u64], until: Instant) {
+        let mut open = self.0.lock();
+        for number in numbers {
+            if let Some(delivery) = open.agents.get_mut(number) {
+                delivery.moved_deadline = delivery.moved_deadline.max(Some(until));
+            }
+        }
     }
 
     pub(crate) fn observe_paste(&self, number: u64, draft: &DraftDigest) -> bool {
