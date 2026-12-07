@@ -400,11 +400,14 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       The blank count starts after the actual final grapheme, including a retained zero-width one.
       The caller establishes ownership of the box.
     - `BoxReading::shows_full_row_end(text)` identifies the end of a paste that filled the last row
-      of its draft, where a `prompt` rule sets `wrap_margin`, the columns the input leaves free at
-      the screen's right edge. The CLI then draws the caret on the blank row underneath itself, with
-      no terminal wrap or line feed, which otherwise reads as a line break. The spaces that end the
-      paste must take the last row's room and leave the caret in its column, the draft must show the
-      paste to its end, and the paste must not end in a line break (MSG-34). Codex sets it.
+      of its draft, where a `prompt` or `frame` rule sets `wrap_margin`: the columns the input
+      leaves free before its right edge, which is the screen's edge or the frame's right side. The
+      CLI then draws the caret on the blank row underneath itself, with no terminal wrap or line
+      feed, which otherwise reads as a line break. The spaces that end the paste must take at least
+      the last row's room, and the caret may be no further along the next row than they went past
+      it, as Grok Build leaves out a space that did not fit. The draft must show the paste to its
+      end, which a paste that ends in a line break never does (MSG-34). Codex and Grok Build set it;
+      Muse Code keeps its caret on the full row and needs nothing.
     - `BoxReading::shows_literal_paste(&PasteRule, text)` checks the entire visible prompt draft
       against the literal paste in a complete frame. Its cells through the real terminal caret
       must be unstyled. The caret's position includes the paste's final ASCII spaces. The typist
