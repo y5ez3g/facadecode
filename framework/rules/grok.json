@@ -13,6 +13,7 @@
 		"mechanism": "frame",
 		"indent": 4,
 		"sides": { "left": "│", "right": "│" },
+		"wrap_margin": 1,
 		"prompt": "❯",
 		"alternate_prompt": ">",
 		"gap": " ",

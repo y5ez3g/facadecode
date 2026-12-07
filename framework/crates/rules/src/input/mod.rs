@@ -415,21 +415,21 @@ impl BoxReading {
     }
 
     /// MSG-34: whether the caret under the draft is where the CLI puts it after the paste `text`
-    /// filled its last row: the spaces that end the paste take the row's room and then as many
-    /// columns of the next one. The draft shows the paste to its end, from its start unless rows
-    /// are hidden above. A paste that ends in a line break moves the caret down for that reason.
+    /// filled its last row: the spaces that end the paste take at least the row's room, and the
+    /// caret is at most as far along the next row as they went past it, as a CLI can leave out
+    /// the ones that did not fit. The draft shows the paste to its end, from its start unless rows
+    /// are hidden above. The row over the caret ends in a glyph, so a paste that ends in a line
+    /// break, which puts the caret there too, never shows to its end.
     pub fn shows_full_row_end(&self, text: &str) -> bool {
         let Some((caret, draft)) = self.caret_below.zip(self.draft.as_deref()) else {
             return false;
         };
         let body = text.trim_end_matches(' ');
-        let hidden = self.draft_hidden();
-        if body.ends_with(['\n', '\r'])
-            || hidden.is_some_and(|rows| rows.below != 0)
-            || (text.len() - body.len()).checked_sub(caret.room) != Some(caret.column)
-        {
+        let past = (text.len() - body.len()).checked_sub(caret.room);
+        if past.is_none_or(|past| caret.column > past) {
             return false;
         }
+        let hidden = self.draft_hidden();
         let body = body.replace("\r\n", "\n").replace('\r', "\n");
         let (body, draft) = (canonical_text(&body), canonical_text(draft));
         wraps_literal_text(&draft, &body)
@@ -983,22 +983,37 @@ impl Reading {
         screen: &facade_screen::Screen,
         (column, row): (usize, usize),
     ) -> Option<CaretBelow> {
-        let InputRule::Prompt(prompt) = rule else {
-            return None;
+        let (margin, sides) = match rule {
+            InputRule::Prompt(prompt) => (prompt.wrap_margin?, None),
+            InputRule::Frame(frame) => (frame.wrap_margin?, frame.sides.as_ref()),
+            _ => return None,
         };
-        let margin = prompt.wrap_margin?;
-        let (left, top) = self.draft_start?;
+        let (left, _) = self.draft_start?;
         let blank = view.rows.get(row)?.iter().all(|cell| cell.text() == " ");
-        if !blank || row <= top || !view.cursor_visible || (column, row) != view.cursor {
+        if !blank || !view.cursor_visible {
             return None;
         }
-        let last = view.rows[row - 1]
+        let above = row.checked_sub(1)?;
+        let last = view.rows[above]
             .iter()
             .rfind(|cell| cell.column >= left && cell.text() != " ")?;
-        screen.painted_at(row - 1, last.column)?;
+        screen.painted_at(above, last.column)?;
         let end = last.column + unicode_width::UnicodeWidthStr::width(last.text()).max(1);
+        // `view` has the frame's sides blanked, so the right one is read from the screen.
+        let edge = match sides {
+            Some(sides) => {
+                screen
+                    .view()
+                    .rows
+                    .get(above)?
+                    .iter()
+                    .rfind(|cell| cell.text() == sides.right)?
+                    .column
+            }
+            None => view.cols,
+        };
         Some(CaretBelow {
-            room: view.cols.checked_sub(margin)?.checked_sub(end)?,
+            room: edge.checked_sub(margin)?.checked_sub(end)?,
             column: column.checked_sub(left)?,
         })
     }

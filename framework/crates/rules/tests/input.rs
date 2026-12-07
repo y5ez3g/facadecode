@@ -563,8 +563,12 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     let rule = find("codex").unwrap().unwrap();
     // `rows` is the draft's rows, drawn after the paste began; the caret goes `below` rows under
     // the last of them, in `column`. A draft with hidden rows has Codex's mark in the last column
-    // and no model line.
-    let shows = |rows: &[&str], (below, column): (usize, usize), hidden: bool, text: &str| {
+    // and no model line. `before` is fed before the paste begins and `after` once all is drawn.
+    let drawn = |rows: &[&str],
+                 (below, column): (usize, usize),
+                 hidden: bool,
+                 text: &str,
+                 (before, after): (&str, &str)| {
         let border = "─".repeat(60);
         let footer = if hidden {
             String::new()
@@ -573,6 +577,7 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         };
         let mut screen = Screen::new(60, 24, 0);
         screen.feed(format!("\x1b[11;1H{border}").as_bytes());
+        screen.feed(before.as_bytes());
         screen.observe_paint(true);
         for (index, row) in rows.iter().enumerate() {
             let prompt = if index == 0 { "› " } else { "  " };
@@ -583,7 +588,11 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         }
         screen.feed(format!("\x1b[{};1H{border}{footer}", 13 + rows.len()).as_bytes());
         screen.feed(format!("\x1b[{};{}H", 11 + rows.len() + below, column + 1).as_bytes());
+        screen.feed(after.as_bytes());
         read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+    };
+    let shows = |rows: &[&str], caret: (usize, usize), hidden: bool, text: &str| {
+        drawn(rows, caret, hidden, text, ("", ""))
     };
     let header = "📨 Message m1 from command line";
     let (short, full, over) = ("a".repeat(40), "a".repeat(56), "a".repeat(57));
@@ -632,6 +641,80 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         false,
         &message(&short, " ")
     ));
+    // The rows show only the message's end, with nothing marked as hidden above them.
+    assert!(!shows(&[&full], (1, 2), false, &message(&full, " ")));
+    // A line break before the space: the caret under the full row is that break's.
+    assert!(!shows(
+        &[header, &full],
+        (1, 2),
+        false,
+        &message(&full, "\n ")
+    ));
+    // The caret was moved to the start of the last line, which is not blank.
+    let three = format!("{header}\n{full}\n{short} ");
+    assert!(!shows(&[header, &full, &short], (0, 2), false, &three));
+    // The terminal cursor is hidden, with a drawn one in its place.
+    let text = message(&full, " ");
+    let drawn_caret = "\x1b[7m \x1b[27m\x1b[14;3H\x1b[?25l";
+    assert!(!drawn(
+        &[header, &full],
+        (1, 2),
+        false,
+        &text,
+        ("", drawn_caret)
+    ));
+    // The full row stood there before the paste, which has drawn nothing of it.
+    let old = format!("\x1b[13;3H{full}");
+    let kept = "\x1b[13;1H  \x1b[14;3H";
+    assert!(!drawn(&[header, ""], (1, 2), false, &text, (&old, kept)));
+}
+
+/// MSG-33, MSG-34. Grok Build draws its input in a box and keeps a column free before the box's
+/// right side. Once a row is full it draws the caret at the start of the next one, leaving out the
+/// space that did not fit. The boxes are made after the one recorded 60 columns wide; the narrower
+/// box shows that the width is the box's, not the terminal's.
+#[test]
+fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
+    let rule = find("grok").unwrap().unwrap();
+    for inner in [54, 34] {
+        // The caret goes on the row under the draft's rows, `column` cells into the input.
+        let shows = |rows: &[&str], column: usize, text: &str| {
+            let line = "─".repeat(inner);
+            let mut screen = Screen::new(60, 24, 0);
+            screen.feed(format!("\x1b[11;1H  ┌{line}┐").as_bytes());
+            screen.observe_paint(true);
+            for (index, row) in rows.iter().chain([&""]).enumerate() {
+                let prompt = if index == 0 { "> " } else { "  " };
+                let drawn = format!(" {prompt}{row}");
+                let free = inner - unicode_width::UnicodeWidthStr::width(drawn.as_str());
+                let at = 12 + index;
+                screen.feed(format!("\x1b[{at};1H  │{drawn}{}│", " ".repeat(free)).as_bytes());
+            }
+            let foot = "─".repeat(inner - 8);
+            let at = 13 + rows.len();
+            screen.feed(format!("\x1b[{at};1H  └{foot} Grok 4 ─┘").as_bytes());
+            screen.feed(format!("\x1b[{};{}H", at - 1, 7 + column).as_bytes());
+            read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+        };
+        let header = "Message m7";
+        let (short, full, over) = (
+            "a".repeat(inner - 6),
+            "a".repeat(inner - 5),
+            "a".repeat(inner - 4),
+        );
+        let message = |body: &str, end: &str| format!("{header}\n{body}{end}");
+        assert!(shows(&[header, &full], 0, &message(&full, " ")), "{inner}");
+        assert!(shows(&[header, &over], 0, &message(&over, " ")), "{inner}");
+        assert!(
+            !shows(&[header, &short], 0, &message(&short, " ")),
+            "{inner}"
+        );
+        assert!(!shows(&[header, &full], 1, &message(&full, " ")), "{inner}");
+        assert!(
+            !shows(&[header, &full], 0, &message(&full, "\n ")),
+            "{inner}"
+        );
+    }
 }
 
 /// MSG-53. In a narrow terminal Codex wraps its footer, and the row with the model can then end

@@ -5046,72 +5046,99 @@ mod tests {
         blocked.await.unwrap();
     }
 
-    /// MSG-33, MSG-34. Codex 0.174.0 on Windows in a terminal 60 columns wide, as recorded: the
-    /// message's last row and the space after it fill the input's width, so Codex draws the caret
-    /// on the blank row under it, with no terminal wrap or line feed. Enter goes, also for a
-    /// message that ended in a line break, which is typed without it.
+    /// Types `text` into `cli`'s recorded Windows console screens 60 columns wide: `frames` up to
+    /// `begins` come before the message and the rest as it is typed. Enter goes.
+    async fn enter_goes_after_a_full_last_row(
+        cli_name: &str,
+        line_break: facade_base::terminal::KeyRecord,
+        frames: &[&[u8]],
+        begins: usize,
+        text: String,
+    ) {
+        let home = crate::test_folder::TestFolder::new("actor-full-row");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_sized(&home, &messages, cli_name, 60, 40).await;
+        actor.typist = Typist::new(
+            &actor.id,
+            Some(facade_rules::find(cli_name).unwrap().unwrap()),
+            Some(facade_rules::ConsoleTyping {
+                per_char: Duration::from_millis(3),
+                records_above_bmp: true,
+                line_break: Some(line_break),
+                burst_end_key: None,
+                key_records: false,
+            }),
+            messages.delivery_handle(),
+        );
+        for bytes in &frames[..begins] {
+            replay_terminal_output(&mut actor, bytes);
+        }
+        let _ = read_queued_probe_input(&mut actor, &mut cli).await;
+        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
+
+        let (kept, _settled) = post_new(&messages, message(0, "a1"));
+        actor.typist.deliver(MessageTyping::new(
+            text.clone(),
+            crate::messages::number(&kept),
+            Instant::now() + Duration::from_secs(30),
+            Submission {
+                text: text.clone(),
+                sender: Sender::person(),
+            },
+        ));
+        actor.type_next();
+        let paste = actor.pending_delivery.as_ref().unwrap();
+        assert!(matches!(paste.kind, DeliveryWrite::Paste));
+        let bytes = paste.write.clone();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, &bytes);
+        replay_muse_output(&mut actor, &mut cli, &frames[begins..]).await;
+        for _ in 0..400 {
+            actor.type_next();
+            if actor.pending_delivery.is_some() {
+                break;
+            }
+            tokio::time::advance(Duration::from_millis(5)).await;
+        }
+        let enter = actor.pending_delivery.as_ref().expect("the first Enter");
+        assert!(matches!(enter.kind, DeliveryWrite::Submit), "{text:?}");
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, b"\r");
+    }
+
+    /// MSG-33, MSG-34. On a Windows console in a terminal 60 columns wide, as recorded, a message's
+    /// last row and the space after it can fill the input's width: Codex 0.174.0 and Grok Build
+    /// then draw the caret on the blank row under it, with no terminal wrap or line feed. Enter
+    /// goes, also for a message that ended in a line break, which is typed without it. Grok's
+    /// second message fills the row by itself, and Grok leaves its space out.
     #[tokio::test(start_paused = true)]
-    async fn msg_34_codex_on_windows_submits_a_message_that_fills_its_last_row() {
+    async fn msg_34_a_message_that_fills_its_last_row_is_submitted_on_windows() {
         let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
         let blocked = tokio::task::spawn_blocking(move || {
             let _ = clock.recv_timeout(Duration::from_secs(15));
         });
-        let frames = recorded_output(include_bytes!("codex-0.174.0-win32-full-row.log"));
-        assert_eq!(frames.len(), 432);
+        let codex = recorded_output(include_bytes!("codex-0.174.0-win32-full-row.log"));
+        assert_eq!(codex.len(), 432);
         for ending in ["", "\n"] {
-            let home = crate::test_folder::TestFolder::new("actor-codex-full-row");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 60, 40).await;
-            actor.typist = Typist::new(
-                &actor.id,
-                Some(facade_rules::find("codex").unwrap().unwrap()),
-                Some(facade_rules::ConsoleTyping {
-                    per_char: Duration::from_millis(3),
-                    records_above_bmp: true,
-                    line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-                    burst_end_key: None,
-                    key_records: false,
-                }),
-                messages.delivery_handle(),
-            );
-            for bytes in &frames[..419] {
-                replay_terminal_output(&mut actor, bytes);
-            }
-            let _ = read_queued_probe_input(&mut actor, &mut cli).await;
-            assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-
             let text = format!(
                 "📨 Message m38 from command line\n\
                  width 60 try 1 : reply with one word in the terminal: ok{ending}"
             );
-            let (kept, _settled) = post_new(&messages, message(0, "a1"));
-            actor.typist.deliver(MessageTyping::new(
-                text.clone(),
-                crate::messages::number(&kept),
-                Instant::now() + Duration::from_secs(30),
-                Submission {
-                    text,
-                    sender: Sender::person(),
-                },
-            ));
-            actor.type_next();
-            let paste = actor.pending_delivery.as_ref().unwrap();
-            assert!(matches!(paste.kind, DeliveryWrite::Paste));
-            let bytes = paste.write.clone();
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, &bytes);
-            replay_muse_output(&mut actor, &mut cli, &frames[419..]).await;
-            for _ in 0..400 {
-                actor.type_next();
-                if actor.pending_delivery.is_some() {
-                    break;
-                }
-                tokio::time::advance(Duration::from_millis(5)).await;
+            let shift_enter = facade_base::terminal::KeyRecord::SHIFT_ENTER;
+            enter_goes_after_a_full_last_row("codex", shift_enter, &codex, 419, text).await;
+        }
+        let grok = recorded_output(include_bytes!("grok-win32-full-row.log"));
+        assert_eq!(grok.len(), 104);
+        for (frames, begins, number, letters) in [(&grok[..76], 74, 7, 40), (&grok[..], 103, 8, 41)]
+        {
+            for ending in ["", "\n"] {
+                let text = format!(
+                    "📨 Message m{number} from command line\nReply OK {}{ending}",
+                    "a".repeat(letters)
+                );
+                let alt_enter = facade_base::terminal::KeyRecord::ALT_ENTER;
+                enter_goes_after_a_full_last_row("grok", alt_enter, frames, begins, text).await;
             }
-            let enter = actor.pending_delivery.as_ref().expect("the first Enter");
-            assert!(matches!(enter.kind, DeliveryWrite::Submit), "{ending:?}");
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, b"\r");
         }
         drop(keep_clock);
         blocked.await.unwrap();

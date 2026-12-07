@@ -662,6 +662,10 @@ pub struct Frame {
     /// A hidden terminal cursor supplies its position inside the complete input frame.
     #[serde(default)]
     pub(crate) hidden_cursor_in_frame: bool,
+    /// As [`Prompt::wrap_margin`], the columns the input leaves free before the frame's right side,
+    /// or before the screen's edge where the frame has no sides.
+    #[serde(default)]
+    pub wrap_margin: Option<usize>,
     /// A native menu can leave the input frame intact after removing its drawn cursor.
     #[serde(default)]
     pub(crate) menus_overlay_frame: bool,
