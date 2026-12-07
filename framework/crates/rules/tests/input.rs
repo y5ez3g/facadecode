@@ -639,6 +639,8 @@ fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
             &["  Pick · AB", "  \\work"],
             &["  Pick · AB", "  :\\work"],
             &["  Pick · C", "  \\work"],
+            &["  Pick · A:", "  done"],
+            &["  Total · 3:", "  \\work"],
             &["  see below", "  Pick a color ·", "  /work"],
             &["  Pick a color ·", "done", "done"],
             &["Pick a color ·", "  /work"],
