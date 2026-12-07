@@ -43,6 +43,7 @@
 		"mechanism": "frame_transcript",
 		"footer": "^ {2}\\S.* · \\S.* · \\S.*$",
 		"working": "^[◈◆◇] \\S.*\\besc to interrupt\\)$|^[◈◆◇] \\S[^(]* \\(\\d+[hms]\\b",
+		"squeezed_working": "^\\w[^(]* \\(\\d+[hms]\\b[^()]*\\besc to interrupt\\)$",
 		"usage": "^⚠ Usage ",
 		"queued": "^◆ Queued input(?: ·|$)",
 		"queue_continuation": "└ ",

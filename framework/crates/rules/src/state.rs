@@ -195,9 +195,9 @@ fn frame_upper_rule(page: &Page, frame: &Frame, transcript: &FrameTranscript) ->
 }
 
 /// `frame_transcript` over a whole frame whose upper rule is line `upper`. Working while the
-/// working line stands over it, with at most a usage warning and queued input between; idle under
-/// the CLI's header, a question it answered, the last line of an earlier conversation, or an
-/// answer whose start scrolled above the screen.
+/// working line stands over it, with at most a detail row hung under it, a usage warning and queued
+/// input between; idle under the CLI's header, a question it answered, the last line of an earlier
+/// conversation, or an answer whose start scrolled above the screen.
 fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option<ScreenState> {
     // A usage warning wider than the screen goes on over as many rows as the CLI wrapped it onto:
     // under its first line, each line that holds the rest of the line over it. Queued input may
@@ -223,13 +223,30 @@ fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option
     }
     let nearest = nearest.filter(|&at| page.whole(at))?;
     let answer = |at: usize| page.lines[at].bold && page.text(at).starts_with(&transcript.answer);
-    let text = page.text(nearest);
-    if transcript.working.is_match(text) && !answer(nearest) {
+    // A working line with its mark squeezed out fills its row to the screen's right edge.
+    let squeezed = |at: usize| {
+        let pattern = transcript.squeezed_working.as_ref();
+        pattern.is_some_and(|pattern| pattern.is_match(page.text(at)))
+            && page.lines[at].end >= page.width
+    };
+    let working =
+        |at: usize| (transcript.working.is_match(page.text(at)) || squeezed(at)) && !answer(at);
+    // Right under its working line, the CLI can hang a detail row that starts as the rest of queued
+    // input does: a hook that runs, a running command's hint, or the start of the command's
+    // output, with indented rows of output under it.
+    let detail = page
+        .climb(Some(nearest), |at| page.indented(at))
+        .filter(|&at| page.text(at).starts_with(&transcript.queue_continuation));
+    let under_working = detail
+        .and_then(|at| at.checked_sub(1))
+        .is_some_and(|over| page.whole(over) && working(over));
+    if working(nearest) || under_working {
         return Some(ScreenState::Working);
     }
     if queued {
         return None;
     }
+    let text = page.text(nearest);
     let resting = [&transcript.header, &transcript.trust]
         .into_iter()
         .chain(&transcript.sign_in)

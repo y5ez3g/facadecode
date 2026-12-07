@@ -117,6 +117,116 @@ fn muse_s_answer_taller_than_the_screen_reads_idle_once_its_working_line_goes() 
     assert!(idle < readings.len() && readings[idle..].iter().all(|(_, top)| scrolled(top)));
 }
 
+/// Muse Code 1.4.25 on Windows, recorded at 120 by 30 and at 40 by 40 while it worked: right under
+/// its working line it hangs a detail row that starts with `└`, for a hook that runs, a running
+/// command's hint, or the start of the command's output with indented rows under it. Each reads as
+/// working. Made from those rows, not recorded: a command's result row reads as nothing, with or
+/// without its output under it and with a working line left above it, and an answer that quotes a
+/// working line over a `└` row reads as idle.
+#[test]
+fn muse_s_working_line_reads_over_the_detail_row_under_it() {
+    let rule = find("muse").unwrap().unwrap();
+    let screens = recorded::screens("state", "muse");
+    for name in [
+        "working-line-over-a-session-start-hook",
+        "working-line-over-a-prompt-hook",
+        "running-command-over-a-tool-hook",
+        "running-command-over-its-background-hint",
+        "running-command-over-its-output",
+        "working-line-over-a-stop-hook",
+        "working-line-over-a-stop-hook-40-cols",
+        "running-command-over-its-background-hint-40-cols",
+    ] {
+        let label = format!("muse-1.4.25-win32/{name}");
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label.as_str())
+            .unwrap();
+        let read = read_state(rule, &recorded::view_of(screen));
+        assert_eq!(read, Some(ScreenState::Working), "{label}");
+    }
+    let border = "─".repeat(120);
+    let read = |transcript: &str| {
+        let mut screen = facade_screen::Screen::new(120, 30, 0);
+        screen.feed(
+            format!(
+                "\r\n  Muse Code 1.4.25\r\n\r\n{transcript}\r\n\r\n{border}\r\n❯ \r\n{border}\r\n  \
+                 muse-ember-1.0 · none · C:\\scratch\\work · Launch overrides"
+            )
+            .as_bytes(),
+        );
+        read_state(rule, &screen.view())
+    };
+    let thinking = "◇ Thinking (6s · esc to interrupt)";
+    let ran = "◆ Ran command · Print each addition step · ✓ · 1.1s · ctrl+o";
+    let output = "└ … +40 lines\r\n  step 41 : 1517\r\n  step 42 : 1554";
+    assert_eq!(read(&format!("{thinking}\r\n{ran}")), None);
+    assert_eq!(read(&format!("{thinking}\r\n{ran}\r\n{output}")), None);
+    assert_eq!(
+        read(
+            "\x1b[1m◆\x1b[22m It printed:\r\n  ◇ Working (6s · esc to interrupt)\r\n  └ Hooks running · Stop · 0s"
+        ),
+        Some(ScreenState::Idle)
+    );
+}
+
+/// Muse Code 1.4.25 on Windows, recorded at 40 by 40 while a command ran for 10 seconds: once its
+/// time took a second digit, the running command's line was wider than the screen even with its
+/// words shortened, and Muse squeezed out the mark at its start, with and without the hint under
+/// it. Both read as working. Made from that line, not recorded, none of these reads as working: a
+/// finished turn's answer that quotes it on its first line, on a line of its own short of the
+/// screen's right edge, or indented as Muse indents an answer's text; the person's own message
+/// ending the same way and filling its row, while Muse waits for them, right over the frame or over
+/// a `└` row; and a command's result row.
+#[test]
+fn muse_s_running_command_reads_as_working_with_its_mark_squeezed_out() {
+    let rule = find("muse").unwrap().unwrap();
+    let screens = recorded::screens("state", "muse");
+    for name in [
+        "running-command-without-its-mark-over-its-hint-40-cols",
+        "running-command-without-its-mark-40-cols",
+    ] {
+        let label = format!("muse-1.4.25-win32/{name}");
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label.as_str())
+            .unwrap();
+        let read = read_state(rule, &recorded::view_of(screen));
+        assert_eq!(read, Some(ScreenState::Working), "{label}");
+    }
+    let read = |cols: usize, transcript: &str| {
+        let border = "─".repeat(cols);
+        let mut screen = facade_screen::Screen::new(cols as u16, 24, 0);
+        screen.feed(
+            format!(
+                "\r\n  Muse Code 1.4.25\r\n\r\n{transcript}\r\n\r\n{border}\r\n❯ \r\n{border}\r\n  \
+                 muse-ember-… · none · Launch overrides"
+            )
+            .as_bytes(),
+        );
+        read_state(rule, &screen.view())
+    };
+    let line = "Run … — running (10s · esc to interrupt)";
+    assert_eq!(read(40, line), Some(ScreenState::Working));
+    let answer = "\x1b[1m◆\x1b[22m It showed:";
+    assert_eq!(
+        read(120, &format!("{answer} {line}")),
+        Some(ScreenState::Idle)
+    );
+    assert_eq!(read(120, &format!("{answer}\r\n{line}")), None);
+    assert_eq!(
+        read(120, &format!("{answer}\r\n  {line}")),
+        Some(ScreenState::Idle)
+    );
+    let message = "❯ Run — running (10s · esc to interrupt)";
+    assert_eq!(read(40, message), Some(ScreenState::Idle));
+    assert_eq!(
+        read(40, &format!("{message}\r\n└ Hooks running · Stop · 0s")),
+        None
+    );
+    assert_eq!(read(40, "◆ Ran command · Run sleep com… · ✓ · 11s"), None);
+}
+
 /// Grok Build 2.0.6: its spinner row ending `[stop]` over the box while it works, its approval cards
 /// in place of the box. Its trust question and the session it starts show no state; the input
 /// reading tells them.

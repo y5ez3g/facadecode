@@ -2050,6 +2050,42 @@ mod tests {
         assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
     }
 
+    /// MSG-48, MSG-49: after its answer, Muse Code 1.4.25 on Windows hangs `└ Hooks running ·
+    /// Stop · 0s` under its working line while its hooks run. Made from the rows it drew, not
+    /// recorded: the turn stays Working over that row and then ends done.
+    #[test]
+    fn muse_s_turn_ends_done_after_its_working_line_shows_a_hook_running() {
+        let border = "─".repeat(120);
+        let screen = |transcript: &str| {
+            let mut screen = Screen::new(120, 30, 0);
+            screen.feed(
+                format!(
+                    "\r\n  Muse Code 1.4.25\r\n\r\n{transcript}\r\n\r\n{border}\r\n❯ \r\n{border}\
+                     \r\n  muse-ember-1.0 · none · C:\\scratch\\work · Launch overrides"
+                )
+                .as_bytes(),
+            );
+            screen
+        };
+        let answer = "\x1b[1m◆\x1b[22m 1591";
+        let working = format!("{answer}\r\n\r\n◈ Working (6s · esc to interrupt)");
+        let now = Instant::now();
+        let later = now + WORK_HOLD;
+        let mut muse = tracker(Some("muse"), now);
+        let mut states = Vec::new();
+        muse.observe(&screen(&working));
+        states.push(state(&mut muse, now).0);
+        muse.observe(&screen(&format!(
+            "{working}\r\n└ Hooks running · Stop · 0s"
+        )));
+        states.push(state(&mut muse, now).0);
+        muse.observe(&screen(answer));
+        states.push(state(&mut muse, now).0);
+        states.push(state(&mut muse, later).0);
+        use ManagedAgentState::{JustDone, Working};
+        assert_eq!(states, [Working, Working, Working, JustDone]);
+    }
+
     /// Muse Code reports an answer that asks the person something as a question. Its turn has ended
     /// and its input is there, so nothing waits for the person.
     #[test]

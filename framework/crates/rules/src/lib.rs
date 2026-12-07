@@ -957,11 +957,16 @@ pub struct FrameTranscript {
     /// The line above the frame while a turn goes on, whole or cut short after its time. A line
     /// that starts with `answer` drawn bold is an answer, not this line.
     pub working: Pattern,
+    /// The working line with its mark squeezed out, which the CLI draws where the line is wider
+    /// than the screen. It counts only where it reaches the screen's right edge.
+    pub squeezed_working: Option<Pattern>,
     /// A usage warning, which may stand between the working line and the frame.
     pub usage: Pattern,
     /// Queued input, which may stand there too; its continuation lines are indented or start with
     /// `queue_continuation`.
     pub queued: Pattern,
+    /// Also starts a detail row right under the working line, which may stand between it and the
+    /// frame with indented rows under it.
     pub queue_continuation: String,
     /// The CLI's header, above the frame of a new conversation.
     pub header: Pattern,
