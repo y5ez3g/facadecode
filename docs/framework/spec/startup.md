@@ -132,7 +132,7 @@ What each CLI gets. Details and code locations follow in the next three tables.
 | CLI | MCP server delivery | Identity | Skill and instructions | Tool permissions | YOLO on / off | Project files written | Windows differences |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | claude | `--mcp-config <run>/mcp.json` | `--run-credential` in the server's args | MCP server | `--allowedTools mcp__facade` | On: bypass and sandbox off; unattended also skips the bypass warning and answers folder trust. Off: nothing | None | Hook stays POSIX (Git Bash); `.claude.json` key also checked with `/` |
-| codex | `-c mcp_servers.facade.*` | `--run-credential` in the server's args | MCP server | `default_tools_approval_mode = "approve"` | On: bypass; unattended also trusts the folder and sets migration notices. Off: nothing | None | Hook encoded PowerShell; trust key lowercased; trust path `C:\<session-flags>` |
+| codex | `-c mcp_servers.facade.*` | `--run-credential` in the server's args | MCP server | `default_tools_approval_mode = "approve"` | On: bypass; unattended also trusts the folder. Off: nothing | None | Hook encoded PowerShell; trust key lowercased; trust path `C:\<session-flags>` |
 | agy | Plugin in `<run>/agy-plugin` via `--add-dir` | `FACADE_RUN_TOKEN`, turned into `--run-credential` by the plugin launcher | PreInvocation hook prints `<run>/instructions.md` | `mcp(facade_facade/*)` allowed in run settings | On: `accept-edits` and bypass, terminal sandbox off; unattended also trusts the workspace. Off: nothing | None | Launcher encoded PowerShell; hooks in cmd.exe form; quoted title command drops run settings |
 | muse | `-c mcpServers.facade=` or the person's own entry for this installation | `--run-credential`; else process and `MUSE_SESSION_ID` evidence | SessionStart hook prints `<run>/instructions.md` | PermissionRequest hook approves Facade's tools | On: approval and sandbox off; unattended also trusts the workspace. Off: nothing | None | The installer wrapper is replaced by the native executable. The daemon refuses a batch wrapper if cmd.exe cannot pass the run settings |
 | opencode | `OPENCODE_CONFIG_CONTENT` | `--run-credential` in the server's command | MCP server | `facade_*` allowed after the person's rules | On: `--auto`. Off: nothing. No startup controls | None | None found |
@@ -170,7 +170,7 @@ YOLO and unattended additions:
 | CLI | YOLO on, every launch | YOLO off | Unattended and YOLO on (startup) | Unattended, either mode (updater) | Code |
 | --- | --- | --- | --- | --- | --- |
 | claude | `--dangerously-skip-permissions`, `sandbox.enabled=false` | none | `skipDangerousModePermissionPrompt=true`; trust question answered with `Down`, `Enter` | `DISABLE_AUTOUPDATER=1` | `framework/rules/claude.json` `launch.agent_env`, `framework/rules/claude.json` `yolo` |
-| codex | `--dangerously-bypass-approvals-and-sandbox` | none | `-c projects={<folder> = {trust_level = "trusted"}}`, `-c notice.model_migrations={…}` | `-c check_for_update_on_startup=false` | `framework/rules/codex.json` `launch.unattended_args`, `framework/rules/codex.json` `yolo` |
+| codex | `--dangerously-bypass-approvals-and-sandbox` | none | `-c projects={<folder> = {trust_level = "trusted"}}` | `-c check_for_update_on_startup=false` | `framework/rules/codex.json` `launch.unattended_args`, `framework/rules/codex.json` `yolo` |
 | agy | `--mode accept-edits --dangerously-skip-permissions`, `enableTerminalSandbox=false` | none | `trustedWorkspaces: [<folder>]` | `AGY_CLI_DISABLE_AUTO_UPDATE=true` | `framework/rules/agy.json` `launch.agent_env`, `framework/rules/agy.json` `yolo` |
 | muse | `--disable-approval --disable-sandbox` | none | `--trust-workspace` | `MUSE_NO_AUTO_UPDATE=1`, `MUSE_LAUNCHER_INSTALL=0` | `framework/rules/muse.json` `launch.agent_env`, `framework/rules/muse.json` `yolo` |
 | opencode | `--auto` | none | none | `OPENCODE_DISABLE_AUTOUPDATE=1` | `framework/rules/opencode.json` `launch`, `framework/rules/opencode.json` `yolo.work` |
@@ -245,7 +245,7 @@ title, else the first prompt (`framework/crates/rules/src/sessions/history.rs` `
 ### Scenarios
 
 - You run `facade start claude` with YOLO on. Facade Framework adds `--dangerously-skip-permissions` and the run's MCP file, but no startup controls (START-11, START-12). You see Claude's folder-trust question and answer it yourself (START-13).
-- An agent calls `start_agent` for `codex` with YOLO on. The start is unattended: Facade Framework adds the trust override, the migration notices and `check_for_update_on_startup=false` (START-9, START-10, START-12). The new agent starts without a trust question and the starter becomes its creator (START-40).
+- An agent calls `start_agent` for `codex` with YOLO on. The start is unattended: Facade Framework adds the trust override and `check_for_update_on_startup=false` (START-9, START-10, START-12). The new agent starts without a trust question and the starter becomes its creator (START-40).
 - An agent starts Claude with YOLO off and a prompt, and Claude asks whether to trust the folder. That menu has no wait kind, so the agent shows plain Waiting for you. Its prompt is still to be typed, so after 30 seconds the creator gets one 🔔 notice that the agent waits for the person; the prompt stays queued and is typed once someone answers the menu (START-43, START-45). Started without a prompt, the agent waits without a notice (question 19).
 - You start `kiro-cli --agent mine`. Kiro uses your profile, and the launch note explains why the run has no Facade tools (START-36).
 - You start Devin in a folder. Facade Framework adds a `facade` entry to `.devin/mcp_config.local.json` if missing, and after the last Devin run there ends the file gets back what it held just before that entry went in, including anything you saved in it meanwhile (START-39, START-55). A Devin session you start there yourself meanwhile sees a `facade` server that does not start; the launch notes say so.
@@ -301,8 +301,8 @@ title, else the first prompt (`framework/crates/rules/src/sessions/history.rs` `
 
 - No skill file is installed and no file of the person's CLI configuration is written
   (`framework/crates/rules/src/wiring/mod.rs` `SKILL_FILE`).
-- Update prompts are never answered; the 30-second bound never stops a CLI
-  (`framework/crates/daemon/src/agent/state.rs` `read()`).
+- Update prompts and questions about switching to a newer model are never answered; the 30-second bound never
+  stops a CLI (`framework/crates/daemon/src/agent/state.rs` `read()`).
 - A custom program gets no tools, instructions, session report, YOLO options, prompt or resume
   (`framework/crates/daemon/src/runs/preparation/mod.rs` `compose()`).
 - `facade start` never types a prompt; words after the CLI name go to the CLI unchanged

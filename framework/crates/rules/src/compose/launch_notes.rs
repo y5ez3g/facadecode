@@ -240,8 +240,5 @@ impl<'a> Notes<'a> {
             "pi" => self.push("Enabled Pi's startup approval option because YOLO is on."),
             _ => (),
         }
-        if cli == "codex" {
-            self.push("Set the model migration notice overrides for this run because YOLO is on.");
-        }
     }
 }

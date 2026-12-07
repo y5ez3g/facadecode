@@ -79,8 +79,7 @@
 		"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] },
 		"startup": {
 			"args": [
-				"-c", "projects={ ${folder_toml} = { trust_level = \"trusted\" } }",
-				"-c", "notice.model_migrations={ \"gpt-5.6-sol\" = \"gpt-6-sol\", \"gpt-5.6-terra\" = \"gpt-6-sol\", \"gpt-5.6-luna\" = \"gpt-6-luna\", \"gpt-5.5\" = \"gpt-6-sol\" }"
+				"-c", "projects={ ${folder_toml} = { trust_level = \"trusted\" } }"
 			]
 		}
 	},

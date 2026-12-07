@@ -514,7 +514,7 @@ impl ArgsGrammar {
                     let names = self.config.as_ref()?;
                     let flag = self.named_in(&args[part.index], &names.options)?;
                     let key = key_of(text.as_deref()?).trim();
-                    let generated = matches!(key, "hooks" | "notice.model_migrations")
+                    let generated = key == "hooks"
                         || names.reserved.iter().any(|reserved| {
                             key == reserved
                                 || key

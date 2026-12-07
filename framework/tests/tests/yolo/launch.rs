@@ -776,24 +776,14 @@ fn codex_disabled_updates_follow_the_unattended_policy() {
         }
         expected.extend(unattended.then_some("false"));
         assert_eq!(updates, expected, "{name} updater options");
-        let migration = overrides.iter().find_map(|&(key, value)| {
-            (key == "notice.model_migrations" || key.starts_with("notice.model_migrations."))
-                .then_some((key, value))
-        });
-        assert_eq!(
-            overrides.iter().any(|&(key, value)| {
-                (key == "notice.model_migrations"
-                    && value
-                        .split_whitespace()
-                        .collect::<String>()
-                        .contains(&format!("\"{MODEL}\"=\"gpt-6-luna\"")))
-                    || (key.starts_with("notice.model_migrations.")
-                        && key.contains(MODEL)
-                        && value == "\"gpt-6-luna\"")
-            }),
-            unattended && yolo,
-            "Codex receives its model migration acknowledgement: {migration:?}"
-        );
+        // START-12: Codex's startup controls only trust the folder. Codex's own notices, such as
+        // its question whether to switch to a newer model, stay for the person to answer.
+        let notices: Vec<_> = overrides
+            .iter()
+            .copied()
+            .filter(|(key, _)| *key == "notice" || key.starts_with("notice."))
+            .collect();
+        assert!(notices.is_empty(), "{name} sets Codex notices: {notices:?}");
         if shell {
             assert_eq!(
                 &argv[argv.len() - 2..],
