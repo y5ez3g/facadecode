@@ -4776,6 +4776,7 @@ fn msg_56_copilot_keeps_brackets_that_are_no_argument_hint() {
         (&["/exit[print]"], 5, "/exit[print]"),
         (&["/exit [print] now"], 5, "/exit [print] now"),
         (&["/exit [a] or [b]"], 5, "/exit [a] or [b]"),
+        (&["/exit now [print]"], 9, "/exit now [print]"),
         (&["go", "/exit [print]"], 5, "go\n/exit [print]"),
     ] {
         let box_rows: String = rows

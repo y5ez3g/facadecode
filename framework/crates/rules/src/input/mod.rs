@@ -2612,11 +2612,12 @@ impl<'a> Screen<'a> {
         let cursor_line = cursor_row
             .checked_sub(first)
             .filter(|&row| row < lines.len());
-        // MSG-56: Copilot hints a command's arguments after the cursor, such as `[print]`.
+        // MSG-56: text drawn from the cursor on in another color than the text before it, or dim
+        // after text that is not, is no part of the draft.
         if let Some(row) = cursor_line {
             lines[row] = without_prediction(lines[row], column);
-            // It can also draw one in the typed text's own style, after a command that starts the
-            // draft.
+            // A rule can also describe one drawn in the typed text's own style, after a command
+            // that starts the draft.
             if row == 0
                 && let Some(hint) = &rail.argument_hint
             {
