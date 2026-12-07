@@ -51,7 +51,7 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
    Shell a warning with the cause and the path to a recovery copy (STORE-16). A reader that closes early, as in
    `facade list | head`, ends the command quietly with code 0. When a start or resume waits for capacity on its
    destination (START-63), Shell prints
-   `Waiting to start: this machine is already starting {limit} agents.` on standard error.
+   `Waiting to start. This machine is already starting {limit} agents.` on standard error.
 8. **SHELL-8** An error prints what happened and, where there is one, the next step on its own line, with the
    service's own words for its reason.
 9. **SHELL-9** `FACADE_HOME` selects the Facade home and must be absolute. Unset or empty, the installed `facade`
@@ -73,9 +73,9 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
     A route that supplies only the final response keeps the command waiting for that response (DAPI-21).
 14. **SHELL-14** `resume` with no reference lists the resumable agents and saved sessions; `resume [-d] REFERENCE`
     resumes one. A reference is an ended agent's reference, number or name, or a session ID, alone or as
-    `<CLI>:<ID>`. When an exact address or a uniquely resolved number names an authorized live run and its
-    holder confirms an accepted stop, the Shell prints `{target} is stopping. Try again after the CLI exits.`
-    and exits 1.
+    `<CLI>:<ID>`. Right after `facade stop`, the resume waits until the CLI has exited and then resumes the agent
+    (LIFE-24). When a holder of Facade Framework 0.0.4 answers that the run is still stopping, the Shell prints
+    `{target} is stopping.` and the tip `Wait until the CLI exits, then try again.` and exits 1.
 15. **SHELL-15** `screen [-n|--lines N] AGENT` prints the last N lines (1–2,000, default 50) of the screen and
     scrollback as text ending with a line break, for running and ended agents.
 16. **SHELL-16** `type AGENT (TEXT | -k KEY)...` types text and presses keys in the given order as one input
@@ -134,7 +134,7 @@ number alone searches the awake reachable machines (DAPI-10, DAPI-11). `MACHINE`
 
 #### list
 
-The table shows the agent, state, CLI, folder, age and `SESSION`: the latest saved native session name, the
+The table shows the agent, state, CLI, folder, age and `Session`: the latest saved native session name, the
 session preview when unnamed, or `-`. It asks the reachable machines without starting a sleeping daemon.
 
 #### status
@@ -143,18 +143,19 @@ Without an agent: the versions and active agent count; the home, settings file a
 IDs; the Guest MCP launcher path; then, for this machine first and each saved or connected machine after it, the
 CLIs installed there and not turned off by its `facade.json`. A machine it cannot reach shows why. With an agent:
 the Agent State with its reason for `Waiting for you` and `Error`, the folder, `Session` (name or preview),
-`Session ID`, viewers and the **Facade added** section that lists what Facade Framework added for the launch.
-An ended agent reads `Ended (stopped by Facade Framework)`, `Ended (code N)`, `Ended (signal <SIGNAL>)` or `Ended`.
+`Session ID`, viewers and the **Added by Facade Framework** section that lists what Facade Framework added for
+the launch.
+An ended agent reads `Ended (stopped)`, `Ended (code N)`, `Ended (signal <SIGNAL>)` or `Ended`.
 
 #### resume
 
 The list wakes each machine it can reach and names those it could not. It has `Ended` rows for managed agents whose
-run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `REFERENCE` column to `facade resume <REFERENCE>` in the same folder. A
+run ended, however it ended, and `Saved` rows for sessions in the CLIs' own history in the current folder. Copy the `Reference` column to `facade resume <REFERENCE>` in the same folder. A
 `Saved` row's reference is the first eight characters of the session ID when they match no other session the
 command searches there, and the full ID otherwise. Resume waits up to 30 seconds for the previous run to let go.
 A resume whose CLI program is missing on that machine fails with, for example, `Could not resume Ada (a1@devbox).
-no-such-cli was not found on PATH. Facade reads PATH from …`, naming the file the login shell reads where PATH came
-from it (DAPI-22).
+no-such-cli was not found on PATH. Facade Framework reads PATH from …`, naming the file the login shell reads where
+PATH came from it (DAPI-22).
 
 #### send
 
@@ -182,8 +183,8 @@ and gives repair guidance where it applies (NET-15).
 
 The connection lasts while the command runs (Ctrl+C disconnects) and keeps the daemons at both ends running. It
 uses the build the other machine has; a newer one is refused. Where that home has no Facade Framework, it fails
-with: `Facade Framework is not installed on staging, and nothing was installed: 'facade machine connect' only wakes
-it. Install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
+with `Facade Framework is not installed on staging. 'facade machine connect' can only start an existing
+installation.` and the tip `Please install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
 
 ### Exit codes
 
@@ -249,7 +250,7 @@ it. Install it with 'facade machine add --home /srv/facade staging'.` (DAPI-37)
 | SHELL-11 | WHEN `start -d` succeeds, THE Shell MUST print the agent's name and reference; IF no CLI is given, THEN THE Shell MUST list the CLIs it can start and exit 2; IF `--workdir` is empty, THEN THE Shell MUST refuse it. | `framework/crates/facade/src/commands.rs`; `framework/crates/facade/src/errors.rs` `Problem::MissingCli` | `framework/tests/tests/cli.rs` `detached_start_names_the_running_agent`, `start_refuses_old_options_and_an_empty_workdir`; `framework/crates/facade/src/tests/errors.rs` `a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed` | implemented |
 | SHELL-12 | IF `list`, `stop` or `resume` gets two scopes, a scope with agents, or a resume scope with a reference or `-d`, THEN THE Shell MUST exit 2 without starting Facade Framework. | `framework/crates/facade/src/cli.rs` `validate` | `framework/tests/tests/cli.rs` `conflicting_list_resume_and_stop_scopes_are_usage_errors_without_starting_facade` | implemented |
 | SHELL-13 | WHEN `stop` receives all target receipts, THE Shell MUST print each accepted or confirmed-ended target; IF any failed, THEN THE Shell MUST report the failures and exit 1. | `framework/crates/facade/src/commands.rs` `stop`, `report_stop`; `framework/crates/base/src/protocol/api_v1/daemon_client.rs` `call_stop` | `framework/tests/tests/cli.rs` `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests`, `stop_confirms_each_explicit_target_once` | implemented |
-| SHELL-14 | WHEN `resume` gets a reference, THE Shell MUST resume that ended agent or saved session, accepting a session ID alone or as `<CLI>:<ID>`. IF an exact address or uniquely resolved number names an authorized live run whose holder confirms an accepted stop, THE Shell MUST print the stopping diagnostic and exit 1. | `framework/crates/facade/src/commands.rs`; `framework/crates/facade/src/errors.rs`; `framework/crates/daemon/src/operations.rs` `resume` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`, `shell_14_a_numeric_resume_explains_a_pending_stop`; `framework/crates/facade/src/tests/output.rs` `a_narrow_resume_table_fits_wide_session_names_and_keeps_the_full_session_ref` | implemented |
+| SHELL-14 | WHEN `resume` gets a reference, THE Shell MUST resume that ended agent or saved session, accepting a session ID alone or as `<CLI>:<ID>`. IF a holder of Facade Framework 0.0.4 answers that the run it resumes is stopping, THE Shell MUST print the stopping diagnostic and exit 1. | `framework/crates/facade/src/commands.rs`; `framework/crates/facade/src/errors.rs`; `framework/crates/daemon/src/operations.rs` `resume` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`, `shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes`; `framework/crates/facade/src/tests/errors.rs` `shell_14_pending_stop_requires_a_resolved_number`; `framework/crates/facade/src/tests/output.rs` `a_narrow_resume_table_fits_wide_session_names_and_keeps_the_full_session_ref` | implemented |
 | SHELL-15 | IF `screen -n` is outside 1–2,000, THEN THE Shell MUST refuse it; THE Shell MUST end the printed text with a line break. | `framework/crates/facade/src/cli.rs` `Command::Screen` | `framework/tests/tests/commands.rs` `commands_start_list_read_and_stop_agents` | implemented |
 | SHELL-16 | WHEN `type` gets text and keys, THE Shell MUST send them in the given order as one input; IF text is empty or holds a control character, a key is unknown or more than 100 keys are given, or the input exceeds 1 MiB, THEN THE Shell MUST exit 2. | `framework/crates/facade/src/cli.rs` `TypeOperands::validate`, `validate_type_text`, `validate_type_keys` | `framework/tests/tests/input.rs` `type_pastes_text_and_presses_keys`, `shell_type_writes_exact_paste_and_enter_bytes_to_its_target`, `public_keys_have_a_limit_and_api_v1_keeps_its_existing_keys` | implemented |
 | SHELL-17 | IF `send` combines `-w` and `-r`, has a timeout outside 1–300 or a text over 8,000 characters or 540 lines, THEN THE Shell MUST exit 2; WHEN a wait expires, THE Shell MUST report the known outcome and exit 1. IF the send call reaches the Shell deadline without a delivery or reply receipt, THE Shell MUST identify the wait, explain that delivery is unknown and give the screen command to check a managed recipient. | `framework/crates/facade/src/cli.rs` `SendOperands::validate`, `send_timeout`, `validate_message`; `framework/crates/facade/src/errors.rs` `send_failed` | `framework/tests/tests/messages.rs` `shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested`; `framework/crates/facade/src/tests/errors.rs` `a_reply_timeout_names_the_message_by_its_machine`, `a_local_send_timeout_reports_an_unknown_outcome` | implemented |

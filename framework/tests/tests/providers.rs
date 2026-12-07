@@ -607,7 +607,7 @@ impl Stand {
         }
         if provider.native == Native::Kiro {
             assert!(
-                describes("Added the shared Kiro agent in .kiro/agents/facade.json"),
+                describes("Added the shared facade agent profile at .kiro/agents/facade.json"),
                 "{inspection}"
             );
         }
@@ -1085,13 +1085,13 @@ fn project_configuration_is_kept_until_startup_can_restore_it() {
     assert_ne!(restarted_pid, previous_pid);
     let copy = backup.with_extension("original");
     let prefix = "Could not restore the project configuration at ";
-    let instruction = "; copy it back to restore it.";
+    let instruction = ". Please copy it back to restore the configuration.";
     let diagnostics = stderr(&retried);
     let (warning, (failure, reported_copy)) = diagnostics
         .lines()
         .find_map(|line| {
             let body = line.strip_prefix(prefix)?.strip_suffix(instruction)?;
-            Some((line, body.split_once(". The original is saved in ")?))
+            Some((line, body.split_once(". The original is saved at ")?))
         })
         .unwrap_or_else(|| panic!("the Shell did not report the failed restore: {diagnostics}"));
     let (reported_config, reason) = failure.split_once(": ").unwrap();
@@ -1207,7 +1207,7 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
             refused["error"]["message"]
                 .as_str()
                 .unwrap()
-                .contains("its CLI has not saved one"),
+                .contains("the CLI has not saved one"),
             "{refused}"
         );
         assert_eq!(stand.row_of(&agent), ended);
@@ -1525,7 +1525,10 @@ fn a_person_s_kiro_facade_agent_keeps_the_shared_entry_out() {
             .iter()
             .any(|note| {
                 note.as_str().is_some_and(|note| {
-                    note.contains("facade.json is the person's own Kiro agent file")
+                    note.contains(
+                        "facade.json is an existing Kiro agent profile that does not match this \
+                         Facade Framework installation",
+                    )
                 })
             }),
         "{status}"

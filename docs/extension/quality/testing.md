@@ -136,7 +136,7 @@ Remote-SSH packages and binds the run to its inputs.
 | Root | `host.activation.test.ts` (a failed start, the Facade home), `windowsSecurity.test.ts`, `host.frameworkStart.test.ts` |
 | Facade Framework connection | `frameworkConnection.test.ts` |
 | Workspace agents | `host.frameworkWorkspace.test.ts`, `host.frameworkAgentPins.test.ts`, `host.legacyPinRecovery.test.ts`, `record.workspace.test.ts` |
-| Terminal view | `frameworkTerminals.test.ts`, `agentPty.test.ts`, `mouseModes.test.ts`, `mouseReports.test.ts` |
+| Terminal view | `frameworkTerminals.test.ts`, `agentPty.test.ts`, `mouseModes.test.ts`, `displayErases.test.ts`, `mouseReports.test.ts` |
 | Launch and locations | `locations.test.ts`, `terminalEnvironment.test.ts`, `installCommand.test.ts`, New Agent in `pickers.test.ts` |
 | Panel and pickers | `model.test.ts`, `order.test.ts`, `cardView.test.ts`, `panel.view.test.ts`, `webview.test.ts`, `pickers.test.ts`, `commands.test.ts`, `catalog.test.ts`, `configuration.test.ts`, `entryIcons.test.ts`, `host.human.test.ts` |
 | Local Window Component | `record.windowIdentity.test.ts`, `windowTerminals.test.ts`, `ownership.test.ts`, `host.windowComponent.test.ts` |

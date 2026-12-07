@@ -186,10 +186,19 @@ sleep 120
         // Recreate the v8 schema while the replacement waits before opening the store (STORE-4).
         home.wait_for_gate(startup_gate);
         let db = rusqlite::Connection::open(&database).unwrap();
+        let version: i64 = db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            version, 10,
+            "this turns a schema 10 store back into schema 8; when the schema moves on, undo here \
+             what each newer version adds"
+        );
         db.execute_batch(
             "DROP TABLE native_relay_bindings;
              ALTER TABLE machine DROP COLUMN legacy_relay_scope;
              ALTER TABLE machine DROP COLUMN legacy_relay_cutoff;
+             ALTER TABLE messages DROP COLUMN seen;
              PRAGMA user_version = 8;",
         )
         .unwrap();
@@ -241,8 +250,8 @@ sleep 120
         let refused = &reply["result"]["structuredContent"];
         assert_eq!(
             refused["message"],
-            "Facade restarted and no longer recognizes this MCP connection. Reopen Facade's MCP \
-             server in this CLI (in Qoder: /mcp reload), or restart the agent with \
+            "Facade Framework restarted and no longer recognizes this MCP connection. Reload its \
+             MCP server in the CLI (Qoder: /mcp reload), or restart the agent with \
              'facade stop AGENT' and 'facade resume -d AGENT'."
         );
         assert_eq!(
@@ -549,7 +558,10 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
         home.path.join("facade.json"),
         json!({
             "yolo": true,
-            "clis": { "project-only": { "type": "fake", "command": command } },
+            "clis": {
+                "project-only": { "type": "fake", "command": command },
+                "missing": { "type": "fake", "program": "missing-mcp-path-program" },
+            },
         })
         .to_string(),
     )
@@ -579,6 +591,23 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
             .contains(&json!("project-only"))
     );
 
+    // This guest request below uses the same isolated PATH and explicit project folder as this
+    // existing inventory query; no second discovery is needed for its expected available list.
+    #[cfg(unix)]
+    let start_available = {
+        let names = managed_names
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect::<Vec<_>>();
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+
     let mut managed = McpTestClient::open_configured(&home, &agent.id);
     let mut guest = McpTestClient::spawn(&home, home.command(&test_binaries().mcp));
     for (mcp, expected) in [(&mut managed, managed_names), (&mut guest, guest_names)] {
@@ -587,6 +616,35 @@ fn mcp_cli_names_match_the_managed_and_guest_default_start_contexts() {
         assert_eq!(row["status"], "answered", "{roster}");
         assert_eq!(row["clis"], expected, "{roster}");
         assert!(row.get("cli_error").is_none(), "{roster}");
+    }
+
+    #[cfg(unix)]
+    {
+        let refused = guest.call(
+            "start_agent",
+            json!({ "cli": "missing", "folder": home.project }),
+        );
+        assert_eq!(refused["status"], "failure", "{refused}");
+        assert_eq!(refused["reason"], "not_found", "{refused}");
+        // A same-machine guest retains the relay's nonempty environment. Its missing program is
+        // on the terminal PATH, so neither the message nor its detail gets login-shell advice.
+        assert_eq!(
+            refused["data"]["program_not_on_path"],
+            json!({ "program": "missing-mcp-path-program" })
+        );
+        let message = refused["message"].as_str().unwrap();
+        let file = home.path.join("facade.json");
+        let source = std::fs::read_to_string(&file).unwrap();
+        let column = source.find("\"missing-mcp-path-program\"").unwrap() + 1;
+        assert_eq!(
+            message,
+            format!(
+                "{}:1:{column}: clis.missing.program is set to \"missing-mcp-path-program\", which \
+                 was not found on the terminal's PATH in {}\nAvailable CLIs: {start_available}.",
+                file.display(),
+                home.project.display(),
+            )
+        );
     }
 }
 
@@ -649,7 +707,8 @@ fn an_opencode_start_refuses_model_and_effort_together() {
     assert_eq!(refused["reason"], "unsupported", "{refused}");
     assert_eq!(
         refused["message"],
-        "OpenCode takes no explicit model or effort; leave `model` and `effort` out to use its defaults."
+        "Facade Framework cannot set model or effort for OpenCode. Omit `model` and `effort` to use \
+         the CLI's defaults."
     );
     assert!(home.listed_agent("worker").is_none());
 }
@@ -761,7 +820,7 @@ fn press_keys_checks_normalized_batches_before_typing() {
     let result = client.call("press_keys", json!({ "agent": agent.id, "keys": too_many }));
     assert_eq!(result["reason"], "invalid_argument", "{result}");
     assert!(
-        result["message"].as_str().unwrap().contains("at most 100"),
+        result["message"].as_str().unwrap().contains("maximum: 100"),
         "{result}"
     );
 
@@ -972,7 +1031,7 @@ fn a_long_screen_is_complete_and_inline() {
         let refused = empty.run_facade(&["screen", "a1", "--lines", count]);
         assert_eq!(refused.status.code(), Some(2), "{}", stderr(&refused));
         assert!(stdout(&refused).is_empty());
-        assert!(stderr(&refused).contains("must be between 1 and 2,000"));
+        assert!(stderr(&refused).contains("expected a whole number from 1 to 2,000"));
         assert!(!socket_exists(&empty.daemon_socket()) && empty.processes().is_empty());
     }
     let home = TestHome::new("mcp-screen-inline");
@@ -1043,7 +1102,7 @@ fn a_long_screen_is_complete_and_inline() {
         no_terminal["message"]
             .as_str()
             .unwrap()
-            .contains("Guest without a terminal"),
+            .contains("guest with no terminal"),
         "{no_terminal}"
     );
 
@@ -1426,7 +1485,7 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             "  ",
             "fake",
-            "the prompt cannot go as a message: text is blank",
+            "The prompt cannot be sent as a message: text must not be blank",
         ),
         (
             "hi",
@@ -1436,7 +1495,8 @@ fn a_start_prompt_that_could_not_be_sent_starts_nothing() {
         (
             lines.as_str(),
             "fake",
-            "the prompt cannot go as a message: text has 600 lines; a message carries at most 540",
+            "The prompt cannot be sent as a message: text has 600 lines; maximum: 540. Split \
+             the message into smaller parts",
         ),
     ] {
         let refused = home.start_with_prompt("never-started", cli, prompt, &[]);
@@ -1828,7 +1888,8 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     assert!(
         notes.as_array().unwrap().iter().any(|note| {
             let note = note.as_str().unwrap();
-            note.contains("to skip the facade plugin") && note.contains("stays as it is")
+            note.contains("to exclude the facade plugin")
+                && note.contains("The existing plugin was left unchanged")
         }),
         "{notes}"
     );
@@ -2970,7 +3031,7 @@ fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
         .expect("the cancelled call's answer");
     assert_eq!(
         answered["error"],
-        json!({ "code": -32800, "message": "the client cancelled this call; nothing was sent" }),
+        json!({ "code": -32800, "message": "The client cancelled this call; nothing was sent" }),
         "{answered}"
     );
     let inbox = McpTestClient::open_configured(&home, &worker.id)
@@ -3498,7 +3559,7 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
             "{cli}'s guests get a run's tools"
         );
         let meta = meta_key.map_or(Value::Null, |key| json!({ key: session }));
-        assert_eq!(home.list_table().column("REFERENCE"), ["a1@golden-host"]);
+        assert_eq!(home.list_table().column("Reference"), ["a1@golden-host"]);
         let listed = server.call_in("list_agents", json!({}), meta.clone());
         assert_eq!(listed["status"], "success", "{listed}");
         let rows = listed["data"]["agents"]

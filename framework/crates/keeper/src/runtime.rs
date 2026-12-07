@@ -71,7 +71,7 @@ pub(crate) fn accept_creator_stop(
     };
     if creator != process {
         return Err(ErrorBody::invalid_argument(
-            "the stop names another process",
+            "The stop names another process",
         ));
     }
     let storage_error =
@@ -83,7 +83,7 @@ pub(crate) fn accept_creator_stop(
             return Ok(());
         }
         return Err(ErrorBody::invalid_argument(
-            "the process already has a stop",
+            "A stop request is already pending for this process",
         ));
     }
     facade_base::stop_receipt::record(framework, &args.agent_id, creator).map_err(storage_error)
@@ -132,7 +132,9 @@ pub(crate) fn admit(
             let params = keeper::decode_hello(params)?;
             keeper::select_version(&params.api_versions).map(AdmittedRequest::Hello)
         }
-        methods::CALL if !greeted => Err(ErrorBody::invalid_argument("send hello first")),
+        methods::CALL if !greeted => Err(ErrorBody::invalid_argument(
+            "Send hello before other requests",
+        )),
         methods::CALL => {
             let call = keeper::decode_call(params)?;
             if has_terminal && !matches!(&call, KeeperCall::Sync(_)) {
@@ -145,5 +147,5 @@ pub(crate) fn admit(
 }
 
 pub(crate) fn unexpected_terminal() -> ErrorBody {
-    ErrorBody::invalid_argument("only agent.sync requests may carry a terminal")
+    ErrorBody::invalid_argument("Only agent.sync requests may carry a terminal")
 }

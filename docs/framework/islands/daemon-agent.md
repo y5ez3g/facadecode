@@ -66,6 +66,10 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     frame shows an empty box or the same owned draft. The actor observes reports and frames in
     output order, even when one read contains several of them.
   - A message's paste, probe, submission key and erasing wait for the person's queued keys, the rest of a paste or escape sequence they started, and what the input has yet to show of their keys in order. Text leaves a draft. Enter or another key that can clear it leaves an empty input. A slow CLI that still shows an earlier line has yet to show the next one. What never shows is waited for until neither a key went in nor the input changed for `SLOWEST_DRAW`.
+  - The line last said to the agent takes the draft a person's Enter went over once a complete frame
+    after it reads the input empty. Where the rule has a `submission_hint`, that hint in the input
+    counts too, except after an Enter sent while a message's paste is or may be in the input: there
+    only the empty input counts, so the delivery is proved as below (MSG-35).
   - A person's Enter can prove delivery from two frames in output order. After the paste is issued,
     a complete frame shows the whole message. A complete frame on the Enter's side of the output
     then writes or erases cells on the input cursor's row and reads empty. Buffered frames can prove
@@ -115,10 +119,11 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     the actor finishes the old viewer frame, logs an empty screen with fresh terminal modes,
     and applies the requested size and any supplied colors before reading the new run's output.
     The native title carries across the reset.
-  - Recovery of a running record continues its replayed screen. When recovery adopts a Keeper
-    run for an ended record with a different PID, the actor clears the replayed screen before
-    reading output and uses the replacement terminal's size when available, or the replayed size.
-    The replacement run's state reading starts without evidence from the old grid.
+  - Recovery of a running record continues its replayed screen and nudges the CLI to redraw as
+    TERM-52 says. When recovery adopts a Keeper run for an ended record with a different PID, the
+    actor clears the replayed screen before reading output and uses the replacement terminal's
+    size when available, or the replayed size. The replacement run's state reading starts without
+    evidence from the old grid.
   - An admitted Attach reports its viewer name for the life of its watch. The actor reads the CLI
     title from the terminal and restores the last title from the screen log.
   - Shared Attach uses the minimum column and row counts of live viewers with a valid capacity.
@@ -132,6 +137,15 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     A dedicated Shell viewer signals the watched run's terminal exit independently of queued screen changes.
     Inspect includes the authenticated client kind and source machine of shell and editor viewers.
   - A CLI waiting for the person or reporting an error is published at once; other changes of the record within 200 ms go out together.
+  - The actor publishes the state through `UnknownHold` (MSG-48). Startup and the title glyph go by
+    the reading itself, and delivery by the input. What decides from the published record, such as
+    notices, viewers and session-name following, looks for `Starting`, `Working`, `WaitingForYou`,
+    `Error`, a change from `Working` or a first input; the hold neither shows, makes nor hides
+    any of them. After a person's keys from an attached terminal, until the typist next writes or a
+    new run starts, the hold also compares the state `Record::publish` last sent, so a state
+    recorded since and not yet sent, such as Claude's `Working` for `/exit`, does not end it. The
+    topic never carried that state and the hold still puts back only `Idle` or `JustDone`, so this
+    too neither shows, makes nor hides any of them.
   - If a configured Facade Framework server fails to connect by the managed run's startup deadline, the
     actor logs the configuration path supplied when the run was prepared.
   - At most `MAX_INPUT_BYTES` (1 MiB) of input waits, counted as the CLI's terminal takes it.
@@ -213,13 +227,16 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 
 `StateTracker`: which of the 8 states the agent is in, from what its CLI reports and shows and from Facade Framework's own facts.
 
-- **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, the tools' connection, how the run ended, what was last said to the agent, and the file `framework/screens/<id>/state`.
+- **Owns:** what the CLI reported and its screen showed, the turn, a question the CLI asks, the tools' connection, how the run ended and who asked for the stop that ended it (LIFE-15), what was last said to the agent, and the file `framework/screens/<id>/state`.
 - **Keeps:**
   - `Ended` takes priority, followed by the CLI's own `WaitingForYou` or `Error`, a question in
     place of the input box (`WaitingForYou`), and unavailable tools (`Error`). Current work reads
     `Working` and retains any unseen completion. Next come `JustDone`, the brief `Working` hold,
     `Starting`, `Idle`, a failed start (`Error`), and `Unknown`.
   - A recognized input interaction supplies its wait kind when known. Other input interactions use `unknown`.
+  - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls
+    from it to `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the
+    actor publishes.
   - When no earlier state wins, work that stops reads `Working` for one more second. A turn
     someone asked for that ends unwatched records a completion until a terminal shows the agent.
   - Under `background_report`, a `working` report with matching words becomes idle evidence.
@@ -255,19 +272,23 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   - At startup the actor reads the first complete screen with a usable composer as soon as the
     input and tool gates are open (START-42, START-44, START-45, START-46). Other screen status reads
     are scheduled 200 ms after the first pending output.
-  - A CLI configured to reload its first MCP catalog gets one 500 ms grace after its last verified relay
-    disconnects, once it has listed its tools and before its first verified tool call (START-46).
-    The connection watch retains the disconnect deadline even if the actor misses an intermediate snapshot.
-    The actor publishes `Connecting` during the grace and checks again at the deadline. A replacement relay
-    uses up the grace. The rule applies independently of the startup deadline and the daemon does not renew
-    it on recovery.
+  - When its last verified relay disconnects, a run keeps the tools' reading it had for two seconds
+    (START-46), so a CLI that exits by itself ends without showing Error. The connection watch keeps the
+    disconnected stage and the hold's end even if the actor misses an intermediate snapshot, and the actor
+    checks again at that end. A relay that connects within the two seconds ends the hold. A stop that has
+    begun, or that begins within the two seconds, keeps the reading until the run ends, and a refused stop
+    gives back the actual reading. The hold applies independently of the startup deadline and the daemon
+    does not renew it on recovery.
   - For a CLI that defers its tool catalog, a live authenticated initializer keeps the tools `Connecting`
     without adding a startup overlay or tools timeout. Native startup keeps its own deadline. The initial
     prompt can proceed when native startup is shown and no question is open, or after the existing
     native startup deadline if it fails. The typist still checks whether it can write the prompt safely.
   - Only `keep` writes the state file, through a private temporary file and a rename. What the screen shows is read again, never kept.
+  - The state file keeps who asked for the stop beside `stopped`, so the next daemon still names them (LIFE-15). A
+    file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
+    the stopper and drop it when they save the state again.
 - **Never does:** touch the terminal; change the agent's record; publish.
-- **Interface:** `new(rule, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Screen)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
+- **Interface:** `new(rule, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Screen)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
 
 #### glyph
 
@@ -317,7 +338,14 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     first write. The message keeps the same reservation, queue position and deadline (MSG-31).
     The probe uses the ordinary priority for a person's input.
   - Attach keys and structured typing share the actor's edit check (MSG-39). An automatic write
-    waits for a complete composer frame after the edit's terminal write. The actor follows
+    waits for a complete composer frame after the edit's terminal write. Once a complete frame shows
+    the input empty, keys that leave no text stop holding it 2.5 seconds after their write, and keys a
+    menu could take or text written while a complete frame could not read the input stop holding it
+    once the frames after them have shown the input empty for 2.5 seconds. A key that can bring earlier
+    text back, such as Up or Tab, written while a complete frame showed the input empty, stops holding
+    it once the input has read empty for 2.5 seconds since the key. The messages then waiting, and
+    after keys that wrote or could bring back text those that come within the next 2.5 seconds, count
+    as overlapping the edit. The actor follows
     clears and drafts in input order when the CLI displays earlier lines first. A complete empty
     frame can account for typed text and the Backspaces that undo it, using the CLI rule's erase
     unit. A later history key needs evidence of its own frame. The actor continues to read the
@@ -329,9 +357,15 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     Console input checks the visible draft painted after the first paste write, with a logical
     ending or a paste marker. The typist takes that evidence from Rules, including the written
     tail when a changed last glyph needs a following space or line break. For live Windows console
-    submission from a prompt composer, a complete unstyled draft with its caret at the end can
-    supply the evidence when its entire literal text matches and the completed paste is still
-    the terminal's last input (MSG-34). Recovery matches the text or paste placeholder.
+    submission from a prompt composer, a complete draft with its caret at the end can supply the
+    evidence when the completed paste is still the terminal's last input. That draft is either an
+    unstyled draft whose entire literal text matches, or the whole message as the CLI's
+    placeholders, alone or among typed text, each number counting the characters of its run. A
+    message whose own text reads as a placeholder still needs the paint (MSG-34). The CLI folds
+    console keys into its placeholder as it takes them. A placeholder that counted the message
+    without its trailing space can therefore grow into one that also counts the space, and both
+    are the message's own draft (MSG-34).
+    Recovery matches the text or paste placeholder.
     A delivery that overlaps a possible composer edit needs a complete frame with the original draft
     or one paste placeholder. An exact size must match. A placeholder without an exact size also
     needs the last composer write to end at the paste's last byte. The actor keeps this requirement
@@ -379,7 +413,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     CLI has not drawn since that key was issued counts as still showing the same draft. A configured
     retry interval permits up to three submission keys per live delivery. The deadline can use the
     same proof to erase an undrawn draft even when the rule has no retry interval (MSG-37).
-    A fully readable changed draft with an established erase range can be erased once and pasted
+    A fully readable changed draft with an established erase range, which still begins as the paste does (MSG-57), can
+    be erased once and pasted
     again after a complete frame drawn empty after the erase write boundary. Both actions use the
     original deadline and hold limit.
   - A native Question report that begins after the paste or submission key reached the terminal,
@@ -401,6 +436,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     The recorded delivery outcome stays available for replay.
   - The start prompt is pasted alone; a paste an earlier daemon began is never typed again.
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
+  - With key-records typing, which a CLI without console typing gets on Windows where its rule asks, the whole paste, its brackets and line breaks too, goes as key-down records; keys, Enter among them, go as before (MSG-33).
   - An input whose row may be a hint or a draft (it reads unsure) is probed by its child `probe`.
     The typist remembers the verdict until external input edits or a new run. The probe types a
     Space where the input starts. Space and Backspace pass the same
@@ -478,7 +514,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   `input_edited()` where the person's keys may change the input. For probes, `recall(reading)`
   uses a prior probe's result, `want_probe()`
   requests a probe and `clear_probes()` starts a run with fresh probe evidence. The actor reads
-  `take_submitted()`, `take_entered()`, `held_bytes()`, `console()`, `paste_rule()`, `busy()`,
+  `take_submitted()`, `take_entered()`, `held_bytes()`, `typing()`, `paste_rule()`, `busy()`,
   `pasting()`, `occupies_input()`, `paste_hold_until()`, `types_calls()`, `reads_input()` and
   `probing()`. Through `DeliveryHandle` it asks `still_to_type(number)`, records
   `begin_paste(numbers)` and settles a delivery with `settle(numbers, outcome)`.

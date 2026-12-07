@@ -1,8 +1,12 @@
 Show Facade Framework or agent status.
 
-Without arguments, shows this machine and your saved machines, and the CLIs
-each can start. Starts Facade Framework on them if it is not running.
-Pass an agent to inspect its state, working directory, and launch details.
+With no arguments, the command shows this machine, your saved machines,
+and the CLIs each can start. Facade Framework starts on those machines
+if it is not already running.
+
+Pass an agent address, ID, or name to see its status, working directory,
+and launch details. Running agents and connected guests take priority
+over ended agents with the same name.
 
 Usage: facade status [AGENT]
 
@@ -12,7 +16,7 @@ Examples
   facade status a5@laptop
 
 Arguments
-  [AGENT]  Agent reference, agent ID, or unique name (active agents take priority for duplicate names)
+  [AGENT]  Agent or guest address, ID, or unique name
 
 Options
   -h, --help  Show help

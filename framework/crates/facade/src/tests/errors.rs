@@ -9,8 +9,8 @@ use facade_base::api_v1::{ErrorBody, ErrorData};
 use serde_json::{Value, json};
 
 use crate::errors::{
-    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, exit_code,
-    query_failed, send_failed, start_failed, stop_diagnostic, stop_failed, words,
+    AgentCommand, Problem, about_connection, agent_failed, cli_list_failed, desktop_start_failed,
+    exit_code, query_failed, send_failed, start_failed, stop_diagnostic, stop_failed, words,
 };
 
 fn given(text: &str) -> String {
@@ -26,8 +26,8 @@ fn each_catalog_row_prints_its_error_and_tip() {
                 diagnostic: given("a3@laptop has ended"),
                 agent: given("a3@laptop"),
             },
-            "error: a3@laptop has ended\n  tip: run 'facade screen a3@laptop' for the last \
-             screen or 'facade resume a3@laptop' to continue",
+            "Error: a3@laptop has ended\n  Tip: Run 'facade screen a3@laptop' to read its final \
+             terminal output or 'facade resume a3@laptop' to resume it.",
             1,
         ),
         (
@@ -35,11 +35,11 @@ fn each_catalog_row_prints_its_error_and_tip() {
                 available: vec![given("example")],
             },
             concat!(
-                "error: Choose a coding CLI to start.\n",
+                "Error: No coding CLI was specified.\n",
                 "Available CLIs: example\n",
                 "Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]...\n",
                 "Example: facade start codex\n",
-                "Run 'facade start --help' for all options."
+                "Run 'facade start --help' for examples and options."
             ),
             2,
         ),
@@ -47,8 +47,8 @@ fn each_catalog_row_prints_its_error_and_tip() {
             Problem::Settings {
                 diagnostic: given("/home/you/.facade/facade.json:3:7: expected a string"),
             },
-            "error: could not use the settings file: /home/you/.facade/facade.json:3:7: expected a \
-             string\n  tip: fix the settings file and try again",
+            "Error: Could not use the settings file: /home/you/.facade/facade.json:3:7: expected a \
+             string\n  Tip: Please fix the settings file, then try again.",
             1,
         ),
     ];
@@ -62,14 +62,16 @@ fn each_catalog_row_prints_its_error_and_tip() {
 fn an_unreachable_framework_names_the_log_to_check() {
     let log = PathBuf::from("/home/you/.facade/framework/logs/keeper.log");
     let problem = Problem::Unreachable {
-        why: given("the Facade keeper exited before it started"),
+        why: given(
+            "The Facade Framework keeper exited before it was ready and wrote no log entries",
+        ),
         log: Some(log.clone()),
     };
     assert_eq!(
         problem.to_string(),
         format!(
-            "error: could not connect to Facade: the Facade keeper exited before it started\n  \
-             tip: check '{}' for details",
+            "Error: Could not connect to Facade Framework: The Facade Framework keeper exited \
+             before it was ready and wrote no log entries\n  Tip: Check '{}' for details.",
             log.display()
         )
     );
@@ -79,7 +81,31 @@ fn an_unreachable_framework_names_the_log_to_check() {
     };
     assert_eq!(
         problem.to_string(),
-        "error: could not connect to Facade: permission denied"
+        "Error: Could not connect to Facade Framework: permission denied"
+    );
+}
+
+/// START-66: the nested keeper refusal keeps both outer Shell clauses and one inner Tip.
+#[test]
+fn start_66_the_keeper_refusal_keeps_the_existing_shell_wrappers() {
+    let inner = anyhow::anyhow!(
+        "Facade Framework could not verify that the keeper can request folder access for itself \
+         on macOS. Startup was stopped.\n  Tip: Please update Facade Framework. If you already \
+         have the latest version, report this error to the Facade Framework maintainers and \
+         include your macOS version."
+    );
+    let failed = inner.context("Could not start keeper from /example/.keeper/facade");
+    let problem = Problem::Unreachable {
+        why: format!("{failed:#}"),
+        log: None,
+    };
+    assert_eq!(
+        problem.to_string(),
+        "Error: Could not connect to Facade Framework: Could not start keeper from \
+         /example/.keeper/facade: Facade Framework could not verify that the keeper can request \
+         folder access for itself on macOS. Startup was stopped.\n  Tip: Please update Facade \
+         Framework. If you already have the latest version, report this error to the Facade \
+         Framework maintainers and include your macOS version."
     );
 }
 
@@ -118,7 +144,7 @@ fn agent_label(
 #[test]
 fn shell_14_pending_stop_requires_a_resolved_number() {
     let agent = agent_label("a3", "laptop", "Painter", "idle", true);
-    let busy = "agent a3 is running or already resuming";
+    let busy = "Agent a3 is running or already resuming";
     let render = |input: &str, pending: Option<bool>| {
         let mut details = json!({ "agents": [agent] });
         if let Some(pending) = pending {
@@ -130,12 +156,13 @@ fn shell_14_pending_stop_requires_a_resolved_number() {
             refusal("unavailable", busy, details).into(),
         ))
     };
-    let stopping = "error: Painter (a3@laptop) is stopping. Try again after the CLI exits.";
+    let stopping =
+        "Error: Painter (a3@laptop) is stopping.\n  Tip: Wait until the CLI exits, then try again.";
     for number in ["a3@laptop", "a3", "#a3"] {
         assert_eq!(render(number, Some(true)), stopping);
     }
-    let running =
-        "error: Painter (a3@laptop) is already running.\nOpen it with 'facade attach a3@laptop'.";
+    let running = "Error: Painter (a3@laptop) is already running.\n  \
+                   Tip: Run 'facade attach a3@laptop' to open its terminal.";
     assert_eq!(render("a3", None), running);
     assert_eq!(render("a3", Some(false)), running);
     assert_eq!(render("Painter", Some(true)), running);
@@ -146,13 +173,13 @@ fn shell_14_pending_stop_requires_a_resolved_number() {
 fn a_start_without_a_cli_says_why_a_machine_s_clis_could_not_be_listed() {
     let missing = refused(
         "not_found",
-        "Facade Framework is not installed on sshlab@devbox. Starting an agent there installs it.",
+        "Facade Framework is not installed on tester@devbox. Starting an agent there installs it.",
     );
     assert_eq!(
         words(&cli_list_failed("devbox", missing)),
-        "error: Could not list the CLIs on \"devbox\": Facade Framework is not installed on \
-         sshlab@devbox. Starting an agent there installs it.\n\
-         Name the CLI to start, such as 'facade start --machine devbox codex'."
+        "Error: Could not list the CLIs on \"devbox\": Facade Framework is not installed on \
+         tester@devbox. Starting an agent there installs it.\n  \
+         Tip: Specify a CLI to start, for example 'facade start --machine devbox codex'."
     );
 }
 
@@ -167,7 +194,7 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
     };
     assert_eq!(
         row("a9", "not_found", "no agent a9"),
-        "error: No agent or guest matches \"a9\".\nRun 'facade list' to find an agent."
+        "Error: No agent or guest matches \"a9\".\n  Tip: Run 'facade list' to find an agent."
     );
     let sleeping = refusal(
         "not_found",
@@ -183,8 +210,9 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
             "Later",
             sleeping.into()
         )),
-        "error: No agent or guest matches \"Later\".\nssh-us is sleeping and was not searched; use \
-         Later@ssh-us, or run 'facade resume' to list the agents you can resume there."
+        "Error: No agent or guest matches \"Later\".\nssh-us is sleeping and was not searched; use \
+         Later@ssh-us to target it, or run 'facade resume' to list resumable agents and sessions \
+         there."
     );
     let unreachable = refusal(
         "not_found",
@@ -201,7 +229,7 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
             "us-pi",
             unreachable.into()
         )),
-        "error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
+        "Error: No active agent or guest matches \"us-pi\".\nssh-us could not be searched: \
          Could not reach laptop: it is not connected."
     );
     // A machine running a newer build is named with why, and to upgrade this one, as in list.
@@ -212,14 +240,14 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
             json!({ "machines": [{
                 "machine_id": "eu-id", "short_id": "eu", "name": "ssh-eu", "selector": "ssh-eu",
                 "state": "unreachable", "status": "unavailable",
-                "error": "Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade \
+                "error": "Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade \
                           local Facade Framework and retry.",
             }] }),
         );
         assert_eq!(
             words(&agent_failed(command, "mix-eu", newer.into())),
-            "error: No active agent or guest matches \"mix-eu\".\nssh-eu could not be searched: \
-             Facade Framework on sshlab@eu is newer than local build 0.0.2. Upgrade local Facade \
+            "Error: No active agent or guest matches \"mix-eu\".\nssh-eu could not be searched: \
+             Facade Framework on tester@eu is newer than local build 0.0.2. Upgrade local Facade \
              Framework and retry."
         );
     }
@@ -231,8 +259,8 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
     assert_eq!(
         stop_diagnostic(&missing, true),
         (
-            given("error: No active agent or guest matches \"nobody\"."),
-            Some("Run 'facade list' to check active agents."),
+            given("Error: No active agent or guest matches \"nobody\"."),
+            Some("Run 'facade list' to check running agents and connected guests."),
         )
     );
     let guest = stop_failed(
@@ -241,11 +269,11 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
         refusal("unsupported", "a5@laptop is a guest", Value::Null),
     );
     let guest_line =
-        "error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade Framework.";
+        "Error: Cursor (a5@laptop) is a guest and cannot be stopped by Facade Framework.";
     assert_eq!(
         stop_diagnostic(&guest, false),
         (
-            format!("{guest_line}\nStop it from the application running it."),
+            format!("{guest_line}\n  Tip: Stop the guest from the application running it."),
             None,
         )
     );
@@ -259,7 +287,7 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
     );
     assert_eq!(
         words(&agent_failed(AgentCommand::Screen, "Ada", multiple.into())),
-        "error: more than one agent matches Ada\n  tip: choose a1@laptop, a2@gpu"
+        "Error: more than one agent matches Ada\n  Tip: Choose a1@laptop, a2@gpu."
     );
 
     let mut details = candidates;
@@ -274,11 +302,11 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
     );
     let error = agent_failed(AgentCommand::Screen, "Ada", multiple.into());
     let text = words(&error);
-    assert!(text.starts_with("error: More than one active agent or guest is named \"Ada\"."));
+    assert!(text.starts_with("Error: More than one active agent or guest is named \"Ada\"."));
     for candidate in ["a1@laptop", "a2@gpu", "Idle", "Working"] {
         assert!(text.contains(candidate), "{text}");
     }
-    assert!(text.ends_with("Use an exact agent reference.\nExample: facade screen a1@laptop"));
+    assert!(text.ends_with("  Tip: Use the full agent address.\nExample: facade screen a1@laptop"));
     assert_eq!(exit_code(&error), 1);
 
     assert_eq!(
@@ -287,11 +315,11 @@ fn a_service_refusal_keeps_its_diagnostic_and_lists_its_candidates() {
             "partial_input",
             "a1@laptop ended after 3 of 9 characters were typed"
         ),
-        "error: a1@laptop ended after 3 of 9 characters were typed"
+        "Error: a1@laptop ended after 3 of 9 characters were typed"
     );
     assert_eq!(
         row("a1", "unavailable", "a1@laptop has no recorded session"),
-        "error: a1@laptop has no recorded session"
+        "Error: a1@laptop has no recorded session"
     );
 }
 
@@ -305,8 +333,8 @@ fn a_send_to_an_ended_agent_names_the_agent_the_service_gives() {
     let error = send_failed(SendWait::Delivery, "bob", 30, ended.into());
     assert_eq!(
         words(&error),
-        "error: Bob (a2@gpu) has stopped and cannot receive messages.\n\
-         Resume it with 'facade resume a2@gpu'."
+        "Error: Bob (a2@gpu) has stopped and cannot receive messages.\n  \
+         Tip: Run 'facade resume a2@gpu' to resume it."
     );
     assert_eq!(exit_code(&error), 1);
 }
@@ -324,7 +352,8 @@ fn a_local_send_timeout_reports_an_unknown_outcome() {
     let inbox = send_failed(SendWait::Inbox, "ada", 4, timeout());
     assert_eq!(
         words(&inbox),
-        "error: Could not confirm that Facade saved the message in ada's inbox."
+        "Error: Could not confirm that the message was saved in ada's inbox.\n  \
+         Tip: Confirm with the recipient before sending it again."
     );
     assert_eq!(exit_code(&inbox), 1);
     for (mode, awaited) in [
@@ -335,10 +364,10 @@ fn a_local_send_timeout_reports_an_unknown_outcome() {
         assert_eq!(
             words(&error),
             format!(
-                "error: The send to ada timed out while waiting for {awaited}.\n\
-                 The message may never have been saved to the inbox, may still be queued, or may already have been delivered.\n\
-                 For a managed agent, check the terminal with 'facade screen -- ada'. \
-                 Confirm with the recipient before resending."
+                "Error: The send to ada timed out while waiting for {awaited}.\n\
+                 The message may not have been saved in the inbox, may still be queued, or may already have been delivered.\n  \
+                 Tip: For a managed agent, run 'facade screen -- ada' to check its terminal. \
+                 Confirm with the recipient before sending it again."
             )
         );
         assert_eq!(exit_code(&error), 1);
@@ -359,23 +388,26 @@ fn a_reply_timeout_names_the_message_by_its_machine() {
     };
     let addressed = refusal(
         "reply_timeout",
-        "No reply to m51@ssh-eu before the deadline. The message was delivered.",
+        "No reply to m51@ssh-eu was received before the deadline. The message was delivered.",
         json!({ "message_ref": message_ref, "message_address": "m51@ssh-eu" }),
     );
     let named = send_failed(SendWait::Result, "worker", 8, addressed.into());
     assert_eq!(
         words(&named),
-        "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
+        "Error: No reply to m51@ssh-eu was received within 8 seconds. The message was delivered."
     );
     let written = send_failed(SendWait::Result, "a1@ssh-eu", 8, timeout());
     assert_eq!(
         words(&written),
-        "error: No reply to m51@ssh-eu within 8 seconds. The message was delivered."
+        "Error: No reply to m51@ssh-eu was received within 8 seconds. The message was delivered."
     );
     let unknown = send_failed(SendWait::Result, "worker", 8, timeout());
     assert_eq!(
         words(&unknown),
-        format!("error: No reply to m51@{machine} within 8 seconds. The message was delivered.")
+        format!(
+            "Error: No reply to m51@{machine} was received within 8 seconds. The message was \
+             delivered."
+        )
     );
 }
 
@@ -383,12 +415,12 @@ fn a_reply_timeout_names_the_message_by_its_machine() {
 fn a_settings_file_that_cannot_be_used_gets_the_fix_tip() {
     let said = words(&refused(
         "configuration_invalid",
-        "/home/you/.facade/facade.json:3:7: expected a string; nothing was done",
+        "/home/you/.facade/facade.json:3:7: expected a string; the request was not executed",
     ));
     assert_eq!(
         said,
-        "error: could not use the settings file: /home/you/.facade/facade.json:3:7: expected a \
-         string\n  tip: fix the settings file and try again"
+        "Error: Could not use the settings file: /home/you/.facade/facade.json:3:7: expected a \
+         string\n  Tip: Please fix the settings file, then try again."
     );
 }
 
@@ -400,20 +432,21 @@ fn machine_rows_print_their_error_and_tip() {
             Problem::NoFacade {
                 destination: given("gpu"),
             },
-            "error: could not find facade on gpu\n  tip: run the Facade Framework installer on gpu and try again",
+            "Error: Could not find Facade Framework on gpu.\n  Tip: Please run the Facade Framework \
+             installer on gpu, then try again.",
         ),
         (
             Problem::SshLogin {
                 machine: given("gpu"),
                 repair: ["facade", "machine", "add", "gpu"].map(given).to_vec(),
             },
-            "error: SSH to gpu needs you to log in\n  tip: run 'facade machine add gpu'",
+            "Error: SSH login is required for gpu.\n  Tip: Run 'facade machine add gpu'.",
         ),
         (
             Problem::NoMachine {
                 given: given("lab"),
             },
-            "error: no machine 'lab'\n  tip: run 'facade machine list' to see your machines",
+            "Error: No machine matches 'lab'.\n  Tip: Run 'facade machine list' to find a machine.",
         ),
     ];
     for (problem, printed) in rows {
@@ -427,7 +460,7 @@ fn machine_rows_print_their_error_and_tip() {
         json!({ "supported_api_versions": [1] }),
     );
     let error = about_connection("gpu", incompatible.into());
-    assert_eq!(words(&error), format!("error: {message}"));
+    assert_eq!(words(&error), format!("Error: {message}"));
     assert_eq!(exit_code(&error), 1);
 }
 
@@ -446,7 +479,8 @@ fn an_unconfirmed_remote_stop_names_the_resolved_agent() {
     let error = stop_failed("a17@gpu", Some(&agent), body);
     assert_eq!(
         words(&error),
-        "error: Could not confirm that Pixel (a17@gpu) stopped. Check it with 'facade status a17@gpu'."
+        "Error: Could not confirm that Pixel (a17@gpu) stopped.\n  \
+         Tip: Run 'facade status a17@gpu' to check its state."
     );
 }
 
@@ -464,16 +498,62 @@ fn a_name_search_some_machines_did_not_answer_names_them_for_stop() {
     let error = agent_failed(AgentCommand::Stop, "Pixel", body.into());
     assert_eq!(
         words(&error),
-        "error: not every machine answered the search for Pixel"
+        "Error: not every machine answered the search for Pixel"
     );
+}
+
+/// LIFE-48: the Shell renders the session refusal with one Error prefix and a separate Tip.
+#[test]
+fn a_start_s_unnamed_session_refusal_separates_the_shell_tip() {
+    let message = "Grok Build does not report which session --continue opens, so Facade Framework \
+                   could not resume this agent. Use '--resume <session ID>' to name the session, \
+                   or run 'facade resume' to choose a saved session.";
+    for machine in [None, Some("devbox")] {
+        let error = start_failed("grok", machine, None, refused("invalid_argument", message));
+        assert_eq!(
+            words(&error),
+            "Error: Grok Build does not report which session --continue opens, so Facade Framework \
+             could not resume this agent.\n  Tip: Use '--resume <session ID>' to name the session, \
+             or run 'facade resume' to choose a saved session."
+        );
+        assert_eq!(exit_code(&error), 1);
+    }
+}
+
+/// NET-56: the cold-start warning keeps the recorded reason and ends it with one period.
+#[test]
+fn net_56_desktop_start_warning_keeps_the_reason_and_two_lines() {
+    for (why, reason) in [
+        ("OpenConsole.exe is missing", "OpenConsole.exe is missing"),
+        (
+            "schtasks.exe /create reported: ERROR: Access is denied.",
+            "schtasks.exe /create reported: ERROR: Access is denied",
+        ),
+        (
+            "schtasks.exe /run failed with exit code 1",
+            "schtasks.exe /run failed with exit code 1",
+        ),
+        ("schtasks.exe /run failed", "schtasks.exe /run failed"),
+    ] {
+        assert_eq!(
+            desktop_start_failed(why),
+            format!(
+                "Warning: Facade Framework started in this SSH session, not in the Windows \
+                 desktop session, because {reason}.\n  Tip: After Facade Framework's agents on this \
+                 machine end, open a terminal on the Windows desktop using the same account as \
+                 this SSH session, then run 'facade status'."
+            )
+        );
+    }
 }
 
 /// A start's missing program comes from `program_not_on_path`, not from the words around it; where
 /// the machine read PATH from the login shell, the file to change follows it.
 #[test]
 fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
-    let hint = "Facade reads PATH from zsh as a login shell without a terminal, which reads \
-                ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile.";
+    let hint = "Facade Framework reads PATH from zsh as a login shell without a terminal. This \
+                reads ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH in \
+                ~/.zprofile.";
     let start = |message: &str, missing: Value| {
         words(&start_failed(
             "claude",
@@ -491,21 +571,21 @@ fn a_start_s_missing_program_keeps_the_login_shell_s_advice() {
         start(
             &format!(
                 "claude was not found on the login shell's PATH in /home/me, and clis.claude does \
-                 not name its location. {hint}\nAvailable CLIs: codex."
+                 not specify its location. {hint}\nAvailable CLIs: codex."
             ),
             json!({ "program": "claude", "login_shell": hint }),
         ),
         format!(
-            "error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
+            "Error: Could not start \"claude\" on ssh-eu. claude was not found on PATH. {hint}"
         )
     );
     assert_eq!(
         start(
-            "~/.facade/facade.json:3:20: clis.claude.program is \"my claude\", which was not \
-             found on the PATH of a terminal in /home/me\nAvailable CLIs: codex.",
+            "~/.facade/facade.json:3:20: clis.claude.program is set to \"my claude\", which was not \
+             found on the terminal's PATH in /home/me\nAvailable CLIs: codex.",
             json!({ "program": "my claude" }),
         ),
-        "error: Could not start \"claude\" on ssh-eu. my claude was not found on PATH."
+        "Error: Could not start \"claude\" on ssh-eu. my claude was not found on PATH."
     );
 }
 
@@ -533,21 +613,23 @@ fn an_unreached_machine_gets_the_advice_its_reason_calls_for() {
     assert_eq!(
         failed(unsaved, json!("no_saved_connection")),
         format!(
-            "error: {unsaved}\nOn laptop, run 'facade machine connect' to this machine, or save \
-             a connection to laptop here with 'facade machine add'."
+            "Error: {unsaved}\n  Tip: On laptop, run 'facade machine connect' to connect to this \
+             machine, or run 'facade machine add' here to save a connection to laptop."
         )
     );
     let through = "Could not reach laptop through middle: ssh: connect to host middle: Connection \
                    refused";
     assert_eq!(
         failed(through, json!("saved_hop")),
-        format!("error: {through}\nRun 'facade machine list' to check machine status.")
+        format!(
+            "Error: {through}\n  Tip: Run 'facade machine list' to check the connection status."
+        )
     );
     assert_eq!(
         failed(unsaved, Value::Null),
         format!(
-            "error: Could not connect to machine \"laptop\": {unsaved}\nRun 'facade machine \
-             list' to check machine status."
+            "Error: Could not connect to machine \"laptop\": {unsaved}\n  Tip: Run 'facade machine \
+             list' to check the connection status."
         )
     );
 }
@@ -566,7 +648,7 @@ fn an_unsearched_machine_reads_as_the_daemon_says_it() {
     );
     assert_eq!(
         words(&agent_failed(AgentCommand::Screen, "Later", missing.into())),
-        "error: No agent or guest matches \"Later\".\nssh-us could not be searched: it could not \
+        "Error: No agent or guest matches \"Later\".\nssh-us could not be searched: it could not \
          be reached."
     );
 }
@@ -575,9 +657,9 @@ fn an_unsearched_machine_reads_as_the_daemon_says_it() {
 /// they say that nothing was installed and what installs it.
 #[test]
 fn a_query_without_an_installation_says_what_installs_it() {
-    let missing = "Facade Framework is not installed on sshlab@staging, and nothing was installed. \
-                   Starting an agent there over a direct connection installs it, as does adding \
-                   the machine directly with 'facade machine add'.";
+    let missing = "Facade Framework is not installed on tester@staging; nothing was installed. \
+                   Start an agent there over a direct connection, or use the CLI command \
+                   'facade machine add' to install it.";
     for command in ["list", "resume"] {
         let refused = refusal(
             "not_found",
@@ -586,7 +668,7 @@ fn a_query_without_an_installation_says_what_installs_it() {
         );
         assert_eq!(
             words(&query_failed(command, Some("staging"), refused.into())),
-            format!("error: {missing}")
+            format!("Error: {missing}")
         );
     }
 }

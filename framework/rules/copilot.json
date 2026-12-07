@@ -4,7 +4,8 @@
 	"program": "copilot",
 	"launch": { "agent_env": { "COPILOT_AUTO_UPDATE": "false" } },
 	"arguments": {
-		"reserved": ["-h", "--help", "-v", "--version", "--print-debug-info", "--collect-debug-logs", "-p", "--prompt", "-i", "--interactive", "--attachment", "--assisted-approval", "--trust-folder", "--acp", "--server", "--headless", "--ahp", "--environment", "--remote", "--cloud", "--connect", "-r", "--resume", "--continue", "--session-id", "--new-session-id", "-w", "--worktree", "-C", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo"],
+		"reserved": ["-h", "--help", "-v", "--version", "--print-debug-info", "--collect-debug-logs", "-p", "--prompt", "-i", "--interactive", "--attachment", "--assisted-approval", "--trust-folder", "--acp", "--server", "--headless", "--ahp", "--environment", "--remote", "--cloud", "--connect", "-r", "--resume", "--continue", "--session-id", "--new-session-id", "-w", "--worktree", "-C", "--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo"], "flags": ["--continue"],
+		"variadic": ["--allow-tool", "--allow-url", "--available-tools", "--deny-tool", "--deny-url", "--excluded-tools", "--secret-env-vars"],
 		"clusters": ["-C", "-i", "-n", "-p", "-r", "-w"]
 	},
 	"choices": {
@@ -18,15 +19,11 @@
 		"rail": {
 			"fallback_prompt": "❯ ",
 			"hidden_cursor_in_rail": true,
-			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot) · (?:Manual Approval|Assisted Permissions|Allow All)(?: · | {2,}| *$)",
+			"footer": "^ *(?:← open sidebar · )?(?:Interactive|Plan|Autopilot)(?: · (?:Manual Approval|Assisted Permissions|Allow All)(?: |…|$)| {2,}\\S)",
 			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+(?: B)?|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
 			"other_modes": ["Shell", "Autopilot (limited)", "esc exit shell mode"],
-			"live_notice": {
-				"text": "Please use /login to sign in to use Copilot",
-				"wait_kind": "auth",
-				"rows_above_upper": 2,
-				"wrapped_context": { "max_rows": 3, "last": "^ (?:\\[⎇ .+\\] +)?Run on: \\S.*$" }
-			}
+			"live_notice": { "text": "Please use /login to sign in to use Copilot", "wait_kind": "auth" },
+			"argument_hint": { "command": "^/\\S+$", "hint": "^ \\[[^\\[\\]]+\\]$" }
 		},
 		"upper": "^─+$",
 		"lower": "^─+$",
@@ -37,8 +34,11 @@
 			"selected": "^│ Do you trust the files in this folder\\? +│ *$",
 			"hint": { "pattern": "^│ ❯ (?:1\\. Yes|2\\. Yes, and remember this folder for future sessions|3\\. No \\(Esc\\)) +│ *$", "within": 4 }
 		}, {
+			"selected": "^│ Confirm folder trust +│ *$",
+			"hint": { "pattern": "^│ ❯ [1-3]\\. (?:Yes|No)\\b" }
+		}, {
 			"selected": "^ Session only\\. Copilot Fusion chooses a model;",
-			"hint": { "pattern": "(?:^| )esc to cancel$", "within": 15 }
+			"hint": { "pattern": "(?:^| )esc to cancel$|^ *(?:to )?cancel$", "within": 15 }
 		}, {
 			"selected": "^Current selection: (?:1\\. Yes, remember screen reader mode|2\\. No, never ask me again)$",
 			"next": "^  (?:2\\. No, never ask me again|3\\. No, ask me next time \\(Esc\\))$",
@@ -53,12 +53,12 @@
 		"bracketed": true,
 		"placeholders": [{ "pattern": "^\\[Paste #\\d+ - (\\d+) lines\\]$", "count": "lines", "spaced": true }]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true },
+	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "--session-id", "--new-session-id", "--connect"], "prompt": {"options": ["--interactive", "-i"]} },
 	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
 	"yolo": {
 		"work": { "args": ["--allow-all"] },
 		"question": {
-			"shown": "^│ Do you trust the files in this folder\\? +│$",
+			"shown": "^│ (?:Confirm folder trust|Do you trust the files in this folder\\?) +│$",
 			"answer": "^│ ❯ 1\\. Yes +│$",
 			"selected": "^│ ❯ 1\\. Yes +│$",
 			"keys": [],

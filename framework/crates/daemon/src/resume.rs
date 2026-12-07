@@ -119,7 +119,7 @@ impl ResumeCandidate {
             wire::ResumeTarget::Session { cli, session, .. } => format!("{cli}:{session}"),
             wire::ResumeTarget::Selector { .. } => {
                 return Err(ErrorBody::invalid_argument(
-                    "expected an exact resume candidate",
+                    "Expected an exact resume target",
                 ));
             }
         };
@@ -169,7 +169,7 @@ impl Daemon {
         };
         if forwarded && (reachable || machine.is_some()) {
             return Err(ErrorBody::invalid_argument(
-                "a forwarded resume list needs local scope",
+                "A forwarded resume list needs local scope",
             ));
         }
         let named_records = machine.is_some() && request.folder.is_none();
@@ -336,14 +336,15 @@ impl Daemon {
             .collect();
         let mut candidates = Vec::new();
         for agent in self.agents() {
-            let info = agent.info();
+            // SHELL-14: a run whose stop was accepted is offered, as its resume waits for its end.
+            let (info, stop_pending) = agent.stop_projection();
             let Some(session) = info.session.clone() else {
                 continue;
             };
             let Some(rule_name) = agent.rule() else {
                 continue;
             };
-            if info.process != ProcessState::Ended
+            if (info.process != ProcessState::Ended && !stop_pending)
                 || (!args.all
                     && folder.as_ref().is_some_and(|folder| {
                         facade_base::files::folder_key(folder)
@@ -357,13 +358,13 @@ impl Daemon {
             let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
                 continue;
             };
-            candidates.push((info, session, rule));
+            candidates.push((info, session, rule, stop_pending));
         }
 
         let mut addresses = self.agent_addresses()?;
         let mut projection =
-            self.agent_projection(candidates.iter().map(|(info, _, _)| info), &mut addresses)?;
-        for (info, session, rule) in candidates {
+            self.agent_projection(candidates.iter().map(|(info, ..)| info), &mut addresses)?;
+        for (info, session, rule, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
             if rule.session.resume_requires_saved_session
                 && self
@@ -385,11 +386,15 @@ impl Daemon {
                 session_selector: None,
                 agent: Some(reference),
                 name: Some(info.name),
-                stopped: info.state_detail.as_ref().and_then(|detail| detail.how)
-                    == Some(HowEnded::Stopped),
+                stopped: stop_pending
+                    || info.state_detail.as_ref().and_then(|detail| detail.how)
+                        == Some(HowEnded::Stopped),
                 title: info.title,
                 session_name: info.session_name,
-                at: info.exit.map(|exit| exit.at),
+                at: match info.exit {
+                    Some(exit) => Some(exit.at),
+                    None => stop_pending.then(facade_base::time::iso_now),
+                },
             });
         }
         if let Some(folder) = &folder
@@ -469,7 +474,7 @@ impl Daemon {
         })
         .await
         {
-            Ok(true) => self.publish(agent.info()),
+            Ok(true) => agent.publish(&self.changes),
             Ok(false) => {}
             Err(error) => crate::log(
                 "warn",
@@ -566,7 +571,7 @@ impl Daemon {
         if let Some(id) = exact_machine.as_ref().filter(|id| *id != &self.machine_id) {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded resume needs this machine",
+                    "A forwarded resume needs this machine",
                 ));
             }
             if !crate::network::is_uuid_v4(id) {
@@ -616,7 +621,7 @@ impl Daemon {
                     || !Path::new(&folder).is_absolute()
                 {
                     return Err(ErrorBody::invalid_argument(
-                        "resume needs a full session ID and an absolute folder",
+                        "resume requires a full session ID and an absolute folder path",
                     ));
                 }
                 (
@@ -678,7 +683,7 @@ impl Daemon {
         if let Some(id) = selected.as_ref().filter(|id| *id != &self.machine_id) {
             if forwarded {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded resume needs this machine",
+                    "A forwarded resume needs this machine",
                 ));
             }
             let target = self.remote_resume_target(caller, id, &args.target).await?;
@@ -731,7 +736,7 @@ impl Daemon {
                 }
             }
         } else {
-            Err(ErrorBody::new(Reason::NotFound, "expected a saved session"))
+            Err(ErrorBody::new(Reason::NotFound, "Expected a saved session"))
         };
         let session_selector = exact_session
             .as_ref()
@@ -795,7 +800,7 @@ impl Daemon {
             if matches.len() > 1 {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    format!("{input} names several saved sessions"),
+                    format!("{input} matches multiple saved sessions"),
                 );
                 for (_, item) in matches {
                     error.data.candidates.push(item.address.clone());
@@ -815,7 +820,7 @@ impl Daemon {
             (Ok(agent), Some(session)) => {
                 let mut error = ErrorBody::new(
                     Reason::AmbiguousReference,
-                    format!("{input} names an agent and a saved session"),
+                    format!("{input} matches both an agent and a saved session"),
                 );
                 error.data.sessions.push(session_match(&session));
                 error.data.candidates = vec![self.agent_address(&agent)?, session.address];
@@ -863,6 +868,7 @@ impl Daemon {
                 return Ok(wire::ResumeResult {
                     agent: self.public_agent(started.agent)?,
                     from_saved_session: Some(true),
+                    outside_desktop: self.outside_desktop,
                 });
             }
             (Err(error), None)
@@ -870,7 +876,7 @@ impl Daemon {
             {
                 return Err(ErrorBody::new(
                     Reason::SessionNotFound,
-                    format!("no saved session {input} is in that folder"),
+                    format!("No saved session {input} was found in that folder"),
                 ));
             }
             (Err(error), _) => return Err(error),
@@ -899,17 +905,6 @@ impl Daemon {
                 &handle,
                 RestartRequest {
                     env,
-                    report_pending_stop: matches!(caller, Caller::Terminal { .. })
-                        && matches!(
-                            syntax,
-                            Some(
-                                AgentAddress::Local(AgentKey::Number(_))
-                                    | AgentAddress::Qualified {
-                                        agent: AgentKey::Number(_),
-                                        ..
-                                    }
-                            )
-                        ),
                     from_login_shell,
                     unattended: args.unattended,
                     cols: args.cols,
@@ -923,6 +918,7 @@ impl Daemon {
         Ok(wire::ResumeResult {
             agent: self.public_agent(resumed)?,
             from_saved_session: None,
+            outside_desktop: self.outside_desktop,
         })
     }
 
@@ -939,7 +935,7 @@ impl Daemon {
                 Ok(agent)
             }
             AgentAddress::Qualified { .. } => Err(ErrorBody::invalid_argument(
-                "the agent address names a different machine",
+                "The agent address names a different machine",
             )),
         }
     }
@@ -1020,7 +1016,7 @@ impl Daemon {
         if sessions.len() > 1 || (agent.is_ok() && !sessions.is_empty()) {
             let mut error = ErrorBody::new(
                 Reason::AmbiguousReference,
-                format!("{input} names multiple resume targets"),
+                format!("{input} matches multiple resume targets"),
             );
             if let Ok(agent) = agent {
                 error.data.candidates.push(self.agent_address(&agent)?);
@@ -1047,7 +1043,7 @@ impl Daemon {
                 if error.data.reason == Reason::NotFound {
                     ErrorBody::new(
                         Reason::SessionNotFound,
-                        format!("no saved session {input} is in that folder"),
+                        format!("No saved session {input} was found in that folder"),
                     )
                 } else {
                     error
@@ -1091,7 +1087,7 @@ impl Daemon {
         let reply = tokio::select! {
             biased;
             () = wait.cancel.requested() => {
-                return Err(ErrorBody::new(Reason::Cancelled, "the resume call was cancelled"));
+                return Err(ErrorBody::new(Reason::Cancelled, "The resume call was cancelled"));
             }
             result = forwarding => result?,
         };
@@ -1100,7 +1096,7 @@ impl Daemon {
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)
         {
             return Err(ErrorBody::refused(
-                "the machine returned a different resume target",
+                "The machine returned a different resume target",
             ));
         }
         result.agent.address =

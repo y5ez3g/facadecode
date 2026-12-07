@@ -89,7 +89,7 @@ impl Keeper {
         let greeted = self.link.as_ref().and_then(Link::api_version).is_some();
         let attached = attached.map_err(|count| {
             ErrorBody::invalid_argument(format!(
-                "a keeper request carries at most one descriptor; received {count} or more"
+                "A keeper request accepts at most one descriptor; received {count} or more"
             ))
         })?;
         let has_terminal = attached.is_some();
@@ -109,7 +109,7 @@ impl Keeper {
             },
             AdmittedRequest::Unknown(_) if has_terminal => Err(runtime::unexpected_terminal()),
             AdmittedRequest::Unknown(method) => Err(ErrorBody::method_not_found(format!(
-                "unknown method {method}; keeper protocol methods are hello and call"
+                "Unknown method {method}; keeper protocol methods: hello, call"
             ))),
         }
     }
@@ -161,7 +161,7 @@ impl Keeper {
         if let Some(cli) = self.clis.get(&agent_id) {
             if cli.process() != &process {
                 return Err(ErrorBody::invalid_argument(format!(
-                    "pid and birth do not match the CLI held for {agent_id}"
+                    "pid and birth do not match the CLI process held for {agent_id}"
                 )));
             }
             // With a master on both sides the daemon's extra copy is dropped here.

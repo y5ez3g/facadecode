@@ -572,6 +572,82 @@ fn redraw_carries_the_modes_a_viewer_needs() {
 }
 
 #[test]
+fn blank_grid_tails_do_not_scroll_old_content_when_the_viewer_is_shorter() {
+    // TERM-22, TERM-33: the CLI starts at 80x24; the first Attach grows the canonical grid before its redraw.
+    let mut source = Screen::new(80, 24, 1000);
+    for n in 1..=40 {
+        source.feed(format!("HIST-{n:04}\r\n").as_bytes());
+    }
+    source.feed(b"\x1b[H\x1b[0JFRAME-1\r\nINPUT-1");
+    source.resize(104, 59);
+    assert_eq!(source.scrollback_rows(), 0);
+
+    let mut equal_size = Screen::new(104, 59, 1000);
+    equal_size.feed(&source.redraw(true, true));
+    assert_eq!(equal_size.view(), source.view());
+    assert_eq!(equal_size.cursor(), source.cursor());
+
+    // A public VS Code dimension override cannot enlarge a pane that is already 57 rows.
+    let mut viewer = Screen::new(104, 57, 1000);
+    viewer.feed(&source.redraw(true, true));
+    let next = b"\x1b[H\x1b[0JFRAME-2\r\nINPUT-2";
+    source.feed(next);
+    viewer.feed(next);
+    source.resize(108, 57);
+    viewer.resize(108, 57);
+    viewer.feed(&source.redraw(true, false));
+
+    assert_eq!(
+        viewer.scrollback_rows(),
+        0,
+        "cleared grid tails are not history"
+    );
+    assert_eq!(viewer.text(1000), source.text(1000));
+    assert_eq!(viewer.cursor(), source.cursor());
+}
+
+#[test]
+fn a_redraw_keeps_styled_or_wrapped_tail_rows() {
+    // TERM-22: a space with a background, decoration, link, or wrap is not an omitted tail.
+    for content in [
+        &b"\x1b[5;1H\x1b[44m \x1b[0m"[..],
+        &b"\x1b[5;1H\x1b[4m \x1b[0m"[..],
+        &b"\x1b[5;1H\x1b]8;;https://example.test\x1b\\ \x1b]8;;\x1b\\"[..],
+        &b"\x1b[4;1H           "[..],
+    ] {
+        let mut source = Screen::new(10, 5, 100);
+        source.feed(content);
+        let mut viewer = Screen::new(10, 5, 100);
+        viewer.feed(b"old content");
+        viewer.feed(&source.redraw(false, true));
+        assert_eq!(viewer.view(), source.view());
+        assert_eq!(viewer.cursor(), source.cursor());
+    }
+}
+
+#[test]
+fn a_redraw_replaying_history_keeps_its_blank_grid_tail() {
+    // TERM-33: replay still needs the whole grid to push the selected history above it.
+    let mut source = Screen::new(20, 4, 100);
+    for n in 0..10 {
+        source.feed(format!("row-{n}\r\n").as_bytes());
+    }
+    source.feed(b"\x1b[H\x1b[0Jcurrent");
+    let history = source.scrollback_rows();
+    assert!(history > 0);
+    let redraw = source.redraw(false, true);
+    assert_eq!(
+        redraw.iter().filter(|&&byte| byte == b'\n').count(),
+        history + 3
+    );
+    let mut viewer = Screen::new(20, 4, 100);
+    viewer.feed(&redraw);
+    assert_eq!(viewer.text(100), source.text(100));
+    assert_eq!(viewer.view(), source.view());
+    assert_eq!(viewer.cursor(), source.cursor());
+}
+
+#[test]
 fn a_redraw_kept_over_the_viewer_s_scrollback_adds_no_rows_to_it() {
     let mut screen = Screen::new(20, 4, 100);
     assert!(screen.title_output().is_empty());

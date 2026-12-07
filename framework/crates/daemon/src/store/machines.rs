@@ -437,6 +437,7 @@ mod tests {
              );
              INSERT INTO saved_connections VALUES ('peer', 'lab', NULL, '[\"lab\"]');
              CREATE TABLE agents (agent_id TEXT PRIMARY KEY);
+             CREATE TABLE messages (message_id TEXT PRIMARY KEY);
              CREATE TABLE machine (singleton INTEGER PRIMARY KEY, machine_id TEXT, name TEXT);
              INSERT INTO machine VALUES (1, 'local', 'lab');
              PRAGMA user_version = 7;",
@@ -473,10 +474,10 @@ mod tests {
         let ssh = SavedSsh {
             config: SavedConnection {
                 machine_id: machine_id.into(),
-                ssh_destination: "sshlab@eu".into(),
+                ssh_destination: "tester@eu".into(),
                 remote_home: None,
             },
-            argv: vec!["sshlab@eu".into()],
+            argv: vec!["tester@eu".into()],
             reader: None,
         };
         let (_, first) = store.save_verified_ssh(&ssh, "ssh-eu", None).unwrap();

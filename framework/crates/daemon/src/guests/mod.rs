@@ -239,7 +239,9 @@ pub(crate) fn guest_yolo() -> bool {
         Err(problems) => {
             log(
                 "warn",
-                &format!("{problems}; a guest that joins now reaches only its own tree"),
+                &format!(
+                    "{problems}; a guest joining now can reach only its start chain: the guest and all agents started under it"
+                ),
             );
             false
         }
@@ -332,9 +334,11 @@ fn member_process(session: &str) -> Option<ProcessIdentity> {
 fn ended_at_start(heard_at: &str, started: Option<&str>, kept_since: &str) -> Option<&'static str> {
     match started {
         Some(started) if heard_at < started => {
-            Some("the machine started again after Facade last heard from its session")
+            Some("the machine restarted after Facade Framework last heard from its session")
         }
-        _ if heard_at < kept_since => Some("Facade had not heard from its session for 30 days"),
+        _ if heard_at < kept_since => {
+            Some("Facade Framework had not heard from its session for 30 days")
+        }
         _ => None,
     }
 }
@@ -358,8 +362,9 @@ mod tests {
             Some("2026-11-12T08:00:00.000Z"),
             Some("2026-09-01T00:00:00.000Z"),
         );
-        let rebooted = Some("the machine started again after Facade last heard from its session");
-        let unheard = Some("Facade had not heard from its session for 30 days");
+        let rebooted =
+            Some("the machine restarted after Facade Framework last heard from its session");
+        let unheard = Some("Facade Framework had not heard from its session for 30 days");
         assert_eq!(
             ended_at_start("2026-11-12T07:59:59.999Z", started, kept_since),
             rebooted

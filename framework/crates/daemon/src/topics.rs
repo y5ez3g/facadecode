@@ -77,7 +77,7 @@ impl Daemon {
                 Caller::Terminal { .. } | Caller::Ide { .. }
             )),
             _ => Err(ErrorBody::refused(
-                "this topic has no forwarded subscription",
+                "This topic has no forwarded subscription",
             )),
         }
     }
@@ -90,7 +90,7 @@ impl Daemon {
     ) -> Result<ShellWatch, ErrorBody> {
         if !matches!(caller, Caller::Terminal { .. }) {
             return Err(ErrorBody::refused(
-                "only a terminal can open a dedicated Attach",
+                "Only a terminal can open a dedicated Attach",
             ));
         }
         let (watch, exit) = self
@@ -113,7 +113,7 @@ impl Daemon {
         crate::network_operations::require_person(caller)?;
         if args.allow_ended && !matches!(args.target, wire::AgentTarget::Reference(_)) {
             return Err(ErrorBody::invalid_argument(
-                "an ended screen needs an exact agent reference",
+                "An ended screen needs an exact agent reference",
             ));
         }
         let reference = if forwarded {
@@ -125,7 +125,7 @@ impl Daemon {
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded Attach needs the exact local reference",
+                        "A forwarded Attach needs the exact local reference",
                     ));
                 }
             }
@@ -343,7 +343,7 @@ impl Daemon {
                     Ok(Err(_)) => actor_stopped(agent),
                     _ => ErrorBody::new(
                         Reason::Unavailable,
-                        format!("{address} did not draw its screen"),
+                        format!("{address} did not render its screen"),
                     ),
                 });
             }
@@ -473,7 +473,7 @@ impl Daemon {
             || snapshot.reference.agent_id != reference.agent_id
         {
             return Err(ErrorBody::refused(
-                "the machine opened a different terminal",
+                "The machine opened a different terminal",
             ));
         }
         snapshot.address = address;
@@ -492,7 +492,7 @@ impl Daemon {
             return Ok((watch, exit));
         }
         let attach = subscription.view.take().ok_or_else(|| {
-            ErrorBody::invalid_argument("the machine did not confirm its Attach viewer")
+            ErrorBody::invalid_argument("The machine did not confirm its Attach viewer")
         })?;
         self.watch_ends.lock().unwrap().insert(
             viewer,
@@ -647,9 +647,11 @@ impl Daemon {
         reach: &Reach,
         addresses: &mut AgentAddresses,
     ) -> Result<Vec<wire::AgentInfo>, ErrorBody> {
+        // DAPI-13: the records as the topic publishes them.
         let agents: Vec<_> = self
-            .agent_infos()
-            .into_iter()
+            .agents()
+            .iter()
+            .map(AgentHandle::published)
             .filter(|agent| reach.reaches(agent))
             .collect();
         let mut projection = self.agent_projection(&agents, addresses)?;
@@ -719,7 +721,7 @@ impl Daemon {
 fn viewer_ended() -> ErrorBody {
     ErrorBody::new(
         Reason::NotFound,
-        "this terminal watch ended; open it again to resize",
+        "This terminal watch ended; reopen it before resizing",
     )
 }
 

@@ -59,7 +59,7 @@ pub(crate) fn missing_reply_inbox(reply: &wire::ReplyTo) -> ErrorBody {
     };
     ErrorBody::new(
         Reason::NotFound,
-        format!("no message {address} is in the sender's inbox"),
+        format!("No message {address} was found in the sender's inbox"),
     )
 }
 
@@ -111,7 +111,7 @@ async fn send_effect(
 fn send_cancelled_before_save() -> ErrorBody {
     ErrorBody::new(
         Reason::Cancelled,
-        "the send was cancelled before it was saved",
+        "The send was cancelled before it was saved",
     )
 }
 
@@ -172,6 +172,7 @@ pub(crate) fn pending_message(
         delivery: Delivery {
             status: DeliveryStatus::Pending,
             reason: None,
+            seen: None,
             text_written: TextWritten::None,
             enter_written: Some(false),
             deadline,
@@ -197,11 +198,13 @@ fn settled_answer(
         }) => Ok((*message, true, Some(expected_reply_to))),
         Some(Settled::Cancelled) => Err(ErrorBody::new(
             Reason::Cancelled,
-            format!("{message_id} was withdrawn before anything of it was typed; it is not kept"),
+            format!("{message_id} was withdrawn before any text was typed and is no longer stored"),
         )),
         None => Err(ErrorBody::new(
             Reason::Ended,
-            format!("{to} was removed with its messages; what became of {message_id} is not known"),
+            format!(
+                "{to} was removed along with its messages; the delivery result for {message_id} is unknown"
+            ),
         )),
     }
 }
@@ -442,8 +445,8 @@ impl Daemon {
                     return Err(ErrorBody::new(
                         Reason::CapacityExceeded,
                         format!(
-                            "input is limited to 1 MiB a call; in agent {id}'s terminal this \
-                             input takes {bytes} bytes"
+                            "Input is limited to 1 MiB per call; in agent {id}'s terminal this \
+                             input uses {bytes} bytes"
                         ),
                     ));
                 }
@@ -453,8 +456,8 @@ impl Daemon {
                     return Err(ErrorBody::new(
                         Reason::CapacityExceeded,
                         format!(
-                            "agent {id} cannot accept this input: its {} KiB of waiting input \
-                             is full, or a resize is waiting to take effect",
+                            "Agent {id} cannot accept input: its {} KiB input queue is full, or \
+                             a resize is pending",
                             agent::MAX_INPUT_BYTES / 1024
                         ),
                     ));
@@ -463,7 +466,7 @@ impl Daemon {
                     tokio::select! {
                         () = room => {}
                         () = cancel.requested() => {
-                            return Err(ErrorBody::new(Reason::Unavailable, "the connection closed"));
+                            return Err(ErrorBody::new(Reason::Unavailable, "The connection closed"));
                         }
                     }
                 }
@@ -505,7 +508,7 @@ impl Daemon {
     ) -> Result<ReceiptFuture<'a>, ErrorBody> {
         if args.allow_unsupported_receipt && !matches!(caller, Caller::Terminal { .. }) {
             return Err(ErrorBody::refused(
-                "only a terminal can request an unsupported delivery receipt",
+                "Only a terminal can request an unsupported delivery receipt",
             ));
         }
         let forwarded = incoming.is_some();
@@ -554,7 +557,7 @@ impl Daemon {
         let command_request = args.wait_for == Some(wire::SendWait::Result) && terminal;
         if command_request && args.request_id.is_none() {
             return Err(ErrorBody::invalid_argument(
-                "a command-line reply wait needs a request ID",
+                "A command-line reply wait needs a request ID",
             ));
         }
         let mut binding = None;
@@ -567,7 +570,7 @@ impl Daemon {
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded send needs the resolved local recipient",
+                        "A forwarded send needs the resolved local recipient",
                     ));
                 }
             };
@@ -642,7 +645,7 @@ impl Daemon {
                         && original != &recipient
                     {
                         return Err(ErrorBody::invalid_argument(
-                            "reply_to belongs to a different sender; use the original sender's address or omit reply_to",
+                            "reply_to belongs to another sender; use the original sender's address, or omit reply_to for a new message",
                         ));
                     }
                     let route = SendRoute {
@@ -741,7 +744,7 @@ impl Daemon {
                 }
                 return Err(ErrorBody::new(
                     Reason::Cancelled,
-                    "the send was cancelled before it was forwarded",
+                    "The send was cancelled before it was forwarded",
                 ));
             }
             drop(send_effect(control.relay.as_deref(), due.instant, &mut cancel).await?);
@@ -807,7 +810,7 @@ impl Daemon {
                 .map(api::wire_message_ref);
             if let Some(label) = &mut result.recipient {
                 if label.reference != api::wire_ref(&recipient) {
-                    return Err(ErrorBody::refused("the machine reported a different agent"));
+                    return Err(ErrorBody::refused("The machine reported a different agent"));
                 }
                 label.address = self.agent_address(&recipient)?;
                 label.kind = if label.state == wire::AgentState::Online {
@@ -889,7 +892,7 @@ impl Daemon {
     ) -> Result<wire::SendResult, ErrorBody> {
         let Caller::Agent { agent, .. } = caller else {
             return Err(ErrorBody::refused(
-                "only the original agent can answer the command line",
+                "Only the original agent can answer the command line",
             ));
         };
         let reply_to = args
@@ -898,7 +901,7 @@ impl Daemon {
             .filter(|_| agent.machine_id == self.machine_id)
             .ok_or_else(|| {
                 ErrorBody::invalid_argument(
-                    "a command-line reply needs the original inbox message as reply_to",
+                    "A command-line reply requires the original inbox message ID as reply_to",
                 )
             })?;
         let original = self.reply_reference(reply_to)?;
@@ -911,7 +914,7 @@ impl Daemon {
         self.check_message_sender(caller)?;
         if args.wait_for == Some(wire::SendWait::Result) {
             return Err(ErrorBody::invalid_argument(
-                "a command-line reply cannot ask for another reply",
+                "A command-line reply cannot ask for another reply",
             ));
         }
         let request_id = args.request_id.as_deref();
@@ -931,7 +934,7 @@ impl Daemon {
             || original.message_id.strip_prefix('m') != Some(address.number)
         {
             return Err(ErrorBody::invalid_argument(
-                "the command-line address and reply_to must name the same inbox message",
+                "The command-line address and reply_to must name the same inbox message",
             ));
         }
         // Keep the stored receipt key that earlier daemons used for either spelling.
@@ -951,7 +954,7 @@ impl Daemon {
         if cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
-                "the command-line reply was cancelled before handoff",
+                "The command-line reply was cancelled before handoff",
             ));
         }
         facade_base::perf_mark!("c2.reply.received", original.message_id);
@@ -992,6 +995,7 @@ impl Daemon {
             delivery: Delivery {
                 status: DeliveryStatus::Success,
                 reason: None,
+                seen: None,
                 text_written: TextWritten::None,
                 enter_written: Some(false),
                 deadline: None,
@@ -1029,7 +1033,7 @@ impl Daemon {
     ) -> Result<(), ErrorBody> {
         let Caller::Agent { agent, .. } = caller else {
             return Err(ErrorBody::refused(
-                "only the original agent can answer the command line",
+                "Only the original agent can answer the command line",
             ));
         };
         check_request_id(&args.request_id)?;
@@ -1092,12 +1096,12 @@ impl Daemon {
     fn check_message_sender(&self, caller: &Caller) -> Result<(), ErrorBody> {
         if let Caller::Agent { agent, .. } = caller {
             let from = self.get_agent(&agent.agent_id).ok_or_else(|| {
-                ErrorBody::new(Reason::CallerUnavailable, "the sender is no longer listed")
+                ErrorBody::new(Reason::CallerUnavailable, "The sender is no longer listed")
             })?;
             if !from.is_guest() && from.rule().is_none() {
                 return Err(ErrorBody::new(
                     Reason::Unsupported,
-                    "a custom program cannot send messages",
+                    "A custom program cannot send messages",
                 ));
             }
         }
@@ -1114,7 +1118,7 @@ impl Daemon {
         };
         let Caller::Agent { agent, .. } = caller else {
             return Err(ErrorBody::invalid_argument(
-                "the command line has no inbox; omit reply_to to send a new message",
+                "The command line has no inbox; omit reply_to to send a new message",
             ));
         };
         let reference = self.reply_reference(reply)?;
@@ -1124,10 +1128,10 @@ impl Daemon {
             .ok_or_else(|| missing_reply_inbox(reply))?;
         match original.from.as_str() {
             "human" | "command_line" => Err(ErrorBody::invalid_argument(
-                "the original message came from the command line, which has no reply address; omit reply_to to send a new message",
+                "The original command-line message has no reply address; reply in your terminal",
             )),
             FACADE => Err(ErrorBody::invalid_argument(
-                "the original message is a Facade notice, which takes no reply; omit reply_to to send a new message",
+                "The original message is a Facade Framework notice and cannot receive replies; omit reply_to for a new message",
             )),
             _ => Ok(Some((
                 reference.clone(),
@@ -1263,7 +1267,7 @@ impl Daemon {
             None => None,
             _ => {
                 return Err(ErrorBody::invalid_argument(
-                    "a forwarded reply needs the checked message reference",
+                    "A forwarded reply needs the checked message reference",
                 )
                 .into());
             }
@@ -1272,7 +1276,7 @@ impl Daemon {
             let error = ErrorBody::new(
                 Reason::Ended,
                 format!(
-                    "{} ended; it takes no messages",
+                    "{} has ended and cannot receive messages",
                     self.agent_address(recipient)?
                 ),
             );
@@ -1305,7 +1309,7 @@ impl Daemon {
             let work = self.lifecycle.begin(Work::Send).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    "Facade is exiting before the send was saved",
+                    "Facade Framework is shutting down; the message was not saved",
                 )
             })?;
             Some(work)
@@ -1486,6 +1490,7 @@ impl Daemon {
                 Delivery {
                     status: DeliveryStatus::Failure,
                     reason: Some(DeliveryFailure::Ended),
+                    seen: None,
                     text_written: TextWritten::Unknown,
                     enter_written: None,
                     deadline: None,
@@ -1633,7 +1638,7 @@ impl Daemon {
                             self.admitted_send_error(
                                 ErrorBody::new(
                                     Reason::Unavailable,
-                                    "the send deadline expired while checking delivery",
+                                    "The send deadline expired while checking delivery",
                                 ),
                                 &message,
                                 wait_for,
@@ -1779,7 +1784,7 @@ impl Daemon {
                 .is_none_or(|result| result.agent.machine_id != caller.machine_id())
         {
             return Err(ErrorBody::refused(
-                "the start result does not belong to the forwarding machine and local recipient",
+                "The start result does not belong to the forwarding machine and local recipient",
             ));
         }
         self.result_waits
@@ -1793,7 +1798,7 @@ impl Daemon {
         else {
             return Err(ErrorBody::new(
                 Reason::NotFound,
-                "the original creator or its reserved result is gone",
+                "The original creator or its reserved result is gone",
             ));
         };
         let to = &args.recipient.agent_id;
@@ -1816,7 +1821,7 @@ impl Daemon {
             Posted::Earlier(Earlier::Settled(message) | Earlier::Withdrawn(message)) => message,
             Posted::Earlier(Earlier::HumanReady(_)) => {
                 return Err(ErrorBody::internal(
-                    "a start result was addressed to the person",
+                    "A start result was addressed to the person",
                 ));
             }
         };
@@ -1990,7 +1995,7 @@ async fn finish_command_send(
             return Err(failed(Reason::Cancelled, format!("Stopped waiting for a reply to {}. The message was delivered.", result.id)));
         }
         () = tokio::time::sleep_until(until) => {
-            return Err(failed(Reason::ReplyTimeout, format!("No reply to {} before the deadline. The message was delivered.", result.id)));
+            return Err(failed(Reason::ReplyTimeout, format!("No reply to {} was received before the deadline. The message was delivered.", result.id)));
         }
     };
     facade_base::perf_mark!("c2.daemon.reply", original.message_id);
@@ -2013,8 +2018,7 @@ async fn finish_command_send(
 fn send_unconfirmed() -> ErrorBody {
     let mut error = ErrorBody::new(
         Reason::Unavailable,
-        "whether the message was delivered is not known; send it again only if you establish \
-         that it did not arrive",
+        "Delivery is unconfirmed; resend only after confirming that the message did not arrive",
     );
     error.data.unavailable = Some(facade_base::model::machine::Unavailable {
         execution: ExecutionOutcome::OutcomeUnknown,
@@ -2027,7 +2031,7 @@ fn send_unconfirmed() -> ErrorBody {
 }
 
 pub(crate) const SEND_BEFORE_DEADLINE: &str =
-    "the delivery time expired before the message was sent";
+    "The delivery deadline passed before the message was sent.";
 
 fn send_before_deadline() -> ErrorBody {
     ErrorBody::new(Reason::Unavailable, SEND_BEFORE_DEADLINE)

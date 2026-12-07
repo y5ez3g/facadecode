@@ -3,7 +3,7 @@
 	"display_name": "Muse Code",
 	"program": "muse",
 	"launch": { "agent_env": { "MUSE_NO_AUTO_UPDATE": "1", "MUSE_LAUNCHER_INSTALL": "0" } },
-	"arguments": {"reserved": ["--disable-approval", "--disable-sandbox", "--yolo", "--approval-mode", "--trust-workspace", "--worktree", "-w", "--worktree-existing", "--worktree-base", "--no-session-log", "--continue", "--last", "--model", "--reasoning-effort", "--effort", "--permission-profile", "--approval-judge"], "attached": ["-w"], "clusters": ["-c", "-w"], "config": {"options": ["-c", "--config"], "reserved": ["mcpServers.facade", "model", "reasoning_effort", "model_reasoning_efforts"]}},
+	"arguments": {"reserved": ["--disable-approval", "--disable-sandbox", "--yolo", "--approval-mode", "--trust-workspace", "--worktree", "-w", "--worktree-existing", "--worktree-base", "--no-session-log", "--continue", "--last", "--model", "--reasoning-effort", "--effort", "--permission-profile", "--approval-judge"], "flags": ["--last", "--continue", "--parallel-tool-calls", "--no-parallel-tool-calls", "--subagent-worktree-isolation", "--no-session-log", "--yolo", "--disable-request-user-input", "--trust-workspace", "--disable-approval", "--disable-sandbox", "--disable-write", "--disable-shell", "--enable-shell-tool"], "attached": ["-w"], "clusters": ["-c", "-w"], "config": {"options": ["-c", "--config"], "reserved": ["mcpServers.facade", "model", "reasoning_effort", "model_reasoning_efforts"]}},
 	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--reasoning-effort", "--effort"], "config": {"model": "model", "effort": "reasoning_effort"}}},
 	"input": {
 		"mechanism": "frame",
@@ -13,6 +13,7 @@
 		"lower": "^─+$",
 		"scrolled": { "position": "rows", "above": "^↑ (\\d+) more lines?$", "below": "^↓ (\\d+) more lines?$" },
 		"scrolls_unmarked": true,
+		"suggestion": "^/\\S+ {2,}\\S",
 		"menus": [
 			{ "selected": "^⟩ \\d+ +\\S", "next": "^ {2}\\d+ +\\S" },
 			{
@@ -34,20 +35,21 @@
 		"retry_submit_ms": 1782,
 		"placeholders": [
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars" },
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "after_first_character": true }
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\]$", "count": "tab_expanded_scalars", "amid_text": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--continue"], "subcommands": ["resume"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [], "session_env_key": "MUSE_SESSION_ID", "managed_instructions_from_hook": true },
 	"status": {
 		"mechanism": "frame_transcript",
 		"footer": "^ {2}\\S.* · \\S.* · \\S.*$",
-		"working": "^[◈◆◇] \\S.*\\besc to interrupt\\)$",
+		"working": "^[◈◆◇] \\S.*\\besc to interrupt\\)$|^[◈◆◇] \\S[^(]* \\(\\d+[hms]\\b",
+		"squeezed_working": "^\\w[^(]* \\(\\d+[hms]\\b[^()]*\\besc to interrupt\\)$",
 		"usage": "^⚠ Usage ",
 		"queued": "^◆ Queued input(?: ·|$)",
 		"queue_continuation": "└ ",
 		"header": "^ {2}Muse Code \\d+\\.\\d+\\.\\d+\\b",
-		"idle_marks": ["❯ ", "• "],
+		"idle_marks": ["❯ ", "• ", "└──"],
 		"answer": "◆ ",
 		"sign_in": ["^ *Log in with browser\\b", "^ *Set an API key\\b"],
 		"trust": "^Do you trust this workspace\\?$",

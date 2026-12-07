@@ -151,20 +151,35 @@ pub(super) fn note_entry_refused(run: &Path, why: &str) -> io::Result<()> {
     file.write_all(why.as_bytes())
 }
 
+/// LIFE-48: the hook outcome joins the existing launch-note array; MCP keeps its own refusal.
+pub(super) fn note_session_entry(run: &Path, result: &Result<(), String>) -> io::Result<()> {
+    let file = run.join(LAUNCH_NOTES);
+    let mut notes: Vec<String> = serde_json::from_slice(&std::fs::read(&file)?)?;
+    notes.push(match result {
+        Ok(()) => "Added a SessionStart hook to track the CLI session.".into(),
+        Err(why) => {
+            format!("Facade Framework will not track CLI session changes for this run: {why}")
+        }
+    });
+    let bytes = serde_json::to_vec(&notes)?;
+    facade_base::files::private_options()
+        .write(true)
+        .truncate(true)
+        .open(file)?
+        .write_all(&bytes)
+}
+
 pub(super) fn launch_notes(run: &Path) -> Vec<String> {
     let mut notes: Vec<String> = std::fs::read(run.join(LAUNCH_NOTES))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
     if run.join(AUTOMATIC_TRUST).is_file() {
-        notes.push(
-            "Answered the workspace trust prompt because YOLO was on for this unattended launch."
-                .into(),
-        );
+        notes.push("Answered the workspace trust prompt because YOLO was on.".into());
     }
     if let Ok(why) = std::fs::read_to_string(run.join(ENTRY_REFUSED)) {
         notes.push(format!(
-            "Could not give this run Facade's tools because {why}."
+            "Could not configure Facade Framework tools for this run: {why}."
         ));
     }
     notes
@@ -230,12 +245,16 @@ mod tests {
         let run = crate::test_folder::TestFolder::new("run-entry-refused");
         std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
         assert_eq!(launch_notes(&run), ["Uses the facade server."]);
-        note_entry_refused(&run, "the file is not a JSON object Facade can read").unwrap();
+        note_entry_refused(
+            &run,
+            "the file is not a JSON object that Facade Framework can read",
+        )
+        .unwrap();
         assert_eq!(
             launch_notes(&run),
             [
                 "Uses the facade server.",
-                "Could not give this run Facade's tools because the file is not a JSON object Facade can read."
+                "Could not configure Facade Framework tools for this run: the file is not a JSON object that Facade Framework can read."
             ]
         );
     }

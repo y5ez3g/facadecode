@@ -149,7 +149,7 @@ pub(crate) trait Service: Send + Sync + 'static {
         async {
             Err(operation_error(
                 "unsupported",
-                "this daemon does not support dedicated Shell Attach",
+                "This daemon does not support dedicated Shell Attach",
             ))
         }
     }

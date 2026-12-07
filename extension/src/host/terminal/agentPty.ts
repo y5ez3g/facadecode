@@ -3,6 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import { DisplayErases } from '../../base/displayErases';
 import { MouseModes } from '../../base/mouseModes';
 import { MouseReports } from '../../base/mouseReports';
 import { TerminalReplies } from '../../base/terminalReplies';
@@ -113,6 +114,8 @@ export class AgentPty implements vscode.Pseudoterminal {
 	private readonly mouse = new MouseReports();
 	/** The terminal's mouse as what was written to it set it: settings that would change nothing are not written (TAB-18). */
 	private readonly mouseModes = new MouseModes();
+	/** Its full display erases, which the editor's terminal would scroll into its history, written as erases in place (TAB-45). */
+	private readonly displayErases = new DisplayErases();
 	/** The program's questions written to the editor's terminal, by which its answers reach the program or not (TAB-23). */
 	private readonly replies: TerminalReplies;
 	/** Whether Facade Extension holds its tab in front for a mark: the person's keys meanwhile are left out (TAB-16). */
@@ -390,6 +393,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.screenGrid = undefined;
 		// A terminal opened, or opened anew, has the default mouse until it is written (TAB-18)
 		this.mouseModes.reset();
+		this.displayErases.reset();
 		const waiting = this.unopened;
 		this.unopened = [];
 		this.unopenedLength = 0;
@@ -423,6 +427,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.applied = undefined;
 		this.stale = true;
 		this.mouseModes.reset();
+		this.displayErases.reset();
 		// A screen still being taken was for the terminal that went
 		this.ticket++;
 		this.stopWatching();
@@ -513,8 +518,9 @@ export class AgentPty implements vscode.Pseudoterminal {
 	/** Draws the run's screen as it stood at output `seq` - a complete redraw - then how its process ended where it did. */
 	private draw(screen: string, seq: number): void {
 		this.applied = seq;
-		// The screen holds the mouse its program set: what was cut off before it belongs to output it stands for (TAB-18)
+		// The screen holds the mouse its program set: what was cut off before it belongs to output it stands for (TAB-18, TAB-45)
 		this.mouseModes.reset();
+		this.displayErases.reset();
 		this.write(screen);
 		if (this.exitLine) {
 			this.write(this.exitLine);
@@ -539,9 +545,12 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.unopened.push(data);
 	}
 
-	/** Writes `data` to the open terminal, but for mouse settings that would change nothing in it (TAB-18). */
+	/**
+	 * Writes `data` to the open terminal, but for mouse settings that would change nothing in it (TAB-18), and with each full display
+	 * erase as an erase in place (TAB-45), read in what the terminal is written.
+	 */
 	private show(data: string): void {
-		const shown = this.mouseModes.shown(data);
+		const shown = this.displayErases.shown(this.mouseModes.shown(data));
 		if (shown) {
 			this.writeEmitter.fire(shown);
 		}

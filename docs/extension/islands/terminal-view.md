@@ -7,7 +7,7 @@ the agent's screen from Facade Framework's Attach, sends the person's keys back,
 the agent's Pin and reopens the pinned agents' tabs after a reload. It is its own island because the editor's tabs,
 groups and focus follow rules of their own, which no other part of Facade Extension should need to know. What the tabs
 do for the person is [Terminals](../spec/terminals.md); this page says how the code does it. Folder
-`extension/src/host/terminal/`, with `extension/src/host/framework/terminals.ts` and three files of
+`extension/src/host/terminal/`, with `extension/src/host/framework/terminals.ts` and four files of
 `extension/src/base/`.
 
 It has two parts, as `extension/islands.json` names them:
@@ -15,8 +15,8 @@ It has two parts, as `extension/islands.json` names them:
 - **Editor tabs**: `host/framework/terminals.ts` and `host/terminal/agentTerminals.ts`. The tabs, their identity, the
   focus, pin marks, copies, the reopening after a reload, and each tab's Attach watch.
 - **Terminal data and input**: `host/terminal/agentPty.ts`, `base/terminalReplies.ts`, `base/mouseModes.ts`,
-  `base/mouseReports.ts` and `host/terminal/terminalColours.ts`. What a tab draws and what of the person's input
-  reaches the CLI.
+  `base/displayErases.ts`, `base/mouseReports.ts` and `host/terminal/terminalColours.ts`. What a tab draws and what
+  of the person's input reaches the CLI.
 
 ```mermaid
 flowchart LR
@@ -84,6 +84,7 @@ It never does these:
 | `host/terminal/agentPty.ts` | `AgentPty`: the `Pseudoterminal` of one tab. It draws a screen, writes output, sets the grid, writes the lost-connection line, names the tab, tells a person's rename, and filters the person's input. |
 | `base/terminalReplies.ts` | `TerminalReplies`: which answers of the editor's terminal reach the CLI, and the colors they teach. |
 | `base/mouseModes.ts` | `MouseModes`: leaves out mouse settings that would change nothing in the tab. |
+| `base/displayErases.ts` | `DisplayErases`: writes each full display erase to the tab as an erase in place. |
 | `base/mouseReports.ts` | `MouseReports`: gives an unmeasured mouse report the last measured position. |
 | `host/terminal/terminalColours.ts` | `WindowColours`: the window's foreground, background and cursor, reported or by theme kind. |
 
@@ -180,7 +181,7 @@ The workspace state `facade.tabPlaces` maps an agent's key to `{"column": n}` or
 - **Files.** The table in [How it works](#how-it-works) says what each file does. The behavior is
   [Terminals](../spec/terminals.md); change its rules first.
 - **Tests.** `npm test` from `extension/`: `frameworkTerminals.test.ts`, `agentPty.test.ts`, `mouseModes.test.ts`,
-  `mouseReports.test.ts`, `host.frameworkAgentPins.test.ts`, `host.frameworkAgentSpin.test.ts`,
+  `displayErases.test.ts`, `mouseReports.test.ts`, `host.frameworkAgentPins.test.ts`, `host.frameworkAgentSpin.test.ts`,
   `host.frameworkPinRestore.test.ts`, `entryIcons.test.ts`.
   The tab journeys run in a real
   editor: `FACADE_IT_ONLY=journeys` and `FACADE_IT_ONLY=pins npm run test:integration`. `FACADE_IT_ONLY=probe` records

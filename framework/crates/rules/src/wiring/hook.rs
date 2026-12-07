@@ -21,6 +21,17 @@ pub const BACKGROUND_JOB_VARIABLE: &str = "CLAUDE_JOB_DIR";
 /// sessions its subagents start.
 const OWN_SESSION_VARIABLE: &str = "MUSE_SESSION_ID";
 
+/// LIFE-48: whether this image is a root process for the shared native session hook. A configured
+/// executable also counts, so a nested copy of the managed program cannot report for its parent.
+/// This identifies CLI processes only; the caller compares their PID and birth identity.
+pub fn is_session_hook_process(
+    cli: &str,
+    image: &std::path::Path,
+    managed: &std::path::Path,
+) -> bool {
+    cli == "grok" && (image == managed || facade_base::programs::program_name(image) == "grok")
+}
+
 /// What the hook at a run's start has to work with.
 pub struct RunStart<'a> {
     /// The hook's input, read as JSON. None where there was none or it was not JSON.
@@ -100,7 +111,9 @@ pub fn approval_output(cli: &str, input: &Value, managed_server: Option<&str>) -
             let tool = registered_facade_tool(registered, SERVER)?;
             Some(block_output(
                 cli,
-                &format!("Use mcp__{current}__{tool} to reach this run's Facade installation."),
+                &format!(
+                    "Use mcp__{current}__{tool} for this run's Facade Framework installation."
+                ),
             ))
         }
         "PermissionRequest" if registered_facade_tool(registered, current).is_some() => Some(

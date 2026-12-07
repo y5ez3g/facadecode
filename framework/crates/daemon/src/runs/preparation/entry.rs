@@ -1,5 +1,5 @@
-//! A project shared entry: Facade Framework's `facade` server in a project MCP file of a CLI's, which
-//! the runs in that folder share while any of them runs. The entry holds no run's identity. Rules
+//! Project entries: Facade Framework's `facade` server and native session hook files, which the
+//! runs in that folder share while any of them runs. An entry holds no run's identity. Rules
 //! say what the entry looks like in the file; this keeps the file. The person's own content stays:
 //! after the last run that uses the entry, a file unchanged since Facade wrote it gets back what it
 //! held before, and a changed one loses only Facade's entry. Only a file or folder that did not
@@ -28,8 +28,8 @@ pub(super) struct Entries {
 
 #[derive(Default)]
 struct State {
-    /// The file each run's entry is in, by agent, with the entry.
-    users: HashMap<String, (PathBuf, ProjectEntry)>,
+    /// Every file a run holds, by agent. One run can share both MCP and session hook entries.
+    users: HashMap<String, BTreeMap<PathBuf, ProjectEntry>>,
     /// What Facade's latest write changed in each file while runs use it.
     written: HashMap<PathBuf, Written>,
 }
@@ -106,7 +106,10 @@ impl Entries {
         // STORE-16. A new write must not replace an unused backup whose restore still fails.
         if !state.written.contains_key(&file)
             && let Some(written) = self.read_record(&file)
-            && !state.users.values().any(|(used, _)| used == &file)
+            && !state
+                .users
+                .values()
+                .any(|entries| entries.contains_key(&file))
         {
             self.restore_unused(&written)
                 .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
@@ -145,7 +148,11 @@ impl Entries {
             }
             state.written.insert(file.clone(), written);
         }
-        state.users.insert(id.into(), (file, entry.clone()));
+        state
+            .users
+            .entry(id.into())
+            .or_default()
+            .insert(file, entry.clone());
         Ok(())
     }
 
@@ -173,7 +180,11 @@ impl Entries {
             if let Some(written) = written {
                 state.written.insert(file.clone(), written);
             }
-            state.users.insert(id.into(), (file, entry.clone()));
+            state
+                .users
+                .entry(id.into())
+                .or_default()
+                .insert(file, entry.clone());
         }
     }
 
@@ -185,6 +196,7 @@ impl Entries {
         let Ok(records) = fs::read_dir(&self.records) else {
             return;
         };
+        let mut unused = Vec::new();
         for record in records.flatten() {
             let path = record.path();
             if path.extension().is_none_or(|extension| extension != "json") {
@@ -194,10 +206,18 @@ impl Entries {
                 continue;
             };
             let file = &written.file;
-            if path != self.record_path(file) || state.users.values().any(|(used, _)| used == file)
+            if path != self.record_path(file)
+                || state
+                    .users
+                    .values()
+                    .any(|entries| entries.contains_key(file))
             {
                 continue;
             }
+            unused.push(written);
+        }
+        unused.sort_by_key(|written| std::cmp::Reverse(written.file.components().count()));
+        for written in unused {
             let _ = self.restore_unused(&written);
         }
     }
@@ -229,12 +249,24 @@ impl Entries {
     /// the record (STORE-16).
     pub(super) fn released(&self, id: &str) {
         let mut state = self.state.lock().unwrap();
-        let Some((file, entry)) = state.users.remove(id) else {
+        let Some(entries) = state.users.remove(id) else {
             return;
         };
-        if state.users.values().any(|(other, _)| *other == file) {
-            return;
+        // Child files go first, so their empty folders do not block a sibling's parent cleanup.
+        let mut entries: Vec<_> = entries.into_iter().collect();
+        entries.sort_by_key(|(file, _)| std::cmp::Reverse(file.components().count()));
+        for (file, entry) in entries {
+            if !state
+                .users
+                .values()
+                .any(|entries| entries.contains_key(&file))
+            {
+                self.release_file(&mut state, file, entry);
+            }
         }
+    }
+
+    fn release_file(&self, state: &mut State, file: PathBuf, entry: ProjectEntry) {
         let written = state.written.remove(&file);
         let current = match fs::read(&file) {
             Ok(current) => current,
@@ -318,8 +350,8 @@ impl Entries {
             return;
         }
         let warning = format!(
-            "Could not restore the project configuration at {}: {error}. \
-             The original is saved in {}; copy it back to restore it.",
+            "Could not restore the project configuration at {}: {error}. The original is saved at \
+             {}. Please copy it back to restore the configuration.",
             file.display(),
             backup.display(),
         );
@@ -432,7 +464,7 @@ fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<S
     let before = match fs::read(file) {
         Ok(bytes) => Some(bytes),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+        Err(error) => return Err(format!("Could not read {}: {error}", file.display())),
     };
     let text = entry.add(file, before.as_deref())?;
     Ok((before, text))
@@ -496,6 +528,92 @@ mod tests {
     use crate::test_folder::TestFolder;
     use facade_rules::EntryFormat;
     use serde_json::json;
+
+    fn paired_entries() -> [ProjectEntry; 2] {
+        [
+            ProjectEntry::toml(".grok/config.toml", json!({ "command": "facade-mcp" })),
+            ProjectEntry::whole(
+                ".grok/hooks/facade.json",
+                json!({ "hooks": { "SessionStart": [] } }),
+            ),
+        ]
+    }
+
+    /// LIFE-48, STORE-16: one run holds both files, and recovery preserves both until the last user.
+    #[test]
+    fn multiple_entries_stay_for_concurrent_runs_and_restore_after_recovery() {
+        let (_home, cwd) = project("entry-multiple");
+        let entries = Entries::new(records(&cwd));
+        let pair = paired_entries();
+        for id in ["a1", "a2"] {
+            for entry in &pair {
+                entries.hold(id, &cwd, entry).unwrap();
+            }
+        }
+        entries.released("a1");
+        for entry in &pair {
+            assert!(cwd.join(&entry.file).is_file());
+        }
+        let restarted = Entries::new(records(&cwd));
+        for entry in &pair {
+            restarted.recovered("a2", &cwd, entry);
+        }
+        restarted.unused();
+        for entry in &pair {
+            assert!(cwd.join(&entry.file).is_file());
+        }
+        restarted.released("a2");
+        assert!(!cwd.join(".grok").exists());
+        assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+    }
+
+    /// Version 1 records still restore each file, including the earlier one-level encoding.
+    #[test]
+    fn multiple_unused_entries_restore_with_existing_recovery_records() {
+        let (_home, cwd) = project("entry-multiple-unused");
+        let entries = Entries::new(records(&cwd));
+        let pair = paired_entries();
+        for entry in &pair {
+            entries.hold("a1", &cwd, entry).unwrap();
+        }
+        let record = entries.record_path(&file_of(&cwd, &pair[0]).unwrap());
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        assert_eq!(old["version"], 1);
+        old.as_object_mut().unwrap().remove("folder_levels_made");
+        old.as_object_mut().unwrap().remove("whole_json");
+        fs::write(record, old.to_string()).unwrap();
+        Entries::new(records(&cwd)).unused();
+        assert!(!cwd.join(".grok").exists());
+        assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+    }
+
+    /// A refused second file never loses the first hold, and a user edit survives the last release.
+    #[test]
+    fn a_hook_conflict_and_user_edit_preserve_the_independent_mcp_entry() {
+        let (_home, cwd) = project("entry-multiple-conflict");
+        let entries = Entries::new(records(&cwd));
+        let [mcp, hook] = paired_entries();
+        let hook_file = cwd.join(&hook.file);
+        fs::create_dir_all(hook_file.parent().unwrap()).unwrap();
+        let theirs = r#"{"hooks":{"UserPromptSubmit":[]}}"#;
+        fs::write(&hook_file, theirs).unwrap();
+        entries.hold("a1", &cwd, &mcp).unwrap();
+        assert!(entries.hold("a1", &cwd, &hook).is_err());
+        assert!(cwd.join(&mcp.file).is_file());
+        entries.released("a1");
+        assert!(!cwd.join(&mcp.file).exists());
+        assert_eq!(fs::read_to_string(&hook_file).unwrap(), theirs);
+
+        fs::remove_file(&hook_file).unwrap();
+        entries.hold("a2", &cwd, &mcp).unwrap();
+        entries.hold("a2", &cwd, &hook).unwrap();
+        fs::write(&hook_file, theirs).unwrap();
+        entries.released("a2");
+        assert!(!cwd.join(&mcp.file).exists());
+        assert_eq!(fs::read_to_string(&hook_file).unwrap(), theirs);
+        assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+    }
 
     /// Each format a project entry takes, with the person's content of that format: what a file
     /// may hold, what it may hold once they changed it beside Facade's entry, a server of their own
@@ -775,7 +893,10 @@ mod tests {
             for theirs in [format.their_facade, format.unreadable] {
                 fs::write(&file, theirs).unwrap();
                 let why = entries.hold("a1", &cwd, entry).unwrap_err();
-                assert!(why.contains("the run has no Facade tools"), "{why}");
+                assert!(
+                    why.contains("Facade Framework tools are unavailable for this run"),
+                    "{why}"
+                );
                 assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
             }
             entries.released("a1");
@@ -917,7 +1038,10 @@ mod tests {
             std::os::unix::fs::symlink(&theirs, &file).unwrap();
             let why = entries.hold("a2", &cwd, entry).unwrap_err();
             assert!(why.contains("is a symbolic link"), "{why}");
-            assert!(why.contains("the run has no Facade tools"), "{why}");
+            assert!(
+                why.contains("Facade Framework tools are unavailable for this run"),
+                "{why}"
+            );
             entries.released("a2");
             assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
             assert_eq!(fs::read_to_string(&theirs).unwrap(), format.held[2]);

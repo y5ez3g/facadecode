@@ -126,7 +126,7 @@ pub fn quoted_command(
         .chain(arguments.iter().map(String::as_str))
         .position(|part| part.contains('\0'))
     {
-        return Err(format!("part {at} of the command holds a NUL character"));
+        return Err(format!("Part {at} of the command contains a NUL character"));
     }
     let program = command_program(named, env, cwd)?;
     let shown = program.display();
@@ -205,14 +205,14 @@ fn command_program(
     let path = env_var(env, "PATH").unwrap_or_default();
     which(named, path, pathext, cwd).ok_or_else(|| {
         format!(
-            "{named} was not found on the PATH of a terminal in {}",
+            "{named} was not found on the terminal's PATH in {}",
             cwd.display()
         )
     })
 }
 
 /// The system's own folder, where its cmd.exe is.
-fn system_folder() -> Result<PathBuf, String> {
+pub(super) fn system_folder() -> Result<PathBuf, String> {
     let mut buffer = [0u16; 260];
     // SAFETY: the buffer holds the length given.
     let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
@@ -687,6 +687,28 @@ pub(super) fn copy_from_start(file: &File, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::test_folder::TestFolder;
+
+    /// START-66: the nested NUL reason keeps the program at zero and each argument after it.
+    #[test]
+    fn a_nul_command_part_keeps_its_number_in_the_reason() {
+        for (named, args, expected) in [
+            (
+                "program\0.exe",
+                vec![],
+                "Part 0 of the command contains a NUL character",
+            ),
+            (
+                "program.exe",
+                vec!["arg\0".into()],
+                "Part 1 of the command contains a NUL character",
+            ),
+        ] {
+            assert_eq!(
+                quoted_command(named, &args, &BTreeMap::new(), Path::new(".")),
+                Err(expected.to_owned())
+            );
+        }
+    }
 
     #[test]
     fn the_daemon_launcher_is_reused_only_for_the_selected_image() {

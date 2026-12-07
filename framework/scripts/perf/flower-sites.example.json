@@ -1,0 +1,40 @@
+{
+  "agents": [100],
+  "flowers": 10,
+  "seconds": 600,
+  "drain_seconds": 60,
+  "sample_seconds": 5,
+  "ready_seconds": 300,
+  "stop_seconds": 120,
+  "min_available_mb": 3072,
+  "mix": {"claude": 1, "codex": 1, "opencode": 1, "pi": 1},
+  "model": "deepseek-v4.1-flash-1017",
+  "upstreams": {
+    "anthropic": "https://token-plan.maas.qwencloudapi.com/apps/anthropic",
+    "openai": "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1"
+  },
+  "request_cap": 9000,
+  "sites": {
+    "local": {
+      "role": "us",
+      "root": "/srv/flower/us-run",
+      "home": "/srv/flower/us-run/home",
+      "bin_dir": "/srv/flower/package",
+      "seats": 80
+    },
+    "remote": {
+      "role": "eu",
+      "root": "/srv/flower/eu-run",
+      "home": "/srv/flower/eu-run/home",
+      "bin_dir": "/srv/flower/package",
+      "seats": 20
+    },
+    "gateway_port": 47173,
+    "worker": [
+      "ssh", "-T", "-oBatchMode=yes", "-oExitOnForwardFailure=yes",
+      "-R", "127.0.0.1:47173:127.0.0.1:{gateway_port}",
+      "flower-peer", "exec /srv/flower/tools/facade-stress --flower-worker"
+    ],
+    "connect": ["-oBatchMode=yes", "flower-peer"]
+  }
+}

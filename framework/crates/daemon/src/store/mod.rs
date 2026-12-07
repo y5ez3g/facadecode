@@ -53,7 +53,7 @@ pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 use windows::WindowTable;
 
 /// The schema version written to SQLite's `user_version` after migration.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 const FILE_NAME: &str = "facade.db";
 
 const SCHEMA: &str = "
@@ -267,6 +267,35 @@ impl Store {
     /// Reads the recorded name while the service is sleeping. A nonempty WAL can hold the name
     /// or the entire table after an ordinary idle exit, so SQLite must read it.
     pub(crate) fn offline_machine_name(framework: &Path) -> Option<String> {
+        let db = Self::read_only_connection(framework)?;
+        db.query_row("SELECT name FROM machine WHERE singleton = 1", [], |row| {
+            row.get(0)
+        })
+        .ok()
+    }
+
+    /// LIFE-48: reads only the already committed process identity; never creates or migrates a store.
+    pub(crate) fn session_hook_run(
+        framework: &Path,
+        agent: &str,
+        rule: &str,
+    ) -> Option<ProcessIdentity> {
+        let db = Self::read_only_connection(framework)?;
+        db.query_row(
+            "SELECT pid, run_auth_birth FROM agents WHERE agent_id = ?1 AND rule = ?2 \
+             AND exit_at IS NULL AND run_auth_version IN (2, 3) AND run_auth_birth IS NOT NULL",
+            params![agent, rule],
+            |row| {
+                Ok(ProcessIdentity {
+                    pid: row.get(0)?,
+                    birth: row.get(1)?,
+                })
+            },
+        )
+        .ok()
+    }
+
+    fn read_only_connection(framework: &Path) -> Option<Connection> {
         let path = framework.join(FILE_NAME);
         let wal = framework.join(format!("{FILE_NAME}-wal"));
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -277,11 +306,7 @@ impl Store {
         } else {
             files::immutable_uri(&path)?
         };
-        let db = Connection::open_with_flags(uri, flags).ok()?;
-        db.query_row("SELECT name FROM machine WHERE singleton = 1", [], |row| {
-            row.get(0)
-        })
-        .ok()
+        Connection::open_with_flags(uri, flags).ok()
     }
 
     /// Opens the store in `framework`, initializing it the first time with agent numbers above every
@@ -1214,6 +1239,11 @@ fn migrate(
         // migration can open the compatibility window, in the same transaction as the schema.
         native_relays::add_table(&transaction, legacy_relays.filter(|_| version == 8))?;
     }
+    if version < 10 {
+        // STORE-5, MSG-54: 0.0.4 used schema 9 and reads and writes messages by named columns, so
+        // it keeps a store with this column and leaves it empty in the rows it writes.
+        messages::migrate_delivery_seen(&transaction)?;
+    }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
     Ok(())
@@ -1578,6 +1608,104 @@ pub(crate) mod tests {
         let opened = Store::open(&framework, &["a4".into(), "a9".into()]).unwrap();
         assert!(opened.records.is_empty());
         assert_eq!(opened.store.number_table().allocate_number().unwrap(), 10);
+    }
+
+    /// LIFE-48: a shared hook reads existing ownership without a credential, migration or write.
+    #[test]
+    fn a_session_hook_reads_only_the_active_matching_run() {
+        const HOOK_PROCESS: &str = "FACADE_TEST_SESSION_HOOK_FRAMEWORK";
+        let identity = ProcessIdentity {
+            pid: 77,
+            birth: "123456789".into(),
+        };
+        if let Some(framework) = std::env::var_os(HOOK_PROCESS).map(PathBuf::from) {
+            assert_eq!(
+                Store::session_hook_run(&framework, "a1", "grok"),
+                Some(identity)
+            );
+            assert!(Store::session_hook_run(&framework, "a1", "other").is_none());
+            assert!(Store::session_hook_run(&framework, "a2", "grok").is_none());
+            return;
+        }
+        let framework = framework("session-hook");
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+        assert!(!framework.join(FILE_NAME).exists());
+        let store = Store::open(&framework, &[]).unwrap().store;
+        let mut agent = record("a1");
+        agent.rule = Some("grok".into());
+        store.insert(&agent).unwrap();
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+        store
+            .record_restart(
+                "a1",
+                &identity,
+                false,
+                Some("2026-12-05T00:00:00Z"),
+                None,
+                None,
+            )
+            .unwrap();
+        let bytes = || {
+            [
+                FILE_NAME.to_string(),
+                format!("{FILE_NAME}-wal"),
+                format!("{FILE_NAME}-shm"),
+            ]
+            .map(|name| std::fs::read(framework.join(name)).ok())
+        };
+        let before = bytes();
+        // A hook is a separate process. In the writer's process SQLite reuses its existing
+        // writable SHM mapping, even for a connection opened with readonly_shm=1.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "store::tests::a_session_hook_reads_only_the_active_matching_run",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(HOOK_PROCESS, &framework)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{stderr}"
+        );
+        assert!(
+            before == bytes(),
+            "a hook does not change the database or its WAL/shared memory"
+        );
+        store
+            .record_exit(
+                "a1",
+                &ProcessExit {
+                    code: Some(0),
+                    signal: None,
+                    reason: None,
+                    at: "2026-12-05T00:01:00Z".into(),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+    }
+
+    /// An old store without ownership columns stays byte-for-byte unchanged and supplies no identity.
+    #[test]
+    fn a_session_hook_does_not_migrate_an_older_store() {
+        let framework = framework("session-hook-old");
+        let file = framework.join(FILE_NAME);
+        let connection = Connection::open(&file).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE agents (agent_id TEXT, rule TEXT, pid INTEGER); \
+            INSERT INTO agents VALUES ('a1', 'grok', 77); PRAGMA user_version = 9;",
+            )
+            .unwrap();
+        drop(connection);
+        let before = std::fs::read(&file).unwrap();
+        assert!(Store::session_hook_run(&framework, "a1", "grok").is_none());
+        assert_eq!(before, std::fs::read(&file).unwrap());
     }
 
     #[test]

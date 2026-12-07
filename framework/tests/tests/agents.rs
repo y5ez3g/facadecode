@@ -428,3 +428,91 @@ fn an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_rem
     kill_process(pid);
     assert!(wait_until(secs(5), || !alive(&descendant)));
 }
+
+/// START-65: while Facade Framework runs on Windows outside a desktop session, each start and resume
+/// warns: the Shell on stderr with `Warning:` and `Tip:`, and `start_agent` in `warning` without
+/// them. A debug daemon takes the reason from the test on any system.
+#[test]
+fn start_65_a_start_outside_the_desktop_warns() {
+    let home = TestHome::new("outside-desktop");
+    let clis: serde_json::Map<_, _> = facade_rules::rules()
+        .expect("the built-in CLI rules")
+        .iter()
+        .filter(|rule| rule.cli != "fake")
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": clis }).to_string(),
+    )
+    .unwrap();
+    home.start_facade_with(&[("FACADE_TEST_OUTSIDE_DESKTOP", "signed_out")]);
+    let warned = |output: &std::process::Output| {
+        let said = stderr(output);
+        assert!(output.status.success(), "{said}");
+        let receipt = stdout(output);
+        let (_, machine) = started_ref(&receipt).rsplit_once('@').unwrap();
+        let mut lines = said
+            .lines()
+            .skip_while(|line| !line.starts_with("Warning: "));
+        let warning = lines
+            .next()
+            .unwrap_or_else(|| panic!("no warning in {said:?}"));
+        assert_eq!(
+            warning,
+            format!(
+                "Warning: Facade Framework on {machine} started while the Windows account running \
+                 it was not signed in to the desktop. Some CLI programs or saved sign-ins may be \
+                 unavailable."
+            )
+        );
+        let tip = lines.next().unwrap_or_default();
+        assert_eq!(
+            tip,
+            format!(
+                "  Tip: Please sign in to the Windows desktop on {machine} using the account \
+                 running Facade Framework. After the running agents on {machine} end, Facade \
+                 Framework will try to use the desktop session on its next start."
+            )
+        );
+    };
+    let session = [("FAKECLI_SESSION", "65000000-0000-4000-8000-000000000065")];
+    let start = |args: &[&str]| {
+        let mut command = home.command(&test_binaries().facade);
+        command
+            .args(args)
+            .envs(session)
+            .stdin(std::process::Stdio::null());
+        command.env("PATH", home.path_with_test_programs());
+        command.output().unwrap()
+    };
+    warned(&start(&["start", "-d", "--name", "painter", "fake"]));
+    assert!(
+        wait_until(secs(10), || home
+            .agent_from_watch("painter")
+            .is_some_and(|agent| agent["session"] == session[0].1)),
+        "the CLI reported no session"
+    );
+    home.run_facade_ok(&["stop", "painter"]);
+    home.wait_for_agent_end("painter");
+    warned(&start(&["resume", "-d", "painter"]));
+    let boss = home.start_named_fake("boss", &[]);
+    let mut mcp = McpTestClient::open(&home, &boss.id);
+    let started = mcp.call("start_agent", json!({ "cli": "fake", "name": "helper" }));
+    assert_eq!(started["status"], "success", "{started}");
+    let (_, machine) = started["data"]["id"]
+        .as_str()
+        .unwrap()
+        .rsplit_once('@')
+        .unwrap();
+    let given = started["data"]["warning"].as_str().expect("the warning");
+    assert_eq!(
+        given,
+        format!(
+            "Facade Framework on {machine} started while the Windows account running it was not \
+             signed in to the desktop. Some CLI programs or saved sign-ins may be unavailable. \
+             After that account signs in to the desktop and the running agents on {machine} end, \
+             Facade Framework will try to use the desktop session on its next start."
+        )
+    );
+}

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use facade_base::api_v1::daemon::Caller;
-use facade_base::model::agent::{AgentLabel, ManagedAgent};
+use facade_base::model::agent::{AgentLabel, ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessExit;
 use tokio::sync::watch;
@@ -30,15 +30,18 @@ pub(crate) struct StoppedRun {
 
 pub(crate) struct StopTicket {
     pub(crate) run: u64,
+    /// LIFE-15: who asked for the stop, for the run's state.
+    pub(crate) stopper: Option<Stopper>,
     // The actor can record a queued run's exit and then install a different run.
     ended: OnceLock<ManagedAgent>,
     reply: watch::Sender<Option<StopAnswer>>,
 }
 
 impl StopTicket {
-    pub(crate) fn new(run: u64) -> Self {
+    pub(crate) fn new(run: u64, stopper: Option<Stopper>) -> Self {
         Self {
             run,
+            stopper,
             ended: OnceLock::new(),
             reply: watch::channel(None).0,
         }
@@ -61,6 +64,15 @@ impl StopTicket {
             .as_ref()
             .expect("the stop has settled")
             .clone()
+    }
+}
+
+/// LIFE-15: who asks for a stop, as the run's state keeps it.
+fn stopper(caller: &Caller) -> Stopper {
+    match caller {
+        Caller::Agent { agent, .. } => Stopper::agent(&crate::api::agent_ref(agent.clone())),
+        Caller::Terminal { .. } => Stopper::CommandLine,
+        Caller::Ide { .. } => Stopper::VsCode,
     }
 }
 
@@ -125,17 +137,17 @@ impl Daemon {
         if cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
-                "the stop was cancelled before it ran",
+                "The stop was cancelled before execution",
             ));
         }
         if agent.is_closed() {
             return Err(agent_stopped(agent.id()));
         }
-        let work = self
-            .lifecycle
-            .begin(Work::Stop)
-            .ok_or_else(|| ErrorBody::new(Reason::Unavailable, "Facade is exiting"))?;
-        let Some((ticket, accepted, new)) = agent.accept_stop() else {
+        let work = self.lifecycle.begin(Work::Stop).ok_or_else(|| {
+            ErrorBody::new(Reason::Unavailable, "Facade Framework is shutting down")
+        })?;
+        let Some((ticket, accepted, new)) = agent.accept_stop(caller.map(stopper), &self.changes)
+        else {
             let address = self.agent_address(&agent.info().reference())?;
             return Err(ErrorBody::new(
                 Reason::Ended,
@@ -164,7 +176,7 @@ impl Daemon {
         // LIFE-12: A single dispatcher admits work in queue order. Each task owns its permit.
         while let Some(job) = self.stops.next() {
             if let Some(ended) = self.queued_exit(&job) {
-                job.agent.finish_stop(&job.ticket);
+                job.agent.finish_stop(&job.ticket, &self.changes);
                 job.ticket.reply.send_replace(Some(Ok(ended)));
                 continue;
             }
@@ -180,7 +192,7 @@ impl Daemon {
                     );
                 }
                 job.ticket.reply.send_replace(Some(result));
-                job.agent.finish_stop(&job.ticket);
+                job.agent.finish_stop(&job.ticket, &daemon.changes);
             });
         }
     }
@@ -193,12 +205,8 @@ impl Daemon {
         if job.agent.run() != job.ticket.run {
             return Err(agent_stopped(job.agent.id()));
         }
-        let stopped_by = match &job.caller {
-            Some(Caller::Agent { agent, .. }) => Some(crate::api::agent_ref(agent.clone())),
-            _ => None,
-        };
         let result = self
-            .stop_run(&job.agent, stopped_by)
+            .stop_run(&job.agent, job.ticket.stopper.clone())
             .await
             .map_err(|error| self.with_agent_error(&job.agent, error))?;
         if !result.already_ended

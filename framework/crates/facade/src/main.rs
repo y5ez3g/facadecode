@@ -414,7 +414,7 @@ impl LaunchConsole {
 /// Foreground commands need a console on both ends of the attachment.
 fn require_console(command: &str, tip: &str) -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        anyhow::bail!("'facade {command}' requires an interactive terminal.\n{tip}");
+        anyhow::bail!("'facade {command}' requires an interactive terminal.\n  Tip: {tip}");
     }
     Ok(())
 }
@@ -427,10 +427,13 @@ fn read_screen_tip(agent: &str) -> String {
     words.push(agent.into());
     match errors::repair_command(&words) {
         Ok(command) if command.contains('\'') => {
-            format!("Use {command} to read its recent output.")
+            format!("Run {command} to read its recent terminal output.")
         }
-        Ok(command) => format!("Use '{command}' to read its recent output."),
-        Err(_) => "Use 'facade screen' with the agent reference to read its recent output.".into(),
+        Ok(command) => format!("Run '{command}' to read its recent terminal output."),
+        Err(_) => {
+            "Run 'facade screen' with the agent's address to read its recent terminal output."
+                .into()
+        }
     }
 }
 
@@ -545,7 +548,15 @@ fn run(command: Command) -> anyhow::Result<i32> {
         Command::Daemon {
             install_only: true, ..
         } => daemon_client::install_only(),
-        Command::Daemon { detach: true, .. } => {
+        Command::Daemon {
+            detach: true,
+            home_hex,
+            ..
+        } => {
+            if let Some(hex) = home_hex {
+                let home = facade_base::ssh::decode_home_hex(&hex)?;
+                select_home(Some(PathBuf::from(home)));
+            }
             let installed_relay =
                 std::env::var_os("FACADE_STARTUP_SELECT_HOME").is_some_and(|value| value == "1");
             if installed_relay {
@@ -583,7 +594,7 @@ fn run(command: Command) -> anyhow::Result<i32> {
             if !detach {
                 require_console(
                     "start",
-                    "Pass '-d' to start the agent in the background.\nExample: facade start -d codex",
+                    "Add '-d' to start the agent in the background.\nExample: facade start -d codex",
                 )?;
             }
             let mut client = connect_or_start()?;
@@ -599,7 +610,7 @@ fn run(command: Command) -> anyhow::Result<i32> {
             if !detach {
                 require_console(
                     "resume",
-                    "Pass '-d' to resume the agent in the background.\nExample: facade resume -d a5@laptop",
+                    "Add '-d' to resume the agent in the background.\nExample: facade resume -d a5@laptop",
                 )?;
             }
             let mut client = connect_or_start()?;

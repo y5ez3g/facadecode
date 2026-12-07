@@ -20,14 +20,16 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::Cut;
 use facade_base::model::error::ProgramNotOnPath;
 use facade_base::model::machine::{ExecutionOutcome, Unreached};
-use facade_base::model::message::{DeliveredVia, DeliveryFailure, DeliveryStatus};
+use facade_base::model::message::{
+    DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus,
+};
 use facade_base::model::terminal::display_line;
 use serde::de::DeserializeOwned;
 
 use crate::single_line;
 
 /// The service's refusal of a machine reference that names no machine.
-const NO_MACHINE: &str = "no machine matches that address";
+const NO_MACHINE: &str = "No machine matches that address";
 
 /// How the service begins its refusal where SSH found no `facade` on the other machine.
 const NO_FACADE: &str = "SSH could not find facade on ";
@@ -88,77 +90,85 @@ impl Problem {
         match self {
             Problem::Operation(message) => (message.clone(), None),
             Problem::OperationWithFollowUp { message, follow_up } => {
-                (format!("{message}\n{follow_up}"), None)
+                (message.clone(), Some((*follow_up).to_owned()))
             }
             Problem::Ended { diagnostic, agent } => (
                 service_words(diagnostic),
                 Some(format!(
-                    "run 'facade screen {agent}' for the last screen or 'facade resume {agent}' to continue"
+                    "Run 'facade screen {agent}' to read its final terminal output or 'facade resume {agent}' to resume it."
                 )),
             ),
             Problem::MissingCli { available } => {
                 let choices = if available.is_empty() {
-                    "Install a coding CLI or check facade.json.".into()
+                    "  Tip: Please install a coding CLI or check its configuration in facade.json.".into()
                 } else {
                     available_clis(available)
                 };
                 (
                     format!(
-                        "Choose a coding CLI to start.\n{choices}\n\
+                        "No coding CLI was specified.\n{choices}\n\
                      Usage: facade start [OPTIONS] <CLI> [CLI_ARGS]...\n\
                      Example: facade start codex\n\
-                     Run 'facade start --help' for all options."
+                     Run 'facade start --help' for examples and options."
                     ),
                     None,
                 )
             }
             Problem::Unreachable { why, log } => (
-                format!("could not connect to Facade: {why}"),
+                format!("Could not connect to Facade Framework: {why}"),
                 log.as_ref()
-                    .map(|log| format!("check '{}' for details", log.display())),
+                    .map(|log| format!("Check '{}' for details.", log.display())),
             ),
             Problem::Settings { diagnostic } => (
-                format!("could not use the settings file: {diagnostic}"),
-                Some("fix the settings file and try again".into()),
+                format!("Could not use the settings file: {diagnostic}"),
+                Some("Please fix the settings file, then try again.".into()),
             ),
             Problem::NoMachine { given } => (
-                format!("no machine '{given}'"),
-                Some("run 'facade machine list' to see your machines".into()),
+                format!("No machine matches '{given}'."),
+                Some("Run 'facade machine list' to find a machine.".into()),
             ),
             Problem::MachineUnreachable { diagnostic } => (
                 service_words(diagnostic),
-                Some("run 'facade machine list' to check the connection".into()),
+                Some("Run 'facade machine list' to check the connection status.".into()),
             ),
             Problem::MachineStoppedResponding { machine } => (
-                format!("could not confirm the result: {machine} stopped responding"),
-                Some("run 'facade machine list' to check the connection".into()),
+                format!("Could not confirm the result because {machine} stopped responding."),
+                Some("Run 'facade machine list' to check the connection status.".into()),
             ),
             Problem::NoFacade { destination } => (
-                format!("could not find facade on {destination}"),
+                format!("Could not find Facade Framework on {destination}."),
                 Some(format!(
-                    "run the Facade Framework installer on {destination} and try again"
+                    "Please run the Facade Framework installer on {destination}, then try again."
                 )),
             ),
             Problem::StartupPrints { destination } => (
                 format!(
-                    "the shell startup files on {destination} print text, which breaks the \
-                     connection"
+                    "The shell startup files on {destination} print text that prevents the \
+                     connection."
                 ),
-                Some("make them print nothing when SSH runs a command, then try again".into()),
+                Some(
+                    "Please change the shell startup files so they print no text when SSH runs a \
+                     command, then try again."
+                        .into(),
+                ),
             ),
             Problem::SameMachineId { short, paths } => (
                 format!(
-                    "two running machines have the same ID {short}: {} and {}",
+                    "Two running machines have the same ID {short}: {} and {}.",
                     paths[0], paths[1]
                 ),
-                Some("a Facade home was copied; give the copy a new, empty Facade home".into()),
+                Some(
+                    "The Facade Framework data folder was copied. Please use a new, empty data folder \
+                     for the copied installation."
+                        .into(),
+                ),
             ),
             Problem::SshLogin { machine, repair } => (
-                format!("SSH to {machine} needs you to log in"),
+                format!("SSH login is required for {machine}."),
                 Some(repair_tip(repair)),
             ),
             Problem::NoSshDestination => (
-                "the daemon did not supply the authorized SSH destination".into(),
+                "The service did not provide the authorized SSH destination.".into(),
                 None,
             ),
         }
@@ -168,9 +178,9 @@ impl Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (what, tip) = self.lines();
-        write!(f, "error: {what}")?;
+        write!(f, "Error: {what}")?;
         match tip {
-            Some(tip) => write!(f, "\n  tip: {tip}"),
+            Some(tip) => write!(f, "\n  Tip: {tip}"),
             None => Ok(()),
         }
     }
@@ -189,10 +199,10 @@ fn detail<T: DeserializeOwned>(error: &ErrorBody, key: &str) -> Option<T> {
     T::deserialize(error.data.details.as_ref()?.get(key)?).ok()
 }
 
-pub(crate) const CHECK_MACHINES: &str = "Run 'facade machine list' to check machine status.";
+pub(crate) const CHECK_MACHINES: &str = "Run 'facade machine list' to check the connection status.";
 const FIND_AGENT: &str = "Run 'facade list' to find an agent.";
 const FIND_MACHINE: &str = "Run 'facade machine list' to find a machine.";
-const STOP_GUEST: &str = "Stop it from the application running it.";
+const STOP_GUEST: &str = "Stop the guest from the application running it.";
 
 pub(crate) fn quoted(text: &str) -> String {
     format!("\"{}\"", single_line(text).replace('"', "\\\""))
@@ -211,7 +221,7 @@ pub(crate) fn state_name(state: AgentState) -> &'static str {
         AgentState::Starting => "Starting",
         AgentState::Working => "Working",
         AgentState::WaitingForYou => "Waiting for you",
-        AgentState::JustDone => "Just done",
+        AgentState::JustDone => "Just finished",
         AgentState::Idle => "Idle",
         AgentState::Error => "Error",
         AgentState::Ended => "Ended",
@@ -233,11 +243,11 @@ pub(crate) fn machine_query_detail(machine: &MachineQuery) -> String {
     let fallback = match machine.state {
         MachineState::Connecting => "The connection is still being established.",
         MachineState::Sleeping => "The remote service is sleeping.",
-        MachineState::SshInteractionRequired => "SSH needs interaction.",
+        MachineState::SshInteractionRequired => "SSH requires a response in the terminal.",
         _ => match machine.status {
             QueryStatus::TimedOut => "The query timed out.",
             QueryStatus::Error => "The query failed.",
-            _ => "The machine did not answer the query.",
+            _ => "The machine did not respond to the query.",
         },
     };
     single_line(
@@ -273,7 +283,7 @@ fn connection_failed(machine: &str, detail: &str, unreached: Option<Unreached>) 
         Some(Unreached::NoSavedConnection) => {
             let machine = single_line(machine);
             Problem::Operation(format!(
-                "{}\nOn {machine}, run 'facade machine connect' to this machine, or save a connection to {machine} here with 'facade machine add'.",
+                "{}\n  Tip: On {machine}, run 'facade machine connect' to connect to this machine, or run 'facade machine add' here to save a connection to {machine}.",
                 single_line(detail)
             ))
         }
@@ -330,11 +340,11 @@ fn machine_failure(command: &str, selector: &str, error: &ErrorBody) -> Option<P
             } else if command == "stop --machine" {
                 format!("Example: facade stop --machine {example}")
             } else {
-                "Use the machine ID in the agent reference.".into()
+                "Use the machine ID in the agent address.".into()
             };
             Some(Problem::Operation(format!(
-                "More than one machine {selection} {}.\n{}\n\
-                 Use an exact machine ID from 'facade machine list'.\n{example}",
+                "More than one machine {selection} {}.\n{}\n  \
+                 Tip: Run 'facade machine list' and use the full machine ID.\n{example}",
                 quoted(selector),
                 candidate_rows(&rows)
             )))
@@ -400,7 +410,7 @@ pub(crate) fn cli_list_failed(machine: &str, error: anyhow::Error) -> anyhow::Er
         return problem.into();
     }
     Problem::Operation(format!(
-        "Could not list the CLIs on {}: {}\nName the CLI to start, such as 'facade start --machine {} codex'.",
+        "Could not list the CLIs on {}: {}\n  Tip: Specify a CLI to start, for example 'facade start --machine {} codex'.",
         quoted(machine),
         single_line(&service_words(&body.message)),
         single_line(machine)
@@ -424,13 +434,23 @@ pub(crate) fn start_failed(
         if body.data.reason == "configuration_invalid" {
             return settings(error);
         }
+        // LIFE-48: the session refusal has a one-line MCP body and separate Shell guidance.
+        if body.data.reason == "invalid_argument"
+            && body.message.contains(" does not report which session ")
+            && let Some((message, tip)) = body.message.split_once(". Use ")
+        {
+            return Problem::Operation(format!("{message}.\n  Tip: Use {tip}")).into();
+        }
         if body.data.reason == "invalid_argument" && body.message.starts_with("No CLI ") {
             let choices = detail::<Vec<String>>(body, "available_clis").unwrap_or_default();
             let on = machine.map_or_else(String::new, |name| format!(" on {}", single_line(name)));
             let help = if machine.is_some() {
-                format!("Add custom CLIs in facade.json{on} (default: ~/.facade/facade.json).")
+                format!(
+                    "Please add the custom CLI to facade.json{on} (default: ~/.facade/facade.json)."
+                )
             } else {
-                "Add custom CLIs in facade.json (run 'facade status' to locate it).".into()
+                "Please add the custom CLI to facade.json. Run 'facade status' to find the file."
+                    .into()
             };
             let choices = if choices.is_empty() {
                 String::new()
@@ -438,7 +458,7 @@ pub(crate) fn start_failed(
                 format!("\n{}", available_clis(&choices))
             };
             return Problem::Operation(format!(
-                "CLI {} is not configured{on}.{choices}\n{help}",
+                "CLI {} is not configured{on}.{choices}\n  Tip: {help}",
                 quoted(cli)
             ))
             .into();
@@ -455,7 +475,9 @@ pub(crate) fn start_failed(
     let reason = body.map(|body| body.data.reason.as_str());
     let (operation, detail) = match (branch, reason) {
         (Some(branch), Some(reason)) if is_worktree_failure(branch, reason, &diagnostic) => {
-            let detail = if diagnostic == format!("a branch named {branch} already exists") {
+            let detail = if diagnostic
+                == format!("Branch {branch} already exists; use a new branch name")
+            {
                 format!("Branch {} already exists.", quoted(branch))
             } else if let Some(folder) = diagnostic.strip_suffix(" is not in a Git repository") {
                 format!("{folder} is not a Git repository.")
@@ -479,34 +501,42 @@ pub(crate) fn start_failed(
 fn is_worktree_failure(branch: &str, reason: &str, diagnostic: &str) -> bool {
     reason == "worktree_failed"
         || (reason == "invalid_argument"
-            && (diagnostic == format!("a branch named {branch} already exists")
+            && (diagnostic == format!("Branch {branch} already exists; use a new branch name")
                 || diagnostic.ends_with(" is not in a Git repository")
                 || diagnostic.ends_with(" has no commits yet")
-                || diagnostic.starts_with("invalid branch name ")
-                || diagnostic.ends_with(" must name the new branch directly")))
+                || diagnostic.starts_with("Invalid branch name ")
+                || diagnostic.ends_with(" must be the literal name of the new branch")))
 }
 
 /// A start's program missing from the PATH, and where that PATH came from the login shell, which
 /// file to change.
 fn not_on_path(missing: ProgramNotOnPath) -> String {
     let program = single_line(&missing.program);
-    match missing.login_shell {
-        Some(hint) => format!("{program} was not found on PATH. {}", single_line(&hint)),
-        None => format!("{program} was not found on PATH."),
-    }
+    let Some(hint) = missing.login_shell else {
+        return format!("{program} was not found on PATH.");
+    };
+    // The advice ends with a tip line of its own, which stays a line.
+    let (fact, tip) = match hint.split_once(TIP_LINE) {
+        Some((fact, tip)) => (fact, format!("{TIP_LINE}{}", single_line(tip))),
+        None => (hint.as_str(), String::new()),
+    };
+    format!(
+        "{program} was not found on PATH. {}{tip}",
+        single_line(fact)
+    )
 }
 
 fn start_detail(diagnostic: &str) -> String {
     if let Some(folder) = diagnostic
-        .strip_prefix("the folder ")
+        .strip_prefix("The folder ")
         .and_then(|text| text.strip_suffix(" does not exist"))
     {
-        return format!("Working directory {} does not exist.", quoted(folder));
+        return format!("The working directory {} does not exist.", quoted(folder));
     }
     if let Some(text) = diagnostic.strip_suffix(" is not a program that can be run")
         && let Some((_, program)) = text.split_once(", and ")
     {
-        return format!("{program} was not found.");
+        return format!("{program} cannot be run.");
     }
     sentence(diagnostic)
 }
@@ -554,7 +584,7 @@ impl AgentCommand {
         let args = match self {
             Self::Rename => " review",
             Self::Send => " \"Check the build\"",
-            Self::Type => " --key Enter",
+            Self::Type => " -k Enter",
             _ => "",
         };
         format!("Example: facade {} {address}{args}", self.name())
@@ -616,8 +646,8 @@ fn agent_failure(
             })
             .collect();
         return Problem::Operation(format!(
-            "More than one saved session matches {}.\n{}\n\
-             Use a full session ID.\n{}",
+            "More than one saved session matches {}.\n{}\n  \
+             Tip: Use the full session ID.\n{}",
             quoted(input),
             candidate_rows(&rows),
             command.example(&sessions[0].id),
@@ -646,8 +676,8 @@ fn agent_failure(
             "matches"
         };
         return Problem::Operation(format!(
-            "More than one {active}agent or guest {selection} {}.\n{}\n\
-             Use an exact agent reference.\n{}",
+            "More than one {active}agent or guest {selection} {}.\n{}\n  \
+             Tip: Use the full agent address.\n{}",
             quoted(input),
             candidate_rows(&rows),
             command.example(&agents[0].address),
@@ -670,7 +700,7 @@ fn agent_failure(
             && number == agent.reference.agent_id
         {
             return Problem::Operation(format!(
-                "{} is stopping. Try again after the CLI exits.",
+                "{} is stopping.\n  Tip: Wait until the CLI exits, then try again.",
                 label(agent)
             ))
             .into();
@@ -736,9 +766,14 @@ fn agent_refusal(
     let address = &agent.address;
     let message = match (command, reason) {
         (AgentCommand::Attach, "ended") => {
+            // The resume step, where there is one, continues the same tip.
+            let resume = if agent.resumable {
+                format!(" {}", resume_step(address))
+            } else {
+                String::new()
+            };
             format!(
-                "{target} has stopped.\nRead its final screen with 'facade screen {address}'.{}",
-                resume_tip(address, agent.resumable)
+                "{target} has stopped.\n  Tip: Run 'facade screen {address}' to read its final terminal output.{resume}"
             )
         }
         (AgentCommand::Stop, "ended") => {
@@ -761,16 +796,16 @@ fn agent_refusal(
         }
         (AgentCommand::Type, "unsupported") if agent.kind == AgentKind::Guest => {
             format!(
-                "{target} is a guest and has no terminal.\nUse 'facade send {address} ...' instead."
+                "{target} is a guest and has no terminal.\n  Tip: Use 'facade send {address} ...' to send it a message."
             )
         }
         (AgentCommand::Attach, "unsupported") if agent.kind == AgentKind::Guest => {
             format!(
-                "{target} is a guest and has no terminal.\nUse 'facade send {address} ...' to exchange messages with it."
+                "{target} is a guest and has no terminal.\n  Tip: Use 'facade send {address} ...' to send it a message."
             )
         }
         (AgentCommand::Resume, "unsupported") if agent.kind == AgentKind::Guest => {
-            format!("{target} is a guest and cannot be resumed by Facade.")
+            format!("{target} is a guest and cannot be resumed by Facade Framework.")
         }
         (AgentCommand::Resume, _)
             if diagnostic.contains("session")
@@ -778,20 +813,22 @@ fn agent_refusal(
                     || diagnostic.contains("is already open in")) =>
         {
             format!(
-                "This session is already open in {target}.\nOpen it with 'facade attach {address}'."
+                "This session is already open in {target}.\n  Tip: Run 'facade attach {address}' to open its terminal."
             )
         }
         (AgentCommand::Resume, "unavailable" | "refused")
             if diagnostic.contains("is running or already resuming")
                 || diagnostic.contains("is already running") =>
         {
-            format!("{target} is already running.\nOpen it with 'facade attach {address}'.")
+            format!(
+                "{target} is already running.\n  Tip: Run 'facade attach {address}' to open its terminal."
+            )
         }
         (AgentCommand::Resume, "unavailable" | "unsupported")
             if !agent.resumable
                 && (diagnostic.contains("no recorded session")
                     || diagnostic.contains("no session to resume")
-                    || diagnostic.contains("no saved session")
+                    || diagnostic.contains("No saved session")
                     || diagnostic.contains("was not started by a CLI rule")
                     || diagnostic.contains("is a custom program")) =>
         {
@@ -826,19 +863,19 @@ pub(crate) fn stop_diagnostic(
             error.downcast_ref::<Problem>()
     {
         let follow_up = match *follow_up {
-            FIND_AGENT => Some("Run 'facade list' to check active agents."),
+            FIND_AGENT => Some("Run 'facade list' to check running agents and connected guests."),
             FIND_MACHINE => Some(CHECK_MACHINES),
             STOP_GUEST => None,
             other => Some(other),
         };
-        return (format!("error: {message}"), follow_up);
+        return (format!("Error: {message}"), follow_up);
     }
     (words(error), None)
 }
 
 fn stop_unconfirmed(agent: &AgentLabel) -> Problem {
     Problem::Operation(format!(
-        "Could not confirm that {} stopped. Check it with 'facade status {}'.",
+        "Could not confirm that {} stopped.\n  Tip: Run 'facade status {}' to check its state.",
         label(agent),
         agent.address,
     ))
@@ -858,12 +895,17 @@ fn stopped_send(agent: &str, address: &str, resumable: bool) -> Problem {
     ))
 }
 
+/// The tip line that says how to resume a stopped agent, where its session can be resumed.
 fn resume_tip(address: &str, resumable: bool) -> String {
     if resumable {
-        format!("\nResume it with 'facade resume {address}'.")
+        format!("\n  Tip: {}", resume_step(address))
     } else {
         String::new()
     }
+}
+
+fn resume_step(address: &str) -> String {
+    format!("Run 'facade resume {address}' to resume it.")
 }
 
 /// `machine_part` gives the address form of a machine ID, as the service writes it.
@@ -878,7 +920,7 @@ pub(crate) fn send_failed(
         let reason = body.data.reason.as_str();
         if reason == "invalid_argument" && body.message.contains("unknown field `wait_for`") {
             return Problem::Operation(format!(
-                "The Facade build handling this request refused the requested send mode. {}",
+                "The version of Facade Framework handling this request does not support the requested send mode. {}",
                 service_words(&body.message)
             ))
             .into();
@@ -902,7 +944,9 @@ pub(crate) fn send_failed(
                 format_message_address(&original.message_id, &machine)
             });
             let message = if reason == "reply_timeout" {
-                format!("No reply to {id} within {timeout} seconds. The message was delivered.")
+                format!(
+                    "No reply to {id} was received within {timeout} seconds. The message was delivered."
+                )
             } else {
                 format!("Could not check for a reply to {id}. The message was delivered.")
             };
@@ -926,7 +970,8 @@ pub(crate) fn send_failed(
         if receipt_unknown {
             let target = single_line(input);
             return Problem::Operation(format!(
-                "Could not confirm that Facade saved the message in {target}'s inbox."
+                "Could not confirm that the message was saved in {target}'s inbox.\n  \
+                 Tip: Confirm with the recipient before sending it again."
             ))
             .into();
         }
@@ -939,13 +984,13 @@ pub(crate) fn send_failed(
         };
         let words = ["facade", "screen", "--", input].map(str::to_owned);
         let check = match repair_command(&words) {
-            Ok(command) => format!("For a managed agent, check the terminal with '{command}'."),
-            Err(_) => "For a managed agent, run 'facade screen' with the same recipient.".into(),
+            Ok(command) => format!("For a managed agent, run '{command}' to check its terminal."),
+            Err(_) => "For a managed agent, run 'facade screen' with the same recipient to check its terminal.".into(),
         };
         return Problem::Operation(format!(
             "The send to {target} timed out while waiting for {awaited}.\n\
-             The message may never have been saved to the inbox, may still be queued, or may already have been delivered.\n\
-             {check} Confirm with the recipient before resending."
+             The message may not have been saved in the inbox, may still be queued, or may already have been delivered.\n  \
+             Tip: {check} Confirm with the recipient before sending it again."
         ))
         .into();
     }
@@ -957,7 +1002,7 @@ pub(crate) fn type_failed(input: &str, sequence: bool, error: anyhow::Error) -> 
         match body.data.reason.as_str() {
             "invalid_argument" if body.message.contains("unknown variant `sequence`") => {
                 return Problem::Operation(format!(
-                    "The Facade build handling this request refused ordered terminal input. {}",
+                    "The version of Facade Framework handling this request does not support ordered terminal input. {}",
                     service_words(&body.message)
                 ))
                 .into();
@@ -968,8 +1013,8 @@ pub(crate) fn type_failed(input: &str, sequence: bool, error: anyhow::Error) -> 
                 let target = agent.as_ref().map_or_else(|| single_line(input), label);
                 let address = single_line(agent.as_ref().map_or(input, |agent| &agent.address));
                 return Problem::Operation(format!(
-                    "Only part of the input reached {target}'s terminal.\n\
-                     Check the terminal with 'facade screen {address}' before typing it again."
+                    "Only part of the input reached {target}'s terminal.\n  \
+                     Tip: Run 'facade screen {address}' to check its terminal before typing it again."
                 ))
                 .into();
             }
@@ -992,9 +1037,10 @@ pub(crate) fn delivery_receipt(
     if delivery.status == DeliveryStatus::Success {
         return Ok(format!("Delivered {id} to {target}."));
     }
-    let open = format!("Open it with 'facade attach {address}'");
-    let check =
-        format!("Check the terminal with 'facade attach {address}' or 'facade screen {address}'");
+    let open = format!("Open its terminal with 'facade attach {address}'");
+    let check = format!(
+        "Check the recipient's terminal with 'facade attach {address}' or 'facade screen {address}'"
+    );
     let detail = match delivery.reason {
         Some(DeliveryFailure::Ended) => {
             return Err(stopped_send(
@@ -1007,27 +1053,27 @@ pub(crate) fn delivery_receipt(
             if facade_base::model::message::is_unconfirmed_submission(delivery) =>
         {
             return Err(Problem::Operation(format!(
-                "Could not confirm delivery of {id} to {target}.\n{}\n{check}.",
-                facade_base::model::message::UNCONFIRMED_SUBMISSION
+                "Could not confirm delivery of {id} to {target}.\n{}\n  Tip: {check} before sending it again.",
+                after_enter(delivery)
             )));
         }
         Some(DeliveryFailure::SubmissionUnconfirmed) => {
             return Err(Problem::Operation(format!(
-                "Could not confirm delivery of {id} to {target}.\n{check} before sending it again."
+                "Could not confirm delivery of {id} to {target}.\n  Tip: {check} before sending it again."
             )));
         }
         Some(DeliveryFailure::InputDraft) => {
             format!(
-                "Its terminal has an unfinished draft.\n{open}. Submit or clear the draft, then try again."
+                "Its terminal has an unfinished draft.\n  Tip: {open}. Submit or clear the draft, then try again."
             )
         }
         Some(DeliveryFailure::InputInteraction) => {
             format!(
-                "Its CLI is waiting on a menu, sign-in, or prompt.\n{open} to answer first, then try again."
+                "Its CLI is waiting for a menu selection, sign-in, or a response to a prompt.\n  Tip: {open} to respond, then try again."
             )
         }
         Some(DeliveryFailure::Unsupported) if recipient.is_some() => format!(
-            "Facade has no input rule configured for {}.\n{open} to type directly.",
+            "Facade Framework has no input rule configured for {}.\n  Tip: {open} to type directly.",
             quoted(recipient.expect("resolved recipient").cli.as_str()),
         ),
         Some(DeliveryFailure::Timeout)
@@ -1039,12 +1085,21 @@ pub(crate) fn delivery_receipt(
                 "The guest did not read its inbox before the delivery deadline.".into()
             }
         }
-        Some(DeliveryFailure::InputUnknown) => {
-            format!("Facade could not recognize its message input.\n{check}, then try again.")
-        }
+        // MSG-54: what Facade Framework saw completes the sentence.
+        Some(DeliveryFailure::InputUnknown) => match delivery.seen.and_then(DeliverySeen::words) {
+            Some(seen) => format!(
+                "Facade Framework could not recognize the recipient's message input: {seen}.\n  \
+                 Tip: {check}, then try again."
+            ),
+            None => format!(
+                "Facade Framework could not recognize the recipient's message input.\n  \
+                 Tip: {check}, then try again."
+            ),
+        },
         Some(DeliveryFailure::Timeout) => {
             format!(
-                "The delivery deadline passed before its terminal was ready.\n{check}, then try again."
+                "The delivery deadline passed before its terminal was ready.\n  \
+                 Tip: Check its terminal with 'facade attach {address}' or 'facade screen {address}', then try again."
             )
         }
         _ => sentence(&delivery.failure_words(&address)),
@@ -1052,6 +1107,20 @@ pub(crate) fn delivery_receipt(
     Err(Problem::Operation(format!(
         "Could not deliver {id} to {target}. {detail}"
     )))
+}
+
+/// What the input of an unconfirmed submission showed after Enter, where Facade Framework saw it
+/// (MSG-54).
+fn after_enter(delivery: &Delivery) -> &'static str {
+    match delivery.seen {
+        Some(DeliverySeen::LineBreak) => {
+            "The recipient's input showed a line break after Enter was pressed."
+        }
+        Some(DeliverySeen::DraftKept) => {
+            "The recipient's input still showed the message after Enter was pressed."
+        }
+        _ => facade_base::model::message::UNCONFIRMED_SUBMISSION,
+    }
 }
 
 /// Preserves Facade Framework's lookup diagnostic and adds a command where it can help.
@@ -1155,9 +1224,10 @@ fn machine_of(given: &str) -> &str {
 /// where a word needs escaping no quoting gives safely, its words one per line.
 pub(crate) fn repair_tip(words: &[String]) -> String {
     match repair_command(words) {
-        Ok(command) => format!("run '{command}'"),
+        Ok(command) => format!("Run '{command}'."),
         Err(words) => {
-            let mut tip = "run 'facade machine add' with these words, one per line:".to_string();
+            let mut tip =
+                "Run 'facade machine add' with these arguments, listed one per line:".to_string();
             for word in words {
                 tip.push_str("\n        ");
                 tip.push_str(&word);
@@ -1220,11 +1290,19 @@ fn settings(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// A service's message without the clause meant for models: "nothing was done".
+/// How a tip line begins.
+const TIP_LINE: &str = "\n  Tip: ";
+
+/// The clause a service adds for models when it refuses a request, in its words and in an older
+/// build's.
+const NOT_EXECUTED: [&str; 2] = ["the request was not executed", "nothing was done"];
+
+/// A service's message without the clause meant for models.
 pub(crate) fn service_words(message: &str) -> String {
     message
+        .replace("; the request was not executed. ", ". ")
         .split("; ")
-        .filter(|clause| *clause != "nothing was done")
+        .filter(|clause| !NOT_EXECUTED.contains(clause))
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -1247,12 +1325,12 @@ pub(crate) fn words(error: &anyhow::Error) -> String {
                     .iter()
                     .any(|candidate| !message.contains(candidate))
             {
-                format!("error: {message}\n  tip: choose {}", candidates.join(", "))
+                format!("Error: {message}\n  Tip: Choose {}.", candidates.join(", "))
             } else {
-                format!("error: {message}")
+                format!("Error: {message}")
             }
         }
-        None => format!("error: {error:#}"),
+        None => format!("Error: {error:#}"),
     }
 }
 
@@ -1281,7 +1359,7 @@ pub(crate) fn cause(error: &anyhow::Error) -> String {
 }
 
 /// The context of a failure to start OpenSSH for `machine add` or `connect`.
-pub(crate) const NO_OPENSSH: &str = "could not start OpenSSH";
+pub(crate) const NO_OPENSSH: &str = "Could not start OpenSSH";
 
 /// Why SSH failed where it said nothing: its exit code, where it has one.
 pub(crate) fn ssh_exit(code: Option<i32>) -> String {
@@ -1312,16 +1390,22 @@ pub(crate) enum ServeFailure {
 impl fmt::Display for ServeFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::RelativeHome => f.write_str("the Facade home must be an absolute path"),
-            Self::NotMachineHello => {
-                f.write_str("machine serve requires a machine hello as its first frame")
+            Self::RelativeHome => {
+                f.write_str("The Facade Framework data folder path must be absolute.")
             }
-            Self::NoHelloAnswer => f.write_str("the daemon did not answer the machine hello"),
+            Self::NotMachineHello => f.write_str(
+                "'facade machine serve' requires a machine hello message as its first frame.",
+            ),
+            Self::NoHelloAnswer => {
+                f.write_str("The daemon did not respond to the machine hello message.")
+            }
             Self::InvalidHelloAnswer => {
-                f.write_str("the daemon returned an invalid machine hello response")
+                f.write_str("The daemon returned an invalid response to the machine hello message.")
             }
-            Self::NoSession => f.write_str("the daemon did not open a machine session"),
-            Self::Socket { path, why } => write!(f, "cannot connect to {}: {why}", path.display()),
+            Self::NoSession => f.write_str("The daemon did not open a machine session."),
+            Self::Socket { path, why } => {
+                write!(f, "Could not connect to {}: {why}", path.display())
+            }
         }
     }
 }
@@ -1336,7 +1420,7 @@ pub(crate) fn serve_copy_ended(to_daemon: bool, error: &io::Error) -> String {
         "daemon output to SSH"
     };
     format!(
-        "facade: machine serve {direction} ended with {:?} ({error})",
+        "Error: 'facade machine serve' stopped forwarding {direction}: {:?} ({error})",
         error.kind()
     )
 }
@@ -1346,35 +1430,50 @@ pub(crate) fn serve_copy_ended(to_daemon: bool, error: &io::Error) -> String {
 pub(crate) fn keeper_exited(line: Option<&str>) -> String {
     match line {
         Some(line) => {
-            format!("the Facade keeper exited before it started, saying: {line}")
+            format!(
+                "The Facade Framework keeper exited before it was ready; its last log entry was: {line}"
+            )
         }
-        None => "the Facade keeper exited before it started and logged nothing".to_string(),
+        None => "The Facade Framework keeper exited before it was ready and wrote no log entries"
+            .to_string(),
     }
+}
+
+/// The warning where the account's desktop session could not start Facade Framework and this login
+/// started it instead (NET-56), with `why` in the sentence.
+pub(crate) fn desktop_start_failed(why: &str) -> String {
+    format!(
+        "Warning: Facade Framework started in this SSH session, not in the Windows desktop \
+         session, because {}.\n  Tip: After Facade Framework's agents on this machine end, open a \
+         terminal on the Windows desktop using the same account as this SSH session, then run \
+         'facade status'.",
+        why.trim_end_matches('.')
+    )
 }
 
 /// Why Facade Framework could not be reached in `seconds`: a daemon that runs but is not ready, or none.
 pub(crate) fn daemon_slow(daemon_runs: bool, seconds: u64) -> String {
     if daemon_runs {
-        "Facade is still starting".to_string()
+        "Facade Framework is still starting".to_string()
     } else {
-        format!("the Facade daemon did not start within {seconds} seconds")
+        format!("The Facade Framework service did not start within {seconds} seconds")
     }
 }
 
 /// `why`, with the log that says more, as `facade daemon --detach` prints it.
 pub(crate) fn see_log(why: &str, log: &Path) -> String {
-    format!("{why}; see {}", log.display())
+    format!("{why}\n  Tip: Check {} for details.", log.display())
 }
 
 /// The context of a takeover after which this build's daemon did not respond in `seconds`.
 pub(crate) fn takeover_silent(ours: &str, seconds: u64) -> String {
-    format!("Facade Framework {ours} did not respond within {seconds} seconds of taking over")
+    format!("Facade Framework {ours} did not respond within {seconds} seconds after taking over")
 }
 
 /// Why this build could not take over from the running Facade Framework.
 pub(crate) fn takeover_refused(ours: &str, theirs: &str, error: &anyhow::Error) -> String {
     format!(
-        "could not upgrade Facade Framework {theirs} to {ours}: {}",
+        "Could not update Facade Framework from {theirs} to {ours}: {}",
         cause(error)
     )
 }
@@ -1390,9 +1489,9 @@ pub(crate) fn took_over(
 ) -> String {
     if hidden {
         return format!(
-            "facade: Facade Framework {ours} took over from {from}. {agents} kept running ({:.1} s)",
+            "Note: Facade Framework {ours} took over from {from}. {agents} kept running ({:.1} s).",
             took.as_secs_f64()
         );
     }
-    format!("note: upgraded Facade Framework {from} to {ours}. {agents} kept running")
+    format!("Note: Updated Facade Framework from {from} to {ours}. {agents} kept running.")
 }

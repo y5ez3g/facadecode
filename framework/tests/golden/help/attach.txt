@@ -1,7 +1,9 @@
-Open a running managed agent's terminal.
+Open a running agent's terminal.
 
-Streams the agent's live terminal here so you can watch or type directly.
-Active viewers share the smallest open terminal size and resize together.
+You can watch the output and type directly in this terminal. Attached
+terminals share a screen size, using the smallest width and height
+among them. The size updates when an attached terminal is resized.
+
 Press Ctrl+] to detach and leave the agent running in the background.
 
 Usage: facade attach <AGENT>
@@ -11,7 +13,7 @@ Examples
   facade attach a5@laptop
 
 Arguments
-  <AGENT>  Running managed agent reference, agent ID, or unique name
+  <AGENT>  Running agent address, ID, or unique name
 
 Options
   -h, --help  Show help

@@ -192,6 +192,17 @@ fn keeper_v1_native_fixture() {
     assert_eq!(error_reason(&duplicate), "invalid_argument", "{duplicate}");
     assert!(resource.is_none());
 
+    let (unknown, resource) = wire.request("unknown", json!({}), None);
+    assert_eq!(
+        unknown["error"],
+        json!({
+            "code": -32601,
+            "message": "Unknown method unknown; keeper protocol methods: hello, call",
+            "data": { "reason": "invalid_argument" },
+        })
+    );
+    assert!(resource.is_none());
+
     let program = home.command(&test_binaries().fakecli);
     let env: BTreeMap<_, _> = program
         .get_envs()
@@ -579,8 +590,9 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
     );
     let inspected = home.run_facade_ok(&["status", "w2"]);
     assert!(
-        inspected.lines().any(|line| line.starts_with("State ")
-            && line[5..].trim() == "Ended (stopped by Facade Framework)"),
+        inspected.lines().any(
+            |line| line.starts_with("State ") && line[5..].trim() == "Ended (stopped by Shell)"
+        ),
         "the record retains the stop: {inspected}"
     );
     println!(
@@ -593,6 +605,70 @@ fn a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal() {
             "cli": agent.process, "stopped_cli": stopped.process,
             "watch": watch, "submissions": submissions, "exit": exit,
         })
+    );
+}
+
+/// START-66: on macOS the keeper runs from the home's fixed file as its own responsible process,
+/// and the daemon and every CLI answer to it. So does the keeper the daemon starts after one ends.
+#[cfg(target_os = "macos")]
+#[test]
+fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
+    use facade_base::responsibility::responsible_for;
+    let home = TestHome::new("ownresponsible");
+    // The copies a release installs, not the links tests otherwise ask for, so that the keeper's
+    // file is the fixed one itself.
+    let output = home
+        .command(&test_binaries().facade)
+        .env_remove("FACADE_TEST_LINK_PROGRAMS")
+        .args(["start", "-d", "--name", "w1", "fake"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}\n{}",
+        stderr(&output),
+        home.keeper_log(),
+        home.daemon_log()
+    );
+    let agent = home.started_agent(&stdout(&output));
+    let fixed = home.path.join("framework/bin/.keeper/facade");
+    let fixed = fixed.canonicalize().expect("the keeper's fixed file");
+    let file_of = |pid: i32| {
+        facade_base::unix_process::executable(&process_identity(pid))
+            .unwrap()
+            .expect("a running process")
+    };
+    let keeper = home.lock_record("keeper").expect("a running keeper").0;
+    let daemon = home.lock_record("daemon").expect("a running daemon").0;
+    assert_eq!(file_of(keeper), fixed);
+    for (role, pid) in [("keeper", keeper), ("daemon", daemon), ("CLI", agent.pid)] {
+        assert_eq!(
+            responsible_for(pid as u32),
+            Some(keeper as u32),
+            "the {role}'s responsible process"
+        );
+    }
+    kill_process(keeper);
+    let mut replacement = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            replacement = home
+                .lock_record("keeper")
+                .map(|record| record.0)
+                .filter(|&pid| pid != keeper);
+            replacement.is_some()
+        }),
+        "no replacement keeper: {}",
+        home.daemon_log()
+    );
+    let replacement = replacement.unwrap();
+    assert_eq!(file_of(replacement), fixed);
+    assert_eq!(
+        responsible_for(replacement as u32),
+        Some(replacement as u32),
+        "{}",
+        home.daemon_log()
     );
 }
 
@@ -821,7 +897,7 @@ fn an_explicit_start_refusal_preserves_every_other_pipelined_start() {
     #[cfg(windows)]
     std::fs::write(&invalid, "not an executable").unwrap();
     home.add_custom_cli("invalid-program", &invalid);
-    let start_error = format!("could not start {}", invalid.display());
+    let start_error = format!("Could not start {}", invalid.display());
     let requests: Vec<_> = (0..30)
         .map(|n| {
             let good = n % 5 != 0;

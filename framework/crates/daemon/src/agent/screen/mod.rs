@@ -57,6 +57,8 @@ pub(crate) struct ScreenLog {
     published: u64,
     file: Option<File>,
     log_bytes: u64,
+    /// Records in the current screen log, so that the latest is that number.
+    records: u64,
     pending: Option<Arc<Checkpoint>>,
     writer: Option<JoinHandle<io::Result<Cleanup>>>,
     output_since_capture: u64,
@@ -82,6 +84,7 @@ impl ScreenLog {
             published: generation,
             file,
             log_bytes,
+            records: 0,
             pending: None,
             writer: None,
             output_since_capture: 0,
@@ -187,6 +190,7 @@ impl ScreenLog {
             Ok((handle, bytes)) => {
                 self.file = Some(handle);
                 self.log_bytes = bytes;
+                self.records = 0;
                 self.generation = next;
                 self.follows_gap = gap;
                 self.pending = Some(Arc::new(captured));
@@ -224,7 +228,10 @@ impl ScreenLog {
                 .map_err(|e| format!("could not write screen log {}: {e}", self.generation))
         };
         match result {
-            Ok(()) => self.log_bytes = length,
+            Ok(()) => {
+                self.log_bytes = length;
+                self.records += 1;
+            }
             Err(message) => {
                 self.seal();
                 self.log_failure(&message);
@@ -234,6 +241,11 @@ impl ScreenLog {
     fn seal(&mut self) {
         self.file.take();
         self.output_since_capture = 0;
+    }
+    /// The current screen log's number and its latest record's: where to look for what the screen
+    /// showed last.
+    fn place(&self) -> (u64, u64) {
+        (self.generation, self.records)
     }
     fn log_failure(&mut self, detail: &str) {
         let sealed = self.file.is_none();
@@ -408,6 +420,10 @@ impl LoggedScreen {
             admission: None,
             optional_checkpoints: true,
         }
+    }
+    /// The current screen log's number and its latest record's, while the screen keeps a log.
+    pub(crate) fn log_place(&self) -> Option<(u64, u64)> {
+        self.log.as_ref().map(ScreenLog::place)
     }
     /// The terminal colors for the screen's query replies.
     pub(crate) fn colors(&self) -> TerminalColors {

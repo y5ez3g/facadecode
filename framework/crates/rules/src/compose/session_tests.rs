@@ -82,6 +82,7 @@ fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_word
         files: Vec::new(),
         plugin: Vec::new(),
         project_entry: None,
+        session_entry: None,
         tools: Tools::NotInjected,
         tools_config: None,
         launch_notes: vec!["Added --no-daemon.".into()],
@@ -444,11 +445,7 @@ fn start_and_resume_describe_the_native_effects_of_launch_overrides() {
                 "Pi may still check configured extension packages for updates",
                 unattended,
             ),
-            (
-                "omp",
-                "marketplace plugin updates for this unattended launch",
-                unattended,
-            ),
+            ("omp", "marketplace plugin updates for this run", unattended),
             ("kiro-cli", "migrate existing V2 agent profiles", true),
         ] {
             let rule = rule(cli);
@@ -1113,6 +1110,22 @@ fn a_grok_start_picks_its_session_id() {
     assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
     assert!(first.captures);
     assert_eq!(
+        first.session_entry,
+        crate::session_project_entry("grok", report.facade)
+    );
+    let resumed = resume_managed_launch_command(
+        rule("grok"),
+        &id,
+        &[],
+        Some(&report),
+        None,
+        &BTreeMap::new(),
+        PERSON,
+    )
+    .unwrap();
+    assert!(resumed.captures);
+    assert_eq!(resumed.session_entry, first.session_entry);
+    assert_eq!(
         first.command,
         words(&[
             "grok",
@@ -1129,12 +1142,13 @@ fn a_grok_start_picks_its_session_id() {
         first
             .launch_notes
             .iter()
-            .any(|note| note.contains("an ID Facade picked")),
+            .any(|note| note.contains("an ID assigned by Facade Framework")),
         "{:?}",
         first.launch_notes
     );
     assert_ne!(start(Some(&report)).new_session, Some(id));
     let unreported = start(None);
+    assert!(unreported.session_entry.is_none());
     assert_eq!(unreported.new_session, None);
     assert!(!unreported.command.iter().any(|arg| arg == "-s"));
 }
@@ -1171,4 +1185,137 @@ fn grok_yolo_approves_every_tool_and_trusts_only_unattended() {
             unattended
         );
     }
+}
+
+/// START-64: a resume leaves out of the saved words the session they chose, as an earlier version
+/// saved them, and names the recorded session once, with the rule's resume arguments.
+#[test]
+fn a_resume_leaves_out_the_session_the_saved_words_chose() {
+    let chosen = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let session = "96da4482-2bae-4a45-b193-a5664c19826b";
+    for (cli, saved, resume, kept) in [
+        (
+            "codex",
+            &["-m", "gpt-5", "resume", chosen][..],
+            &["resume", session][..],
+            &["-m", "gpt-5"][..],
+        ),
+        (
+            "claude",
+            &["--resume", chosen, "--fork-session"],
+            &["--resume", session],
+            &[],
+        ),
+        ("kiro-cli", &["--resume"], &["--resume-id", session], &[]),
+    ] {
+        let launch = resume_managed_launch_command(
+            rule(cli),
+            session,
+            &words(saved),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        let command = &launch.command;
+        assert_eq!(
+            &command[1..=resume.len()],
+            words(resume).as_slice(),
+            "{command:?}"
+        );
+        assert_eq!(
+            command.iter().filter(|word| *word == resume[0]).count(),
+            1,
+            "{command:?}"
+        );
+        assert!(!command.iter().any(|word| word == chosen), "{command:?}");
+        assert!(
+            kept.is_empty() || command.windows(kept.len()).any(|at| at == kept),
+            "{command:?}"
+        );
+    }
+}
+
+/// START-64: each CLI gets its start prompt at the start, in the form its rule's `session.prompt`
+/// says, and a resume leaves it out, also from saved words that still hold it, as an earlier
+/// version saved them.
+#[test]
+fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
+    use crate::args::PromptWords;
+    let prompt = "Fix the bug";
+    let session = "96da4482-2bae-4a45-b193-a5664c19826b";
+    for rule in crate::rules()
+        .unwrap()
+        .iter()
+        .filter(|rule| rule.cli != "fake")
+    {
+        let given = match rule.session.prompt.words {
+            PromptWords::All => words(&[prompt]),
+            PromptWords::AfterEnd => words(&["--", prompt]),
+            PromptWords::None => words(&[rule.session.prompt.options[0].as_str(), prompt]),
+        };
+        let start = start_managed_launch_command(
+            rule,
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        let cli = &rule.cli;
+        assert!(
+            start.command.iter().any(|word| word == prompt),
+            "{cli}: {:?}",
+            start.command
+        );
+        assert!(rule.replayable(&given).is_empty(), "{cli}");
+        let resume = resume_managed_launch_command(
+            rule,
+            session,
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        assert!(
+            !resume.command.iter().any(|word| word.contains(prompt)),
+            "{cli}: {:?}",
+            resume.command
+        );
+    }
+}
+
+/// LIFE-48: a Grok Build start whose words name its session passes no `-s` of Facade Framework's
+/// and records that session; words that name none get a new one.
+#[test]
+fn a_grok_start_records_the_session_its_words_name() {
+    let id = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let start = |given: &[&str]| {
+        start_managed_launch_command(
+            rule("grok"),
+            &words(given),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+    };
+    for given in [
+        &["--resume", id][..],
+        &["-r", id, "--restore-code"],
+        &["--session-id", id],
+        &["-s", id],
+    ] {
+        let launch = start(given);
+        assert_eq!(launch.new_session.as_deref(), Some(id), "{given:?}");
+        assert!(launch.captures);
+        let own = launch.command.iter().filter(|word| *word == "-s").count();
+        assert_eq!(own, usize::from(given[0] == "-s"), "{:?}", launch.command);
+    }
+    let fresh = start(&["fix it"]);
+    assert_ne!(fresh.new_session.as_deref(), Some(id));
+    assert!(fresh.command.iter().any(|word| word == "-s"));
 }

@@ -193,7 +193,7 @@ fn requests_require_hello_and_reject_unknown_methods_operations_and_topics() {
     assert!(
         unknown["error"]["message"]
             .as_str()
-            .is_some_and(|m| m.contains("hello, call, watch, unwatch, and cancel")),
+            .is_some_and(|m| m.contains("hello, call, watch, unwatch, cancel")),
         "{unknown}"
     );
 }

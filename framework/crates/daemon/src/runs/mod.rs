@@ -28,7 +28,7 @@ use facade_base::api_v1::{
     keeper::{HeldAgent, StartArgs},
 };
 use facade_base::instructions::{self, ManagedRun};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::programs::Held;
@@ -57,16 +57,17 @@ pub(crate) struct RunExit {
     /// The agent's number for the run that ended.
     pub(crate) run: u64,
     pub(crate) exit: ProcessExit,
-    /// Facade Framework stopped the run.
+    /// A stop ended the run.
     pub(crate) stopped: bool,
-    pub(crate) stopped_by: Option<AgentRef>,
+    /// Who asked for the stop, where known (LIFE-15).
+    pub(crate) stopped_by: Option<Stopper>,
 }
 
 /// A keeper acknowledgment tied to the exact run the daemon asked it to stop.
 pub(crate) struct StopAccepted {
     pub(crate) id: String,
     pub(crate) run: u64,
-    pub(crate) caller: Option<AgentRef>,
+    pub(crate) caller: Option<Stopper>,
     /// An older Keeper acknowledges its stop on the link only. Save that positive evidence.
     pub(crate) save_creator_stop: Option<ProcessIdentity>,
 }
@@ -105,6 +106,8 @@ pub(crate) struct RunRequest<'a> {
     pub(crate) plain_program: &'a str,
     /// The environment the settings give the CLI; Facade Framework's variables go on top.
     pub(crate) inherited: BTreeMap<String, String>,
+    /// The variables its CLI entry's `env` sets or removes in `inherited` (SET-10).
+    pub(crate) entry_variables: Vec<String>,
     pub(crate) cwd: &'a str,
     pub(crate) policy: LaunchPolicy<'a>,
     /// The session the command line continues: a resume's, or a start's that continues one. None
@@ -132,6 +135,7 @@ pub(crate) struct PreparedRun {
     pub(crate) files: RunFiles,
     /// The `facade` server the runs in the run's folder share in a project MCP file.
     pub(crate) project_entry: Option<facade_rules::ProjectEntry>,
+    pub(crate) session_entry: Option<facade_rules::ProjectEntry>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
@@ -290,6 +294,11 @@ impl Runs {
                 }
             }
         }
+        if let Some(entry) = &prepared.session_entry {
+            // LIFE-48: a hook conflict never removes the independent MCP entry or launch ID.
+            let cwd = Path::new(&prepared.launch.folder);
+            crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry));
+        }
         let (command, cwd) = prepared.launch.clone().into_words();
         let args = StartArgs {
             agent_id: id.to_string(),
@@ -346,7 +355,7 @@ impl Runs {
         &self,
         id: &str,
         run: u64,
-        caller: Option<AgentRef>,
+        caller: Option<Stopper>,
         by_creator: bool,
     ) -> Result<bool, ErrorBody> {
         self.link.stop(id, run, caller, by_creator).await
@@ -548,7 +557,7 @@ impl Runs {
         rule: Option<&str>,
         cwd: &Path,
         exits: ExitSink,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let running = exit.is_none();
         self.link

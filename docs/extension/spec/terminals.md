@@ -230,6 +230,17 @@ reports, 1000's among them, stops the drag in progress. Claude Code's repeated s
 that starts a selection. Facade Extension follows the tab's mouse from what was written to it since it opened or was
 drawn anew; `ESC c` sets it back to the default. Once it cannot follow, it leaves nothing out until the next reset.
 
+### Erasing the display
+
+The editor's terminal erases the whole display (`CSI 2 J`) by scrolling its rows, down to the last one with text, into
+its history; Facade Framework's screen erases them in place. Kiro erases the display and draws its whole screen again
+after each resize, so each resize left the screen before it in the tab's history. Facade Extension writes each such
+erase to the tab as an erase above the cursor and then below it, which clears the same cells in the same colors and
+keeps the cursor, its saved position, the modes and the history (TAB-45). It reads the output as the editor's terminal
+does, so an erase that ends an OSC, DCS or APC string is rewritten too, and ends the string as before. The erase of the
+history (`CSI 3 J`) and the selective erase (`CSI ? 2 J`) reach the tab as they come. Facade Framework's screen, its log
+and its other viewers keep the CLI's own bytes.
+
 ### Opening is an Attach
 
 | Step | What Facade Extension does |
@@ -366,6 +377,7 @@ The dialog is modal, titled `Install the 'facade' command in PATH?`, with the bu
 - You rename `Bolt`'s tab to `Reviewer`. The agent is renamed, and its card says `Reviewer`.
 - You select text in Claude Code's tab while it starts reading your input again. The selection follows the pointer:
   Claude Code's repeated mouse settings never reached the tab.
+- You widen Kiro's tab. Kiro draws its screen again, and scrolling up shows no earlier copy of it.
 - Your laptop sleeps with `api`'s tab open. You see `Connection lost. Reconnecting… Keys typed while disconnected are
   not sent.` at its bottom. When the connection is back, the tab redraws and the line is gone.
 - You pin `Bolt` from its card while its tab is behind your file in group 2. The tab comes to the front of group 2 with
@@ -474,6 +486,7 @@ The dialog is modal, titled `Install the 'facade' command in PATH?`, with the bu
 | TAB-42 | WHEN a window activates on Facade Framework, THE extension MUST set `facade.facadeCommandMissing` true IF no `facade` (with a `PATHEXT` extension on Windows) is in a folder of the PATH its terminals start with AND what Install writes is not in place: the line in one of its startup files, or on Windows `framework/bin` in the stored user PATH. | `extension/src/host/framework/environment.ts` `FacadeCommand.check`, `FacadeCommand.onTerminalPath`, `FacadeCommand.installed` | `extension/src/test/installCommand.test.ts` `Linux: offered while the command is missing…`, `not offered where facade is already on the terminals' PATH` | implemented |
 | TAB-43 | WHEN the person runs Install 'facade' Command in PATH, THE extension MUST first show the modal `Install the 'facade' command in PATH?` with the button `Install` and the detail `This will add {0} to PATH in {1}. Open a new terminal to use 'facade'.`, the folder and `~/.zshrc` for zsh, else `~/.profile, ~/.bashrc`, or on Windows `This will add {0} to your user PATH. Restart VS Code to use 'facade'.`, and MUST change nothing without `Install`. | `extension/src/host/framework/environment.ts` `FacadeCommand.installFacadeCommand`, `FacadeCommand.startupFiles` | `extension/src/test/installCommand.test.ts` `Linux: offered while the command is missing…`, `macOS with zsh: the line goes to ~/.zshrc alone` | implemented |
 | TAB-44 | WHEN the person chooses `Install`, THE extension MUST append `export PATH='<folder>':"$PATH"` to each startup file that lacks the line, or on Windows append the folder to the stored user PATH through `powershell.exe`, the folder only in the environment, keeping the other entries unexpanded, and announce the change; on success it MUST set `facade.facadeCommandMissing` false and say nothing; IF it fails, THEN it MUST say `Facade Code could not install the 'facade' command in PATH: {0}. Please resolve the issue and try again.` and keep the command. | `extension/src/host/framework/environment.ts` `FacadeCommand.installFacadeCommand`, `FacadeCommand.exportLine`, `ADD_TO_USER_PATH`, `FacadeCommand.publish` | `extension/src/test/installCommand.test.ts` `Linux: offered while the command is missing…`, `Windows: the folder is appended to the stored user PATH through powershell.exe…`, `a failure says why and keeps the entry` | implemented |
+| TAB-45 | WHEN output for an agent's tab holds a control sequence that the editor's terminal reads as `ED` with first parameter 2, with no prefix and no intermediate, from ESC [ or C1 CSI wherever it starts, THE extension MUST write in its place that ESC [ or C1 CSI, the controls inside the sequence in their order, then `1J` and `ESC [ J`; it MUST write every other sequence, `CSI 3 J` and `CSI ? 2 J` among them, as it comes, MUST hold the parameters of a sequence that could still be such an erase, and nothing else, until its final byte, in the next write if it is cut off, dropping them when the tab opens, closes or is drawn anew, and IF they are more than 256 characters, THEN MUST write them as they come. | `extension/src/base/displayErases.ts` `DisplayErases.shown`, `DisplayErases.reset`, `IN_PLACE_ERASE`; `extension/src/host/terminal/agentPty.ts` `AgentPty.show`, `AgentPty.draw`, `AgentPty.open`, `AgentPty.close` | `extension/src/test/displayErases.test.ts` `Kiro's redraw after a resize leaves one frame and no old one in the history…` and the rest of its suite; `extension/src/test/agentPty.test.ts` `a full display erase its CLI writes reaches the terminal as an erase in place…` | implemented |
 
 ### Invariants
 
@@ -493,7 +506,7 @@ The dialog is modal, titled `Install the 'facade' command in PATH?`, with the bu
 | --- | --- | --- | --- |
 | Where tabs open, hiding, identity, copies | `extension/src/host/terminal/agentTerminals.ts` `AgentTerminals`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals`; `extension/src/host/framework/agents.ts` `FrameworkAgents.attach`, `FrameworkAgents.render` | `npm run compile`, `npm test` (`frameworkTerminals.test.ts`, `host.frameworkAgentPins.test.ts`) | This file; WIN-35 for the Window Component's registrations |
 | Titles, icons, renames, the spinner | `extension/src/host/terminal/agentPty.ts` `AgentPty.tabName`, `AgentPty.shown`, `AgentPty.spin`; `extension/src/base/tabSpinner.ts`; `extension/src/host/framework/agents.ts` `busy`; `extension/src/ui/presentation.ts` `cliTerminalIcon`; `extension/src/host/framework/settings.ts` `entryIcon` | `npm test` (`entryIcons.test.ts`, `catalog.test.ts`, `host.frameworkAgentSpin.test.ts`) | This file; VIEW-16 for the icons; VIEW-23 for the dot the spinner follows |
-| Keys, mouse, terminal answers | `extension/src/host/terminal/agentPty.ts` `AgentPty.handleInput`, `AgentPty.show`; `extension/src/base/mouseReports.ts`; `extension/src/base/mouseModes.ts`; `extension/src/base/terminalReplies.ts` | `npm test` (`mouseReports.test.ts`, `mouseModes.test.ts`, `agentPty.test.ts`) | This file |
+| Keys, mouse, terminal answers, display erases | `extension/src/host/terminal/agentPty.ts` `AgentPty.handleInput`, `AgentPty.show`; `extension/src/base/mouseReports.ts`; `extension/src/base/mouseModes.ts`; `extension/src/base/displayErases.ts`; `extension/src/base/terminalReplies.ts` | `npm test` (`mouseReports.test.ts`, `mouseModes.test.ts`, `displayErases.test.ts`, `agentPty.test.ts`) | This file |
 | The Attach, colors, failure words | `extension/src/host/framework/terminals.ts`; `extension/src/host/terminal/terminalColours.ts`; `extension/src/host/framework/agents.ts` `openFailure` | `npm test` (`frameworkTerminals.test.ts`) | This file; CALL-5 for the operations |
 | Pin marks and the pinned tabs after a reload | `extension/src/host/terminal/agentTerminals.ts` `markOne`, `giveBack`, `refront`, `markOpened`, `turnsOver`; `extension/src/host/framework/agents.ts` `restorePins`, `setPinned`, `tabPinned`, `markedTabClosed` | `npm test` (`host.frameworkAgentPins.test.ts`, `host.frameworkPinRestore.test.ts`); `FACADE_IT_ONLY=pins npm run test:integration`; `FACADE_IT_ONLY=probe` for focus evidence | This file; AGENT-17 and AGENT-23 for the Pin |
 | The environment and Install | `extension/src/base/terminalEnvironment.ts`; `extension/src/host/terminals.ts`; `extension/src/host/framework/environment.ts` | `npm test` (`terminalEnvironment.test.ts`, `installCommand.test.ts`) | This file; CMD-9 for the context key |
@@ -521,6 +534,14 @@ Run the commands from `extension/`. A change to a rule's behavior renames the te
 - The tab's icon is looked up in this machine's settings file by the agent's CLI name, also for an agent on another
   machine.
 - Test titles still cite the rules of the earlier documents that this one replaces; the rename gives them their TAB-n.
+- The rewritten erase (TAB-45) differs from the editor's own erase in place in three ways, in VS Code 1.149's terminal
+  (xterm.js 6.1.0-beta.337). With the cursor in the last column, that terminal's `CSI 1 J` clears the wrap flag of
+  buffer line y + 1 counted from the oldest history line, y being the cursor's row: with a longer history, a history
+  line loses its wrap, and a later resize or copy splits it. A marker on the cursor line stays, such as the one xterm.js
+  keeps for a hyperlink (OSC 8), until the line leaves the history. And the marks of the person's Enter that Scroll to
+  Previous Command and Scroll to Next Command go through stay listed, which the editor drops on `CSI 2 J` or `CSI 3 J`,
+  so the first Scroll to Previous Command after the erase can go to an erased line or the top of the history. Right
+  after `CSI 3 J`, as Kiro writes it, the history is empty and the editor drops those marks itself.
 
 ### Inconsistencies and open questions
 

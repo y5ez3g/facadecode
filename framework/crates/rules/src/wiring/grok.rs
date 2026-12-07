@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::config_files::{claude_json_servers, home, project_folders, read_config};
 use super::project_entry::{EntryFormat, ProjectEntry};
@@ -32,6 +32,27 @@ pub(super) fn project_entry(program: &str) -> ProjectEntry {
     ProjectEntry::shared(PROJECT_ENTRY_FILE, EntryFormat::Toml, program, |server| {
         server
     })
+}
+
+/// LIFE-48: one native hook shared by the runs in the project. Its command holds no run identity;
+/// the hook verifies the closest CLI process before resolving the current run's session file.
+pub(super) fn session_entry(facade: &str) -> ProjectEntry {
+    let command = crate::formats::facade_hook(
+        "grok",
+        facade,
+        "session-start",
+        &[
+            crate::formats::HookArg::Word("--cli"),
+            crate::formats::HookArg::Word("grok"),
+        ],
+        [],
+    );
+    ProjectEntry::session_hook(
+        ".grok/hooks/facade.json",
+        json!({ "hooks": { "SessionStart": [{ "hooks": [{
+            "type": "command", "command": command,
+        }] }] } }),
+    )
 }
 
 /// Facade Framework's tools for a Grok Build run: the shared entry, where the project's file can
@@ -137,7 +158,10 @@ mod tests {
         let why = tools(&server, Some("run-token"), &environment)
             .map(|_| ())
             .unwrap_err();
-        assert!(why.contains("not Facade's"), "{why}");
+        assert!(
+            why.contains("does not match this Facade Framework installation"),
+            "{why}"
+        );
         assert_eq!(
             std::fs::read_to_string(cwd.join(PROJECT_ENTRY_FILE)).unwrap(),
             theirs

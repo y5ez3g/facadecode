@@ -94,8 +94,8 @@ fn each_launch_reads_yolo_from_the_settings_file_and_keeps_it_for_its_run() {
     let yolo = |agent: &str| {
         status_field(&home.run_facade_ok(&["status", agent]), "YOLO").map(str::to_string)
     };
-    assert_eq!(yolo("after-restart").as_deref(), Some("off"));
-    assert_eq!(yolo("on").as_deref(), Some("on"));
+    assert_eq!(yolo("after-restart").as_deref(), Some("Off"));
+    assert_eq!(yolo("on").as_deref(), Some("On"));
 }
 
 /// A settings file Facade Framework cannot read as it must refuses every start that uses what is wrong:
@@ -111,7 +111,7 @@ fn a_settings_file_that_cannot_be_read_refuses_every_start() {
     settings(&home, "{\n  \"yolo\": \"false\",\n  \"colour\": 1\n}");
     let said = format!(
         "{file}:2:3: yolo must be true or false; received \"false\"; {file}:3:3: \"colour\" is not a \
-         Facade setting; the settings are yolo, names and clis"
+         Facade Framework setting. Valid keys: yolo, names, clis and $schema"
     );
     let mut command = home.command(&test_binaries().facade);
     let refused = command
@@ -260,8 +260,8 @@ fn a_run_with_yolo_off_starts_its_children_with_yolo_off() {
     .unwrap();
     assert!(
         notes.iter().any(|note| note
-            == "Kept YOLO off for this run, though this machine's setting is on, because the \
-                agent that started it has YOLO off."),
+            == "YOLO is off for this run because the agent that started it has YOLO off, \
+                overriding this machine's setting."),
         "{notes:?}"
     );
     let bea_init = McpTestClient::open(&home, bea_id).initialized();
@@ -973,8 +973,7 @@ fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
     assert_eq!(key(&keys, "lost"), Some(Vec::new()));
     assert_eq!(key(&keys, "down"), Some(b"\x1b[B".to_vec()));
     assert_eq!(key(&keys, "enter"), Some(b"\r".to_vec()));
-    let note =
-        "Answered the workspace trust prompt because YOLO was on for this unattended launch.";
+    let note = "Answered the workspace trust prompt because YOLO was on.";
     assert!(
         wait_until(LOADED_TIMEOUT, || {
             home.inspect_agent("background")["launch_notes"]
@@ -993,7 +992,7 @@ fn a_detached_shell_start_answers_claude_trust_with_yolo_on() {
     let status = home.run_facade_ok(&["status", "background"]);
     assert_eq!(status_field(&status, "Started by"), Some("Shell"));
     assert_eq!(status.matches(note).count(), 1);
-    assert!(status.contains("Facade added"));
+    assert!(status.contains("Added by Facade Framework"));
     assert!(record(&home, "background").get("creator").is_none());
 }
 

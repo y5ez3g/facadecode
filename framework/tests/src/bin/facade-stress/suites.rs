@@ -21,6 +21,8 @@ use facade_scenarios::perf::{self, Recorder, Sample, now_ns};
 use facade_scenarios::serde_json::{Map, Value, json};
 use facade_scenarios::*;
 
+#[path = "fleet_report.rs"]
+pub(crate) mod fleet_report;
 #[path = "quick.rs"]
 mod quick;
 #[path = "ramp.rs"]
@@ -84,6 +86,8 @@ pub struct SuiteOptions {
     /// `--suite ramp --real`: real CLIs, from the operator's own environment.
     pub real: Option<RealOptions>,
     pub relay: Option<relay::Options>,
+    /// `--suite flower`: the plan file (`relay/flower.rs`).
+    pub flower: Option<PathBuf>,
     pub ready_timeout_seconds: u64,
     pub busy_timeout_seconds: u64,
     /// `--suite ramp --real`: hold the first level this long instead (0: the ramp), and leave it
@@ -94,6 +98,18 @@ pub struct SuiteOptions {
     pub start_wave: usize,
     /// `--suite quick`: an earlier run's `summary.json` to check against.
     pub baseline: Option<PathBuf>,
+}
+
+/// The flower suite writes its own manifest and reports, and exits 1 unless every level completes.
+fn flower(options: &SuiteOptions) {
+    match relay::flower::run(options) {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(1),
+        Err(error) => {
+            eprintln!("flower stopped: {error:#}");
+            std::process::exit(1);
+        }
+    }
 }
 
 const BATCHES: u32 = 3;
@@ -114,6 +130,10 @@ fn trial_env() -> Vec<(&'static str, String)> {
 }
 
 pub fn run(options: SuiteOptions) {
+    if options.suite == "flower" {
+        flower(&options);
+        return;
+    }
     let mut fields = Map::new();
     fields.insert("suite".into(), json!(options.suite));
     fields.insert("samples_per_cell".into(), json!(options.samples));
@@ -139,7 +159,7 @@ pub fn run(options: SuiteOptions) {
         "ramp" if options.real.is_some() => real::ramp(&options, &mut recorder),
         "ramp" => ramp::ramp(&options, &mut recorder),
         "relay" => relay::run(&options, &mut recorder),
-        other => panic!("unknown suite {other}: core, scale, stress, quick, ramp or relay"),
+        other => panic!("unknown suite {other}: core, scale, stress, quick, ramp, relay or flower"),
     }
     let summary = recorder.finish().expect("the summary is written");
     print!("\n{}", perf::table(&summary));

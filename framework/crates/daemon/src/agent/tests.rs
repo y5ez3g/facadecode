@@ -625,9 +625,11 @@ fn the_pastes_before_an_enter_go_with_it_within_the_input_limit() {
 }
 
 /// Input is counted as the CLI's terminal takes it. Codex on Windows takes each line break as a
-/// press of Shift+Enter, two records of 18 bytes, so a text of 28,339 lines of one character,
-/// 1,048,555 bytes in its paste brackets, fits the 1 MiB that may wait, and one more line never
-/// does: it is refused, not queued. The same text goes to a CLI that takes it as it is.
+/// press of Shift+Enter, two records of 18 bytes, and its paste ends with a press of the right
+/// arrow, two more records of 18 bytes (MSG-33). So a text of 28,338 lines of one character,
+/// 1,048,554 bytes with its paste brackets and that press, fits the 1 MiB that may wait, and one
+/// more line never does: it is refused, not queued (TERM-17). The same text goes to a CLI that
+/// takes it as it is.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn input_that_takes_more_of_a_console_than_all_the_room_is_refused() {
@@ -640,14 +642,14 @@ async fn input_that_takes_more_of_a_console_than_all_the_room_is_refused() {
         Some("codex"),
         ScreenStart::New,
     );
-    for (count, bytes) in [(30_000, 1_110_012), (28_340, 1_048_592)] {
+    for (count, bytes) in [(30_000, 1_110_048), (28_339, 1_048_591)] {
         let refused = codex.type_call(lines(count)).await.err();
         assert!(
             matches!(refused, Some(InputRejection::TooLarge(taken)) if taken == bytes),
             "{count} lines: {refused:?}"
         );
     }
-    assert!(codex.type_call(lines(28_339)).await.is_ok());
+    assert!(codex.type_call(lines(28_338)).await.is_ok());
     codex.stop().await;
 
     let home = self::home("plainroom");
@@ -1222,7 +1224,7 @@ async fn a_recovered_agent_s_input_reads_unknown_until_its_cli_writes() {
         (read.state, read.evidence.as_str()),
         (
             InputState::Unknown,
-            "the CLI has not written since Facade recovered it"
+            "the CLI has not produced any output since Facade Framework recovered it"
         ),
         "a timer alone does not count"
     );
@@ -1719,6 +1721,8 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         network,
         runs,
     ));
+    // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
+    let mut published = daemon.changes.subscribe();
     let stopped = tokio::spawn({
         let agent = agent.clone();
         async move {
@@ -1739,9 +1743,21 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
     assert_eq!(request["method"], keeper::methods::CALL);
     assert_eq!(request["params"]["op"], "agent.stop");
     assert!(agent.stop_projection().1);
+    let Ok(AgentsUpdate::Updated { agent: stopping }) = published.try_recv() else {
+        panic!("the accepted stop is published before the keeper is asked");
+    };
+    assert_eq!(
+        (stopping.process, stopping.state),
+        (ProcessState::Ended, ManagedAgentState::Ended)
+    );
+    assert_eq!(
+        stopping.state_detail.and_then(|detail| detail.how),
+        Some(HowEnded::Stopped)
+    );
+    assert!(stopping.exit.is_none());
     if disconnect_before_reply {
         drop(relay.take());
-        assert!(agent.tools.borrow().held_during_stop.is_some());
+        assert!(held_until_the_run_ends(&agent));
     }
     let _refusing_peer = if refused {
         let error = crate::api::project_error(ErrorBody::refused("the keeper refused the stop"));
@@ -1757,6 +1773,13 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         None
     };
     let error = stopped.await.unwrap().expect_err("the stop failed");
+    let Ok(Ok(AgentsUpdate::Updated { agent: restored })) =
+        tokio::time::timeout(Duration::from_secs(5), published.recv()).await
+    else {
+        panic!("LIFE-12: the failed stop publishes the running agent again");
+    };
+    assert_eq!(restored.process, ProcessState::Running);
+    assert_ne!(restored.state, ManagedAgentState::Ended);
     let (record, stop_pending) = agent.stop_projection();
     assert!(
         !stop_pending,
@@ -1775,10 +1798,19 @@ async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool
         );
     } else {
         assert_eq!(error.data.reason, Reason::Unavailable);
-        assert!(agent.tools.borrow().held_during_stop.is_some());
+        assert!(held_until_the_run_ends(&agent));
         assert_eq!(agent.info().tools_state, ToolsState::Available);
     }
     harness.stop().await;
+}
+
+/// START-46: The tools keep the last relay's reading until the run ends, as during a stop.
+fn held_until_the_run_ends(agent: &AgentHandle) -> bool {
+    agent
+        .tools
+        .borrow()
+        .held
+        .is_some_and(|held| held.until.is_none())
 }
 
 /// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
@@ -2051,10 +2083,7 @@ async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
         assert_eq!(handle.info().tools_state, ToolsState::Connecting);
         let relay = handle.tools_connected();
         drop(relay);
-        assert_eq!(
-            handle.tools.borrow().held_during_stop.is_some(),
-            keeper_stopping
-        );
+        assert_eq!(held_until_the_run_ends(&handle), keeper_stopping);
         remove_actor(&handle).await;
     }
 }

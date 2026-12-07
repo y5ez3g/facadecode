@@ -6,6 +6,12 @@ mod audit;
 mod capture;
 #[path = "relay/fleet.rs"]
 mod fleet;
+#[path = "relay/flower.rs"]
+pub(super) mod flower;
+#[path = "relay/flower_evidence.rs"]
+mod flower_evidence;
+#[path = "relay/flower_watch.rs"]
+mod flower_watch;
 #[path = "relay/host.rs"]
 mod host;
 #[path = "relay/ledger.rs"]
@@ -32,6 +38,7 @@ use facade_scenarios::serde_json::{self, json};
 use super::SuiteOptions;
 use capture::{Capture, Observer};
 use fleet::Fleet;
+pub(crate) use flower::take_provider_key;
 use host::{Agent, Host, TargetWall};
 use ledger::{AgentId, Baton, Delivery, Ledger};
 use stations::RemoteObserver;
@@ -73,6 +80,7 @@ impl Default for Options {
 pub(crate) fn station_entry() -> Option<Result<()>> {
     let flag = std::env::args_os().nth(1)?;
     match flag.to_str()? {
+        "--flower-worker" => Some(flower::sites::worker()),
         "--relay-station" => Some(stations::cli(std::env::args_os().skip(2))),
         "--relay-ssh-echo" => Some(stations::ssh_echo()),
         _ => None,

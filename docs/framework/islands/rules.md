@@ -83,7 +83,8 @@ command line together. The children never use each other. They may use the layer
 - `lib.rs`: `Rule` and the type of each section, `parse` and the checks. Each section checks
   itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `EditorComposer`, `StatusGlyph`, and the state mechanisms
   that read the screen). `Rule` returns the first problem and names the file. Also `find`, `rules`,
-  the MCP keys and `console_typing`. Every child's public items are re-exported at the crate root.
+  the MCP keys, `console_typing` and `key_records_typing`. Every child's public items are re-exported at the crate
+  root.
 - `wrappers.rs`: `direct_command`, and the two wrappers it reads: Pi's `pi.cmd`, whole as Pi's
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
   on `PATH`; Muse Code's wrapper starts `muse-bin-<version>.exe` beside it, for the version and
@@ -139,17 +140,49 @@ Rust regular expressions.
 |---|---|
 | `cli`, `display_name`, `program` | the name (same as the file), the name people know, the program on `PATH` |
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
-| `arguments` | how the CLI reads its arguments, the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
+| `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
 | `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
-| `paste` | the settle time, submission key policy, time to show an empty input after submission, and visible controls and placeholders for a pasted message |
-| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, and for `launch` the `new` arguments that give a new session the ID Facade Framework picks |
+| `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, visible controls and placeholders for a pasted message, and whether on Windows the paste goes as key-down records |
+| `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), for `launch` the options a start may hold only with a session ID (`needs_id`), and how the CLI takes a start prompt (`prompt`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
-| `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just done, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
+| `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just finished, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
 | `mcp` | the exact process chain to the CLI's native MCP host, the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
 | `yolo` | `work` controls for native permissions, `startup` controls for unattended launches with YOLO on, optional `off_args` for explicit consent mode, and the trust question to answer |
-| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, and `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits |
+| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `burst_end_key`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break |
+
+**A session the person's words choose.** A start may choose its session with the CLI's own words: an
+existing session by ID or name, the most recent, the CLI's picker, a fork, the ID of a new session, or
+how the chosen one goes on, as Grok Build's `--restore-code`. `session.options` lists those options in
+every spelling the CLI takes, and `session.subcommands` the subcommands that do it, as Codex's `resume`
+and `fork` and Muse Code's `resume`. A subcommand counts only as the first argument that is no option's,
+and the next such argument after it names the session. It counts too as the value of an option the rule
+does not describe, as one a later version of the CLI adds: the option stays in the saved words without a
+value, and the subcommand goes. Where that option does take a value named like a subcommand, as a profile
+named `resume`, the saved words keep the option without that value. The CLI gets the words unchanged and
+reports the
+session it opened. The words saved for a resume leave out each of these options with its value, a run of
+short options that holds one, and the subcommand with the argument that names the session. A resume
+leaves them out of the saved words again, so a record from an earlier version resumes the same way
+(START-64). The saved words leave out the start prompt as well, so a resumed agent does not get its first
+task again. `session.prompt` says how the CLI takes it: `words` names the arguments that are no option's
+that are the prompt, `all` of them, as for Codex, or `after_end`, those after the end of the options, as for
+Devin, whose words before it are paths; `options` names the options whose value is the prompt, as OpenCode's
+`--prompt`, whose other words name a folder and stay. Where the words after the end of the options, `--`, are
+the prompt, the `--` goes with them. A rule without the field keeps the prompt in the saved words. How an
+option takes its value is read as the CLI's own parser reads it: one of
+`arguments.flags` takes none, so `--continue "What did we discuss?"` keeps its prompt; one of
+`arguments.required` takes the next argument whatever it is; any other takes `=value`, a value glued to
+one of `arguments.attached`, or else the next argument unless that starts with `-`. That last way also
+reads an option whose value may be left out, as Claude Code's `--resume [id]`: alone it opens the CLI's
+picker. For Grok Build, whose session Facade Framework names at launch, a value given to one of
+`session.options`, as `--resume <id>` or `-s <id>`, names the session: the run gets no `-s` of Facade
+Framework's and records that ID. One of `session.needs_id` without a session ID as its value, as
+`--continue`, `--fork-session`, a bare `--resume` or a session's title, would open a session Facade
+Framework cannot know, so the start is refused before the CLI runs, naming the option as the person
+wrote it (LIFE-48). During a running session, the native shared hook can replace the launch ID
+with an attributed `SessionStart` ID; launch validation remains unchanged.
 
 **Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
 is its place in `facade`'s lists. With a rule file alone, Facade Framework starts the CLI and reads its
@@ -174,7 +207,8 @@ read every rule file, so a release never carries one that fails its checks.
 - `start_managed_launch_command(rule, words, session, server, environment, policy) -> CommandLine`
   builds the run's command line, environment, private files and plugin files. Its optional
   `project_entry` gives the daemon the configuration the CLI's runs share in the launch folder.
-  `project_entry(cli, program, facade)` reconstructs that entry for daemon recovery.
+  `project_entry(cli, program, facade)` reconstructs that entry for daemon recovery;
+  `session_project_entry(cli, facade)` supplies an independent shared native session hook.
   `resume_managed_launch_command(rule, id, words, session, server, environment, policy)` also
   names the session to resume and returns `None` for a CLI without session resume. `Tools` records
   whether the CLI has Facade Framework's tools or why they could not be given. `uses_run_credential` lets
@@ -188,6 +222,8 @@ read every rule file, so a release never carries one that fails its checks.
   These notes carry names and purposes so the Shell can display them without exposing credentials.
   `LaunchPolicy` carries the authenticated launch origin and the folder when YOLO is on.
 - The `entries` module reads `clis` in `facade.json`. `entries::select` checks the exact entry key.
+  A `program`/`command` conflict names the entry's `program` field and asks to remove `command`,
+  keeping `program`. Its existing source location precedes the field path when available.
   `Entry::resolve_program` uses its effective environment and working folder.
   `Entry::resolve_program_from_login_shell` takes what the login shell reads when that
   environment came from it, so a program not on its PATH says so and then that hint. Either one
@@ -201,6 +237,9 @@ read every rule file, so a release never carries one that fails its checks.
 - `console_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI that reads
   console input records, the wait before submission for each UTF-16 code unit typed, whether
   characters above U+FFFF go as key-down records and the key a line break goes as.
+- `key_records_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI whose rule sets
+  `paste.key_records_on_windows`, the whole paste as key-down records, with no wait for each character; keys go
+  as before (MSG-33).
 - The input, state, sessions and wiring functions listed under each child below.
 - `AGY_PLUGIN_ROOT`, the workspace root in a run's folder that holds its Antigravity plugin, which
   preparation retires with the run and recovery checks to tell a run that used a plugin Facade
@@ -264,6 +303,9 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
     resolved working folder, lowercased on Windows as Codex keys a project there.
   - Kiro's trust-all-tools question can be recognized by its consent text when the title has
     scrolled out of view. The one-time acceptance must show as selected before confirmation.
+    A terminal too narrow for the title or the consent text wraps them, as Kiro 3.8.2 does 40
+    columns wide, so the first line of each counts cut after any of its words, from `running` in
+    the title and from `confirm` in the consent text on (START-13).
   - The rule's updater controls apply to unattended launches in either YOLO mode. They apply to MCP
     `start_agent`, Shell `start -d` and Shell `resume -d`. Muse Code sets
     `MUSE_LAUNCHER_INSTALL=0` together with `MUSE_NO_AUTO_UPDATE=1` for these launches.
@@ -314,11 +356,11 @@ Reads a CLI's screen for evidence of its state (`state.rs`). A rule can also hav
 - **Interface:**
   - `read_state(rule, view) -> Option<ScreenState>`, where `ScreenState` is `Working`, `Idle`, `Blocked(BlockKind)` or `Error(words)`. The daemon's agent state calls it on each complete frame, but only while the selected evidence calls for a screen reading and never while the CLI is drawing a synchronized update. It is None when the rule has no `status` section, or when the screen shows nothing that section recognizes.
   - The `status` mechanisms:
-    - `composer` (Devin, Grok Build, Kiro and Qoder) reads the visible composer and the CLI's nearby working, sign-in and approval cues. Grok Build's spinner row ending in `[stop]` reads as `Working`. A recognized composer with no work indicator reads as `Idle`. Native reports take precedence once received.
+    - `composer` (Devin, Grok Build, Kiro and Qoder) reads the visible composer and the CLI's nearby working, sign-in and approval cues: those in the eight rows above the composer, or above the screen's last row where no composer shows. Grok Build's spinner row ending in `[stop]` reads as `Working`; its rule sets `working_anywhere_above`, so above a recognized composer the row counts at any distance, as Grok Build 1.0.104 draws its `Help improve Grok` notice and the messages it has queued between the two. A recognized composer with no work indicator reads as `Idle`. Native reports take precedence once received.
     - `turn_error` (OpenCode, over its input box): when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.
     - `background_correction` (Codex, around its input prompt): reads `Idle` when, over the prompt, a dim footer counts the commands still running in the background, drawn exactly as the CLI draws it or cut off at the screen's right edge, and over that stands the dim summary of a finished turn. The daemon uses this to correct Codex's `working` report regardless of the installed version.
     - `background_report` (Claude Code, in a report's words) gives the daemon a `background` pattern. A `working` report whose words match the pattern reads as `idle`.
-    - `frame_transcript` (Muse Code, around its input frame): `Working` while the working line stands over the frame, with at most a usage warning or queued input between them. `Idle` under the CLI's header, a question it answered, or the end of an earlier conversation. The reader skips indented text and blank paragraph breaks when it looks for the answer marker. An answer taller than the screen leaves only its indented lines over the frame, its marker scrolled away; with no working line over the frame, that reads as `Idle`. Where no frame is drawn, `Blocked(Auth)` while all of its sign-in choices show, and `Blocked(Permission)` while its question about trusting the workspace shows. Part of a frame on the screen reads as None. Muse Code reports an answer that asks the person something as a question, although its turn has ended. With `answers_ask`, the actor can settle that report when a complete later frame redraws the ordinary composer.
+    - `frame_transcript` (Muse Code, around its input frame): `Working` while the working line stands over the frame, with at most a usage warning or queued input between them. Right under the working line, Muse Code can hang a detail row that starts with `└`: a hook that runs, a running command's hint, or the start of the command's output, with indented rows of output under it. The working line still counts over that row; a `└` row under any other line, such as a tool's result row, does not make that line count. Where the screen is narrower than the working line, Muse Code cuts it at the right edge; a line cut after its time still counts. Where a running command's line is wider than the screen even with its words shortened, Muse Code squeezes out the mark at its start; the line still counts while it starts with a word, ends with its time in parentheses and `esc to interrupt)`, and reaches the screen's right edge. An answer starts with the same mark drawn bold, and never counts. A usage warning wider than the screen counts with every row the CLI wrapped it onto: each line under it that starts with the word that did not fit on the line above. Queued input is never such a row. `Idle` under the CLI's header, a question it answered, the end of an earlier conversation, or the bottom border of a card it printed into the conversation, as `/usage` does over a live input box (MSG-48). The reader skips indented text and blank paragraph breaks when it looks for the answer marker. An answer taller than the screen leaves only its indented lines over the frame, its marker scrolled away; with no working line over the frame, that reads as `Idle`. Where no frame is drawn, `Blocked(Auth)` while all of its sign-in choices show, and `Blocked(Permission)` while its question about trusting the workspace shows. Part of a frame on the screen reads as None. Muse Code reports an answer that asks the person something as a question, although its turn has ended. With `answers_ask`, the actor can settle that report when a complete later frame redraws the ordinary composer.
   - To check rule files, the layer reads `COUNT` (`${count}`) and `PLURAL` (`${s}`): a footer must contain `COUNT` exactly once, and no placeholder other than these two.
 
 ### sessions
@@ -488,6 +530,11 @@ session. It also defines the formats of Facade Framework's hooks.
     Antigravity's title input through `/bin/sh -c` on Unix and `cmd.exe /d /s /c` on Windows.
   - On Windows Claude Code keys a project in `.claude.json` by its folder with forward slashes,
     and conflicts use the same spelling.
+  - Grok Build's `.grok/hooks/facade.json` invokes `facade hook session-start --cli grok`.
+    The whole JSON entry contains no run ID, session path or credential. `FACADE_AGENT` selects a
+    candidate; the hook verifies the nearest Grok process against the active run's PID and birth
+    before updating the existing session file (LIFE-48). The MCP and hook entries are held separately,
+    so a conflict in one does not overwrite the other or the person's content.
   - No entry names the daemon's socket. The server finds it from its Facade home; `FACADE_HOME` is written where the
     home is not the default.
 - Rules builds configuration in memory and locates the files it reads from the environment and
@@ -505,9 +552,10 @@ session. It also defines the formats of Facade Framework's hooks.
     Antigravity's run plugin in the run's folder with `isolate_agy_plugin`, and removes a workspace
     plugin Facade Framework 0.0.1 placed using `uses_folder_plugin(cli)`, `PLUGIN_FOLDER` and
     `PLUGIN_MEMBERS`.
-  - `project_entry(cli, program) -> Option<ProjectEntry>`: the shared `facade` server of a CLI whose
-    runs in a folder share one in a project MCP file, Devin's and Grok Build's, which recovery
-    counts again. `ProjectEntry` names the file and its format (`EntryFormat`: `Json` for
+  - `project_entry(cli, program, facade) -> Option<ProjectEntry>`: the shared `facade` server in
+    Devin's or Grok Build's MCP file or Kiro's profile. `session_project_entry(cli, facade)`
+    supplies Grok's independent native hook. Recovery counts each file again. `ProjectEntry`
+    names the file, whether it is a session hook (`is_session_hook`) and its format (`EntryFormat`: `Json` for
     `mcpServers.facade` in a plain JSON object written back whole, `Toml` for a
     `[mcp_servers.facade]` table appended to a TOML file as a block of text) and says how the entry
     goes into and out of its bytes (`add`, `is_in`, `take_out`); the daemon keeps the file. The TOML
@@ -531,13 +579,18 @@ sign-in, sessions, trust and memory with it. The run's instructions go in `--rul
 `~/.claude.json` and Cursor's `mcp.json`; where either names a `facade` server, the run turns that
 import off (`GROK_CLAUDE_MCPS_ENABLED` or `GROK_CURSOR_MCPS_ENABLED` set to `0`), so that the
 person's entry does not start a second server beside the run's. Facade Framework picks a new
-session's ID and gives it with `-s` (`session.capture: launch`); a resume uses `--resume`. Grok Build
-replaces its first MCP connection when it starts working. Its rule enables the first catalog's 500 ms
-reconnect grace (`reconnects_on_startup`, START-46).
+session's ID and gives it with `-s` (`session.capture: launch`), unless the person's words name the
+session; a resume uses `--resume`. Grok Build
+replaces its first MCP connection when it starts working; the two seconds every run keeps its tools'
+reading after its last relay disconnects cover that (START-46).
 Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
 Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
-session in that case. A single `facade-mcp` entry named `facade` in the project's `.mcp.json`
-provides the path for a startup diagnostic if the managed relay is never verified. Devin reads MCP
+session in that case. Qoder starts a session on `auto` when `--model` names a model it does not list,
+and it lists a custom provider's models only from its settings files, never from `--settings`. Facade
+passes the person's model choice as given (the
+[startup spec](../spec/startup.md#inconsistencies-and-open-questions), item 25). A single `facade-mcp`
+entry named `facade` in the project's `.mcp.json` provides the path for a startup diagnostic if the
+managed relay is never verified. Devin reads MCP
 servers only from its own user file and the project's files: its `--config` carries none, and on
 Windows no variable selects its configuration folder. On every system the run's server is an entry
 the runs in a folder share in that folder's `.devin/mcp_config.local.json`, and the run's settings,
@@ -575,8 +628,10 @@ and tool configuration. A server entry with no run identity gets its credential 
 Antigravity's private plugin and for Unix shared entries. `ProjectEntry::shared` points Windows
 shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes their
 0.0.3 PowerShell form from this Facade home.
-`project_entry` defines the JSON and TOML merge formats, Kiro's whole JSON file and the project's
-file check as a launch is composed (`ProjectEntry::checked_in`). `conflicts` checks for the person's
+`project_entry` defines the JSON and TOML merge formats, Kiro's and Grok's whole JSON files and the
+project's file check as a launch is composed (`ProjectEntry::checked_in`). A session-hook entry
+has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
+`conflicts` checks for the person's
 own `facade` server. `settings` merges the person's Antigravity `--settings` and Muse Code
 `-c hooks=` with the run's settings. `session_report` builds session-reporting hooks, `plugin`
 builds the Antigravity run's plugin, `devin` and `grok` those CLIs' settings, project entries and

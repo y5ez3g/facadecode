@@ -90,6 +90,14 @@ The public route completed 32 pairs per build in each direction at a ping median
 Wall-clock list medians were 1,591.7 and 1,573.1 ms in the first direction and 1,600.2 and 1,614.2 ms in
 reverse. The 95% intervals for the median paired savings spanned zero in both directions.
 
+### 100 agents starting at once in 0.0.4
+
+On 2026-12-04 the final 0.0.4 package started 100 agents together, 25 each of Claude Code 2.1.335, Codex 0.172.0,
+OpenCode 2.1.4 and Pi 1.6.1, on a six-core, 32 GB Linux VM in four runs. All 100 were ready in 44 to 52 seconds,
+and 47 to 57 of them within 30 seconds. FW-196 in the [0.0.4 change register](../changes/0.0.4.md) records these
+runs and the limiter trials that set the queue at 32 starts (START-63). A start-only flower plan repeats the
+measurement: [Many agents starting at once](#many-agents-starting-at-once).
+
 ### Real-CLI ramps and soaks
 
 The macOS, Windows and Asia ramps on 2026-12-02 used build `6013b95b7` in isolated Facade homes. The Windows
@@ -196,6 +204,297 @@ target with the worker count and blocking policy held fixed. [Storage](../spec/i
 
 Each platform's sizing trials held its native I/O and startup mechanisms fixed. The architecture records the
 parameters for those mechanisms. [Native process and I/O parameters](../islands/architecture.md#native-process-and-io-parameters)
+
+### 100 agents starting at once in 0.0.5
+
+The hour below began by starting its 100 seats together, under conditions that differ from those of 0.0.4's 44 to 52
+seconds above. It ran on the US VM (6 vCPUs, 32 GB) with a 0.0.5 candidate package (`42e85785f`) and 25 seats each of
+Claude Code 2.1.335, Codex 0.172.0, OpenCode 2.2.0 and Pi 1.6.1; the 0.0.4 runs used OpenCode 2.1.4, on a six-core, 32
+GB Linux VM that their record does not name. The candidate lacks four later changes of the release, and none of them
+reaches these seats: FW-309, FW-310 and FW-311 change how Copilot's, Muse Code's and Grok Build's screens are read, and
+FW-312 how a message that ends in a line break is submitted on Windows. Since FW-282, a machine allows two starts in
+progress for each core the daemon can use, at most 32 (START-63): 12 on this VM, where 0.0.4 allowed 32. The seats
+reached a model through the suite's gateway and made no model request before their opening turn.
+
+All 100 were ready 86.9 seconds after the first start, and none went into Error before it was ready. The six cores were
+at 95% or more for 85 of those seconds. The daemon log splits the time. The 100 start requests were made within 0.27
+seconds. Each start then waited for a place in the queue: the daemon started its CLI 38.7 seconds after the request at
+the median and 79.0 at most. From its process start, a CLI listed Facade's tools in 10.9 seconds at the median and 21.4
+at most: Pi 7.0, Claude Code 9.9, Codex 11.9 and OpenCode 14.1 seconds at the median. The last seat's CLI began 79.1
+seconds after the first request and listed its tools 7.3 seconds later.
+
+The same VM with the same four CLI versions has earlier starts of 100 seats to set beside this one:
+
+| Package | Starts at a time | Model | Runs | All 100 ready | Seats in Error before ready |
+| --- | ---: | --- | ---: | --- | --- |
+| 0.0.4, 2026-12-05 | 32 | not reachable | 4 | 64.8-66.8 s | 13-19 in each run, all Codex |
+| 0.0.5 before FW-282 (`a2745d69c`), 2026-12-05 | 32 | not reachable | 4 | 66.1-68.4 s | 15-19 in each run, all Codex |
+| 0.0.5 candidate (`42e85785f`), 2026-12-06 | 12 | through the gateway | 1 | 86.9 s | none |
+
+This is FW-282's trade. With 12 starts at a time on six cores, the last of 100 seats was ready later in this run, and no
+seat was marked in Error. With 32 at a time, 0.0.4 had all 100 ready sooner on the same VM, and in every run 13 to 19
+Codex seats were marked in Error while their CLI was still starting. A start leaves the count once it settles, which can
+come before its tools connect, such as while Claude Code asks whether to trust its folder; at most 17 seats were between
+their CLI's start and the listing of their tools at the same time.
+
+### Daemon memory over an hour of real-CLI load in 0.0.5
+
+FW-265 in the [0.0.5 change register](../changes/0.0.5.md) asks whether the daemon's memory keeps growing under a steady
+load of real CLIs. The same 0.0.5 candidate for Linux x64 (`42e85785f`, the static musl build of Extension checks run
+47720944890) ran on the US VM (6 vCPUs, 32 GB, no swap, Ubuntu 24.04) on 2026-12-06. Its 100 seats, the start above,
+passed 10 flowers among them for 3,600 seconds, from 17:29:05 to 18:29:05 PST, and each CLI called
+deepseek-v4.1-flash-1017 through the suite's gateway. The suite sampled the daemon's and keeper's PSS every second. The
+first 600 seconds of the load were warm-up, and the memory verdict reads the last 30 minutes.
+
+| | Final package, one hour |
+| --- | --- |
+| Messages confirmed | 12,233; none lost, unconfirmed, misdelivered or doubled; all in the recipients' session records |
+| Handoff p50 / p95 / max | 0.06 / 0.30 / 1.25 s |
+| Daemon PSS, ten-minute medians | 65.9, 68.0, 69.0, 69.3, 69.5, 69.7 MiB |
+| Daemon PSS, ten-minute slopes | 0.153, 0.202, 0.041, 0.047, 0.016, 0.026 MiB a minute |
+| Daemon PSS, minute 10 to minute 60 | 66.67 to 69.74 MiB, +3.07 MiB |
+| Daemon PSS, last 30 minutes | +0.64 MiB from minute 30 to 60; +0.66 MiB at the least-squares slope; tolerance 2 MiB |
+| Keeper PSS | 2.69 MiB throughout |
+| Facade's peak | 23% of a core, 100 MiB; no daemon or keeper replacement |
+| Host CPU in the load, 1 s samples | 53% median, 80% p95, 99.7% at most; never 95% for 60 s |
+| Model calls through the gateway | 23,591, 23,551 of them forwarded; none refused with 429 |
+| Samples | 3,599, at most 1.007 s apart |
+| Stop | accepted in 0.05 s; the last agent process ended 10.2 s later |
+| Suite's verdict | `failed: daemon PSS grew persistently; heap cause not established` |
+
+FW-265 reads the last 30 minutes of the load, after ten minutes of warm-up. Its tolerance is 0.5 MiB for the keeper and,
+for the daemon, the larger of 2 MiB and 1% of its PSS at minute 30: 2 MiB here. Over those 30 minutes the daemon's PSS
+rose 0.64 MiB from the sample at minute 30 to the one at minute 60, and 0.66 MiB at the least-squares slope of the 30
+minutes. Both are within the tolerance, so no trend was detected in the last 30 minutes; the keeper's PSS stayed at 2.69
+MiB. From minute 10 to minute 60 the daemon's PSS rose 3.07 MiB, from 66.67 to 69.74 MiB, more than the tolerance, and
+its ten-minute slopes were all positive, smaller in the last 20 minutes than in the first 20. The suite's verdict for
+the hour was failed, as the daemon's PSS grew in every window, and it did not establish the cause in the heap. FW-265 is
+Deferred in the change register. On 2026-12-05, on the same VM, a build that had FW-272 and FW-285 had the daemon's PSS
+rise from 95 to 313 MiB over 27 minutes of load, in the suite's five-second samples, still rising when the load ended.
+
+The first attempt on the same package and VM, at 17:13 PST, stopped 61 seconds after its observation began, before its
+load: the suite's CPU line, which then counted every phase but the stop, saw the six cores at 95% or more for 60
+seconds while the seats were still starting. 53 seats were ready, no model request had been made, and the suite began
+its stop 41 seconds later, once every queued start had returned. For the hour above, the suite was built from
+`42e85785f` with one change: its CPU line counts only the samples of the load, as its handoff line does, and the CPU
+of every phase is still recorded. The hour would have stopped if its seats had not all been ready within 600 seconds.
+
+An earlier comparison on the same VM explains why the Linux package's daemon is built with musl. It is not a result of
+the package above: it ran the earlier candidate `ae3afa990`, its seats were the test CLI drawn as Claude Code, and no
+model was called. 100 seats passed 10 flowers for 45 minutes on the candidate's static musl package from CI, and for 25
+minutes on the same source built on the VM with glibc.
+
+| | musl package | glibc build of the same source |
+| --- | --- | --- |
+| Load | 45 min | 25 min |
+| Daemon PSS, five-minute medians | 69.7-70.0 MiB throughout | 87.3, 88.7, 89.6, 90.1, 90.6 MiB |
+| Change in the last window | +0.38 MiB over minutes 30-45, span 0.50 MiB | +1.55 MiB over minutes 10-25, 0.10 MiB a minute |
+| Anonymous PSS | 57.2-57.5 MiB | 74.8-78.1 MiB |
+| Keeper PSS | 2.74 MiB | 3.28 MiB |
+| Daemon PSS 30 s after the stop | 30.7 MiB | 80.9 MiB |
+| Messages confirmed | 389,144; none lost, unconfirmed, misdelivered or doubled | 243,616; the same |
+
+The musl daemon held its memory flat from the first five minutes. The glibc build of the same code held more, still
+grew slowly at 25 minutes with falling ten-minute slopes (0.33, 0.11 and 0.08 MiB a minute), and kept most of it after
+the stop. Since the same code stays flat on musl, the glibc growth is most likely memory its allocator holds on to,
+not data the daemon keeps. The test CLI drawn as Claude Code ran Claude Code's rule, typist and screen reading for
+every seat. Idle processes of a separate Facade 0.0.3 installation shared the VM during that comparison and used about
+5 seconds of CPU in all.
+
+### Saved Unix cold connect in 0.0.5
+
+On 2026-12-06 the cold connect of [0.0.4's section](#saved-unix-cold-connect-in-004) was measured again at the 120 ms
+setting, on a six-vCPU Linux VM (Intel Xeon at 2.80 GHz, Ubuntu 24.04.5) instead of the two-vCPU CentOS Stream 10 host
+that measured 0.0.4. Both builds were measured again on this VM: the released Linux x64 0.0.4 package (`a1553e593`) and
+the CI package of `b09f4c153` from run 47735716210, each checked against its package checksums. The only Facade
+Framework change between `b09f4c153` and `6b4672f5f` is FW-312, how a message that ends in a line break is submitted on
+Windows, which this measurement does not reach. The numbers below compare the two builds with each other, not with the
+0.0.4 section's.
+
+The route is a veth pair between two network namespaces with 60 ms of netem delay at each end: 120.0 ms by ping and
+120.1 ms over TCP. Each build completed 24 pairs in each of two runs, one pair a round, alternating which command starts
+first, with test CLIs only. Unlike 0.0.4's runs, the SSH server was a test sshd in the namespace with its own
+configuration and port; both builds were installed in the remote test home before `facade machine add`, as the namespace
+has no route out for it to download them; each home's `facade machine link` was ended before the pairs, so that the
+session the tool ends is the daemon's own; and the tool was built from `b09f4c153` without its `perf` feature.
+
+| Run | 0.0.4 extra p50 / p95 | Candidate extra p50 / p95 | Candidate extra less TCP RTT, p50 | Median saving (95% interval) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 127.1 / 128.1 ms | 126.8 / 484.1 ms | 6.7 ms | −0.2 ms (−1.1 to 0.8 ms) |
+| 2 | 126.3 / 127.9 ms | 126.9 / 480.0 ms | 6.9 ms | −1.0 ms (−2.4 to 0.6 ms) |
+
+At the median there is no difference: both intervals span zero. A plain SSH login, the control of each pair, took
+1,777.8 to 1,778.5 ms at the median with either build, and a listing 1,903.9 to 1,904.9 ms.
+
+The candidate's p95 comes from two listings in each run that took about 350 to 400 ms more than the median. Pauses of
+the same size fell on control logins, which do not go through Facade Framework: one in each run, on the candidate's side
+in the first and on 0.0.4's in the second. 0.0.4's one first listing in the second run took 541.0 ms more than its
+login, against 126.8 to 129.7 ms for the other first listings. Of the 48 empty-roster listings of each build, the
+candidate's paused 4 times and 0.0.4's none. The cause of these pauses was not established.
+
+### Agents each machine carries in 0.0.5
+
+FW-264 in the [0.0.5 change register](../changes/0.0.5.md#fw-264--find-each-machines-agent-limit-with-agent-relays)
+finds each machine's agent limit. Each machine runs the flower suite at rising numbers of seats, in equal shares of
+four CLIs with deepseek-v4.1-flash-1017 behind the suite's gateway, until a stop line or the highest step. One run was
+made at each level.
+
+#### Linux VM
+
+On 2026-12-06 the US VM ran 175, 200 and 225 seats, each passing 12 flowers for 180 seconds. The VM has 6 vCPUs (Intel
+Xeon at 2.80 GHz) and 32 GB of memory, 32,089 MiB of it usable, with no swap, on Ubuntu 24.04.5. The programs were the
+Linux x64 package of `b6c4f1d59`, from Extension checks run 47726206420, with Claude Code 2.1.335, Codex 0.172.0,
+OpenCode 2.2.0 and Pi 1.6.1. The package lacks three changes of the release: FW-310 and FW-311, which read Muse Code's
+and Grok Build's screens through fields that only their rules set, and FW-312, which changes typing on Windows only.
+None of them touches these four CLIs on Linux. The suite was built from `42e85785f`, which differs from `b6c4f1d59` only
+in Copilot's rule and its tests. Between levels the run's files were copied off the VM and each seat's Codex temporary
+folder, which holds its plugin downloads, was deleted; each level began with at least 22,639 MiB free on the disk.
+Memory figures are PSS.
+
+| Seats | Result | All ready | Messages in the load | Handoff p50 / p95 / max | Host CPU in the load, median / peak | Lowest memory available in a sample | Model calls forwarded |
+| ---: | --- | ---: | --- | --- | --- | ---: | ---: |
+| 175 | complete | 131.6 s | 645 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.06 / 0.27 / 0.74 s | 59.4% / 75.9% | 5,886 MiB | 1,681 |
+| 200 | inconclusive: the flowers kept moving for 39% of the load, below the 80% line | 153.9 s | 167 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.10 / 0.20 / 0.24 s | 28.5% / 58.8% | 3,560 MiB | 913 |
+| 225 | stopped at the memory line in the opening | 183.1 s | none: no load | none | none | 859 MiB | 640 |
+
+No seat of any level was in Error before it was ready, and no model call met a 429.
+
+At 200 seats the provider stopped answering one OpenCode seat. From 4.5 seconds into the load, each of that seat's four
+model calls waited the gateway's 40 seconds without a response and ended as a transport error, and the seat began the
+next 1.9 to 6.9 seconds later. 10 of the 12 flowers were delivered to it during the load, each within a second of its
+send, and it passed none of them on. They stayed there until the load ended: 61% of the flowers' time in the load. Why
+the provider did not answer that seat was not established. The host's CPU was not full: in the load it was busy 28.5% at
+the median and 58.8% at the peak, against 59.4% and 75.9% at 175 seats. Facade Framework's handoff was not slow: 0.10
+seconds at the median and 0.24 at most. Where the flowers did move, a seat kept a flower 4.3 seconds at the median
+before passing it on, and its model calls in that time took 3.9 seconds at the median; at 175 seats, 2.8 and 2.4.
+
+At 225 seats the memory ran out in the opening, the first turn of every seat, with the host's CPU 98.5% busy from the
+start's last sample to the stop's. In the stop's sample, taken 3.6 seconds after the memory guard fired with every CLI
+process still running, the CLIs held 29,678 MiB of the VM's 32,089: OpenCode 14,115 MiB over 56 seats, about 252 a
+seat; Claude Code 9,027 over 57, about 158; Pi 4,298 over 56, about 77; and Codex 2,238 over 56, about 40. Facade
+Framework held 175 MiB: the daemon 100, the keeper 2 and the 225 MCP relays 73. In the start's last sample the CLIs held
+25,744 MiB and Facade Framework 153, so the opening added 3,934 MiB to the CLIs and 21 MiB to Facade Framework. The
+limit is the CLIs' memory, not Facade Framework's.
+
+The memory guard's line is 3,072 MiB available, and it fired at 862 MiB. The guard and the 5-second samples run between
+the suite's steps, in each round of the start's watch and each pass of the opening's polling, and the guard records no
+reading of its own. The opening's first step gives every seat its opening message and waits until each is delivered;
+nothing is checked inside it. At 225 seats the sends of that step ran for 78.6 seconds, and the guard's first check
+after it, 94.1 seconds after the first send, found 862 MiB. The last recorded reading before it is the start's last
+sample, 5,328 MiB available, taken 0.8 seconds before the first send. The line was crossed some time in the 95 seconds
+between; when is not recorded. At 175 and 200 seats the opening's first sample came 62.0 and 79.5 seconds after its
+first send. The stop that followed was accepted in 0.33 seconds; the last seat's process ended 13.9 seconds into it and
+Facade Framework's services 43.9 seconds into it, with none ended by force.
+
+This VM's limit: 175 seats ran to the end, 200 was inconclusive, and at 225 the memory ran out.
+
+#### Windows desktop
+
+On 2026-12-06 a Windows 11 desktop (build 26300) with 16 logical processors (AMD family 23, model 96) and 40,829 MiB of
+memory ran 25, 50 and 75 seats, passing 2, 5 and 7 flowers for 180 seconds, and 75 seats twice more on later packages.
+The programs were the Windows x64 package of `b6c4f1d59`, from Extension checks run 47726206420, with Claude Code
+2.1.337, Codex 0.174.0, OpenCode 2.2.4 and Pi 1.4.0; the second run at 75 seats used the package of `6b4672f5f`, from
+run 47742629265, and the third the package of `e3a62acf6`, from run 47760272134, with the same CLIs. The package of
+`b6c4f1d59` lacks FW-310 and FW-311, which read Muse Code's and Grok Build's screens through fields that only their
+rules set, and FW-312, which changes how a message that ends in a line break is typed on Windows. No seat ran either of
+those two CLIs, and no message of these runs held a line break, so none of the three changes touches them. The suite was
+built from `b6c4f1d59` by Framework checks run 47726203319 and ran every run but the third at 75 seats. That run used a
+build made on this machine from `92ab700d8` with FW-264's addition to the suite, which starts every Codex seat from a
+copy of a given Codex home, and gave each Codex seat a copy of a home that Codex 0.174.0 had already migrated. Memory
+figures are private working sets.
+
+| Seats | Package | Result | All ready | Messages in the load | Handoff p50 / p95 / max | Host CPU in the load, median / peak | Lowest memory available in a sample | Model calls forwarded |
+| ---: | --- | --- | ---: | --- | --- | --- | ---: | ---: |
+| 25 | `b6c4f1d59` | complete | 13.3 s | 150 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.08 / 0.20 / 0.22 s | 6.0% / 34.9% | 27,886 MiB | 373 |
+| 50 | `b6c4f1d59` | complete: the flowers kept moving for 82% of the load | 35.9 s | 282 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.08 / 0.20 / 0.21 s | 11.0% / 17.8% | 21,954 MiB | 698 |
+| 75 | `b6c4f1d59` | failed in the opening: three Codex openings typed, never submitted | 54.0 s | none: no load | none | none | 17,817 MiB | 212 |
+| 75 | `6b4672f5f` | failed in the opening: four Codex openings typed, never submitted | 53.5 s | none: no load | none | none | 16,919 MiB | 216 |
+| 75 | `e3a62acf6` | complete | 50.2 s | 365 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.12 / 1.15 / 2.86 s | 23.0% / 99.9% | 15,773 MiB | 923 |
+
+No model call met a 429. Codex seats went into Error before they were ready, each because its CLI's activity could not
+be determined within 30 seconds of its start, and each was ready later: none at 25 seats, one at 50, and 15, 14 and 5 of
+the 19 Codex seats in the three runs at 75. In the first two runs at 75 every Codex seat started in a new Codex home,
+where Codex 0.174.0 migrates five databases before it draws anything. In the 29 seats in Error, the 64 migrations of
+Codex's state database took 11.0 to 27.6 seconds in all, Codex wrote its first log row 34.0 to 44.8 seconds after its
+start, and in the five seconds before the deadline START-44 found neither 100 ms of CPU time nor 64 terminal bytes. The
+daemon reads the same counter as the runs' process samples, the process's user and kernel time from `GetProcessTimes`,
+and does not log what it reads. A person's agents share one Codex home, migrated once at its first use (FW-297), so that
+wait belongs to this test's setup, and FW-314, which proposed counting a CLI's disk writes as a sign of progress, was
+rejected. In the third run no Codex seat migrated at its start, and Codex wrote its first log row 8.6 to 25.6 seconds
+after its start; the 5 seats in Error connected their Facade server 36.3 to 38.4 seconds after their CLI started, and
+what they waited for was not established.
+
+The suite could not check the CLIs' own sessions on Windows. It compares each session store's canonical path, which
+Windows gives with a `\\?\` prefix, with the test stage's plain path, so every store looked outside the stage and every
+message's session check came out unknown. The counts above are Facade Framework's records, in which each confirmed
+message was seen submitted on its seat's screen.
+
+At 50 seats one of the five flowers stopped at a Codex seat 16 seconds into the load. A second flower reached that seat
+4.1 seconds after the first, while Codex was still working on the first. Facade Framework typed it and pressed Enter, as
+it does for every message ([open question 21](../spec/messaging.md#inconsistencies-and-open-questions)). Codex showed it
+as a message to be submitted after its next tool call, closed its open model call 45 milliseconds after the Enter, and
+its next turn passed on only the second flower. The first stayed in that seat's conversation for the last 164 seconds of
+the load. The flowers kept moving for 82% of the load, above the 80% line.
+
+At 75 seats the first two runs failed in the opening, the first turn of every seat. All 75 seats were ready after 54.0
+and 53.5 seconds, but Facade Framework never submitted the opening message of three Codex seats in the first run and of
+four in the second. It typed each message in full. On Windows, Facade Framework types a message into Codex's console
+input as key records, and Enter waits for the end of the paste, which ends with the one space added after the message's
+last visible character (MSG-33). While 75 agents started, Codex kept its synchronized updates open past the screen's
+limit of 150 ms (TERM-57); each time the limit ended one, the screen dropped the paint it saw since the paste, and Codex
+prints only the cells that change, so the end of the paste was never proven. The typist's other way to press Enter, once
+the message's own draft has shown unchanged for the CLI's settle time (MSG-34), compared the draft with the text byte
+for byte, but Codex wraps the opening of 633 characters over six rows, so it never matched. Under load Codex also took
+the console keys of the opening slowly: in 5 of the 7 failures the whole draft first showed in the frame read at its
+29.5-second deadline (MSG-18), and in the other 2 earlier. Each delivery failed as unconfirmed, with the whole message
+in the input box. In the 40.8 and 48.8 seconds before each stop's sample the host's CPU was 96.3% and 91.6% busy. The
+messages held no line break, and the later package failed the same way, so FW-312 does not account for it. FW-313 reads
+a draft that the CLI wrapped and moves a delivery's deadline on while its draft grows; the package of the third run
+holds the first of those two changes, and in that run every opening was submitted. A defect of Facade Framework is not a
+limit of the machine, so the first two runs set no limit.
+
+Facade Framework's processes held at most 86.5 MiB at 50 seats, all of them together; the daemon's own peak was 42.8
+MiB, the keeper's 1.0 and the 50 MCP relays' 43.1. In the third run at 75 seats they held at most 118.1 MiB, the
+daemon's peak 53.2 MiB, the keeper's 1.0 and the 75 relays' 64.0. On this machine the commit charge, the memory Windows
+has promised to all processes, nears its limit before the memory available nears the suite's line. The limit, the
+physical memory and the page file together, was 43,389 MiB all evening. The commit charge peaked at 18,681 MiB at 25
+seats and 29,091 at 50, and at 38,003 and 38,351 in the first two runs at 75, 88% of the limit in the second run's
+opening; both of those readings are the stop's sample, taken in the opening, and those runs have no readings from a
+load. The third run at 75 peaked at 40,512 MiB, 93.4% of the limit, in its opening, and at 40,422 in its load. Between
+25 and 50 seats the commit charge rose about 416 MiB a seat, while the lowest memory available fell about 237 MiB a
+seat, from 27,886 to 21,954 MiB. The suite's memory line watches only the memory available. The machine is the owner's
+desktop, signed in at its console throughout, and both measures count all of its programs, not the seats alone; the
+rates per seat are differences between two levels, which cancel most of that background but not necessarily all of it.
+
+Two estimates follow from those rates; neither was measured. From the 40,512 MiB of the third run at 75 seats, at about
+416 MiB a seat, the commit charge would reach its limit near 82 seats. From the 15,773 MiB available at that run's
+lowest, at about 237 MiB a seat, the memory available would reach the 3,072 MiB line near 129 seats. This machine's one
+page file has a size that Windows manages, 2,560 MiB when checked that evening, on a drive with 211.6 GiB free. Windows
+may enlarge such a file, which would raise the limit and the first estimate, but in none of these runs did the limit
+move, the third run's 93.4% included.
+
+With this mix this machine carries 75 seats, its limit: the third run at 75 seats ran to the end, with all 365 messages
+of its load confirmed and every opening submitted, and its commit charge peaked at 40,512 MiB, 93.4% of its limit, past
+the 80% of the limit above which these runs started no larger level.
+
+#### macOS
+
+On 2026-12-07 a Mac with 10 CPU cores and 34.4 GB of memory ran 25, 50, 75 and 100 seats with the macOS arm64 package
+of `65738e8a7`. At 25 and 50 seats only the start and the opening were measured, with no load after them.
+
+| Seats | Result | All ready | Messages in the load | Handoff p50 / p95 / max |
+| ---: | --- | ---: | --- | --- |
+| 25 | start and opening only | 4.3 s | none: no load | none |
+| 50 | start and opening only | 8.1 s | none: no load | none |
+| 75 | stopped early at the level's request cap | 11.3 s | 649 of 649 confirmed | not recorded |
+| 100 | complete, 180 seconds | 16.7 s | 666 confirmed; none lost or misdelivered; one delivered twice | 0.02 / 0.05 / 0.61 s |
+
+At 100 seats one message reached a busy Claude Code twice. FW-325 in the
+[0.0.5 change register](../changes/0.0.5.md#fw-325--send-a-message-once-to-a-busy-claude-code-that-queues-it) fixes
+that after this package. Across the levels the memory available stayed at 9,885 MiB or more, far above the 3,072 MiB
+line, and the host CPU's median was about 58%.
+
+This Mac's limit was not reached: 100 seats, the highest step, ran to the end.
 
 ### SQLite writes during local delivery
 
@@ -316,7 +615,7 @@ cargo run --release -p facade-scenarios --bin facade-stress -- --suite core --bi
 cargo run --release -p facade-scenarios --bin facade-stress -- --suite scale --bin-dir <install>/framework/bin --out <dir> --r3-cooldown 600
 cargo run --release -p facade-scenarios --bin facade-stress -- --suite stress --bin-dir <install>/framework/bin --out <dir>
 # Remote and cold-connect cells, from a manifest of routes
-cargo run --release -p facade-scenarios --bin facade-perf-remote -- <manifest.json> --out <dir>
+cargo run --release -p facade-scenarios --bin facade-perf-remote -- --manifest <manifest.json> --out <dir> --cells <cells>
 # Lab machines: users, builds, installs, fixed-delay routes
 sh scripts/perf/lab.sh <lab.env> <command>
 ```
@@ -324,6 +623,27 @@ sh scripts/perf/lab.sh <lab.env> <command>
 Each run writes `samples.jsonl`, `summary.json`, `table.md` and `manifest.json` (build, package hash, machine
 role, hardware, load, round trips, CLI versions). `--summarize <dir>` and `--compare <summary> <baseline>`
 recompute and compare.
+
+#### Cold connect against a baseline
+
+`facade-perf-remote --cells s4-empty` repeats the comparison in
+[Saved Unix cold connect in 0.0.4](#saved-unix-cold-connect-in-004). Each route of the manifest runs one build,
+and the first route is the baseline; `framework/scripts/perf/cold-connect.example.json` compares two. A route's
+initiating home and the remote home it reaches run the same build and no agent: install each build in its own
+test home with `lab.sh install` or `lab.sh install-release`, then save the route in it with
+`facade machine add --home <remote home>`, which installs that build there (SHELL-19). The cell runs alone. Each
+round takes one pair on every route, and every other round reverses their order, so the builds share each period of
+the network.
+
+On the fixed-delay route, `lab.sh delay setup` creates the namespace and `lab.sh delay <rtt>` sets each round trip.
+The routes give the same value as `delay_rtt_ms`, and the run refuses to start unless the measured round trip
+matches it. A public route uses the same manifest without `delay_rtt_ms`, run once from each end.
+
+The run writes `cold.json` and `cold.md` beside its samples. For each build they give the extra time over the
+control at p50 and p95 with their 95% intervals, the extra less the session's TCP round trip, and the medians of
+the control and the listing. For each later build they give the saving against the baseline over the pairs of
+the same round, as the median and its 95% interval. These are the columns of the 0.0.4 tables.
+`facade-perf-remote --summarize <dir>` writes both files again from a finished run.
 
 #### Real-CLI relay
 
@@ -420,6 +740,236 @@ RTT observations. `relay-network.json` gives three source-local and three cross-
 `send -w` samples per logical direction on the same source clock (SHELL-17). It reports the
 cross-site time above the source-local median plus the measured SSH path. Real baton delivery
 uses the recipient's clock.
+
+#### Real-CLI flower
+
+`--suite flower` has real agents pass messages to random peers and reports Facade's side of each pass. Build
+`facade-stress` and `facade-fakecli` as for the relay and keep them together; Python 3.12 runs the model gateway,
+`framework/scripts/perf/flower_gateway.py`. Put the provider key in a file only the operator can read and name it
+in `FACADE_FLOWER_KEY_FILE`, or give the key itself in `FACADE_FLOWER_KEY`, which wins when both are set. Only the
+gateway gets the key: `facade-stress` takes `FACADE_FLOWER_KEY` out of its own environment as it starts, so neither
+Facade nor the CLIs inherit it, and the CLIs get a placeholder.
+
+```sh
+FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \
+  --flower <plan.json> --out <new-results-directory>
+```
+
+The plan is a JSON object, such as `framework/scripts/perf/flower.example.json`. `model`, `upstreams` and
+`request_cap` have no default.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `agents` | `[100]` | The seats of each level, increasing: at least two, or one with `start_only` |
+| `flowers` | 10 | Flowers put into random seats from the command line |
+| `seconds` | 600 | The load |
+| `drain_seconds` | 60 | Time after the load for accepted messages to be delivered |
+| `sample_seconds` | 5 | How often the processes are sampled |
+| `ready_seconds` | 300 | The limit for the seats to be ready, then for their opening turn |
+| `stop_seconds` | 120 | The limit for the seats' processes to end after the stop, then for the services |
+| `min_available_mb` | 3072 | The memory guard: the level stops early below this much available host memory; 0 turns the guard off |
+| `mix` | one each | The shares of `claude`, `codex`, `opencode` and `pi` |
+| `model` | | The one model every seat uses |
+| `upstreams` | | `anthropic`, a base as `ANTHROPIC_BASE_URL` takes it; `openai`, a base that ends in its version |
+| `request_cap` | | The most model calls the gateway forwards in the whole run |
+| `root` | `<out>/homes` | A new or empty folder for the levels' homes |
+| `python` | `python3` | The gateway's interpreter |
+| `seed` | the start time | Chooses the seats that get the flowers |
+| `clis` | | Replaces a CLI's `facade.json` entry, as the tests do with the test CLI |
+| `start_only` | false | Ends each level once its seats are ready, with no opening and no flowers |
+| `codex_home` | absent | A folder each Codex seat's home starts as a copy of, before its settings are written |
+| `hour_observation` | false | Linux service observation, CPU and handoff stop lines, and the fixed one-hour memory analysis below |
+| `sites` | absent | Two explicit station configurations and one shared gateway; described below |
+
+For FW-265, `hour_observation` samples the original daemon and keeper from outside those processes until the
+normal stop finishes. It records PID/birth, PSS, RSS, anonymous and file-backed PSS when available, private dirty
+pages, swap, threads, descriptors, actual sample intervals and phase boundaries. It never restarts a service.
+Host CPU at or above 95% for 60 consecutive observed seconds ends the load. After the fixed first 600 seconds,
+each complete, non-overlapping 60-second window of terminal confirmations needs at least 100 messages before
+its nearest-rank handoff p95 is compared with the one-second stop line. Insufficient samples are reported.
+The report records the trigger, when the driver notices it, the stop command and process exits; a delayed sample
+is not silently treated as several on-time samples. A gap above 2.5 seconds breaks observed CPU continuity
+and makes full-hour memory coverage inconclusive.
+
+The memory analysis always keeps the first ten minutes as warm-up and examines the final 30 minutes of a full
+3600-second load. It reports raw slopes and ten-minute medians. The daemon's detection tolerance is the greater
+of 2 MiB and 1% of its PSS at minute 30; the keeper's is 0.5 MiB. A result within that tolerance says only that
+no trend was detected within the tolerance. Sustained growth fails, and incomplete duration or sampling is
+inconclusive. PSS is resident proportional memory, not live heap: intended history and freed allocator pages
+must be distinguished from leaked objects before choosing a fix. Token totals and billing remain unknown where
+the provider supplies no complete usage; the approved request cap and provider-limit stops still apply.
+The load and drain each retain admission, terminal and native-session audit totals. OpenCode `session_inbox`
+entries are reported as pending CLI inputs, separately from consumed user messages. Body/part copies of a
+single native message count once. Native store copies, including WAL/SHM, are inspected after the CLI stops.
+Unknown native evidence is inconclusive; losses, unconfirmed deliveries, duplicates or missing consumed
+native inputs fail the hour audit even when the terminal receipt said success.
+
+`facade-memory-replay --checkpoint <copy> --log <copy> --out <new-jsonl>` reads one preserved screen checkpoint
+and its following log once, without a daemon or model request. It uses the production 10,000-row history and
+streams output, resize and forced-sync records. It reports successful allocations, frees, retained bytes,
+scrollback rows/bytes, the work's allocation peak and the balance after dropping the screen. Input buffers and
+report formatting are outside the measured screen operations. This accounts for that recording only; ten
+OpenCode recordings do not stand for all 100 seats or for the daemon's other allocations. When the preserved
+checkpoint is missing, `--empty-size 120x30` explicitly labels an assumed empty initial screen; such a replay
+cannot reconstruct missing initial state and rejects a log requiring its own checkpoint. Originals stay
+untouched, including the predecessor's delivery-replay utility, which is not a memory benchmark.
+
+Each level runs in a new Facade home with YOLO on and the entries `flower-claude`, `flower-codex`, `flower-opencode`
+and `flower-pi`. Each seat starts with `facade start -d` from its own `HOME`, which holds its CLI's settings and
+sessions, and the CLI gets that environment (START-1) with the operator's `PATH`, user, shell, locale and `TZ`.
+The controller, version probes, gateway and seats each get isolated home and temporary folders. On Windows,
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `ProgramData` also name folders inside that profile; the system's
+launch variables are preserved. The plan's `python` may name the absolute installed Python executable.
+A CLI whose launcher looks for its runtime under its profile, as Pi's managed install does for Node under
+`HOME` or `LOCALAPPDATA`, needs that native runtime on the operator's `PATH`. The runtime is not copied from a
+profile, and isolating CLI state does not restore the operator's settings. Fake plans disable the built-in
+entries and start only their explicit fake aliases. The settings turn off each CLI's web tools: Claude Code's `WebFetch` and
+`WebSearch`, Codex's web search, and OpenCode's `webfetch` and `websearch`; Pi has none. All seats start at once;
+the daemon queues the excess (START-63). A seat is ready once it is idle with Facade's tools available, and a
+seat whose CLI ends before then fails the level. A question or an error on its screen can pass: the daemon answers a
+folder trust question for these unattended starts (SEC-4), a CLI can recover from an error, and `ready_seconds`
+bounds the wait. The gateway gives each seat its own route: Claude Code uses Anthropic Messages, Codex uses
+Responses, and OpenCode and Pi use Chat Completions. It refuses any other model, records every request, and stops
+the round at the request cap or at the provider's first rate limit or refusal. Each request's outcome says how its
+stream ended: `complete`, `incomplete` with the provider's reason, `stream_error` for an error event,
+`invalid_stream`, `client_closed` when the CLI closed the connection first, as Codex does when a message arrives
+during its turn and it sends the request again with it, or `stream_interrupted` without an end. The first time a CLI
+offers the model a list of tools, `events.jsonl` keeps that list as the CLI sent it, with the CLI's whole first
+request, and `summary.json` keeps its names, so a run shows the tools each model could call.
+
+A level checks that `agent.list` holds the seats alone, asks each seat to call `list_agents` and waits until that
+turn ends (MSG-49). The text gives the rule for flowers first, says that each message arrives by itself once the
+turn has ended, so a model does not wait or poll for one, and asks for no message now; a seat that sends one starts
+flowers the level did not put in, as a model may, so the level stops at once as inconclusive, and the outcome names
+the seat, its CLI and the text. A turn that ends on the CLI's error, such as a provider's incomplete reply, has
+ended too, and the report counts it. Then the level puts the flowers `FLOWER <run> <n>` into random seats. A seat
+that receives one sends the same text to another seat with MCP `send_message`. After `seconds`, or when the gateway
+stops, the gateway refuses new calls, the accepted messages get `drain_seconds`, and one `facade stop --all` ends
+the seats (SHELL-12). Each process of the home is watched by PID and birth until it ends. The daemon and the keeper
+end on their own (LIFE-39, LIFE-40); what still runs after `stop_seconds` is ended by its recorded identity and
+counted. On Windows, the termination handle's creation time must match the recorded birth before that same
+handle is used to terminate; the original observation handle confirms exit. While the
+seats start, open, pass flowers and drain, the host's memory is checked several times a second. The level adds no
+more load and goes straight to the stop when the available memory, as the samples measure it, falls below
+`min_available_mb`, when macOS reports memory pressure at its warning level, or when the machine has swapped out
+more than 256 MB since the level began, by the swap-out counters of macOS and Linux; on Windows, only the available
+memory counts. So the system never has to end processes for memory, and no level goes on while the machine swaps;
+the outcome gives the reason, the time and the phase. A `min_available_mb` of 0 turns the whole guard off.
+
+Facade's counts cover every message of the load: the flowers put in from the command line and the seats' sends. Each
+message ID is matched between the receiving daemon's `sent m<n>` log line and its store receipt (MCP-11, MSG-9).
+Confirmed means a terminal submission with a `delivered_at`; lost means withdrawn, or failed before Enter was
+written; the rest is unconfirmed. The handoff runs from `at` to `delivered_at` on the recipient's clock, with p50,
+p95 and the maximum, and passes per minute count confirmed flowers by the minute of their confirmation. Each
+recipient's own session shows how many inputs carried each receipt header (MSG-11), which finds double deliveries
+and messages not seen, and a header in the inputs of a seat it was not sent to counts as delivered to another agent;
+a session that cannot be read counts as unknown. The table names each CLI's kinds of input record, such as Claude
+Code's `user`, and its `attachment/queued_command` for an input that waited while it worked. A message whose header
+is only in records that are not inputs, such as Claude Code's `queue-operation`, is counted apart, which shows an
+input record the reader does not know. Sends that were not a flower, sends to oneself, sends of a flower never sent
+to the seat and how many flowers moved at all are the model's behaviour and are reported apart. So are flowers that
+stopped: a flower confirmed at a seat that never sent it on, more than 30 s before the load ended. The report lists
+each with the seat's CLI, the end of that seat's next model call that did not end cleanly, and the daemon's Error
+line for it, and counts the turns that ended on a CLI's error. A stop whose message is not in the seat's session
+never reached its model and counts as not seen; Facade's counts do not include the other stops. A flower moves from
+the load's start until it stops; when the flowers kept moving for less than 80% of the load's flower time, the level
+is inconclusive instead of complete. Resources sum the daemon, the keeper and every seat's `facade-mcp` in the same
+sample, with service replacements, the lowest available memory and, on Linux, CPU pressure. Windows console
+hosts are a separate group, not part of `facade_*`; the machine-readable resource summary also keeps their
+CPU and private working set and the sampled Windows private commit values. Missing native input evidence
+stays unknown and does not establish exactly-once delivery.
+
+The results folder holds `manifest.json` (the build, the package's hash, the plan without local paths and the
+versions of the CLIs with seats), `events.jsonl` (each sample, model call, delivery and process), `summary.json`,
+`summary.txt` (four lines: what ran, what it looked for, when it finished, and the result) and `table.md`
+(environment, scenario, metric and value). Published numbers come from the release package CI built.
+
+##### Two-machine flower
+
+`framework/scripts/perf/flower-sites.example.json` selects the two-station path (FW-253). Run the
+controller on the `local` machine. Each station has a role, a new or empty absolute `root`, an isolated
+absolute `home`, an absolute `bin_dir` for its installed package, and its seat count. The single value
+in `agents` must equal their sum; `start_only`, `hour_observation` and `codex_home` are not supported with `sites`.
+The shared `mix` is apportioned within
+each station: 80 and 20 seats with equal shares mean 20 and 5 seats per CLI. An optional station
+`min_available_mb` overrides the common line. Real runs keep the guard enabled.
+
+Stage the approved package, `facade-stress` and `facade-fakecli` on both machines before running. Verify
+the native CLI/runtime paths, the actual capacity for each assigned share, and sufficient disk for the
+package and both original and copied evidence. A memory estimate or an earlier hardware snapshot does
+not prove that a share fits. The workers record build identities, package hashes and CLI versions. They
+start only their local seats, check that the normal Facade route reaches the other worker's machine ID,
+and require the same complete global roster before opening turns or seeding flowers. All other built-in
+CLI entries are disabled in these test homes. The model's random-peer instruction is unchanged.
+
+`sites.worker` is an argv array ending in the remote `facade-stress --flower-worker` command. The example
+uses an ordinary SSH connection with a reverse forward bound to `127.0.0.1` on both ends and
+`ExitOnForwardFailure=yes`. Reserve `sites.gateway_port` on the remote machine; `{gateway_port}` in the
+forward is replaced by the controller gateway's port. Each seat has a globally unique `seat-NNN` route,
+so both stations share one request counter and cap. Only the controller gateway uses the existing key
+reference; the remote worker and seats receive no provider key. There is no second gateway or quota
+redistribution. The optional absent port is for same-host fake station fixtures, not a remote model path.
+
+`sites.connect` supplies the SSH arguments for the held, ordinary
+`facade machine connect --home <remote.home>` link (SHELL-19). Worker transport and this Facade link are
+separate connections to the same assigned peer. Setup failure ends the run. A guard failure on either
+station stops the whole round. At load end the controller seals the gateway, drains the receiving
+inboxes, closes the held Facade connection and asks each station for `stop --local` (SHELL-12). Each station
+watches only its own test home's processes by PID and birth; unconfirmed cleanup prevents a pass.
+
+The evidence reader keys agents by machine and agent ID, and receipts by receiving machine and message
+number (MSG-9). It joins source `send_routes` to destination store receipts by both full identities and
+`request_id`, then checks the receiving daemon log and recipient native inputs. A source route alone
+does not prove admission: without its destination receipt the result is unknown, and the copied source
+native tool result and logs need inspection. It is not automatically counted as lost. Load and drain audit
+totals remain separate, including OpenCode pending inbox inputs. Missing, queued-only
+or unreadable native evidence prevents an exactly-once conclusion. Both cross-machine flower directions
+must actually occur; local passes cannot stand in for either direction.
+
+Handoff percentiles use each receiver's `delivered_at - at`; pooled percentiles use raw samples. These
+times exclude forwarding before admission and are not end-to-end network latency. Received-before-send
+checks compare an incoming receipt and an outgoing route on the same source machine. The moving fraction
+requires an unambiguous terminal holder for each flower, and uses that holder's local load-end time and
+duration for its stopped tail. The 30-second allowance and 80% line remain. Ambiguous histories are unknown;
+the tool never orders different machines by message number or subtracts their wall clocks. Both local
+windows and controller monotonic duration are retained. CPU and memory remain separate per station.
+
+Each stopped station copies its store, WAL/SHM, daemon and screen logs and native sessions into its new
+`evidence` folder before analysis. `files.json` records matching source/copy SHA-256 values, computed
+before opening the copies. Original evidence remains in place. Configuration and credential files are
+excluded. The controller's summary includes directional counts, route gaps, per-site native coverage,
+resources and cleanup. A fake CLI without a recognized native session can validate transport while leaving
+the overall result inconclusive. This harness does not collect a continuous wait history or establish
+human-needed waits from a plain state observation.
+
+#### Many agents starting at once
+
+A flower plan with `"start_only": true` times the cold start alone. Each level starts its seats as above and, once
+all are ready, stops them, with no opening and no flowers. `framework/scripts/perf/start.example.json` is the level
+of the [0.0.4 measurement](#100-agents-starting-at-once-in-004): 100 seats, 25 of each CLI. `--bin-dir` names the
+package, so two builds take turns with the same plan:
+
+```sh
+FACADE_FLOWER_KEY_FILE=<key file> facade-stress --suite flower --role local --bin-dir <package> \
+  --flower framework/scripts/perf/start.example.json --out <new-results-directory>
+```
+
+The seats get no prompt. A CLI that calls the model while it starts goes through the gateway, and the level's
+gateway count shows it.
+
+Codex migrates its databases the first time it starts in a new home, with nothing on its screen. With 32 CLIs starting
+at once on Windows, that took longer than START-44's 30 seconds. A person's Codex agents share a home that Codex has
+already migrated, and `codex_home` gives the seats one: a folder made by one earlier start of the same Codex version,
+without its sessions, logs and settings. Each Codex seat's home starts as its own copy of it.
+
+Every level times its start this way. The clock starts just before the first `facade start -d`. A queued start
+(START-63) returns only once its CLI runs, so the seats are watched from the first start on: each round lists the home's
+agents once with `agent.list` and inspects the seats that list as idle, and a seat is ready at the round that finds
+it idle with Facade's tools available. Rounds are 200 ms apart. `summary.json` gives, for the level and for each
+CLI, the time to ready from the request and from the CLI's start, the agent's `started_at`, which leaves out the
+wait in the queue. It also gives the seats ready within 30 seconds on each clock, the most seats between their CLI's
+start and ready at the same time, and the seats that went into Error before they were ready (START-44, START-46),
+each with the time and words of its first daemon log line in Error.
 
 ### Measurement records
 

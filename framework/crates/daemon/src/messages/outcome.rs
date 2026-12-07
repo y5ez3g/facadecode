@@ -3,7 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use facade_base::model::message::{
-    DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, TextWritten,
+    DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, TextWritten,
 };
 use tokio::time::Instant;
 
@@ -20,13 +20,16 @@ pub(crate) enum Outcome {
         reason: DeliveryFailure,
         text_written: TextWritten,
         enter_written: Option<bool>,
+        seen: Option<DeliverySeen>,
     },
     /// Not delivered. `text_written` tracks the text that reached the terminal.
     /// `enter_written` tracks the submission key and is None when the write outcome is unknown.
+    /// `seen` is what the input showed, where the reason can say more.
     Failed {
         reason: DeliveryFailure,
         text_written: TextWritten,
         enter_written: Option<bool>,
+        seen: Option<DeliverySeen>,
     },
 }
 
@@ -36,6 +39,7 @@ impl Outcome {
         reason: DeliveryFailure::SubmissionUnconfirmed,
         text_written: TextWritten::Unknown,
         enter_written: None,
+        seen: None,
     };
 
     /// Not delivered, for `reason`, and none of it typed.
@@ -44,6 +48,37 @@ impl Outcome {
             reason,
             text_written: TextWritten::None,
             enter_written: Some(false),
+            seen: None,
+        }
+    }
+
+    /// The same outcome, saying what the input showed. A delivery that was typed has nothing to
+    /// add.
+    pub(crate) fn with_seen(self, what: Option<DeliverySeen>) -> Outcome {
+        match self {
+            Outcome::Typed => Outcome::Typed,
+            Outcome::Withdrawn {
+                reason,
+                text_written,
+                enter_written,
+                ..
+            } => Outcome::Withdrawn {
+                reason,
+                text_written,
+                enter_written,
+                seen: what,
+            },
+            Outcome::Failed {
+                reason,
+                text_written,
+                enter_written,
+                ..
+            } => Outcome::Failed {
+                reason,
+                text_written,
+                enter_written,
+                seen: what,
+            },
         }
     }
 
@@ -67,11 +102,12 @@ impl Outcome {
 
     /// The delivery this outcome records, ending at `at`.
     pub(super) fn delivery(self, at: &str) -> Delivery {
-        let (reason, text_written, enter_written) = match self {
+        let (reason, text_written, enter_written, seen) = match self {
             Outcome::Typed => {
                 return Delivery {
                     status: DeliveryStatus::Success,
                     reason: None,
+                    seen: None,
                     text_written: TextWritten::Full,
                     enter_written: Some(true),
                     deadline: None,
@@ -83,16 +119,19 @@ impl Outcome {
                 reason,
                 text_written,
                 enter_written,
-            } => (reason, text_written, enter_written),
-            Outcome::Failed {
+                seen,
+            }
+            | Outcome::Failed {
                 reason,
                 text_written,
                 enter_written,
-            } => (reason, text_written, enter_written),
+                seen,
+            } => (reason, text_written, enter_written, seen),
         };
         Delivery {
             status: DeliveryStatus::Failure,
             reason: Some(reason),
+            seen,
             text_written,
             enter_written,
             deadline: None,
@@ -113,6 +152,7 @@ pub(super) fn read_delivery(before: &Delivery, typing: bool, at: &str) -> Delive
     Delivery {
         status: DeliveryStatus::Success,
         reason: None,
+        seen: None,
         text_written,
         enter_written,
         deadline: None,

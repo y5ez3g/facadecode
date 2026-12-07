@@ -10,7 +10,7 @@ if "$for_person" && [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != d
 else
     green= red= bold= plain=
 fi
-fail() { printf '%sfacade install: %s%s\n' "$red" "$*" "$plain" >&2; exit 1; }
+fail() { printf '%sError: %s%s\n' "$red" "$*" "$plain" >&2; exit 1; }
 
 version=
 expected_build=
@@ -36,22 +36,22 @@ while [ "$#" -gt 0 ]; do
         --help)
             printf '%s\n' 'Usage: install.sh [--version X.Y.Z] [--expected-build BUILD] [--package ARCHIVE] [--install-root HOME] [--no-path] [--no-activate]'
             exit 0 ;;
-        *) fail "Unknown argument $1. Use --help." ;;
+        *) fail "Unknown argument $1. Use --help to see available options." ;;
     esac
     shift
 done
 profile_home=${HOME:-${USERPROFILE:-}}
 [ -n "$root" ] || root="${profile_home:?HOME or USERPROFILE is required}/.facade"
-case "$root" in /*) ;; *) fail 'The Facade home must be an absolute path.' ;; esac
+case "$root" in /*) ;; *) fail 'The Facade Framework home folder path is not absolute. Please set --install-root or FACADE_HOME to an absolute path.' ;; esac
 case "$(uname -s)" in
     Linux) os=linux system=Linux ;;
     Darwin) os=darwin system=macOS ;;
-    *) fail 'This installer supports Linux and macOS. On Windows use install.ps1.' ;;
+    *) fail 'This installer supports Linux and macOS. On Windows, use install.ps1.' ;;
 esac
 case "$(uname -m)" in
     x86_64|amd64) arch=x64 ;;
     aarch64|arm64) arch=arm64 ;;
-    *) fail 'Facade Framework is available for x64 and arm64.' ;;
+    *) fail 'This processor architecture is not supported. Facade Framework supports x64 and arm64.' ;;
 esac
 
 releases=https://github.com/y5ez3g/facadecode/releases
@@ -110,14 +110,14 @@ fail_download() {
     fi
     fail "$@"
 }
-[ -z "$version" ] || valid_version "$version" || fail 'Use a release version such as 0.0.1.'
-[ -z "$expected_build" ] || valid_build "$expected_build" || fail 'Use a valid Facade Framework BUILD for --expected-build.'
+[ -z "$version" ] || valid_version "$version" || fail 'Invalid version format. Use X.Y.Z, such as 0.0.4.'
+[ -z "$expected_build" ] || valid_build "$expected_build" || fail 'Invalid build format for --expected-build. Use the build ID from the Facade Framework release you want to install.'
 
 bin="${root%/}/framework/bin"
-temp=$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P) || fail 'Could not open the temporary directory.'
+temp=$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P) || fail 'Could not open the temporary folder. Please set TMPDIR to an existing folder you can access and rerun the installer.'
 if [ -d "$root" ]; then
     target_dir=$(cd -P -- "$root" && pwd -P)
-    case "$temp/" in "${target_dir%/}/"*) fail 'Use a temporary directory outside the Facade home.' ;; esac
+    case "$temp/" in "${target_dir%/}/"*) fail 'The temporary folder is inside the Facade Framework home folder. Please set TMPDIR to a folder outside it and rerun the installer.' ;; esac
 fi
 work=$(mktemp -d "$temp/facade-install.XXXXXX")
 work_name=${work##*/}
@@ -133,16 +133,16 @@ else
         version_file="$work/latest-version"
         download "$releases/latest/download/facade-framework-version.txt" "$version_file" ||
             download "$mirror/facade-framework-version.txt" "$version_file" ||
-            fail_download 'Could not download the stable Facade Framework version from GitHub or facadecode.com.'
+            fail_download 'Could not check the latest stable Facade Framework version on GitHub or facadecode.com. Please check your connection and try again.'
         latest_build=$(read_build "$version_file") && valid_build "$latest_build" ||
-            fail 'The stable release did not provide a valid BUILD.'
+            fail 'The latest stable release has invalid or missing build information. Please try again later.'
         version=${latest_build%%+*}
     fi
     "$for_person" && printf 'Installing Facade Framework %s for %s (%s)...\n' "$version" "$system" "$arch"
     if ! download_release; then
-        message="Could not download $asset and its checksums for Facade Framework $version from GitHub or facadecode.com."
+        message="Could not download $asset and its SHA256SUMS file for Facade Framework $version from GitHub or facadecode.com. Please check your connection and try again."
         if [ -n "${expected_build:-$latest_build}" ]; then
-            message="$message Supply the matching release archive with --package."
+            message="$message You can also pass a matching release package to --package, with its SHA256SUMS file in the same folder."
         fi
         fail_download "$message"
     fi
@@ -152,29 +152,29 @@ expected=$(LC_ALL=C awk -v asset="$asset" '
     length($1) != 64 || !/^[0-9a-fA-F]+  [^[:space:]]+$/ { invalid = 1; exit }
     $2 == asset { count++; hash = tolower($1) }
     END { if (invalid || count != 1) exit 1; print hash }
-' "$work/SHA256SUMS") || fail "SHA-256 verification failed for $asset."
+' "$work/SHA256SUMS") || fail "SHA-256 verification failed for $asset. Please rerun the installer to download fresh files. If you use --package, download the package and its matching SHA256SUMS file again first."
 if [ "$os" = darwin ]; then
     actual=$(shasum -a 256 "$work/$asset")
 else
     actual=$(sha256sum "$work/$asset")
 fi
-[ "${actual%% *}" = "$expected" ] || fail "SHA-256 verification failed for $asset."
+[ "${actual%% *}" = "$expected" ] || fail "SHA-256 verification failed for $asset. Please rerun the installer to download fresh files. If you use --package, download the package and its matching SHA256SUMS file again first."
 
 stage="$work/payload"
 mkdir "$stage"
 tar -xzf "$work/$asset" -C "$stage"
-build=$(read_build "$stage/VERSION") && valid_build "$build" || fail 'The package did not provide a valid BUILD.'
+build=$(read_build "$stage/VERSION") && valid_build "$build" || fail 'The installation package has invalid or missing build information. Please download the package again and rerun the installer.'
 pin=${expected_build:-$latest_build}
 [ -z "$pin" ] || [ "$build" = "$pin" ] ||
-    fail "Expected Facade Framework build $pin, found $build in the package. Supply the matching release archive with --package."
-[ -z "$version" ] || [ "${build%%+*}" = "$version" ] || fail "Expected Facade Framework $version, found $build in the package."
+    fail "Expected Facade Framework build $pin, but the installation package contains $build. Please pass the matching release package to --package and keep its SHA256SUMS file in the same folder."
+[ -z "$version" ] || [ "${build%%+*}" = "$version" ] || fail "Expected Facade Framework $version, but the installation package contains $build. Please download the package for the requested version and rerun the installer."
 for program in facade facade-mcp; do
-    [ -f "$stage/$program" ] || fail "The package has no $program."
+    [ -f "$stage/$program" ] || fail "The installation package is missing $program. Please download the package again and rerun the installer."
     chmod 755 "$stage/$program"
 done
 
 reported=$("$stage/facade" --version) && [ "$reported" = "facade $build" ] ||
-    fail "The packaged executable does not report Facade Framework build $build. Supply the matching release archive with --package."
+    fail "The executable in the installation package did not report Facade Framework build $build. Please pass the matching release package to --package and keep its SHA256SUMS file in the same folder."
 
 before=
 if [ -x "$bin/facade" ]; then
@@ -184,7 +184,7 @@ FACADE_HOME="$root" "$stage/facade" daemon "$mode"
 reported=$(FACADE_HOME="$root" "$bin/facade" --version)
 selected=${reported#facade }
 [ "$reported" = "facade $selected" ] && valid_build "$selected" ||
-    fail 'The home launcher did not report a valid Facade Framework BUILD.'
+    fail 'The installed facade command did not report valid Facade Framework build information. Please rerun the installer.'
 
 # `~/…` for a path in the home folder.
 shown() {
@@ -201,7 +201,7 @@ build_note() {
 
 if [ "$reported" = "$before" ] || [ "$selected" != "$build" ]; then
     if "$for_person"; then
-        printf '\n%s✔%s %sFacade Framework %s is already installed%s%s\n' "$green" "$plain" "$bold" "${selected%%+*}" "$plain" "$(build_note "$selected")"
+        printf '\n%s✔%s %sFacade Framework %s is already installed%s%s.\n' "$green" "$plain" "$bold" "${selected%%+*}" "$plain" "$(build_note "$selected")"
         printf '  Location: %s\n' "$(shown "$bin/facade")"
     else
         # Keep the receipt readable by older facade upgrade callers.
@@ -332,19 +332,19 @@ fi
 
 before=${before#facade }
 if [ -z "$before" ]; then
-    headline="Facade Framework ${selected%%+*} installed" note=$(build_note "$selected")
+    headline="Installed Facade Framework ${selected%%+*}" note=$(build_note "$selected")
 elif [ "${before%%+*}" != "${selected%%+*}" ]; then
-    headline="Facade Framework updated ${before%%+*} → ${selected%%+*}" note=$(build_note "$selected")
+    headline="Updated Facade Framework ${before%%+*} → ${selected%%+*}" note=$(build_note "$selected")
 else
     old=${before#*+}
     new=${selected#*+}
-    headline="Facade Framework ${selected%%+*} updated" note=$(printf ' (build %.7s → %.7s)' "${old##*.}" "${new##*.}")
+    headline="Updated Facade Framework ${selected%%+*}" note=$(printf ' (build %.7s → %.7s)' "${old##*.}" "${new##*.}")
 fi
-printf '\n%s✔%s %s%s%s%s\n\n' "$green" "$plain" "$bold" "$headline" "$plain" "$note"
+printf '\n%s✔%s %s%s%s%s.\n\n' "$green" "$plain" "$bold" "$headline" "$plain" "$note"
 printf '  Location: %s\n' "$(shown "$bin/facade")"
 case "$PATH:" in
     "$bin":*)
-        printf '\n  Next: facade --help\n' ;;
+        printf '\n  Next: Run facade --help\n' ;;
     *)
         if [ -n "${profiles:-}" ]; then
             reload_command=source
@@ -354,11 +354,11 @@ case "$PATH:" in
                 fish) reload="${XDG_CONFIG_HOME:-$profile_home/.config}/fish/conf.d/facade.fish" ;;
                 *) reload="$profile_home/.profile"; reload_command=. ;;
             esac
-            printf '  PATH:     added to %s\n\n' "$profiles"
-            printf '  Next: open a new terminal, or run: %s %s\n' "$reload_command" "$(shown "$reload")"
-            printf '        then: facade --help\n'
+            printf '  PATH: Added to %s\n\n' "$profiles"
+            printf '  Next: Open a new terminal, or run: %s %s\n' "$reload_command" "$(shown "$reload")"
+            printf '        Then run: facade --help\n'
         else
-            printf '  PATH:     unchanged\n\n'
-            printf '  Next: add %s to your PATH, then: facade --help\n' "$(shown "$bin")"
+            printf '  PATH: Unchanged\n\n'
+            printf '  Next: Add %s to your PATH, then run facade --help\n' "$(shown "$bin")"
         fi ;;
 esac

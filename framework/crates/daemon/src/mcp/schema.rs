@@ -19,7 +19,7 @@ pub(super) fn read_arguments(
         Value::Object(given) => read_fields(schema, given, &arguments, problems),
         other => {
             problems.add(format!(
-                "the arguments must be an object, not {}",
+                "Arguments must be an object, not {}",
                 kind_of(other)
             ));
             Map::new()
@@ -129,9 +129,7 @@ fn read_value(
             if at_most("minLength").is_some_and(|min| length < min) {
                 problems.add(format!("{field} must not be empty"));
             } else if let Some(max) = at_most("maxLength").filter(|max| length > *max) {
-                problems.add(format!(
-                    "{field} has {length} characters; at most {max} are taken"
-                ));
+                problems.add(format!("{field} has {length} characters; maximum: {max}"));
             }
             given.clone()
         }
@@ -141,7 +139,9 @@ fn read_value(
             let min = schema["minimum"].as_i64().unwrap_or(i64::MIN);
             let max = schema["maximum"].as_i64().unwrap_or(i64::MAX);
             if n < min || n > max {
-                problems.add(format!("{field} must be from {min} to {max}, not {n}"));
+                problems.add(format!(
+                    "{field} must be between {min} and {max}; received {n}"
+                ));
             }
             json!(n)
         }
@@ -151,9 +151,7 @@ fn read_value(
                 let plural = if min == 1 { "" } else { "s" };
                 problems.add(format!("{field} must have at least {min} item{plural}"));
             } else if let Some(max) = at_most("maxItems").filter(|max| count > *max) {
-                problems.add(format!(
-                    "{field} has {count} items; at most {max} are taken"
-                ));
+                problems.add(format!("{field} has {count} items; maximum: {max}"));
             }
             let mut read = Vec::with_capacity(items.len());
             for (at, item) in items.iter().enumerate() {
@@ -275,12 +273,12 @@ mod tests {
         let failure = read(json!({ "worktree": { "branch": "", "colour": "red" } })).unwrap_err();
         assert_eq!(
             failure["message"],
-            "example requires worktree.base_ref; colour is not a field of worktree; \
-             worktree.branch must not be empty; nothing was done"
+            "example requires worktree.base_ref\ncolour is not a field of worktree\n\
+             worktree.branch must not be empty\nThe request was not executed."
         );
         assert_eq!(
             read(json!({ "worktree": 3 })).unwrap_err()["message"],
-            "worktree must be an object, not an integer; nothing was done"
+            "worktree must be an object, not an integer\nThe request was not executed."
         );
     }
 
@@ -305,7 +303,7 @@ mod tests {
         );
     }
 
-    /// One failure names every problem: what is missing, then each other problem by its argument.
+    /// MCP-5: One failure names each problem on its own line, with missing arguments first.
     #[test]
     fn every_problem_is_reported_together() {
         let failure = checked(
@@ -315,25 +313,25 @@ mod tests {
         assert_eq!(failure["reason"], "invalid_argument");
         assert_eq!(
             failure["message"],
-            "send_message requires to; colour is not an argument of send_message; text has 8 \
-             characters; at most 5 are taken; ids must have at least 1 item; all must be a \
-             boolean, not a string; limit must be from 1 to 200, not 0; nothing was done"
+            "send_message requires to\ncolour is not an argument of send_message\ntext has 8 \
+             characters; maximum: 5\nids must have at least 1 item\nall must be a boolean, not a \
+             string\nlimit must be between 1 and 200; received 0\nThe request was not executed."
         );
         let invalid = checked(json!({ "to": "", "text": "hi", "ids": ["m1", ""], "limit": 2.5 }))
             .unwrap_err();
         assert_eq!(invalid["reason"], "invalid_argument");
         assert_eq!(
             invalid["message"],
-            "to must not be empty; ids[1] must not be empty; limit must be an integer, not a \
-             fractional number; nothing was done"
+            "to must not be empty\nids[1] must not be empty\nlimit must be an integer, not a \
+             fractional number\nThe request was not executed."
         );
         assert_eq!(
             checked(json!([1])).unwrap_err()["message"],
-            "the arguments must be an object, not an array; nothing was done"
+            "Arguments must be an object, not an array\nThe request was not executed."
         );
         assert!(
             checked(Value::Null).unwrap_err()["message"]
-                == "send_message requires to, text; nothing was done",
+                == "send_message requires to, text\nThe request was not executed.",
             "absent arguments are none"
         );
     }

@@ -13,7 +13,7 @@ here is a published contract change.
 flowchart TD
   H["Facade home"] --> S["facade.json (settings)"]
   H --> F["framework/"]
-  F --> DB["facade.db: SQLite, WAL, user_version 9"]
+  F --> DB["facade.db: SQLite, WAL, user_version 10"]
   F --> SC["screens/AGENT/: checkpoints, logs, current, state"]
   F --> RU["runs/AGENT/RANDOM/: private run folder"]
   F --> LO["logs/daemon.log, logs/keeper.log"]
@@ -30,12 +30,13 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
    rest in `framework/`. Facade Extension's files are under `extension/` and are not part of this contract.
 2. **STORE-2** The store is `framework/facade.db`, SQLite in WAL mode with full synchronization, opened by the
    daemon that holds the home's service lock through one write connection. The Shell may open it read-only to name
-   machines while no daemon runs. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
-3. **STORE-3** The store's format version is SQLite's `user_version`, now 9. It is independent of the daemon and
+   machines while no daemon runs. A shared session hook also reads only the active run's existing rule, PID
+   and birth identity through the daemon library; it neither migrates nor writes the database. The daemon's connection uses a 2,000 KiB page-cache target on all three platforms.
+3. **STORE-3** The store's format version is SQLite's `user_version`, now 10. It is independent of the daemon and
    keeper API versions.
 4. **STORE-4** An older store migrates in one transaction that also writes the new `user_version`. A failed
    migration rolls back and the store does not open.
-5. **STORE-5** A store at version 9 or later opens without migration. A row this build cannot read stays as it is,
+5. **STORE-5** A store at version 10 or later opens without migration. A row this build cannot read stays as it is,
    and its agent ID stays reserved. Earlier releases read the tables and columns they understand.
 6. **STORE-6** A nonempty development store without `saved_connections` is refused before anything is written, and
    its database and WAL are left as they were.
@@ -65,7 +66,8 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
     restoration fails and retries at daemon startup. If the retry fails, the daemon saves a private copy of the
     original bytes and gives its location to the local Shell (DAPI-8, SHELL-7). It deletes the record and any
     recovery copy after successful cleanup or when the current file no longer needs cleanup. For a whole JSON
-    file, an equal JSON value counts as unchanged.
+    file, an equal JSON value counts as unchanged. A run may hold several entries; each file retains its own
+    users and version 1 recovery record. Releasing one file never releases another file still in use.
 
 ### Home layout
 
@@ -81,7 +83,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | `framework/logs/` | Daemon lifecycle, keeper | `daemon.log`, `keeper.log` |
 | `framework/daemon.lock`, `framework/keeper.lock` | Base service | Each service's lock: its process ID and birth |
 | `framework/startup/`, `framework/clean-end` | Base platform | Service start coordination and the clean-end note |
-| `framework/bin/` | Installer | Installed builds and the `facade` and `facade-mcp` launchers |
+| `framework/bin/` | Installer | Installed builds, the `facade` and `facade-mcp` launchers and, on macOS, `.keeper/facade`, which every keeper starts from (START-66) |
 
 Sockets are outside the home: `/tmp/facade-framework-<uid>/daemon-<key>.sock` and the keeper's beside it, or named
 pipes on Windows (DAPI-1).
@@ -163,16 +165,20 @@ authenticated table for the hop in question.
 | below 7 | `agents.creator_stop`, `messages.paste_header`, `messages.paste_draft` |
 | below 8 | 8 adds `saved_connections.remote_reader` and `agents.session_name`, both nullable (NET-54, DAPI-17) |
 | below 9 | `native_relay_bindings` and the nullable `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. A version 8 home with a surviving keeper run saves the new daemon's process-birth cutoff for old relays (SEC-25). |
+| below 10 | `messages.seen`, nullable: what Facade Framework saw of the recipient's input, which a delivery's `seen` gives |
 
-The steps run in this order in one transaction (`migrate`), which then writes `user_version` 9.
+The steps run in this order in one transaction (`migrate`), which then writes `user_version` 10.
 A new store creates the first tables and then runs the same steps, so a new store and a migrated
 one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
 null until the daemon reads the name again.
 Facade Framework 0.0.1 through 0.0.3 skip that transaction for a store at or above their own
 `user_version`. Their saved-route queries, and their `INSERT` and `UPDATE` statements on `agents`,
 name the columns they use, and they read agent rows by column name. Use a backup of the stopped home for
-rollback. A native relay binding serves a daemon that understands schema 9. (NET-54, DAPI-17, STORE-4,
-STORE-5, STORE-15)
+rollback. A native relay binding serves a daemon that understands schema 9. Facade Framework 0.0.4 also
+skips the transaction at a higher `user_version`; its statements on `messages` name the columns they use, so it
+neither reads nor writes `messages.seen`. When 0.0.4 starts, it rewrites the `state` file of each ended agent without
+`stopped_by`, so `facade status` shows those agents as `Ended (stopped)` once 0.0.5 runs again. (NET-54, DAPI-17,
+STORE-4, STORE-5, STORE-15, LIFE-15)
 
 ### Scenarios
 
@@ -209,7 +215,7 @@ STORE-5, STORE-15)
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
 | STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/paths.rs` `framework_dir`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
-| STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
+| STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. A shared native session hook MAY read the existing active run identity read-only and MUST NOT migrate or write the store. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
 | STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
 | STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/upgrade.rs` `a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`; `framework/crates/daemon/src/store/mod.rs` `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
@@ -223,7 +229,7 @@ STORE-5, STORE-15)
 | STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
-| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file. IF cleanup fails, THE daemon MUST keep the record and retry at startup. IF the retry fails and the record holds original bytes, THE daemon MUST attempt to publish a private recovery copy and give its location to the local Shell when it succeeds (DAPI-8, SHELL-7). THE daemon MUST delete the record and recovery copy after successful cleanup or when the file no longer needs cleanup. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `warn_failed_restore`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it` | implemented |
+| STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file. IF cleanup fails, THE daemon MUST keep the record and retry at startup. IF the retry fails and the record holds original bytes, THE daemon MUST attempt to publish a private recovery copy and give its location to the local Shell when it succeeds (DAPI-8, SHELL-7). THE daemon MUST delete the record and recovery copy after successful cleanup or when the file no longer needs cleanup. Each file MUST count all of its users independently when one run holds several entries. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `warn_failed_restore`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it`; `framework/crates/daemon/src/runs/preparation/entry.rs` `multiple_entries_stay_for_concurrent_runs_and_restore_after_recovery`, `multiple_unused_entries_restore_with_existing_recovery_records` | implemented |
 
 ### Invariants
 

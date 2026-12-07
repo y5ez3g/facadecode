@@ -12,6 +12,10 @@ use sha2::{Digest, Sha256};
 
 /// Travels with a run's environment so a Shell command inside the run can restore its inputs.
 const LAUNCH_ENV: &str = "FACADE_LAUNCH_ENV";
+/// Travels with a run whose CLI entry's `env` sets or removes variables, so a launch that reuses
+/// the run's environment takes them back (SET-10, START-57): each name, with the fingerprint of
+/// the value the entry set, or null where the entry removed the variable. It holds no value.
+const ENTRY_ENV: &str = "FACADE_ENTRY_ENV";
 const WIRING_INPUT: &str = "wiring-input.json";
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +100,7 @@ pub(crate) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
     facade_rules::restore_config_environment(inherited);
     inherited.retain(|name, _| keep(name));
     remove(inherited, LAUNCH_ENV);
+    remove(inherited, ENTRY_ENV);
 }
 
 pub(super) fn build(
@@ -106,12 +111,10 @@ pub(super) fn build(
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let inherited_count = inherited.len();
     clean_inherited(&mut inherited);
+    facade_base::programs::replace_logon_variables(&mut inherited);
     let mut notes = Vec::new();
     if inherited.len() < inherited_count {
-        notes.push(
-            "Removed inherited terminal and agent variables so the new run has its own session."
-                .into(),
-        );
+        notes.push("Removed inherited terminal and agent variables for this run.".into());
     }
     for (name, value, description) in [
         (
@@ -128,14 +131,39 @@ pub(super) fn build(
         (
             "FACADE_HOME",
             &home.to_string_lossy(),
-            "to connect to this Facade installation",
+            "to connect to this Facade Framework installation",
         ),
-        ("FACADE_AGENT", id, "to identify the agent to Facade"),
+        (
+            "FACADE_AGENT",
+            id,
+            "to identify the agent to Facade Framework",
+        ),
     ] {
         inherited.insert(name.to_owned(), value.to_owned());
         notes.push(format!("Set {name} {description}."));
     }
     (inherited, notes)
+}
+
+/// Records in `env`, a run's environment, the variables its CLI entry's `env` sets or removes:
+/// `names`, as `given`, the environment the entry gave the CLI, has them (SET-10, START-57).
+pub(super) fn entry_changes(
+    env: &mut BTreeMap<String, String>,
+    given: &BTreeMap<String, String>,
+    names: &[String],
+) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let changes: BTreeMap<&str, Option<String>> = names
+        .iter()
+        .map(|name| (name.as_str(), env_var(given, name).map(fingerprint)))
+        .collect();
+    let changes = serde_json::to_string(&changes).expect("names and fingerprints are JSON");
+    env.insert(ENTRY_ENV.to_owned(), changes);
+    Some(format!(
+        "Set {ENTRY_ENV} so a child launch leaves out this CLI entry's env."
+    ))
 }
 
 /// Installs generated variables and records the launch settings this run actually changed.
@@ -189,7 +217,8 @@ pub(super) fn apply(
 }
 
 /// Restores inputs before the destination applies its entry and removes the source's wiring.
-/// A later change from the invoking shell, including unsetting a variable, takes precedence.
+/// What the source's entry set or removed takes this daemon's own value (START-57). A later
+/// change from the invoking shell, including unsetting a variable, takes precedence.
 pub(crate) fn restore_launch_environment(
     env: &mut BTreeMap<String, String>,
     source: Option<&Rule>,
@@ -198,6 +227,26 @@ pub(crate) fn restore_launch_environment(
         .ok()
         .map(|dir| dir.join("runs"));
     restore_from(env, source, runs.as_deref());
+    take_back_entry(env, |name| std::env::var(name).ok());
+}
+
+/// Gives a variable that the source run's entry set or removed, as [`ENTRY_ENV`] lists, its `own`
+/// value, or none, where the variable still is as the entry left it (SET-10, START-57). The entry
+/// applied before the rule's settings and wiring, so this runs after those are restored.
+fn take_back_entry(env: &mut BTreeMap<String, String>, own: impl Fn(&str) -> Option<String>) {
+    let changes = env_var(env, ENTRY_ENV)
+        .and_then(|text| serde_json::from_str::<BTreeMap<String, Option<String>>>(text).ok())
+        .unwrap_or_default();
+    remove(env, ENTRY_ENV);
+    for (name, set) in changes {
+        if env_var(env, &name).map(fingerprint) != set {
+            continue;
+        }
+        remove(env, &name);
+        if let Some(value) = own(&name) {
+            env.insert(name, value);
+        }
+    }
 }
 
 fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Rule>, runs: Option<&Path>) {
@@ -309,6 +358,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn net_57_a_run_has_the_daemon_s_ssh_variables_on_windows() {
+        let inherited = BTreeMap::from([("SSH_TTY".to_owned(), "the command's".to_owned())]);
+        let (env, _) = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        let expected = match SYSTEM {
+            System::Windows => std::env::var("SSH_TTY").ok(),
+            System::Unix => Some("the command's".to_owned()),
+        };
+        assert_eq!(env.get("SSH_TTY"), expected.as_ref());
+    }
+
+    #[test]
     fn agent_environment_removes_session_state_and_preserves_user_settings() {
         let inherited: BTreeMap<String, String> = [
             ("PATH", "/usr/bin"),
@@ -319,6 +379,7 @@ mod tests {
             ("VSCODE_IPC_HOOK_CLI", "/tmp/cli.sock"),
             ("TERM_PROGRAM", "iTerm.app"),
             ("ITERM_SESSION_ID", "w0t0p0"),
+            ("WT_SESSION", "0d5e8c2a-7b3f-4c1e-9a6d-2f8b4e1c7a90"),
             ("TMUX", "/tmp/tmux-1/default,1,0"),
             ("CLAUDECODE", "1"),
             ("CODEX_SANDBOX", "seatbelt"),
@@ -509,6 +570,83 @@ mod tests {
         restore_from(&mut env, None, Some(&runs));
         assert_eq!(env[key], configured.to_string());
         std::fs::remove_dir_all(runs).unwrap();
+    }
+
+    /// A launch from inside a run gives each variable the run's entry set or removed the daemon's
+    /// own value, or none where the daemon has none. A value the run's shell changed since stays,
+    /// and what the entry did not touch is inherited (SET-10, START-57).
+    #[test]
+    fn what_a_run_s_entry_set_or_removed_takes_the_daemon_s_value_on_a_child_launch() {
+        // The entry set CODEX_HOME, PATH and PROVIDER_KEY and removed KEPT; SHARED came with the
+        // start.
+        let given: BTreeMap<String, String> = [
+            ("CODEX_HOME", "/test/codex"),
+            ("PATH", "/entry/bin"),
+            ("PROVIDER_KEY", "sk-entry"),
+            ("SHARED", "person"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+        let names = ["CODEX_HOME", "PATH", "PROVIDER_KEY", "KEPT"].map(String::from);
+        let (mut run, mut notes) = build(given.clone(), "/work", Path::new("/me/.facade"), "a3");
+        notes.extend(entry_changes(&mut run, &given, &names));
+        let note = "Set FACADE_ENTRY_ENV so a child launch leaves out this CLI entry's env.";
+        assert!(notes.iter().any(|written| written == note), "{notes:?}");
+        assert!(!run[ENTRY_ENV].contains("sk-entry") && !run[ENTRY_ENV].contains("/test/codex"));
+        let daemon = |name: &str| match name {
+            "PATH" => Some("/daemon/bin".to_owned()),
+            "KEPT" => Some("daemon".to_owned()),
+            _ => None,
+        };
+
+        let mut child = run.clone();
+        take_back_entry(&mut child, daemon);
+        assert_eq!(child["PATH"], "/daemon/bin");
+        assert_eq!(child["KEPT"], "daemon");
+        assert_eq!(child["SHARED"], "person");
+        for gone in ["CODEX_HOME", "PROVIDER_KEY", ENTRY_ENV] {
+            assert!(!child.contains_key(gone), "{gone}");
+        }
+
+        // Since the run started, its shell changed CODEX_HOME, set KEPT and unset PROVIDER_KEY.
+        let mut shell = run.clone();
+        shell.insert("CODEX_HOME".into(), "/shell/codex".into());
+        shell.insert("KEPT".into(), "shell".into());
+        shell.remove("PROVIDER_KEY");
+        take_back_entry(&mut shell, |_| Some("daemon".to_owned()));
+        assert_eq!(shell["CODEX_HOME"], "/shell/codex");
+        assert_eq!(shell["KEPT"], "shell");
+        assert_eq!(shell["PATH"], "daemon");
+        assert!(!shell.contains_key("PROVIDER_KEY"));
+
+        let (next, _) = build(run, "/work", Path::new("/me/.facade"), "a4");
+        assert!(
+            !next.contains_key(ENTRY_ENV),
+            "a new run never inherits the record"
+        );
+    }
+
+    /// The entry's value that the rule's own setting then replaced comes back first, and then goes
+    /// as every value of the entry does (START-57).
+    #[test]
+    fn an_entry_value_the_rule_replaced_takes_the_daemon_s_value_on_a_child_launch() {
+        let rule = facade_rules::find("claude").unwrap().unwrap();
+        let key = "DISABLE_AUTOUPDATER";
+        let given = BTreeMap::from([(key.to_owned(), "0".to_owned())]);
+        let (mut run, _) = build(given.clone(), "/work", Path::new("/me/.facade"), "a3");
+        assert!(entry_changes(&mut run, &given, &[key.to_owned()]).is_some());
+        let generated = BTreeMap::from([(key.to_owned(), "1".to_owned())]);
+        let run_folder = Path::new("/nowhere");
+        assert!(apply(&mut run, Vec::new(), generated, run_folder, &mut Vec::new()).is_some());
+        assert_eq!(run[key], "1");
+
+        let mut child = run.clone();
+        restore_from(&mut child, Some(rule), None);
+        assert_eq!(child[key], "0", "the rule's setting is undone first");
+        take_back_entry(&mut child, |_| None);
+        assert!(!child.contains_key(key));
+        assert!(!child.contains_key(LAUNCH_ENV) && !child.contains_key(ENTRY_ENV));
     }
 
     fn test_runs() -> PathBuf {

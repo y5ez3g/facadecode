@@ -88,19 +88,19 @@ pub fn login_path_hint(shell: &std::path::Path, env: &BTreeMap<String, String>) 
                 .into_iter()
                 .find(|file| home.as_ref().is_some_and(|home| home.join(file).is_file()))
                 .unwrap_or(".profile");
-            let skips = "; what ~/.bashrc sets after its check for a terminal does not apply";
+            let skips = "; changes to PATH in ~/.bashrc after its terminal check do not apply";
             (format!("~/{file}"), skips.to_string())
         }
         _ => {
             return format!(
-                "Facade reads PATH from {name} as a login shell without a terminal. Add the CLI's \
-                 folder to PATH where {name} sets it for login shells."
+                "Facade Framework reads PATH from {name} as a login shell without a terminal.\n  \
+                 Tip: Please add the CLI's folder to PATH in the login configuration for {name}."
             );
         }
     };
     format!(
-        "Facade reads PATH from {name} as a login shell without a terminal, which reads \
-         {reads}{skips}. Add the CLI's folder to PATH in {reads}."
+        "Facade Framework reads PATH from {name} as a login shell without a terminal. This reads \
+         {reads}{skips}.\n  Tip: Please add the CLI's folder to PATH in {reads}."
     )
 }
 
@@ -296,33 +296,33 @@ mod tests {
             |shell: &str, env: &BTreeMap<String, String>| login_path_hint(Path::new(shell), env);
         assert_eq!(
             hint("/usr/bin/zsh", &env),
-            "Facade reads PATH from zsh as a login shell without a terminal, which reads \
-             ~/.zprofile but not ~/.zshrc. Add the CLI's folder to PATH in ~/.zprofile."
+            "Facade Framework reads PATH from zsh as a login shell without a terminal. This reads \
+             ~/.zprofile but not ~/.zshrc.\n  Tip: Please add the CLI's folder to PATH in ~/.zprofile."
         );
         let mut zdotdir = env.clone();
         zdotdir.insert("ZDOTDIR".into(), "/home/me/.config/zsh/".into());
         assert!(
             hint("/bin/zsh", &zdotdir).ends_with(
-                "reads /home/me/.config/zsh/.zprofile but not /home/me/.config/zsh/.zshrc. Add \
-                 the CLI's folder to PATH in /home/me/.config/zsh/.zprofile."
+                "reads /home/me/.config/zsh/.zprofile but not /home/me/.config/zsh/.zshrc.\n  \
+                 Tip: Please add the CLI's folder to PATH in /home/me/.config/zsh/.zprofile."
             ),
             "{}",
             hint("/bin/zsh", &zdotdir)
         );
         assert_eq!(
             hint("/bin/bash", &env),
-            "Facade reads PATH from bash as a login shell without a terminal, which reads \
-             ~/.profile; what ~/.bashrc sets after its check for a terminal does not apply. Add \
-             the CLI's folder to PATH in ~/.profile."
+            "Facade Framework reads PATH from bash as a login shell without a terminal. This reads \
+             ~/.profile; changes to PATH in ~/.bashrc after its terminal check do not apply.\n  \
+             Tip: Please add the CLI's folder to PATH in ~/.profile."
         );
         std::fs::write(home.join(".bash_profile"), "").unwrap();
         assert!(
-            hint("/bin/bash", &env).ends_with("Add the CLI's folder to PATH in ~/.bash_profile.")
+            hint("/bin/bash", &env).ends_with("add the CLI's folder to PATH in ~/.bash_profile.")
         );
         assert_eq!(
             hint("/usr/bin/fish", &env),
-            "Facade reads PATH from fish as a login shell without a terminal. Add the CLI's folder \
-             to PATH where fish sets it for login shells."
+            "Facade Framework reads PATH from fish as a login shell without a terminal.\n  \
+             Tip: Please add the CLI's folder to PATH in the login configuration for fish."
         );
     }
 }

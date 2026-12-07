@@ -13,9 +13,10 @@ use facade_base::model::{
     terminal::{HiddenRows, InputState},
 };
 use facade_rules::{
-    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, find, is_full_draft,
-    is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing, read_draft,
-    read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken, verdict_of,
+    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, UnknownCause, find,
+    is_full_draft, is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing,
+    read_draft, read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken,
+    verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -352,7 +353,15 @@ fn claude_focus_out_keeps_the_complete_input_frame_readable() {
     assert_eq!(draft.info.state, InputState::Draft);
     assert_eq!(draft.draft.as_deref(), Some("person's draft"));
 
+    // MSG-53. Without its lower rule, the hidden cursor on the prompt row still places the frame,
+    // and the draft still reads as a draft.
     screen.feed(b"\x1b[23;1H\x1b[2K\x1b[22;3H");
+    let cut = read_box(input, &screen.view());
+    assert_eq!(cut.info.state, InputState::Draft);
+    assert_eq!(cut.draft.as_deref(), Some("person's draft"));
+
+    // A hidden cursor off the prompt row places no frame that misses a rule.
+    screen.feed(b"\x1b[24;3H");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
 
@@ -545,6 +554,274 @@ fn codex_screens_read_as_recorded() {
     reads_as_recorded("codex");
 }
 
+/// MSG-33, MSG-34. Codex draws the caret on the next row itself once a row of its input is full,
+/// which here is a column short of the terminal's width. The screens are made after the one
+/// recorded 60 columns wide: under a last row that the paste and its space fill, the caret is the
+/// paste's end; under any other row it can only follow a line break, and Enter waits.
+#[test]
+fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
+    let rule = find("codex").unwrap().unwrap();
+    // `rows` is the draft's rows, drawn after the paste began; the caret goes `below` rows under
+    // the last of them, in `column`. A draft with hidden rows has Codex's mark in the last column
+    // and no model line. `before` is fed before the paste begins and `after` once all is drawn.
+    let drawn = |rows: &[&str],
+                 (below, column): (usize, usize),
+                 hidden: bool,
+                 text: &str,
+                 (before, after): (&str, &str)| {
+        let border = "─".repeat(60);
+        let footer = if hidden {
+            String::new()
+        } else {
+            "\r\n  GPT-6-Luna low · ~".to_string()
+        };
+        let mut screen = Screen::new(60, 24, 0);
+        screen.feed(format!("\x1b[11;1H{border}").as_bytes());
+        screen.feed(before.as_bytes());
+        screen.observe_paint(true);
+        for (index, row) in rows.iter().enumerate() {
+            let prompt = if index == 0 { "› " } else { "  " };
+            screen.feed(format!("\x1b[{};1H{prompt}{row}", 12 + index).as_bytes());
+        }
+        if hidden {
+            screen.feed(b"\x1b[12;60H\x1b[2m\xe2\x86\x91\x1b[22m");
+        }
+        screen.feed(format!("\x1b[{};1H{border}{footer}", 13 + rows.len()).as_bytes());
+        screen.feed(format!("\x1b[{};{}H", 11 + rows.len() + below, column + 1).as_bytes());
+        screen.feed(after.as_bytes());
+        read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+    };
+    let shows = |rows: &[&str], caret: (usize, usize), hidden: bool, text: &str| {
+        drawn(rows, caret, hidden, text, ("", ""))
+    };
+    let header = "📨 Message m1 from command line";
+    let (short, full, over) = ("a".repeat(40), "a".repeat(56), "a".repeat(57));
+    let message = |body: &str, end: &str| format!("{header}\n{body}{end}");
+    // The space takes the row's last column, and the caret starts the next row.
+    assert!(shows(&[header, &full], (1, 2), false, &message(&full, " ")));
+    // The text takes the whole row, and the space the first column of the next.
+    assert!(shows(&[header, &over], (1, 3), false, &message(&over, " ")));
+    // Rows hidden above: the draft shows the message's end, not its start.
+    let long = format!("hidden\nshown\n{full} ");
+    assert!(shows(&["shown", &full], (1, 2), true, &long));
+    // A row with room left: the caret under it follows a line break.
+    assert!(!shows(
+        &[header, &short],
+        (1, 2),
+        false,
+        &message(&short, " ")
+    ));
+    // The caret is not where the space leaves it.
+    assert!(!shows(
+        &[header, &full],
+        (1, 3),
+        false,
+        &message(&full, " ")
+    ));
+    assert!(!shows(
+        &[header, &full],
+        (2, 2),
+        false,
+        &message(&full, " ")
+    ));
+    // The message ends in a line break, typed as one where Enter does not wait on this reading.
+    assert!(!shows(
+        &[header, &full],
+        (1, 2),
+        false,
+        &message(&full, "\n")
+    ));
+    // Only the first of two rows is drawn: the rest of the message is still to come.
+    let two = format!("{full}\n{short} ");
+    assert!(!shows(&[&full], (1, 2), false, &two));
+    // The same full row of another message.
+    assert!(!shows(
+        &[header, &full],
+        (1, 2),
+        false,
+        &message(&short, " ")
+    ));
+    // The rows show only the message's end, with nothing marked as hidden above them.
+    assert!(!shows(&[&full], (1, 2), false, &message(&full, " ")));
+    // A line break before the space: the caret under the full row is that break's.
+    assert!(!shows(
+        &[header, &full],
+        (1, 2),
+        false,
+        &message(&full, "\n ")
+    ));
+    // The caret was moved to the start of the last line, which is not blank.
+    let three = format!("{header}\n{full}\n{short} ");
+    assert!(!shows(&[header, &full, &short], (0, 2), false, &three));
+    // The terminal cursor is hidden, with a drawn one in its place.
+    let text = message(&full, " ");
+    let drawn_caret = "\x1b[7m \x1b[27m\x1b[14;3H\x1b[?25l";
+    assert!(!drawn(
+        &[header, &full],
+        (1, 2),
+        false,
+        &text,
+        ("", drawn_caret)
+    ));
+    // The full row stood there before the paste, which has drawn nothing of it.
+    let old = format!("\x1b[13;3H{full}");
+    let kept = "\x1b[13;1H  \x1b[14;3H";
+    assert!(!drawn(&[header, ""], (1, 2), false, &text, (&old, kept)));
+}
+
+/// MSG-33, MSG-34. Grok Build draws its input in a box and keeps a column free before the box's
+/// right side. Once a row is full it draws the caret at the start of the next one, leaving out the
+/// space that did not fit. The boxes are made after the one recorded 60 columns wide; the narrower
+/// box shows that the width is the box's, not the terminal's.
+#[test]
+fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
+    let rule = find("grok").unwrap().unwrap();
+    for inner in [54, 34] {
+        // The caret goes on the row under the draft's rows, `column` cells into the input.
+        let shows = |rows: &[&str], column: usize, text: &str| {
+            let line = "─".repeat(inner);
+            let mut screen = Screen::new(60, 24, 0);
+            screen.feed(format!("\x1b[11;1H  ┌{line}┐").as_bytes());
+            screen.observe_paint(true);
+            for (index, row) in rows.iter().chain([&""]).enumerate() {
+                let prompt = if index == 0 { "> " } else { "  " };
+                let drawn = format!(" {prompt}{row}");
+                let free = inner - unicode_width::UnicodeWidthStr::width(drawn.as_str());
+                let at = 12 + index;
+                screen.feed(format!("\x1b[{at};1H  │{drawn}{}│", " ".repeat(free)).as_bytes());
+            }
+            let foot = "─".repeat(inner - 8);
+            let at = 13 + rows.len();
+            screen.feed(format!("\x1b[{at};1H  └{foot} Grok 4 ─┘").as_bytes());
+            screen.feed(format!("\x1b[{};{}H", at - 1, 7 + column).as_bytes());
+            read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+        };
+        let header = "Message m7";
+        let (short, full, over) = (
+            "a".repeat(inner - 6),
+            "a".repeat(inner - 5),
+            "a".repeat(inner - 4),
+        );
+        let message = |body: &str, end: &str| format!("{header}\n{body}{end}");
+        assert!(shows(&[header, &full], 0, &message(&full, " ")), "{inner}");
+        assert!(shows(&[header, &over], 0, &message(&over, " ")), "{inner}");
+        assert!(
+            !shows(&[header, &short], 0, &message(&short, " ")),
+            "{inner}"
+        );
+        assert!(!shows(&[header, &full], 1, &message(&full, " ")), "{inner}");
+        assert!(
+            !shows(&[header, &full], 0, &message(&full, "\n ")),
+            "{inner}"
+        );
+    }
+}
+
+/// MSG-53. In a narrow terminal Codex wraps its footer, and the row with the model can then end
+/// anywhere after the dot that leads to the folder. The recorded screen
+/// `codex-0.174.0-windows-40/folder-wraps-after-drive` ends after the drive. These footers are made
+/// from it, not recorded: the folder's length, and for a row that ends at the dot the model's name,
+/// put the break at each place, for Windows and Unix folders. Ordinary text with a dot is no model
+/// line.
+#[test]
+fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
+    let rule = find("codex").unwrap().unwrap();
+    // The input between its two rules and the footer's rows under it, the model in color.
+    let screen = |cols: usize, typed: &str, footer: &[&str]| {
+        let border = format!("\x1b[38;5;244m{}\x1b[39m", "─".repeat(cols));
+        let input = match typed {
+            "" => "› \x1b[2mAsk Codex to do anything\x1b[22m".to_string(),
+            typed => format!("› {typed}"),
+        };
+        let mut bytes = format!("\x1b[11;1H{border}\r\n{input}\r\n{border}");
+        for (index, row) in footer.iter().enumerate() {
+            assert!(
+                unicode_width::UnicodeWidthStr::width(*row) <= cols,
+                "{cols}: {row}"
+            );
+            let color = if index == 0 { "\x1b[38;5;180m" } else { "" };
+            bytes.push_str(&format!("\r\n{color}{row}\x1b[39m"));
+        }
+        bytes.push_str(&format!("\x1b[12;{}H", 3 + typed.len()));
+        let mut screen = Screen::new(cols as u16, 24, 0);
+        screen.feed(bytes.as_bytes());
+        screen.view()
+    };
+    let model = "  deepseek-v4.1-flash-1017 low";
+    let mut wrong = Vec::new();
+    for cols in [40, 60, 80, 120] {
+        let name = |length: usize| "w".repeat(length);
+        // A model's name that leaves room on its row for the dot and nothing after it.
+        let long = format!("  {} low ·", "m".repeat(cols - 8));
+        let wraps = [
+            [format!("{model} · C:"), format!("  \\{}", name(cols - 3))],
+            [format!("{model} · C"), format!("  :\\{}", name(cols - 4))],
+            [format!("{model} · C:\\"), format!("  {}", name(cols - 2))],
+            [long.clone(), format!("  C:\\{}", name(cols - 5))],
+            [format!("{model} · ~/"), format!("  {}", name(cols - 2))],
+            [format!("{model} · /"), format!("  {}", name(cols - 2))],
+            [long.clone(), format!("  ~/{}", name(cols - 4))],
+            [long.clone(), format!("  /{}", name(cols - 3))],
+        ];
+        // The footer's last row as recorded at 40 columns, as Codex draws it wider, and without it.
+        let hints = [
+            Some("  ← for agents ⚠ 1 warning · f2 to view"),
+            Some("  ← for agents · ? for shortcuts"),
+            None,
+        ];
+        for [first, second] in &wraps {
+            for hint in hints {
+                let mut footer = vec![first.as_str(), second.as_str()];
+                footer.extend(hint);
+                let empty = read_box_for_typing(&rule.input, &screen(cols, "", &footer), true);
+                let (info, draft) = read_draft(&rule.input, &screen(cols, "hello", &footer));
+                if empty.info.state != InputState::Usable
+                    || info.state != InputState::Draft
+                    || draft.as_deref() != Some("hello")
+                {
+                    wrong.push(format!(
+                        "{cols} {footer:?}: empty {} ({}), typed {} {draft:?}",
+                        empty.info.state.as_str(),
+                        empty.info.evidence,
+                        info.state.as_str()
+                    ));
+                }
+            }
+        }
+        // Made, not recorded: text under the input that has a dot but is no footer. A row that
+        // ends at the dot or after a letter is a model line only where the folder goes on below
+        // it, and the row over a model line is blank.
+        for text in [
+            &["  Choose red · green"][..],
+            &["  3 files changed · Review them"],
+            &["  Pick a color ·"],
+            &["  enter select ·", "  esc back"],
+            &["  Total · 3"],
+            &["  Total · 3", "  :\\work"],
+            &["  Pick · AB"],
+            &["  Pick · AB", "  \\work"],
+            &["  Pick · AB", "  :\\work"],
+            &["  Pick · C", "  \\work"],
+            &["  Pick · A:", "  done"],
+            &["  Total · 3:", "  \\work"],
+            &["  see below", "  Pick a color ·", "  /work"],
+            &["  Pick a color ·", "done", "done"],
+            &["Pick a color ·", "  /work"],
+        ] {
+            let read = read_box_for_typing(&rule.input, &screen(cols, "", text), true);
+            if read.info.state != InputState::Unknown {
+                wrong.push(format!("{cols} {text:?}: {}", read.info.state.as_str()));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} footers read wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 #[test]
 fn a_scrolled_prompt_reads_the_caret_on_a_blank_final_row() {
     let rule = find("codex").unwrap().unwrap();
@@ -587,6 +864,14 @@ fn copilot_model_selection_uses_the_session_heading_and_footer() {
     screen.feed(b"\x1b[?25l\x1b[15;1H Session only. Copilot Fusion chooses a model;");
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
     screen.feed("\x1b[30;1H ctrl+x → m manage · enter to select · esc to cancel".as_bytes());
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
+    // MSG-53. Copilot wraps its footer itself, at a point that moves with the status before
+    // it, so `esc to cancel` can break at either space.
+    screen.feed("\x1b[29;1H ctrl+x → m manage · enter to select · esc".as_bytes());
+    screen.feed("\x1b[30;1H\x1b[2K to cancel".as_bytes());
     assert_eq!(
         read_input(input, &screen.view()).state,
         InputState::Interaction
@@ -1037,11 +1322,18 @@ fn pi_screens_read_as_recorded() {
 
 #[test]
 fn pi_package_update_notice_keeps_the_input_usable() {
-    // TERM-56, MSG-29. The release capture shows the full notice above the reply. The live
-    // 1.5.1 capture keeps the package list and its closing rule while the third turn works.
+    // TERM-56, MSG-29, MSG-53. The release capture shows the full notice above the reply. The
+    // live 1.5.1 capture keeps the package list and its closing rule while the third turn works.
+    // Scrolled further, the closing rule stands on the screen's first row, or right under the
+    // notice's body row with the title out of view.
     let pi = find("pi").unwrap().unwrap();
     let full = "pi-1.5.1/package-updates-before-second-send";
-    for label in [full, "pi-1.5.1/package-updates-scrolled-while-working"] {
+    for (label, row) in [
+        (full, 25),
+        ("pi-1.5.1/package-updates-scrolled-while-working", 25),
+        ("pi-1.5.1-23rows/package-notice-rule-at-top", 18),
+        ("pi-1.5.1-15rows/package-notice-rule-under-body", 10),
+    ] {
         let view = view_of(&screen_of("pi", label));
         let reading = read_box_for_typing(&pi.input, &view, false);
         assert_eq!(
@@ -1049,7 +1341,7 @@ fn pi_package_update_notice_keeps_the_input_usable() {
             InputState::Usable,
             "{label}: {reading:?}"
         );
-        assert_eq!(reading.line.unwrap().row, 25);
+        assert_eq!(reading.line.unwrap().row, row, "{label}");
         assert_eq!(reading.wait_kind, None);
     }
 
@@ -1106,7 +1398,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     ];
     let pending = read_input(&rule.input, &pi_provisioning_view(80, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 
     notices.extend([
         "\x1b[22mWarning: Failed to down",
@@ -1118,7 +1410,7 @@ fn pi_keeps_each_tool_pending_until_its_latest_wrapped_notice_finishes() {
     notices.extend(["fd not found. Downloading...", "fd installed to"]);
     let pending = read_input(&rule.input, &pi_provisioning_view(120, &notices));
     assert_eq!(pending.state, InputState::Unknown);
-    assert!(pending.evidence.contains("still provisioning tools"));
+    assert!(pending.evidence.contains("still preparing tools"));
 }
 
 #[test]
@@ -1478,6 +1770,186 @@ fn copilot_reads_a_one_line_login_notice_above_wrapped_context() {
     assert_eq!(read.wait_kind, Some(WaitKind::Auth));
 }
 
+fn copilot_screen(file: &str, label: &str) -> serde_json::Value {
+    recorded::screens("input", file)
+        .into_iter()
+        .find(|screen| screen["label"] == label)
+        .unwrap()
+}
+
+/// MSG-53. In a terminal 40 columns wide, Copilot 1.0.121 has no room for the hints after the
+/// permission in its footer, so a single space parts the permission from the model's name; at 48
+/// columns it cuts the hints with `…`. The footer still names the mode and the permission, and the
+/// editor reads as it does in a wider terminal. A footer that names another mode, or a permission
+/// cut without its `…`, still keeps the message out.
+#[test]
+fn copilot_reads_its_footer_when_a_narrow_terminal_leaves_one_space_before_the_model() {
+    let rule = find("copilot").unwrap().unwrap();
+    for label in [
+        "copilot-1.0.121-macos-40/started",
+        "copilot-1.0.121-macos-48/started",
+    ] {
+        let read = read_box(&rule.input, &view_of(&copilot_screen("copilot", label)));
+        assert_eq!(
+            read.info.state,
+            InputState::Usable,
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let read = |cols: u16, footer: &str| {
+        let border = "─".repeat(usize::from(cols));
+        let mut screen = Screen::new(cols, 24, 0);
+        screen
+            .feed(format!("\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[22;3H").as_bytes());
+        read_input(&rule.input, &screen.view()).state
+    };
+    for (cols, footer) in [
+        // Recorded at 40 columns.
+        (40, " Interactive · Allow All Copilot Fusion"),
+        // Made from the recorded Allow All footer, not recorded: another permission and a cut
+        // model's name.
+        (40, " Interactive · Manual Approval Copilot…"),
+        // Made from the recorded Allow All footer for the pattern only: Copilot 1.0.121 still
+        // draws ` · / commands` after the permission at 60 columns.
+        (
+            60,
+            " Interactive · Manual Approval Copilot Fusion → mai-code-…",
+        ),
+        // Made from the recorded Allow All footer, not recorded: another mode and permission.
+        (48, " Plan · Assisted Permissions Copilot Fusion"),
+        // Made from the recorded Allow All footer, not recorded: a cut right after the permission.
+        (32, " Interactive · Allow All…"),
+    ] {
+        assert_eq!(read(cols, footer), InputState::Usable, "{footer}");
+    }
+    // Made from the recorded Allow All footer, not recorded.
+    for (cols, footer) in [
+        (40, " Interactive · Allow All · Shell"),
+        (48, " Interactive · Allow All · Autopilot (limited)"),
+        (40, " Interactive · Allow"),
+        (48, " Interactive · Allow Allowed Copilot Fusion"),
+    ] {
+        assert_eq!(read(cols, footer), InputState::Unknown, "{footer}");
+    }
+}
+
+/// MSG-53, MSG-29. Once Copilot Fusion has picked a model, Copilot 1.0.121 names it after
+/// `Copilot Fusion →` in its footer. In a terminal 40 columns wide that leaves no room for the
+/// permission, so the footer shows the mode alone, then spaces up to the model's name; at 48 and 60
+/// columns the permission stays. The editor reads as it does before the pick. A footer that names
+/// another mode reads as no input box with or without the permission, so nothing is pasted into
+/// shell mode, where it would run as a command.
+#[test]
+fn copilot_reads_its_footer_after_copilot_fusion_picks_a_model() {
+    let rule = find("copilot").unwrap().unwrap();
+    for label in [
+        "copilot-1.0.121-macos-40/model-picked",
+        "copilot-1.0.121-macos-48/model-picked",
+        "copilot-1.0.121-macos-60/model-picked",
+    ] {
+        let read = read_box(&rule.input, &view_of(&copilot_screen("copilot", label)));
+        assert_eq!(
+            read.info.state,
+            InputState::Usable,
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let read = |footer: &str| {
+        let border = "─".repeat(40);
+        let mut screen = Screen::new(40, 24, 0);
+        screen
+            .feed(format!("\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[22;3H").as_bytes());
+        read_box_for_typing(&rule.input, &screen.view(), true)
+            .info
+            .state
+    };
+    // Recorded at 40 columns.
+    assert_eq!(
+        read(" Interactive         Copilot Fusion → …"),
+        InputState::Usable
+    );
+    // Made from the recorded footer, not recorded: another mode that takes messages.
+    assert_eq!(
+        read(" Plan                Copilot Fusion → …"),
+        InputState::Usable
+    );
+    // Made from the recorded footer, not recorded: modes that take no message.
+    for footer in [
+        " Shell               Copilot Fusion → …",
+        " Autopilot (limited) Copilot Fusion → …",
+    ] {
+        assert_eq!(read(footer), InputState::Unknown, "{footer}");
+    }
+}
+
+/// MSG-53, START-13. In a terminal 40 columns wide, Copilot 1.0.121 wraps the question of its
+/// folder trust dialog and its second answer, but its title stays on one row. The dialog reads as a
+/// question there as it does at 120 columns, and the trust question is found with its trusting
+/// answer selected, so an unattended start with YOLO on answers it. The title without a selected
+/// answer under it, or the title's words outside the dialog, are no question.
+#[test]
+fn copilot_reads_its_folder_trust_dialog_wrapped_by_a_narrow_terminal() {
+    let rule = find("copilot").unwrap().unwrap();
+    let question = rule.yolo.question.as_ref().unwrap();
+    let shows = |screen: &serde_json::Value, pattern: &Pattern| {
+        view_of(screen).rows.iter().any(|row| {
+            let text: String = row.iter().map(|cell| cell.text()).collect();
+            pattern.is_match(text.trim_end())
+        })
+    };
+    let narrow = copilot_screen("copilot", "copilot-1.0.121-macos-40/folder-trust");
+    for screen in [
+        copilot_screen(
+            "copilot-platforms",
+            "copilot-1.0.120-windows-nocolor/folder-trust",
+        ),
+        narrow.clone(),
+    ] {
+        let read = read_box(&rule.input, &view_of(&screen));
+        assert_eq!(
+            read.info.state,
+            InputState::Interaction,
+            "{}: {}",
+            screen["label"],
+            read.info.evidence
+        );
+        assert!(shows(&screen, &question.shown), "{}", screen["label"]);
+        assert!(shows(&screen, &question.answer), "{}", screen["label"]);
+        assert!(shows(&screen, &question.selected), "{}", screen["label"]);
+    }
+
+    let mut unselected = narrow.clone();
+    let rows = unselected["rows"].as_array_mut().unwrap();
+    let yes = rows
+        .iter()
+        .position(|row| row["cells"].as_str().unwrap().starts_with("│ ❯ 1. Yes "))
+        .unwrap();
+    let cells = rows[yes]["cells"].as_str().unwrap().replace('❯', " ");
+    rows[yes]["cells"] = serde_json::json!(cells);
+    let read = read_box(&rule.input, &view_of(&unselected));
+    assert_eq!(
+        read.info.state,
+        InputState::Unknown,
+        "{}",
+        read.info.evidence
+    );
+    assert!(!shows(&unselected, &question.selected));
+
+    let mut quoted = copilot_screen("copilot", "copilot-1.0.121-macos-40/started");
+    quoted["rows"][28]["cells"] = serde_json::json!(" Confirm folder trust");
+    quoted["rows"][29]["cells"] = serde_json::json!(" ❯ 1. Yes");
+    let read = read_box(&rule.input, &view_of(&quoted));
+    assert_eq!(
+        read.info.state,
+        InputState::Usable,
+        "{}",
+        read.info.evidence
+    );
+    assert!(!shows(&quoted, &question.shown));
+}
+
 fn kiro_screen(label: &str) -> ScreenView {
     let label = format!("kiro-3.6.2/{label}");
     let screen = recorded("kiro-cli")
@@ -1569,6 +2041,141 @@ fn kiro_reads_workspace_trust_without_its_heading() {
             "{label}"
         );
     }
+}
+
+/// MSG-53, START-13. Kiro wraps its trust-all-tools warning to the terminal's width: 40 columns
+/// wide, 3.8.2 moves `tools mode` of its heading and `to select` of its footer to lines of their
+/// own. The warning still reads as a menu, so messages wait, and the rule still finds the question,
+/// its trusting answer and that answer's selection, so a start with YOLO on can answer it. The
+/// heading counts cut after any of its words from `running` on, the paragraph that also names the
+/// warning from `confirm` on, and the footer from `cancel` on. A line that goes on with other
+/// words, or has those words further in, is none of them, and no other recorded screen shows the
+/// warning.
+#[test]
+fn msg_53_kiro_finds_its_trust_warning_wrapped_in_a_narrow_terminal() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let question = rule.yolo.question.as_ref().unwrap();
+    let shows = |screen: &serde_json::Value, pattern: &Pattern| {
+        view_of(screen).rows.iter().any(|row| {
+            let text: String = row.iter().map(|cell| cell.text()).collect();
+            pattern.is_match(text.trim_end())
+        })
+    };
+    let reads = |screen: &serde_json::Value| read_input(&rule.input, &view_of(screen));
+    let mut wrong = Vec::new();
+
+    let recorded_screen = screen_of(
+        "kiro-cli-platforms",
+        "kiro-cli-3.8.2-macos-text-40/question",
+    );
+    let mut accepting = recorded_screen.clone();
+    accepting["rows"][29] = serde_json::json!({ "cells": "   No, exit" });
+    accepting["rows"][30] = serde_json::json!({ "cells": " ❯ Yes, I accept" });
+    accepting["cursor"]["y"] = 30.into();
+    for (name, screen, selected) in [
+        ("the recorded screen", &recorded_screen, false),
+        (
+            "the recorded screen with the trusting answer selected",
+            &accepting,
+            true,
+        ),
+    ] {
+        let reading = reads(screen);
+        let found = [&question.shown, &question.answer, &question.selected]
+            .map(|pattern| shows(screen, pattern));
+        if reading.state != InputState::Interaction || found != [true, true, selected] {
+            wrong.push(format!(
+                "{name}: {} ({}); question, trusting answer, its selection found: {found:?}",
+                reading.state.as_str(),
+                reading.evidence
+            ));
+        }
+    }
+
+    // `text` as its first line stands where the terminal wraps it after one of its words, from
+    // `shortest` on, and whole.
+    fn cuts<'a>(text: &'a str, shortest: &str) -> Vec<&'a str> {
+        text.match_indices(' ')
+            .map(|(at, _)| &text[..at])
+            .chain([text])
+            .filter(|cut| cut.len() >= shortest.len())
+            .collect()
+    }
+    let heading = "Warning: Kiro is running in trust all tools mode";
+    let paragraph = "By proceeding, you confirm that you understand the risks and accept \
+                     responsibility for all actions taken during this session.";
+    for line in cuts(heading, "Warning: Kiro is running")
+        .into_iter()
+        .chain(cuts(paragraph, "By proceeding, you confirm"))
+    {
+        if !question.shown.is_match(&format!(" {line}")) {
+            wrong.push(format!("{line:?} is not taken for the question"));
+        }
+    }
+    let footer = "esc to cancel · ↑↓ to navigate · ↵ to select";
+    for line in cuts(footer, "esc to cancel") {
+        if line.chars().count() + 2 > 40 {
+            continue;
+        }
+        let mut screen = recorded_screen.clone();
+        screen["rows"][33] = serde_json::json!({ "cells": format!("  {line}") });
+        let rest = footer[line.len()..].trim_start();
+        screen["rows"][34] = serde_json::json!({ "cells": format!("   {rest}") });
+        let reading = reads(&screen);
+        if reading.state != InputState::Interaction {
+            wrong.push(format!(
+                "the footer cut to {line:?}: {} ({})",
+                reading.state.as_str(),
+                reading.evidence
+            ));
+        }
+    }
+
+    for line in [
+        " Warning: Kiro is running in a sandbox",
+        " Warning: Kiro is running in trust all tools mode for now",
+        " Note: Warning: Kiro is running in trust all tools mode",
+        " By proceeding, you confirm that you accept the terms",
+    ] {
+        if question.shown.is_match(line) {
+            wrong.push(format!("{line:?} is taken for the question"));
+        }
+    }
+    for line in [
+        "  esc to cancel the request",
+        "  press esc to cancel · ↑↓ to navigate",
+    ] {
+        let mut screen = recorded_screen.clone();
+        screen["rows"][33] = serde_json::json!({ "cells": line });
+        screen["rows"][34] = serde_json::json!({ "cells": "" });
+        let reading = reads(&screen);
+        if reading.state != InputState::Unknown {
+            wrong.push(format!(
+                "the footer replaced by {line:?}: {} ({})",
+                reading.state.as_str(),
+                reading.evidence
+            ));
+        }
+    }
+    let screens: Vec<_> = recorded("kiro-cli")
+        .into_iter()
+        .chain(recorded("kiro-cli-platforms"))
+        .collect();
+    for screen in &screens {
+        let found = [&question.shown, &question.answer].map(|pattern| shows(screen, pattern));
+        if found[0] != found[1] {
+            wrong.push(format!(
+                "{}: question, trusting answer found: {found:?}",
+                screen["label"]
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
 }
 
 #[test]
@@ -2279,34 +2886,403 @@ fn a_painted_unicode_tail_can_finish_a_draft_cut_at_the_top() {
     );
 }
 
+/// An unknown input says why: the CLI is still drawing or getting ready, no cursor places the
+/// input, its only text may be a hint or a draft, or the screen shows none of the CLI's layout.
 #[test]
-fn a_positioned_console_redraw_can_skip_the_blanks_between_fresh_words() {
+fn an_unknown_input_says_why() {
+    for (cli, label, cause) in [
+        ("grok", "grok-2.0.6/starting", UnknownCause::Starting),
+        ("qoder", "qoder-1.1.98/resuming-43", UnknownCause::Starting),
+        ("pi", "pi-1.5.1/provisioning", UnknownCause::Starting),
+        (
+            "kiro-cli",
+            "kiro-3.6.2/initializing",
+            UnknownCause::Starting,
+        ),
+        ("codex", "codex-0.166.0/selection", UnknownCause::NoCursor),
+        ("muse", "muse-1.4.20/at-start", UnknownCause::HintOrDraft),
+        (
+            "codex",
+            "codex-0.166.0/transcript-search",
+            UnknownCause::Layout,
+        ),
+        (
+            "opencode",
+            "opencode-2.2.4-40cols-15rows/empty",
+            UnknownCause::Layout,
+        ),
+    ] {
+        let rule = find(cli).unwrap().unwrap();
+        let read = read_box(&rule.input, &view_of(&screen_of(cli, label)));
+        assert_eq!(read.info.state, InputState::Unknown, "{label}: {read:?}");
+        assert_eq!(
+            read.unknown_cause,
+            Some(cause),
+            "{label}: {}",
+            read.info.evidence
+        );
+    }
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed("\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H".as_bytes());
+    let mut view = screen.view();
+    let read = read_box(&rule.input, &view);
+    assert_eq!(read.info.state, InputState::Usable, "{read:?}");
+    assert_eq!(
+        read.unknown_cause, None,
+        "only an unknown input has a cause"
+    );
+    view.synchronized_update = true;
+    let read = read_box(&rule.input, &view);
+    assert_eq!(
+        read.unknown_cause,
+        Some(UnknownCause::Redrawing),
+        "{read:?}"
+    );
+}
+
+/// MSG-36, MSG-37. Where Codex takes Enter as a line break, its prompt input grows a blank last
+/// row with the caret at its start. The count proves that row only where the CLI printed the
+/// input's rows again after the write.
+#[test]
+fn codex_counts_the_blank_rows_after_its_draft_through_the_caret() {
+    let rule = find("codex").unwrap().unwrap();
+    let layout = "\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H";
+    let line_break = "\x1b[?2026h\x1b[26;1H› hello\x1b[27;1H\x1b[2K\x1b[27;3H\x1b[?2026l";
+    let blank_rows = |screen: &Screen| {
+        let read = read_box_for_screen(&rule.input, screen, false);
+        assert_eq!(read.info.state, InputState::Draft, "{read:?}");
+        assert_eq!(read.draft.as_deref(), Some("hello"));
+        read.trailing_blank_rows
+    };
+
+    // The paste and then Enter each start what the reading watches, as the daemon writes them.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.observe_paint(true);
+    screen.mark_pending_frame_earlier();
+    screen.feed(b"\x1b[27;3Hhello");
+    assert_eq!(blank_rows(&screen), Some(0), "the caret ends the text");
+    screen.mark_pending_frame_earlier();
+    screen.feed(line_break.as_bytes());
+    assert_eq!(blank_rows(&screen), Some(1), "Enter added a line break");
+    screen.feed(b"\x1b[27;4H");
+    assert_eq!(
+        blank_rows(&screen),
+        None,
+        "the caret is not at the row's start"
+    );
+
+    // A blank row the CLI drew before the write proves nothing.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.feed("\x1b[26;1H› hello\x1b[27;1H\x1b[2K".as_bytes());
+    screen.observe_paint(true);
+    screen.mark_pending_frame_earlier();
+    screen.feed(b"\x1b[27;3H");
+    assert_eq!(blank_rows(&screen), None);
+
+    // Where Facade Framework does not watch the input's painting, nothing proves the rows.
+    let mut screen = Screen::new(80, 31, 0);
+    screen.feed(layout.as_bytes());
+    screen.feed(b"\x1b[27;3Hhello");
+    screen.feed(line_break.as_bytes());
+    assert_eq!(blank_rows(&screen), None);
+}
+
+// MSG-34: ConPTY prints only the cells a frame changes and moves over the others, blanks and
+// glyphs alike. A word the paste leaves unchanged on a row it prints still shows the paste's end;
+// an unchanged last word, or a row the paste never printed, does not.
+#[test]
+fn msg_34_a_console_redraw_can_skip_unchanged_cells_of_a_printed_row() {
     let rule = find("codex").unwrap().unwrap();
     let text = "first word\nsecond word ";
-    for stale_word in [false, true] {
+    // What the screen showed before the paste, what the paste's frame printed, and whether the
+    // reading shows the paste's end.
+    let cases: [(&str, &[u8], &[u8], bool); 4] = [
+        (
+            "every word printed",
+            b"",
+            b"\x1b[27;3Hfirst\x1b[27;9Hword\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C",
+            true,
+        ),
+        (
+            "an unchanged word on a printed row",
+            b"\x1b[27;9Hword",
+            b"\x1b[27;3Hfirst\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C",
+            true,
+        ),
+        (
+            "an unchanged last word",
+            b"\x1b[28;10Hword",
+            b"\x1b[27;3Hfirst\x1b[27;9Hword\x1b[28;3Hsecond\x1b[28;15H",
+            false,
+        ),
+        (
+            "an unchanged row",
+            b"\x1b[27;3Hfirst word",
+            b"\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C",
+            false,
+        ),
+    ];
+    for (case, before, frame, end) in cases {
         let mut screen = facade_screen::Screen::new(80, 31, 0);
         screen.feed("\x1b[27;1H› \x1b[30;1H  model · C:\\fixture\x1b[27;3H".as_bytes());
-        if stale_word {
-            screen.feed(b"\x1b[27;9Hword");
-        }
+        screen.feed(before);
         screen.observe_paint(true);
-        screen.feed(b"\x1b[?2026h\x1b[27;3Hfirst");
-        if !stale_word {
-            screen.feed(b"\x1b[27;9Hword");
-        }
-        screen.feed(b"\x1b[28;3Hsecond\x1b[28;10Hword\x1b[C\x1b[?2026l");
+        screen.feed(b"\x1b[?2026h");
+        screen.feed(frame);
+        screen.feed(b"\x1b[?2026l");
 
         let reading = read_box_for_screen(&rule.input, &screen, false);
-        assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
-        assert_eq!(reading.draft.as_deref(), Some(text.trim_end()));
-        assert_eq!(
-            shows_paste_end(&reading, text),
-            !stale_word,
-            "stale word: {stale_word}, frame: {reading:?}",
-        );
+        assert_eq!(reading.info.state, InputState::Draft, "{case}: {reading:?}");
+        assert_eq!(reading.draft.as_deref(), Some(text.trim_end()), "{case}");
+        assert_eq!(shows_paste_end(&reading, text), end, "{case}: {reading:?}");
         assert!(
             !shows_paste_end(&reading, "first word\nsecond word\u{a0}"),
-            "cursor movement does not print trailing whitespace",
+            "{case}: cursor movement does not print trailing whitespace",
+        );
+    }
+}
+
+/// MSG-34. Without paint, a complete frame shows the whole paste as the CLI's placeholders, alone or
+/// among typed text, only in a draft with every row in view, as rows scrolled out could hold other
+/// text, and with the caret right after the draft on its last row.
+#[test]
+fn msg_34_a_counted_placeholder_needs_every_row_in_view_and_the_caret_after_it() {
+    let rule = &find("codex").unwrap().unwrap().paste;
+    let text = "hello\nworld ";
+    let reading =
+        |state: InputState, draft: &str, caret: (usize, usize), hidden: Option<HiddenRows>| {
+            let mut reading = facade_rules::BoxReading::new(
+                facade_base::model::terminal::InputInfo {
+                    state,
+                    evidence: String::new(),
+                    mechanism: None,
+                    hidden,
+                },
+                Some(draft.to_string()),
+            );
+            reading.draft_cursor = Some(caret);
+            reading
+        };
+    let one_row = "[Pasted Content 12 chars]";
+    let two_rows = "hello\n[Pasted Content 6 chars]";
+    let above = Some(HiddenRows { above: 1, below: 0 });
+    let below = Some(HiddenRows { above: 0, below: 1 });
+    let draft = InputState::Draft;
+    let cases = [
+        (
+            "one placeholder",
+            reading(draft, one_row, (25, 0), None),
+            true,
+        ),
+        (
+            "typed text, then a placeholder on the next row",
+            reading(draft, two_rows, (24, 1), None),
+            true,
+        ),
+        (
+            "the caret on the first row",
+            reading(draft, two_rows, (24, 0), None),
+            false,
+        ),
+        (
+            "a row scrolled out above",
+            reading(draft, one_row, (25, 0), above),
+            false,
+        ),
+        (
+            "a row scrolled out below",
+            reading(draft, one_row, (25, 0), below),
+            false,
+        ),
+        (
+            "an input that is not a draft",
+            reading(InputState::Usable, one_row, (25, 0), None),
+            false,
+        ),
+    ];
+    for (case, reading, shown) in cases {
+        assert_eq!(
+            reading.shows_counted_placeholder(rule, text),
+            shown,
+            "{case}"
+        );
+    }
+}
+
+/// MSG-34. The rows a timed-out update drew lost their paint, so only the literal draft can show
+/// the paste: its text in order, with the caret after its typed space as a byte offset in the last
+/// row. The CLI may wrap a row between two words or two characters of the paste.
+#[test]
+fn msg_34_a_literal_paste_can_show_rows_its_cli_wrapped() {
+    let rule = find("codex").unwrap().unwrap();
+    let words = "first second third ";
+    let han = "一二三四五六七八九十甲乙丙丁 ";
+    let lines = "first\nsecond third ";
+    // 78 characters fill a row after the prompt.
+    let full = "abcdefghij".repeat(7) + "abcdefgh";
+    let full_typed = format!("{full} ");
+    // The draft's rows from row 26, the caret's row and column, the paste with its typed space, and
+    // whether the reading shows that paste.
+    type Case<'a> = (&'a str, &'a [&'a str], (usize, usize), &'a str, bool);
+    let cases: [Case; 20] = [
+        ("one row", &["first second third"], (26, 22), words, true),
+        (
+            "rows wrapped between words",
+            &["first second", "third"],
+            (27, 9),
+            words,
+            true,
+        ),
+        (
+            "rows wrapped where two spaces were",
+            &["first second", "third"],
+            (27, 9),
+            "first second  third ",
+            true,
+        ),
+        (
+            "a path wrapped inside a word",
+            &["https://example.com/a-long-pa", "th/to/a-page"],
+            (27, 16),
+            "https://example.com/a-long-path/to/a-page ",
+            true,
+        ),
+        (
+            "Han rows wrapped between two characters",
+            &["一二三四五六七八九十", "甲乙丙丁"],
+            (27, 12),
+            han,
+            true,
+        ),
+        (
+            "an emoji in the last row",
+            &["first 📨 second"],
+            (26, 19),
+            "first 📨 second ",
+            true,
+        ),
+        (
+            "a line break of the text",
+            &["first", "second third"],
+            (27, 16),
+            lines,
+            true,
+        ),
+        (
+            "a line break and a wrap",
+            &["first", "second", "third"],
+            (28, 9),
+            lines,
+            true,
+        ),
+        (
+            "a character missing",
+            &["first secnd", "third"],
+            (27, 9),
+            words,
+            false,
+        ),
+        (
+            "the last character missing",
+            &["first second", "thir"],
+            (27, 8),
+            words,
+            false,
+        ),
+        (
+            "a character more",
+            &["first second", "thirdd"],
+            (27, 10),
+            words,
+            false,
+        ),
+        (
+            "a Han character missing",
+            &["一二三四五六七八九十", "甲乙丁"],
+            (27, 10),
+            han,
+            false,
+        ),
+        (
+            "the caret before the typed space",
+            &["first second", "third"],
+            (27, 8),
+            words,
+            false,
+        ),
+        (
+            "the caret after a second space",
+            &["first second", "third"],
+            (27, 10),
+            words,
+            false,
+        ),
+        (
+            "the caret on an earlier row",
+            &["first second", "third"],
+            (26, 16),
+            words,
+            false,
+        ),
+        (
+            "the caret past a shorter earlier row, in the column the last row needs",
+            &["first", "second third"],
+            (26, 16),
+            words,
+            false,
+        ),
+        (
+            "a line break of the text shown as a space",
+            &["first second third"],
+            (26, 22),
+            lines,
+            false,
+        ),
+        (
+            "a line break of the text missing at a wrap",
+            &["first second", "third"],
+            (27, 9),
+            "first\nsecond\nthird ",
+            false,
+        ),
+        // After a full row the typed space goes past the row's end. The reader drops the blank row
+        // below the draft, so a caret there, before or after a cell for the space, never matches.
+        (
+            "the caret at the start of the row after a full row",
+            &[&full, ""],
+            (27, 3),
+            &full_typed,
+            false,
+        ),
+        (
+            "the caret after a space at the start of the row after a full row",
+            &[&full, ""],
+            (27, 4),
+            &full_typed,
+            false,
+        ),
+    ];
+    for (case, rows, (row, column), text, literal) in cases {
+        let mut screen = facade_screen::Screen::new(80, 31, 0);
+        screen.feed("\x1b[30;1H  model · C:\\fixture".as_bytes());
+        for (index, shown) in rows.iter().enumerate() {
+            let prompt = if index == 0 { "› " } else { "  " };
+            screen.feed(format!("\x1b[{};1H{prompt}{shown}", 26 + index).as_bytes());
+        }
+        // A timed-out update took the rows' paint: only the caret's move follows the paste.
+        screen.observe_paint(true);
+        screen.feed(format!("\x1b[{row};{column}H").as_bytes());
+
+        let reading = read_box_for_screen(&rule.input, &screen, false);
+        assert_eq!(reading.info.state, InputState::Draft, "{case}: {reading:?}");
+        assert_eq!(reading.paste_drawing, None, "{case}");
+        assert_eq!(
+            reading.shows_literal_paste(&rule.paste, text),
+            literal,
+            "{case}: {reading:?}"
         );
     }
 }
@@ -2939,7 +3915,7 @@ fn an_open_synchronized_update_reads_unknown() {
     );
     assert_eq!(half.info.state, InputState::Unknown);
     assert!(
-        half.info.evidence.contains("synchronized update"),
+        half.info.evidence.contains("synchronized screen update"),
         "{}",
         half.info.evidence
     );
@@ -2955,13 +3931,13 @@ fn the_fake_cli_s_prompt_row_reads_empty_or_a_draft() {
     );
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Usable, "the prompt row at row 3 is empty"),
+        (InputState::Usable, "the prompt at row 3 is empty"),
         "the last prompt row counts"
     );
     let read = read_input(fake, &screen_after("────\r\n❯ hello\r\n────".as_bytes()));
     assert_eq!(
         (read.state, read.evidence.as_str()),
-        (InputState::Draft, "the prompt row at row 2 holds text")
+        (InputState::Draft, "the prompt at row 2 contains text")
     );
     assert_eq!(
         read_input(fake, &screen_after(b"no prompt here")).state,
@@ -3330,6 +4306,215 @@ fn grok_screens_read_as_recorded() {
     reads_as_recorded("grok");
 }
 
+/// MSG-48, MSG-51. Grok Build 2.0.13 replaces its composer with this AskQuestion form.
+/// The captured text is neutralized; matching needs both its choices and its submit hint.
+#[test]
+fn grok_question_form_waits_for_an_answer() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let captured: serde_json::Value =
+        serde_json::from_str(include_str!("input/grok-2.0.13-question.json")).unwrap();
+    let form = view_of(&captured);
+    let reading = read_box(rule, &form);
+    assert_eq!(reading.info.state, InputState::Interaction);
+    assert_eq!(reading.wait_kind, Some(WaitKind::Question));
+
+    for missing in ["choices", "submit hint"] {
+        let mut partial = captured.clone();
+        for row in partial["rows"].as_array_mut().unwrap() {
+            let text = row["cells"].as_str().unwrap();
+            if missing == "choices" && text.contains("(○)")
+                || missing == "submit hint" && text.contains("Enter:submit")
+            {
+                row["cells"] = "".into();
+            }
+        }
+        let reading = read_box(rule, &view_of(&partial));
+        assert_eq!(reading.info.state, InputState::Unknown, "missing {missing}");
+        assert_eq!(reading.wait_kind, None, "missing {missing}");
+    }
+
+    let empty = grok_screen("empty-after-erase");
+    let mut quoted = empty.clone();
+    let quoted_rows: Vec<_> = form
+        .rows
+        .iter()
+        .filter(|row| {
+            row.iter()
+                .map(|cell| cell.text())
+                .collect::<String>()
+                .starts_with("  ┃")
+        })
+        .cloned()
+        .collect();
+    for (target, row) in quoted.rows.iter_mut().skip(10).zip(quoted_rows) {
+        *target = row;
+    }
+    for (label, view) in [
+        ("empty composer", empty),
+        ("quoted form above composer", quoted),
+    ] {
+        let reading = read_box(rule, &view);
+        assert_eq!(reading.info.state, InputState::Usable, "{label}");
+        assert_eq!(reading.wait_kind, None, "{label}");
+    }
+}
+
+/// MSG-51. Grok Build 1.0.104, the stable build, draws its AskQuestion form with a light line `│`
+/// on its left, where 2.0.13 draws a heavy `┃`, and 40 columns wide it leaves `· y copy` out of
+/// the submit hint. The form reads as a question wait at 120 and 40 columns, and only with its
+/// choices and its submit hint: the light line and the footer's `│` are no question. The tool
+/// approval card of the stable build, whose numbered choices hang off the same line, still waits
+/// for permission. The form's words typed into the box, whose sides are that line too, are a
+/// draft, and with the cursor hidden they are no question either.
+#[test]
+fn msg_51_grok_reads_its_question_form_drawn_with_a_light_line() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    for label in [
+        "grok-1.0.104-windows-120/ask-question",
+        "grok-1.0.104-windows-40/ask-question",
+    ] {
+        let captured = screen_of("grok", label);
+        let reading = read_box(rule, &view_of(&captured));
+        assert_eq!(
+            (reading.info.state, reading.wait_kind),
+            (InputState::Interaction, Some(WaitKind::Question)),
+            "{label}: {}",
+            reading.info.evidence
+        );
+        for missing in ["(○)", "Enter:submit"] {
+            let mut partial = captured.clone();
+            for row in partial["rows"].as_array_mut().unwrap() {
+                if row["cells"].as_str().unwrap().contains(missing) {
+                    row["cells"] = "".into();
+                }
+            }
+            let reading = read_box(rule, &view_of(&partial));
+            assert_eq!(
+                (reading.info.state, reading.wait_kind),
+                (InputState::Unknown, None),
+                "{label} without {missing}"
+            );
+        }
+    }
+
+    let card = read_box(
+        rule,
+        &view_of(&screen_of("grok", "grok-1.0.97-windows/shell-approval")),
+    );
+    assert_eq!(
+        (card.info.state, card.wait_kind),
+        (InputState::Interaction, Some(WaitKind::Permission)),
+        "{}",
+        card.info.evidence
+    );
+
+    // Each word of a draft is drawn in colour, as Grok Build draws it.
+    let words = |text: &str| {
+        let mut ranges = Vec::new();
+        let mut start = None;
+        for (index, c) in text.chars().chain([' ']).enumerate() {
+            match (c == ' ', start) {
+                (false, None) => start = Some(index),
+                (true, Some(from)) => {
+                    ranges.push(serde_json::json!([from, index]));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        serde_json::Value::from(ranges)
+    };
+    let mut typed = screen_of("grok", "grok-1.0.97-windows/typed-wrapped");
+    let choice = "1 (○) A  Option A";
+    let hint = "↑/↓ navigate     Enter:submit";
+    for (row, text) in [
+        (34, format!("  │ > {choice:<111}│")),
+        (35, format!("  │   {hint:<111}│")),
+    ] {
+        typed["rows"][row] = serde_json::json!({ "cells": text, "colored": words(&text) });
+    }
+    typed["cursor"] = serde_json::json!({ "x": 6 + hint.chars().count(), "y": 35 });
+    let draft = read_box(rule, &view_of(&typed));
+    assert_eq!(
+        (draft.info.state, draft.wait_kind),
+        (InputState::Draft, None),
+        "{}",
+        draft.info.evidence
+    );
+    assert_eq!(
+        draft.draft.as_deref(),
+        Some(format!("{choice}\n{hint}").as_str())
+    );
+    // Without a cursor the reader looks for a menu or question of Grok's own, and finds none.
+    typed["cursor_hidden"] = true.into();
+    let hidden = read_box(rule, &view_of(&typed));
+    assert_eq!(
+        (hidden.info.state, hidden.wait_kind),
+        (InputState::Unknown, None),
+        "{}",
+        hidden.info.evidence
+    );
+}
+
+/// MSG-51. Grok Build draws its question form's choices and its submit hint after two spaces, a
+/// line (`┃` or `│`) and two more spaces, and the hint ends its row. Grok Build 1.0.104's recorded
+/// forms, with the choices or the hint drawn otherwise in any one of these ways, are no question.
+#[test]
+fn msg_51_grok_reads_a_question_form_only_as_grok_build_draws_it() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for label in [
+        "grok-1.0.104-windows-120/ask-question",
+        "grok-1.0.104-windows-40/ask-question",
+    ] {
+        let captured = screen_of("grok", label);
+        let redrawn = |part: &str, redraw: &dyn Fn(&str) -> String| {
+            let mut screen = captured.clone();
+            for row in screen["rows"].as_array_mut().unwrap() {
+                let text = row["cells"].as_str().unwrap();
+                let choice = text.contains(" (○) ");
+                let hint = text.contains("Enter:submit");
+                if part == "the choices" && choice || part == "the hint" && hint {
+                    *row = serde_json::json!({ "cells": redraw(text) });
+                }
+            }
+            screen
+        };
+        let mut cases = vec![(
+            "words after the hint".to_string(),
+            redrawn("the hint", &|row: &str| format!("{row} Esc")),
+        )];
+        for part in ["the choices", "the hint"] {
+            cases.push((
+                format!("{part} with another line"),
+                redrawn(part, &|row: &str| row.replacen('│', "|", 1)),
+            ));
+            cases.push((
+                format!("{part} with the line one column left"),
+                redrawn(part, &|row: &str| row[1..].to_string()),
+            ));
+            cases.push((
+                format!("{part} with three columns after the line"),
+                redrawn(part, &|row: &str| row.replacen("│  ", "│   ", 1)),
+            ));
+        }
+        for (case, screen) in cases {
+            count += 1;
+            let reading = read_box(rule, &view_of(&screen));
+            if (reading.info.state, reading.wait_kind) != (InputState::Unknown, None) {
+                wrong.push(format!("{label}, {case}: {}", reading.info.evidence));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} forms drawn otherwise read as more than unknown:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// The rounded box's sides are no part of the input: a draft reads without them, and a box with a
 /// side missing is no input box.
 #[test]
@@ -3454,6 +4639,91 @@ fn grok_stable_reads_its_square_box() {
             read.info.evidence
         );
     }
+}
+
+/// MSG-53. A reading does not change with the width. Grok Build ends its lower rule with its label
+/// and one dash; where the box is too narrow for the label, it cuts the label and ends it with `…`
+/// right before that dash, as 1.0.104 does 25 columns wide on Windows. The recorded screen reads
+/// usable, and so does the same screen narrower, each row cut to the width and the box drawn for
+/// it, rounded or square, down to a label cut to `…` alone. Its footer stays under the box, so a box
+/// without a lower rule does not read as an open one. In place of the lower rule, a row that is no
+/// lower rule leaves the input unread: a rule without a label, text ending in `…`, a cut rule
+/// without its corner, and a rule set in further.
+#[test]
+fn msg_53_grok_reads_its_box_whose_label_is_cut_at_any_width() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let recorded = screen_of("grok", "grok-1.0.104-windows/idle-25-cols");
+    let mut screens = vec![(
+        "the recorded screen".to_string(),
+        recorded.clone(),
+        InputState::Usable,
+    )];
+
+    // The box spans all but two columns on each side, and the label keeps what fits before `…─`:
+    // up to a word, up to a space, or nothing.
+    let label = "Grok 4.5 (high) · always-approve";
+    for [upper_left, upper_right, lower_left, lower_right, prompt] in
+        [["╭", "╮", "╰", "╯", "❯"], ["┌", "┐", "└", "┘", ">"]]
+    {
+        for cols in [20, 16, 15, 12, 10] {
+            let mut screen = recorded.clone();
+            screen["cols"] = cols.into();
+            for row in screen["rows"].as_array_mut().unwrap() {
+                let text: String = row["cells"].as_str().unwrap().chars().take(cols).collect();
+                *row = serde_json::json!({ "cells": text });
+            }
+            let cut: String = label.chars().take(cols - 10).collect();
+            let lower = format!("  {lower_left}─ {cut}…─{lower_right}");
+            screen["rows"][35] = serde_json::json!({
+                "cells": format!("  {upper_left}{}{upper_right}", "─".repeat(cols - 6))
+            });
+            screen["rows"][36] = serde_json::json!({
+                "cells": format!("  │ {prompt}{}│", " ".repeat(cols - 8))
+            });
+            screen["rows"][37] = serde_json::json!({ "cells": lower.as_str() });
+            screens.push((
+                format!("{cols} columns, {lower:?}"),
+                screen,
+                InputState::Usable,
+            ));
+        }
+    }
+
+    for row in [
+        "  ╰───────────────────╯",
+        "  data, e.g., prompts,…",
+        "  ╰─ Grok 4.5 (high)…─",
+        "    ╰─ paste again…─╯",
+    ] {
+        let mut screen = recorded.clone();
+        screen["rows"][37] = serde_json::json!({ "cells": row });
+        screens.push((format!("25 columns, {row:?}"), screen, InputState::Unknown));
+    }
+
+    let wrong: Vec<String> = screens
+        .iter()
+        .filter_map(|(name, screen, expected)| {
+            let reading = read_box(rule, &view_of(screen));
+            let cursor = reading.line.as_ref().map(|line| line.cursor);
+            let right = reading.info.state == *expected
+                && (*expected != InputState::Usable || cursor == Some((6, 36)));
+            (!right).then(|| {
+                format!(
+                    "{name}: {} at {cursor:?} ({}), expected {}",
+                    reading.info.state.as_str(),
+                    reading.info.evidence,
+                    expected.as_str()
+                )
+            })
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of {} screens read wrong:\n{}",
+        wrong.len(),
+        screens.len(),
+        wrong.join("\n")
+    );
 }
 
 /// A paste taller than the box scrolls; the scrollbar's thumb in the box's right margin says the
@@ -3710,4 +4980,295 @@ fn drawn_cursor_screen(empty: bool) -> ScreenView {
     };
     screen.feed(format!("\x1b[?25l\x1b[5;3HTip: a line above{input}\x1b[16;1H").as_bytes());
     screen.view()
+}
+
+/// MSG-34. Codex 0.174.0 on Windows folds a message typed key by key after its first character:
+/// its box shows that character and `[Pasted Content 3340 chars]`, before Enter and after it with
+/// a blank row. Both are the message's own draft when the rest of the message has 3,340
+/// characters, and neither is when it has one more or one fewer.
+#[test]
+fn codex_on_windows_folds_a_message_typed_key_by_key_after_its_first_character() {
+    let rule = find("codex").unwrap().unwrap();
+    let screens = recorded("codex");
+    let message = |rest: usize| format!("📨{}{}", "word ".repeat(rest / 5), "x".repeat(rest % 5));
+    for label in [
+        "codex-0.174.0-win32/folded-message",
+        "codex-0.174.0-win32/folded-message-after-enter",
+    ] {
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label)
+            .unwrap();
+        let reading = read_box(&rule.input, &view_of(screen));
+        assert_eq!(reading.info.state, InputState::Draft, "{label}");
+        let draft = reading.draft.as_deref().unwrap();
+        assert!(
+            is_own_draft(&rule.paste, draft, &message(3340), None),
+            "{label}"
+        );
+        assert!(
+            !is_own_draft(&rule.paste, draft, &message(3339), None),
+            "{label}"
+        );
+        assert!(
+            !is_own_draft(&rule.paste, draft, &message(3341), None),
+            "{label}"
+        );
+    }
+}
+
+/// MSG-55: a reading tells how many bytes from a paste's start its draft shows typed, reading the
+/// CLI's own row wraps, and nothing for a draft that shows anything else, starts below its first
+/// row, or is no draft.
+#[test]
+fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
+    let text = "first second third";
+    let reading = |state, draft: &str, hidden| {
+        let mut reading = facade_rules::BoxReading::new(
+            facade_base::model::terminal::InputInfo {
+                state,
+                evidence: String::new(),
+                mechanism: None,
+                hidden,
+            },
+            Some(draft.to_string()),
+        );
+        reading.draft_cursor = None;
+        reading
+    };
+    let above = Some(HiddenRows { above: 1, below: 0 });
+    let cases = [
+        (InputState::Draft, "first sec", None, Some(9)),
+        (InputState::Draft, "first\nsecond th", None, Some(15)),
+        (InputState::Draft, "first second third", None, Some(18)),
+        (InputState::Draft, "", None, Some(0)),
+        (InputState::Draft, "second", None, None),
+        (InputState::Draft, "first sex", None, None),
+        (InputState::Draft, "first second third!", None, None),
+        (InputState::Draft, "first", above, None),
+        (InputState::Usable, "first", None, None),
+    ];
+    for (state, draft, hidden, typed) in cases {
+        assert_eq!(
+            reading(state, draft, hidden).typed_paste_len(text),
+            typed,
+            "{state:?} {draft:?} {hidden:?}"
+        );
+    }
+}
+
+/// MSG-56: Copilot's hint for a command's arguments after the cursor, in grey or dim, such as
+/// `[print]` after `/exit`, is no part of the draft; text the person typed after the cursor is.
+#[test]
+fn msg_56_copilot_leaves_its_argument_hint_out_of_the_draft() {
+    let rule = find("copilot").unwrap().unwrap();
+    let cap = |left: &str, fill: &str| format!("\x1b[35m{left}{}\x1b[m", fill.repeat(79));
+    for (after, draft) in [
+        ("\x1b[90m[print]\x1b[m", "/exit"),
+        ("\x1b[2m[print]\x1b[m", "/exit"),
+        ("now", "/exit now"),
+    ] {
+        let output = format!(
+            "\x1b[4;1H{}\r\n\x1b[35m┃\x1b[m /exit {after}\r\n{}\r\n Interactive · Allow All · @ \
+             files/sessions\x1b[5;8H",
+            cap("╻", "▄"),
+            cap("╹", "▀"),
+        );
+        let mut screen = Screen::new(80, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{after}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{after}");
+    }
+}
+
+/// MSG-56: Copilot 1.0.121 draws a command's argument hint after the cursor in the typed text's own
+/// style. The log runs to the frame with `/exit` typed; its folder and plan notice are replaced.
+#[test]
+fn msg_56_copilot_leaves_an_argument_hint_in_the_typed_style_out_of_the_draft() {
+    let rule = find("copilot").unwrap().unwrap();
+    let mut last = None;
+    replay_screen_log("copilot-1.0.121-exit-hint.log", (120, 30), |view| {
+        if !view.synchronized_update {
+            last = Some(read_draft(&rule.input, view));
+        }
+    });
+    let (info, draft) = last.unwrap();
+    assert_eq!(info.state, InputState::Draft, "{}", info.evidence);
+    assert_eq!(draft.as_deref(), Some("/exit"));
+}
+
+/// MSG-56: text in the typed style is left out only in the shape Copilot's rule describes, after a
+/// command that starts the draft.
+#[test]
+fn msg_56_copilot_keeps_brackets_that_are_no_argument_hint() {
+    let rule = find("copilot").unwrap().unwrap();
+    let cap = |left: &str, fill: &str| format!("\x1b[35m{left}{}\x1b[m", fill.repeat(79));
+    for (rows, cursor, draft) in [
+        (&["/exit [print]"][..], 5, "/exit"),
+        (&["run [print]"], 3, "run [print]"),
+        (&["see /exit [print]"], 9, "see /exit [print]"),
+        (&["/exit[print]"], 5, "/exit[print]"),
+        (&["/exit [print] now"], 5, "/exit [print] now"),
+        (&["/exit [a] or [b]"], 5, "/exit [a] or [b]"),
+        (&["/exit now [print]"], 9, "/exit now [print]"),
+        (&["go", "/exit [print]"], 5, "go\n/exit [print]"),
+    ] {
+        let box_rows: String = rows
+            .iter()
+            .map(|row| format!("\x1b[35m┃\x1b[m {row}\r\n"))
+            .collect();
+        let output = format!(
+            "\x1b[3;1H{}\r\n{box_rows}{}\r\n Interactive · Allow All · @ files/sessions\x1b[{};{}H",
+            cap("╻", "▄"),
+            cap("╹", "▀"),
+            3 + rows.len(),
+            3 + cursor,
+        );
+        let mut screen = Screen::new(80, 10, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{rows:?}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{rows:?}");
+    }
+}
+
+/// MSG-53, MSG-56: where Copilot's box misses its lower rule, the cursor can stand on the blank row
+/// that takes the rule's place, under the draft, as on a new line the person opened. The draft over
+/// it reads in full, and a draft as tall as the box may grow reads as one that may scroll.
+#[test]
+fn msg_56_copilot_reads_its_box_with_the_cursor_where_the_lower_rule_is_missing() {
+    let rule = find("copilot").unwrap().unwrap();
+    let border = "─".repeat(80);
+    for (rows, state, draft) in [
+        (vec!["❯ hi"], InputState::Draft, Some("hi")),
+        (vec!["❯ a", "  b", "  c"], InputState::Unknown, None),
+    ] {
+        let output = format!(
+            "\x1b[2;1H{border}\r\n{}\r\n  \r\n Interactive · Allow All\x1b[{};3H",
+            rows.join("\r\n"),
+            rows.len() + 3,
+        );
+        let mut screen = Screen::new(80, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, state, "{rows:?}: {}", info.evidence);
+        assert_eq!(read.as_deref(), draft, "{rows:?}");
+    }
+}
+
+/// MSG-56: Muse Code's suggestions for a command, drawn under the cursor's row inside its frame in
+/// Muse Code 1.4.25's colors, are no part of the draft; a row the person typed there is.
+#[test]
+fn msg_56_muse_leaves_its_command_suggestions_out_of_the_draft() {
+    let rule = find("muse").unwrap().unwrap();
+    let upper = format!("── Voice input (Alt+V to start) {}", "─".repeat(40));
+    let lower = "─".repeat(72);
+    for (under, draft) in [
+        (
+            "\x1b[38;2;103;108;116m  \x1b[1;38;2;90;160;255m/exit\x1b[22;38;2;103;108;116m  \
+             \x1b[38;2;138;144;152mQuit when idle\x1b[m",
+            "/exit",
+        ),
+        ("\x1b[2m  /exit  Quit when idle\x1b[m", "/exit"),
+        ("\x1b[38;2;204;211;219m  and quit\x1b[m", "/exit\nand quit"),
+        ("\x1b[38;2;204;211;219m  /exit\x1b[m", "/exit\n/exit"),
+    ] {
+        let output = format!(
+            "\x1b[2;1H{upper}\r\n❯ \x1b[38;2;90;160;255m/exit\x1b[m\r\n{under}\r\n{lower}\r\n  \
+             muse-wonder-1.0 · max · folder\x1b[3;8H"
+        );
+        let mut screen = Screen::new(72, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{under}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{under}");
+    }
+}
+
+/// MSG-56: Muse Code 1.4.25 draws a slash command the person typed in color, as it draws its
+/// suggestions. The command stays the draft, with or without the suggestion under it, and so does a
+/// command typed in color on the row under the cursor's: the suggestion is told by its rule's
+/// pattern, not by color. Typed text that reads like a suggestion stays as well, on the cursor's row,
+/// and a typed row between the cursor's row and a suggestion.
+#[test]
+fn msg_56_muse_keeps_a_command_the_person_typed_in_color() {
+    let rule = find("muse").unwrap().unwrap();
+    let upper = format!("── Voice input (Alt+V to start) {}", "─".repeat(40));
+    let lower = "─".repeat(72);
+    let typed = "\x1b[38;2;90;160;255m/usage\x1b[m";
+    let suggestion = "\x1b[38;2;103;108;116m  \x1b[1;38;2;90;160;255m/usage\x1b[22;38;2;103;108;116m  \
+                      \x1b[38;2;138;144;152mShow session usage\x1b[m";
+    for (rows, cursor, draft) in [
+        (vec![format!("❯ {typed}")], "3;9", "/usage"),
+        (
+            vec![format!("❯ {typed}"), suggestion.to_string()],
+            "3;9",
+            "/usage",
+        ),
+        (
+            vec![format!("❯ {typed}"), format!("  {typed}")],
+            "3;9",
+            "/usage\n/usage",
+        ),
+        // Made from the recorded colors, not recorded: a command and its argument on the cursor's
+        // row, and a row typed between the cursor's row and a suggestion.
+        (
+            vec!["❯ \x1b[38;2;90;160;255m/review\x1b[m  this file".to_string()],
+            "3;21",
+            "/review  this file",
+        ),
+        (
+            vec![
+                format!("❯ {typed}"),
+                "  and this file".to_string(),
+                suggestion.to_string(),
+            ],
+            "3;9",
+            "/usage\nand this file",
+        ),
+    ] {
+        let output = format!(
+            "\x1b[2;1H{upper}\r\n{}\r\n{lower}\r\n  muse-ember-1.0 · none · folder\x1b[{cursor}H",
+            rows.join("\r\n")
+        );
+        let mut screen = Screen::new(72, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{rows:?}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{rows:?}");
+    }
+}
+
+/// MSG-53, MSG-56: where Muse Code's frame misses its lower rule, the blank row in the rule's place
+/// bounds its suggestions, which stay out of the draft. A row the person typed that reads like a
+/// suggestion stays in the draft while the cursor stands on it, on the frame's last row.
+#[test]
+fn msg_56_muse_ends_the_draft_at_its_suggestions_by_either_lower_bound() {
+    let rule = find("muse").unwrap().unwrap();
+    let upper = format!("── Voice input (Alt+V to start) {}", "─".repeat(40));
+    let lower = "─".repeat(72);
+    let typed = "\x1b[38;2;90;160;255m/exit\x1b[m";
+    let suggestion = "\x1b[38;2;103;108;116m  \x1b[1;38;2;90;160;255m/exit\x1b[22;38;2;103;108;116m  \
+                      \x1b[38;2;138;144;152mQuit when idle\x1b[m";
+    let cases = [
+        (suggestion.to_string(), String::new(), "3;8", "/exit"),
+        (
+            "  /exit  Quit when idle".to_string(),
+            lower.clone(),
+            "4;24",
+            "/exit\n/exit  Quit when idle",
+        ),
+    ];
+    for (under, rule_row, cursor, draft) in cases {
+        let output = format!(
+            "\x1b[2;1H{upper}\r\n❯ {typed}\r\n{under}\r\n{rule_row}\r\n  muse-wonder-1.0 · max · \
+             folder\x1b[{cursor}H"
+        );
+        let mut screen = Screen::new(72, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{under}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{under}");
+    }
 }

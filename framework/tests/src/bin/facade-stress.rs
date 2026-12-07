@@ -40,6 +40,10 @@
 //! again, with another such wait in files named after it, and `--compare <summary> <baseline summary>` writes
 //! `compare.json` beside the first.
 //!
+//! `--fleet-report <folder> <tag>` reads a fleet run, in which a driver agent started agents named
+//! `<tag>-*`, asked each "What is 1+1?" and stopped them, and writes `report.json` and `report.md`
+//! in the folder (see `fleet_report.rs`).
+//!
 //! `--suite relay --home <prepared test home> --workdir <folder> --bin-dir <package>`
 //! uses four configured built-in CLI entries. Use `--levels`, `--relay-seconds`,
 //! `--relay-stall-seconds`, `--relay-idle-seconds`, `--relay-batons`,
@@ -47,6 +51,13 @@
 //! `--relay-zigzag <plan.json>` adds one or two stations to the ring. Each station
 //! runs the same tool with `--relay-station <site.json>` as its observer command.
 //! `--relay-calibration <file.json>` applies reviewed CLI timing evidence for idle and busy totals.
+//!
+//! `--suite flower --flower <plan.json> --out <folder> --bin-dir <package> [--role <machine role>]`
+//! has real CLI agents pass flowers to random peers through MCP send_message and reports Facade's
+//! side of every pass; `relay/flower.rs` describes the plan, and
+//! `framework/scripts/perf/flower.example.json` is one. The gateway gets the provider key from
+//! the variable `FACADE_FLOWER_KEY`, which no other command inherits, or else reads it from the
+//! file that the variable `FACADE_FLOWER_KEY_FILE` names.
 
 #[path = "facade-stress/suites.rs"]
 mod suites;
@@ -103,6 +114,7 @@ struct Options {
     suite: Option<suites::SuiteOptions>,
     summarize: Option<String>,
     compare: Option<(String, String)>,
+    fleet_report: Option<(String, String)>,
     enter_need_ms: Option<f64>,
 }
 
@@ -116,6 +128,7 @@ fn options() -> Options {
         suite: None,
         summarize: None,
         compare: None,
+        fleet_report: None,
         enter_need_ms: None,
     };
     let mut suite = suites::SuiteOptions {
@@ -150,6 +163,7 @@ fn options() -> Options {
         cooldown_seconds: 300,
         real: None,
         relay: None,
+        flower: None,
         ready_timeout_seconds: 180,
         busy_timeout_seconds: 600,
         soak_seconds: 0,
@@ -195,6 +209,7 @@ fn options() -> Options {
             "--relay-zigzag" => {
                 relay.zigzag = Some(args.next().expect("--relay-zigzag takes a plan").into())
             }
+            "--flower" => suite.flower = Some(args.next().expect("--flower takes a plan").into()),
             "--relay-calibration" => {
                 relay.calibration = Some(
                     args.next()
@@ -258,6 +273,15 @@ fn options() -> Options {
             "--warmup-seconds" => suite.warmup_seconds = number("--warmup-seconds") as u64,
             "--sample-seconds" => suite.sample_seconds = number("--sample-seconds") as u64,
             "--summarize" => options.summarize = args.next(),
+            "--fleet-report" => {
+                let folder = args
+                    .next()
+                    .expect("--fleet-report takes a folder and a tag");
+                let tag = args
+                    .next()
+                    .expect("--fleet-report takes a folder and a tag");
+                options.fleet_report = Some((folder, tag));
+            }
             "--compare" => {
                 let summary = args.next().expect("--compare takes two summaries");
                 let baseline = args.next().expect("--compare takes two summaries");
@@ -280,6 +304,9 @@ fn options() -> Options {
         relay.workdir = workdir.expect("relay needs --workdir <folder>").into();
         assert!(suite.bin_dir.is_some(), "relay needs --bin-dir <package>");
         suite.relay = Some(relay);
+    } else if suite.suite == "flower" {
+        assert!(suite.flower.is_some(), "flower needs --flower <plan.json>");
+        assert!(suite.bin_dir.is_some(), "flower needs --bin-dir <package>");
     } else if real {
         suite.real = Some(suites::RealOptions {
             clis: clis.expect("--real needs --clis <file>").into(),
@@ -643,6 +670,10 @@ fn compare(report: &Value, baseline: &Value) -> Result<Vec<String>, String> {
 }
 
 fn main() {
+    // Only the flower suite's gateway gets the provider key: the variable leaves this program's
+    // environment before any command starts, so that none inherits it.
+    // SAFETY: no other thread runs yet to read the environment meanwhile.
+    unsafe { suites::relay::take_provider_key() };
     if let Some(result) = suites::relay::station_entry() {
         if let Err(error) = result {
             eprintln!("relay station: {error:#}");
@@ -651,6 +682,15 @@ fn main() {
         return;
     }
     let mut options = options();
+    if let Some((folder, tag)) = &options.fleet_report {
+        let summary = suites::fleet_report::write(std::path::Path::new(folder), tag)
+            .unwrap_or_else(|error| panic!("the fleet report of {tag} in {folder}: {error:#}"));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).expect("the summary is JSON")
+        );
+        return;
+    }
     if let Some(folder) = &options.summarize {
         let folder = std::path::Path::new(folder);
         let summary = match options.enter_need_ms {
@@ -675,7 +715,7 @@ fn main() {
         return;
     }
     if let Some(suite) = options.suite.take() {
-        if suite.real.is_some() || suite.relay.is_some() {
+        if suite.real.is_some() || suite.relay.is_some() || suite.flower.is_some() {
             // A real-CLI suite names its home with --home and sets it on every command it runs;
             // the operator's own FACADE_HOME, if set, is never used, and the test-home guard
             // would refuse it.

@@ -3,7 +3,7 @@
 	"display_name": "OpenCode",
 	"program": "opencode",
 	"launch": { "args": ["--standalone"], "agent_env": { "OPENCODE_DISABLE_AUTOUPDATE": "1" } },
-	"arguments": {"reserved": ["--auto", "--yolo", "--dangerously-skip-permissions", "--session", "-s", "--continue", "-c", "--fork", "--standalone", "--server", "--prompt"], "attached": ["-s"], "clusters": ["-s"]},
+	"arguments": {"reserved": ["--auto", "--yolo", "--dangerously-skip-permissions", "--session", "-s", "--continue", "-c", "--fork", "--standalone", "--server", "--prompt"], "flags": ["--continue", "-c", "--fork"], "attached": ["-s"], "clusters": ["-s"]},
 	"input": {
 		"mechanism": "box",
 		"bar": "┃",
@@ -23,7 +23,7 @@
 		"check_paste_end_on_windows": true,
 		"placeholders": [{ "pattern": "^\\[Pasted~(\\d+)lines?\\]$", "count": "trimmed_lines" }]
 	},
-	"session": { "capture": "session_start", "resume": ["--session", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["--session", "${session_id}"], "options": ["--session", "-s", "--continue", "-c", "--fork"], "prompt": {"options": ["--prompt"]} },
 	"mcp": { "native_relay_chain": ["managed_executable"], "session_meta_key": "ai.opencode/sessionID" },
 	"status": {
 		"mechanism": "turn_error",

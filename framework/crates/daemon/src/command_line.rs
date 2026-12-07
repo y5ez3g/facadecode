@@ -125,6 +125,21 @@ fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
 }
 
 impl Configured {
+    /// The launch options its agent saves for a resume: its words without the CLI's own choice of a
+    /// session and without its start prompt, which the CLI still gets at start (START-64).
+    pub(crate) fn saved_options(&self) -> LaunchOptions {
+        let mut options = self.options.clone();
+        if let Some(rule) = self.rule {
+            options.args = rule.replayable(&options.args);
+        }
+        options
+    }
+
+    /// The variables its entry's `env` sets or removes (SET-10).
+    pub(crate) fn entry_variables(&self) -> Vec<String> {
+        entry_variables(&self.entry)
+    }
+
     /// Finds its entry's own program from `cwd`, the folder it starts in, once that folder is made
     /// (a worktree it asks for: SET-7, SET-9, SET-13, SET-14). Refuses the start where the program its entry
     /// or its type names cannot run there (SET-5, SET-9, SET-13, SET-17, SEC-45).
@@ -222,7 +237,10 @@ pub(crate) fn check_session(configured: &Configured, session: &str) -> Result<()
     match configured.rule {
         Some(rule) if rule.resume_args(session).is_some() => Ok(()),
         _ => {
-            let message = format!("{} does not resume sessions", configured.cli);
+            let message = format!(
+                "{} does not support resuming sessions through Facade Framework",
+                configured.cli
+            );
             Err(ErrorBody::new(Reason::Unsupported, message))
         }
     }
@@ -241,6 +259,8 @@ pub(crate) struct Resumed {
     pub(crate) words: Vec<String>,
     pub(crate) program: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
+    /// The variables its entry's `env` sets or removes in `env` (SET-10).
+    pub(crate) entry_variables: Vec<String>,
 }
 
 /// The entry an agent of `rule`, that ran entry `cli`, resumes with in `cwd` and environment
@@ -263,7 +283,8 @@ pub(crate) fn resume_entry(
             .map(|file| facade_base::settings::shown(&file))
             .unwrap_or_default();
         let message = format!(
-            "{} is no longer in clis of {file}, so this conversation cannot be resumed with it.",
+            "{} is no longer listed under clis in {file}. This session cannot be resumed with \
+             that CLI entry.",
             quoted(cli)
         );
         return Err(ErrorBody::new(Reason::Unavailable, message));
@@ -279,7 +300,8 @@ pub(crate) fn resume_entry(
     if runs_now.is_none_or(|now| now.cli != rule.cli) {
         let now = runs_now.map_or("a program", |now| now.display_name.as_str());
         let message = format!(
-            "{} runs {now} now, but this conversation is {}'s; it cannot be resumed with it",
+            "{} now uses {now}, but this session belongs to {}. It cannot be resumed with the \
+             current CLI entry",
             entry.setting, rule.display_name
         );
         return Err(by_entry(
@@ -299,7 +321,13 @@ pub(crate) fn resume_entry(
         words,
         program: Some(program.to_string_lossy().into_owned()),
         env,
+        entry_variables: entry_variables(entry),
     })
+}
+
+/// The variables `entry`'s `env` sets or removes (SET-10).
+fn entry_variables(entry: &Entry) -> Vec<String> {
+    entry.env.iter().map(|(name, _)| name.clone()).collect()
 }
 
 /// `text` quoted as a problem quotes it: a JSON string.
@@ -307,9 +335,10 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).expect("a string is JSON")
 }
 
-/// The environment a creator's CLI started with, `read` from its process, less the wiring its
-/// the rule added, so one CLI's settings never reach another's. The caller read the running
-/// process by its keeper-verified identity.
+/// The environment a creator's CLI started with, `read` from its process, less the wiring and
+/// launch settings its rule added and what its entry's `env` set or removed, so one CLI's settings
+/// never reach another's (START-41, START-57). The caller read the running process by its
+/// keeper-verified identity.
 pub(crate) fn creator_environment(
     read: Option<BTreeMap<String, String>>,
     rule: Option<&Rule>,
@@ -382,7 +411,7 @@ async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), 
         .map_err(|error| {
             ErrorBody::new(
                 Reason::Unavailable,
-                format!("could not read this machine's login environment: {error:#}"),
+                format!("Could not read this machine's login environment: {error:#}"),
             )
         })?;
     let home = facade_base::system::home_folder_in(&env)
@@ -390,7 +419,7 @@ async fn read_login_environment() -> Result<(BTreeMap<String, String>, String), 
         .ok_or_else(|| {
             ErrorBody::new(
                 Reason::Unavailable,
-                "this machine's login environment has no user home folder",
+                "This machine's login environment has no user home folder",
             )
         })?;
     Ok((env, home))

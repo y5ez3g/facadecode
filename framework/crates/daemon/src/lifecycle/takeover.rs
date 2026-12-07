@@ -8,9 +8,9 @@
 //! 3. Drain: new calls answer `upgrading`; an attached terminal's keys go on; calls under way get
 //!    up to [`DRAIN_TIME`], but sends do not wait, as the store keeps their messages for the next
 //!    daemon; a message whose paste began is settled first.
-//! 4. Note the clean end, so that the next daemon asks no CLI to redraw; say `closing` on every
-//!    connection past hello; exit. The keeper starts the daemon again from the launcher, which is
-//!    the new build now.
+//! 4. Note the clean end, so that the next daemon nudges a CLI to redraw only when its input box
+//!    needs a whole redraw (TERM-52); say `closing` on every connection past hello; exit. The
+//!    keeper starts the daemon again from the launcher, which is the new build now.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -32,7 +32,8 @@ use crate::log;
 static HANDED_OVER_CLEANLY: AtomicBool = AtomicBool::new(false);
 
 /// Takes the clean-end note of the daemon before, if it left one: each screen log is then whole,
-/// so recovery asks no CLI to redraw, and what the CLIs wrote meanwhile waits in their terminals.
+/// so recovery nudges a CLI to redraw only when its input box needs a whole redraw (TERM-52), and
+/// what the CLIs wrote meanwhile waits in their terminals.
 pub(crate) fn take_clean_end(framework: &Path) {
     if facade_base::programs::take_clean_end(framework) {
         HANDED_OVER_CLEANLY.store(true, Ordering::SeqCst);
@@ -44,12 +45,12 @@ pub(crate) fn handed_over_cleanly() -> bool {
     HANDED_OVER_CLEANLY.load(Ordering::SeqCst)
 }
 
-/// The refusal of a call that comes while a newer Facade Framework takes over: nothing was done.
+/// The refusal of a call that comes while a newer Facade Framework takes over: the request was not executed.
 fn upgrading() -> ErrorBody {
     operation_error(
         Reason::Upgrading,
-        "a newer Facade is taking over; nothing was done; repeat the call once Facade \
-         answers again",
+        "A newer Facade Framework version is taking over; the request was not executed. Retry \
+         after the service responds again",
     )
 }
 
@@ -123,8 +124,9 @@ impl Lifecycle {
         if highest_common(&args.daemon_api_versions, SUPPORTED_API_VERSIONS).is_none() {
             return Err(ErrorBody::protocol_incompatible(
                 format!(
-                    "{} supports daemon API versions {:?}, and the running build, {ours}, \
-                     supports {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Framework before switching builds",
+                    "{} supports daemon API versions {:?}; the running version {ours} supports \
+                     {SUPPORTED_API_VERSIONS:?}. Stop the running Facade Framework before \
+                     switching versions",
                     args.build,
                     args.daemon_api_versions.as_slice()
                 ),
@@ -142,7 +144,7 @@ impl Lifecycle {
             let keeper_version = activity.keeper_api_version().ok_or_else(|| {
                 operation_error(
                     Reason::Unavailable,
-                    "the running keeper's API version is unconfirmed. Try again after the keeper reconnects",
+                    "The running keeper's API version is unconfirmed; retry after the keeper reconnects",
                 )
             })?;
             if !args.keeper_api_versions.contains(keeper_version) {
@@ -154,8 +156,8 @@ impl Lifecycle {
                     .join(", ");
                 return Err(ErrorBody::protocol_incompatible(
                     format!(
-                        "{} supports keeper API versions {:?}, and the running keeper negotiated \
-                         version {keeper_version}. Stop the running agents {addresses} and try again",
+                        "{} supports keeper API versions {:?}; the running keeper negotiated \
+                         version {keeper_version}. Stop the running agents {addresses}, then retry",
                         args.build,
                         args.keeper_api_versions.as_slice()
                     ),
@@ -254,6 +256,6 @@ fn install_error(
 ) -> ErrorBody {
     operation_error(
         Reason::Unavailable,
-        format!("could not install {}: {}", args.program, error.message),
+        format!("Could not install {}: {}", args.program, error.message),
     )
 }

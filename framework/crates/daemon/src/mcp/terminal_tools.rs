@@ -15,8 +15,8 @@ pub(super) fn check_text(arguments: &Map<String, Value>, problems: &mut Problems
     };
     if text.starts_with(CUT_MARK) {
         problems.add(format!(
-            "text starts with {CUT_MARK:?}: its beginning was cut on its way; type it in shorter \
-             parts"
+            "text starts with {CUT_MARK:?}: its beginning was truncated. Retype the full text in \
+             smaller parts"
         ));
     } else if let Some(problem) = first_control(text) {
         problems.add(format!(
@@ -38,7 +38,7 @@ pub(super) fn check_keys(arguments: &Map<String, Value>, problems: &mut Problems
                 ..
             } => format!("{problem}. Use {name:?}"),
             KeyProblem::Unknown { .. } => format!(
-                "{problem}. Use {}, Ctrl+A to Ctrl+Z or one non-control Unicode code point",
+                "{problem}. Use {}, Ctrl+A to Ctrl+Z, or one non-control Unicode character",
                 NAMED_KEYS.join(", ")
             ),
         };
@@ -62,7 +62,7 @@ pub(super) fn input_failure(error: &ErrorBody, agent: &str) -> Value {
     let mut refusal = envelope::daemon_refusal(error);
     if error.data.reason == "partial_input" {
         refusal["message"] = json!(format!(
-            "{}; only part of the input reached {agent}; read its screen before typing again",
+            "{}; only part of the input reached {agent}. Use read_screen before typing again",
             error.message
         ));
     }

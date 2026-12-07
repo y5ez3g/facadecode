@@ -5,6 +5,8 @@
 //! `cargo run --release -p facade-scenarios --bin facade-perf-remote -- --manifest <file> --out <folder>
 //! [--cells s2,s3,s4] [--route <role>]... [--samples <n>] [--batches 3]`
 //!
+//! `--summarize <folder>` writes a finished run's `cold.json` and `cold.md` again from its samples.
+//!
 //! Cells (`--cells`, comma-separated):
 //! - `s2`: `send -w` to an idle stand-in agent on the remote machine, paired with the same to a local
 //!   one, in alternating order, each pair with a ping of the route's host for its round trip.
@@ -17,6 +19,12 @@
 //!   back. Extra = operation - control.
 //! - `s4-send`: as `s4`, with a cold `send` in turn with the two, which returns once the message
 //!   is in the inbox: against `send -w`, admission apart from delivery.
+//! - `s4-empty`: the cold `list --machine` of a route whose two homes run no agent. The warm-up
+//!   listing wakes both daemons and opens the session, which is then ended; the cold listing must
+//!   answer and be empty. Each is paired with the `s4` control, in the same alternating order. The cell
+//!   runs alone, in rounds that take one pair on every route in turn, the order reversed every
+//!   other round, so that the builds of the routes share each period of the network. Its routes
+//!   take the same number of pairs, 24 by default.
 //! - `natural`: as `s4`, but after the session closed by itself (10 idle minutes); waits for that.
 //!   Nothing else may use the route meanwhile; run it in its own process, on routes other cells do
 //!   not use at the time.
@@ -58,6 +66,13 @@
 //! running), read from their stores after the run's cleanup. Each sample checks its result: a message
 //! arrives exactly once with its text, an echo comes back, a listing names the agent.
 //!
+//! A run with cold connects also writes `cold.json` and `cold.md`. Per cold cell and route: the
+//! samples that passed and failed, the operation's extra time over its control (p50 and p95 with
+//! their 95% intervals), the extra less the session's TCP round trip, and the medians of the
+//! control and the operation. Per cell, each later route's saving against the first of the run's
+//! routes, over the pairs taken in the same batch with the same number, as the median and its 95%
+//! interval.
+//!
 //! The run uses only the homes the manifest names, never the account's own `~/.facade`, and ends
 //! only processes it can tie to those homes: the SSH session is the `ssh` child of the home's
 //! daemon whose arguments carry that home's control path and the route's destination. Every agent
@@ -97,7 +112,9 @@ mod unix {
     use anyhow::{Context, anyhow, bail, ensure};
     use facade_base::perf::now_ns;
     use facade_base::ssh::{RemoteSystem, SshMode, ssh_control_dir, ssh_login_args};
-    use facade_scenarios::perf::{Recorder, Sample, manifest, nearest_rank};
+    use facade_scenarios::perf::{
+        Recorder, Sample, distribution, manifest, nearest_rank, read_samples, write_json,
+    };
     use facade_scenarios::serde_json::{self, Map, Value, json};
     use facade_scenarios::{Table, install_program};
 
@@ -121,9 +138,19 @@ mod unix {
         routes: Vec<String>,
         samples: Option<usize>,
         batches: usize,
+        /// A finished run's folder, whose cold report is written again.
+        summarize: Option<PathBuf>,
     }
 
     fn options() -> anyhow::Result<Options> {
+        parse_options(
+            std::env::args_os()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned()),
+        )
+    }
+
+    fn parse_options(mut args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
         let mut options = Options {
             manifest: PathBuf::new(),
             out: PathBuf::new(),
@@ -131,10 +158,8 @@ mod unix {
             routes: Vec::new(),
             samples: None,
             batches: 3,
+            summarize: None,
         };
-        let mut args = std::env::args_os()
-            .skip(1)
-            .map(|arg| arg.to_string_lossy().into_owned());
         while let Some(arg) = args.next() {
             if arg == "--print-stand-in" {
                 let (Some(cli), Some(fakecli)) = (args.next(), args.next()) else {
@@ -153,10 +178,14 @@ mod unix {
                 "--route" => options.routes.push(value()?),
                 "--samples" => options.samples = Some(value()?.parse()?),
                 "--batches" => options.batches = value()?.parse()?,
+                "--summarize" => options.summarize = Some(value()?.into()),
                 other => bail!(
                     "unknown option {other}; see the comment at the top of facade-perf-remote.rs"
                 ),
             }
+        }
+        if options.summarize.is_some() {
+            return Ok(options);
         }
         ensure!(
             !options.manifest.as_os_str().is_empty() && !options.out.as_os_str().is_empty(),
@@ -166,12 +195,16 @@ mod unix {
         for cell in &options.cells {
             ensure!(
                 [
-                    "s2", "s3", "s4", "s4-send", "natural", "start", "query", "wake"
+                    "s2", "s3", "s4", "s4-send", "s4-empty", "natural", "start", "query", "wake"
                 ]
                 .contains(&cell.as_str()),
                 "unknown cell {cell}"
             );
         }
+        ensure!(
+            options.cells.len() == 1 || !options.cells.iter().any(|cell| cell == "s4-empty"),
+            "s4-empty runs alone: the other cells start agents, and its routes must run none"
+        );
         Ok(options)
     }
 
@@ -201,6 +234,8 @@ mod unix {
                     .unwrap_or(match cell {
                         "s2" | "s3" => 100,
                         "s4" | "start" | "query" => 30,
+                        // The pairs of each build at each delay in the 0.0.4 comparison.
+                        "s4-empty" => 24,
                         "natural" => 3,
                         _ => 10,
                     }) as usize
@@ -649,8 +684,8 @@ mod unix {
             };
             let table = Table::parse(run.check("list")?);
             Ok(table
-                .row("REFERENCE", reference)
-                .map(|row| table.cell(row, "STATE").to_string()))
+                .row("Reference", reference)
+                .map(|row| table.cell(row, "State").to_string()))
         }
 
         fn wait_idle(&self, reference: &str, machine: Option<&str>) -> anyhow::Result<()> {
@@ -1423,7 +1458,7 @@ mod unix {
         let checked = match op {
             Cold::List => run.check("list --machine").and_then(|out| {
                 ensure!(
-                    Table::parse(out).row("REFERENCE", &setup.remote).is_some(),
+                    Table::parse(out).row("Reference", &setup.remote).is_some(),
                     "the listing does not name the remote agent"
                 );
                 Ok(())
@@ -1477,47 +1512,129 @@ mod unix {
     ) {
         for i in 0..count {
             let op = ops[(batch + i) % ops.len()];
-            let mut sample = taken(format!("s4.{}.{}", op.name(), route.role), batch, i);
-            // Open the session, so there is one to end.
-            let warm = route.facade.run(&["list", "--machine", &route.machine]);
-            if let Err(error) = warm.check("warm-up list") {
+            let cell = format!("s4.{}", op.name());
+            cold_pair(route, &cell, "s4.control", batch, i, out, |sample| {
+                cold_operation(route, setup, op, sample)
+            });
+        }
+    }
+
+    /// S4 on machines that run no agent: one pair of an `s4-empty` round.
+    fn s4_empty(route: &Route, batch: usize, i: usize, out: &mut Samples) {
+        let list = |sample: &mut Sample| empty_listing(route, sample);
+        cold_pair(route, "s4.empty", "s4.empty.control", batch, i, out, list);
+    }
+
+    /// One cold connect of `cell`, paired with its control, recorded as `control_cell`: a warm-up
+    /// `list --machine` opens the session, which is ended; then `operate` and the control run, in
+    /// the order the pair's number gives.
+    fn cold_pair(
+        route: &Route,
+        cell: &str,
+        control_cell: &str,
+        batch: usize,
+        i: usize,
+        out: &mut Samples,
+        operate: impl FnOnce(&mut Sample),
+    ) {
+        let mut sample = taken(format!("{cell}.{}", route.role), batch, i);
+        // Open the session, so there is one to end.
+        let warm = route.facade.run(&["list", "--machine", &route.machine]);
+        if let Err(error) = warm.check("warm-up list") {
+            sample.fail(error);
+            out.add(sample);
+            return;
+        }
+        match end_session(route) {
+            Ok(0) => {
+                sample.fail("no open session to end");
+                out.add(sample);
+                return;
+            }
+            Ok(ended) => sample.put("ended_processes", ended as u64),
+            Err(error) => {
                 sample.fail(error);
                 out.add(sample);
-                continue;
+                return;
             }
-            match end_session(route) {
-                Ok(0) => {
-                    sample.fail("no open session to end");
-                    out.add(sample);
-                    continue;
-                }
-                Ok(ended) => sample.put("ended_processes", ended as u64),
-                Err(error) => {
-                    sample.fail(error);
-                    out.add(sample);
-                    continue;
-                }
-            }
-            let rtt = rtt_ms(route);
-            let control_first = ((batch + i) / 2) % 2 == 1;
-            let control_result = if control_first {
-                let control_result = control(route);
-                cold_operation(route, setup, op, &mut sample);
-                control_result
-            } else {
-                cold_operation(route, setup, op, &mut sample);
-                control(route)
-            };
-            let mut control_sample = taken(format!("s4.control.{}", route.role), batch, i);
-            match &control_result {
-                Ok(t) => control_sample.t_ms = *t,
-                Err(error) => control_sample.fail(format!("{error:#}")),
-            }
-            sample.put("control_first", control_first);
-            cold_parts(route, &mut sample, control_result, rtt);
-            out.add(control_sample);
-            out.add(sample);
         }
+        let rtt = rtt_ms(route);
+        let control_first = ((batch + i) / 2) % 2 == 1;
+        let control_result = if control_first {
+            let control_result = control(route);
+            operate(&mut sample);
+            control_result
+        } else {
+            operate(&mut sample);
+            control(route)
+        };
+        let mut control_sample = taken(format!("{control_cell}.{}", route.role), batch, i);
+        match &control_result {
+            Ok(t) => control_sample.t_ms = *t,
+            Err(error) => control_sample.fail(format!("{error:#}")),
+        }
+        sample.put("control_first", control_first);
+        cold_parts(route, &mut sample, control_result, rtt);
+        out.add(control_sample);
+        out.add(sample);
+    }
+
+    /// A cold `list --machine` of a machine that runs no agent, checked: the machine answers and
+    /// lists none. An empty listing writes nothing to stdout; a machine that does not answer fails
+    /// the command.
+    fn empty_listing(route: &Route, sample: &mut Sample) {
+        let run = route.facade.run(&["list", "--machine", &route.machine]);
+        sample.t_ms = run.ms;
+        run.note(sample);
+        let checked = run.check("list --machine").and_then(|out| {
+            ensure!(
+                out.trim().is_empty(),
+                "the machine runs agents: {}",
+                out.lines().next().unwrap_or_default()
+            );
+            Ok(())
+        });
+        if let Err(error) = checked {
+            sample.fail(error);
+        }
+    }
+
+    /// The `s4-empty` rounds: each takes one pair on every route in turn, the order reversed every
+    /// other round, so that the routes' builds share each period of the network and neither always
+    /// goes first.
+    fn rounds(routes: &[Route], options: &Options, out: &mut Samples) -> anyhow::Result<()> {
+        let count = routes[0].count("s4-empty", options);
+        ensure!(
+            routes
+                .iter()
+                .all(|route| route.count("s4-empty", options) == count),
+            "the routes of s4-empty must take the same number of pairs"
+        );
+        let mut round = 0;
+        for batch in 1..=options.batches {
+            for i in 0..batch_share(count, options.batches, batch) {
+                for index in round_order(routes.len(), round) {
+                    s4_empty(&routes[index], batch, i, out);
+                }
+                round += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// The routes' order in round `round`, counted from 0: as listed, reversed in odd rounds.
+    fn round_order(routes: usize, round: usize) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..routes).collect();
+        if round % 2 == 1 {
+            order.reverse();
+        }
+        order
+    }
+
+    /// The samples of `total` that batch `batch` (from 1) of `batches` takes: the first batches
+    /// take one more where `total` does not divide evenly.
+    fn batch_share(total: usize, batches: usize, batch: usize) -> usize {
+        total / batches + usize::from(batch <= total % batches)
     }
 
     /// The run's first cold connect on a route, a single observation of its own, before any other
@@ -1675,7 +1792,7 @@ mod unix {
             let run = route.facade.run(&["list", "--local"]);
             local.t_ms = run.ms;
             match run.check("list --local") {
-                Ok(out) if Table::parse(out).row("REFERENCE", setup.local()).is_none() => {
+                Ok(out) if Table::parse(out).row("Reference", setup.local()).is_none() => {
                     local.fail("the listing does not name the local agent")
                 }
                 Ok(_) => {}
@@ -1793,15 +1910,15 @@ mod unix {
                     continue;
                 }
                 let table = Table::parse(&run.stdout);
-                if !["NAME", "REFERENCE"]
+                if !["Name", "Reference"]
                     .iter()
                     .all(|label| table.header.iter().any(|given| given == label))
                 {
                     continue;
                 }
                 for row in &table.rows {
-                    let name = table.cell(row, "NAME");
-                    let reference = table.cell(row, "REFERENCE");
+                    let name = table.cell(row, "Name");
+                    let reference = table.cell(row, "Reference");
                     if !name.starts_with(&mark)
                         || !seen.insert((place.facade.home.clone(), reference.to_string()))
                     {
@@ -1940,6 +2057,196 @@ mod unix {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // The cold report
+
+    /// The cold cell and the route of a sample's cell name, `s4.<what>.<role>`, by the longest
+    /// role of the run it ends with. None for a control and for the other cells.
+    fn cold_cell<'a>(cell: &str, roles: &[&'a str]) -> Option<(String, &'a str)> {
+        let rest = cell.strip_prefix("s4.")?;
+        let role = *roles
+            .iter()
+            .filter(|role| {
+                rest.strip_suffix(**role)
+                    .is_some_and(|what| what.len() > 1 && what.ends_with('.'))
+            })
+            .max_by_key(|role| role.len())?;
+        let what = &rest[..rest.len() - role.len() - 1];
+        (what != "control" && !what.ends_with(".control")).then(|| (format!("s4.{what}"), role))
+    }
+
+    /// A sample's named part, where it has one.
+    fn part(sample: &Sample, name: &str) -> Option<f64> {
+        sample.parts.get(name).and_then(Value::as_f64)
+    }
+
+    /// The cold connects of a run, from its manifest and samples: per cold cell and route, and per
+    /// cell each later route's saving against the first (the comment at the top says what each
+    /// gives). A saving is the first route's extra less the other's, so a cheaper cold connect
+    /// saves a positive amount.
+    fn cold_report(manifest: &Value, samples: &[Sample]) -> Value {
+        let routes: Vec<(&Value, &str)> = manifest["routes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|route| Some((route, route["role"].as_str()?)))
+            .collect();
+        let roles: Vec<&str> = routes.iter().map(|(_, role)| *role).collect();
+        let mut cells: Vec<String> = Vec::new();
+        let mut groups: BTreeMap<(String, &str), Vec<&Sample>> = BTreeMap::new();
+        for sample in samples {
+            let Some((cell, role)) = cold_cell(&sample.cell, &roles) else {
+                continue;
+            };
+            if !cells.contains(&cell) {
+                cells.push(cell.clone());
+            }
+            groups.entry((cell, role)).or_default().push(sample);
+        }
+        let passed = |cell: &str, role: &str| -> Vec<&Sample> {
+            groups
+                .get(&(cell.to_string(), role))
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|sample| sample.ok)
+                .collect()
+        };
+        let mut rows = Vec::new();
+        for cell in &cells {
+            for (route, role) in &routes {
+                let Some(group) = groups.get(&(cell.clone(), *role)) else {
+                    continue;
+                };
+                let kept = passed(cell, role);
+                let each = |value: fn(&Sample) -> Option<f64>| {
+                    distribution(kept.iter().filter_map(|sample| value(sample)).collect())
+                };
+                let less_tcp = each(|s| Some(part(s, "extra_ms")? - part(s, "tcp_rtt_ms")?));
+                rows.push(json!({
+                    "cell": cell,
+                    "route": role,
+                    "build": route["build"],
+                    "delay_rtt_ms": route["delay_rtt_ms"],
+                    "passed": kept.len(),
+                    "failed": group.len() - kept.len(),
+                    "extra_ms": each(|s| part(s, "extra_ms")),
+                    "extra_less_tcp_rtt_ms": less_tcp,
+                    "control_ms": each(|s| part(s, "control_ms")),
+                    "operation_ms": each(|s| Some(s.t_ms)),
+                }));
+            }
+        }
+        // Each passed pair's extra by its batch and number.
+        let extras = |cell: &str, role: &str| -> BTreeMap<(u32, u32), f64> {
+            passed(cell, role)
+                .into_iter()
+                .filter_map(|sample| Some(((sample.batch, sample.i), part(sample, "extra_ms")?)))
+                .collect()
+        };
+        let mut pairs = Vec::new();
+        if let Some((first, others)) = roles.split_first() {
+            for cell in &cells {
+                let baseline = extras(cell, first);
+                for role in others {
+                    let candidate = extras(cell, role);
+                    let savings: Vec<f64> = baseline
+                        .iter()
+                        .filter_map(|(key, extra)| Some(extra - candidate.get(key)?))
+                        .collect();
+                    if savings.is_empty() {
+                        continue;
+                    }
+                    pairs.push(json!({
+                        "cell": cell,
+                        "baseline": first,
+                        "candidate": role,
+                        "pairs": savings.len(),
+                        "saving_ms": distribution(savings),
+                    }));
+                }
+            }
+        }
+        json!({ "cells": rows, "pairs": pairs })
+    }
+
+    /// `cold.md`: the report's cells, then its savings.
+    fn cold_table(report: &Value) -> String {
+        let ms = |value: &Value| {
+            value
+                .as_f64()
+                .map_or_else(|| "-".to_string(), |v| format!("{v:.1}"))
+        };
+        let text_of = |value: &Value| value.as_str().unwrap_or("-").to_string();
+        let mut text = String::from(
+            "| Cell | Route | Build | Fixed RTT ms | Passed | Failed | Extra p50 / p95 ms | \
+             Extra less TCP RTT p50 ms | Control p50 ms | Operation p50 ms |\n\
+             | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+        );
+        for row in report["cells"].as_array().into_iter().flatten() {
+            text.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} | {} / {} | {} | {} | {} |\n",
+                text_of(&row["cell"]),
+                text_of(&row["route"]),
+                text_of(&row["build"]),
+                ms(&row["delay_rtt_ms"]),
+                row["passed"],
+                row["failed"],
+                ms(&row["extra_ms"]["p50"]),
+                ms(&row["extra_ms"]["p95"]),
+                ms(&row["extra_less_tcp_rtt_ms"]["p50"]),
+                ms(&row["control_ms"]["p50"]),
+                ms(&row["operation_ms"]["p50"]),
+            ));
+        }
+        let pairs = report["pairs"].as_array().into_iter().flatten();
+        for (index, pair) in pairs.enumerate() {
+            if index == 0 {
+                text.push_str(
+                    "\n| Cell | Baseline | Candidate | Pairs | Saving p50 ms (95% interval) |\n\
+                     | --- | --- | --- | ---: | ---: |\n",
+                );
+            }
+            let saving = &pair["saving_ms"];
+            let interval = &saving["p50_interval"];
+            // Below six pairs no two ranks hold the median with 95% certainty.
+            let interval = if interval["exact"].as_bool() == Some(true) {
+                format!("{} to {}", ms(&interval["low"]), ms(&interval["high"]))
+            } else {
+                "too few pairs".to_string()
+            };
+            text.push_str(&format!(
+                "| {} | {} | {} | {} | {} ({interval}) |\n",
+                text_of(&pair["cell"]),
+                text_of(&pair["baseline"]),
+                text_of(&pair["candidate"]),
+                pair["pairs"],
+                ms(&saving["p50"]),
+            ));
+        }
+        text
+    }
+
+    /// Writes `cold.json` and `cold.md` into a run's folder from its manifest and samples, and
+    /// returns the table; None when the run took no cold connect.
+    fn write_cold_report(folder: &Path) -> anyhow::Result<Option<String>> {
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(folder.join("manifest.json"))
+                .context("could not read the run's manifest.json")?,
+        )
+        .context("the run's manifest.json is not JSON")?;
+        let samples = read_samples(&folder.join("samples.jsonl"))
+            .context("could not read the run's samples.jsonl")?;
+        let report = cold_report(&manifest, &samples);
+        if report["cells"].as_array().is_none_or(Vec::is_empty) {
+            return Ok(None);
+        }
+        write_json(&folder.join("cold.json"), &report)?;
+        let table = cold_table(&report);
+        std::fs::write(folder.join("cold.md"), &table)?;
+        Ok(Some(table))
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // The run
 
     fn command_line(program: &Path, args: &[&str]) -> Option<String> {
@@ -1976,6 +2283,13 @@ mod unix {
 
     pub fn run() -> anyhow::Result<()> {
         let options = options()?;
+        if let Some(folder) = &options.summarize {
+            match write_cold_report(folder)? {
+                Some(table) => print!("{table}"),
+                None => bail!("the run in {} took no cold connect", folder.display()),
+            }
+            return Ok(());
+        }
         let plan: Value = serde_json::from_str(
             &std::fs::read_to_string(&options.manifest).context("could not read the manifest")?,
         )
@@ -2049,6 +2363,7 @@ mod unix {
             parts: BTreeMap::new(),
         };
         let wants = |cell: &str| options.cells.iter().any(|c| c == cell);
+        let empty = wants("s4-empty");
         // `s4-send` adds a cold `send` to the cold connects, which returns once the message is in
         // the inbox: its time against `send -w` separates admission from delivery.
         let cold_cells = wants("s4") || wants("s4-send");
@@ -2078,7 +2393,7 @@ mod unix {
                     route.role
                 );
             }
-            if cold_cells || wants("natural") {
+            if cold_cells || empty || wants("natural") {
                 first_cold(route, &mut samples);
                 if route.saved.default_home {
                     // What a build learned about a machine without a given home must outlast its
@@ -2088,6 +2403,9 @@ mod unix {
                     restarted.push(json!(route.role));
                 }
             }
+        }
+        if empty {
+            rounds(&routes, &options, &mut samples)?;
         }
         let with_local = ["s2", "s3", "query"].iter().any(|c| wants(c));
         for batch in 1..=options.batches {
@@ -2100,17 +2418,17 @@ mod unix {
                 } else {
                     None
                 };
-                // Without the run's agents, one local agent keeps the initiating daemon awake, so
-                // that only the remote side starts or wakes.
+                // For the start and wake cells without the run's agents, one local agent keeps the
+                // initiating daemon awake, so that only the remote side starts or wakes.
                 let awake = match &setup {
-                    Some(_) => None,
-                    None => {
+                    None if wants("start") || wants("wake") => {
                         let name = agent_name("a");
                         let (local, _) = route.facade.start(&name, None, &route.cli)?;
                         let agents = Agents::new(vec![(&route.facade, local.clone())]);
                         route.facade.wait_idle(&local, None)?;
                         Some(agents)
                     }
+                    _ => None,
                 };
                 if let Some(setup) = &setup
                     && batch == 1
@@ -2119,10 +2437,8 @@ mod unix {
                     // Warm the local and remote paths; nothing recorded.
                     s2(route, setup, 0, WARM_UP, &mut samples, false);
                 }
-                let share = |cell: &str| {
-                    let total = route.count(cell, &options);
-                    total / options.batches + usize::from(batch <= total % options.batches)
-                };
+                let share =
+                    |cell: &str| batch_share(route.count(cell, &options), options.batches, batch);
                 if let Some(setup) = &setup {
                     if wants("s2") {
                         s2(route, setup, batch, share("s2"), &mut samples, true);
@@ -2176,6 +2492,9 @@ mod unix {
             eprintln!("{cell}: {n} samples, {failed} failed");
         }
         samples.recorder.finish()?;
+        if let Some(table) = write_cold_report(&options.out)? {
+            eprint!("{table}");
+        }
         Ok((options.out, routes))
     }
 
@@ -2207,6 +2526,209 @@ mod unix {
         fn the_start_control_waits_for_the_prompt_of_the_stand_in_s_rule() {
             assert_eq!(rule_prompt("grok").as_deref(), Some("\u{276f}"));
             assert_eq!(rule_prompt("qoder").as_deref(), Some(">"));
+        }
+
+        fn parsed(words: &[&str]) -> anyhow::Result<Options> {
+            parse_options(words.iter().map(|word| word.to_string()))
+        }
+
+        fn refusal(words: &[&str]) -> String {
+            match parsed(words) {
+                Ok(_) => panic!("{words:?} was accepted"),
+                Err(error) => error.to_string(),
+            }
+        }
+
+        #[test]
+        fn the_empty_roster_cell_runs_alone() {
+            let run = ["--manifest", "m.json", "--out", "out"];
+            let options = parsed(&[&run[..], &["--cells", "s4-empty"]].concat()).unwrap();
+            assert_eq!(options.cells, ["s4-empty"]);
+            assert!(
+                refusal(&[&run[..], &["--cells", "s4,s4-empty"]].concat()).contains("runs alone")
+            );
+            assert!(refusal(&[&run[..], &["--cells", "s9"]].concat()).contains("unknown cell s9"));
+        }
+
+        #[test]
+        fn summarize_needs_only_the_run_s_folder() {
+            let options = parsed(&["--summarize", "runs/120ms"]).unwrap();
+            assert_eq!(options.summarize, Some(PathBuf::from("runs/120ms")));
+            assert!(refusal(&["--cells", "s4"]).contains("--manifest and --out are required"));
+        }
+
+        #[test]
+        fn rounds_alternate_the_routes_and_batches_share_the_pairs() {
+            assert_eq!(round_order(2, 0), [0, 1]);
+            assert_eq!(round_order(2, 1), [1, 0]);
+            assert_eq!(round_order(3, 3), [2, 1, 0]);
+            assert_eq!(
+                (1..=3).map(|b| batch_share(24, 3, b)).collect::<Vec<_>>(),
+                [8, 8, 8]
+            );
+            assert_eq!(
+                (1..=3).map(|b| batch_share(25, 3, b)).collect::<Vec<_>>(),
+                [9, 8, 8]
+            );
+        }
+
+        #[test]
+        fn the_example_manifest_compares_two_builds_at_one_delay() {
+            let example: Value = serde_json::from_str(include_str!(
+                "../../../scripts/perf/cold-connect.example.json"
+            ))
+            .unwrap();
+            let routes = example["routes"].as_array().unwrap();
+            assert_eq!(routes.len(), 2);
+            for route in routes {
+                for field in ["role", "facade", "home", "machine", "cli"] {
+                    assert!(route[field].is_string(), "a route without {field}: {route}");
+                }
+                assert_eq!(route["delay_rtt_ms"], routes[0]["delay_rtt_ms"]);
+                assert_eq!(route["samples"]["s4-empty"], 24);
+            }
+            assert_ne!(routes[0]["facade"], routes[1]["facade"]);
+        }
+
+        #[test]
+        fn a_cold_cell_ends_with_the_longest_role_it_names() {
+            let roles = ["asia", "x-asia", "b", "a.b"];
+            let cell = |name: &str| cold_cell(name, &roles);
+            assert_eq!(cell("s4.list.asia"), Some(("s4.list".into(), "asia")));
+            assert_eq!(cell("s4.empty.x-asia"), Some(("s4.empty".into(), "x-asia")));
+            assert_eq!(
+                cell("s4.natural.send-w.a.b"),
+                Some(("s4.natural.send-w".into(), "a.b"))
+            );
+            assert_eq!(cell("s4.first.list.b"), Some(("s4.first.list".into(), "b")));
+            for other in [
+                "s4.control.asia",
+                "s4.empty.control.asia",
+                "s4.asia",
+                "s4.list.europe",
+                "s2.send-w.remote.asia",
+            ] {
+                assert_eq!(cell(other), None, "{other}");
+            }
+        }
+
+        /// A cold sample of `cell` whose extra over its control is `extra` ms, on a route whose
+        /// session's TCP round trip is 120 ms, with a control of 400 ms.
+        fn cold(cell: &str, batch: u32, i: u32, extra: f64) -> Sample {
+            Sample::new(SUITE, cell, batch, i)
+                .total(400.0 + extra)
+                .part("control_ms", 400.0)
+                .part("extra_ms", extra)
+                .part("tcp_rtt_ms", 120.0)
+        }
+
+        fn two_builds() -> Value {
+            json!({ "routes": [
+                { "role": "old", "build": "facade 0.0.4", "delay_rtt_ms": 120.0 },
+                { "role": "new", "build": "facade 0.0.5", "delay_rtt_ms": 120.0 },
+            ]})
+        }
+
+        fn rounds_of_two_builds() -> Vec<Sample> {
+            let mut samples = vec![
+                cold("s4.first.list.old", 0, 0, 300.0),
+                cold("s4.first.list.new", 0, 0, 250.0),
+            ];
+            for i in 0..9 {
+                let f = f64::from(i);
+                samples.push(cold("s4.empty.control.old", 1, i, 0.0));
+                samples.push(cold("s4.empty.old", 1, i, 190.0 + f));
+                samples.push(cold("s4.empty.control.new", 1, i, 0.0));
+                let new = cold("s4.empty.new", 1, i, 130.0 + f);
+                // The last pair of the candidate failed: its baseline sample pairs with nothing.
+                samples.push(if i == 8 {
+                    new.failed("list --machine failed")
+                } else {
+                    new
+                });
+            }
+            samples
+        }
+
+        #[test]
+        fn the_cold_report_gives_each_build_s_extra_and_the_paired_saving() {
+            let report = cold_report(&two_builds(), &rounds_of_two_builds());
+            let rows = report["cells"].as_array().unwrap();
+            let row = |cell: &str, route: &str| {
+                rows.iter()
+                    .find(|row| row["cell"] == cell && row["route"] == route)
+                    .unwrap_or_else(|| panic!("no row for {cell} on {route}: {report}"))
+            };
+            assert_eq!(
+                rows.len(),
+                4,
+                "controls are no cells of their own: {report}"
+            );
+            let old = row("s4.empty", "old");
+            assert_eq!((&old["passed"], &old["failed"]), (&json!(9), &json!(0)));
+            assert_eq!(old["build"], "facade 0.0.4");
+            // Nine extras from 190 to 198: the fifth.
+            assert_eq!(old["extra_ms"]["p50"], 194.0);
+            let new = row("s4.empty", "new");
+            assert_eq!((&new["passed"], &new["failed"]), (&json!(8), &json!(1)));
+            assert_eq!(new["extra_ms"]["p50"], 133.0);
+            assert_eq!(new["extra_less_tcp_rtt_ms"]["p50"], 13.0);
+            assert_eq!(new["control_ms"]["p50"], 400.0);
+            assert_eq!(new["operation_ms"]["p50"], 533.0);
+            let pairs = report["pairs"].as_array().unwrap();
+            let saving = pairs
+                .iter()
+                .find(|pair| pair["cell"] == "s4.empty")
+                .unwrap();
+            assert_eq!(
+                (&saving["baseline"], &saving["candidate"]),
+                (&json!("old"), &json!("new"))
+            );
+            assert_eq!(saving["pairs"], 8);
+            assert_eq!(saving["saving_ms"]["p50"], 60.0);
+            assert_eq!(saving["saving_ms"]["p50_interval"]["exact"], true);
+        }
+
+        #[test]
+        fn the_cold_table_shows_the_rows_and_says_when_too_few_pairs() {
+            let table = cold_table(&cold_report(&two_builds(), &rounds_of_two_builds()));
+            assert!(
+                table.contains(
+                    "| s4.empty | new | facade 0.0.5 | 120.0 | 8 | 1 | 133.0 / 137.0 | 13.0 | \
+                     400.0 | 533.0 |"
+                ),
+                "{table}"
+            );
+            assert!(
+                table.contains("| s4.empty | old | new | 8 | 60.0 (60.0 to 60.0) |"),
+                "{table}"
+            );
+            assert!(
+                table.contains("| s4.first.list | old | new | 1 | 50.0 (too few pairs) |"),
+                "{table}"
+            );
+        }
+
+        #[test]
+        fn a_finished_run_is_summarized_from_its_folder() {
+            let dir = std::env::temp_dir().join(format!("facade-perf-cold-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            write_json(&dir.join("manifest.json"), &two_builds()).unwrap();
+            let lines: String = rounds_of_two_builds()
+                .iter()
+                .map(|sample| format!("{}\n", sample.to_json()))
+                .collect();
+            std::fs::write(dir.join("samples.jsonl"), lines).unwrap();
+            let table = write_cold_report(&dir).unwrap().unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("cold.md")).unwrap(), table);
+            let written: Value =
+                serde_json::from_str(&std::fs::read_to_string(dir.join("cold.json")).unwrap())
+                    .unwrap();
+            assert_eq!(written["pairs"][1]["saving_ms"]["p50"], 60.0);
+            // A run without cold connects has no report.
+            std::fs::write(dir.join("samples.jsonl"), "").unwrap();
+            assert_eq!(write_cold_report(&dir).unwrap(), None);
+            std::fs::remove_dir_all(&dir).unwrap();
         }
 
         #[test]

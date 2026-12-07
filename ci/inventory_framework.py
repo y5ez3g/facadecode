@@ -87,10 +87,12 @@ def shell(root, add):
             if not line.startswith("    ") or line.startswith(("     ", "    //", "    }")):
                 require(not line or line.startswith("    "), source, f"unexpected {enum} line {line!r}")
                 continue
-            if line in ("    #[command(hide = true)]", "    #[command(skip)]",
-                        "    #[command(disable_help_subcommand = true)]"):
+            # A hidden command may carry its own help page.
+            hidden_help = re.fullmatch(r"    #\[command\(hide = true, override_help = [A-Z][A-Z0-9_]*\)\]", line)
+            if hidden_help or line in ("    #[command(hide = true)]", "    #[command(skip)]",
+                                       "    #[command(disable_help_subcommand = true)]"):
                 require(attribute is None, source, f"multiple command attributes in {enum}")
-                attribute = line.strip()
+                attribute = "#[command(hide = true)]" if hidden_help else line.strip()
                 continue
             entry = re.fullmatch(r"    ([A-Z][A-Za-z0-9]*)(?:,|\([^()]*\),| \{)", line)
             require(entry, source, f"unrecognized {enum} entry {line!r}")

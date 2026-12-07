@@ -22,6 +22,7 @@ flowchart LR
 - The pending requests: each request line the CLI sent that has no response yet, with its JSON-RPC `id`.
 - The held lines: lines from the CLI that wait while no daemon takes lines.
 - Its standard input and output, which carry MCP, and its standard error, where it logs.
+  Connection diagnostics name Facade Framework and retain the socket location and underlying cause.
 
 It keeps nothing on disk.
 
@@ -125,7 +126,7 @@ The prior link's capability and successful closing acknowledgement distinguish a
 interruption. A v1 daemon without the capability receives the original request line. Any failure leaves it
 disconnected.
 
-- It logs why once for each time it is disconnected. When it logged, it logs `connected to Facade Framework` once it connects.
+- It logs why once for each time it is disconnected. When it logged, it logs `Connected to Facade Framework` once it connects.
 - Where no one listens (the socket is missing, or the connection is refused) and it has not done so since it was last
   connected, it runs `start_facade`. Once that succeeds, it tries again at once; where it fails, it logs why and waits
   as below. `start_facade` waits for `facade daemon --detach` to return, which takes up to 10 seconds while Facade Framework

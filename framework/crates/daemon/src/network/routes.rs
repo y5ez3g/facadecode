@@ -28,11 +28,11 @@ pub(super) fn through(
         return Ok(Some(vec![peer.to_owned()]));
     }
     if advertised.last().is_none_or(|last| last != destination) {
-        return Err("the route does not end at the advertised machine");
+        return Err("The route does not end at the advertised machine");
     }
     let mut seen = BTreeSet::from([peer]);
     if advertised.iter().any(|hop| !seen.insert(hop.as_str())) {
-        return Err("the advertised route repeats a machine");
+        return Err("The advertised route repeats a machine");
     }
     let mut path = Vec::with_capacity(advertised.len() + 1);
     path.push(peer.to_owned());

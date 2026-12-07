@@ -136,6 +136,9 @@ stopped, its SIGKILL deadline. The `Tie` says how the keeper learns of the CLI's
 - `Blind`: synced where the system gives no such descriptor. Only a later stop or sync
   from the daemon deals with it.
 
+If opening the process watch fails on Unix, the keeper logs a warning naming the CLI and its PID
+and retains a blind tie. Windows returns the corresponding error instead.
+
 #### Requests
 
 The link reads complete lines and takes ownership of their resources. Both platform handlers use
@@ -157,6 +160,8 @@ its terminal copy when the operation calls for one. When an input line exceeds
   4. A SIGKILL that fails is tried again after 100 ms.
 - **`agent.sync`:** checks the CLI's PID and birth. It gives a copy of the master to whichever side
   lacks it, closes a redundant incoming copy, and returns `not_found` when neither side has one.
+  For a live CLI being adopted, an identifier mismatch is reported as a saved start identifier that
+  does not match the process.
   When the daemon gives the keeper a terminal for a CLI that already ended, the keeper acknowledges
   the sync and then reports `changed`.
 
@@ -282,6 +287,8 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
   common version returns `protocol_incompatible` with `details.supported_api_versions`.
 - The daemon sends `call {op,args}` to run `agent.start`, `agent.stop`, `agent.sync` or `daemon.ping`.
   The response echoes the request ID and contains a result or a shared `ErrorBody`.
+  An unknown top-level method without a terminal returns code `-32601` with reason `invalid_argument`
+  and names the supported methods, `hello` and `call`; terminal admission remains a separate check.
 - The keeper sends `changed {kind:"exit",agent_id,exit}` when a CLI ends, using the shared `ProcessExit`.
 - A successful `agent.start` response returns one terminal copy. An `agent.sync` request or successful
   response can carry one copy. On macOS and Linux, `SCM_RIGHTS` carries a PTY master descriptor with

@@ -37,13 +37,13 @@ pub use compose::{
 };
 pub use formats::shell_word;
 pub use input::{
-    BoxReading, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict, canonical_text,
-    could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
-    is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    moved_input, read_box, read_box_after_paint, read_box_for_screen, read_box_for_typing,
-    read_box_with_redraw, read_draft, read_input, restored, settle_time, settle_time_with,
-    shape_of, shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole,
-    space_taken, verdict_of, with_paste_text,
+    BoxReading, CaretBelow, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict,
+    UnknownCause, canonical_text, could_be_paste_prefix, draft_backspace_count, is_full_draft,
+    is_legacy_split_paste, is_own_draft, is_own_paste_tail, is_own_recovered_draft,
+    is_paste_placeholder, is_same_draft, moved_input, read_box, read_box_after_paint,
+    read_box_for_screen, read_box_for_typing, read_box_with_redraw, read_draft, read_input,
+    restored, settle_time, settle_time_with, shape_of, shows_original_text, shows_paste_end,
+    shows_paste_placeholder, shows_whole, space_taken, verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -58,7 +58,7 @@ pub use wiring::{
     SKILL_FILE, Server, SessionReport, Tools, guest_entry_serves_run, hook, integration,
     isolate_agy_plugin, managed_cli_for_project_guest, plugin_files, project_entry,
     project_guest_reply, restore_config_environment, runs_start_guest_entry,
-    session_ends_with_process, uses_folder_plugin,
+    session_ends_with_process, session_project_entry, uses_folder_plugin,
 };
 pub use wrappers::direct_command;
 
@@ -155,9 +155,6 @@ pub struct McpRule {
     /// The CLI initializes its managed relay at startup and lists tools on its first turn.
     #[serde(default)]
     pub deferred_tool_list: bool,
-    /// The CLI can replace its first MCP catalog connection while opening the native session.
-    #[serde(default)]
-    pub reconnects_on_startup: bool,
     /// The `_meta` key in which a tool call names its session, for a CLI whose one MCP server
     /// serves many sessions. A CLI that starts an MCP server for each session names it in the
     /// server's environment instead.
@@ -213,6 +210,26 @@ pub struct ConsoleRule {
     /// where the CLI submits on Enter and tells a pasted Enter from a typed one only by time.
     #[serde(default)]
     line_break: Option<LineBreakKey>,
+    /// The key pressed after the text and before Enter, for a CLI that holds fast typing as a
+    /// paste burst until a key that types no character ends it, and takes an Enter during the
+    /// burst as a line break.
+    #[serde(default)]
+    burst_end_key: Option<BurstEndKey>,
+}
+
+/// A key that types no character, which ends a CLI's paste burst.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum BurstEndKey {
+    Right,
+}
+
+impl BurstEndKey {
+    fn record(self) -> KeyRecord {
+        match self {
+            Self::Right => KeyRecord::RIGHT,
+        }
+    }
 }
 
 /// A key that puts a line break in a CLI's input.
@@ -232,7 +249,8 @@ impl LineBreakKey {
     }
 }
 
-/// How the typist types into a CLI where it reads console input records.
+/// How the typist types into a CLI on Windows: where it reads console input records, or where it
+/// turns on win32-input-mode itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConsoleTyping {
     /// The wait before submission for each UTF-16 code unit of the text typed.
@@ -242,6 +260,11 @@ pub struct ConsoleTyping {
     pub records_above_bmp: bool,
     /// The key a line break goes as, pressed, for a CLI whose Enter submits.
     pub line_break: Option<KeyRecord>,
+    /// The key pressed after the text, which ends the CLI's paste burst before Enter.
+    pub burst_end_key: Option<KeyRecord>,
+    /// The whole paste, its brackets and line breaks too, goes as key-down records, for a CLI that
+    /// turns on win32-input-mode itself. Keys go as they would without it (MSG-33).
+    pub key_records: bool,
 }
 
 /// In a measurement build, the wait before Enter, in milliseconds, that replaces the rule's
@@ -285,15 +308,63 @@ fn perf_wait_ms(folder: &std::path::Path, setting: &str, cli: &str) -> Option<u6
 /// rule with a `console` section. Elsewhere the CLI reads the terminal's bytes and needs nothing
 /// more.
 pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
-    let console = rule
-        .console
-        .as_ref()
-        .filter(|_| SYSTEM == System::Windows)?;
+    console_typing_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`console_typing`] as on Windows when `windows`, else as on other systems.
+pub fn console_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
+    let console = rule.console.as_ref().filter(|_| windows)?;
     Some(ConsoleTyping {
         per_char: Duration::from_millis(console.per_char_ms),
         records_above_bmp: console.records_above_bmp,
         line_break: console.line_break.map(LineBreakKey::record),
+        burst_end_key: perf_burst_end_key(&rule.cli)
+            .unwrap_or(console.burst_end_key)
+            .map(BurstEndKey::record),
+        key_records: false,
     })
+}
+
+/// How to type into `rule`'s CLI where it turns on win32-input-mode itself and keeps a bracketed
+/// paste's content as it arrives: Some only on Windows, for a rule whose `paste` section sets
+/// `key_records_on_windows`. The whole paste goes as key-down records, with no wait for each
+/// character, and keys go as before (MSG-33).
+pub fn key_records_typing(rule: &Rule) -> Option<ConsoleTyping> {
+    key_records_typing_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`key_records_typing`] as on Windows when `windows`, else as on other systems.
+pub fn key_records_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
+    (windows && rule.paste.key_records_on_windows).then_some(ConsoleTyping {
+        per_char: Duration::ZERO,
+        records_above_bmp: false,
+        line_break: None,
+        burst_end_key: None,
+        key_records: true,
+    })
+}
+
+/// In a measurement build, the key that replaces the rule's `burst_end_key` for CLI `cli`:
+/// `<FACADE_HOME>/perf/burst-end-key-<cli>` holding `right`, or `none` for no key. None where the
+/// file is absent or holds neither, and in every other build.
+fn perf_burst_end_key(cli: &str) -> Option<Option<BurstEndKey>> {
+    #[cfg(feature = "perf")]
+    {
+        let folder = facade_base::paths::facade_home().ok()?.join("perf");
+        match std::fs::read_to_string(folder.join(format!("burst-end-key-{cli}")))
+            .ok()?
+            .trim()
+        {
+            "right" => Some(Some(BurstEndKey::Right)),
+            "none" => Some(None),
+            _ => None,
+        }
+    }
+    #[cfg(not(feature = "perf"))]
+    {
+        let _ = cli;
+        None
+    }
 }
 
 /// How the CLI takes a pasted message: its terminal mode, what its input shows, and how long
@@ -323,6 +394,11 @@ pub struct PasteRule {
     /// The CLI can draw the paste in pieces on Windows even without console input settings.
     #[serde(default)]
     check_paste_end_on_windows: bool,
+    /// On Windows the CLI turns on win32-input-mode itself and keeps a bracketed paste's content as
+    /// it arrives, so the whole paste goes as key-down records (MSG-33). A CLI with a `console`
+    /// section types as that section says.
+    #[serde(default)]
+    key_records_on_windows: bool,
     /// What the input shows in place of a long paste.
     #[serde(default)]
     pub placeholders: Vec<PastePlaceholder>,
@@ -356,13 +432,32 @@ pub struct PastePlaceholder {
     /// true. A numbered count has one capture for the size shown. An unmeasured form has none.
     pub pattern: Pattern,
     pub count: PasteCount,
-    /// The CLI types a paste's first character itself where it is not ASCII, and shows the
-    /// placeholder for the rest after it.
+    /// The placeholder can stand among text of the paste the CLI shows as typed: the CLI folds
+    /// each run of the paste it takes at once and types the rest itself, such as a first
+    /// character it takes alone. Its count is of characters, and its pattern, without its `^` and
+    /// `$`, finds it among that text (MSG-34).
     #[serde(default)]
-    pub after_first_character: bool,
+    pub amid_text: bool,
     /// Runs of spaces in the placeholder stay as one space rather than going.
     #[serde(default)]
     pub spaced: bool,
+    /// The pattern without its anchors, made once where it is needed.
+    #[serde(skip)]
+    among: std::sync::OnceLock<Regex>,
+}
+
+impl PastePlaceholder {
+    /// The pattern that finds the placeholder among other text, for `amid_text`.
+    pub(crate) fn among_text(&self) -> &Regex {
+        self.among.get_or_init(|| {
+            let source = self.pattern.as_str();
+            let inner = source
+                .strip_prefix('^')
+                .and_then(|rest| rest.strip_suffix('$'))
+                .unwrap_or(source);
+            Regex::new(inner).expect("checked when the rule was read")
+        })
+    }
 }
 
 /// How a paste's size is shown in its placeholder.
@@ -410,6 +505,18 @@ impl PasteCount {
             Self::SingleLine | Self::Unmeasured | Self::Kilobytes | Self::Megabytes
         )
     }
+
+    /// What each character of a paste adds to a count that counts its characters one by one,
+    /// after CRLF became one line ending; `None` for any other count.
+    pub(crate) fn weight(self) -> Option<fn(char) -> usize> {
+        match self {
+            Self::UnicodeScalars => Some(|_| 1),
+            Self::TabExpandedScalars => Some(|c| if c == '\t' { 4 } else { 1 }),
+            Self::Utf16 => Some(char::len_utf16),
+            Self::Utf8Bytes => Some(char::len_utf8),
+            _ => None,
+        }
+    }
 }
 
 /// What every command line of the CLI adds.
@@ -449,6 +556,25 @@ pub struct SessionRule {
     /// A stopped managed run can resume only if the CLI has saved the session in its history.
     #[serde(default)]
     pub resume_requires_saved_session: bool,
+    /// The CLI's own options that choose a session at start, in every spelling it takes: an
+    /// existing session, the most recent, a picker, a fork, a new session's ID, or how the chosen
+    /// one goes on (START-64).
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The CLI's own subcommands that choose a session at start, as Codex's `resume`: the first
+    /// argument that is no option's, with the next such argument naming the session (START-64).
+    #[serde(default)]
+    pub subcommands: Vec<String>,
+    /// For a CLI whose session Facade Framework names at launch: options a start may hold only
+    /// with a session ID as their value. Without one, as `--continue`, `--fork-session`, a bare
+    /// `--resume` or a session's title, Facade Framework cannot tell which session the CLI opens,
+    /// and the start is refused (LIFE-48).
+    #[serde(default)]
+    pub needs_id: Vec<String>,
+    /// How the CLI takes a start prompt, which the words saved for a resume leave out (START-64).
+    /// Without it, they keep the prompt.
+    #[serde(default)]
+    pub prompt: args::Prompt,
 }
 
 /// How a running CLI reports its session.
@@ -536,14 +662,24 @@ pub struct Frame {
     /// A hidden terminal cursor supplies its position inside the complete input frame.
     #[serde(default)]
     pub(crate) hidden_cursor_in_frame: bool,
+    /// As [`Prompt::wrap_margin`], the columns the input leaves free before the frame's right side,
+    /// or before the screen's edge where the frame has no sides.
+    #[serde(default)]
+    pub wrap_margin: Option<usize>,
     /// A native menu can leave the input frame intact after removing its drawn cursor.
     #[serde(default)]
     pub(crate) menus_overlay_frame: bool,
+    /// A row of the CLI's suggestions for what is typed, after the input's margin, such as a
+    /// command and its description under the draft inside its frame. The draft ends above the rows
+    /// under the cursor's row that match it down to the lower rule (MSG-56).
+    #[serde(default)]
+    pub(crate) suggestion: Option<Pattern>,
     /// The glyphs the CLI draws at both ends of each row between the rules, as Grok Build's rounded
     /// box does. The reader blanks them before it reads the frame.
     #[serde(default)]
     pub(crate) sides: Option<FrameSides>,
-    /// Whole rows immediately above the upper rule while the CLI is preparing the input.
+    /// Whole rows above the upper rule while the CLI is still preparing the input: the first is
+    /// the CLI's mark, the others the CLI's own rows between it and the upper rule.
     #[serde(default)]
     pub(crate) waiting_above: Vec<Pattern>,
     /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
@@ -578,10 +714,18 @@ pub struct Prompt {
     #[serde(default)]
     pub alternate_prompt: Option<String>,
     pub model_line: Pattern,
+    /// A model line that a narrow window ends before the folder, matched against that row, its
+    /// final blanks left out, a line feed and the row below it, where the folder goes on.
+    #[serde(default)]
+    pub wrapped_model_line: Option<Pattern>,
     /// A bottom hint that can follow several indented rows of the model footer.
     #[serde(default)]
     pub wrapped_footer_hint: Option<Pattern>,
     pub scrolled: Scrolled,
+    /// The columns the input leaves free at the screen's right edge. Where a row of input reaches
+    /// them, the CLI draws the caret on the next row itself, with no terminal wrap or line feed.
+    #[serde(default)]
+    pub wrap_margin: Option<usize>,
     pub menus: Vec<Menu>,
 }
 
@@ -729,24 +873,29 @@ pub(crate) struct EditorRail {
     pub(crate) other_modes: Vec<String>,
     #[serde(default)]
     pub(crate) live_notice: Option<EditorLiveNotice>,
+    #[serde(default)]
+    pub(crate) argument_hint: Option<ArgumentHint>,
 }
 
+/// A command's argument hint that the CLI can draw after the cursor in the typed text's own style
+/// (MSG-56).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ArgumentHint {
+    /// The draft's first row before the cursor.
+    pub(crate) command: Pattern,
+    /// The rest of that row.
+    pub(crate) hint: Pattern,
+}
+
+/// A notice the CLI keeps above its editor while it waits for the person, on whole rows anywhere
+/// above the upper rule: on one row, or wrapped at word breaks over the rows right above.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditorLiveNotice {
     pub(crate) text: String,
     #[serde(default)]
     pub(crate) wait_kind: Option<WaitKind>,
-    pub(crate) rows_above_upper: std::num::NonZeroUsize,
-    #[serde(default)]
-    pub(crate) wrapped_context: Option<EditorNoticeContext>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorNoticeContext {
-    pub(crate) max_rows: std::num::NonZeroUsize,
-    pub(crate) last: Pattern,
 }
 
 #[derive(Debug, Deserialize)]
@@ -815,6 +964,11 @@ pub enum StateRule {
 pub struct ComposerStatus {
     #[serde(default)]
     pub working: Vec<Pattern>,
+    /// The working cues count anywhere above a recognized composer, not only in the eight rows
+    /// over it, for a CLI that draws other rows between them. Where no composer shows, the eight
+    /// rows over the screen's last row still bound every cue.
+    #[serde(default)]
+    pub working_anywhere_above: bool,
     #[serde(default)]
     pub authentication: Vec<Pattern>,
     #[serde(default)]
@@ -835,13 +989,19 @@ pub struct TurnError {
 pub struct FrameTranscript {
     /// The one line under the frame, which completes it.
     pub footer: Pattern,
-    /// The line above the frame while a turn goes on.
+    /// The line above the frame while a turn goes on, whole or cut short after its time. A line
+    /// that starts with `answer` drawn bold is an answer, not this line.
     pub working: Pattern,
+    /// The working line with its mark squeezed out, which the CLI draws where the line is wider
+    /// than the screen. It counts only where it reaches the screen's right edge.
+    pub squeezed_working: Option<Pattern>,
     /// A usage warning, which may stand between the working line and the frame.
     pub usage: Pattern,
     /// Queued input, which may stand there too; its continuation lines are indented or start with
     /// `queue_continuation`.
     pub queued: Pattern,
+    /// Also starts a detail row right under the working line, which may stand between it and the
+    /// frame with indented rows under it.
     pub queue_continuation: String,
     /// The CLI's header, above the frame of a new conversation.
     pub header: Pattern,
@@ -1072,8 +1232,20 @@ impl Rule {
         }
     }
 
-    /// A captured session must be resumable, and only a captured one is.
+    /// A captured session must be resumable, and only a captured one is. Each option that takes the
+    /// start prompt is written as the CLI takes it, with its dashes.
     fn session_problem(&self) -> Result<(), String> {
+        if let Some(option) = self
+            .session
+            .prompt
+            .options
+            .iter()
+            .find(|option| !option.starts_with('-'))
+        {
+            return Err(format!(
+                "session.prompt.options {option:?} must be an option, written with its dashes"
+            ));
+        }
         let resume = self.session.resume.as_deref();
         match self.session.capture {
             Capture::None if resume.is_some() => {
@@ -1121,6 +1293,52 @@ impl Rule {
         Some(command_line::resume_args(resume, session))
     }
 
+    /// The words of a start that a resume can replay: `words` without the CLI's own choice of a
+    /// session, which a resume makes with `session.resume`, and without the start prompt, which the
+    /// session already holds (START-64).
+    pub fn replayable(&self, words: &[String]) -> Vec<String> {
+        let session = &self.session;
+        self.arguments.without(
+            words,
+            &session.options,
+            &session.subcommands,
+            &session.prompt,
+        )
+    }
+
+    /// The first option of `session.needs_id` in `words` without a session ID as its value, as
+    /// written: Facade Framework could not tell which session the CLI opens (LIFE-48).
+    pub fn untold_session(&self, words: &[String]) -> Option<&str> {
+        self.session
+            .needs_id
+            .iter()
+            .flat_map(|option| {
+                let found = self.arguments.found(words, option);
+                found.into_iter().map(move |found| (found, option.as_str()))
+            })
+            .filter(|(found, _)| {
+                found
+                    .value
+                    .as_deref()
+                    .and_then(sessions::parse_session_id)
+                    .is_none()
+            })
+            .min_by_key(|(found, _)| found.index)
+            .map(|(_, option)| option)
+    }
+
+    /// The session `words` name with a value given to one of `session.options`, the last one
+    /// given, as Grok Build's `--resume <id>` or `-s <id>` (LIFE-48).
+    pub fn named_session(&self, words: &[String]) -> Option<String> {
+        self.session
+            .options
+            .iter()
+            .flat_map(|option| self.arguments.found(words, option))
+            .filter(|found| found.value.is_some())
+            .max_by_key(|found| found.index)
+            .and_then(|found| found.value)
+    }
+
     /// Takes out of `env`, the environment a run of this CLI started with, what Facade Framework added to
     /// wire it: its session-start hook and Facade Framework's tools. What the person set stays, so an agent
     /// this run starts gets the person's environment without this run's wiring.
@@ -1162,9 +1380,10 @@ impl PasteRule {
         self.retry_undrawn
     }
 
-    /// Whether delivery on this platform must see the end of the paste before submitting.
-    pub fn checks_paste_end(&self) -> bool {
-        cfg!(windows) && self.check_paste_end_on_windows
+    /// Whether delivery must see the end of the paste before submitting, on Windows when
+    /// `windows`, else on other systems.
+    pub fn checks_paste_end_on(&self, windows: bool) -> bool {
+        windows && self.check_paste_end_on_windows
     }
 
     fn check(&self) -> Result<(), String> {
@@ -1175,6 +1394,25 @@ impl PasteRule {
                     "paste.placeholders[{index}].pattern must have {expected} captures for {:?}",
                     each.count
                 ));
+            }
+            if each.amid_text {
+                if each.count.weight().is_none() {
+                    return Err(format!(
+                        "paste.placeholders[{index}].amid_text needs a character count, not {:?}",
+                        each.count
+                    ));
+                }
+                let source = each.pattern.as_str();
+                if !source.starts_with('^') || !source.ends_with('$') {
+                    return Err(format!(
+                        "paste.placeholders[{index}].pattern must start with ^ and end with $"
+                    ));
+                }
+                if Regex::new(&source[1..source.len() - 1]).is_err() {
+                    return Err(format!(
+                        "paste.placeholders[{index}].pattern must stay valid without ^ and $"
+                    ));
+                }
             }
         }
         Ok(())
@@ -1879,6 +2117,28 @@ mod tests {
         assert!(refused.contains("unknown variant"), "{refused}");
     }
 
+    /// START-64: a rule without `session.prompt` keeps the start prompt in the words a resume
+    /// replays, as before, and a prompt option is written as an option.
+    #[test]
+    fn a_rule_without_a_start_prompt_keeps_it_and_a_prompt_option_has_its_dashes() {
+        let codex = FILES[1].1;
+        let field = ", \"prompt\": {\"words\": \"all\"}";
+        assert_eq!(codex.matches(field).count(), 1);
+        let without = Rule::parse("codex", &codex.replacen(field, "", 1)).unwrap();
+        let words = ["-m", "gpt-5", "Fix the bug"].map(String::from);
+        assert_eq!(without.replayable(&words), words);
+        assert_eq!(
+            find("codex").unwrap().unwrap().replayable(&words),
+            ["-m", "gpt-5"]
+        );
+        let unwritten = ", \"prompt\": {\"options\": [\"prompt\"]}";
+        let refused = refusal("codex", &codex.replacen(field, unwritten, 1));
+        assert!(
+            refused.contains("session.prompt.options \"prompt\" must be an option"),
+            "{refused}"
+        );
+    }
+
     #[test]
     fn every_rule_file_reads_with_its_name_and_a_unique_program() {
         let names: Vec<&str> = rules()
@@ -2169,7 +2429,9 @@ mod tests {
         let with = |session: &str| {
             claude().replacen(
                 "\"session\": { \"capture\": \"session_start\", \"resume\": [\"--resume\", \
-                 \"${session_id}\"] }",
+                 \"${session_id}\"], \"options\": [\"--resume\", \"-r\", \"--continue\", \"-c\", \
+                 \"--fork-session\", \"--session-id\", \"--resume-session-at\", \"--from-pr\", \
+                 \"--teleport\"], \"prompt\": {\"words\": \"all\"} }",
                 session,
                 1,
             )
@@ -2233,7 +2495,9 @@ mod tests {
     fn rules_that_share_a_program_are_refused_and_a_broken_catalog_never_runs_a_rule_s_name_as_a_program()
      {
         let session = "\"session\": { \"capture\": \"session_start\", \"resume\": \
-                       [\"--conversation\", \"${session_id}\"] }";
+                       [\"--conversation\", \"${session_id}\"], \"options\": [\"--conversation\", \
+                       \"--resume\", \"-r\", \"--continue\", \"-c\"], \"prompt\": {\"options\": \
+                       [\"--prompt-interactive\", \"-i\"]} }";
         let twin = FILES[2]
             .1
             .replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1)

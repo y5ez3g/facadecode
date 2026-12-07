@@ -13,7 +13,8 @@ to speak of, so every other crate can depend on it and it depends on none of the
   contains the two generated guides and endpoint schemas. The generator writes `protocol.ts` and
   the extension's `src/base/frameworkProtocol.ts` together from the daemon registrations.
 - The Facade home's location and the key that names its sockets. The Shell selects `FACADE_HOME` when set
-  to a nonempty value, then its installation home, then `~/.facade`. An implicit installation uses the
+  to a nonempty value, then its installation home, then `~/.facade`. A nonempty relative value is refused,
+  and the error shows the path received. An implicit installation uses the
   default spelling when it names that same directory. If it already has a daemon, the Shell can use the
   v1 spelling supplied by the process named in that home's lock.
 - The services' sockets: on macOS and Linux the socket folder `/tmp/facade-framework-<uid>/` and
@@ -32,7 +33,8 @@ to speak of, so every other crate can depend on it and it depends on none of the
   output has drained and when recovery consumes the note.
 - `framework/bin/`: each build's `facade` and `facade-mcp` in a folder named after the build, with the
   ConPTY package in its `conpty/` on Windows, and the two launchers that point at the current
-  build: symbolic links on Unix, copies on Windows.
+  build: symbolic links on Unix, copies on Windows. On macOS, `.keeper/facade` is the program
+  every keeper starts from (START-66).
   Windows starts the daemon through the published launcher when it holds the selected image's
   bytes. Base pins the launcher under the programs lock and compares the open files. Its hold
   lasts through process creation. If the launcher is unavailable or cannot start, Base tries
@@ -282,7 +284,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   marker follows the original message through the daemon's store and display projections.
   `DeliveredVia::ReturnedToRequest` records a confirmed handoff to the waiting command.
 - `api_v1::daemon` supplies typed operation and topic markers, request and response DTOs, and
-  audience-aware decoders. The registry records forwarding eligibility. Forwarded calls carry
+  audience-aware decoders. A `daemon.log` request above 200 lines is refused with its requested count.
+  The registry records forwarding eligibility. Forwarded calls carry
   exact targets where required. A forwarded Attach watch carries the holder's viewer and daemon
   start ID, scoped to that watch. Saved-connection removal accepts an expected full machine ID.
   Daemon v1 carries explicit Send waits, an optional reply result, ordered input, and native
@@ -326,12 +329,16 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   and the source IP observed by the remote sshd. Dedicated keys live in the Facade home's `framework/ssh/` folder,
   with owner-only access to the private file. `SshKeyProof` checks the dedicated key used by an independent
   OpenSSH login. Authorization changes and host trust changes carry the exact entries to roll back.
+  A failure to start `ssh-keygen` says whether it was creating or validating the Framework key,
+  with the underlying cause; a process that starts but fails keeps its separate diagnostic.
   Authorization removal uses the Facade Framework machine ID. Windows administrators use the shared OpenSSH authorization
   file with its required access list. For an unknown return host, the authenticated server key goes in a safe
   configured native user known_hosts file. The strict proof and saved reconnect apply OpenSSH's configured
   trust and revocation policy. A changed or revoked key, or no safe user file for first-time trust, fails the
   return and preserves the forward connection. Host trust appends honor HashKnownHosts. Rollback blanks
   only this attempt's confirmed records in place and preserves unrelated native appends.
+  The two user-known_hosts failure contexts keep their underlying error chain. The Shell composes
+  their final trust guidance after that chain and any independent cleanup facts (SEC-34).
 - `install` reads the release BUILD marker and builds installer commands for the current home.
   The numeric version selects the download location. The full BUILD pins the exact package when
   known. Upgrade and SSH leave PATH management to the standalone installer. Shell can request a
@@ -422,7 +429,8 @@ The daemon and keeper types and framing, and a blocking daemon client.
 What Facade Framework asks of the operating system. `framework/crates/base/src/platform/`.
 - **Owns:** which system this is, its login shell and the files that shell reads (`system.rs`); the socket paths and the client's socket
   (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
-  (`service.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
+  (`service.rs`); on macOS, starting the keeper as its own responsible process and checking that
+  it is (`responsibility.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
   `FORK_LOCK` (`unix_process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
   thread, its completion port and wait completion packets (`io_thread.rs`); keeper lines that
   carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`descriptors.rs`);
@@ -481,12 +489,15 @@ What a model reads at Facade API v1's MCP entry point in `framework/crates/base/
 - **Keeps** one table for `tools/list` and `tools/call`. `for_connection` tells a Guest how to read
   incoming replies and notices after sending. `for_managed` explains how to answer a `📨 Message`
   using `send_message` with the sender's address and the message number. It also explains the
-  unnumbered `🔔` notices. The managed first line gives the reply rule for an addressed message
-  in at most 250 characters for Codex. The second line covers plain Shell messages.
+  unnumbered `🔔` notices. The managed first line holds the whole reply rule in at most 250
+  characters including client tool-name prefixes, because Codex shows only that line: reply to an address
+  in parentheses only with `send_message` using that address and message number; no address means the terminal.
+  After sending, end the turn.
   A Guest repeats 30-second reads while awaiting replies and answers a new
   message using the inbox row. A managed agent copies the sender's address and the delivered
-  message number and passes its answer as `text`. It answers a plain Shell message in its terminal.
-  It omits `reply_to` for a new message and ends its turn while waiting for replies to arrive as input.
+  message number. It answers a message without an address in its terminal. It omits `reply_to`
+  for a new message and ends its turn when it needs a reply, which arrives as input. It does not wait inside
+  a turn. Required replies remain pending until they arrive.
   The managed instructions end with the run's reach under its saved YOLO setting, address,
   creator, folder and machine.
 - **Never keeps** a text used only by tests.

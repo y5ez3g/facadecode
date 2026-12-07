@@ -223,17 +223,19 @@ impl ToolsReason {
     }
 
     /// The reason as words a person reads after the tools' state:
-    /// `its Facade server's connection closed`.
+    /// `its connection to the Facade Framework server closed`.
     pub fn words(self) -> &'static str {
         match self {
-            ToolsReason::NotGiven => "Facade gave its CLI no tools; its launch notes say why",
-            ToolsReason::NotConnected => {
-                "its Facade tools did not connect within 30 seconds of its start"
+            ToolsReason::NotGiven => {
+                "Facade Framework tools were not provided to its CLI; its launch notes explain why"
             }
-            ToolsReason::NotStarted => "its first turn may run without Facade's tools",
-            ToolsReason::Disconnected => "its Facade server's connection closed",
+            ToolsReason::NotConnected => {
+                "its Facade Framework tools did not connect within 30 seconds of startup"
+            }
+            ToolsReason::NotStarted => "its first turn may run without Facade Framework tools",
+            ToolsReason::Disconnected => "its connection to the Facade Framework server closed",
             ToolsReason::Ended => "its CLI ended",
-            ToolsReason::Unknown => "a reason this build does not recognize",
+            ToolsReason::Unknown => "a reason this version does not recognize",
         }
     }
 }
@@ -298,10 +300,14 @@ pub struct StateDetail {
     /// Untrusted text on one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and Facade Framework
-    /// did not stop it; `exit.reason` says what is known.
+    /// How the process ended, on `ended`. Omitted when its exit status is unavailable and no stop
+    /// ended it; `exit.reason` says what is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<HowEnded>,
+    /// Who asked for the stop, with `how` `stopped`. Omitted when the daemon does not know: a stop
+    /// accepted before the daemon was replaced, or one saved by an earlier build (LIFE-15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<Stopper>,
     /// Why nothing shows what the CLI is doing, on `unknown`, or what Facade Framework found wrong, on an
     /// `error` it found: a start that showed nothing, or tools the CLI cannot use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -345,22 +351,25 @@ impl StateReason {
         }
     }
 
-    /// The reason as words a person reads after the state: `its CLI took back what it reported`.
+    /// The reason as words a person reads after the state: `its CLI's previous status no longer
+    /// applies`.
     pub fn words(self) -> &'static str {
         match self {
-            StateReason::NotShown => {
-                "its CLI has shown nothing of what it is doing since it started"
-            }
+            StateReason::NotShown => "its CLI's activity has not been determined since startup",
             StateReason::Asked => {
-                "its CLI asked to report what it is doing and has not reported since"
+                "its CLI checked for status reporting support but has not reported its status since then"
             }
-            StateReason::TakenBack => "its CLI took back what it reported",
-            StateReason::Unrecognized => "its screen shows nothing its CLI's rule recognizes",
+            StateReason::TakenBack => "its CLI's previous status no longer applies",
+            StateReason::Unrecognized => {
+                "its CLI's activity could not be determined from its screen"
+            }
             StateReason::NotReady => {
-                "its CLI showed nothing of what it is doing within 30 seconds of its start"
+                "its CLI's activity could not be determined within 30 seconds of startup"
             }
-            StateReason::ToolsUnavailable => "its CLI cannot use the Facade tools it was given",
-            StateReason::Unknown => "a reason this build does not recognize",
+            StateReason::ToolsUnavailable => {
+                "its CLI cannot use the Facade Framework tools it was given"
+            }
+            StateReason::Unknown => "a reason this version does not recognize",
         }
     }
 }
@@ -410,7 +419,7 @@ impl WaitKind {
 pub enum HowEnded {
     /// It exited with code 0.
     Normal,
-    /// Facade Framework stopped it.
+    /// A stop that a person or an agent asked for ended it; `stopped_by` says who, where known.
     Stopped,
     /// It exited with another code, or a signal ended it.
     Crashed,
@@ -453,32 +462,34 @@ pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
 
 pub fn error_words(detail: Option<&StateDetail>, tools: Option<ToolsReason>) -> String {
     let reason = detail.and_then(|detail| detail.reason);
+    // START-44: a CLI that has not finished starting is not ready, whatever its tools say.
+    let tools = tools.filter(|_| reason != Some(StateReason::NotReady));
     if let Some(text) = detail.and_then(|detail| detail.text.as_deref()) {
         let text = crate::model::terminal::display_name(text);
         if matches!(
             reason,
             Some(StateReason::NotReady | StateReason::ToolsUnavailable)
         ) {
-            format!("is in Error because {text}")
+            format!("is in Error: {text}")
         } else {
             format!("reported an error: {text}")
         }
     } else if tools == Some(ToolsReason::NotConnected) {
-        format!("is in Error because {}", ToolsReason::NotConnected.words())
+        format!("is in Error: {}", ToolsReason::NotConnected.words())
     } else if let Some(reason) = tools {
         format!(
             "is in Error because its Facade tools are unavailable: {}",
             reason.words()
         )
     } else if let Some(reason) = reason {
-        format!("is in Error because {}", reason.words())
+        format!("is in Error: {}", reason.words())
     } else {
         "is in Error".into()
     }
 }
 
 pub const ANSWER_WAIT: &str =
-    "Use `read_screen` to read its screen, then `press_keys` or `type_text` to respond.";
+    "Use `read_screen` to inspect the prompt, then `press_keys` or `type_text` to respond.";
 
 /// The latest submission through an agent's terminal, from a person, an `agent.type` call with
 /// `enter`, or a message Facade Framework delivered.
@@ -562,6 +573,55 @@ pub enum CreatorKind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentCreator {
+    Agent { address: String },
+    CommandLine,
+    VsCode,
+}
+
+/// Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade
+/// Extension (LIFE-15).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stopper {
+    Agent {
+        machine_id: String,
+        agent_id: String,
+    },
+    CommandLine,
+    VsCode,
+    /// A kind this build does not recognize, kept by a later build.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unrecognized,
+}
+
+impl Stopper {
+    pub fn agent(agent: &AgentRef) -> Self {
+        Self::Agent {
+            machine_id: agent.machine_id.clone(),
+            agent_id: agent.agent_id.clone(),
+        }
+    }
+
+    /// The stopping agent, for a stop an agent asked for.
+    pub fn agent_ref(&self) -> Option<AgentRef> {
+        match self {
+            Self::Agent {
+                machine_id,
+                agent_id,
+            } => Some(AgentRef {
+                machine_id: machine_id.clone(),
+                agent_id: agent_id.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// Who asked for an agent's stop, as displayed to the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentStopper {
     Agent { address: String },
     CommandLine,
     VsCode,
@@ -711,6 +771,11 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<TextWritten>("\"most\"").unwrap(),
             TextWritten::Unrecognized
+        );
+        // LIFE-15: a stopper of a kind a later build adds, with fields of its own.
+        assert_eq!(
+            serde_json::from_str::<Stopper>(r#"{"kind":"timer","after_ms":5}"#).unwrap(),
+            Stopper::Unrecognized
         );
     }
 }

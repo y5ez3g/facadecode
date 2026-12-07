@@ -1,11 +1,12 @@
 Run AI coding agents that can collaborate across your machines.
 
 Start Claude Code, Codex, or another coding CLI. Agents can start other
-agents, send messages, read screens, and type in terminals — just as you do.
-They run in the background while other agents direct them, across connected
-machines as if on the same machine. Attach anytime to watch or take over.
-Third-party agents can join as guests over MCP to exchange messages with
-managed agents.
+agents, exchange messages, read terminal output, and type in terminals
+across connected machines. They keep running in the background, and you
+can attach at any time to watch or interact with them.
+
+Agents in other applications can join through MCP as guests to exchange
+messages with agents managed by Facade Framework.
 
 Usage: facade [OPTIONS] [COMMAND]
 
@@ -18,12 +19,12 @@ Examples
 Agents
   start     Start an agent
   stop      Stop running agents
-  list      List active agents
-  resume    List or resume agents and sessions
-  rename    Rename an agent
+  list      List running agents and connected guests
+  resume    List or resume ended agents and saved sessions
+  rename    Rename an agent or guest
 
 Interact
-  attach    Open an agent's terminal
+  attach    Open a running agent's terminal
   send      Send a message to an agent or guest
   screen    Read an agent's terminal output
   type      Type text or press keys in an agent's terminal
@@ -35,7 +36,7 @@ System
 
 Options
   -h, --help     Show help
-  -V, --version  Print version
+  -V, --version  Show version
 
 Run 'facade <COMMAND> --help' for examples and options.
 Learn more at https://facadecode.com

@@ -22,7 +22,8 @@ use crate::args::ChoiceValue;
 use crate::formats::toml_folder;
 
 /// What every refusal of a server of the person's own ends with.
-const LEFT_AS_IT_IS: &str = "Facade leaves it as it is, and the run has no Facade tools";
+const LEFT_AS_IT_IS: &str =
+    "The configuration was left unchanged. Facade Framework tools are unavailable for this run";
 
 /// Why a run of `cli` in `cwd`, with the CLI's own `environment`, is not given Facade Framework's tools: a
 /// `facade` server of the person's own that `cli` reads. None where there is none. Muse Code's
@@ -46,7 +47,9 @@ pub(super) fn persons_server(
 }
 
 fn foreign_server(place: impl Display) -> String {
-    format!("{place} names a {SERVER} server that is not Facade's; {LEFT_AS_IT_IS}")
+    format!(
+        "{place} defines a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}"
+    )
 }
 
 /// Claude Code's: the user's and the run folder's own in `.claude.json`, and the project's in each
@@ -191,7 +194,7 @@ fn codex_mcp_conflict<'a>(
         .filter(|(_, value)| value.as_bool() == Some(false))
         .map(|(file, _)| {
             format!(
-                "{} disables the {SERVER} server; {LEFT_AS_IT_IS}",
+                "{} disables the {SERVER} server. {LEFT_AS_IT_IS}",
                 file.display()
             )
         })
@@ -224,7 +227,7 @@ fn pi_registration(cwd: &Path, environment: &BTreeMap<String, String>) -> Option
                 .is_ok_and(|text| registers_facade(&text) && !written_by_facade(&text))
         })?;
     Some(format!(
-        "{} registers a {SERVER} server that is not Facade's; {LEFT_AS_IT_IS}",
+        "{} registers a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}",
         file.display()
     ))
 }
@@ -259,10 +262,15 @@ pub(super) fn pi_has_server(
         let text = match std::fs::read_to_string(&file) {
             Ok(text) => text,
             Err(err) if err.kind() == ErrorKind::NotFound => continue,
-            Err(err) => return Err(format!("{} could not be read: {err}", file.display())),
+            Err(err) => return Err(format!("Could not read {}: {err}", file.display())),
         };
-        let config: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .map_err(|_| format!("{} is not plain JSON, as Pi reads it", file.display()))?;
+        let config: Value =
+            serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| {
+                format!(
+                    "{} is not valid plain JSON, as required by Pi",
+                    file.display()
+                )
+            })?;
         let servers = &config["mcpServers"];
         let defines_server =
             |entry: &Value| entry["command"].is_string() || entry["url"].is_string();
@@ -283,7 +291,7 @@ pub(super) fn pi_has_server(
         }
         if !is_server_program(entry["command"].as_str()) {
             return Err(format!(
-                "{} names a {SERVER} server that is not Facade's; {LEFT_AS_IT_IS}",
+                "{} defines a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}",
                 file.display()
             ));
         }
@@ -291,7 +299,7 @@ pub(super) fn pi_has_server(
     }
     if configured && let Some(file) = alternate_source {
         return Err(format!(
-            "{} already uses the {PI_MANAGED_SERVER} namespace; {LEFT_AS_IT_IS}",
+            "{} already uses the {PI_MANAGED_SERVER} namespace. {LEFT_AS_IT_IS}",
             file.display()
         ));
     }
@@ -362,8 +370,8 @@ pub(super) fn muse_config(
     let mut settings_server = None;
     let named = |file: &Path| {
         format!(
-            "{} names a {SERVER} server, beside which Muse Code refuses to run with Facade's; \
-             Facade leaves it as it is",
+            "{} defines a {SERVER} server that conflicts with the Facade Framework server. Muse \
+             Code cannot start with both servers. The configuration was left unchanged",
             file.display()
         )
     };
@@ -395,7 +403,7 @@ pub(super) fn muse_config(
             Err(err) => {
                 let file = file.display();
                 return Err(format!(
-                    "{file} could not be read: {err}; Facade leaves it as it is"
+                    "Could not read {file}: {err}. The file was left unchanged"
                 ));
             }
         };
@@ -416,8 +424,8 @@ pub(super) fn muse_config(
             }
             Err(why) => {
                 return Err(format!(
-                    "{} {why}, and Muse Code refuses to run with Facade's server beside a project \
-                     MCP file it cannot load; Facade leaves it as it is",
+                    "{} {why}. Muse Code cannot start with the Facade Framework server while this \
+                     project MCP file cannot be loaded. The file was left unchanged",
                     file.display()
                 ));
             }
@@ -431,9 +439,9 @@ pub(super) fn muse_config(
 /// that is no object, or a server in it with neither or both of the `command` and `url` strings.
 fn muse_project_config(text: &str) -> Result<Value, String> {
     let config: Value = serde_json::from_str(text)
-        .map_err(|_| "is not plain JSON, as Muse Code reads it".to_string())?;
+        .map_err(|_| "is not valid plain JSON, as required by Muse Code".to_string())?;
     if !config.is_object() {
-        return Err("holds no JSON object".into());
+        return Err("does not have a JSON object at the root".into());
     }
     match config.get("mcpServers") {
         None => {}
@@ -442,19 +450,19 @@ fn muse_project_config(text: &str) -> Result<Value, String> {
                 match (server["command"].is_string(), server["url"].is_string()) {
                     (true, true) => {
                         return Err(format!(
-                            "names a server {name:?} with both a command and a url"
+                            "defines server {name:?} with both a command string and a url string"
                         ));
                     }
                     (false, false) => {
                         return Err(format!(
-                            "names a server {name:?} with neither a command nor a url"
+                            "defines server {name:?} without a command string or a url string"
                         ));
                     }
                     _ => {}
                 }
             }
         }
-        Some(_) => return Err("has an mcpServers that is not a JSON object".into()),
+        Some(_) => return Err("has an mcpServers value that is not a JSON object".into()),
     }
     Ok(config)
 }

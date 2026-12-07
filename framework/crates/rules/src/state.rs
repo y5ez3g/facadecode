@@ -9,6 +9,7 @@
 //! began above the screen, and text in the input, are never evidence.
 
 use facade_screen::{BlockKind, ScreenView, VisibleCell};
+use unicode_width::UnicodeWidthStr;
 
 use crate::{
     BackgroundCorrection, BoxInput, ComposerStatus, Frame, FrameTranscript, InputRule, Pattern,
@@ -75,7 +76,11 @@ fn composer_state(
             .saturating_sub(1)
     });
     let bottom = page.climb(page.len().checked_sub(1), |at| page.blank(at))?;
-    let start = composer.unwrap_or(bottom).saturating_sub(8);
+    // A CLI may draw other rows between its working cue and a recognized composer.
+    let start = match composer {
+        Some(_) if status.working_anywhere_above => 0,
+        _ => composer.unwrap_or(bottom).saturating_sub(8),
+    };
     let shows = |range: std::ops::Range<usize>, patterns: &[Pattern]| {
         range.filter(|&at| page.whole(at)).any(|at| {
             patterns
@@ -194,11 +199,24 @@ fn frame_upper_rule(page: &Page, frame: &Frame, transcript: &FrameTranscript) ->
 }
 
 /// `frame_transcript` over a whole frame whose upper rule is line `upper`. Working while the
-/// working line stands over it, with at most a usage warning and queued input between; idle under
-/// the CLI's header, a question it answered, the last line of an earlier conversation, or an
-/// answer whose start scrolled above the screen.
+/// working line stands over it, with at most a detail row hung under it, a usage warning and queued
+/// input between; idle under the CLI's header, a question it answered, the last line of an earlier
+/// conversation, or an answer whose start scrolled above the screen.
 fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option<ScreenState> {
-    let passable = |at: usize| page.blank(at) || transcript.usage.is_match(page.text(at));
+    // A usage warning wider than the screen goes on over as many rows as the CLI wrapped it onto:
+    // under its first line, each line that holds the rest of the line over it. Queued input may
+    // stand right under the warning and is never part of it.
+    let warning = |at: usize| {
+        let mut line = at;
+        while !transcript.usage.is_match(page.text(line)) {
+            if transcript.queued.is_match(page.text(line)) || !page.wraps_on(line) {
+                return false;
+            }
+            line -= 1;
+        }
+        true
+    };
+    let passable = |at: usize| page.blank(at) || warning(at);
     let mut nearest = page.climb(upper.checked_sub(1), passable);
     let queue = page.climb(nearest, |at| {
         page.indented(at) || page.text(at).starts_with(&transcript.queue_continuation)
@@ -209,13 +227,30 @@ fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option
     }
     let nearest = nearest.filter(|&at| page.whole(at))?;
     let answer = |at: usize| page.lines[at].bold && page.text(at).starts_with(&transcript.answer);
-    let text = page.text(nearest);
-    if transcript.working.is_match(text) && !answer(nearest) {
+    // A working line with its mark squeezed out fills its row to the screen's right edge.
+    let squeezed = |at: usize| {
+        let pattern = transcript.squeezed_working.as_ref();
+        pattern.is_some_and(|pattern| pattern.is_match(page.text(at)))
+            && page.lines[at].end >= page.width
+    };
+    let working =
+        |at: usize| (transcript.working.is_match(page.text(at)) || squeezed(at)) && !answer(at);
+    // Right under its working line, the CLI can hang a detail row that starts as the rest of queued
+    // input does: a hook that runs, a running command's hint, or the start of the command's
+    // output, with indented rows of output under it.
+    let detail = page
+        .climb(Some(nearest), |at| page.indented(at))
+        .filter(|&at| page.text(at).starts_with(&transcript.queue_continuation));
+    let under_working = detail
+        .and_then(|at| at.checked_sub(1))
+        .is_some_and(|over| page.whole(over) && working(over));
+    if working(nearest) || under_working {
         return Some(ScreenState::Working);
     }
     if queued {
         return None;
     }
+    let text = page.text(nearest);
     let resting = [&transcript.header, &transcript.trust]
         .into_iter()
         .chain(&transcript.sign_in)
@@ -283,19 +318,31 @@ struct Line {
     bold: bool,
     /// It shows something, and every cell from its first character to its last is drawn dim.
     dim: bool,
+    /// The column just right of its last character, on the row it ends on.
+    end: usize,
 }
 
 impl Page {
     fn of(view: &ScreenView) -> Page {
-        let mut joined: Vec<Vec<&VisibleCell>> = Vec::with_capacity(view.rows.len());
+        let mut joined: Vec<(Vec<&VisibleCell>, usize)> = Vec::with_capacity(view.rows.len());
         for (row, &continues) in view.rows.iter().zip(&view.continues) {
+            let end = row
+                .iter()
+                .rfind(|cell| !cell.text().trim().is_empty())
+                .map_or(0, |cell| cell.column + cell.text().width().max(1));
             match joined.last_mut() {
-                Some(line) if continues => line.extend(row),
-                _ => joined.push(row.iter().collect()),
+                Some((line, last)) if continues => {
+                    line.extend(row);
+                    *last = end;
+                }
+                _ => joined.push((row.iter().collect(), end)),
             }
         }
         Page {
-            lines: joined.iter().map(|cells| Line::of(cells)).collect(),
+            lines: joined
+                .iter()
+                .map(|(cells, end)| Line::of(cells, *end))
+                .collect(),
             cut_at_top: view.continues.first().copied().unwrap_or(false),
             width: view.cols,
         }
@@ -322,6 +369,24 @@ impl Page {
         !(at == 0 && self.cut_at_top)
     }
 
+    /// Whether line `at` holds the rest of the line over it, wrapped at a word: the line over it
+    /// reaches so far right that this line's first word would not have fit after it and a space.
+    /// A line that is blank, follows a blank one or is indented by more than that space holds no
+    /// rest.
+    fn wraps_on(&self, at: usize) -> bool {
+        let Some(over) = at.checked_sub(1).filter(|&over| !self.blank(over)) else {
+            return false;
+        };
+        let text = self.text(at);
+        let rest = text.strip_prefix(' ').unwrap_or(text);
+        match rest.split(' ').next() {
+            Some(word) if !word.is_empty() => {
+                self.lines[over].end + 1 + UnicodeWidthStr::width(word) > self.width
+            }
+            _ => false,
+        }
+    }
+
     /// The nearest line at or over `from` that `skip` does not skip; None past the top.
     fn climb(&self, from: Option<usize>, skip: impl Fn(usize) -> bool) -> Option<usize> {
         (0..=from?).rev().find(|&at| !skip(at))
@@ -329,7 +394,7 @@ impl Page {
 }
 
 impl Line {
-    fn of(cells: &[&VisibleCell]) -> Line {
+    fn of(cells: &[&VisibleCell], end: usize) -> Line {
         let drawn: Vec<usize> = (0..cells.len())
             .filter(|&at| !cells[at].text().trim().is_empty())
             .collect();
@@ -344,6 +409,7 @@ impl Line {
             text,
             bold: cells.first().is_some_and(|cell| cell.bold),
             dim,
+            end,
         }
     }
 }
@@ -505,6 +571,77 @@ mod tests {
             state_of("claude", &view(40, 8, MUSE_IDLE)),
             None,
             "Claude Code's state is its own reports"
+        );
+    }
+
+    #[test]
+    fn only_rows_muse_wrapped_from_its_usage_warning_count_as_the_warning() {
+        let read = |above: &str, warning: &str, under: &str| {
+            let output = format!(
+                "{above}\r\n\r\n{warning}\r\n{under}\r\n────────\r\n❯ \r\n────────\r\n  model · \
+                 effort · folder"
+            );
+            state_of("muse", &view(37, 12, &output))
+        };
+        let working = "◈ Thinking (3s · esc to interrupt)";
+        // It reaches column 36 of 37: the next word, even one character, does not fit.
+        let full = "⚠ Usage running low · week: 21% left";
+        assert_eq!(
+            read(working, full, "· resets 4:00 PM · /usage"),
+            Some(ScreenState::Working)
+        );
+        assert_eq!(
+            read(working, full, " · resets 4:00 PM · /usage"),
+            Some(ScreenState::Working),
+            "the space Muse wrapped may begin the rest"
+        );
+        assert_eq!(
+            read(working, full, "  · resets 4:00 PM"),
+            None,
+            "an indented line is not the rest"
+        );
+        assert_eq!(
+            read(working, "⚠ Usage running low", "· week: 21% left"),
+            None,
+            "the rest's first word would have fit on the warning's row"
+        );
+        // Queued input right under the warning is not its rest: over an answer, it is no evidence.
+        assert_eq!(
+            read(working, full, "◆ Queued input"),
+            Some(ScreenState::Working)
+        );
+        assert_eq!(read("• Hello.", full, "◆ Queued input"), None);
+        assert_eq!(read("• Hello.", full, ""), Some(ScreenState::Idle));
+    }
+
+    #[test]
+    fn muse_s_working_line_cut_short_is_working_and_an_answer_never_is() {
+        let read = |over: &str| {
+            let output = format!("{over}\r\n\r\n────────\r\n❯ \r\n────────\r\n  m · e · f");
+            state_of("muse", &view(30, 8, &output))
+        };
+        assert_eq!(
+            read("◆ Double checking (3s · esc to"),
+            Some(ScreenState::Working)
+        );
+        assert_eq!(
+            read("◇ Thinking (12s · esc to inter"),
+            Some(ScreenState::Working)
+        );
+        assert_eq!(
+            read("◈ Thinking (1m 5s · esc to int"),
+            Some(ScreenState::Working)
+        );
+        // An answer starts with the same mark drawn bold, whatever its words.
+        assert_eq!(
+            read("\x1b[1m◆\x1b[22m Waited (3s · esc to"),
+            Some(ScreenState::Idle)
+        );
+        assert_eq!(read("\x1b[1m◆\x1b[22m OK"), Some(ScreenState::Idle));
+        assert_eq!(
+            read("◆ send_message(to=a1) · faca"),
+            None,
+            "a tool call is no working line"
         );
     }
 

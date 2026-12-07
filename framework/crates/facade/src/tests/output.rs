@@ -93,14 +93,14 @@ fn a_table_pads_each_column_to_its_widest_cell_and_keeps_each_row_on_one_line() 
 #[test]
 fn a_narrow_resume_table_fits_wide_session_names_and_keeps_the_full_session_ref() {
     let headers = [
-        "NAME",
-        "REFERENCE",
-        "STATE",
+        "Name",
+        "Reference",
+        "State",
         "CLI",
-        "TYPE",
-        "WORKING DIRECTORY",
-        "UPDATED",
-        "SESSION",
+        "Type",
+        "Working directory",
+        "Updated",
+        "Session",
     ];
     let reference = "01234567-1234-4000-8000-000000000001";
     let folder = "/work/a/deep/working/directory/for/the/saved/session";
@@ -169,7 +169,7 @@ fn every_state_has_its_words() {
             json!({ "state": "waiting_for_you", "state_detail": { "kind": "unknown" } }),
             "Waiting for you",
         ),
-        (json!({ "state": "just_done" }), "Just done"),
+        (json!({ "state": "just_done" }), "Just finished"),
         (json!({ "state": "idle" }), "Idle"),
         (
             json!({ "state": "error", "state_detail": { "text": "Out of credits" } }),
@@ -177,25 +177,25 @@ fn every_state_has_its_words() {
         ),
         (
             json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_given" }),
-            "Error (Facade gave its CLI no tools; its launch notes say why)",
+            "Error (Facade Framework tools were not provided to its CLI; its launch notes explain why)",
         ),
         (
             json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "disconnected" }),
-            "Error (its Facade server's connection closed)",
+            "Error (its connection to the Facade Framework server closed)",
         ),
         // START-46: an OpenCode run on a busy host showed its input and reported Idle, and its
         // Facade tools had not connected 30 seconds after its start.
         (
             json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable", "tools_reason": "not_connected" }),
-            "Error (its Facade tools did not connect within 30 seconds of its start)",
+            "Error (its Facade Framework tools did not connect within 30 seconds of startup)",
         ),
         (
             json!({ "state": "error", "state_detail": { "reason": "tools_unavailable" }, "tools_state": "unavailable" }),
-            "Error (its CLI cannot use the Facade tools it was given)",
+            "Error (its CLI cannot use the Facade Framework tools it was given)",
         ),
         (
             ended(json!({ "code": 0, "at": at }), "stopped"),
-            "Ended (stopped by Facade Framework)",
+            "Ended (stopped)",
         ),
         (
             ended(json!({ "code": 0, "at": at }), "normal"),
@@ -216,7 +216,11 @@ fn every_state_has_its_words() {
         (json!({ "state": "unknown" }), "Unknown"),
         (json!({ "type": "guest", "state": "online" }), "Online"),
     ] {
-        assert_eq!(state_words(&agent(changes.clone())), words, "{changes}");
+        assert_eq!(
+            state_words(&agent(changes.clone()), None),
+            words,
+            "{changes}"
+        );
     }
 }
 
@@ -244,7 +248,7 @@ fn the_list_is_one_row_per_agent_with_a_copyable_ref() {
     .unwrap();
     assert_eq!(
         trimmed(&list_text(&rows, now())),
-        "NAME    REFERENCE   STATE             CLI      TYPE      WORKING DIRECTORY   STARTED   SESSION\n\
+        "Name    Reference   State             CLI      Type      Working directory   Started   Session\n\
          Visor   a5@laptop   Online            agent    Guest     -                   1m ago    -\n\
          Pixel   a3@devbox   Working           claude   Managed   /work/site          2m ago    A session with forty visible characters…\n\
          Ada     a4@devbox   Waiting for you   codex    Managed   /work/site          5m ago    -"
@@ -310,7 +314,7 @@ fn inspect_shows_the_agents_process_and_launch_facts() {
         ("Session ID", "86da4482-2bae-4a45-b193-a5664c19826a"),
         ("Started by", "Shell"),
         ("Attached in", "VS Code, Shell (laptop)"),
-        ("YOLO", "on"),
+        ("YOLO", "On"),
     ];
     assert_eq!(
         text.lines().filter(|line| !line.is_empty()).count(),
@@ -343,7 +347,7 @@ fn inspect_lists_launch_notes_separately_from_the_agent_state() {
     let text = inspect_text(&view, &HashMap::new());
     assert_eq!(field(&text, "State").as_deref(), Some("Idle"));
     assert!(text.ends_with(
-        "\n\nFacade added\n  Set one launch option.\n  Skipped an imported configuration."
+        "\n\nAdded by Facade Framework\n  Set one launch option.\n  Skipped an imported configuration."
     ));
 }
 
@@ -365,7 +369,7 @@ fn inspect_describes_custom_programs_guests_and_ended_agents() {
     );
     assert_eq!(field(&added, "CLI").as_deref(), Some("fake work"));
     assert_eq!(field(&added, "Started by").as_deref(), Some("a2@devbox"));
-    assert_eq!(field(&added, "YOLO").as_deref(), Some("on"));
+    assert_eq!(field(&added, "YOLO").as_deref(), Some("On"));
     assert_eq!(field(&added, "Session").as_deref(), Some("-"));
     assert_eq!(field(&added, "Session ID").as_deref(), Some("-"));
 
@@ -409,6 +413,34 @@ fn inspect_describes_custom_programs_guests_and_ended_agents() {
     );
     assert_eq!(field(&ended, "State").as_deref(), Some("Ended (code 0)"));
     assert_eq!(field(&ended, "PID").as_deref(), Some("-"));
+
+    // LIFE-15: a stopped agent names who asked for the stop, where the daemon knows it.
+    let stopped_agent = agent(json!({
+        "process": "ended", "state": "ended", "state_detail": { "how": "stopped" },
+        "exit": { "signal": "SIGHUP", "at": before(60) },
+    }));
+    for (stopped_by, words) in [
+        (
+            json!({ "kind": "agent", "address": "a2@devbox" }),
+            "Ended (stopped by a2@devbox)",
+        ),
+        (
+            json!({ "kind": "command_line" }),
+            "Ended (stopped by Shell)",
+        ),
+        (json!({ "kind": "vs_code" }), "Ended (stopped by VS Code)"),
+        (Value::Null, "Ended (stopped)"),
+    ] {
+        let mut inspected =
+            serde_json::to_value(inspection(&stopped_agent, Some("claude"), &[], None)).unwrap();
+        inspected["stopped_by"] = stopped_by.clone();
+        let text = inspect_text(&serde_json::from_value(inspected).unwrap(), &HashMap::new());
+        assert_eq!(
+            field(&text, "State").as_deref(),
+            Some(words),
+            "{stopped_by}"
+        );
+    }
 }
 
 #[test]
@@ -439,7 +471,7 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
     let launcher = "/home/you/.facade/framework/bin/facade-mcp";
     let clis = [
         "claude, codex".to_owned(),
-        "could not be listed: ssh: Could not resolve hostname dim".to_owned(),
+        "Could not list CLIs: ssh: Could not resolve hostname dim".to_owned(),
         "claude".to_owned(),
     ];
     let text = status_text(&status, &clis, "peer-id", "0.1.6", launcher);
@@ -450,7 +482,7 @@ fn status_shows_settings_services_and_each_machine_s_clis() {
          Daemon PID          16968\nKeeper PID          16752\n\n\
          Guest MCP           Add \"/home/you/.facade/framework/bin/facade-mcp\" as a stdio server.\n\n\
          Available CLIs\npeer                claude, codex\n\
-         dim                 could not be listed: ssh: Could not resolve hostname dim\n\
+         dim                 Could not list CLIs: ssh: Could not resolve hostname dim\n\
          devbox              claude"
     );
     status.build = "0.1.5".into();
@@ -500,7 +532,7 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     assert!(
         waiting
             .to_string()
-            .starts_with("error: Could not deliver m42@peer to Pixel (a3@peer).")
+            .starts_with("Error: Could not deliver m42@peer to Pixel (a3@peer).")
     );
     let unconfirmed = delivery_receipt(
         &receipt(json!({
@@ -513,10 +545,12 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     .expect_err("an unconfirmed delivery fails");
     assert_eq!(
         unconfirmed.to_string(),
-        "error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n\
-         Facade could not confirm the recipient submitted the message. Check the recipient's \
-         terminal before resending.\n\
-         Check the terminal with 'facade attach a3@peer' or 'facade screen a3@peer'."
+        format!(
+            "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n{}\n  \
+             Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer' \
+             before sending it again.",
+            facade_base::model::message::UNCONFIRMED_SUBMISSION
+        )
     );
     let failed = delivery_receipt(
         &receipt(json!({
@@ -528,7 +562,69 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     .expect_err("a held message fails");
     assert_eq!(
         failed.to_string(),
-        "error: Could not deliver m42@peer to Pixel (a3@peer). Its terminal has an unfinished draft.\n\
-         Open it with 'facade attach a3@peer'. Submit or clear the draft, then try again."
+        "Error: Could not deliver m42@peer to Pixel (a3@peer). Its terminal has an unfinished draft.\n  \
+         Tip: Open its terminal with 'facade attach a3@peer'. Submit or clear the draft, then try again."
+    );
+}
+
+/// MSG-54: the complete receipt says what Facade Framework saw and how to check before resending.
+#[test]
+fn a_failed_receipt_says_what_facade_saw_of_the_input() {
+    for (seen, line) in [
+        (
+            "line_break",
+            "The recipient's input showed a line break after Enter was pressed.",
+        ),
+        (
+            "draft_kept",
+            "The recipient's input still showed the message after Enter was pressed.",
+        ),
+    ] {
+        let unconfirmed = delivery_receipt(
+            &receipt(json!({
+                "status": "failure", "reason": "submission_unconfirmed", "seen": seen,
+                "text_written": "full", "enter_written": true,
+            })),
+            "a3@peer",
+            30,
+        )
+        .expect_err("an unconfirmed delivery fails")
+        .to_string();
+        assert_eq!(
+            unconfirmed,
+            format!(
+                "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n{line}\n  \
+                 Tip: Check the recipient's terminal with 'facade attach a3@peer' or \
+                 'facade screen a3@peer' before sending it again."
+            )
+        );
+    }
+    let unknown = |seen: Option<&str>| {
+        let mut delivery = json!({
+            "status": "failure", "reason": "input_unknown", "text_written": "none",
+            "enter_written": false,
+        });
+        if let Some(seen) = seen {
+            delivery["seen"] = json!(seen);
+        }
+        delivery_receipt(&receipt(delivery), "a3@peer", 30)
+            .expect_err("an unrecognized input fails")
+            .to_string()
+    };
+    let seen = unknown(Some("no_cursor"));
+    assert_eq!(
+        seen,
+        "Error: Could not deliver m42@peer to Pixel (a3@peer). Facade Framework could not \
+         recognize the recipient's message input: the CLI showed no cursor.\n  \
+         Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer', \
+         then try again."
+    );
+    let unseen = unknown(None);
+    assert_eq!(
+        unseen,
+        "Error: Could not deliver m42@peer to Pixel (a3@peer). Facade Framework could not \
+         recognize the recipient's message input.\n  \
+         Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer', \
+         then try again."
     );
 }

@@ -52,7 +52,7 @@ impl RelayEvidence {
     fn bound_actor(&self) -> Result<&BoundActor, ErrorBody> {
         self.actor
             .get()
-            .ok_or_else(|| ErrorBody::internal("the relay did not establish an actor"))
+            .ok_or_else(|| ErrorBody::internal("The relay has no verified caller"))
     }
 }
 
@@ -110,7 +110,7 @@ impl BoundActor {
     }
 
     fn current(&self, daemon: &Daemon, process: &RelayProcess) -> Result<CurrentActor, ErrorBody> {
-        let unavailable = || ErrorBody::new(Reason::Unavailable, "this relay's run has ended");
+        let unavailable = || ErrorBody::new(Reason::Unavailable, "This relay's run has ended");
         let handle = daemon
             .get_agent(&self.reference.agent_id)
             .ok_or_else(unavailable)?;
@@ -221,7 +221,6 @@ impl Daemon {
                                     current,
                                     generation,
                                 }) => {
-                                    current.handle.note_tool_use(generation);
                                     let acquire =
                                         (!deferred_tool_list(&current.handle)).then(|| {
                                             prepare_tool_presence(
@@ -504,7 +503,7 @@ impl Daemon {
             tokio::select! {
                 biased;
                 _ = exit.wait_for(|exit| exit.is_some() || handle.run() != run) => {
-                    Err(ErrorBody::new(Reason::Unavailable, "this relay's run has ended"))
+                    Err(ErrorBody::new(Reason::Unavailable, "This relay's run has ended"))
                 }
                 result = read => result,
             }
@@ -982,7 +981,7 @@ fn attached_actor<'a>(
     bound
         .get()
         .filter(|actor| &actor.reference == reference)
-        .ok_or_else(|| ErrorBody::refused("this relay has no verified actor"))
+        .ok_or_else(|| ErrorBody::refused("The relay has no verified caller"))
 }
 
 impl RelayLines for RelayConnection {
@@ -1004,15 +1003,15 @@ impl RelayLines for RelayConnection {
 }
 
 fn native_session_mismatch() -> ErrorBody {
-    ErrorBody::refused("this request does not match the relay's managed session")
+    ErrorBody::refused("This request does not match the relay's managed session")
 }
 
 fn native_reconnect_required() -> ErrorBody {
     // Recovery guidance for a lost native binding (MCP-6, SEC-25).
     ErrorBody::refused(
-        "Facade restarted and no longer recognizes this MCP connection. Reopen Facade's MCP server \
-         in this CLI (in Qoder: /mcp reload), or restart the agent with 'facade stop AGENT' and \
-         'facade resume -d AGENT'.",
+        "Facade Framework restarted and no longer recognizes this MCP connection. Reload its MCP \
+         server in the CLI (Qoder: /mcp reload), or restart the agent with 'facade stop AGENT' \
+         and 'facade resume -d AGENT'.",
     )
 }
 
@@ -1033,14 +1032,15 @@ fn unknown_credential(evidence: &RelayEvidence) -> ErrorBody {
         );
     }
     ErrorBody::refused(
-        "this relay's run credential matches no run of this Facade Framework, so nothing was done: \
-         its run ended and was removed, or the relay reached another Facade home. Start or resume \
-         the agent again; an MCP server without --run-credential joins as a Guest",
+        "This relay credential matches no run in this Facade Framework instance; the request was \
+         not executed. The run may have ended and been removed, or the relay may have reached a \
+         different data folder. Start or resume the agent again. An MCP server without \
+         --run-credential connects as a guest",
     )
 }
 
 fn relay_process(peer_pid: Option<u32>) -> Result<RelayProcess, ErrorBody> {
-    let unread = || ErrorBody::invalid_argument("the relay's process cannot be read");
+    let unread = || ErrorBody::invalid_argument("The relay's process cannot be read");
     let pid = peer_pid.ok_or_else(unread)?;
     let birth = blocking_in_place(|| unix_process::birth(pid))
         .ok()

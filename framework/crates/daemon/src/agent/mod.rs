@@ -35,7 +35,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
-    model::agent::{AgentRef, AgentsUpdate, ManagedAgent},
+    model::agent::{AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper},
     model::terminal::InputInfo,
 };
 use facade_screen::{Screen, ScreenView, TerminalColors, VisibleCell};
@@ -236,13 +236,13 @@ pub(crate) enum AgentCommand {
     Inspect {
         reply: oneshot::Sender<Inspection>,
     },
-    /// Run `run` ended, `stopped` where Facade Framework stopped it. An earlier run's exit is ignored; the
-    /// exit of a run still being installed waits until it is.
+    /// Run `run` ended, `stopped` where a stop ended it, asked for by `stopped_by` where known. An
+    /// earlier run's exit is ignored; the exit of a run still being installed waits until it is.
     ProcessExited {
         run: u64,
         exit: ProcessExit,
         stopped: bool,
-        stopped_by: Option<AgentRef>,
+        stopped_by: Option<Stopper>,
     },
     /// Enables reports to the creator once the startup prompt is registered.
     WatchCreator {
@@ -437,7 +437,7 @@ pub(crate) fn spawn_with_trust(
 
 /// What the actor and its handles share about the agent and its runs.
 struct Shared {
-    /// A leaf lock: held only for a copy or a field update.
+    /// A leaf lock: held only for a copy, a field update or a publication, which never waits.
     record: Mutex<Record>,
     /// The run that newly admitted input is for, advanced before its terminal is installed.
     run: AtomicU64,
@@ -450,6 +450,8 @@ struct Record {
     stop: Option<Arc<crate::stops::StopTicket>>,
     title: Option<String>,
     observed_end: bool,
+    /// MSG-48: the state and detail the `agents` topic last carried.
+    sent: (ManagedAgentState, Option<StateDetail>),
 }
 
 impl Record {
@@ -461,10 +463,43 @@ impl Record {
                 .as_ref()
                 .is_some_and(|stop| stop.run == run && stop.pending())
     }
+
+    /// DAPI-13: the record the `agents` topic gives, and `agent.inspect` gives the Shell and MCP: a
+    /// run whose stop was accepted shows as ended by that stop until it settles.
+    fn published(&self) -> ManagedAgent {
+        let mut info = self.info.clone();
+        if self.stop_pending(self.installed_run) {
+            let stopper = self.stop.as_ref().and_then(|stop| stop.stopper.clone());
+            ended_by_stop(&mut info, stopper);
+        }
+        info
+    }
+
+    /// DAPI-19: sent while the record's lock is held, so that publications follow the stop's state.
+    fn publish(&mut self, changes: &broadcast::Sender<AgentsUpdate>) {
+        let agent = self.published();
+        self.sent = (agent.state, agent.state_detail.clone());
+        let _ = changes.send(AgentsUpdate::Updated {
+            agent: Box::new(agent),
+        });
+    }
+}
+
+/// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
+/// follows when the CLI has exited.
+fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
+    info.process = ProcessState::Ended;
+    info.state = ManagedAgentState::Ended;
+    info.state_detail = Some(StateDetail {
+        how: Some(HowEnded::Stopped),
+        stopped_by: stopper,
+        ..Default::default()
+    });
 }
 
 impl Shared {
     fn new(info: ManagedAgent) -> Self {
+        let sent = (info.state, info.state_detail.clone());
         Self {
             record: Mutex::new(Record {
                 info,
@@ -473,6 +508,7 @@ impl Shared {
                 stop: None,
                 title: None,
                 observed_end: false,
+                sent,
             }),
             run: AtomicU64::new(FIRST_RUN),
         }
@@ -533,6 +569,16 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().info.clone()
     }
 
+    /// The record as the `agents` topic gives it (DAPI-13).
+    pub(crate) fn published(&self) -> ManagedAgent {
+        self.shared.record.lock().unwrap().published()
+    }
+
+    /// Tells the `agents` topic the record as it gives it now (DAPI-13, DAPI-19).
+    pub(crate) fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
+        self.shared.record.lock().unwrap().publish(changes);
+    }
+
     pub(crate) fn prompt_result_facts(&self) -> (ManagedAgent, u64) {
         let record = self.shared.record.lock().unwrap();
         (record.info.clone(), record.incident)
@@ -564,9 +610,12 @@ impl AgentHandle {
         (record.installed_run, record.info.clone())
     }
 
-    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run.
+    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
+    /// `stopper` where known (LIFE-15). A new stop is published at once (DAPI-19).
     pub(crate) fn accept_stop(
         &self,
+        stopper: Option<Stopper>,
+        changes: &broadcast::Sender<AgentsUpdate>,
     ) -> Option<(Arc<crate::stops::StopTicket>, ManagedAgent, bool)> {
         let mut record = self.shared.record.lock().unwrap();
         if record.info.process != ProcessState::Running || record.info.exit.is_some() {
@@ -577,15 +626,21 @@ impl AgentHandle {
         {
             return Some((stop.clone(), record.info.clone(), false));
         }
-        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run));
+        let stop = Arc::new(crate::stops::StopTicket::new(record.installed_run, stopper));
         record.stop = Some(stop.clone());
+        record.publish(changes);
         let info = record.info.clone();
         drop(record);
         self.room.notify_waiters();
         Some((stop, info, true))
     }
 
-    pub(crate) fn finish_stop(&self, stop: &Arc<crate::stops::StopTicket>) {
+    /// LIFE-12: Clears the settled stop. A run that it did not end shows as running again.
+    pub(crate) fn finish_stop(
+        &self,
+        stop: &Arc<crate::stops::StopTicket>,
+        changes: &broadcast::Sender<AgentsUpdate>,
+    ) {
         let mut record = self.shared.record.lock().unwrap();
         if record
             .stop
@@ -593,6 +648,9 @@ impl AgentHandle {
             .is_some_and(|current| Arc::ptr_eq(current, stop))
         {
             record.stop = None;
+            if record.info.process == ProcessState::Running {
+                record.publish(changes);
+            }
         }
     }
 
@@ -600,9 +658,13 @@ impl AgentHandle {
         self.shared.record.lock().unwrap().stop_pending(run)
     }
 
-    pub(crate) fn pending_stop_record(&self, run: u64) -> Option<ManagedAgent> {
+    /// The accepted stop of run `run` while it has not settled.
+    pub(crate) fn pending_stop(&self, run: u64) -> Option<Arc<crate::stops::StopTicket>> {
         let record = self.shared.record.lock().unwrap();
-        record.stop_pending(run).then(|| record.info.clone())
+        record
+            .stop_pending(run)
+            .then(|| record.stop.clone())
+            .flatten()
     }
 
     pub(crate) fn stop_projection(&self) -> (ManagedAgent, bool) {
@@ -669,8 +731,7 @@ impl AgentHandle {
             if tools.run != run || !tools.accepting || !tools.stopping {
                 return false;
             }
-            tools.stopping = false;
-            tools.held_during_stop = None;
+            tools.clear_stop();
             true
         });
     }
@@ -717,20 +778,6 @@ impl AgentHandle {
         });
     }
 
-    /// Records a verified tool request on the live run.
-    pub(crate) fn note_tool_use(&self, run: u64) {
-        self.tools.send_if_modified(|connections| {
-            if connections.run != run
-                || !connections.accepting
-                || matches!(connections.catalog_reload, CatalogReload::Spent)
-            {
-                return false;
-            }
-            connections.catalog_reload = CatalogReload::Spent;
-            true
-        });
-    }
-
     /// Sends `command` to the actor, waiting for room. False where no actor takes it.
     pub(crate) async fn send(&self, command: AgentCommand) -> bool {
         self.commands.send(command).await.is_ok()
@@ -763,16 +810,16 @@ pub(crate) enum ToolsStage {
     AssumedListed,
 }
 
-/// START-46: one replacement of the first verified catalog, before any tool call.
-#[derive(Clone, Copy)]
-enum CatalogReload {
-    AwaitingList,
-    Listed,
-    GraceUntil(Instant),
-    Spent,
-}
+/// START-46: how long a run keeps its tools' reading after its last verified relay disconnects.
+const DISCONNECT_HOLD: Duration = Duration::from_secs(2);
 
-const CATALOG_RELOAD_GRACE: Duration = Duration::from_millis(500);
+/// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
+#[derive(Clone, Copy)]
+struct Held {
+    stage: ToolsStage,
+    /// Two seconds after the disconnect. None during a stop: it then lasts until the run ends.
+    until: Option<Instant>,
+}
 
 #[derive(Clone, Copy)]
 struct ToolsConnections {
@@ -783,10 +830,9 @@ struct ToolsConnections {
     listed: usize,
     /// Keeps proof of a connection even if it closed before the actor read the watch.
     verified: bool,
+    /// A stop of this run began.
     stopping: bool,
-    /// The last verified relay's stage when it disconnected during a stop.
-    held_during_stop: Option<ToolsStage>,
-    catalog_reload: CatalogReload,
+    held: Option<Held>,
     /// When this run's first Facade Framework relay connected to the daemon.
     connected_at: Option<Instant>,
     /// When this run's tools were first listed: verified and usable.
@@ -802,28 +848,22 @@ impl ToolsConnections {
             listed: 0,
             verified: false,
             stopping: false,
-            held_during_stop: None,
-            catalog_reload: CatalogReload::Spent,
+            held: None,
             connected_at: None,
             listed_at: None,
         }
     }
 
-    fn allow_catalog_reload(&mut self) {
-        self.catalog_reload = CatalogReload::AwaitingList;
-    }
-
     fn connect(&mut self, stage: ToolsStage) {
         *self.count(stage) += 1;
         self.verified = true;
+        // A reconnect ends a two-second hold, not a stop's.
+        if self.held.is_some_and(|held| held.until.is_some()) {
+            self.held = None;
+        }
         if matches!(stage, ToolsStage::Listed | ToolsStage::AssumedListed) {
             self.listed_at.get_or_insert_with(Instant::now);
         }
-        self.catalog_reload = match (self.catalog_reload, stage) {
-            (CatalogReload::AwaitingList, ToolsStage::Listed) => CatalogReload::Listed,
-            (CatalogReload::GraceUntil(_), _) => CatalogReload::Spent,
-            (reload, _) => reload,
-        };
     }
 
     fn disconnect(&mut self, stage: ToolsStage, now: Instant) {
@@ -831,11 +871,25 @@ impl ToolsConnections {
         if !self.accepting || self.listed != 0 || self.initialized != 0 {
             return;
         }
-        if self.stopping {
-            self.held_during_stop.get_or_insert(stage);
+        let until = (!self.stopping).then_some(now + DISCONNECT_HOLD);
+        self.held.get_or_insert(Held { stage, until });
+    }
+
+    /// A stop that begins while a hold lasts keeps it until the run ends.
+    fn stop(&mut self, now: Instant) {
+        self.stopping = true;
+        if let Some(held) = &mut self.held
+            && held.until.is_some_and(|until| now < until)
+        {
+            held.until = None;
         }
-        if matches!(self.catalog_reload, CatalogReload::Listed) {
-            self.catalog_reload = CatalogReload::GraceUntil(now + CATALOG_RELOAD_GRACE);
+    }
+
+    /// A refused stop gives back the actual reading.
+    fn clear_stop(&mut self) {
+        self.stopping = false;
+        if self.held.is_some_and(|held| held.until.is_none()) {
+            self.held = None;
         }
     }
 

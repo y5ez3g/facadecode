@@ -134,6 +134,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   can load the catalog and cannot register as a Guest. A native relay reconnecting to the same
   daemon needs its in-memory binding and renewed proof. A new daemon refuses a reconnect without
   the original binding. Each open request reserves its ID until its response task ends.
+- The MCP envelope formats recognized missing-program login-shell advice on its cloned error only
+  (MCP-6). The existing reason, structured hint and full message suffix must agree before the message
+  and `login_shell` detail both use direct advice. It preserves the configuration and availability
+  facts and reads no shell or files; unmatched text and the daemon API remain unchanged.
 - The daemon uses two Tokio workers for asynchronous work on all platforms. Its blocking pool
   has up to 64 threads and returns idle threads after one second.
 - The daemon's SQLite connection uses WAL, full synchronization and a shared 2,000 KiB page-cache
@@ -203,9 +207,11 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 - Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
   mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
   or failure. The Shell and MCP can act on the complete admission result while the holder continues
-  the stop. The editor receives the actual run state. Its explicit Stop Agent command waits for the final
-  response. On window close it waits within the host's shared shutdown allowance for the complete admission
-  result, final result or refusal for the same request ([WIN-21](../../extension/spec/window.md#rules)).
+  the stop. The `agents` watch shows the run ended by the stop at once, so the editor closes its card
+  and tab; the editor's list and inspection keep the actual run state for Pins (DAPI-13). Its explicit
+  Stop Agent command waits for the final response. On window close it waits within the host's shared
+  shutdown allowance for the complete admission result, final result or refusal for the same request
+  ([WIN-21](../../extension/spec/window.md#rules)).
 - A start writes the record and any initial prompt before the run becomes available. It reserves
   the prompt result's number on its creator's machine. That machine accepts a result while the
   creator is present. Shell and editor launches have no Agent to receive such a result.

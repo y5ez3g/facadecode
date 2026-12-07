@@ -94,13 +94,13 @@ impl fmt::Display for AddressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidMachine => {
-                "expected a machine name, an eight-digit hex ID, a full machine UUID, or id: followed by 8 to 32 hex digits"
+                "Expected a machine name, an eight-digit hex ID, a full machine UUID, or id: followed by 8 to 32 hex digits"
             }
-            Self::InvalidMessage => "expected a message ID such as m42 or m42@gpu",
-            Self::EmptyAgent => "an agent reference cannot be empty",
-            Self::BareAgentNumber => "expected an agent ID such as a42 or an agent name",
+            Self::InvalidMessage => "Expected a message ID such as m42 or m42@gpu",
+            Self::EmptyAgent => "An agent reference cannot be empty",
+            Self::BareAgentNumber => "Expected an agent ID such as a42 or an agent name",
             Self::NoUniqueMachineSelector => {
-                "no unique machine selector is available. Rename a conflicting machine and try again."
+                "No unique machine selector is available. Use 'facade machine rename' to rename a conflicting machine, then retry."
             }
         })
     }

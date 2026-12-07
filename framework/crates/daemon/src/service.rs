@@ -11,8 +11,10 @@ use facade_base::model::agent::AgentCreator;
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
 use facade_base::model::agent::AgentState;
+use facade_base::model::agent::AgentStopper;
 use facade_base::model::agent::CreatorKind;
 use facade_base::model::agent::ManagedAgent;
+use facade_base::model::agent::Stopper;
 use facade_base::model::machine::location_id;
 use facade_base::model::message::StartOutcome;
 use facade_base::model::message::{Message, sender_role_label};
@@ -307,7 +309,10 @@ impl server::Service for Daemon {
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), api_v1::ErrorBody> {
         let Some(_active) = self.lifecycle.begin(Work::Call) else {
-            return Err(api::error("unavailable", "Facade is exiting"));
+            return Err(api::error(
+                "unavailable",
+                "Facade Framework is shutting down",
+            ));
         };
         let caller = self.local_caller(client).map_err(api::project_error)?;
         self.resize_active_viewer(&caller, viewer, size, colors)
@@ -407,7 +412,10 @@ impl Daemon {
         if let wire::DaemonCall::AgentSend(args) = call {
             return Box::pin(async move {
                 let Some(_active) = self.lifecycle.begin(Work::Send) else {
-                    return Err(api::error("unavailable", "Facade is exiting"));
+                    return Err(api::error(
+                        "unavailable",
+                        "Facade Framework is shutting down",
+                    ));
                 };
                 self.route_send(caller, args, incoming, cancel, send)
                     .await
@@ -417,13 +425,16 @@ impl Daemon {
         }
         Box::pin(async move {
             let Some(_active) = self.lifecycle.begin(Work::Call) else {
-                return Err(api::error("unavailable", "Facade is exiting"));
+                return Err(api::error(
+                    "unavailable",
+                    "Facade Framework is shutting down",
+                ));
             };
             if let wire::DaemonCall::DaemonUpgrade(args) = call {
                 if incoming.is_some() || !matches!(caller, Caller::Terminal { .. }) {
                     return Err(api::error(
                         "refused",
-                        "only a local terminal can upgrade the daemon",
+                        "Only a local terminal can upgrade the daemon",
                     ));
                 }
                 return self
@@ -536,7 +547,7 @@ impl Daemon {
                 if forwarded && matches!(args.scope, Some(wire::SingleMachineScope::Machine { .. }))
                 {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded start needs local scope",
+                        "A forwarded start needs local scope",
                     ));
                 }
                 self.start_request(
@@ -709,7 +720,7 @@ impl Daemon {
                 Ok(CallResult::serialized(api_v1::EmptyResult {}))
             }
             _ => Err(ErrorBody::refused(
-                "the operation is unavailable on this connection",
+                "The operation is unavailable on this connection",
             )),
         }
     }
@@ -726,7 +737,7 @@ impl Daemon {
         let unattended = shell_unattended(caller, args.env.as_mut());
         if by_model && !args.args.is_empty() {
             return Err(ErrorBody::invalid_argument(
-                "start_agent accepts a configured CLI without trailing arguments",
+                "start_agent requires a configured CLI name without command-line arguments",
             ));
         }
         // A managed MCP start carries the verified caller's terminal colors.
@@ -787,7 +798,7 @@ impl Daemon {
                     tokio::select! {
                         biased;
                         () = wait.cancel.requested() => {
-                            return Err(ErrorBody::new(Reason::Cancelled, "the start call was cancelled"));
+                            return Err(ErrorBody::new(Reason::Cancelled, "The start call was cancelled"));
                         }
                         result = forwarding => result?,
                     }
@@ -815,7 +826,7 @@ impl Daemon {
             && (!by_model || args.prompt.is_none() || result.machine_id != caller.machine_id())
         {
             return Err(ErrorBody::invalid_argument(
-                "the start result is not reserved on the creator's machine",
+                "The start result has no reservation on the creator's machine",
             ));
         }
         // The creator waits for this start's result over the connection the start came on. A
@@ -881,7 +892,7 @@ impl Daemon {
         if origin.wait.cancel.is_requested() {
             return Err(ErrorBody::new(
                 Reason::Cancelled,
-                "the start was cancelled before it ran",
+                "The start was cancelled before execution",
             ));
         }
         let started = self.start(args, origin).await?;
@@ -912,7 +923,7 @@ impl Daemon {
                 }
                 _ => {
                     return Err(ErrorBody::invalid_argument(
-                        "a forwarded operation needs the exact local agent reference",
+                        "A forwarded operation needs the exact local agent reference",
                     ));
                 }
             }
@@ -955,9 +966,9 @@ impl Daemon {
         let address = self.agent_address(&reference)?;
         let result: Result<CallResult, ErrorBody> = async {
             let result = match action {
-                AgentAction::Inspect => self.inspect(&agent).await?,
+                AgentAction::Inspect => self.inspect(&agent, caller).await?,
                 AgentAction::Remove => {
-                    self.remove(&agent).await?;
+                    self.remove(&agent, caller).await?;
                     CallResult::serialized(wire::RemoveResult {
                         reference: api::wire_ref(&reference),
                         address,
@@ -1016,7 +1027,7 @@ impl Daemon {
         let Some(agent) = self.get_agent(&reference.agent_id) else {
             let address = self.agent_address(reference)?;
             let mut error =
-                ErrorBody::new(Reason::NotFound, format!("no agent {address:?} was found"));
+                ErrorBody::new(Reason::NotFound, format!("No agent matches {address:?}"));
             if !matches!(caller, Caller::Agent { .. }) {
                 error.data.record_removal =
                     blocking_in_place(|| self.store.removal_cause(&reference.agent_id))
@@ -1055,7 +1066,7 @@ impl Daemon {
         if operation == wire::AgentScreen::NAME {
             let mut screen: wire::ScreenText = decode_arguments(response)?;
             if api::agent_ref(screen.reference.clone()) != *reference {
-                return Err(ErrorBody::refused("the machine reported a different agent"));
+                return Err(ErrorBody::refused("The machine reported a different agent"));
             }
             screen.address = self.agent_address(reference)?;
             return Ok(value_of(screen));
@@ -1076,6 +1087,17 @@ impl Daemon {
                     value_of(self.agent_address(&api::agent_ref(creator))?);
             }
         }
+        // LIFE-15: the stopping agent's address in this machine's view, as for its creator.
+        if operation == wire::AgentInspect::NAME && response["stopped_by"]["kind"] == "agent" {
+            let info: wire::AgentInfo = decode_arguments(response["agent"].clone())?;
+            if let Some(stopper) = info
+                .state_detail
+                .and_then(|detail| detail.stopped_by)
+                .and_then(|stopper| stopper.agent_ref())
+            {
+                response["stopped_by"]["address"] = value_of(self.agent_address(&stopper)?);
+            }
+        }
         if operation == wire::AgentType::NAME
             && let Some(agent) = response.get_mut("agent").filter(|agent| !agent.is_null())
         {
@@ -1092,7 +1114,7 @@ impl Daemon {
         label: &mut AgentLabel,
     ) -> Result<(), ErrorBody> {
         if label.reference != *reference {
-            return Err(ErrorBody::refused("the machine reported a different agent"));
+            return Err(ErrorBody::refused("The machine reported a different agent"));
         }
         label.address = self.agent_address(reference)?;
         Ok(())
@@ -1341,6 +1363,7 @@ impl Daemon {
             result_message_id: started.result_message_id,
             result_message_machine_id: started.result_message_machine_id,
             repeated: started.repeated,
+            outside_desktop: self.outside_desktop,
         })
     }
 
@@ -1360,11 +1383,39 @@ impl Daemon {
         })
     }
 
-    async fn inspect(self: &Arc<Self>, agent: &AgentHandle) -> Result<CallResult, ErrorBody> {
+    /// LIFE-15: who asked for the stop that ended `agent`, with an agent's address in this machine's
+    /// view.
+    fn stopped_by(&self, agent: &wire::AgentInfo) -> Result<Option<AgentStopper>, ErrorBody> {
+        let stopper = agent
+            .state_detail
+            .as_ref()
+            .and_then(|detail| detail.stopped_by.as_ref());
+        Ok(match stopper {
+            Some(Stopper::Agent {
+                machine_id,
+                agent_id,
+            }) => Some(AgentStopper::Agent {
+                address: self.agent_address(&AgentRef {
+                    machine_id: machine_id.clone(),
+                    agent_id: agent_id.clone(),
+                })?,
+            }),
+            Some(Stopper::CommandLine) => Some(AgentStopper::CommandLine),
+            Some(Stopper::VsCode) => Some(AgentStopper::VsCode),
+            Some(Stopper::Unrecognized) | None => None,
+        })
+    }
+
+    async fn inspect(
+        self: &Arc<Self>,
+        agent: &AgentHandle,
+        caller: &Caller,
+    ) -> Result<CallResult, ErrorBody> {
         if agent.is_guest() {
             let result = wire::InspectResult {
                 agent: self.public_agent(agent.info())?,
                 started_by: None,
+                stopped_by: None,
                 rule: None,
                 input: InputInfo {
                     state: InputState::Unknown,
@@ -1391,15 +1442,29 @@ impl Daemon {
         let facts = tokio::time::timeout(INSPECT_TIMEOUT, inspected)
             .await
             .map_err(|_| {
-                ErrorBody::new(Reason::Unavailable, "the agent did not answer inspection")
+                ErrorBody::new(
+                    Reason::Unavailable,
+                    "The agent did not respond to inspection",
+                )
             })?
             .map_err(|_| actor_stopped(agent))?;
+        crate::gate_for_test("after-agent-inspection");
+        // DAPI-13: where lists omit a run whose stop was accepted, it shows as stopped, by whoever
+        // asked for the stop (LIFE-15). The record and its stop are read together after the agent
+        // answered, as lists read them: a stop that settled meanwhile has written its exit. The
+        // editor restores Pins from the actual record.
+        let record = if matches!(caller, Caller::Ide { .. }) {
+            facts.agent
+        } else {
+            agent.published()
+        };
         // DAPI-17: the name the agent's record holds, for every caller.
-        let mut info = self.public_agent(facts.agent)?;
+        let mut info = self.public_agent(record)?;
         let session_name = info.session_name.clone();
         info.title = facts.title;
         let result = wire::InspectResult {
             started_by: self.started_by(&info)?,
+            stopped_by: self.stopped_by(&info)?,
             agent: info,
             rule: agent.rule().map(str::to_owned),
             input: facts.input,
@@ -1480,7 +1545,7 @@ impl Daemon {
         if typing_bytes.unwrap_or_else(|| input.most_bytes(None)) > MAX_INPUT_BYTES {
             return Err(ErrorBody::new(
                 Reason::CapacityExceeded,
-                "input is limited to 1 MiB a call",
+                "Input is limited to 1 MiB per call",
             ));
         }
         let wait = match when_full {
@@ -1759,7 +1824,7 @@ pub(crate) fn terminal_colors(
             })
             .map(Some)
         }
-        Some(_) => Err(ErrorBody::refused("only an editor sets terminal colors")),
+        Some(_) => Err(ErrorBody::refused("Only an editor sets terminal colors")),
         None => Ok(None),
     }
 }
@@ -1828,7 +1893,7 @@ fn input_of(
 
 pub(crate) fn check_size(cols: u16, rows: u16) -> Result<(), ErrorBody> {
     if cols < 2 || rows < 1 {
-        let message = "terminal size must be at least 2 columns and 1 row";
+        let message = "Terminal size must be at least 2 columns and 1 row";
         return Err(ErrorBody::invalid_argument(message));
     }
     Ok(())
@@ -1851,7 +1916,7 @@ fn start_folder(
     };
     if !Path::new(&folder).is_absolute() {
         return Err(ErrorBody::invalid_argument(format!(
-            "the folder must be an absolute path, not {folder}"
+            "folder must be an absolute path; received {folder}"
         )));
     }
     Ok(folder)
@@ -1882,12 +1947,15 @@ fn start_folders_default_only_when_omitted() {
 
 pub(crate) fn not_listed(id: &str) -> ErrorBody {
     facade_base::service::mark_for_test("refused-mcp-hello");
-    let message = format!("{id}, the agent this client acts for, is not listed");
+    let message = format!("The agent this client acts for, {id}, is not listed");
     ErrorBody::new(Reason::NotFound, message)
 }
 
 pub(crate) fn actor_stopped(agent: &AgentHandle) -> ErrorBody {
-    let message = format!("agent {} is unavailable: its actor stopped", agent.id());
+    let message = format!(
+        "Agent {} is unavailable: its internal actor stopped",
+        agent.id()
+    );
     ErrorBody::new(Reason::Unavailable, message)
 }
 

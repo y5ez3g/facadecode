@@ -80,7 +80,7 @@ impl RelayHelloParams {
         let hello: RelayHelloParams = decode_arguments(params)?;
         if hello.relay != RELAY_CONTRACT {
             let message = format!(
-                "this Facade speaks relay contract {RELAY_CONTRACT}, not {}; restart the CLI",
+                "Facade Framework requires relay contract {RELAY_CONTRACT}, but received {}; restart the CLI",
                 hello.relay
             );
             return Err(ErrorBody::new(Reason::IncompatibleProtocol, message));
@@ -381,13 +381,14 @@ impl Problems {
     fn add_unknown_argument(&mut self, tool: &str, key: &str) {
         match (tool, key) {
             ("read_screen", "last") => {
-                self.add("unknown argument 'last' for read_screen. Use 'lines'")
+                self.add("Unknown argument 'last' for read_screen. Use 'lines'")
             }
             ("start_agent", "path") => {
-                self.add("unknown argument 'path' for start_agent. Use 'folder'")
+                self.add("Unknown argument 'path' for start_agent. Use 'folder'")
             }
             ("start_agent", "location_id") => self.add(
-                "unknown argument 'location_id' for start_agent. Use 'folder' from list_agents",
+                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
+                 the target machine",
             ),
             _ => self.add(format!("{key} is not an argument of {tool}")),
         }
@@ -397,7 +398,7 @@ impl Problems {
         self.missing.len() + self.others.len()
     }
 
-    /// The `invalid_argument` failure of a call to `tool` that names every problem.
+    /// MCP-5: Each problem has its own line, followed by the non-execution declaration.
     fn into_failure(self, tool: &str) -> Option<Value> {
         if self.total() == 0 {
             return None;
@@ -407,8 +408,8 @@ impl Problems {
             words.push(format!("{tool} requires {}", self.missing.join(", ")));
         }
         words.extend(self.others);
-        words.push("nothing was done".to_string());
-        Some(envelope::failure("invalid_argument", words.join("; ")))
+        words.push("The request was not executed.".to_string());
+        Some(envelope::failure("invalid_argument", words.join("\n")))
     }
 }
 
@@ -419,7 +420,7 @@ fn validate(name: &str, given: &Value) -> Result<(Tool, Map<String, Value>), Val
             .iter()
             .filter_map(|entry| entry.definition["name"].as_str())
             .collect();
-        let message = format!("no tool {name}; the tools are {}", names.join(", "));
+        let message = format!("Unknown tool {name}; available tools: {}", names.join(", "));
         return Err(envelope::failure("unsupported", message));
     };
     let mut problems = Problems::default();
@@ -661,11 +662,12 @@ mod tests {
             ),
             (
                 json!({ "cli": "fake", "path": ".", "folder": "." }),
-                "unknown argument 'path' for start_agent. Use 'folder'",
+                "Unknown argument 'path' for start_agent. Use 'folder'",
             ),
             (
                 json!({ "cli": "fake", "location_id": "loc-7" }),
-                "unknown argument 'location_id' for start_agent. Use 'folder' from list_agents",
+                "Unknown argument 'location_id' for start_agent. Use 'folder' with an absolute path on \
+                 the target machine",
             ),
             (
                 json!({ "cli": "fake", "folder": "" }),
@@ -683,12 +685,24 @@ mod tests {
                 json!({ "cli": "fake", "window": "win-1" }),
                 "window is not an argument of start_agent",
             ),
+            (
+                json!({ "cli": "fake", "prompt": " " }),
+                "prompt must not be blank. Omit it to start without a first message.",
+            ),
+            (
+                json!({ "cli": "fake", "prompt": vec!["a line"; 541].join("\n") }),
+                "The prompt cannot be sent as a message: text has 541 lines; maximum: 540. Split the \
+                 message into smaller parts",
+            ),
         ] {
             let Err(failure) = validate(&args) else {
                 panic!("accepted invalid start_agent arguments: {args}");
             };
             assert_eq!(failure["reason"], "invalid_argument", "{failure}");
-            assert_eq!(failure["message"], format!("{message}; nothing was done"));
+            assert_eq!(
+                failure["message"],
+                format!("{message}\nThe request was not executed.")
+            );
         }
     }
 
@@ -704,15 +718,20 @@ mod tests {
         for (given, message) in [
             (
                 json!({ "lines": 50 }),
-                "read_screen requires agent; nothing was done",
+                "read_screen requires agent\nThe request was not executed.",
+            ),
+            (
+                json!({ "lines": 0 }),
+                "read_screen requires agent\nlines must be between 1 and 2000; received 0\n\
+                 The request was not executed.",
             ),
             (
                 json!({ "agent": "a7", "lines": 0 }),
-                "lines must be from 1 to 2000, not 0; nothing was done",
+                "lines must be between 1 and 2000; received 0\nThe request was not executed.",
             ),
             (
                 json!({ "agent": "a7", "lines": 2001 }),
-                "lines must be from 1 to 2000, not 2001; nothing was done",
+                "lines must be between 1 and 2000; received 2001\nThe request was not executed.",
             ),
         ] {
             let Err(failure) = validate(&given) else {

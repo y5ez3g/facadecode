@@ -111,8 +111,8 @@ fn a_turn_is_working_then_just_done_until_a_terminal_shows_the_agent() {
         "fix the build",
         "text without Enter says nothing"
     );
-    // The list's table says the states in the words of the protocol.
-    assert_eq!(home.list_state("w1").as_deref(), Some("Just done"));
+    // The list's table names the state in a person's words.
+    assert_eq!(home.list_state("w1").as_deref(), Some("Just finished"));
     let _term = attach(&home, "w1");
     reaches(&home, "w1", "idle");
 }
@@ -189,14 +189,18 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
         ("stopped", "stopped"),
     ] {
         let ended = reaches(&home, name, "ended");
-        assert_eq!(ended["state_detail"], json!({ "how": how }), "{name}");
+        let mut detail = json!({ "how": how });
+        if how == "stopped" {
+            detail["stopped_by"] = json!({ "kind": "command_line" });
+        }
+        assert_eq!(ended["state_detail"], detail, "{name}");
     }
     // The list shows running agents alone; inspect says how each ended.
     assert!(home.list_table().rows.is_empty(), "{:?}", home.list_table());
     for (name, said) in [
         ("normal", "Ended (code 0)"),
         ("crashed", "Ended (code 3)"),
-        ("stopped", "Ended (stopped by Facade Framework)"),
+        ("stopped", "Ended (stopped by Shell)"),
     ] {
         let inspected = home.run_facade_ok(&["status", name]);
         assert!(
@@ -206,6 +210,67 @@ fn an_ended_agent_says_whether_it_ended_normally_was_stopped_or_crashed() {
             "{name}: {inspected}"
         );
     }
+}
+
+#[test]
+fn life_15_a_stopped_agent_names_who_stopped_it_after_the_daemon_restarts() {
+    let home = TestHome::new("stoppers");
+    let boss = home.start_named_fake("boss", &[]);
+    let by_agent = reporting(&home, "by_agent", &[]);
+    reporting(&home, "by_shell", &[]);
+    let mut stopper = McpTestClient::open(&home, &boss.id);
+    let stopped = stopper.call("stop_agent", json!({ "agent": by_agent.id }));
+    assert_eq!(stopped["status"], "success", "{stopped}");
+    home.run_facade_ok(&["stop", "by_shell"]);
+    let machine_id = home.agent_from_watch("boss").unwrap()["reference"]["machine_id"].clone();
+    let by_agent_words = format!("Ended (stopped by {})", boss.address);
+    let cases = [
+        (
+            "by_agent",
+            json!({ "kind": "agent", "machine_id": machine_id, "agent_id": boss.id }),
+            by_agent_words.as_str(),
+        ),
+        (
+            "by_shell",
+            json!({ "kind": "command_line" }),
+            "Ended (stopped by Shell)",
+        ),
+    ];
+    let shows_its_stopper = |home: &TestHome| {
+        for (name, stopper, words) in &cases {
+            let ended = reaches(home, name, "ended");
+            assert_eq!(
+                ended["state_detail"],
+                json!({ "how": "stopped", "stopped_by": stopper }),
+                "{name}"
+            );
+            let status = home.run_facade_ok(&["status", name]);
+            assert_eq!(status_field(&status, "State"), Some(*words), "{status}");
+        }
+    };
+    shows_its_stopper(&home);
+    // The stopper is kept beside the screen with the rest of the state; wait until it landed.
+    for (name, stopper, _) in &cases {
+        let agent = home.agent_from_watch(name).unwrap();
+        let file = home
+            .path
+            .join("framework/screens")
+            .join(agent["reference"]["agent_id"].as_str().unwrap())
+            .join("state");
+        assert!(
+            wait_until(secs(10), || std::fs::read_to_string(&file).is_ok_and(
+                |facts| {
+                    serde_json::from_str::<Value>(&facts)
+                        .is_ok_and(|facts| facts["stopped_by"] == *stopper)
+                }
+            )),
+            "{name} keeps its stopper"
+        );
+    }
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(20))
+        .expect("a new daemon answers");
+    shows_its_stopper(&home);
 }
 
 #[test]
@@ -286,6 +351,275 @@ fn a_wait_for_the_person_is_published_at_once() {
         wait_until(secs(10), || waiting(&wire)),
         "{:?}",
         wire.changes(watch)
+    );
+}
+
+/// DAPI-13: `facade status` reads the agent's record and its stop together, once the agent has
+/// answered, so a stop that settles in between shows the agent ended by that stop.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug inspect gate")]
+fn status_shows_a_stop_that_settles_while_it_reads() {
+    let home = TestHome::new("statusstop");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "after-agent-inspection")]);
+    let agent = home.start_fake("w1");
+    let status = std::thread::scope(|scope| {
+        let reading = scope.spawn(|| home.run_facade_ok(&["status", "w1"]));
+        // The agent has answered with its record from before the stop.
+        home.wait_for_gate("after-agent-inspection");
+        home.run_facade_ok(&["stop", "w1"]);
+        // The stop logs this just before it settles.
+        let stopped = format!("#command_line stopped #{}", agent.id);
+        assert!(
+            wait_until(LOADED_TIMEOUT, || home.daemon_log().contains(&stopped)),
+            "{}",
+            home.daemon_log()
+        );
+        home.release_gate("after-agent-inspection");
+        reading.join().unwrap()
+    });
+    assert_eq!(
+        status_field(&status, "State"),
+        Some("Ended (stopped by Shell)"),
+        "{status}"
+    );
+}
+
+/// DAPI-13, DAPI-19: Once its stop is accepted, the agents watch shows the agent ended by that stop,
+/// what it publishes while the stop goes on shows it so too, and its exit follows.
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
+fn an_accepted_stop_shows_the_agent_ended_until_its_exit() {
+    let home = TestHome::new("stopshown");
+    home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
+    let agent = home.start_fake("w1");
+    let mut editor = DaemonTestClient::open(&home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    let published = |editor: &DaemonTestClient| -> Vec<Value> {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == agent.id)
+            .collect()
+    };
+    home.run_facade_ok(&["stop", &agent.address]);
+    assert!(
+        wait_until(secs(10), || published(&editor)
+            .iter()
+            .any(|record| record["process"] == "ended")),
+        "{:?}",
+        published(&editor)
+    );
+    let stopped = published(&editor)
+        .into_iter()
+        .find(|record| record["process"] == "ended")
+        .unwrap();
+    assert_eq!(
+        (&stopped["state"], &stopped["state_detail"]["how"]),
+        (&json!("ended"), &json!("stopped")),
+        "{stopped}"
+    );
+    assert!(stopped.get("exit").is_none(), "{stopped}");
+
+    // The editor can still resize the real terminal; the record that follows stays ended.
+    home.wait_for_gate("before-keeper-stop");
+    let attached = editor.request(
+        "watch",
+        json!({ "topic": "attach", "args": { "target": &agent.address } }),
+    );
+    let view = attached["result"]["watch"]
+        .as_u64()
+        .expect("the editor attaches");
+    editor.call_ok(
+        "attach.resize",
+        json!({ "watch": view, "size": { "cols": 97, "rows": 29 } }),
+    );
+    assert!(
+        wait_until(secs(10), || published(&editor)
+            .iter()
+            .any(|record| record["size"]["cols"] == 97)),
+        "{:?}",
+        published(&editor)
+    );
+    home.release_gate("before-keeper-stop");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published(&editor)
+            .iter()
+            .any(|record| record.get("exit").is_some())),
+        "{:?}",
+        published(&editor)
+    );
+    let records = published(&editor);
+    let from = records
+        .iter()
+        .position(|record| record["process"] == "ended")
+        .unwrap();
+    assert!(
+        records[from..]
+            .iter()
+            .all(|record| record["process"] == "ended" && record["state"] == "ended"),
+        "{records:?}"
+    );
+}
+
+/// START-46: A CLI that replaces its tool connection, as Grok Build does when it starts working, or
+/// that closes it and exits, as on /exit, shows no Error at any point.
+#[test]
+fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
+    let home = TestHome::new("exitnoerror");
+    let agent = reporting(&home, "w1", &[]);
+    let record = || home.agent_record(&agent.id).unwrap_or_default();
+    assert!(
+        wait_until(secs(10), || record()["tools_state"] == "available"),
+        "{}",
+        record()
+    );
+    let mut editor = DaemonTestClient::open(&home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    let published = |editor: &DaemonTestClient| -> Vec<Value> {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == agent.id)
+            .collect()
+    };
+
+    submit(&home, "w1", "/fake mcp restart");
+    // The replacement connects within the two seconds; past them the tools still read available.
+    std::thread::sleep(secs(3));
+    assert_eq!(record()["tools_state"], "available", "{}", record());
+
+    submit(&home, "w1", "/fake exit 0 500");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published(&editor)
+            .iter()
+            .any(|record| record.get("exit").is_some())),
+        "{:?}",
+        published(&editor)
+    );
+    let records = published(&editor);
+    assert!(
+        records.iter().all(|record| record["state"] != "error"),
+        "{records:?}"
+    );
+}
+
+/// Starts the test CLI drawn as Grok Build, whose screen Grok Build's rule reads, as agent `name`,
+/// with every other CLI off, and waits until it is idle. Returns the agent's ID.
+fn start_drawn_as_grok(home: &TestHome, name: &str) -> String {
+    let clis: facade_scenarios::serde_json::Map<_, _> = facade_rules::rules()
+        .unwrap()
+        .iter()
+        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .collect();
+    let mut settings = json!({ "clis": clis });
+    settings["clis"]["grok"] = json!({
+        "type": "grok", "program": test_binaries().fakecli,
+        "env": { "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" },
+    });
+    std::fs::create_dir_all(&home.path).unwrap();
+    std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
+    home.run_facade_ok(&["start", "-d", "--name", name, "grok"]);
+    reaches(home, name, "idle")["reference"]["agent_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The records of agent `id` that the agents topic publishes to an editor from now on, each time
+/// the returned closure is called.
+fn watch_records(home: &TestHome, id: String) -> impl Fn() -> Vec<Value> {
+    let mut editor = DaemonTestClient::open(home);
+    editor.hello("ide", &[1], json!({}));
+    let watch =
+        editor.request("watch", json!({ "topic": "agents", "args": {} }))["result"]["watch"]
+            .as_u64()
+            .unwrap();
+    move || {
+        editor
+            .changes(watch)
+            .into_iter()
+            .map(|change| change["change"]["agent"].clone())
+            .filter(|record| record["reference"]["agent_id"] == id)
+            .collect()
+    }
+}
+
+/// MSG-48: a CLI that clears its screen and exits within two seconds, as Grok Build does on
+/// /exit, shows Idle until it ended, never Unknown.
+#[test]
+fn msg_48_a_cli_that_clears_its_screen_to_exit_shows_no_unknown() {
+    let home = TestHome::new("vanish");
+    let id = start_drawn_as_grok(&home, "w1");
+    let published = watch_records(&home, id);
+    let term = attach(&home, "w1");
+    term.send(b"/fake vanish 800\r");
+    assert!(
+        wait_until(LOADED_TIMEOUT, || published()
+            .iter()
+            .any(|record| record["state"] == "ended")),
+        "{:?}",
+        published()
+    );
+    let records = published();
+    assert!(
+        records
+            .iter()
+            .all(|record| record["state"] != "unknown" && record["state"] != "error"),
+        "{records:?}"
+    );
+    assert_eq!(
+        records.last().unwrap()["state_detail"],
+        json!({ "how": "normal" }),
+        "{records:?}"
+    );
+}
+
+/// MSG-48: a screen that stays unrecognized for more than two seconds after Idle is Unknown, two
+/// seconds after it was cleared.
+#[test]
+fn msg_48_a_screen_unreadable_for_over_two_seconds_is_unknown() {
+    let home = TestHome::new("blank");
+    let id = start_drawn_as_grok(&home, "w1");
+    let published = watch_records(&home, id);
+    let term = attach(&home, "w1");
+    let cleared = Instant::now();
+    term.send(b"/fake vanish 6000\r");
+    let unknown = || {
+        published()
+            .into_iter()
+            .find(|record| record["state"] == "unknown")
+    };
+    assert!(
+        wait_until(secs(5), || unknown().is_some()),
+        "{:?}",
+        published()
+    );
+    let held = cleared.elapsed();
+    assert!(held >= secs(1) + secs(1) / 2, "Unknown after {held:?}");
+    assert_eq!(
+        unknown().unwrap()["state_detail"],
+        json!({ "reason": "unrecognized" })
+    );
+    let records = published();
+    let first = records
+        .iter()
+        .position(|record| record["state"] == "unknown")
+        .unwrap();
+    assert!(
+        records[..first]
+            .iter()
+            .all(|record| record["state"] == "idle"),
+        "{records:?}"
     );
 }
 

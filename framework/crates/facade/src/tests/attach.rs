@@ -38,8 +38,9 @@ fn reconnect_rows_say_when_keys_are_discarded_and_how_many_bytes_were_lost() {
     assert_eq!(
         reconnected_line(agent, 12).as_deref(),
         Some(
-            "Reconnected to Pixel (a3@devbox). 12 bytes typed while disconnected were not sent; \
-             check the screen and retype if needed."
+            "Reconnected to Pixel (a3@devbox).\n\
+             Warning: 12 bytes typed while disconnected were not sent.\n  \
+             Tip: Check the terminal and type the missing input again if needed."
         )
     );
     assert_eq!(reconnected_line(agent, 0), None);
@@ -63,7 +64,7 @@ fn the_line_after_the_screen_says_how_the_attachment_ended() {
     );
     assert_eq!(
         agent_exited(exit(json!({ "signal": "SIGKILL" }))),
-        "Pixel (a3@devbox) exited on signal SIGKILL."
+        "Pixel (a3@devbox) was terminated by signal SIGKILL."
     );
     assert_eq!(
         ended(AttachEnd::AgentExited {
@@ -74,28 +75,29 @@ fn the_line_after_the_screen_says_how_the_attachment_ended() {
     );
     assert_eq!(
         agent_exited(exit(json!({ "reason": "terminal_closed" }))),
-        "Pixel (a3@devbox) exited. Facade could not confirm its exit status."
+        "Pixel (a3@devbox) exited. Facade Framework could not confirm its exit status."
     );
     assert_eq!(
         agent_exited(exit(json!({}))),
-        "Pixel (a3@devbox) exited. Facade could not confirm its exit status."
+        "Pixel (a3@devbox) exited. Facade Framework could not confirm its exit status."
     );
     assert_eq!(
         agent_exited(None),
-        "Pixel (a3@devbox) exited. Facade could not confirm its exit status."
+        "Pixel (a3@devbox) exited. Facade Framework could not confirm its exit status."
     );
     assert_eq!(
         ended(AttachEnd::Removed),
-        "error: Pixel (a3@devbox) was removed"
+        "Error: Pixel (a3@devbox) was removed."
     );
     assert_eq!(
         ended(AttachEnd::Unreachable("ssh: Connection timed out".into())),
-        "error: Lost connection to Pixel (a3@devbox): ssh: Connection timed out\n\
-         Reattach with 'facade attach a3@devbox', or check 'facade machine list'."
+        "Error: Lost connection to Pixel (a3@devbox): ssh: Connection timed out\n  \
+         Tip: Run 'facade attach a3@devbox' to reconnect, or 'facade machine list' to check the \
+         connection status."
     );
     assert_eq!(
         ended(AttachEnd::Signal("SIGTERM".to_string())),
-        "Attachment ended by SIGTERM."
+        "Detached after receiving SIGTERM."
     );
 }
 
@@ -103,7 +105,7 @@ fn the_line_after_the_screen_says_how_the_attachment_ended() {
 fn bytes_typed_but_not_sent_are_counted_last() {
     assert_eq!(
         unsent_line(12).as_deref(),
-        Some("warning: 12 bytes you typed were not sent")
+        Some("Warning: 12 bytes of typed input were not sent.")
     );
     assert_eq!(unsent_line(0), None);
 }

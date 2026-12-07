@@ -206,13 +206,13 @@ impl RemoteObserver {
     }
 }
 
-struct Pipe {
+pub(super) struct Pipe {
     child: Child,
     output: Receiver<std::io::Result<String>>,
 }
 
 impl Pipe {
-    fn open(program: &[String], args: &[&str], open_input: bool) -> Result<Self> {
+    pub(super) fn open(program: &[String], args: &[&str], open_input: bool) -> Result<Self> {
         let (program, prefix) = program.split_first().context("empty station command")?;
         let mut child = Command::new(program)
             .args(prefix)
@@ -236,11 +236,31 @@ impl Pipe {
         Ok(Self { child, output })
     }
 
-    fn recv(&mut self, by: Duration) -> Result<String> {
+    pub(super) fn recv(&mut self, by: Duration) -> Result<String> {
         match self.output.recv_timeout(by) {
             Ok(line) => Ok(line?),
             Err(RecvTimeoutError::Disconnected) => bail!("station command closed its output"),
             Err(RecvTimeoutError::Timeout) => bail!("station command timed out"),
+        }
+    }
+
+    /// FW-253: phase commands use the station's existing standard-input pipe.
+    pub(super) fn send(&mut self, value: &Value) -> Result<()> {
+        let input = self
+            .child
+            .stdin
+            .as_mut()
+            .context("station input is closed")?;
+        writeln!(input, "{value}")?;
+        input.flush()?;
+        Ok(())
+    }
+
+    pub(super) fn poll(&mut self) -> Result<Option<String>> {
+        match self.output.try_recv() {
+            Ok(line) => Ok(Some(line?)),
+            Err(TryRecvError::Empty) => Ok(None),
+            Err(TryRecvError::Disconnected) => bail!("station output closed"),
         }
     }
 }

@@ -102,6 +102,9 @@ export type AgentRemoval = 'expired' | 'removed';
 /** The agent's current state. */
 export type AgentState = 'starting' | 'working' | 'waiting_for_you' | 'just_done' | 'idle' | 'error' | 'ended' | 'unknown' | 'online';
 
+/** Who asked for an agent's stop, as displayed to the caller. */
+export type AgentStopper = { readonly kind: 'agent'; readonly address: string } | { readonly kind: 'command_line' } | { readonly kind: 'vs_code' };
+
 export type AgentSyncState = 'synced' | 'pending' | 'unreachable';
 
 export type AgentTarget = string | { readonly machine_id: string; readonly agent_id: string };
@@ -265,6 +268,7 @@ export type DeliveredVia = 'terminal' | 'read' | 'notified' | 'returned_to_reque
 export interface Delivery {
 	readonly status: DeliveryStatus;
 	readonly reason?: DeliveryFailure;
+	readonly seen?: DeliverySeen;
 	readonly text_written: TextWritten;
 	readonly enter_written?: boolean;
 	readonly deadline?: string;
@@ -274,6 +278,9 @@ export interface Delivery {
 
 /** Why a message was not delivered. */
 export type DeliveryFailure = 'ended' | 'input_draft' | 'input_interaction' | 'input_unknown' | 'timeout' | 'submission_unconfirmed' | 'interaction_after_write' | 'unsupported';
+
+/** What Facade Framework saw of a recipient's input when a delivery failed or waits. */
+export type DeliverySeen = 'cli_starting' | 'redrawing' | 'no_cursor' | 'hint_or_draft' | 'unknown_layout' | 'line_break' | 'draft_kept';
 
 /** The state of a message's delivery. */
 export type DeliveryStatus = 'pending' | 'success' | 'failure';
@@ -358,6 +365,7 @@ export interface InspectResult {
 	readonly viewers: string[];
 	readonly rule?: string;
 	readonly started_by?: AgentCreator;
+	readonly stopped_by?: AgentStopper;
 	readonly attachments?: AttachmentInfo[];
 	readonly launch_command?: string;
 	readonly launch_notes?: string[];
@@ -560,6 +568,10 @@ export interface Notification {
 	readonly params: unknown;
 }
 
+/** Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+ * some CLIs cannot find their programs or sign-ins (START-65). */
+export type OutsideDesktop = 'signed_out' | 'task_failed';
+
 /** Whether a start can choose a CLI's model and its effort. */
 export interface Overrides {
 	readonly model: boolean;
@@ -654,6 +666,7 @@ export interface ResumeListResult {
 export interface ResumeResult {
 	readonly agent: AgentInfo;
 	readonly from_saved_session?: boolean;
+	readonly outside_desktop?: OutsideDesktop;
 }
 
 export type ResumeTarget = { readonly kind: 'agent'; readonly reference: { readonly machine_id: string; readonly agent_id: string } } | { readonly kind: 'session'; readonly machine_id: string; readonly cli: string; readonly session: string; readonly folder: string } | { readonly kind: 'selector'; readonly selector: string; readonly scope?: SingleMachineScope; readonly folder?: string };
@@ -782,6 +795,7 @@ export interface StartResult {
 	readonly result_message_id?: string;
 	readonly result_message_machine_id?: string;
 	readonly repeated?: boolean;
+	readonly outside_desktop?: OutsideDesktop;
 }
 
 /** More about an agent's state. */
@@ -789,6 +803,7 @@ export interface StateDetail {
 	readonly kind?: WaitKind;
 	readonly text?: string;
 	readonly how?: HowEnded;
+	readonly stopped_by?: Stopper;
 	readonly reason?: StateReason;
 }
 
@@ -824,6 +839,10 @@ export interface StopArgs {
 export type StopItem = { readonly target: string | AgentRef; readonly agent?: AgentLabel } & ({ readonly status: 'stopped'; readonly exit: ProcessExit } | { readonly status: 'failed'; readonly error: ErrorBody } | { readonly status: 'skipped' });
 
 export type StopSelection = { readonly kind: 'targets'; readonly targets: AgentTarget[] } | { readonly kind: 'all'; readonly scope: Scope };
+
+/** Who asked for the stop that ended an agent: an agent, or a person in the Shell or in the Facade
+ * Extension (LIFE-15). */
+export type Stopper = { readonly kind: 'agent'; readonly machine_id: string; readonly agent_id: string } | { readonly kind: 'command_line' } | { readonly kind: 'vs_code' };
 
 export interface TerminalColors {
 	readonly foreground?: string;

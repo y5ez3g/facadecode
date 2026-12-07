@@ -3,7 +3,7 @@
 	"display_name": "Claude Code",
 	"program": "claude",
 	"launch": { "agent_env": { "DISABLE_AUTOUPDATER": "1" } },
-	"arguments": {"reserved": ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode", "--session-id", "--resume", "-r", "--continue", "-c", "--fork-session", "--resume-session-at", "--no-session-persistence", "--from-pr", "--worktree", "-w", "--tmux", "--environment", "--cloud", "--teleport", "--desktop", "--bg", "--background", "--print", "-p", "--model", "--effort", "--bare", "--safe-mode", "--restricted"], "attached": ["-r", "-w"], "variadic": ["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--betas", "--file"], "clusters": ["-d", "-n", "-r", "-w"], "required": ["--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools", "--append-system-prompt", "--autocompact", "--betas", "--debug-file", "--disallowedTools", "--disallowed-tools", "--effort", "--environment", "--fallback-model", "--file", "--input-format", "--json-schema", "--max-budget-usd", "--mcp-config", "--model", "-n", "--name", "--output-format", "--permission-mode", "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix", "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-snapshot", "--tools"]},
+	"arguments": {"reserved": ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode", "--session-id", "--resume", "-r", "--continue", "-c", "--fork-session", "--resume-session-at", "--no-session-persistence", "--from-pr", "--worktree", "-w", "--tmux", "--environment", "--cloud", "--teleport", "--desktop", "--bg", "--background", "--print", "-p", "--model", "--effort", "--bare", "--safe-mode", "--restricted"], "flags": ["--continue", "-c", "--fork-session"], "attached": ["-r", "-w"], "variadic": ["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--betas", "--file"], "clusters": ["-d", "-n", "-r", "-w"], "required": ["--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools", "--append-system-prompt", "--autocompact", "--betas", "--debug-file", "--disallowedTools", "--disallowed-tools", "--effort", "--environment", "--fallback-model", "--file", "--input-format", "--json-schema", "--max-budget-usd", "--mcp-config", "--model", "-n", "--name", "--output-format", "--permission-mode", "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix", "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-snapshot", "--tools"]},
 	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--effort"]}},
 	"input": {
 		"mechanism": "frame",
@@ -60,8 +60,7 @@
 			{
 				"selected": "^ {2}Select model$",
 				"hint": {
-					"pattern": "^ {2}s to use this session only · Enter to save · Esc to cancel$",
-					"within": 14
+					"pattern": "^ {2}s to use this session only · Enter to save · Esc to cancel$"
 				}
 			}
 		]
@@ -78,7 +77,7 @@
 			{ "pattern": "^\\[Pastedtext#\\d+\\]$", "count": "single_line" }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--from-pr", "--teleport"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [] },
 	"status": { "mechanism": "background_report", "background": " still running$" },
 	"status_glyph": { "working": ["◐", "◑"], "resting": "✳", "frame_ms": 960 },

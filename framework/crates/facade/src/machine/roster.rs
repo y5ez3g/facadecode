@@ -10,6 +10,7 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
 use facade_base::model::terminal::display_name;
+use facade_base::ssh;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
@@ -46,7 +47,7 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
                         .iter()
                         .find(|row| row.machine_id == *hop)
                         .map_or(hop, |row| &row.selector);
-                    format!("via {via}")
+                    format!("Via {via}")
                 }
                 Some([_]) => "Direct".into(),
                 _ => "-".into(),
@@ -74,13 +75,15 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
         .collect();
     println_or_end!(
         "{}",
-        table(&["NAME", "ID", "STATE", "VERSION", "ROUTE", "SAVED"], &rows)
+        table(&["Name", "ID", "State", "Version", "Route", "Saved"], &rows)
     );
     for diagnostic in diagnostics {
         eprintln!("{diagnostic}");
     }
     if matches!(ordered.as_slice(), [machine] if machine.machine_id == local_id) {
-        eprintln!("No other machines. Connect one with 'facade machine add devbox'.");
+        eprintln!(
+            "No other machines are connected.\n  Tip: Run 'facade machine add devbox' to connect a machine."
+        );
     }
     Ok(())
 }
@@ -100,12 +103,25 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         return Err(error);
     }
     let name = print_removed(&removed, &machine);
+    // SEC-36: a connection that logs in with Facade Framework's own key was saved after an add
+    // installed that key on the other machine, which keeps it.
+    if removed
+        .transport
+        .as_ref()
+        .is_some_and(|transport| ssh::uses_dedicated_key(&transport.ssh_args))
+    {
+        eprintln!("Warning: This machine may still be authorized to connect to {name} over SSH.");
+        eprintln!(
+            "  Tip: Run 'facade machine remove {}' on {name} to revoke it.",
+            daemon.hello_result.machine_id
+        );
+    }
     match authorization {
         Ok(_) => Ok(0),
         Err(RevocationFailure::Elevate(path)) => {
             eprintln!(
-                "note: SSH authorization for {name} still needs cleanup in {}. \
-                 Use an elevated Administrator terminal.",
+                "Warning: SSH authorization for {name} remains in {}.\n  \
+                 Tip: Please open a terminal as Administrator to remove this authorization.",
                 path.display()
             );
             Ok(0)
@@ -180,14 +196,14 @@ fn edit_error(
         .unwrap_or_default();
     let name = display_name(machines.first().map_or(given, |row| &row.name));
     match (body.data.reason.as_str(), body.message.as_str()) {
-        ("invalid_argument", "cannot remove the local machine") => {
+        ("invalid_argument", "Cannot remove the local machine") => {
             anyhow::anyhow!("Cannot remove the local machine \"{name}\".")
         }
-        ("not_found", "this machine has no saved connection to remove") => {
+        ("not_found", "This machine has no saved connection to remove") => {
             anyhow::anyhow!("{name} has no saved SSH connection to remove.")
         }
-        ("not_found", "no machine matches that address") => anyhow::anyhow!(
-            "Unknown machine \"{name}\".\nRun 'facade machine list' to see known machines."
+        ("not_found", "No machine matches that address") => anyhow::anyhow!(
+            "No machine matches \"{name}\".\n  Tip: Run 'facade machine list' to find a machine."
         ),
         ("ambiguous_reference", _) if !machines.is_empty() => {
             use std::fmt::Write as _;
@@ -208,7 +224,7 @@ fn edit_error(
                     example = Some(id);
                 }
             }
-            message.push_str("\nUse an exact machine ID from 'facade machine list'.");
+            message.push_str("\n  Tip: Run 'facade machine list' and use the full machine ID.");
             if let Some(id) = example {
                 match new_name {
                     Some(name) => {
@@ -316,7 +332,7 @@ mod tests {
 
     /// The login the person gave `machine add`, and what Facade saved after installing its key.
     fn logins() -> (Vec<String>, Vec<String>) {
-        let own = words(&["-J", "sshlab@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]);
+        let own = words(&["-J", "tester@203.0.113.7", "-p", "2222", "qatest1@10.0.0.2"]);
         // Facade passes its key as an absolute path, which on Windows starts with a drive.
         let key = Path::new(if cfg!(windows) {
             r"C:\facade\ssh\id_ed25519"

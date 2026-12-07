@@ -6,15 +6,17 @@
 		"args": ["--no-daemon"],
 		"unattended_args": ["-c", "check_for_update_on_startup=false"]
 	},
-	"arguments": {"reserved": ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me", "--not-so-yolo", "--cd", "-C", "--worktree", "--remote", "--remote-auth-token-env", "--no-daemon", "--model", "-m", "--last"], "attached": ["-s", "-a", "-C", "-m"], "variadic": ["--image", "-i"], "clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"], "config": {"options": ["-c", "--config"], "reserved": ["check_for_update_on_startup", "projects", "mcp_servers.facade", "mcp_optional_startup_grace_ms", "approval_policy", "sandbox_mode", "model", "model_reasoning_effort"]}},
+	"arguments": {"reserved": ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--sandbox", "-s", "--ask-for-approval", "-a", "--approve-for-me", "--not-so-yolo", "--cd", "-C", "--worktree", "--remote", "--remote-auth-token-env", "--no-daemon", "--model", "-m", "--last"], "flags": ["--last", "--all", "--include-non-interactive", "--strict-config", "--cloud", "--oss", "--approve-for-me", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", "--worktree", "--search", "--no-alt-screen", "--no-daemon"], "attached": ["-s", "-a", "-C", "-m"], "variadic": ["--image", "-i"], "clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"], "config": {"options": ["-c", "--config"], "reserved": ["check_for_update_on_startup", "projects", "mcp_servers.facade", "mcp_optional_startup_grace_ms", "approval_policy", "sandbox_mode", "model", "model_reasoning_effort"]}},
 	"choices": {"model": ["--model", "${value}"], "effort": ["-c", "model_reasoning_effort=${value_toml}"], "spelling": {"model": ["--model", "-m"], "config": {"model": "model", "effort": "model_reasoning_effort"}}},
 	"input": {
 		"mechanism": "prompt",
 		"prompt": "›",
 		"alternate_prompt": "»",
 		"model_line": "^ {2}\\S.*? · (?:[~/]|[A-Za-z]:\\\\|…\\s*$)",
+		"wrapped_model_line": "^ {2}\\S.*? ·(?:\\n {2}(?:[~/]|[A-Za-z]:\\\\)| [A-Za-z]:\\n {2}\\\\| [A-Za-z]\\n {2}:\\\\)",
 		"wrapped_footer_hint": "^(?: {2}(?:(?:← for agents · )?\\? for shortcuts(?: {2,}\\S.*)?|tab to queue message)| {20,}⚠ (?:1 warning|(?:[2-9]|[1-9][0-9]+) warnings) · f2 to view)$",
 		"scrolled": { "position": "last_column", "above": "↑", "below": "↓" },
+		"wrap_margin": 1,
 		"menus": [
 			{
 				"selected": "^(?:(?:> | {2})[1-9]\\. (?:Sign in with ChatGPT|Sign in with Device Code|Use an OpenAI API key)| {2}Sign in another way)$",
@@ -37,7 +39,7 @@
 				"wait_kind": "auth"
 			},
 			{
-				"selected": "^ {2}(?:Update Model Permissions|Select Syntax Theme)$",
+				"selected": "^ {2}(?:Update Model Permissions|Select Syntax Theme|Select Model and Effort)$",
 				"hint": { "pattern": "^ {2}enter select · esc back$" }
 			},
 			{ "selected": "^› \\d+\\. \\S", "next": "^ {2}\\d+\\. \\S", "hint": { "pattern": "^ {2}(?:Press )?[Ee]nter\\b", "within": 10 } },
@@ -63,10 +65,10 @@
 		"retry_submit_ms": 2526,
 		"placeholders": [
 			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars" },
-			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars", "after_first_character": true }
+			{ "pattern": "^\\[PastedContent(\\d+)chars?\\](?:#(?:[2-9]|[1-9][0-9]+))?$", "count": "unicode_scalars", "amid_text": true }
 		]
 	},
-	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"] },
+	"session": { "capture": "session_start", "resume": ["resume", "${session_id}"], "options": ["--last", "--all", "--include-non-interactive"], "subcommands": ["resume", "fork"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [], "session_meta_key": "sessionId" },
 	"status": {
 		"mechanism": "background_correction",
@@ -84,5 +86,5 @@
 			]
 		}
 	},
-	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "shift_enter" }
+	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "shift_enter", "burst_end_key": "right" }
 }

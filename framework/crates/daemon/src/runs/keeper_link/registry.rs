@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use facade_base::api_v1::keeper::{HeldAgent, SyncArgs};
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::terminal::PtyMaster;
@@ -28,11 +28,11 @@ pub(super) enum RunRole {
 pub(super) enum StopState {
     None,
     Requested,
-    Confirmed(Option<AgentRef>),
+    Confirmed(Option<Stopper>),
 }
 
 impl StopState {
-    pub fn from_holder(stopping: bool, stopped_by: Option<AgentRef>) -> Self {
+    pub fn from_holder(stopping: bool, stopped_by: Option<Stopper>) -> Self {
         if stopping {
             Self::Confirmed(stopped_by)
         } else {
@@ -154,14 +154,14 @@ impl RunRegistry {
                 None | Some(CredentialState::Ended) => {
                     return Err(ErrorBody::new(
                         Reason::Unavailable,
-                        "the run for this relay credential is no longer available",
+                        "The run for this relay credential is no longer available",
                     ));
                 }
             }
             if tokio::time::timeout_at(deadline, changed).await.is_err() {
                 return Err(ErrorBody::new(
                     Reason::Unavailable,
-                    "the run for this relay credential is still starting; try again",
+                    "The run for this relay credential is still starting; retry after startup",
                 ));
             }
         }
@@ -246,7 +246,7 @@ impl RunRegistry {
             let run = runs.get_mut(id).ok_or_else(|| {
                 ErrorBody::new(
                     Reason::NotFound,
-                    format!("agent {id} has no terminal to stop; nothing was sent"),
+                    format!("Agent {id} has no terminal to stop; no stop request was sent"),
                 )
             })?;
             if run.exit.is_some() || run.number != number {
@@ -465,7 +465,7 @@ impl RunRegistry {
                     return Err(ErrorBody::new(
                         Reason::Internal,
                         format!(
-                            "keeper {keeper} holds {} for another process",
+                            "Keeper {keeper} holds {} for another process",
                             held.agent_id
                         ),
                     ));
@@ -506,7 +506,7 @@ impl RunRegistry {
             let master = run.master.try_clone().map_err(|error| {
                 ErrorBody::new(
                     Reason::Unavailable,
-                    format!("could not copy the terminal of {id}: {error}"),
+                    format!("Could not duplicate the terminal for {id}: {error}"),
                 )
             })?;
             terminals.push((

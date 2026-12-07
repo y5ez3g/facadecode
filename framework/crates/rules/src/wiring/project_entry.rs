@@ -2,6 +2,8 @@
 //! Build read the server from a project MCP file. Kiro reads it through a project agent. The entry
 //! holds no run's identity. Its launcher takes the run's credential from the CLI's environment and
 //! starts no relay without it. The daemon counts the runs using it and restores what the person had.
+//! Grok also shares a separate native session-hook file, whose handler checks the calling run's
+//! process identity. Refusing that file does not change the independently configured MCP entry.
 //!
 //! An entry of the values this says is this Facade home's, however its file lays them out: its
 //! launcher names this home's facade-mcp and starts no relay without a run's token, so no entry of
@@ -38,7 +40,7 @@ pub enum EntryFormat {
     Toml,
 }
 
-/// A project file or entry that gives the runs in a folder the `facade` server.
+/// A project file or entry that gives runs their MCP server or native session hook.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectEntry {
     /// The file, relative to the folder the runs start in.
@@ -48,6 +50,8 @@ pub struct ProjectEntry {
     value: Value,
     /// The entry written by 0.0.3 on Windows, which still belongs to this home (SEC-42).
     previous: Option<Value>,
+    /// This entry reports session changes independently of the MCP server.
+    session_hook: bool,
 }
 
 impl ProjectEntry {
@@ -73,6 +77,7 @@ impl ProjectEntry {
             format,
             value,
             previous,
+            session_hook: false,
         }
     }
 
@@ -84,6 +89,7 @@ impl ProjectEntry {
             format: EntryFormat::Json,
             value: server,
             previous: None,
+            session_hook: false,
         }
     }
 
@@ -94,6 +100,7 @@ impl ProjectEntry {
             format: EntryFormat::Whole,
             value,
             previous: None,
+            session_hook: false,
         }
     }
 
@@ -107,7 +114,20 @@ impl ProjectEntry {
             format: EntryFormat::Toml,
             value: server,
             previous: None,
+            session_hook: false,
         }
+    }
+
+    /// LIFE-48: a whole native hook file, with diagnostics independent of MCP availability.
+    pub(super) fn session_hook(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
+        ProjectEntry {
+            session_hook: true,
+            ..Self::whole(file, value)
+        }
+    }
+
+    pub fn is_session_hook(&self) -> bool {
+        self.session_hook
     }
 
     pub fn format(&self) -> EntryFormat {
@@ -115,15 +135,15 @@ impl ProjectEntry {
     }
 
     /// The entry, where the runs in `cwd` can have it as its file is now, or why they cannot.
-    /// Wiring checks this as it composes a launch, so that a refusal leaves the run without tools
-    /// and says why; the daemon adds the entry as the run starts.
+    /// MCP wiring checks this as it composes a launch, so that a refusal leaves the run without
+    /// tools and says why; the daemon adds the entry as the run starts.
     pub(super) fn checked_in(self, cwd: &Path) -> Result<ProjectEntry, String> {
         let file = cwd.join(&self.file);
         self.check_links(&file)?;
         let bytes = match std::fs::read(&file) {
             Ok(bytes) => Some(bytes),
             Err(error) if error.kind() == ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("{} could not be read: {error}", file.display())),
+            Err(error) => return Err(format!("Could not read {}: {error}", file.display())),
         };
         self.add(&file, bytes.as_deref())?;
         Ok(self)
@@ -139,10 +159,17 @@ impl ProjectEntry {
             if std::fs::symlink_metadata(path)
                 .is_ok_and(|metadata| metadata.file_type().is_symlink())
             {
-                return Err(format!(
-                    "{} is a symbolic link; Facade leaves it as it is, and the run has no Facade tools",
-                    path.display()
-                ));
+                return Err(if self.session_hook {
+                    format!(
+                        "The path {} contains a symbolic link. The link was left unchanged.",
+                        path.display()
+                    )
+                } else {
+                    format!(
+                        "{} is a symbolic link. The link was left unchanged. Facade Framework tools are unavailable for this run",
+                        path.display()
+                    )
+                });
             }
         }
         Ok(())
@@ -155,7 +182,7 @@ impl ProjectEntry {
     pub fn add(&self, file: &Path, bytes: Option<&[u8]>) -> Result<Option<String>, String> {
         let refused = |why: &str| {
             format!(
-                "{} {why}; Facade leaves it as it is, and the run has no Facade tools",
+                "{} {why}. The configuration was left unchanged. Facade Framework tools are unavailable for this run",
                 file.display()
             )
         };
@@ -163,7 +190,13 @@ impl ProjectEntry {
             EntryFormat::Whole => match bytes {
                 None => Ok(Some(format!("{:#}\n", self.value))),
                 Some(bytes) if self.is_in(bytes) => Ok(None),
-                Some(_) => Err(refused("is the person's own Kiro agent file")),
+                Some(_) if self.session_hook => Err(format!(
+                    "The existing file at {} does not match the required session hook configuration. The file was left unchanged.",
+                    file.display()
+                )),
+                Some(_) => Err(refused(
+                    "is an existing Kiro agent profile that does not match this Facade Framework installation",
+                )),
             },
             EntryFormat::Json => {
                 let mut config = match bytes {
@@ -174,7 +207,7 @@ impl ProjectEntry {
                     .entry("mcpServers")
                     .or_insert_with(|| json!({}))
                     .as_object_mut()
-                    .ok_or_else(|| refused("has an mcpServers that is not an object"))?;
+                    .ok_or_else(|| refused("has an mcpServers value that is not an object"))?;
                 match servers.get(SERVER) {
                     Some(theirs) if self.matches_value(theirs) => Ok(None),
                     Some(_) => Err(refused(&foreign())),
@@ -205,7 +238,7 @@ impl ProjectEntry {
                 let added = format!("{text}{separator}{block}");
                 // An `mcp_servers` written as an inline table cannot take another table.
                 toml_config(added.as_bytes()).map_err(|_| {
-                    refused("has an mcp_servers that Facade cannot add its server to")
+                    refused("has an mcp_servers structure that Facade Framework cannot extend")
                 })?;
                 Ok(Some(added))
             }
@@ -314,7 +347,7 @@ impl ProjectEntry {
 }
 
 fn foreign() -> String {
-    format!("names a {SERVER} server that is not Facade's")
+    format!("defines a {SERVER} server that does not match this Facade Framework installation")
 }
 
 /// `bytes` as a JSON object without comments or trailing commas, the one form Facade can write
@@ -322,16 +355,17 @@ fn foreign() -> String {
 fn plain_object(bytes: &[u8]) -> Result<Map<String, Value>, String> {
     match serde_json::from_slice(bytes) {
         Ok(Value::Object(config)) => Ok(config),
-        _ => Err("is not a plain JSON object, which Facade could change without losing what is written in it".into()),
+        _ => Err("is not a plain JSON object that Facade Framework can update without losing existing content".into()),
     }
 }
 
 /// `bytes` as TOML text, which Facade appends to and takes its entry out of, and what it holds.
 fn toml_config(bytes: &[u8]) -> Result<(&str, toml::Table), String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "is not TOML text".to_string())?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| "is not valid UTF-8 text for TOML".to_string())?;
     let config = text
         .parse::<toml::Table>()
-        .map_err(|_| "is not TOML Facade can read".to_string())?;
+        .map_err(|_| "is not valid TOML".to_string())?;
     Ok((text, config))
 }
 
@@ -478,7 +512,8 @@ mod tests {
                 .add(&file, Some(their_facade(format).as_bytes()))
                 .unwrap_err();
             assert!(
-                why.contains("not Facade's") && why.contains("no Facade tools"),
+                why.contains("does not match this Facade Framework installation")
+                    && why.contains("Facade Framework tools are unavailable"),
                 "{format:?}: {why}"
             );
             for unread in unreadable(format) {
@@ -507,7 +542,10 @@ mod tests {
         assert!(!entry.is_in(theirs));
         assert_eq!(entry.take_out(theirs), None);
         let why = entry.add(file, Some(theirs)).unwrap_err();
-        assert!(why.contains("person's own Kiro agent") && why.contains("no Facade tools"));
+        assert!(
+            why.contains("existing Kiro agent profile")
+                && why.contains("Facade Framework tools are unavailable")
+        );
     }
 
     /// The TOML entry lists the variables its launcher and relay read as references to the CLI's
@@ -604,6 +642,9 @@ mod tests {
         assert!(!entry.is_in(changed.as_bytes()));
         assert!(entry.take_out(changed.as_bytes()).is_none());
         let why = entry.add(file, Some(changed.as_bytes())).unwrap_err();
-        assert!(why.contains("not Facade's"), "{why}");
+        assert!(
+            why.contains("does not match this Facade Framework installation"),
+            "{why}"
+        );
     }
 }

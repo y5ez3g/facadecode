@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use facade_base::model::{agent::ManagedAgent, message::DeliveryFailure};
+use tokio::time::Instant;
 
 use super::{Deliveries, Outcome, PromptNotice, PromptWatch, warn};
 use crate::store::{DraftDigest, DraftProof};
@@ -26,6 +27,23 @@ impl DeliveryHandle {
             .agents
             .get(&number)
             .is_some_and(|delivery| !delivery.pasted)
+    }
+
+    /// Whether the start prompt that `prompt` watches is still to be typed (START-43).
+    pub(crate) fn prompt_still_to_type(&self, prompt: &PromptWatch) -> bool {
+        self.still_to_type(prompt.number)
+    }
+
+    /// The sender of each delivery among `numbers` that is still open, with its number.
+    pub(crate) fn open_senders(&self, numbers: &[u64]) -> Vec<(u64, String)> {
+        let open = self.0.lock();
+        numbers
+            .iter()
+            .filter_map(|number| {
+                let delivery = open.agents.get(number)?;
+                Some((*number, delivery.message.from.clone()))
+            })
+            .collect()
     }
 
     /// Writes that a paste of `numbers` begins, in that order and named by the first, and returns
@@ -70,6 +88,17 @@ impl DeliveryHandle {
         Some(granted)
     }
 
+    /// MSG-55: moves the deadline of the open deliveries among `numbers` on to `until`, for the
+    /// settlement that waits for them.
+    pub(crate) fn move_deadline(&self, numbers: &[u64], until: Instant) {
+        let mut open = self.0.lock();
+        for number in numbers {
+            if let Some(delivery) = open.agents.get_mut(number) {
+                delivery.moved_deadline = delivery.moved_deadline.max(Some(until));
+            }
+        }
+    }
+
     pub(crate) fn observe_paste(&self, number: u64, draft: &DraftDigest) -> bool {
         blocking_in_place(|| self.0.table.observe_paste(number, draft)).unwrap_or_else(|err| {
             warn(&format!("{err:#}"));
@@ -107,7 +136,13 @@ impl DeliveryHandle {
 
     /// Ends the deliveries among `numbers` still open, as `outcome` says.
     pub(crate) fn settle(&self, numbers: &[u64], outcome: Outcome) -> bool {
-        self.0.settle(numbers, outcome)
+        self.0.settle(numbers, outcome, true)
+    }
+
+    /// Ends them as `settle` does, for a typist that notes each failure for its actor to log with
+    /// what the input showed (MSG-54).
+    pub(crate) fn settle_noted(&self, numbers: &[u64], outcome: Outcome) -> bool {
+        self.0.settle(numbers, outcome, false)
     }
 
     /// Gives a due incident to the startup prompt under the paste fence. A paste already in
@@ -127,8 +162,12 @@ impl DeliveryHandle {
             if delivery.pasted {
                 return PromptNotice::InFlight(delivery.settled.subscribe());
             }
-            self.0
-                .settle_open(&mut open.agents, &[prompt.number], Outcome::untyped(reason));
+            self.0.settle_open(
+                &mut open.agents,
+                &[prompt.number],
+                Outcome::untyped(reason),
+                true,
+            );
         }
         if prompt.failed_incident.load(Ordering::Relaxed) == incident {
             PromptNotice::Owned

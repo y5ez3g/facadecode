@@ -52,8 +52,9 @@ pub struct CommandLine {
     pub launch_env: BTreeMap<String, String>,
     /// The CLI reports its session to the run's session file.
     pub captures: bool,
-    /// The ID of the new session Facade Framework picked and gave the CLI, for a CLI whose session
-    /// is captured at launch: the run's session file records it from the start.
+    /// The session a CLI whose session is captured at launch starts in: the ID Facade Framework
+    /// picked and gave it, or the one the person's words name. The run's session file records it
+    /// from the start.
     pub new_session: Option<String>,
     /// The files the run's folder holds for the CLI: each name and its text.
     pub files: Vec<(String, String)>,
@@ -63,6 +64,8 @@ pub struct CommandLine {
     /// The `facade` server the runs in the folder the CLI starts in share in a project file,
     /// which holds no run's identity.
     pub project_entry: Option<wiring::ProjectEntry>,
+    /// A shared native session hook, independent of whether the MCP entry could be supplied.
+    pub session_entry: Option<wiring::ProjectEntry>,
     /// How the CLI was given Facade Framework's tools.
     pub tools: Tools,
     /// A configuration file that names a Facade server, for connection diagnostics.
@@ -158,7 +161,7 @@ pub fn start_managed_launch_command(
     let reports = wiring::report_session(&rule.cli, &mut wiring, session, server);
     let hooked = hook(rule, words, session, &wiring, environment);
     let mut command = rule_args(rule, policy.yolo);
-    let new_session = session.and_then(|_| new_session(rule));
+    let new_session = session.and_then(|_| new_session(rule, words));
     if let Some((_, args)) = &new_session {
         command.extend(args.iter().cloned());
     }
@@ -217,6 +220,7 @@ pub fn start_managed_launch_command(
         files: [wiring.files, hooked.files, settings_files].concat(),
         plugin: wiring.plugin,
         project_entry: wiring.project_entry,
+        session_entry: wiring.session_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
@@ -235,7 +239,9 @@ pub fn start_managed_launch_command(
 /// The command line that resumes session `id` of `rule`'s CLI, in order: the program, the resume
 /// arguments, the rule's arguments, YOLO's, the arguments that have the CLI report its session,
 /// those that give Facade Framework's tools and carry what the tools and YOLO add to its settings, then the
-/// person's saved `words`, which join Facade Framework's hooks and settings as a start's do.
+/// person's saved `words`, which join Facade Framework's hooks and settings as a start's do. The
+/// saved words leave out the CLI's own choice of a session, as an earlier version saved it
+/// (START-64).
 /// See [`start_managed_launch_command`] for `session`, `server`, `environment` and `policy`.
 /// Returns `None` for a rule that does not resume sessions.
 pub fn resume_managed_launch_command(
@@ -248,6 +254,7 @@ pub fn resume_managed_launch_command(
     policy: LaunchPolicy<'_>,
 ) -> Option<CommandLine> {
     let resume = rule.resume_args(id)?;
+    let words = &rule.replayable(words);
     let mut notes = Notes::new(rule, environment, policy);
     let (mut wiring, launch_env, tools, uses_run_credential) =
         wire(rule, words, server, environment, policy, Some(id));
@@ -300,6 +307,7 @@ pub fn resume_managed_launch_command(
         files: [wiring.files, hooked.files, settings_files].concat(),
         plugin: wiring.plugin,
         project_entry: wiring.project_entry,
+        session_entry: wiring.session_entry,
         tools,
         tools_config: wiring.tools_config,
         launch_notes: Vec::new(),
@@ -411,10 +419,14 @@ fn hook(
 }
 
 /// A new session's ID and the arguments that give it to the CLI, for a CLI whose session is
-/// captured at launch: a random UUID, version 4.
-fn new_session(rule: &Rule) -> Option<(String, Vec<String>)> {
+/// captured at launch: a random UUID, version 4. Where the person's `words` name the session, it
+/// is theirs, and nothing is added (LIFE-48).
+fn new_session(rule: &Rule, words: &[String]) -> Option<(String, Vec<String>)> {
     if rule.session.capture != crate::Capture::Launch {
         return None;
+    }
+    if let Some(named) = rule.named_session(words) {
+        return Some((named, Vec::new()));
     }
     let new = rule.session.new.as_deref()?;
     let id = random_uuid();

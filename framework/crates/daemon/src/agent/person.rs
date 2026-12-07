@@ -765,6 +765,9 @@ pub(super) struct Submitting {
     pub(super) confirmed_at: Option<Instant>,
     pub(super) after_interaction: bool,
     pub(super) delivery_batch: Option<u64>,
+    /// The CLI's submission hint can show that it took the draft: no message's paste was or may
+    /// have been in the input when the Enter went.
+    pub(super) hint_counts: bool,
     /// The CLI still showed or reported a wait after the following edit went on.
     pub(super) wait_observed_after_edit: bool,
 }
@@ -781,13 +784,14 @@ impl Submitting {
             confirmed_at: None,
             after_interaction: false,
             delivery_batch: None,
+            hint_counts: false,
             wait_observed_after_edit: false,
         }
     }
 
     /// Whether `reading`, a whole frame the CLI drew after a sent Enter reached it, shows that the
     /// CLI took the draft the Enter went over: the input reads empty. A menu, a question or a row
-    /// that may be a hint shows nothing of it.
+    /// that may be a hint shows nothing of it by itself.
     pub(super) fn is_taken(reading: &BoxReading) -> bool {
         reading.info.state == InputState::Usable
     }

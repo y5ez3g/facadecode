@@ -81,11 +81,11 @@ resumable sessions and lists independent CLI sessions from the current folder. A
 sessions, and one that does not is named. A named `resume --machine` lists managed agents on that
 machine and provides references that include its selector. `list --local` and `resume --local` stay on this
 machine and open zero SSH connections even if they start the local daemon.
-Both tables show the native session name or preview in `SESSION`. An agent's name comes from its record, which the
+Both tables show the native session name or preview in `Session`. An agent's name comes from its record, which the
 daemon refreshes at session capture, turn end and agent exit. It also tries to fill a missing name after the first
 recorded submission and when the agent enters Error (DAPI-17). A saved session's name comes from the CLI's files.
 A missing session name or preview displays as `-`. `facade status <AGENT>` shows the same recorded name or preview in
-`Session` and the full native session ID in `Session ID`. Each field shows `-` when its value is absent. A saved session's `REFERENCE`
+`Session` and the full native session ID in `Session ID`. Each field shows `-` when its value is absent. A saved session's `Reference`
 shows the daemon's selector for resuming it from the current folder, or the full session ID if the reply has no selector.
 
 `stop <AGENT>...` accepts one or more references. `stop --local`, `stop --machine <MACHINE>` and `stop --all`
@@ -118,6 +118,8 @@ When `start` or `resume` returns an agent for a foreground command, the layer pa
 stable reference to Attach. `cli.rs` owns command parsing, `help.rs` owns the examples and groups, and `errors.rs`
 adds Shell guidance to Facade Framework's diagnostics. It takes a start's missing program from the
 error's `program_not_on_path` and the advice for a machine it could not reach from `unreached`.
+An explicit configured path that cannot run is described as unable to run, preserving the distinction
+from a program missing on PATH.
 
 The layers share the terminal formatters, the selected client's connection and the display name and address returned
 by Facade Framework. Persistent Agent, machine and message records belong to Facade Framework.
@@ -293,8 +295,10 @@ At the end of an attachment, Attach leaves the alternate screen if it entered it
 cursor and scrollback. Before the receipt, it restores the terminal modes and any measured foreground, background
 or cursor colors that forwarded CLI output set or reset. It preserves the channel values reported by the host,
 including values with more than eight bits. Attach also disables color scheme notifications (DEC mode 2031) when
-its forwarded output left them enabled, including after a daemon reconnect. Attach asks the host for its grapheme
-cluster mode (DEC mode 2027) before viewing. It restores a reported set or reset mode when forwarded output changed it.
+its forwarded output left them enabled, including after a daemon reconnect. Before viewing, Attach asks the host for
+its grapheme cluster mode (DEC mode 2027) only after the host reported its version (XTVERSION): macOS Terminal reports
+none and would print the request's last character. It restores a reported set or reset mode when forwarded output
+changed it.
 The receipt and any unsent-input warning follow the opening line.
 A normal exit returns the status in the daemon's final event or exact ended snapshot. The daemon
 lets an active dedicated watcher receive the final output and exit in order, then closes that connection within its
@@ -302,9 +306,13 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill]`, `session-prompt <file> <cli>`
+`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>]`, `session-prompt <file> <cli>`
 and `title <file> [command]` write the session report only to the current run's private session file.
-`session-start` uses `FACADE_AGENT` when called without a file, as Kiro's shared hook does.
+`session-start` uses `FACADE_AGENT` when called without a file, as the shared hooks do.
+For Grok Build, `--cli grok` cannot be combined with an explicit session file and additionally reads the active run's existing PID and birth identity through
+`facade_daemon::session_hook_run`. The nearest CLI ancestor must match that exact identity before the
+hook writes the session file. Rules identifies CLI executables; Base reads process identities and parents.
+A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
 configured title command. `instructions <cli>` uses
 the local run hint to read only the managed instructions file. `approve <cli>` uses the rule for approval of
@@ -336,6 +344,11 @@ machine with a route from it can control agents here, even with YOLO off. An `ad
 adds that the other machine's agents can reach this one only while a connection is open, which a saved
 session keeps for 10 idle minutes, with the
 `machine connect` command for this target. A relative `--home` is refused before SSH runs.
+
+For the two known_hosts return failures, `admin.rs` keeps the complete error chain and the existing
+cleanup and key-rollback facts before one final trust-check Tip (SEC-34). It recognizes only the two
+current or previous context templates. Other return diagnostics retain their original rendering;
+an older caller still uses its original first-line display.
 
 `remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
 with zero SSH. If revocation fails, the local daemon error carries the
