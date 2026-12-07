@@ -251,3 +251,66 @@ async fn devin_says_the_person_s_line_while_a_message_waits() {
     actor.follow_enter();
     assert_eq!(said(&actor), Some(("1+1", "human")));
 }
+
+/// A message the typist took up, its paste yet to be written, has put nothing into the input.
+#[tokio::test]
+async fn devin_says_the_person_s_line_before_a_message_s_paste_is_written() {
+    let home = crate::test_folder::TestFolder::new("said-devin-awaiting-paste");
+    let (messages, _) = messages();
+    let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+    read_output(&mut actor, &mut cli, devin_frame("", 0).as_bytes()).await;
+    let _settled = queue_a_message(
+        &mut actor,
+        &messages,
+        Instant::now() + Duration::from_secs(15),
+    );
+    actor.type_next();
+    assert!(actor.typist.pasting() && !actor.typist.occupies_input());
+    // The CLI draws a draft and the person's Enter goes over it before the paste does.
+    actor.take_keys(Instant::now(), b"\r".to_vec(), false);
+    actor.feed_own(devin_frame("1+1", 3).as_bytes());
+    actor.input_drawn_at = Some(Instant::now());
+    actor.let_enter_go();
+    write_input(&mut actor).await;
+    actor.take_terminal(TerminalEvent::Wrote);
+    expect_cli_input(&mut cli, b"\r");
+    read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
+    actor.follow_enter();
+    assert_eq!(said(&actor), Some(("1+1", "human")));
+}
+
+// MSG-35. A person's Enter that answers a menu over a message's paste counts no hint after it.
+#[tokio::test]
+async fn msg_35_a_hint_after_a_menu_s_enter_records_nothing() {
+    let home = crate::test_folder::TestFolder::new("said-devin-menu");
+    let (messages, _) = messages();
+    let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+    read_output(&mut actor, &mut cli, devin_frame("", 0).as_bytes()).await;
+    let settled = queue_a_message(
+        &mut actor,
+        &messages,
+        Instant::now() + Duration::from_secs(15),
+    );
+    actor.type_next();
+    issue_delivery(&mut actor).await;
+    expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+    let menu = synchronized("\x1b[?25l\x1b[2J\x1b[10;1H \u{203a} 1. Yes\x1b[11;1H   2. No");
+    read_output(&mut actor, &mut cli, menu.as_bytes()).await;
+    assert_eq!(
+        actor.read_screen_input().info.state,
+        InputState::Interaction
+    );
+    person_enters(&mut actor, &mut cli).await;
+    let draft = devin_frame("a message ", 10);
+    read_output(&mut actor, &mut cli, draft.as_bytes()).await;
+    let over = actor
+        .submitting
+        .front()
+        .and_then(|enter| enter.over.as_ref());
+    assert!(over.is_some(), "the paste shows again after the menu");
+    read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
+    actor.follow_enter();
+    actor.type_next();
+    assert!(settled.borrow().is_none());
+    assert_eq!(said(&actor), None);
+}
