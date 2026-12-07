@@ -3946,6 +3946,65 @@ fn msg_51_grok_reads_its_question_form_drawn_with_a_light_line() {
     );
 }
 
+/// MSG-51. Grok Build draws its question form's choices and its submit hint after two spaces, a
+/// line (`┃` or `│`) and two more spaces, and the hint ends its row. Grok Build 1.0.104's recorded
+/// forms, with the choices or the hint drawn otherwise in any one of these ways, are no question.
+#[test]
+fn msg_51_grok_reads_a_question_form_only_as_grok_build_draws_it() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    let mut wrong = Vec::new();
+    let mut count = 0;
+    for label in [
+        "grok-1.0.104-windows-120/ask-question",
+        "grok-1.0.104-windows-40/ask-question",
+    ] {
+        let captured = screen_of("grok", label);
+        let redrawn = |part: &str, redraw: &dyn Fn(&str) -> String| {
+            let mut screen = captured.clone();
+            for row in screen["rows"].as_array_mut().unwrap() {
+                let text = row["cells"].as_str().unwrap();
+                let choice = text.contains(" (○) ");
+                let hint = text.contains("Enter:submit");
+                if part == "the choices" && choice || part == "the hint" && hint {
+                    *row = serde_json::json!({ "cells": redraw(text) });
+                }
+            }
+            screen
+        };
+        let mut cases = vec![(
+            "words after the hint".to_string(),
+            redrawn("the hint", &|row: &str| format!("{row} Esc")),
+        )];
+        for part in ["the choices", "the hint"] {
+            cases.push((
+                format!("{part} with another line"),
+                redrawn(part, &|row: &str| row.replacen('│', "|", 1)),
+            ));
+            cases.push((
+                format!("{part} with the line one column left"),
+                redrawn(part, &|row: &str| row[1..].to_string()),
+            ));
+            cases.push((
+                format!("{part} with three columns after the line"),
+                redrawn(part, &|row: &str| row.replacen("│  ", "│   ", 1)),
+            ));
+        }
+        for (case, screen) in cases {
+            count += 1;
+            let reading = read_box(rule, &view_of(&screen));
+            if (reading.info.state, reading.wait_kind) != (InputState::Unknown, None) {
+                wrong.push(format!("{label}, {case}: {}", reading.info.evidence));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {count} forms drawn otherwise read as more than unknown:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 /// The rounded box's sides are no part of the input: a draft reads without them, and a box with a
 /// side missing is no input box.
 #[test]
