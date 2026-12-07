@@ -325,9 +325,11 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     waits for a complete composer frame after the edit's terminal write. Once a complete frame shows
     the input empty, keys that leave no text stop holding it 2.5 seconds after their write, and keys a
     menu could take or text written while a complete frame could not read the input stop holding it
-    once the frames after them have shown the input empty for 2.5 seconds. The messages then waiting,
-    and after keys that wrote text those that come within the next 2.5 seconds, count as overlapping
-    the edit. The actor follows
+    once the frames after them have shown the input empty for 2.5 seconds. A key that can bring earlier
+    text back, such as Up or Tab, written while a complete frame showed the input empty, stops holding
+    it once the input has read empty for 2.5 seconds since the key. The messages then waiting, and
+    after keys that wrote or could bring back text those that come within the next 2.5 seconds, count
+    as overlapping the edit. The actor follows
     clears and drafts in input order when the CLI displays earlier lines first. A complete empty
     frame can account for typed text and the Backspaces that undo it, using the CLI rule's erase
     unit. A later history key needs evidence of its own frame. The actor continues to read the

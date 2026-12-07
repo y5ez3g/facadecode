@@ -366,6 +366,9 @@ struct ComposerEdit {
     /// Some keys were queued while a complete frame could not read the input: a prompt of the
     /// CLI's own that its rule does not know may have taken them.
     unread_input: bool,
+    /// A key that can bring earlier text back was queued while a complete frame showed the input
+    /// empty: the CLI may have none to bring back, and draw nothing new.
+    recalls_into_empty: bool,
     /// Since when the complete frames after these keys have shown the input empty.
     empty_since: Option<Instant>,
 }
@@ -494,14 +497,17 @@ impl ComposerEdit {
 
     /// Whether these keys stop holding delivery although no frame showed their effect, once the
     /// input reads empty (MSG-39). The CLI can ignore keys that leave no text, such as an Escape
-    /// with nothing to cancel. A menu can close on a key that answers it, and a prompt of the
-    /// CLI's own can take keys queued while a complete frame could not read the input: those end
-    /// once the input has read empty for the slowest draw. Other text, and a clear to the line
-    /// start that may leave text unshown, wait for their frame.
+    /// with nothing to cancel. A menu can close on a key that answers it, a key that can bring
+    /// earlier text back can find none for an empty input, and a prompt of the CLI's own can take
+    /// keys queued while a complete frame could not read the input: those end once the input has
+    /// read empty for the slowest draw. Other text, and a clear to the line start that may leave
+    /// text unshown, wait for their frame.
     fn ends_unshown(&self, written_at: Instant, now: Instant) -> bool {
         let since = match self.effect {
             _ if self.menu_at.is_some() => self.empty_since,
-            ComposerEffect::Draft(_) if self.unread_input => self.empty_since,
+            ComposerEffect::Draft(_) if self.unread_input || self.recalls_into_empty => {
+                self.empty_since
+            }
             ComposerEffect::Draft(_)
             | ComposerEffect::LineStart {
                 may_leave_unshown_text: true,
@@ -3820,6 +3826,7 @@ impl Actor {
                 drawn_at: None,
                 menu_at: None,
                 unread_input: false,
+                recalls_into_empty: false,
                 empty_since: None,
             });
             // The draft seen before a clear is still known while that write awaits its first
@@ -3832,8 +3839,10 @@ impl Actor {
             if paint_carries {
                 edit.earlier_clears -= edit.paint.clears;
             }
+            let mut recalls = false;
             for (index, key) in keys.enumerate() {
                 restores &= index == 0;
+                recalls |= key == ComposerKey::Recall;
                 edit.follow(key, self.typist.paste_rule());
             }
             edit.through = self.queued_through() + bytes.len() as u64;
@@ -3850,6 +3859,11 @@ impl Actor {
                 // A frame still being drawn does not tell what the input is: its keys wait.
                 edit.unread_input |= current
                     .is_some_and(|state| !matches!(state, InputState::Usable | InputState::Draft));
+                if recalls && current == Some(InputState::Usable) {
+                    // The empty input on screen counts from these keys: the CLI may draw nothing.
+                    edit.recalls_into_empty = true;
+                    edit.empty_since = Some(Instant::now());
+                }
                 self.typist.guard_waiting_deliveries();
             }
             self.terminal.observe_composer_edit(edit.through);
@@ -14340,6 +14354,150 @@ mod tests {
                     Some(Settled::Withdrawn(message))
                         if message.delivery.reason == Some(DeliveryFailure::InputDraft)
                 ));
+            }
+        }
+    }
+
+    /// Keys that can bring earlier text back: the person's bytes, and a key call's name.
+    const RECALL_KEYS: [(&[u8], &str); 5] = [
+        (b"\x1b[A", "Up"),
+        (b"\x1b[B", "Down"),
+        (b"\t", "Tab"),
+        (b"\x0e", "Ctrl+N"),
+        (b"\x10", "Ctrl+P"),
+    ];
+
+    fn recall_key(person: bool, (bytes, name): (&'static [u8], &str)) -> (Input, &'static [u8]) {
+        let keys = if person {
+            Input::Raw(bytes.to_vec())
+        } else {
+            key_call(name)
+        };
+        (keys, bytes)
+    }
+
+    #[tokio::test]
+    async fn recall_keys_on_an_empty_input_stop_holding_delivery_once_it_stays_empty() {
+        // The CLI has no earlier text to bring back: it draws nothing, or its empty input again.
+        for key in RECALL_KEYS {
+            for (person, redraw) in [(true, false), (true, true), (false, false), (false, true)] {
+                let case = format!("{} person={person} redraw={redraw}", key.1);
+                let home = crate::test_folder::TestFolder::new("actor-recall-into-empty");
+                let (messages, _) = messages();
+                let (mut actor, mut cli) = test_actor(&home, &messages).await;
+                draw_input(&mut actor, "");
+                let empty = plain_claude_frame("", "");
+                let after = redraw.then_some(empty.as_str());
+                let keys = recall_key(person, key);
+                let settled =
+                    a_message_after_keys(&mut actor, &mut cli, &messages, keys, after).await;
+                type_after(&mut actor, SLOWEST_DRAW - Duration::from_millis(100)).await;
+                assert!(
+                    actor.composer_edit.is_some(),
+                    "{case}: earlier text may still show"
+                );
+                assert_eq!(pending_delivery_bytes(&actor), 0, "{case}");
+                type_after(&mut actor, Duration::from_millis(101)).await;
+                assert!(
+                    actor.composer_edit.is_none(),
+                    "{case}: the input stayed empty"
+                );
+                submit_over(&mut actor, &mut cli, &settled, "a message ").await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn text_a_recall_key_brings_back_ends_its_edit_as_a_draft() {
+        for key in RECALL_KEYS {
+            for person in [true, false] {
+                let case = format!("{} person={person}", key.1);
+                let home = crate::test_folder::TestFolder::new("actor-recall-shows");
+                let (messages, _) = messages();
+                let (mut actor, mut cli) = test_actor(&home, &messages).await;
+                draw_input(&mut actor, "");
+                let keys = recall_key(person, key);
+                let _settled =
+                    a_message_after_keys(&mut actor, &mut cli, &messages, keys, None).await;
+                type_after(&mut actor, Duration::from_secs(2)).await;
+                assert!(
+                    actor.composer_edit.is_some(),
+                    "{case}: earlier text may still show"
+                );
+                let earlier = plain_claude_frame("an earlier prompt", "");
+                read_output(&mut actor, &mut cli, earlier.as_bytes()).await;
+                assert!(
+                    actor.composer_edit.is_none(),
+                    "{case}: the earlier text showed"
+                );
+                for _ in 0..2 {
+                    type_after_the_slowest_draw(&mut actor).await;
+                    assert_eq!(
+                        pending_delivery_bytes(&actor),
+                        0,
+                        "{case}: no message over the text"
+                    );
+                }
+                let draft = actor.read_screen_input().draft;
+                assert_eq!(draft.as_deref(), Some("an earlier prompt"), "{case}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn text_a_recall_key_brings_back_late_is_never_submitted_or_erased() {
+        // The earlier text shows only once the input has read empty for the slowest draw, after
+        // the message's paste went in: the paste gets no Enter and stays, whether the message
+        // came during the edit or just after it stopped.
+        for key in RECALL_KEYS {
+            for (person, arrival) in [
+                (true, Arrival::DuringTheEdit),
+                (true, Arrival::AfterTheEdit),
+                (false, Arrival::DuringTheEdit),
+                (false, Arrival::AfterTheEdit),
+            ] {
+                let case = format!("{} person={person} {arrival:?}", key.1);
+                let home = crate::test_folder::TestFolder::new("actor-recall-late");
+                let (messages, _) = messages();
+                let (mut actor, mut cli) = test_actor(&home, &messages).await;
+                draw_input(&mut actor, "");
+                press(&mut actor, &mut cli, recall_key(person, key), None).await;
+                let deadline = Instant::now() + Duration::from_secs(20);
+                let during = matches!(arrival, Arrival::DuringTheEdit)
+                    .then(|| receive_delivery(&mut actor, &messages, deadline, "a message"));
+                type_after_the_slowest_draw(&mut actor).await;
+                assert!(
+                    actor.composer_edit.is_none(),
+                    "{case}: the input stayed empty"
+                );
+                let settled = during.unwrap_or_else(|| {
+                    receive_delivery(&mut actor, &messages, deadline, "a message")
+                });
+                assert_eq!(
+                    pending_delivery_bytes(&actor),
+                    MESSAGE_PASTE.len(),
+                    "{case}"
+                );
+                issue_delivery(&mut actor).await;
+                expect_cli_input(&mut cli, MESSAGE_PASTE);
+                let shown = "an earlier prompta message ";
+                read_output(
+                    &mut actor,
+                    &mut cli,
+                    plain_claude_frame(shown, "").as_bytes(),
+                )
+                .await;
+                let written = actor.terminal.written();
+                reach_receipt_deadline(&mut actor, deadline).await;
+                assert!(
+                    actor.pending_delivery.is_none(),
+                    "{case}: no Enter and no erasing"
+                );
+                assert_eq!(actor.terminal.written(), written, "{case}");
+                assert_eq!(actor.terminal.queued(), 0, "{case}");
+                let draft = actor.read_screen_input().draft;
+                assert_eq!(draft.as_deref(), Some(shown.trim_end()), "{case}");
+                assert_unconfirmed_paste(&settled, false);
             }
         }
     }
