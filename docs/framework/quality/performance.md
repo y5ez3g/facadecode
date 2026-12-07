@@ -477,6 +477,25 @@ With this mix this machine carries 75 seats, its limit: the third run at 75 seat
 of its load confirmed and every opening submitted, and its commit charge peaked at 40,512 MiB, 93.4% of its limit, past
 the 80% of the limit above which these runs started no larger level.
 
+#### macOS
+
+On 2026-12-07 a Mac with 10 CPU cores and 34.4 GB of memory ran 25, 50, 75 and 100 seats with the macOS arm64 package
+of `65738e8a7`. At 25 and 50 seats only the start and the opening were measured, with no load after them.
+
+| Seats | Result | All ready | Messages in the load | Handoff p50 / p95 / max |
+| ---: | --- | ---: | --- | --- |
+| 25 | start and opening only | 4.3 s | none: no load | none |
+| 50 | start and opening only | 8.1 s | none: no load | none |
+| 75 | stopped early at the level's request cap | 11.3 s | 649 of 649 confirmed | not recorded |
+| 100 | complete, 180 seconds | 16.7 s | 666 confirmed; none lost or misdelivered; one delivered twice | 0.02 / 0.05 / 0.61 s |
+
+At 100 seats one message reached a busy Claude Code twice. FW-325 in the
+[0.0.5 change register](../changes/0.0.5.md#fw-325--send-a-message-once-to-a-busy-claude-code-that-queues-it) fixes
+that after this package. Across the levels the memory available stayed at 9,885 MiB or more, far above the 3,072 MiB
+line, and the host CPU's median was about 58%.
+
+This Mac's limit was not reached: 100 seats, the highest step, ran to the end.
+
 ### SQLite writes during local delivery
 
 A successful local delivery writes four times. Each transaction records facts the daemon knows
