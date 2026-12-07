@@ -413,7 +413,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     CLI has not drawn since that key was issued counts as still showing the same draft. A configured
     retry interval permits up to three submission keys per live delivery. The deadline can use the
     same proof to erase an undrawn draft even when the rule has no retry interval (MSG-37).
-    A fully readable changed draft with an established erase range can be erased once and pasted
+    A fully readable changed draft with an established erase range, which still begins as the paste does or is its
+    placeholder (MSG-57), can be erased once and pasted
     again after a complete frame drawn empty after the erase write boundary. Both actions use the
     original deadline and hold limit.
   - A native Question report that begins after the paste or submission key reached the terminal,

@@ -4543,6 +4543,7 @@ fn read_gate_box(
 #[cfg(test)]
 mod tests {
     mod claude_exit;
+    mod claude_queued_m373;
     mod codex_m307;
     mod codex_w264_a1;
     mod devin_m121;

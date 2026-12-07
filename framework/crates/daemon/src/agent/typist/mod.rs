@@ -35,6 +35,8 @@ use crate::store::{CleanupProgress, DraftDigest, DraftProof};
 const MAX_SUBMISSIONS: u8 = 3;
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
+/// How many characters that are not spaces tell that a draft still begins as the paste does.
+const START_CHARS: usize = 5;
 const KNOWN_KEYS: &str = "Supported keys: Enter (Return), Escape (Esc), Tab, Shift+Tab, Backspace, \
                           Delete, Up, Down, Left, Right (ArrowUp, ArrowDown, ArrowLeft, \
                           ArrowRight), Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z, or \
@@ -890,6 +892,22 @@ impl DraftCheck {
         }
         let drawn = facade_rules::draft_backspace_count(rule, reading)?;
         Some(rule.backspace_count(&self.paste.text).max(drawn))
+    }
+
+    /// MSG-57. Whether a draft that changed after Enter still begins as the paste does, or is the
+    /// paste's placeholder. Other text, such as a CLI's hint or a frame read half drawn, may stand
+    /// in the box after the CLI took the message.
+    fn keeps_its_start(&self, rule: &PasteRule, reading: &BoxReading) -> bool {
+        reading.draft.as_deref().is_some_and(|shown| {
+            let start: String = shown
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .take(START_CHARS)
+                .collect();
+            facade_rules::is_paste_placeholder(rule, shown)
+                || !start.is_empty()
+                    && facade_rules::could_be_paste_prefix(&self.paste.text, &start)
+        })
     }
 
     /// How a delivery ends whose submission key did not go.
@@ -3247,7 +3265,11 @@ impl Typist {
                     facade_base::perf_count!("typist.retry_submit", 1);
                     return self.send_submission(batch);
                 }
-            } else if !guarded && !batch.replaced && seen.after_write {
+            } else if !guarded
+                && !batch.replaced
+                && seen.after_write
+                && batch.draft.keeps_its_start(rule, reading)
+            {
                 let until = now + RESPONSE_GRACE;
                 let text = &batch.draft.paste.text;
                 if until + console_time(self.console, text) + self.settle_time(rule, text)
@@ -6371,6 +6393,52 @@ mod tests {
     /// MSG-37. A replacement paste the CLI has not drawn yet is not released at the deadline by an
     /// empty reading from before it, and a waiting message stays pending. Once the replacement
     /// showed and got its Enter, an empty box releases the failed delivery as before.
+    // MSG-57. After Enter, the draft is erased and pasted again only while it is still the message:
+    // not over other text, and never over what a person typed.
+    #[test]
+    fn msg_57_only_the_messages_own_changed_draft_is_replaced() {
+        for (changed, person, replaced) in [
+            ("hello @\nsrc/path", false, true),
+            // A draft that differs only by a line break counts as unchanged: Enter again (MSG-36).
+            ("hello @\nfile", false, false),
+            ("Press up to edit queued messages", false, false),
+            ("@file", false, false),
+            ("hello @file and more", true, false),
+        ] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let times = (start, start + Duration::from_secs(30));
+            let (mut typist, number, _) = pasted(&post, &mut terminal, "hello @file", times);
+            terminal.reading = input(InputState::Draft, Some("hello @file"));
+            terminal.step(&mut typist, start + Duration::from_millis(200), ANY);
+            let first = start + Duration::from_millis(280);
+            terminal.step(&mut typist, first, ANY);
+            assert_eq!(terminal.write_all(), b"\r");
+            terminal.step(&mut typist, first, ANY);
+            if person {
+                typist.input_edited();
+            }
+            let last = changed.rsplit('\n').next().unwrap();
+            let mut line = row(changed.lines().next().unwrap(), 2, false).line.unwrap();
+            // The caret ends the draft's last row.
+            line.cursor = (2 + last.len(), line.row + changed.lines().count() - 1);
+            terminal.reading = BoxReading {
+                line: Some(line),
+                ..input(InputState::Draft, Some(changed))
+            };
+            terminal.step(&mut typist, first + Duration::from_millis(600), ANY);
+            let written = terminal.write_all();
+            assert_eq!(
+                written.contains(&0x7f),
+                replaced,
+                "{changed:?}: {written:?}"
+            );
+            assert!(!written.starts_with(b"\x1b[200~"), "{changed:?}");
+            assert_eq!(became(&post, number), PENDING, "{changed:?}");
+        }
+    }
+
     #[test]
     fn an_undrawn_replacement_paste_is_not_released_as_an_empty_box() {
         for drawn in [false, true] {
