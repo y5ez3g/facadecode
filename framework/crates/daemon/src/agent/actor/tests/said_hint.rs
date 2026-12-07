@@ -164,45 +164,90 @@ async fn qoder_says_what_the_person_submitted() {
     assert_eq!(said(&actor), Some(("1+1", "human")));
 }
 
-// MSG-35. The hint after a person's Enter over Facade's own paste settles nothing.
+const DEVIN_HINT: &str = "\x1b[38;2;107;107;107mGuide Devin while it works\x1b[0m";
+
+fn devin_frame(input: &str, cursor: usize) -> String {
+    let border = "─".repeat(80);
+    synchronized(&format!(
+        "\x1b[?25h\x1b[?2004h\x1b[2J\x1b[21;1H{border}\x1b[22;1H❭ {input}\x1b[23;1H{border}\x1b[22;{}H",
+        3 + cursor,
+    ))
+}
+
+// MSG-35. The hint after a person's Enter over Facade's own paste settles nothing and records
+// nothing, whether Devin draws the message's text or its placeholder for it.
 #[tokio::test]
-async fn msg_35_a_hint_after_the_person_s_enter_over_a_paste_settles_nothing() {
-    let home = crate::test_folder::TestFolder::new("said-devin-paste");
+async fn msg_35_a_hint_after_the_person_s_enter_over_a_paste_records_nothing() {
+    for (text, shown) in [
+        ("a message".to_string(), "a message "),
+        ("a".repeat(801), "[Pasted text #1 (802 chars)]"),
+    ] {
+        let home = crate::test_folder::TestFolder::new("said-devin-paste");
+        let (messages, _) = messages();
+        let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
+        read_output(&mut actor, &mut cli, devin_frame("", 0).as_bytes()).await;
+        let (kept, settled) = post_new(&messages, message(0, "a1"));
+        actor.typist.deliver(MessageTyping::new(
+            text.clone(),
+            crate::messages::number(&kept),
+            Instant::now() + Duration::from_secs(15),
+            Submission {
+                text: text.clone(),
+                sender: Sender::person(),
+            },
+        ));
+        actor.type_next();
+        issue_delivery(&mut actor).await;
+        expect_cli_input(&mut cli, format!("\x1b[200~{text} \x1b[201~").as_bytes());
+        // The person's Enter waits out the paste's hold and goes before the paste shows, so it
+        // goes before Facade's own.
+        actor
+            .take_input(Input::Raw(b"\r".to_vec()), actor.run)
+            .unwrap();
+        let hold = actor.typist.paste_hold_until().unwrap();
+        tokio::time::pause();
+        tokio::time::advance(hold.saturating_duration_since(Instant::now())).await;
+        tokio::time::resume();
+        actor.release_held();
+        let draft = devin_frame(shown, shown.len());
+        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
+        assert_eq!(
+            actor.read_screen_input().draft.as_deref(),
+            Some(shown.trim_end())
+        );
+        actor.let_enter_go();
+        assert!(
+            !actor.submitting.is_empty(),
+            "{shown}: the person's Enter went"
+        );
+        write_input(&mut actor).await;
+        actor.take_terminal(TerminalEvent::Wrote);
+        expect_cli_input(&mut cli, b"\r");
+        read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
+        actor.follow_enter();
+        actor.type_next();
+        assert!(settled.borrow().is_none(), "{shown}");
+        assert_eq!(said(&actor), None, "{shown}");
+    }
+}
+
+// A message that waits for the person's draft to leave has put nothing into the input.
+#[tokio::test]
+async fn devin_says_the_person_s_line_while_a_message_waits() {
+    let home = crate::test_folder::TestFolder::new("said-devin-waiting");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
-    let border = "─".repeat(80);
-    let frame = |input: &str, cursor: usize| {
-        synchronized(&format!(
-            "\x1b[?25h\x1b[?2004h\x1b[2J\x1b[21;1H{border}\x1b[22;1H❭ {input}\x1b[23;1H{border}\x1b[22;{cursor}H",
-        ))
-    };
-    read_output(&mut actor, &mut cli, frame("", 3).as_bytes()).await;
-    let settled = queue_a_message(
+    read_output(&mut actor, &mut cli, devin_frame("", 0).as_bytes()).await;
+    write_person_bytes(&mut actor, &mut cli, b"1+1").await;
+    read_output(&mut actor, &mut cli, devin_frame("1+1", 3).as_bytes()).await;
+    let _settled = queue_a_message(
         &mut actor,
         &messages,
         Instant::now() + Duration::from_secs(15),
     );
     actor.type_next();
-    issue_delivery(&mut actor).await;
-    expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
-    read_output(&mut actor, &mut cli, frame("a message ", 13).as_bytes()).await;
-    // The person's Enter goes over the paste before Facade's own does.
-    let over = actor.read_screen_input();
-    assert!(actor.typist.shows_whole_paste(&over));
-    actor.terminal.push(b"\r");
-    let through = actor.queued_through();
-    actor.terminal.observe_output_after(through);
-    actor
-        .submitting
-        .push_back(Submitting::sent(Some(over), Vec::new(), through));
-    actor.type_next();
-    write_input(&mut actor).await;
-    actor.take_terminal(TerminalEvent::Wrote);
-    expect_cli_input(&mut cli, b"\r");
-    let hint = frame("\x1b[38;2;107;107;107mGuide Devin while it works\x1b[0m", 3);
-    read_output(&mut actor, &mut cli, hint.as_bytes()).await;
+    person_enters(&mut actor, &mut cli).await;
+    read_output(&mut actor, &mut cli, devin_frame(DEVIN_HINT, 0).as_bytes()).await;
     actor.follow_enter();
-    actor.type_next();
-    assert!(settled.borrow().is_none());
-    assert_eq!(said(&actor), None);
+    assert_eq!(said(&actor), Some(("1+1", "human")));
 }

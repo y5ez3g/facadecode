@@ -765,6 +765,9 @@ pub(super) struct Submitting {
     pub(super) confirmed_at: Option<Instant>,
     pub(super) after_interaction: bool,
     pub(super) delivery_batch: Option<u64>,
+    /// The CLI's submission hint can show that it took the draft: no message's paste was or may
+    /// have been in the input when the Enter went.
+    pub(super) hint_counts: bool,
     /// The CLI still showed or reported a wait after the following edit went on.
     pub(super) wait_observed_after_edit: bool,
 }
@@ -781,6 +784,7 @@ impl Submitting {
             confirmed_at: None,
             after_interaction: false,
             delivery_batch: None,
+            hint_counts: false,
             wait_observed_after_edit: false,
         }
     }
