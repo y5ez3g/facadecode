@@ -554,6 +554,98 @@ fn codex_screens_read_as_recorded() {
     reads_as_recorded("codex");
 }
 
+/// MSG-53. In a narrow terminal Codex wraps its footer, and the row with the model can then end
+/// anywhere after the dot that leads to the folder. The recorded screen
+/// `codex-0.174.0-windows-40/folder-wraps-after-drive` ends after the drive. These footers are made
+/// from it, not recorded: the folder's length, and for a row that ends at the dot the model's name,
+/// put the break at each place, for Windows and Unix folders. Ordinary text with a dot is no model
+/// line.
+#[test]
+fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
+    let rule = find("codex").unwrap().unwrap();
+    // The input between its two rules and the footer's rows under it, the model in color.
+    let screen = |cols: usize, typed: &str, footer: &[&str]| {
+        let border = format!("\x1b[38;5;244m{}\x1b[39m", "─".repeat(cols));
+        let input = match typed {
+            "" => "› \x1b[2mAsk Codex to do anything\x1b[22m".to_string(),
+            typed => format!("› {typed}"),
+        };
+        let mut bytes = format!("\x1b[11;1H{border}\r\n{input}\r\n{border}");
+        for (index, row) in footer.iter().enumerate() {
+            assert!(
+                unicode_width::UnicodeWidthStr::width(*row) <= cols,
+                "{cols}: {row}"
+            );
+            let color = if index == 0 { "\x1b[38;5;180m" } else { "" };
+            bytes.push_str(&format!("\r\n{color}{row}\x1b[39m"));
+        }
+        bytes.push_str(&format!("\x1b[12;{}H", 3 + typed.len()));
+        let mut screen = Screen::new(cols as u16, 24, 0);
+        screen.feed(bytes.as_bytes());
+        screen.view()
+    };
+    let model = "  deepseek-v4.1-flash-1017 low";
+    let mut wrong = Vec::new();
+    for cols in [40, 60, 80, 120] {
+        let name = |length: usize| "w".repeat(length);
+        // A model's name that leaves room on its row for the dot and nothing after it.
+        let long = format!("  {} low ·", "m".repeat(cols - 8));
+        let wraps = [
+            [format!("{model} · C:"), format!("  \\{}", name(cols - 3))],
+            [format!("{model} · C"), format!("  :\\{}", name(cols - 4))],
+            [format!("{model} · C:\\"), format!("  {}", name(cols - 2))],
+            [long.clone(), format!("  C:\\{}", name(cols - 5))],
+            [format!("{model} · ~/"), format!("  {}", name(cols - 2))],
+            [format!("{model} · /"), format!("  {}", name(cols - 2))],
+            [long.clone(), format!("  ~/{}", name(cols - 4))],
+            [long.clone(), format!("  /{}", name(cols - 3))],
+        ];
+        // The footer's last row as recorded at 40 columns, as Codex draws it wider, and without it.
+        let hints = [
+            Some("  ← for agents ⚠ 1 warning · f2 to view"),
+            Some("  ← for agents · ? for shortcuts"),
+            None,
+        ];
+        for [first, second] in &wraps {
+            for hint in hints {
+                let mut footer = vec![first.as_str(), second.as_str()];
+                footer.extend(hint);
+                let empty = read_box_for_typing(&rule.input, &screen(cols, "", &footer), true);
+                let (info, draft) = read_draft(&rule.input, &screen(cols, "hello", &footer));
+                if empty.info.state != InputState::Usable
+                    || info.state != InputState::Draft
+                    || draft.as_deref() != Some("hello")
+                {
+                    wrong.push(format!(
+                        "{cols} {footer:?}: empty {} ({}), typed {} {draft:?}",
+                        empty.info.state.as_str(),
+                        empty.info.evidence,
+                        info.state.as_str()
+                    ));
+                }
+            }
+        }
+        // Made, not recorded: text under the input that has a dot but is no footer.
+        for text in [
+            &["  Choose red · green"][..],
+            &["  3 files changed · Review them"],
+            &["  Pick a color ·", "done", "done"],
+            &["Pick a color ·"],
+        ] {
+            let read = read_box_for_typing(&rule.input, &screen(cols, "", text), true);
+            if read.info.state != InputState::Unknown {
+                wrong.push(format!("{cols} {text:?}: {}", read.info.state.as_str()));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} footers read wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 #[test]
 fn a_scrolled_prompt_reads_the_caret_on_a_blank_final_row() {
     let rule = find("codex").unwrap().unwrap();

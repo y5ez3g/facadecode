@@ -234,6 +234,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     in the 120-column recording. The extra-thought menu matches its complete
     `Giving this request a little extra thought` title and `Dismiss and keep waiting` option
     across both terminal wrapping and continuation rows.
+    The model line is the footer row where ` · ` leads from the model to the folder. In a narrow
+    window Codex wraps the footer, and that row can end anywhere after the dot, also right at it,
+    after a drive letter or after the letter's colon, with the folder on the next row.
     A wrapped footer can end with a shortcuts row that may include aligned status, the
     `tab to queue message` hint, or a standalone warning count ending in `f2 to view` with at least
     20 leading spaces. When a draft hides the hint, a colored model label identifies the
