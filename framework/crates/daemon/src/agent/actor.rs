@@ -1979,6 +1979,7 @@ impl Actor {
             confirmed_at,
             until,
             after_interaction,
+            hint_counts,
             ..
         } = submitting;
         if let Some(cleared) = *cleared_at {
@@ -2010,12 +2011,10 @@ impl Actor {
             && typist.delivery_batch().is_some()
         {
             *over = typist.shows_whole_paste(&frame).then(|| Box::new(frame));
-        } else if over.as_deref().is_some_and(|draft| {
-            // A CLI may show its hint where the input is empty. After an Enter over Facade's own
-            // paste only the empty input counts, so a message settles as before (MSG-35).
-            Submitting::is_taken(&frame)
-                || !typist.shows_whole_paste(draft) && typist.shows_submission_hint(&frame)
-        }) {
+        } else if over.is_some()
+            && (Submitting::is_taken(&frame)
+                || *hint_counts && typist.shows_submission_hint(&frame))
+        {
             *cleared_at = empty_at;
         }
     }
@@ -4100,8 +4099,10 @@ impl Actor {
             let over = over.filter(|reading| reading.draft.is_some());
             if over.is_some() || self.typist.pasting() {
                 self.terminal.observe_output_after(through);
-                self.submitting
-                    .push_back(Submitting::sent(over, held.pastes, through));
+                let mut submission = Submitting::sent(over, held.pastes, through);
+                // With a message in the input, only the empty input counts (MSG-35).
+                submission.hint_counts = !self.typist.occupies_input();
+                self.submitting.push_back(submission);
             }
         }
         true
