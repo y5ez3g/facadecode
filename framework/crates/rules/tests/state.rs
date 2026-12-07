@@ -120,9 +120,10 @@ fn muse_s_answer_taller_than_the_screen_reads_idle_once_its_working_line_goes() 
 /// Muse Code 1.4.25 on Windows, recorded at 120 by 30 and at 40 by 40 while it worked: right under
 /// its working line it hangs a detail row that starts with `└`, for a hook that runs, a running
 /// command's hint, or the start of the command's output with indented rows under it. Each reads as
-/// working. Made from those rows, not recorded: a command's result row reads as nothing, with or
-/// without its output under it and with a working line left above it, and an answer that quotes a
-/// working line over a `└` row reads as idle.
+/// working. Made from those rows, not recorded: the working line right over a `└` row reads as
+/// working, and with a blank row between them as nothing; a command's result row reads as nothing,
+/// with or without its output under it and with a working line left above it; and an answer that
+/// quotes a working line over a `└` row reads as idle.
 #[test]
 fn muse_s_working_line_reads_over_the_detail_row_under_it() {
     let rule = find("muse").unwrap().unwrap();
@@ -157,6 +158,13 @@ fn muse_s_working_line_reads_over_the_detail_row_under_it() {
         );
         read_state(rule, &screen.view())
     };
+    let working = "◇ Working (6s · esc to interrupt)";
+    let hook = "└ Hooks running · Stop · 0s";
+    assert_eq!(
+        read(&format!("{working}\r\n{hook}")),
+        Some(ScreenState::Working)
+    );
+    assert_eq!(read(&format!("{working}\r\n\r\n{hook}")), None);
     let thinking = "◇ Thinking (6s · esc to interrupt)";
     let ran = "◆ Ran command · Print each addition step · ✓ · 1.1s · ctrl+o";
     let output = "└ … +40 lines\r\n  step 41 : 1517\r\n  step 42 : 1554";
