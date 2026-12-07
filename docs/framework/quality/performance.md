@@ -301,6 +301,129 @@ not data the daemon keeps. The test CLI drawn as Claude Code ran Claude Code's r
 every seat. Idle processes of a separate Facade 0.0.3 installation shared the VM during that comparison and used about
 5 seconds of CPU in all.
 
+### Agents each machine carries in 0.0.5
+
+FW-264 in the [0.0.5 change register](../changes/0.0.5.md#fw-264--find-each-machines-agent-limit-with-agent-relays)
+finds each machine's agent limit. Each machine runs the flower suite at rising numbers of seats, in equal shares of
+four CLIs with deepseek-v4.1-flash-1017 behind the suite's gateway, until a stop line or the highest step. One run was
+made at each level.
+
+#### Linux VM
+
+On 2026-12-06 the US VM ran 175, 200 and 225 seats, each passing 12 flowers for 180 seconds. The VM has 6 vCPUs (Intel
+Xeon at 2.80 GHz) and 32 GB of memory, 32,089 MiB of it usable, with no swap, on Ubuntu 24.04.5. The programs were the
+Linux x64 package of `b6c4f1d59`, from Extension checks run 47726206420, with Claude Code 2.1.335, Codex 0.172.0,
+OpenCode 2.2.0 and Pi 1.6.1. The package lacks three changes of the release: FW-310 and FW-311, which read Muse Code's
+and Grok Build's screens through fields that only their rules set, and FW-312, which changes typing on Windows only.
+None of them touches these four CLIs on Linux. The suite was built from `42e85785f`, which differs from `b6c4f1d59` only
+in Copilot's rule and its tests. Between levels the run's files were copied off the VM and each seat's Codex temporary
+folder, which holds its plugin downloads, was deleted; each level began with at least 22,639 MiB free on the disk.
+Memory figures are PSS.
+
+| Seats | Result | All ready | Messages in the load | Handoff p50 / p95 / max | Host CPU in the load, median / peak | Lowest memory available in a sample | Model calls forwarded |
+| ---: | --- | ---: | --- | --- | --- | ---: | ---: |
+| 175 | complete | 131.6 s | 645 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.06 / 0.27 / 0.74 s | 59.4% / 75.9% | 5,886 MiB | 1,681 |
+| 200 | inconclusive: the flowers kept moving for 39% of the load, below the 80% line | 153.9 s | 167 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.10 / 0.20 / 0.24 s | 28.5% / 58.8% | 3,560 MiB | 913 |
+| 225 | stopped at the memory line in the opening | 183.1 s | none: no load | none | none | 859 MiB | 640 |
+
+No seat of any level was in Error before it was ready, and no model call met a 429.
+
+At 200 seats the provider stopped answering one OpenCode seat. From 4.5 seconds into the load, each of that seat's four
+model calls waited the gateway's 40 seconds without a response and ended as a transport error, and the seat began the
+next 1.9 to 6.9 seconds later. 10 of the 12 flowers were delivered to it during the load, each within a second of its
+send, and it passed none of them on. They stayed there until the load ended: 61% of the flowers' time in the load. Why
+the provider did not answer that seat was not established. The host's CPU was not full: in the load it was busy 28.5% at
+the median and 58.8% at the peak, against 59.4% and 75.9% at 175 seats. Facade Framework's handoff was not slow: 0.10
+seconds at the median and 0.24 at most. Where the flowers did move, a seat kept a flower 4.3 seconds at the median
+before passing it on, and its model calls in that time took 3.9 seconds at the median; at 175 seats, 2.8 and 2.4.
+
+At 225 seats the memory ran out in the opening, the first turn of every seat, with the host's CPU 98.5% busy from the
+start's last sample to the stop's. In the stop's sample, taken 3.6 seconds after the memory guard fired with every CLI
+process still running, the CLIs held 29,678 MiB of the VM's 32,089: OpenCode 14,115 MiB over 56 seats, about 252 a
+seat; Claude Code 9,027 over 57, about 158; Pi 4,298 over 56, about 77; and Codex 2,238 over 56, about 40. Facade
+Framework held 175 MiB: the daemon 100, the keeper 2 and the 225 MCP relays 73. In the start's last sample the CLIs held
+25,744 MiB and Facade Framework 153, so the opening added 3,934 MiB to the CLIs and 21 MiB to Facade Framework. The
+limit is the CLIs' memory, not Facade Framework's.
+
+The memory guard's line is 3,072 MiB available, and it fired at 862 MiB. The guard and the 5-second samples run between
+the suite's steps, in each round of the start's watch and each pass of the opening's polling, and the guard records no
+reading of its own. The opening's first step gives every seat its opening message and waits until each is delivered;
+nothing is checked inside it. At 225 seats the sends of that step ran for 78.6 seconds, and the guard's first check
+after it, 94.1 seconds after the first send, found 862 MiB. The last recorded reading before it is the start's last
+sample, 5,328 MiB available, taken 0.8 seconds before the first send. The line was crossed some time in the 95 seconds
+between; when is not recorded. At 175 and 200 seats the opening's first sample came 62.0 and 79.5 seconds after its
+first send. The stop that followed was accepted in 0.33 seconds; the last seat's process ended 13.9 seconds into it and
+Facade Framework's services 43.9 seconds into it, with none ended by force.
+
+This VM's limit: 175 seats ran to the end, 200 was inconclusive, and at 225 the memory ran out.
+
+#### Windows desktop
+
+On 2026-12-06 a Windows 11 desktop (build 26300) with 16 logical processors (AMD family 23, model 96) and 40,829 MiB of
+memory ran 25, 50 and 75 seats, passing 2, 5 and 7 flowers for 180 seconds, and 75 seats a second time on a later
+package. The programs were the Windows x64 package of `b6c4f1d59`, from Extension checks run 47726206420, with Claude
+Code 2.1.337, Codex 0.174.0, OpenCode 2.2.4 and Pi 1.4.0; the second run at 75 seats used the package of `6b4672f5f`,
+from run 47742629265. The package of `b6c4f1d59` lacks FW-310 and FW-311, which read Muse Code's and Grok Build's
+screens through fields that only their rules set, and FW-312, which changes how a message that ends in a line break is
+typed on Windows. No seat ran either of those two CLIs, and no message of these runs held a line break, so none of the
+three changes touches them. The suite was built from `b6c4f1d59` by Framework checks run 47726203319 and ran with both
+packages. Memory figures are private working sets.
+
+| Seats | Package | Result | All ready | Messages in the load | Handoff p50 / p95 / max | Host CPU in the load, median / peak | Lowest memory available in a sample | Model calls forwarded |
+| ---: | --- | --- | ---: | --- | --- | --- | ---: | ---: |
+| 25 | `b6c4f1d59` | complete | 13.3 s | 150 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.08 / 0.20 / 0.22 s | 6.0% / 34.9% | 27,886 MiB | 373 |
+| 50 | `b6c4f1d59` | complete: the flowers kept moving for 82% of the load | 35.9 s | 282 confirmed; none lost, unconfirmed, misdelivered or doubled | 0.08 / 0.20 / 0.21 s | 11.0% / 17.8% | 21,954 MiB | 698 |
+| 75 | `b6c4f1d59` | failed in the opening: three Codex openings typed, never submitted | 54.0 s | none: no load | none | none | 17,817 MiB | 212 |
+| 75 | `6b4672f5f` | failed in the opening: four Codex openings typed, never submitted | 53.5 s | none: no load | none | none | 16,919 MiB | 216 |
+
+No model call met a 429. Codex seats went into Error before they were ready, each because its CLI's activity could not
+be determined within 30 seconds of its start, and each was ready later: none at 25 seats, one at 50, and 15 and 14 of
+the 19 Codex seats in the two runs at 75.
+
+The suite could not check the CLIs' own sessions on Windows. It compares each session store's canonical path, which
+Windows gives with a `\\?\` prefix, with the test stage's plain path, so every store looked outside the stage and every
+message's session check came out unknown. The counts above are Facade Framework's records, in which each confirmed
+message was seen submitted on its seat's screen.
+
+At 50 seats one of the five flowers stopped at a Codex seat 16 seconds into the load. A second flower reached that seat
+4.1 seconds after the first, while Codex was still working on the first. Facade Framework typed it and pressed Enter, as
+it does for every message ([open question 21](../spec/messaging.md#inconsistencies-and-open-questions)). Codex showed it
+as a message to be submitted after its next tool call, closed its open model call 45 milliseconds after the Enter, and
+its next turn passed on only the second flower. The first stayed in that seat's conversation for the last 164 seconds of
+the load. The flowers kept moving for 82% of the load, above the 80% line.
+
+At 75 seats both runs failed in the opening, the first turn of every seat. All 75 seats were ready after 54.0 and 53.5
+seconds, but Facade Framework never submitted the opening message of three Codex seats in the first run and of four in
+the second. It typed each message in full. On Windows, Codex takes a message as key presses and Enter waits for the end
+of the paste, which ends with the one space added after the message's last visible character (MSG-33); the typist
+presses Enter once the message's own draft has shown unchanged for the CLI's settle time (MSG-34). For these seats it
+never saw that end drawn after the write: the host was busy, Codex's synchronized updates often stayed open for 150 ms,
+the daemon then ended them (TERM-57), and that cleared what they had drawn. Each send failed as unconfirmed about 29
+seconds after it was sent, with the whole message in the input box. In the 40.8 and 48.8 seconds before each stop's
+sample the host's CPU was 96.3% and 91.6% busy. The messages held no line break, and the later package failed the same
+way, so FW-312 does not account for it. FW-313 follows up these openings, and FW-314 the Codex seats in Error before
+they were ready. A defect of Facade Framework is not a limit of the machine, so these runs set no limit.
+
+Facade Framework's processes held at most 86.5 MiB at 50 seats, all of them together; the daemon's own peak was 42.8
+MiB, the keeper's 1.0 and the 50 MCP relays' 43.1. On this machine the commit charge, the memory Windows has promised to
+all processes, nears its limit before the memory available nears the suite's line. The limit, the physical memory and
+the page file together, was 43,389 MiB all evening. The commit charge peaked at 18,681 MiB at 25 seats and 29,091 at 50,
+and at 38,003 and 38,351 in the two runs at 75, 88% of the limit in the second run's opening. Both readings at 75 seats
+are the stop's sample, taken in the opening; those runs have no readings from a load. Between 25 and 50 seats the commit
+charge rose about 416 MiB a seat, while the lowest memory available fell about 237 MiB a seat, from 27,886 to 21,954
+MiB. The suite's memory line watches only the memory available. The machine is the owner's desktop, signed in at its
+console throughout, and both measures count all of its programs, not the seats alone; the rates per seat are differences
+between two levels, which cancel most of that background but not necessarily all of it.
+
+Two estimates follow from those rates; neither was measured, and neither is this machine's limit. From the 38,351 MiB of
+the second run at 75 seats, at about 416 MiB a seat, the commit charge would reach its limit near 87 seats. From the
+21,954 MiB available at 50 seats, at about 237 MiB a seat, the memory available would reach the 3,072 MiB line near 130
+seats. Whether Windows manages this machine's page file and would enlarge it was not checked: if it would, the limit
+would rise and the first estimate is low; if not, it stands.
+
+This machine carries at least 50 seats: 50 ran to the end without reaching a line, and both runs at 75 seats stopped on
+a defect before the load.
+
 ### SQLite writes during local delivery
 
 A successful local delivery writes four times. Each transaction records facts the daemon knows
