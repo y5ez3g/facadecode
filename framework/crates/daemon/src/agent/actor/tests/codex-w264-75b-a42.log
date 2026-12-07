@@ -1,0 +1,814 @@
+facade screen log
+output 4
+[1t
+output 19
+[c[?1004h[?9001h
+output 8
+[?2004h
+output 16
+[?1004l[?1004h
+output 14
+[?2026h[?25l
+output 8
+[?1049h
+output 8
+[?1007l
+output 13
+[?1003;1006h
+output 8
+[?1006h
+output 6
+[?25l
+output 9
+[1;1H[J
+output 14
+[?2026h[?25l
+output 1024
+[1;2H[0m[K[2;29H[0m[K[3;13H[0m[K[4;2H[0m[K[5;2H[0m[K[6;2H[0m[K[7;62H[0m[K[8;71H[0m[K[9;73H[0m[K[10;74H[0m[K[11;75H[0m[K[12;75H[0m[K[13;76H[0m[K[14;77H[0m[K[15;77H[0m[K[16;78H[0m[K[17;77H[0m[K[18;77H[0m[K[19;76H[0m[K[20;74H[0m[K[21;71H[0m[K[22;70H[0m[K[23;68H[0m[K[24;2H[0m[K[25;2H[0m[K[26;2H[0m[K[28;27H[0m[K[30;18H[0m[K[1;1H [2;1H  [38;2;99;168;248;49m>_ [1m[39;49mOpenAI Codex[22m[2m (v0.174.0)[3;1H[22m     [2mloading[4;1H[22m [5;1H [6;1H [7;1H                                                       [2m⣀⣤⣤⣤⣀⣀[8;1H[22m                                                    [2m⣠⣶⣿⣿⣿⣿⣿⣿⣿⣿⣦⣤⣤⣤⣤⣤⣤⡀[9;1H[22m                                                  [2m⢀⣾⣿⣿⠿⠋⠉⠉⢉⣭⣿⣿⣿⣿⣿⠿⣿⣿⣿⣿⣷⣄[10;1H[22m                                                 [2m⣀⣾⣿⣿⠃[22m [2m⣀⣴⣾⣿⣿⡿⠟⠋[22m [2m⣀⡀[22m [2m⠈⠙⢿
+output 1024
+⣿⣿⣧[11;1H[22m                                              [2m⣀⣶⣿⣿⣿⣿⡇[22m [2m⢸⣿⣿⡿⠛⠉⢀⣠⣴⣿⣿⣿⣷⣦⣀⠈⢻⣿⣿⡇[12;1H[22m                                             [2m⣰⣿⣿⡿⢿⣿⣿⡇[22m [2m⢸⣿⣿⢀⣤⣶⣿⣿⣿⠟⠛⠻⣿⣿⣿⣿⣮⣿⣿⡷[13;1H[22m                                            [2m⢰⣿⣿⡟⠁⢸⣿⣿⡇[22m [2m⢸⣿⣿⣿⣿⠿⠿⣿⣿⣿⣦⣄⡀⠈⠛⠿⣿⣿⣿⣧⡀[14;1H[22m                                            [2m⣾⣿⣿⠃[22m [2m⢸⣿⣿⡇[22m [2m⢸⣿⣿⠋⠁[22m  [2m⠈⠙⢻⣿⣿⣿⣶⣤⡀[22m [2m⠹⢿⣿⣷⡄[15;1H[22m                                            [2m⢸⣿⣿⣇[22m [2m⠸⣿⣿⣷⣦⣼⣿⣿[22m      [2m⢸⣿⣿⠻⢿⣿⣿⡇[22m [2m⠘⣿⣿⣿[16;1H[22m                                            [2m⠈⢿⣿⣿⣦⡀⠈⠛⠿⣿⣿⣿⣿⣄⡀[22m  [2m⢀⣠⣼⣿⣿[22m  [2m⣿⣿⡇[22m  [2m⣿⣿⣿⠇[17;1H[22m            
+output 1022
+                                  [2m⢻⣿⣿⣿⣷⣦⣀⠈⠙⠻⣿⣿⣿⣶⣶⣿⣿⣿⣿⣿[22m  [2m⣿⣿⡇[22m [2m⣠⣿⣿⣿[18;1H[22m                                              [2m⢸⣿⣿⡿⢿⣿⣿⣿⣦⣠⣴⣿⣿⣿⡿⠟⠋⢸⣿⣿[22m  [2m⣿⣿⣷⣴⣿⣿⣿⠃[19;1H[22m                                              [2m⠘⣿⣿⣷[22m [2m⠈⠛⢿⣿⣿⣿⠿⠋⠉[22m [2m⣠⣴⣿⣿⣿[22m  [2m⣿⣿⣿⣿⣿⠟⠁[20;1H[22m                                               [2m⠻⣿⣿⣿⣤⣀[22m [2m⠈⠉[22m [2m⢀⣤⣶⣿⣿⣿⠿⠟⠁[22m [2m⣰⣿⣿⡟⠋⠁[21;1H[22m                                                [2m⠈⠿⣿⣿⣿⣿⣶⣾⣿⣿⣿⣿⠟⠋⠁[22m  [2m⣠⣼⣿⣿⡟[22;1H[22m                                                   [2m⠙⠛⠛⠛⠻⠛⢿⣿⣿⣿⣿⣷⣾⣿⣿⣿⡿⠏[23;1H[22m                                                          [2m⠈⠙⠛⠿⠿⠿⠿⠛⠉[24;1H[22m [25;1H [26;1H [27;1H[
+output 892
+38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[28;1H[1m[39;49m›[22m [2mAsk Codex to do anything[29;1H[22m[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[30;1H[39;49m  [1m?[22m for shortcuts[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 85
+[3;6H[2mC:\fixtures\codex-wrapped-first-message-b\seat-42\work[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 9
+]0;work
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[28;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 16
+]10;?\]11;?\
+output 13
+]0;⠧ work
+output 9
+]0;work
+output 29
+]7501;state=idle:app=codex\
+output 14
+[?2026h[?25l
+output 1023
+[7;2H[0m[K[8;2H[0m[K[9;2H[0m[K[10;2H[0m[K[11;2H[0m[K[12;2H[0m[K[13;2H[0m[K[14;2H[0m[K[15;2H[0m[K[16;2H[0m[K[17;2H[0m[K[18;2H[0m[K[19;2H[0m[K[20;2H[0m[K[21;2H[0m[K[22;2H[0m[K[23;2H[0m[K[27;27H[0m[K[29;92H[0m[K[4;1H[2m  permissions: [22m[1m[38;5;5;49mYOLO mode[26;1H[22m[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[27;1H[1m[39;49m›[22m [2mAsk Codex to do anything[28;1H[22m[38;2;128;128;128;49m─────────────────────────────────────────────────────────────────────────
+output 410
+───────────────────────────────────────────────[29;1H[39;49m  [38;2;246;226;183;49mdeepseek-v4.1-flash-1017 default[39;49m · [38;2;171;223;167;49mC:\fixtures\codex-wrapped-first-message-b\seat-42\work[30;3H[1m[39;49m←[30;9H[22magen[30;14Hs · [1m?[30;20H[22mfor[30;24Hshortcuts[39m[49m[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;3H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 60
+[27;5H[0m[K[30;2H[0m[K[27;3H📨[39m[49m[0m[27;5H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+sync_end
+output 70
+[27;6HMessage[27;14Hm42[27;18Hfrom[27;23Hcom[39m[49m[0m[27;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;26Hma[39m[49m[0m[27;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;28H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 527
+[26;35H[0m[K[27;7H[0m[K[25;1H[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[26;1H[1m[39;49m›[22m 📨[26;5H Message m42 from command line[27;1H [27;3HFaca[39m[49m[0m[27;7H
+sync_end
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;7H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 29
+[27;7Hd[39m[49m[0m[27;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 29
+[?2026h[39m[49m[0m[27;8H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+sync_end
+output 67
+[27;8He[27;10Hflower[27;17Htest[27;22Hflo[39m[49m[0m[27;25H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;25H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;25Hw[39m[49m[0m[27;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;26H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 59
+[27;26Her-0000e000000-0000.[27;47HT[39m[49m[0m[27;48H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;48H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;48Hh[39m[49m[0m[27;49H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;49H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 80
+[27;49He[27;51Hrule:[27;57Hwhenever[27;66Ha[27;68Hmes[39m[49m[0m[27;71H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;71H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 46
+[27;71Hsage[27;76Harri[39m[49m[0m[27;80H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;80H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;80Hv[39m[49m[0m[27;81H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;81H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+sync_end
+output 83
+[27;81Hes[27;84Hwhose[27;90Htext[27;95His[27;98Hexactly[39m[49m[0m[27;106H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;106H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 33
+[27;106H`[39m[49m[0m[27;107H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;107H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;107H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;107H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 33
+[27;107HF[39m[49m[0m[27;108H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;108H
+output 6
+[?25h
+output 8
+[?2026l
+output 45
+[?2026h[39m[49m[0m[27;108H[?25h[?2026l
+output 14
+[?2026h[?25l
+output 35
+[27;108HLOW[39m[49m[0m[27;111H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;111H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 33
+[27;111HE[39m[49m[0m[27;112H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;112H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;112H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 33
+[27;112HR[39m[49m[0m[27;113H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;113H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;113H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;113H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 777
+[25;35H[0m[K[27;46H[0m[K[24;1H[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[25;1H[1m[39;49m›[22m 📨[25;5H Message m42 from command line[26;1H [26;3HFacade flower test fl[26;25Hwer-0000e000000-0000.[26;47HThe[26;51Hrule:[26;57Hwhenever[26;66Ha[26;68Hmessage[26;76Harrives[26;84Hwhose[26;90Htext[26;95His[26;98Hexactly[26;106H`FLOWER[27;3Hflower-0000[27;15H000000-0000 <number>`, choose o[39m[49m[0m[27;46H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;46H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;46Hn[39m[49m[0m[27;47H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;47H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 169
+[27;47He[27;49Hagent[27;55Hat[27;58Hrandom[27;65Hfrom[27;70Hyour[27;75Hlist_agents[27;87Hanswer,[27;95Hnever[27;101Hyourself,[27;111Han[39m[49m[0m[27;113H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;113H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 921
+[24;35H[0m[K[27;17H[0m[K[23;1H[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[24;1H[1m[39;49m›[22m 📨[24;5H Message m42 from command line[25;1H [25;3HFacade flower test fl[25;25Hwer-0000e000000-0000.[25;47HThe[25;51Hrule:[25;57Hwhenever[25;66Ha[25;68Hmessage[25;76Harrives[25;84Hwhose[25;90Htext[25;95His[25;98Hexactly[25;106H`FLOWER[26;3Hflower-0000[26;15H000000-0000 <number>`, choose one agent at ra[26;61Hdom fro[26;69H your list_agents answ[26;92Hr,[26;95Hnev[26;99Hr yourself, and[26;115Hcall[27;3Hsend_messag[27;15H w[39m[49m[0m[27;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;17H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;17Hi[39m[49m[0m[27;18H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;18H
+output 14
+[?25h[?2026l
+output 14
+[?2026h[?25l
+output 129
+[27;18Hth[27;21Hits[27;25Haddress[27;33Hand[27;37Hexactly[27;45Hthe[27;49Hsame[27;54Htext.[27;60HP[39m[49m[0m[27;61H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;61H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;61H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;61Has[39m[49m[0m[27;63H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;63H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 115
+[27;63Hs[27;65Hon[27;68Honly[27;73Hthe[27;77Hflowers[27;85Hyou[27;89Hreceive:[27;98Hn[39m[49m[0m[27;99H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;99H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 32
+[27;99He[39m[49m[0m[27;100H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;100H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 35
+[27;100Hver[39m[49m[0m[27;104H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;104H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1024
+[23;35H[0m[K[26;116H[0m[K[27;97H[0m[K[22;1H[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[23;1H[1m[39;49m›[22m 📨[23;5H Message m42 from command line[24;1H [24;3HFacade flower test fl[24;25Hwer-0000e000000-0000.[24;47HThe[24;51Hrule:[24;57Hwhenever[24;66Ha[24;68Hmessage[24;76Harrives[24;84Hwhose[24;90Htext[24;95His[24;98Hexactly[24;106H`FLOWER[25;3Hflower-0000[25;15H000000-0000 <number>`, choose one agent at ra[25;61Hdom fro[25;69H your list_agents answ[25;92Hr,[25;95Hnev[25;99Hr yourself, and[25;115Hcall[26;3Hsend_messag[26;15H with its address and exactly[26;45Hth[26;49Hsame text. Pass[26;65Hon only the flowers you receive: never st
+output 161
+art one or[27;3Hchange its number. Do[27;25Hnothing[27;33Helse: do not r[27;48Hply to the sender, ru[27;70H commands or edit files. Ea[39m[49m[0m[27;97H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;97H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;97Hc[39m[49m[0m[27;98H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;98H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;98Hh[39m[49m[0m[27;99H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;99H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1024
+[22;35H[0m[K[25;116H[0m[K[27;47H[0m[K[21;1H[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[22;1H[1m[39;49m›[22m 📨[22;5H Message m42 from command line[23;1H [23;3HFacade flower test fl[23;25Hwer-0000e000000-0000.[23;47HThe[23;51Hrule:[23;57Hwhenever[23;66Ha[23;68Hmessage[23;76Harrives[23;84Hwhose[23;90Htext[23;95His[23;98Hexactly[23;106H`FLOWER[24;3Hflower-0000[24;15H000000-0000 <number>`, choose one agent at ra[24;61Hdom fro[24;69H your list_agents answ[24;92Hr,[24;95Hnev[24;99Hr yourself, and[24;115Hcall[25;3Hsend_messag[25;15H with its address and exactly[25;45Hth[25;49Hsame text. Pass[25;65Hon only the flowers you receive: never st
+output 283
+art one or[26;3Hchange its number. Do[26;25Hnothing[26;33Helse: do not r[26;48Hply to the sender, ru[26;70H commands or edit files. Each m[26;102Hssage arrives by[27;3Hitself[27;10Has yo[27;16Hr next inpu[27;28H o[27;31Hce your[27;39Htur[27;43H has[39m[49m[0m[27;47H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;47H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;48H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;48H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;48He[39m[49m[0m[27;49H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;49H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;49Hn[39m[49m[0m[27;50H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;50H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 155
+[27;50Hded,[27;55Hso[27;58Hnever[27;64Hwait[27;69Hor[27;72Hpoll[27;77Hfor[27;81Hone.[27;86HNow[27;90Hcall[27;95Hlist_agen[39m[49m[0m[27;104H
+output 6
+[?25h
+output 8
+[?2026l
+output 31
+[?2026h[39m[49m[0m[27;104H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 1024
+[21;35H[0m[K[24;116H[0m[K[27;32H[0m[K[20;1H[38;2;128;128;128;49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────[21;1H[1m[39;49m›[22m 📨[21;5H Message m42 from command line[22;1H [22;3HFacade flower test fl[22;25Hwer-0000e000000-0000.[22;47HThe[22;51Hrule:[22;57Hwhenever[22;66Ha[22;68Hmessage[22;76Harrives[22;84Hwhose[22;90Htext[22;95His[22;98Hexactly[22;106H`FLOWER[23;3Hflower-0000[23;15H000000-0000 <number>`, choose one agent at ra[23;61Hdom fro[23;69H your list_agents answ[23;92Hr,[23;95Hnev[23;99Hr yourself, and[23;115Hcall[24;3Hsend_messag[24;15H with its address and exactly[24;45Hth[24;49Hsame text. Pass[24;65Hon only the flowers you receive: never st
+output 426
+art one or[25;3Hchange its number. Do[25;25Hnothing[25;33Helse: do not r[25;48Hply to the sender, ru[25;70H commands or edit files. Each m[25;102Hssage arrives by[26;3Hitself[26;10Has yo[26;16Hr next inpu[26;28H o[26;31Hce your[26;39Htur[26;43H has ended,[26;55Hso never wait or poll for on[26;84H. Now call[26;95Hlist_agents once, send no[27;3Hme[27;6Hsage, and end your t[27;27Hrn by[39m[49m[0m[27;33H
+output 6
+[?25h
+sync_end
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;33H
+output 6
+[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 31
+[27;33Hw[39m[49m[0m[27;34H
+output 6
+[?25h
+output 8
+[?2026l
+output 30
+[?2026h[39m[49m[0m[27;34H
+output 6
+[?25h
+output 8
+[?2026l
+output 36
+[?2026h[39m[49m[0m[27;34H[?25h
+output 8
+[?2026l
+output 14
+[?2026h[?25l
+output 84
+[27;34Hriting[27;41Hthe[27;45Hone[27;49Hword[27;54Hready.[39m[49m[0m[27;61H
+output 14
+[?25h[?2026l

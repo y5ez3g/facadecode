@@ -584,6 +584,11 @@ struct DraftCheck {
     /// How long keys wait for the paste at most.
     hold_until: Instant,
     reveal: PasteReveal,
+    /// The most bytes from the paste's start that a reading showed typed, once one showed some
+    /// (MSG-55).
+    typed: Option<usize>,
+    /// The latest its deadline may move to: a longest send's time after the paste began (MSG-55).
+    latest: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -665,8 +670,8 @@ impl PasteDraft {
 }
 
 impl DraftCheck {
-    /// The check of a paste of `text`, which keys wait for until `hold_until`.
-    fn new(text: String, hold_until: Instant, can_reveal: bool) -> Self {
+    /// The check of a paste of `text` begun at `began`, which keys wait for until `hold_until`.
+    fn new(text: String, began: Instant, hold_until: Instant, can_reveal: bool) -> Self {
         Self {
             paste: PasteDraft { text },
             previous: None,
@@ -683,6 +688,8 @@ impl DraftCheck {
             } else {
                 PasteReveal::Unavailable
             },
+            typed: None,
+            latest: began + crate::delivery_ceiling(),
         }
     }
 
@@ -1007,6 +1014,28 @@ impl Batch {
 
     fn deadline(&self) -> Option<Instant> {
         self.messages.iter().map(|m| m.deadline).min()
+    }
+
+    /// MSG-55: where `reading` shows more of the paste typed than every reading before, and one of
+    /// those showed some, moves each message's deadline on to a delivery's time after `now`, never
+    /// earlier and at most to the paste's latest. Returns the deadline where one moved.
+    fn note_progress(&mut self, reading: &BoxReading, now: Instant) -> Option<Instant> {
+        let typed = reading.typed_paste_len(&self.draft.paste.text)?;
+        let before = self.draft.typed;
+        if typed == 0 || before.is_some_and(|before| typed <= before) {
+            return None;
+        }
+        self.draft.typed = Some(typed);
+        before?;
+        let until = (now + crate::delivery_limit()).min(self.draft.latest);
+        let mut moved = None;
+        for message in &mut self.messages {
+            if message.deadline < until {
+                message.deadline = until;
+                moved = Some(until);
+            }
+        }
+        moved
     }
 
     fn held(&self, console: Option<ConsoleTyping>) -> usize {
@@ -1616,8 +1645,9 @@ impl Typist {
                     text.truncate(without_final_breaks(&text).len());
                 }
                 self.read_settle_overrides();
-                let hold_until = self.holds_keys_until(Instant::now(), &text);
-                let mut draft = DraftCheck::new(text, hold_until, false);
+                let began = Instant::now();
+                let hold_until = self.holds_keys_until(began, &text);
+                let mut draft = DraftCheck::new(text, began, hold_until, false);
                 draft.previous = previous_text.map(|text| PasteDraft { text });
                 draft.recovered = true;
                 let phase = if observed.is_some_and(|proof| proof.cleanup.is_some()) {
@@ -2668,7 +2698,7 @@ impl Typist {
                 // Look for the drawing after the paste. A focus report before it can move the
                 // cursor without redrawing the empty box.
                 let can_reveal = modes.bracketed_paste && rule.tab_to_expand.is_some();
-                let draft = DraftCheck::new(text, hold_until, can_reveal);
+                let draft = DraftCheck::new(text, now, hold_until, can_reveal);
                 let batch = Batch {
                     messages: vec![next],
                     draft,
@@ -2911,6 +2941,10 @@ impl Typist {
         let may_write = writes == BoxWrites::Allowed;
         let reading = &seen.current;
         let awaiting_after_interaction = seen.awaiting_after_interaction;
+        if let Some(until) = batch.note_progress(reading, now) {
+            let numbers: Vec<u64> = batch.messages.iter().map(|m| m.number).collect();
+            self.deliveries.move_deadline(&numbers, until);
+        }
         let deadline = batch.deadline().expect("started paste");
         let guarded = batch.needs_original_draft();
         let unmeasured_proven = guarded && seen.untouched_paste;
@@ -3887,7 +3921,7 @@ mod tests {
             .map(|row| format!("FW{row:04}qqqqqqqq"))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut draft = DraftCheck::new(text, Instant::now(), false);
+        let mut draft = DraftCheck::new(text, Instant::now(), Instant::now(), false);
         assert!(draft.owns_draft(&rule.paste, &reading, false));
         draft.recovered = true;
         assert!(!draft.owns_draft(&rule.paste, &reading, false));
@@ -6042,7 +6076,7 @@ mod tests {
     #[test]
     fn cleanup_counts_only_blank_rows_explained_by_written_enters() {
         let rule = facade_rules::find("muse").unwrap().unwrap();
-        let mut draft = DraftCheck::new("message".into(), Instant::now(), false);
+        let mut draft = DraftCheck::new("message".into(), Instant::now(), Instant::now(), false);
         draft.first_enter_at_text_end = true;
         draft.shown = Some("message".into());
         let mut reading = input(InputState::Draft, Some("message"));
@@ -8530,6 +8564,214 @@ mod tests {
             failed(DeliveryFailure::Timeout, TextWritten::Full, false)
         );
         assert!(!typist.busy() && typist.held_bytes() == 0);
+    }
+
+    /// A first message of 633 characters, as long as the one Codex took slowly while 75 agents
+    /// started. Like a sentence, it ends with a character that no part of it ends with.
+    fn long_message() -> String {
+        let mut text: String = (0..632)
+            .map(|i| char::from(b'a' + (i % 26) as u8))
+            .collect();
+        text.push('.');
+        text
+    }
+
+    /// The deadline the typist holds its paste to.
+    fn paste_deadline(typist: &Typist) -> Option<Instant> {
+        typist.batch.as_ref().and_then(Batch::deadline)
+    }
+
+    /// Whether the typist ended the paste at its deadline: it clears the draft, or settled it.
+    fn ended_at_deadline(typist: &Typist, post: &Messages, number: u64) -> bool {
+        let clearing = typist
+            .batch
+            .as_ref()
+            .is_some_and(|batch| matches!(batch.phase, DeliveryPhase::Clearing(_)));
+        clearing || became(post, number) != PENDING
+    }
+
+    /// Codex typing `text` as Windows console input into an empty input at `start`, due by
+    /// `deadline`. Its Enter waits for a drawing of the paste's end, so a part of the draft never gets
+    /// one.
+    fn console_pasted(
+        post: &Arc<Messages>,
+        terminal: &mut Terminal,
+        text: &str,
+        (start, deadline): (Instant, Instant),
+    ) -> (Typist, u64) {
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let mut typist = Typist::new("a1", Some(rule), Some(CONSOLE), post.delivery_handle());
+        let (typing, number) = message(post, text, deadline);
+        typist.deliver(typing);
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, start, ANY);
+        assert!(!terminal.write_all().is_empty(), "the paste");
+        terminal.step(&mut typist, start, ANY);
+        (typist, number)
+    }
+
+    /// Shows `text`'s draft growing at 25 characters a second from `start`, read every 200 ms, up to
+    /// `shown` bytes. Returns when that much showed, and every byte written meanwhile.
+    fn grow_draft(
+        typist: &mut Typist,
+        terminal: &mut Terminal,
+        text: &str,
+        start: Instant,
+        shown: usize,
+    ) -> (Instant, Vec<u8>) {
+        let (mut at, mut part, mut written) = (start, 0, Vec::new());
+        while part < shown {
+            at += Duration::from_millis(200);
+            part = shown.min(at.duration_since(start).as_millis() as usize / 40);
+            terminal.reading = input(InputState::Draft, Some(&text[..part]));
+            terminal.step(typist, at, ANY);
+            written.extend(terminal.write_all());
+        }
+        (at, written)
+    }
+
+    /// MSG-55. Codex under load takes a 633-character paste at 25 characters a second, so its whole
+    /// draft shows 25.3 s after the paste began. The message waited 4.5 s for the input, so its
+    /// deadline was 25 s after the paste. Each reading that shows more of the draft moves the
+    /// deadline on, and the whole draft gets its Enter.
+    #[test]
+    fn msg_55_a_draft_that_keeps_growing_past_its_deadline_gets_its_enter() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(25);
+        let text = long_message();
+        let (mut typist, number) = console_pasted(&post, &mut terminal, &text, (start, deadline));
+        let (whole, written) = grow_draft(&mut typist, &mut terminal, &text, start, text.len());
+        assert!(
+            whole > deadline,
+            "the whole draft shows after the first deadline"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&written),
+            "\r",
+            "the Enter over the whole draft, and nothing over a part"
+        );
+        terminal.reading = input(InputState::Usable, None);
+        terminal.step(&mut typist, whole + Duration::from_millis(100), ANY);
+        assert_eq!(became(&post, number), TYPED);
+    }
+
+    /// MSG-55. A draft that shows no more of the paste than its first reading did fails at its
+    /// deadline: redrawing the same part, a shorter part, an unread frame, or text that is not the
+    /// paste's beginning moves nothing.
+    #[test]
+    fn msg_55_a_draft_that_never_grows_fails_at_its_deadline() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + crate::delivery_limit();
+        let text = long_message();
+        let (mut typist, number) = console_pasted(&post, &mut terminal, &text, (start, deadline));
+        terminal.reading = input(InputState::Draft, Some(&text[..100]));
+        terminal.step(&mut typist, start, ANY);
+        let animation = format!("{}…", &text[..100]);
+        let readings = [
+            input(InputState::Draft, Some(&text[..100])),
+            input(InputState::Draft, Some(&text[..60])),
+            unread(),
+            input(InputState::Draft, Some(&text[100..300])),
+            input(InputState::Draft, Some(&animation)),
+        ];
+        let mut at = start;
+        for reading in readings.iter().cycle() {
+            at += Duration::from_millis(200);
+            if at >= deadline {
+                break;
+            }
+            terminal.reading = reading.clone();
+            terminal.step(&mut typist, at, ANY);
+            assert_eq!(paste_deadline(&typist), Some(deadline), "{reading:?}");
+            assert_eq!(became(&post, number), PENDING);
+        }
+        terminal.reading = input(InputState::Draft, Some(&text[..100]));
+        terminal.step(&mut typist, deadline, ANY);
+        assert!(ended_at_deadline(&typist, &post, number));
+        let written = terminal.write_all();
+        assert!(
+            !written.contains(&b'\r'),
+            "{}",
+            String::from_utf8_lossy(&written)
+        );
+    }
+
+    /// MSG-55. A draft that grows to half the paste and stops there fails a delivery's time after
+    /// it last grew, and never gets its Enter.
+    #[test]
+    fn msg_55_a_draft_that_stops_growing_fails_a_delivery_s_time_after_it_last_grew() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + crate::delivery_limit();
+        let text = long_message();
+        let (mut typist, number) = console_pasted(&post, &mut terminal, &text, (start, deadline));
+        let half = text.len() / 2;
+        let (stopped, mut written) = grow_draft(&mut typist, &mut terminal, &text, start, half);
+        let moved = stopped + crate::delivery_limit();
+        assert_eq!(paste_deadline(&typist), Some(moved));
+        let mut at = stopped;
+        while at + Duration::from_millis(200) < moved {
+            at += Duration::from_millis(200);
+            terminal.step(&mut typist, at, ANY);
+            written.extend(terminal.write_all());
+            assert_eq!(
+                became(&post, number),
+                PENDING,
+                "{:?} after it stopped",
+                at - stopped
+            );
+        }
+        assert!(
+            at > deadline,
+            "it outlasts the deadline its paste began with"
+        );
+        terminal.step(&mut typist, moved, ANY);
+        assert!(ended_at_deadline(&typist, &post, number));
+        written.extend(terminal.write_all());
+        assert!(
+            !written.contains(&b'\r'),
+            "no Enter over half a draft: {}",
+            String::from_utf8_lossy(&written)
+        );
+    }
+
+    /// MSG-55. A growing draft moves its deadline no further than a longest send's time after its
+    /// paste began, and at that deadline no Enter goes, even over a draft that first showed whole
+    /// just before it.
+    #[test]
+    fn msg_55_a_growing_draft_moves_its_deadline_no_later_than_a_longest_send() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let latest = start + crate::delivery_ceiling();
+        let deadline = latest - Duration::from_secs(10);
+        let (mut typist, number, _) = pasted(&post, &mut terminal, "hello", (start, deadline));
+        terminal.reading = input(InputState::Draft, Some(""));
+        terminal.step(&mut typist, deadline - Duration::from_secs(3), ANY);
+        terminal.reading = input(InputState::Draft, Some("he"));
+        terminal.step(&mut typist, deadline - Duration::from_secs(2), ANY);
+        assert_eq!(
+            paste_deadline(&typist),
+            Some(deadline),
+            "its first part moves nothing, after an empty draft too"
+        );
+        terminal.reading = input(InputState::Draft, Some("hell"));
+        terminal.step(&mut typist, deadline - Duration::from_secs(1), ANY);
+        assert_eq!(paste_deadline(&typist), Some(latest));
+        terminal.reading = input(InputState::Draft, Some("hello"));
+        assert_eq!(
+            terminal.step(&mut typist, latest - Duration::from_millis(10), ANY),
+            Some(latest),
+            "it wakes at the latest deadline"
+        );
+        terminal.step(&mut typist, latest, ANY);
+        assert!(ended_at_deadline(&typist, &post, number));
+        assert!(!terminal.write_all().contains(&b'\r'));
     }
 
     /// A paste the terminal has not taken by the deadline, as a CLI that reads no input leaves it,

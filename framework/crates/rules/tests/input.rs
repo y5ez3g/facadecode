@@ -4674,3 +4674,43 @@ fn codex_on_windows_folds_a_message_typed_key_by_key_after_its_first_character()
         );
     }
 }
+
+/// MSG-55: a reading tells how many bytes from a paste's start its draft shows typed, reading the
+/// CLI's own row wraps, and nothing for a draft that shows anything else, starts below its first
+/// row, or is no draft.
+#[test]
+fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
+    let text = "first second third";
+    let reading = |state, draft: &str, hidden| {
+        let mut reading = facade_rules::BoxReading::new(
+            facade_base::model::terminal::InputInfo {
+                state,
+                evidence: String::new(),
+                mechanism: None,
+                hidden,
+            },
+            Some(draft.to_string()),
+        );
+        reading.draft_cursor = None;
+        reading
+    };
+    let above = Some(HiddenRows { above: 1, below: 0 });
+    let cases = [
+        (InputState::Draft, "first sec", None, Some(9)),
+        (InputState::Draft, "first\nsecond th", None, Some(15)),
+        (InputState::Draft, "first second third", None, Some(18)),
+        (InputState::Draft, "", None, Some(0)),
+        (InputState::Draft, "second", None, None),
+        (InputState::Draft, "first sex", None, None),
+        (InputState::Draft, "first second third!", None, None),
+        (InputState::Draft, "first", above, None),
+        (InputState::Usable, "first", None, None),
+    ];
+    for (state, draft, hidden, typed) in cases {
+        assert_eq!(
+            reading(state, draft, hidden).typed_paste_len(text),
+            typed,
+            "{state:?} {draft:?} {hidden:?}"
+        );
+    }
+}

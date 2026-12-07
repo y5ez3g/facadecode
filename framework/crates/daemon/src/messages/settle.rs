@@ -69,32 +69,43 @@ impl Messages {
     }
 
     /// Ends delivery `number` where nobody else has by `deadline` and a grace: as `timeout` where
-    /// its paste had not begun, and otherwise, one more grace on, as unconfirmed. Returns once it
-    /// ended or its inbox went.
+    /// its paste had not begun, and otherwise, one more grace on, as unconfirmed. A deadline its
+    /// typist moved on while the draft grew counts instead (MSG-55). Returns once it ended or its
+    /// inbox went.
     pub(crate) async fn settle_by_deadline(
         &self,
         number: u64,
         settled: &mut watch::Receiver<Option<Settled>>,
-        deadline: Instant,
+        mut deadline: Instant,
     ) {
-        if ended_by(settled, deadline + RESPONSE_GRACE).await {
-            return;
-        }
-        {
-            let mut open = self.deliveries.lock();
-            if !open
-                .agents
-                .get(&number)
-                .is_some_and(|delivery| delivery.pasted)
-            {
-                let timeout = Outcome::untyped(DeliveryFailure::Timeout);
-                self.deliveries
-                    .settle_open(&mut open.agents, &[number], timeout, true);
+        loop {
+            if ended_by(settled, deadline + RESPONSE_GRACE).await {
                 return;
             }
-        }
-        if !ended_by(settled, Instant::now() + RESPONSE_GRACE).await {
-            self.settle(&[number], Outcome::UNCONFIRMED);
+            {
+                let mut open = self.deliveries.lock();
+                let Some(delivery) = open.agents.get(&number).filter(|delivery| delivery.pasted)
+                else {
+                    let timeout = Outcome::untyped(DeliveryFailure::Timeout);
+                    self.deliveries
+                        .settle_open(&mut open.agents, &[number], timeout, true);
+                    return;
+                };
+                if let Some(later) = delivery.moved_deadline.filter(|&later| later > deadline) {
+                    deadline = later;
+                    continue;
+                }
+            }
+            if ended_by(settled, Instant::now() + RESPONSE_GRACE).await {
+                return;
+            }
+            match self.deliveries.moved_past(number, deadline) {
+                Some(later) => deadline = later,
+                None => {
+                    self.settle(&[number], Outcome::UNCONFIRMED);
+                    return;
+                }
+            }
         }
     }
 }
@@ -109,6 +120,13 @@ async fn ended_by(settled: &mut watch::Receiver<Option<Settled>>, until: Instant
 }
 
 impl Deliveries {
+    /// The deadline delivery `number`'s typist moved on past `deadline` while its draft grew.
+    fn moved_past(&self, number: u64, deadline: Instant) -> Option<Instant> {
+        let open = self.lock();
+        let later = open.agents.get(&number)?.moved_deadline?;
+        (later > deadline).then_some(later)
+    }
+
     pub(super) fn settle(&self, numbers: &[u64], outcome: Outcome, warns: bool) -> bool {
         if numbers.is_empty() {
             return true;
