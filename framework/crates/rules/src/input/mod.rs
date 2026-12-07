@@ -401,10 +401,11 @@ impl BoxReading {
                 ))
     }
 
-    /// MSG-34: whether a complete frame shows the whole draft as the CLI's placeholders for the
-    /// paste `text`, each number counting its characters one by one, with the real caret right
-    /// after them, as a byte offset in the draft's last row. A message whose own text reads as a
-    /// placeholder never passes, as its literal draft looks the same.
+    /// MSG-34: whether a complete frame's draft shows all of the paste `text` as the CLI's
+    /// placeholders, alone or among typed text, each number counting the characters of its run one
+    /// by one. Every row must be in view, and the real caret must stand right after the draft, as a
+    /// byte offset in its last row. A message whose own text reads as a placeholder never passes,
+    /// as its literal draft looks the same.
     pub fn shows_counted_placeholder(&self, rule: &PasteRule, text: &str) -> bool {
         let Some(draft) = self.draft.as_deref() else {
             return false;

@@ -184,9 +184,9 @@ pub fn shows_paste_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bo
         .any(|placeholder| draws_placeholder(placeholder, draft, None, text, false))
 }
 
-/// Whether `draft` shows `text` as the CLI's placeholders, alone or after typed text, each number
-/// counting characters one by one (MSG-34). A count of lines or kilobytes does not tell how much of
-/// the text the CLI took.
+/// Whether `draft` shows all of `text` as the CLI's placeholders, alone or among typed text, each
+/// number counting the characters of its run one by one (MSG-34). A count of lines or kilobytes
+/// does not tell how much of the text the CLI took.
 pub(super) fn shows_counted_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bool {
     paste
         .placeholders
@@ -1268,9 +1268,6 @@ mod tests {
         );
     }
 
-    /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and
-    /// shows the rest as typed, so a message typed with pauses shows its start, a placeholder, and
-    /// perhaps typed text and another placeholder. Each number must count its run exactly.
     /// MSG-34: without paint, only a placeholder whose number counts characters tells that the CLI
     /// took the whole paste. Grok Build's count of lines does not.
     #[test]
@@ -1298,6 +1295,32 @@ mod tests {
         ));
     }
 
+    /// MSG-34. Without paint, typed text and placeholders show the whole paste only where each
+    /// typed character is the paste's next one and each number counts its run exactly.
+    #[test]
+    fn msg_34_a_counted_placeholder_can_stand_among_typed_text() {
+        let text = "hello world ";
+        let cases = [
+            ("[Pasted Content 12 chars]", true),
+            ("hel[Pasted Content 9 chars]", true),
+            ("[Pasted Content 8 chars]rld", true),
+            ("hel[Pasted Content 7 chars]", false),
+            ("hel[Pasted Content 10 chars]", false),
+            ("hex[Pasted Content 9 chars]", false),
+            ("[Pasted Content 8 chars]rl", false),
+        ];
+        for (draft, shown) in cases {
+            assert_eq!(
+                shows_counted_placeholder(rule("codex"), draft, text),
+                shown,
+                "{draft}"
+            );
+        }
+    }
+
+    /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and
+    /// shows the rest as typed, so a message typed with pauses shows its start, a placeholder, and
+    /// perhaps typed text and another placeholder. Each number must count its run exactly.
     #[test]
     fn a_placeholder_among_typed_text_stands_for_the_run_it_counts() {
         let codex = rule("codex");

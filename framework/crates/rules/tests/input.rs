@@ -2777,6 +2777,73 @@ fn msg_34_a_console_redraw_can_skip_unchanged_cells_of_a_printed_row() {
     }
 }
 
+/// MSG-34. Without paint, a complete frame shows the whole paste as the CLI's placeholders, alone or
+/// among typed text, only in a draft with every row in view, as rows scrolled out could hold other
+/// text, and with the caret right after the draft on its last row.
+#[test]
+fn msg_34_a_counted_placeholder_needs_every_row_in_view_and_the_caret_after_it() {
+    let rule = &find("codex").unwrap().unwrap().paste;
+    let text = "hello\nworld ";
+    let reading =
+        |state: InputState, draft: &str, caret: (usize, usize), hidden: Option<HiddenRows>| {
+            let mut reading = facade_rules::BoxReading::new(
+                facade_base::model::terminal::InputInfo {
+                    state,
+                    evidence: String::new(),
+                    mechanism: None,
+                    hidden,
+                },
+                Some(draft.to_string()),
+            );
+            reading.draft_cursor = Some(caret);
+            reading
+        };
+    let one_row = "[Pasted Content 12 chars]";
+    let two_rows = "hello\n[Pasted Content 6 chars]";
+    let above = Some(HiddenRows { above: 1, below: 0 });
+    let below = Some(HiddenRows { above: 0, below: 1 });
+    let draft = InputState::Draft;
+    let cases = [
+        (
+            "one placeholder",
+            reading(draft, one_row, (25, 0), None),
+            true,
+        ),
+        (
+            "typed text, then a placeholder on the next row",
+            reading(draft, two_rows, (24, 1), None),
+            true,
+        ),
+        (
+            "the caret on the first row",
+            reading(draft, two_rows, (24, 0), None),
+            false,
+        ),
+        (
+            "a row scrolled out above",
+            reading(draft, one_row, (25, 0), above),
+            false,
+        ),
+        (
+            "a row scrolled out below",
+            reading(draft, one_row, (25, 0), below),
+            false,
+        ),
+        (
+            "an input that is not a draft",
+            reading(InputState::Usable, one_row, (25, 0), None),
+            false,
+        ),
+    ];
+    for (case, reading, shown) in cases {
+        assert_eq!(
+            reading.shows_counted_placeholder(rule, text),
+            shown,
+            "{case}"
+        );
+    }
+}
+
 /// MSG-34. The rows a timed-out update drew lost their paint, so only the literal draft can show
 /// the paste: its text in order, with the caret after its typed space as a byte offset in the last
 /// row. The CLI may wrap a row between two words or two characters of the paste.

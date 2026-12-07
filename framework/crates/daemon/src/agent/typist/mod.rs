@@ -8681,6 +8681,20 @@ mod tests {
         reading
     }
 
+    /// Codex's first character typed alone and its placeholder for the rest of the paste on
+    /// Windows, as the fallback reads them (MSG-34): their paint since the paste is gone, and the
+    /// caret stands right after them.
+    fn typed_and_placeholder_draft(typist: &Typist) -> BoxReading {
+        let text = &typist.batch.as_ref().expect("a paste").draft.paste.text;
+        let first = text.chars().next().expect("a text");
+        let rest = text.chars().count() - 1;
+        let draft = format!("{first}[Pasted Content {rest} chars]");
+        let mut reading = input(InputState::Draft, Some(&draft));
+        reading.paste_drawing = None;
+        reading.draft_cursor = Some((draft.len(), 0));
+        reading
+    }
+
     /// The cases of a console paste of `text` whose fallback draft `draft` gets its Enter: the
     /// paste as the terminal's last input, input such as a terminal's report queued after the
     /// paste, and a person who can now edit the input.
@@ -8732,6 +8746,17 @@ mod tests {
     fn msg_34_a_placeholder_gets_its_enter_only_as_the_last_input_and_while_owned() {
         assert_eq!(
             fallback_enters("hello\nworld", placeholder_draft),
+            ["the paste last"]
+        );
+    }
+
+    /// MSG-34. Typed text with a placeholder that counts the rest of the paste shows the whole
+    /// paste too, under the same conditions.
+    #[test]
+    fn msg_34_typed_text_and_a_placeholder_get_their_enter_only_as_the_last_input_and_while_owned()
+    {
+        assert_eq!(
+            fallback_enters("hello\nworld", typed_and_placeholder_draft),
             ["the paste last"]
         );
     }
