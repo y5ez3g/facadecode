@@ -3036,8 +3036,9 @@ impl Typist {
             cleanup.report = Some((until, batch.outcome(outcome)));
             return self.check_cleanup(batch, cleanup, rule, seen, now, may_write);
         }
-        // MSG-34: a Windows console delta can reuse literal glyphs whose paint was lost at a
-        // sync timeout. The completed paste must still be the last input sent to the terminal.
+        // MSG-34: a Windows console delta can reuse literal glyphs or placeholder cells whose
+        // paint was lost at a sync timeout. The completed paste must still be the last input sent
+        // to the terminal.
         let submit = own
             || (owned
                 && owns_box
@@ -3047,7 +3048,8 @@ impl Typist {
                     .receipt
                     .as_ref()
                     .is_some_and(|paste| paste.arrived.is_some() && paste.end() == queued)
-                && reading.shows_literal_paste(rule, &draft.paste.text));
+                && (reading.shows_literal_paste(rule, &draft.paste.text)
+                    || reading.shows_counted_placeholder(rule, &draft.paste.text)));
         let observed = draft.observed;
         draft.observed |= own || (draft.edited && reading.draft.is_some());
         if !observed && draft.observed {
@@ -8668,12 +8670,21 @@ mod tests {
         reading
     }
 
-    /// MSG-34. The literal fallback sends Enter over the whole draft only while the paste is the
-    /// terminal's last input and the typist still owns the draft. Input queued after the paste, such
-    /// as a terminal's report, holds the Enter back alone, and so does a person who can now edit
-    /// the input.
-    #[test]
-    fn msg_34_a_literal_draft_gets_its_enter_only_as_the_last_input_and_while_owned() {
+    /// Codex's placeholder for the whole paste on Windows as the fallback reads it (MSG-34): its
+    /// paint since the paste is gone, and the caret stands right after it.
+    fn placeholder_draft(typist: &Typist) -> BoxReading {
+        let text = &typist.batch.as_ref().expect("a paste").draft.paste.text;
+        let placeholder = format!("[Pasted Content {} chars]", text.chars().count());
+        let mut reading = input(InputState::Draft, Some(&placeholder));
+        reading.paste_drawing = None;
+        reading.draft_cursor = Some((placeholder.len(), 0));
+        reading
+    }
+
+    /// The cases of a console paste of `text` whose fallback draft `draft` gets its Enter: the
+    /// paste as the terminal's last input, input such as a terminal's report queued after the
+    /// paste, and a person who can now edit the input.
+    fn fallback_enters(text: &str, draft: fn(&Typist) -> BoxReading) -> Vec<&'static str> {
         let mut entered = Vec::new();
         for case in [
             "the paste last",
@@ -8684,13 +8695,13 @@ mod tests {
             let mut terminal = Terminal::default();
             let start = Instant::now();
             let times = (start, start + Duration::from_secs(30));
-            let (mut typist, _) = console_pasted(&post, &mut terminal, "hello world", times);
+            let (mut typist, _) = console_pasted(&post, &mut terminal, text, times);
             match case {
                 "input after the paste" => terminal.queued.extend(b"\x1b[I"),
                 "a person can edit" => typist.input_edited(),
                 _ => {}
             }
-            terminal.reading = literal_draft(&typist);
+            terminal.reading = draft(&typist);
             let mut written = Vec::new();
             for step in 1..=20 {
                 terminal.step(&mut typist, start + Duration::from_millis(100 * step), ANY);
@@ -8700,7 +8711,29 @@ mod tests {
                 entered.push(case);
             }
         }
-        assert_eq!(entered, ["the paste last"]);
+        entered
+    }
+
+    /// MSG-34. The literal fallback sends Enter over the whole draft only while the paste is the
+    /// terminal's last input and the typist still owns the draft. Input queued after the paste, such
+    /// as a terminal's report, holds the Enter back alone, and so does a person who can now edit
+    /// the input.
+    #[test]
+    fn msg_34_a_literal_draft_gets_its_enter_only_as_the_last_input_and_while_owned() {
+        assert_eq!(
+            fallback_enters("hello world", literal_draft),
+            ["the paste last"]
+        );
+    }
+
+    /// MSG-34. The same holds for a placeholder that counts the whole paste: input queued after
+    /// the paste holds its Enter back alone, and so does a person who can now edit the input.
+    #[test]
+    fn msg_34_a_placeholder_gets_its_enter_only_as_the_last_input_and_while_owned() {
+        assert_eq!(
+            fallback_enters("hello\nworld", placeholder_draft),
+            ["the paste last"]
+        );
     }
 
     /// Shows `text`'s draft growing at 25 characters a second from `start`, read every 200 ms, up to

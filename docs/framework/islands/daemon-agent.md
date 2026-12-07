@@ -349,11 +349,13 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     Console input checks the visible draft painted after the first paste write, with a logical
     ending or a paste marker. The typist takes that evidence from Rules, including the written
     tail when a changed last glyph needs a following space or line break. For live Windows console
-    submission from a prompt composer, a complete unstyled draft with its caret at the end can
-    supply the evidence when its entire literal text matches and the completed paste is still
-    the terminal's last input (MSG-34). The CLI folds console keys into its placeholder as it
-    takes them. A placeholder that counted the message without its trailing space can therefore
-    grow into one that also counts the space, and both are the message's own draft (MSG-34).
+    submission from a prompt composer, a complete draft with its caret at the end can supply the
+    evidence when the completed paste is still the terminal's last input. That draft is either an
+    unstyled draft whose entire literal text matches, or placeholders whose numbers count every
+    character of the message. A message whose own text reads as a placeholder still needs the
+    paint (MSG-34). The CLI folds console keys into its placeholder as it takes them. A
+    placeholder that counted the message without its trailing space can therefore grow into one
+    that also counts the space, and both are the message's own draft (MSG-34).
     Recovery matches the text or paste placeholder.
     A delivery that overlaps a possible composer edit needs a complete frame with the original draft
     or one paste placeholder. An exact size must match. A placeholder without an exact size also

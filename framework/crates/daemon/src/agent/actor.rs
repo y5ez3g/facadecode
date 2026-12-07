@@ -6646,10 +6646,7 @@ mod tests {
             "\x1b[27;3H[Pasted Content {first}\x1b[27;22Hchars]\x1b[K\x1b[27;28H"
         ));
         read_output(actor, cli, frame.as_bytes()).await;
-        for count in first + 1..=last {
-            let frame = synchronized(&format!("\x1b[27;19H{count}\x1b[27;28H"));
-            read_output(actor, cli, frame.as_bytes()).await;
-        }
+        count_on(actor, cli, first + 1..=last).await;
     }
 
     /// Whether the typist's next write, within two seconds, is Enter.
@@ -6711,6 +6708,122 @@ mod tests {
         assert_eq!(reading.draft, Some(codex_placeholder(whole)));
         assert!(reading.paste_drawing.is_some());
         submit_console_paste(&mut actor, &mut cli, &settled, pasted).await;
+    }
+
+    /// Reads a frame for each count in `counts`: its digits and the caret after the placeholder.
+    async fn count_on(
+        actor: &mut Actor,
+        cli: &mut TestCli,
+        counts: std::ops::RangeInclusive<usize>,
+    ) {
+        for count in counts {
+            let frame = synchronized(&format!("\x1b[27;19H{count}\x1b[27;28H"));
+            read_output(actor, cli, frame.as_bytes()).await;
+        }
+    }
+
+    /// Reads the frame of `count` as far as its digits and ends its synchronized update there, as
+    /// the screen does at the update's timeout: the paint seen since the paste is discarded, and
+    /// the caret stands after the digits.
+    async fn time_out_at_digits(actor: &mut Actor, cli: &mut TestCli, count: usize) {
+        let open = format!("\x1b[?2026h\x1b[27;19H{count}");
+        read_output(actor, cli, open.as_bytes()).await;
+        actor.end_sync();
+    }
+
+    /// The rest of a frame cut at its digits: the caret right after the placeholder.
+    const CARET_AFTER_PLACEHOLDER: &[u8] = b"\x1b[27;28H\x1b[?2026l";
+
+    /// MSG-34. A synchronized update of Codex's console outlasted its timeout after the placeholder
+    /// was drawn and discarded the paint seen since the paste, and ConPTY printed only digits after
+    /// that, so the placeholder never shows as painted. A complete frame with a placeholder that
+    /// counts the whole message and the caret right after it, while the paste is still the
+    /// terminal's last input, gets the Enter; a frame cut with the caret on the digits does not
+    /// count.
+    #[tokio::test]
+    async fn msg_34_codex_console_gets_its_enter_over_its_placeholder_after_a_sync_timeout() {
+        let home = crate::test_folder::TestFolder::new("actor-codex-console-placeholder-timeout");
+        let (mut actor, mut cli, settled) =
+            codex_console_paste(&home, CONSOLE_KEYS_MESSAGE, false).await;
+        let pasted = actor.terminal.input_through();
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let text = format!("{CONSOLE_KEYS_MESSAGE} ");
+        let whole = text.chars().count();
+        fold_console_keys(&mut actor, &mut cli, 39).await;
+        time_out_at_digits(&mut actor, &mut cli, 40).await;
+        read_output(&mut actor, &mut cli, CARET_AFTER_PLACEHOLDER).await;
+        count_on(&mut actor, &mut cli, 41..=whole - 1).await;
+        time_out_at_digits(&mut actor, &mut cli, whole).await;
+        let reading = actor.read_screen_input();
+        assert_eq!(reading.draft, Some(codex_placeholder(whole)));
+        assert!(
+            reading.paste_drawing.is_none(),
+            "the timeouts discarded the paint"
+        );
+        assert!(
+            !reading.shows_counted_placeholder(&rule.paste, &text),
+            "the caret stands on the digits"
+        );
+
+        read_output(&mut actor, &mut cli, CARET_AFTER_PLACEHOLDER).await;
+        let reading = actor.read_screen_input();
+        assert!(reading.paste_drawing.is_none());
+        assert!(reading.shows_counted_placeholder(&rule.paste, &text));
+        submit_console_paste(&mut actor, &mut cli, &settled, pasted).await;
+    }
+
+    /// MSG-34. A person's keys went to the terminal after the paste and left the draft as it was.
+    /// The paste is no longer the terminal's last input, and the person can now edit the input, so
+    /// a placeholder that counts the whole message with the caret after it, but without paint
+    /// since the paste, gets no Enter. Each of the two holds it back alone; the typist's tests
+    /// check them one at a time.
+    #[tokio::test]
+    async fn msg_34_codex_console_gets_no_enter_over_its_placeholder_after_a_person_s_keys() {
+        let home = crate::test_folder::TestFolder::new("actor-codex-console-placeholder-keys");
+        let (mut actor, mut cli, settled) =
+            codex_console_paste(&home, CONSOLE_KEYS_MESSAGE, false).await;
+        write_person_bytes(&mut actor, &mut cli, b"x\x7f").await;
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let text = format!("{CONSOLE_KEYS_MESSAGE} ");
+        let whole = text.chars().count();
+        fold_console_keys(&mut actor, &mut cli, 39).await;
+        time_out_at_digits(&mut actor, &mut cli, 40).await;
+        read_output(&mut actor, &mut cli, CARET_AFTER_PLACEHOLDER).await;
+        count_on(&mut actor, &mut cli, 41..=whole).await;
+        let reading = actor.read_screen_input();
+        assert!(reading.paste_drawing.is_none());
+        assert!(reading.shows_counted_placeholder(&rule.paste, &text));
+
+        assert!(!enter_follows_console(&mut actor).await);
+        assert!(settled.borrow().is_none());
+    }
+
+    /// MSG-34. A message whose own text reads as a placeholder that counts it looks the same
+    /// whether the CLI shows it as typed or folded. Shown with the caret right after it, before the
+    /// added space, and without paint since the paste, it gets no Enter.
+    #[tokio::test]
+    async fn msg_34_codex_console_gets_no_enter_over_a_message_like_a_placeholder_without_paint() {
+        // Including the delivery's added space, the message has the size it reads as.
+        let marker = "[Pasted Content 26 chars]";
+        let home = crate::test_folder::TestFolder::new("actor-codex-console-marker-text");
+        let (mut actor, mut cli, settled) = codex_console_paste(&home, marker, false).await;
+        let pasted = actor.terminal.input_through();
+        let frame = format!("\x1b[?2026h\x1b[27;3H\x1b[K{marker}");
+        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
+        actor.end_sync();
+        let reading = actor.read_screen_input();
+        assert_eq!(reading.draft.as_deref(), Some(marker));
+        assert_eq!(reading.draft_cursor, Some((marker.len(), 0)));
+        assert!(reading.paste_drawing.is_none());
+        assert!(facade_rules::shows_paste_placeholder(
+            actor.typist.paste_rule().unwrap(),
+            marker,
+            &format!("{marker} "),
+        ));
+
+        assert!(!enter_follows_console(&mut actor).await);
+        assert_eq!(actor.terminal.input_through(), pasted);
+        assert!(settled.borrow().is_none());
     }
 
     #[tokio::test]

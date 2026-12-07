@@ -184,6 +184,17 @@ pub fn shows_paste_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bo
         .any(|placeholder| draws_placeholder(placeholder, draft, None, text, false))
 }
 
+/// Whether `draft` shows `text` as the CLI's placeholders, alone or after typed text, each number
+/// counting characters one by one (MSG-34). A count of lines or kilobytes does not tell how much of
+/// the text the CLI took.
+pub(super) fn shows_counted_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bool {
+    paste
+        .placeholders
+        .iter()
+        .filter(|placeholder| placeholder.count.weight().is_some())
+        .any(|placeholder| draws_placeholder(placeholder, draft, None, text, false))
+}
+
 /// Whether the whole draft is one marker, with a size match when the rule gives an exact count.
 pub(super) fn shows_single_placeholder(
     paste: &PasteRule,
@@ -1260,6 +1271,33 @@ mod tests {
     /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and
     /// shows the rest as typed, so a message typed with pauses shows its start, a placeholder, and
     /// perhaps typed text and another placeholder. Each number must count its run exactly.
+    /// MSG-34: without paint, only a placeholder whose number counts characters tells that the CLI
+    /// took the whole paste. Grok Build's count of lines does not.
+    #[test]
+    fn msg_34_only_a_count_of_characters_shows_a_counted_placeholder() {
+        let text = "one\ntwo ";
+        assert!(shows_counted_placeholder(
+            rule("codex"),
+            "[Pasted Content 8 chars]",
+            text
+        ));
+        assert!(!shows_counted_placeholder(
+            rule("codex"),
+            "[Pasted Content 6 chars]",
+            text
+        ));
+        assert!(shows_paste_placeholder(
+            rule("grok"),
+            "[Pasted: 2 lines]",
+            text
+        ));
+        assert!(!shows_counted_placeholder(
+            rule("grok"),
+            "[Pasted: 2 lines]",
+            text
+        ));
+    }
+
     #[test]
     fn a_placeholder_among_typed_text_stands_for_the_run_it_counts() {
         let codex = rule("codex");

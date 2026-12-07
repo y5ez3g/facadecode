@@ -396,6 +396,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       against the literal paste in a complete frame. Its cells through the real terminal caret
       must be unstyled. The caret's position includes the paste's final ASCII spaces. The typist
       uses this evidence for live Windows console submission (MSG-34).
+    - `BoxReading::shows_counted_placeholder(&PasteRule, text)` checks a complete frame whose
+      whole draft is the CLI's placeholders for the paste. Each placeholder's number must count
+      the paste's characters one by one, and the real caret must stand right after them. A
+      message whose own text reads as a placeholder never passes. The typist uses this evidence
+      for live Windows console submission (MSG-34).
     - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
       plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.

@@ -401,6 +401,26 @@ impl BoxReading {
                 ))
     }
 
+    /// MSG-34: whether a complete frame shows the whole draft as the CLI's placeholders for the
+    /// paste `text`, each number counting its characters one by one, with the real caret right
+    /// after them, as a byte offset in the draft's last row. A message whose own text reads as a
+    /// placeholder never passes, as its literal draft looks the same.
+    pub fn shows_counted_placeholder(&self, rule: &PasteRule, text: &str) -> bool {
+        let Some(draft) = self.draft.as_deref() else {
+            return false;
+        };
+        let last_row = draft.rsplit('\n').next().unwrap_or_default();
+        self.info.state == InputState::Draft
+            && self.draft_hidden().is_none()
+            && !is_paste_placeholder(rule, text.trim_end_matches(' '))
+            && paste::shows_counted_placeholder(rule, draft, text)
+            && self.draft_cursor
+                == Some((
+                    last_row.len(),
+                    draft.bytes().filter(|&byte| byte == b'\n').count(),
+                ))
+    }
+
     /// Whether nothing of the input was read, as in the middle of a frame. It says nothing about what
     /// the input holds.
     pub fn is_unread(&self) -> bool {
