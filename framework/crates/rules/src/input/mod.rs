@@ -1350,8 +1350,8 @@ fn written(cell: &VisibleCell) -> bool {
     draws(cell) && !cell.dim
 }
 
-/// A row without what its CLI predicts the person types next: drawn from the cursor on, all in
-/// another color than the text before it.
+/// A row without what its CLI predicts or hints the person types next: drawn from the cursor on,
+/// all in another color than the text before it, or dim after text that is not (MSG-56).
 fn without_prediction(row: &Cells, column: usize) -> &Cells {
     let (typed, rest) = row.split_at(row.partition_point(|cell| cell.column < column));
     let predicted = typed
@@ -1361,7 +1361,7 @@ fn without_prediction(row: &Cells, column: usize) -> &Cells {
         .is_some_and(|last| {
             rest.iter()
                 .filter(|cell| draws(cell))
-                .all(|cell| cell.foreground != last.foreground)
+                .all(|cell| cell.foreground != last.foreground || cell.dim && !last.dim)
         });
     if predicted { typed } else { row }
 }
@@ -2077,9 +2077,19 @@ impl<'a> Screen<'a> {
                 });
             }
         }
+        // MSG-56: the rows under the cursor's row that each show one of the CLI's suggestions, down
+        // to the lower rule, as Muse Code's for a command, are no part of the draft.
+        let end = match &frame.suggestion {
+            Some(suggestion) => (cursor_row + 1..lower)
+                .find(|&y| {
+                    (y..lower).all(|y| suggestion.is_match(joined(self.from(y, column)).trim_end()))
+                })
+                .unwrap_or(lower),
+            None => lower,
+        };
         let input = self.after_prompt(
             first,
-            lower,
+            end,
             "the input frame",
             row_marks,
             untouched_input && frame.probe_unstyled_hint,
@@ -2584,6 +2594,15 @@ impl<'a> Screen<'a> {
             }
             lines.push(&cells[from..to]);
         }
+        // The cursor's row among them. Where the lower border is missing, the cursor can stand
+        // under them, on the blank row that takes the border's place (MSG-53).
+        let cursor_line = cursor_row
+            .checked_sub(first)
+            .filter(|&row| row < lines.len());
+        // MSG-56: Copilot hints a command's arguments after the cursor, such as `[print]`.
+        if let Some(row) = cursor_line {
+            lines[row] = without_prediction(lines[row], column);
+        }
         let place = format!("the editor at {}", row_span(first + 1, lower));
         let notice = rail
             .live_notice
@@ -2599,7 +2618,9 @@ impl<'a> Screen<'a> {
             };
         }
         if lines.len() == limit {
-            let at = lines[cursor_row - first].partition_point(|cell| cell.column < column);
+            let at = cursor_line.map_or(0, |row| {
+                lines[row].partition_point(|cell| cell.column < column)
+            });
             return self.full_editor(lower, at, lines, &place);
         }
         self.editor_reading(first, start, &lines, &place, (None, None), column == start)

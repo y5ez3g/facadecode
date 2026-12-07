@@ -116,7 +116,12 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     between the question and the editor are passed over.
   - Muse Code's frame also scrolls without a mark (`scrolls_unmarked`), its prompt row with the
     draft's first rows. A frame without its prompt row is then a draft cut above, as Pi's cut editor
-    is, where it ends in the cursor's row, behind the text, and no menu shows.
+    is, where it ends in the cursor's row, behind the text, and no menu shows. A frame rule's
+    `suggestion` describes a row of the CLI's suggestions for what is typed, after the input's
+    margin, as Muse Code's `/usage  Show session usage`; the draft ends above the rows under the
+    cursor's row that match it down to the lower rule (MSG-56). The pattern tells those rows, not
+    their color: Muse Code 1.4.25 colors a slash command the person typed as it colors its
+    suggestions, so color alone could take typed text for one.
   - Frames can specify an indent and a second prompt glyph. Kiro anchors its prompt rows at the
     cursor and reads wrapped rows using that prompt's margin.
   - Grok Build draws its input in a rounded box with a `❯` prompt in its unified build, and in a
@@ -194,7 +199,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     `↑/↓ select · ⏎ confirm · ⎋ skip · ⌃C exit setup` footer at the bottom when the scene fits.
     A readable editor takes priority, and a clipped or remapped footer supplies no match.
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
-    the text before it. The reading leaves that out of the draft.
+    the text before it. The reading leaves that out of the draft, and so does Copilot's rail reading
+    for its hint of a command's arguments, such as `[print]`; text drawn dim after text that is not
+    counts as another color (MSG-56).
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
     require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
     footer below the editor. After the mode comes ` · ` and the whole permission (`Manual Approval`,

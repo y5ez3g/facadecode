@@ -4721,3 +4721,168 @@ fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
         );
     }
 }
+
+/// MSG-56: Copilot's hint for a command's arguments after the cursor, in grey or dim, such as
+/// `[print]` after `/exit`, is no part of the draft; text the person typed after the cursor is.
+#[test]
+fn msg_56_copilot_leaves_its_argument_hint_out_of_the_draft() {
+    let rule = find("copilot").unwrap().unwrap();
+    let cap = |left: &str, fill: &str| format!("\x1b[35m{left}{}\x1b[m", fill.repeat(79));
+    for (after, draft) in [
+        ("\x1b[90m[print]\x1b[m", "/exit"),
+        ("\x1b[2m[print]\x1b[m", "/exit"),
+        ("now", "/exit now"),
+    ] {
+        let output = format!(
+            "\x1b[4;1H{}\r\n\x1b[35m┃\x1b[m /exit {after}\r\n{}\r\n Interactive · Allow All · @ \
+             files/sessions\x1b[5;8H",
+            cap("╻", "▄"),
+            cap("╹", "▀"),
+        );
+        let mut screen = Screen::new(80, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{after}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{after}");
+    }
+}
+
+/// MSG-53, MSG-56: where Copilot's box misses its lower rule, the cursor can stand on the blank row
+/// that takes the rule's place, under the draft, as on a new line the person opened. The draft over
+/// it reads in full, and a draft as tall as the box may grow reads as one that may scroll.
+#[test]
+fn msg_56_copilot_reads_its_box_with_the_cursor_where_the_lower_rule_is_missing() {
+    let rule = find("copilot").unwrap().unwrap();
+    let border = "─".repeat(80);
+    for (rows, state, draft) in [
+        (vec!["❯ hi"], InputState::Draft, Some("hi")),
+        (vec!["❯ a", "  b", "  c"], InputState::Unknown, None),
+    ] {
+        let output = format!(
+            "\x1b[2;1H{border}\r\n{}\r\n  \r\n Interactive · Allow All\x1b[{};3H",
+            rows.join("\r\n"),
+            rows.len() + 3,
+        );
+        let mut screen = Screen::new(80, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, state, "{rows:?}: {}", info.evidence);
+        assert_eq!(read.as_deref(), draft, "{rows:?}");
+    }
+}
+
+/// MSG-56: Muse Code's suggestions for a command, drawn under the cursor's row inside its frame in
+/// Muse Code 1.4.25's colors, are no part of the draft; a row the person typed there is.
+#[test]
+fn msg_56_muse_leaves_its_command_suggestions_out_of_the_draft() {
+    let rule = find("muse").unwrap().unwrap();
+    let upper = format!("── Voice input (Alt+V to start) {}", "─".repeat(40));
+    let lower = "─".repeat(72);
+    for (under, draft) in [
+        (
+            "\x1b[38;2;103;108;116m  \x1b[1;38;2;90;160;255m/exit\x1b[22;38;2;103;108;116m  \
+             \x1b[38;2;138;144;152mQuit when idle\x1b[m",
+            "/exit",
+        ),
+        ("\x1b[2m  /exit  Quit when idle\x1b[m", "/exit"),
+        ("\x1b[38;2;204;211;219m  and quit\x1b[m", "/exit\nand quit"),
+        ("\x1b[38;2;204;211;219m  /exit\x1b[m", "/exit\n/exit"),
+    ] {
+        let output = format!(
+            "\x1b[2;1H{upper}\r\n❯ \x1b[38;2;90;160;255m/exit\x1b[m\r\n{under}\r\n{lower}\r\n  \
+             muse-wonder-1.0 · max · folder\x1b[3;8H"
+        );
+        let mut screen = Screen::new(72, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{under}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{under}");
+    }
+}
+
+/// MSG-56: Muse Code 1.4.25 draws a slash command the person typed in color, as it draws its
+/// suggestions. The command stays the draft, with or without the suggestion under it, and so does a
+/// command typed in color on the row under the cursor's: the suggestion is told by its rule's
+/// pattern, not by color. Typed text that reads like a suggestion stays as well, on the cursor's row,
+/// and a typed row between the cursor's row and a suggestion.
+#[test]
+fn msg_56_muse_keeps_a_command_the_person_typed_in_color() {
+    let rule = find("muse").unwrap().unwrap();
+    let upper = format!("── Voice input (Alt+V to start) {}", "─".repeat(40));
+    let lower = "─".repeat(72);
+    let typed = "\x1b[38;2;90;160;255m/usage\x1b[m";
+    let suggestion = "\x1b[38;2;103;108;116m  \x1b[1;38;2;90;160;255m/usage\x1b[22;38;2;103;108;116m  \
+                      \x1b[38;2;138;144;152mShow session usage\x1b[m";
+    for (rows, cursor, draft) in [
+        (vec![format!("❯ {typed}")], "3;9", "/usage"),
+        (
+            vec![format!("❯ {typed}"), suggestion.to_string()],
+            "3;9",
+            "/usage",
+        ),
+        (
+            vec![format!("❯ {typed}"), format!("  {typed}")],
+            "3;9",
+            "/usage\n/usage",
+        ),
+        // Made from the recorded colors, not recorded: a command and its argument on the cursor's
+        // row, and a row typed between the cursor's row and a suggestion.
+        (
+            vec!["❯ \x1b[38;2;90;160;255m/review\x1b[m  this file".to_string()],
+            "3;21",
+            "/review  this file",
+        ),
+        (
+            vec![
+                format!("❯ {typed}"),
+                "  and this file".to_string(),
+                suggestion.to_string(),
+            ],
+            "3;9",
+            "/usage\nand this file",
+        ),
+    ] {
+        let output = format!(
+            "\x1b[2;1H{upper}\r\n{}\r\n{lower}\r\n  muse-ember-1.0 · none · folder\x1b[{cursor}H",
+            rows.join("\r\n")
+        );
+        let mut screen = Screen::new(72, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{rows:?}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{rows:?}");
+    }
+}
+
+/// MSG-53, MSG-56: where Muse Code's frame misses its lower rule, the blank row in the rule's place
+/// bounds its suggestions, which stay out of the draft. A row the person typed that reads like a
+/// suggestion stays in the draft while the cursor stands on it, on the frame's last row.
+#[test]
+fn msg_56_muse_ends_the_draft_at_its_suggestions_by_either_lower_bound() {
+    let rule = find("muse").unwrap().unwrap();
+    let upper = format!("── Voice input (Alt+V to start) {}", "─".repeat(40));
+    let lower = "─".repeat(72);
+    let typed = "\x1b[38;2;90;160;255m/exit\x1b[m";
+    let suggestion = "\x1b[38;2;103;108;116m  \x1b[1;38;2;90;160;255m/exit\x1b[22;38;2;103;108;116m  \
+                      \x1b[38;2;138;144;152mQuit when idle\x1b[m";
+    let cases = [
+        (suggestion.to_string(), String::new(), "3;8", "/exit"),
+        (
+            "  /exit  Quit when idle".to_string(),
+            lower.clone(),
+            "4;24",
+            "/exit\n/exit  Quit when idle",
+        ),
+    ];
+    for (under, rule_row, cursor, draft) in cases {
+        let output = format!(
+            "\x1b[2;1H{upper}\r\n❯ {typed}\r\n{under}\r\n{rule_row}\r\n  muse-wonder-1.0 · max · \
+             folder\x1b[{cursor}H"
+        );
+        let mut screen = Screen::new(72, 8, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{under}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{under}");
+    }
+}
