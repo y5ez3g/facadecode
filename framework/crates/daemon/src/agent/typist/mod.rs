@@ -8746,6 +8746,35 @@ mod tests {
         );
     }
 
+    /// MSG-55. A waiting send can give its paste a deadline well past a delivery's time. Its draft
+    /// growing early moves that deadline only later, never sooner, so the paste keeps it.
+    #[test]
+    fn msg_55_a_draft_that_grows_early_keeps_a_later_deadline() {
+        let post = test_messages();
+        let mut terminal = Terminal::default();
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(120);
+        let text = long_message();
+        let (mut typist, number) = console_pasted(&post, &mut terminal, &text, (start, deadline));
+        let half = text.len() / 2;
+        let (stopped, _) = grow_draft(&mut typist, &mut terminal, &text, start, half);
+        assert!(stopped + crate::delivery_limit() < deadline);
+        assert_eq!(paste_deadline(&typist), Some(deadline));
+        let mut at = stopped;
+        while at < stopped + crate::delivery_limit() + Duration::from_secs(1) {
+            at += Duration::from_millis(200);
+            terminal.step(&mut typist, at, ANY);
+            terminal.write_all();
+            assert_eq!(
+                became(&post, number),
+                PENDING,
+                "{:?} after it stopped",
+                at - stopped
+            );
+        }
+        assert_eq!(paste_deadline(&typist), Some(deadline));
+    }
+
     /// MSG-55. A draft that grows to half the paste and stops there fails a delivery's time after
     /// it last grew, and never gets its Enter.
     #[test]

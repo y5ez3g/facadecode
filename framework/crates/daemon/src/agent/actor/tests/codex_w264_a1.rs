@@ -87,6 +87,18 @@ async fn paste_after(
     text: &str,
     deadline: Instant,
 ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
+    let (actor, cli, settled, _) = paste_numbered(home, messages, before, text, deadline).await;
+    (actor, cli, settled)
+}
+
+/// As `paste_after`, and also the number of the message it pastes.
+async fn paste_numbered(
+    home: &Path,
+    messages: &Messages,
+    before: &[Option<&'static [u8]>],
+    text: &str,
+    deadline: Instant,
+) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, u64) {
     let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
     let rule = facade_rules::find("codex").unwrap().unwrap();
     let console = facade_rules::ConsoleTyping {
@@ -109,9 +121,10 @@ async fn paste_after(
     assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
 
     let (kept, settled) = post_new(messages, message(0, "a1"));
+    let number = crate::messages::number(&kept);
     actor.typist.deliver(MessageTyping::new(
         text.into(),
-        crate::messages::number(&kept),
+        number,
         deadline,
         Submission {
             text: text.into(),
@@ -124,7 +137,7 @@ async fn paste_after(
     let bytes = paste.write.clone();
     issue_delivery(&mut actor).await;
     expect_cli_input(&mut cli, &bytes);
-    (actor, cli, settled)
+    (actor, cli, settled, number)
 }
 
 /// Whether the typist's next write, within two seconds, is Enter.
@@ -348,4 +361,62 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
         missed.is_empty(),
         "no Enter over the whole draft: {missed:?}"
     );
+}
+
+// MSG-55, end to end. A waiting send's backstop settles its delivery by the deadline, and follows the
+// deadline the typist moved while the draft grew. The first slow seat's draft grows past its first
+// deadline and past both of the backstop's graces, then gets its Enter, and the send is delivered.
+#[tokio::test]
+async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadline() {
+    let body = M2.split_once('\n').unwrap().1;
+    let (seat, number, log) = SLOW_SEATS[0];
+    let records = records_of(log);
+    let text = format!("📨 Message m{number} from command line\n{body}");
+    let pasted = paste_point(&records, &text);
+    let home = crate::test_folder::TestFolder::new("codex-w264-slow-send");
+    let (messages, _) = messages();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (mut actor, mut cli, settled, kept) =
+        paste_numbered(&home, &messages, &records[..pasted], &text, deadline).await;
+    let backstop = tokio::spawn({
+        let messages = messages.clone();
+        let mut settled = settled.clone();
+        async move {
+            messages
+                .settle_by_deadline(kept, &mut settled, deadline)
+                .await
+        }
+    });
+    let (last, growing) = records[pasted..].split_last().unwrap();
+    for record in growing {
+        replay(&mut actor, *record);
+        actor.type_next();
+        assert!(
+            actor.pending_delivery.is_none(),
+            "{seat}: no key over part of it"
+        );
+    }
+    assert!(
+        Instant::now() < deadline,
+        "{seat}: the draft grew before the deadline"
+    );
+    let graces = crate::messages::RESPONSE_GRACE * 2;
+    tokio::time::sleep_until(deadline + graces + Duration::from_millis(250)).await;
+    assert!(
+        settled.borrow().is_none(),
+        "{seat}: the backstop waits for the moved deadline"
+    );
+
+    replay(&mut actor, *last);
+    assert!(
+        enter_follows(&mut actor).await,
+        "{seat}: Enter over the whole draft"
+    );
+    issue_delivery(&mut actor).await;
+    expect_cli_input(&mut cli, b"\r");
+    let empty = synchronized(&format!("\x1b[2J{CODEX_WINDOWS_COMPOSER}"));
+    read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+    actor.type_next();
+    assert!(was_delivered(&settled), "{seat}: delivered");
+    backstop.await.unwrap();
 }
