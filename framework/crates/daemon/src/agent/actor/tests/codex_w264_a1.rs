@@ -208,8 +208,10 @@ async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_ch
     );
 }
 
-// MSG-34. A person's keys after the paste leave the draft as it was, but the paste is no longer the
-// terminal's last input, so its literal draft gets no Enter.
+// MSG-34, MSG-39. A person's keys after the paste leave the draft as it was, but the paste is no
+// longer the terminal's last input, the typist no longer owns the draft, and the delivery now needs
+// a frame drawn after its own keys, so its literal draft gets no Enter. Each of these holds it back
+// alone; the typist's tests check the first two one at a time.
 #[tokio::test]
 async fn msg_34_codex_gets_no_enter_over_a_literal_draft_after_a_person_s_keys() {
     let records = journal();
