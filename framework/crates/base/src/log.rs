@@ -6,16 +6,22 @@ use std::time::{Duration, SystemTime};
 
 const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// Writes one log line to standard error: the time, `program` and its process ID, `level` and
-/// `message`. The keeper points standard error at a log file. A line that cannot be written, as on
-/// a full disk or a closed pipe, is dropped; the program goes on.
+/// Writes one log line to standard error, as [`line`] makes it. The keeper points standard error at
+/// a log file. A line that cannot be written, as on a full disk or a closed pipe, is dropped; the
+/// program goes on.
 pub fn write(program: &str, level: &str, message: &str) {
-    let line = format!(
+    let _ = std::io::stderr()
+        .lock()
+        .write_all(line(program, level, message).as_bytes());
+}
+
+/// One log line: the time, `program` and its process ID, `level` and `message`.
+pub fn line(program: &str, level: &str, message: &str) -> String {
+    format!(
         "{} {program}[{}] {level}: {message}\n",
         crate::time::iso_now(),
         std::process::id()
-    );
-    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    )
 }
 
 /// Keep the last 30 days of a service log. The calling process must be its only writer and have

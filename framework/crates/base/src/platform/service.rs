@@ -398,7 +398,8 @@ pub fn launch_with_startup(
         .open(log_path)?;
     let _forks = fork_lock();
     let (channel, their_end) = std::io::pipe()?;
-    let mut command = service_command(service, program, words, &their_end, log, attempt, lease)?;
+    let prepared = service_command(service, program, words, &their_end, log, attempt, lease)?;
+    let mut command = prepared.command;
     crate::perf_count!(
         match service {
             Service::Keeper => "spawn.keeper",
@@ -412,8 +413,8 @@ pub fn launch_with_startup(
     // A keeper that macOS did not make responsible for itself would pass on its starter's folder
     // access unnoticed (START-66).
     #[cfg(target_os = "macos")]
-    if service == Service::Keeper
-        && let Err(error) = super::responsibility::check_own(child.id())
+    if let Some(interface) = prepared.own
+        && let Err(error) = interface.check_own(child.id())
     {
         let _ = child.kill();
         let _ = child.wait();
@@ -428,6 +429,15 @@ pub fn launch_with_startup(
     })
 }
 
+/// A service's command and, on macOS, the calls that start a keeper as its own responsible process
+/// where macOS offers them (START-66).
+#[cfg(unix)]
+struct Prepared {
+    command: Command,
+    #[cfg(target_os = "macos")]
+    own: Option<super::responsibility::Interface>,
+}
+
 /// The command that starts `service`, given `channel` to report on and `log` for its output.
 #[cfg(unix)]
 fn service_command(
@@ -438,7 +448,7 @@ fn service_command(
     log: File,
     attempt: Option<&Attempt>,
     lease: Option<&File>,
-) -> io::Result<Command> {
+) -> io::Result<Prepared> {
     use std::ffi::OsString;
 
     let channel = channel.as_raw_fd();
@@ -457,11 +467,22 @@ fn service_command(
     if let Some(fd) = lease {
         env.push((startup::LEASE_ENV.into(), fd.to_string().into()));
     }
-    // On macOS the keeper is started as its own responsible process (START-66).
+    // On macOS the keeper is started as its own responsible process where macOS offers the calls
+    // for it, and otherwise as in 0.0.4, with a warning in its log (START-66).
     #[cfg(target_os = "macos")]
-    let own = match service {
-        Service::Keeper => Some(super::responsibility::OwnStart::new(program, &args, &env)?),
-        Service::Daemon => None,
+    let (own, start) = match service {
+        Service::Keeper => match super::responsibility::Interface::find() {
+            Some(interface) => {
+                let start = super::responsibility::OwnStart::new(interface, program, &args, &env)?;
+                (Some(interface), Some(start))
+            }
+            None => {
+                let warning = crate::log::line("starter", "warn", super::responsibility::MISSING);
+                let _ = (&log).write_all(warning.as_bytes());
+                (None, None)
+            }
+        },
+        Service::Daemon => (None, None),
     };
     let mut command = Command::new(program);
     command.args(&args).env_clear().envs(env);
@@ -480,13 +501,17 @@ fn service_command(
                 return Err(io::Error::last_os_error());
             }
             #[cfg(target_os = "macos")]
-            if let Some(own) = &own {
-                return Err(own.exec());
+            if let Some(start) = &start {
+                return Err(start.exec());
             }
             Ok(())
         });
     }
-    Ok(command)
+    Ok(Prepared {
+        command,
+        #[cfg(target_os = "macos")]
+        own,
+    })
 }
 
 /// What a started service reported on its startup channel.
@@ -783,11 +808,7 @@ pub fn mark_for_test(point: &str) {
 /// time it reaches it, marked by `framework/reached-<point>`, until the test makes
 /// `framework/release-<point>`.
 pub fn gate_for_test(point: &str) {
-    let listed = || {
-        let gates = std::env::var("FACADE_TEST_GATES");
-        gates.is_ok_and(|gates| gates.split(',').any(|gate| gate == point))
-    };
-    if !cfg!(debug_assertions) || !listed() {
+    if !listed_for_test(point) {
         return;
     }
     let Some(framework) = first_to_reach(&format!("reached-{point}")) else {
@@ -797,6 +818,15 @@ pub fn gate_for_test(point: &str) {
     while !release.exists() {
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Whether this is a debug build where `FACADE_TEST_GATES` lists `point`.
+pub fn listed_for_test(point: &str) -> bool {
+    let listed = || {
+        let gates = std::env::var("FACADE_TEST_GATES");
+        gates.is_ok_and(|gates| gates.split(',').any(|gate| gate == point))
+    };
+    cfg!(debug_assertions) && listed()
 }
 
 /// Stops this process, as a debugger or SIGSTOP would, until a test lets it go on.

@@ -7,8 +7,9 @@
 //! macOS offers this only as the private `responsibility_spawnattrs_setdisclaim`, which Chromium
 //! and Electron also call. launchd jobs are their own responsible process too, but they get neither
 //! the starter's descriptors nor its environment, which the startup handshake needs. Both calls
-//! here are looked up when used, and a start that macOS did not make responsible for itself fails
-//! with an error rather than passing on the starter's responsibility unnoticed.
+//! here are looked up when used. Where macOS lacks either, the keeper starts as in 0.0.4 and its
+//! log says so; a start that macOS did not make responsible for itself fails with an error rather
+//! than passing on the starter's responsibility unnoticed.
 
 use std::ffi::{CStr, CString, OsString, c_char, c_int, c_void};
 use std::io;
@@ -20,34 +21,79 @@ type ResponsibleFor = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
 
 const SET_DISCLAIM: &CStr = c"responsibility_spawnattrs_setdisclaim";
 const RESPONSIBLE_FOR: &CStr = c"responsibility_get_pid_responsible_for_pid";
+/// The test point where a debug build acts as if macOS lacked both calls.
+const MISSING_FOR_TEST: &str = "macos-responsibility-missing";
 
-/// The start error where the keeper's ability to request folder access for itself cannot be
-/// verified (START-66), including preparation before spawn: the cause, then what to do.
+/// The start error where macOS does not report a started keeper as responsible for itself
+/// (START-66): the cause, then what to do.
 const NOT_OWN: &str = "Facade Framework could not verify that the keeper can request folder access \
                        for itself on macOS. Startup was stopped.\n  Tip: Please update Facade \
                        Framework. If you already have the latest version, report this error to \
                        the Facade Framework maintainers and include your macOS version.";
 
-/// The process macOS holds responsible for `pid`, or None where macOS does not say.
-pub fn responsible_for(pid: u32) -> Option<u32> {
-    let symbol = lookup(RESPONSIBLE_FOR)?;
-    // SAFETY: libSystem defines this symbol as `pid_t (pid_t)`.
-    let call: ResponsibleFor =
-        unsafe { std::mem::transmute::<*mut c_void, ResponsibleFor>(symbol) };
-    // SAFETY: the call only reads the kernel's record of the process.
-    let responsible = unsafe { call(pid as libc::pid_t) };
-    u32::try_from(responsible).ok().filter(|&found| found > 0)
+/// The warning in the keeper's log where macOS lacks either call and the keeper starts as in 0.0.4
+/// (START-66). Text pending approval.
+pub const MISSING: &str = "macOS did not offer the call that lets the keeper request folder access \
+                           for itself, so the keeper was started as in Facade Framework 0.0.4: \
+                           macOS judges folder access, such as to Desktop, by the program that \
+                           started Facade Framework.";
+
+/// macOS's private calls that start a program as its own responsible process and report which
+/// process is responsible for another (START-66).
+#[derive(Clone, Copy)]
+pub struct Interface {
+    set_disclaim: SetDisclaim,
+    responsible_for: ResponsibleFor,
 }
 
-/// Fails unless macOS holds the keeper `child`, which this process started and has not waited
-/// for, responsible for itself. A keeper that has ended already passes: macOS no longer says who
-/// was responsible for it, and its start fails on its own.
-pub fn check_own(child: u32) -> anyhow::Result<()> {
-    match responsible_for(child) {
-        Some(found) if found == child => Ok(()),
-        None if ended(child) => Ok(()),
-        _ => anyhow::bail!(NOT_OWN),
+impl Interface {
+    /// Both calls, or None where this macOS lacks either. A debug build lacks them where
+    /// `FACADE_TEST_GATES` lists `macos-responsibility-missing`.
+    pub fn find() -> Option<Interface> {
+        if super::service::listed_for_test(MISSING_FOR_TEST) {
+            return None;
+        }
+        Interface::from(lookup)
     }
+
+    fn from(symbol: impl Fn(&CStr) -> Option<*mut c_void>) -> Option<Interface> {
+        let set_disclaim = symbol(SET_DISCLAIM)?;
+        let responsible_for = symbol(RESPONSIBLE_FOR)?;
+        // SAFETY: libSystem defines these symbols as `int (posix_spawnattr_t *, int)` and
+        // `pid_t (pid_t)`.
+        unsafe {
+            Some(Interface {
+                set_disclaim: std::mem::transmute::<*mut c_void, SetDisclaim>(set_disclaim),
+                responsible_for: std::mem::transmute::<*mut c_void, ResponsibleFor>(
+                    responsible_for,
+                ),
+            })
+        }
+    }
+
+    /// The process macOS holds responsible for `pid`, or None where macOS does not say.
+    pub fn responsible_for(self, pid: u32) -> Option<u32> {
+        // SAFETY: the call only reads the kernel's record of the process.
+        let responsible = unsafe { (self.responsible_for)(pid as libc::pid_t) };
+        u32::try_from(responsible).ok().filter(|&found| found > 0)
+    }
+
+    /// Fails unless macOS holds the keeper `child`, which this process started and has not waited
+    /// for, responsible for itself. A keeper that has ended already passes: macOS no longer says
+    /// who was responsible for it, and its start fails on its own.
+    pub fn check_own(self, child: u32) -> anyhow::Result<()> {
+        match self.responsible_for(child) {
+            Some(found) if found == child => Ok(()),
+            None if ended(child) => Ok(()),
+            _ => anyhow::bail!(NOT_OWN),
+        }
+    }
+}
+
+/// The process macOS holds responsible for `pid`, or None where macOS lacks the calls or does not
+/// say.
+pub fn responsible_for(pid: u32) -> Option<u32> {
+    Interface::find()?.responsible_for(pid)
 }
 
 /// Whether `child`, which this process started, has ended. It is left to be waited for.
@@ -87,11 +133,11 @@ unsafe impl Sync for OwnStart {}
 impl OwnStart {
     /// Prepares `program` with `args` after its own name and exactly the environment `env`.
     pub fn new(
+        interface: Interface,
         program: &Path,
         args: &[OsString],
         env: &[(OsString, OsString)],
     ) -> io::Result<Self> {
-        let disclaim = lookup(SET_DISCLAIM).ok_or_else(|| io::Error::other(NOT_OWN))?;
         let program = c_string(program.as_os_str().as_bytes())?;
         let mut owned_args = vec![program.clone()];
         for arg in args {
@@ -119,10 +165,8 @@ impl OwnStart {
         spawn_result(unsafe {
             libc::posix_spawnattr_setflags(&mut start.attributes, libc::POSIX_SPAWN_SETEXEC as _)
         })?;
-        // SAFETY: libSystem defines this symbol as `int (posix_spawnattr_t *, int)`.
-        let set: SetDisclaim = unsafe { std::mem::transmute::<*mut c_void, SetDisclaim>(disclaim) };
         // SAFETY: the attributes are initialized; 1 asks for the program to be its own responsible.
-        spawn_result(unsafe { set(&mut start.attributes, 1) })?;
+        spawn_result(unsafe { (interface.set_disclaim)(&mut start.attributes, 1) })?;
         Ok(start)
     }
 
@@ -196,7 +240,8 @@ mod tests {
         let shell = Path::new("/bin/sh");
         let env = vec![(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
         let args = [OsString::from("-c"), OsString::from("sleep 5")];
-        let start = OwnStart::new(shell, &args, &env).expect("the call exists on this macOS");
+        let interface = Interface::find().expect("the calls exist on this macOS");
+        let start = OwnStart::new(interface, shell, &args, &env).expect("the start is prepared");
         let mut command = Command::new(shell);
         // SAFETY: OwnStart::exec is async-signal-safe.
         unsafe {
@@ -204,7 +249,7 @@ mod tests {
         }
         let mut child = command.spawn().expect("the start runs");
         let pid = child.id();
-        let checked = check_own(pid);
+        let checked = interface.check_own(pid);
         let _ = child.kill();
         let _ = child.wait();
         checked.expect("the started program is its own responsible process");
@@ -214,8 +259,9 @@ mod tests {
     /// the check refuses; one that has ended passes, and stays to be waited for.
     #[test]
     fn the_check_refuses_an_inherited_responsible_and_passes_an_ended_child() {
+        let interface = Interface::find().expect("the calls exist on this macOS");
         let mut inherited = Command::new("/bin/sleep").arg("5").spawn().unwrap();
-        let refused = check_own(inherited.id());
+        let refused = interface.check_own(inherited.id());
         let _ = inherited.kill();
         let _ = inherited.wait();
         assert_eq!(
@@ -233,8 +279,24 @@ mod tests {
         while !ended(quick.id()) && started.elapsed() < std::time::Duration::from_secs(10) {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        check_own(quick.id()).expect("an ended keeper fails its start on its own");
+        interface
+            .check_own(quick.id())
+            .expect("an ended keeper fails its start on its own");
         assert!(quick.wait().unwrap().success());
+    }
+
+    /// START-66: macOS offers the calls only with both of them; where it lacks either, the keeper
+    /// starts as in 0.0.4.
+    #[test]
+    fn the_interface_needs_both_calls() {
+        for missing in [SET_DISCLAIM, RESPONSIBLE_FOR] {
+            let found = Interface::from(|name| (name != missing).then(|| lookup(name)).flatten());
+            assert!(found.is_none(), "{missing:?} is missing");
+        }
+        assert!(
+            Interface::from(lookup).is_some(),
+            "both calls exist on this macOS"
+        );
     }
 
     /// START-66: the nested NUL reason names no offending value and adds no Shell formatting.

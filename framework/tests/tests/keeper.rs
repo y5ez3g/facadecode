@@ -672,6 +672,78 @@ fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
     );
 }
 
+/// START-66: where macOS does not offer the calls that make the keeper its own responsible
+/// process, the keeper starts as in 0.0.4, answering with the daemon and every CLI to whatever
+/// started Facade Framework, and the keeper's log warns once for each keeper start. So does the
+/// keeper the daemon starts after one ends.
+#[cfg(target_os = "macos")]
+#[test]
+fn on_macos_without_the_responsibility_calls_the_keeper_starts_as_before_and_warns() {
+    use facade_base::responsibility::responsible_for;
+    const WARNING: &str = " warn: macOS did not offer the call that lets the keeper request \
+                           folder access for itself, so the keeper was started as in Facade \
+                           Framework 0.0.4: macOS judges folder access, such as to Desktop, by \
+                           the program that started Facade Framework.\n";
+    let home = TestHome::new("noresponsible");
+    let output = home
+        .command(&test_binaries().facade)
+        .env_remove("FACADE_TEST_LINK_PROGRAMS")
+        .env("FACADE_TEST_GATES", "macos-responsibility-missing")
+        .args(["start", "-d", "--name", "w1", "fake"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}\n{}",
+        stderr(&output),
+        home.keeper_log(),
+        home.daemon_log()
+    );
+    let agent = home.started_agent(&stdout(&output));
+    let starter = responsible_for(std::process::id()).expect("macOS says who answers for the test");
+    let keeper = home.lock_record("keeper").expect("a running keeper").0;
+    let daemon = home.lock_record("daemon").expect("a running daemon").0;
+    for (role, pid) in [("keeper", keeper), ("daemon", daemon), ("CLI", agent.pid)] {
+        assert_eq!(
+            responsible_for(pid as u32),
+            Some(starter),
+            "the {role}'s responsible process"
+        );
+    }
+    assert_eq!(
+        home.keeper_log().matches(WARNING).count(),
+        1,
+        "{}",
+        home.keeper_log()
+    );
+    kill_process(keeper);
+    let mut replacement = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            replacement = home
+                .lock_record("keeper")
+                .map(|record| record.0)
+                .filter(|&pid| pid != keeper);
+            replacement.is_some()
+        }),
+        "no replacement keeper: {}",
+        home.daemon_log()
+    );
+    assert_eq!(
+        responsible_for(replacement.unwrap() as u32),
+        Some(starter),
+        "{}",
+        home.daemon_log()
+    );
+    assert_eq!(
+        home.keeper_log().matches(WARNING).count(),
+        2,
+        "{}",
+        home.keeper_log()
+    );
+}
+
 /// A CLI stopped with SIGSTOP has not ended: it stays running, and once continued, a stop ends it
 /// as Facade Framework's stop.
 #[cfg(unix)]
