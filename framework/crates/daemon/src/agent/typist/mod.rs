@@ -6721,9 +6721,11 @@ mod tests {
         );
     }
 
+    /// MSG-33: a message that ends in a line break goes into a Windows console without it and
+    /// with a space after its last glyph, so that space ends the paste and a line break does not.
     #[cfg(windows)]
     #[test]
-    fn a_console_paste_line_feed_must_follow_its_last_glyph() {
+    fn msg_33_a_console_paste_without_its_final_line_break_ends_at_its_space() {
         let body = "done \u{1f44d}";
         let text = "done \u{1f44d}\u{1f3fd}\n";
         let early = "\r\n\x1b[1;3H";
@@ -6732,12 +6734,14 @@ mod tests {
         for parts in [&[combined.as_str()][..], &[early, incomplete.as_str()]] {
             assert!(console_end_keys_from_parts(text, false, parts, 80).is_empty());
         }
+        assert!(console_end_keys(text, false, &format!("{body}\r\n"), 80).is_empty());
+        assert!(console_end_keys_from_parts(text, false, &[body, "\r\n"], 80).is_empty());
         assert_eq!(
-            console_end_keys(text, false, &format!("{body}\r\n"), 80),
+            console_end_keys(text, false, &format!("{body} "), 80),
             b"\r"
         );
         assert_eq!(
-            console_end_keys_from_parts(text, false, &[body, "\r\n"], 80),
+            console_end_keys_from_parts(text, false, &[body, " "], 80),
             b"\r"
         );
     }
@@ -6760,15 +6764,15 @@ mod tests {
         assert_eq!(console_end_keys(text, false, "done \u{2764} ", 9), b"\r");
     }
 
+    /// MSG-33: a drawn final line break cannot complete a Windows console paste, as a message
+    /// that ends in one goes without it; the space typed after its last glyph can.
     #[cfg(windows)]
     #[test]
-    fn a_drawn_final_newline_can_complete_a_console_paste() {
+    fn msg_33_a_drawn_final_line_break_cannot_complete_a_console_paste() {
         let text = "done \u{1f44d}\u{1f3fd}\n";
         assert!(console_end_keys(text, false, "done \u{1f44d}\x1b[2;1H", 80).is_empty());
-        assert_eq!(
-            console_end_keys(text, false, "done \u{1f44d}\r\n", 80),
-            b"\r"
-        );
+        assert!(console_end_keys(text, false, "done \u{1f44d}\r\n", 80).is_empty());
+        assert_eq!(console_end_keys(text, false, "done \u{1f44d} ", 80), b"\r");
     }
 
     #[cfg(windows)]
