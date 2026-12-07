@@ -61,6 +61,29 @@ fn muse_state_screens_read_as_recorded() {
     );
 }
 
+/// MSG-48: Muse Code 1.4.25 prints what `/usage` shows as a card in the conversation, over a live
+/// input box. With the card's bottom border right over the frame, it waits for the person and reads
+/// as idle; an answer or a working line after the card reads as it does anywhere else.
+#[test]
+fn msg_48_muse_s_usage_card_reads_idle() {
+    let rule = find("muse").unwrap().unwrap();
+    let screens = recorded::screens("state", "muse");
+    for (name, state) in [
+        ("win32/usage-card", ScreenState::Idle),
+        ("darwin/usage-card-over-a-draft", ScreenState::Idle),
+        ("darwin/answer-after-a-usage-card", ScreenState::Idle),
+        ("darwin/working-after-a-usage-card", ScreenState::Working),
+    ] {
+        let label = format!("muse-1.4.25-{name}");
+        let screen = screens
+            .iter()
+            .find(|screen| screen["label"] == label.as_str())
+            .unwrap();
+        let read = read_state(rule, &recorded::view_of(screen));
+        assert_eq!(read, Some(state), "{label}");
+    }
+}
+
 /// The reading after each output record of the daemon screen log `name` from `tests/state`,
 /// recorded at `cols` by `rows`, with the screen's top row.
 fn replay_states(cli: &str, name: &str, (cols, rows): (u16, u16)) -> Vec<(String, String)> {

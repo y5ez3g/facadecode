@@ -49,7 +49,7 @@
 		"queued": "^◆ Queued input(?: ·|$)",
 		"queue_continuation": "└ ",
 		"header": "^ {2}Muse Code \\d+\\.\\d+\\.\\d+\\b",
-		"idle_marks": ["❯ ", "• "],
+		"idle_marks": ["❯ ", "• ", "└──"],
 		"answer": "◆ ",
 		"sign_in": ["^ *Log in with browser\\b", "^ *Set an API key\\b"],
 		"trust": "^Do you trust this workspace\\?$",
