@@ -8610,6 +8610,52 @@ mod tests {
         (typist, number)
     }
 
+    /// Codex's draft of the paste on Windows as the literal fallback reads it (MSG-34): plain text
+    /// whose paint since the paste is gone, with the caret after the paste's typed spaces.
+    fn literal_draft(typist: &Typist) -> BoxReading {
+        let text = &typist.batch.as_ref().expect("a paste").draft.paste.text;
+        let mut reading = input(InputState::Draft, Some(text.trim_end_matches(' ')));
+        reading.paste_drawing = None;
+        reading.plain_draft = true;
+        reading.draft_cursor = Some((text.len(), 0));
+        reading
+    }
+
+    /// MSG-34. The literal fallback sends Enter over the whole draft only while the paste is the
+    /// terminal's last input and the typist still owns the draft. Input queued after the paste, such
+    /// as a terminal's report, holds the Enter back alone, and so does a person who can now edit
+    /// the input.
+    #[test]
+    fn msg_34_a_literal_draft_gets_its_enter_only_as_the_last_input_and_while_owned() {
+        let mut entered = Vec::new();
+        for case in [
+            "the paste last",
+            "input after the paste",
+            "a person can edit",
+        ] {
+            let post = test_messages();
+            let mut terminal = Terminal::default();
+            let start = Instant::now();
+            let times = (start, start + Duration::from_secs(30));
+            let (mut typist, _) = console_pasted(&post, &mut terminal, "hello world", times);
+            match case {
+                "input after the paste" => terminal.queued.extend(b"\x1b[I"),
+                "a person can edit" => typist.input_edited(),
+                _ => {}
+            }
+            terminal.reading = literal_draft(&typist);
+            let mut written = Vec::new();
+            for step in 1..=20 {
+                terminal.step(&mut typist, start + Duration::from_millis(100 * step), ANY);
+                written.extend(terminal.write_all());
+            }
+            if written.contains(&b'\r') {
+                entered.push(case);
+            }
+        }
+        assert_eq!(entered, ["the paste last"]);
+    }
+
     /// Shows `text`'s draft growing at 25 characters a second from `start`, read every 200 ms, up to
     /// `shown` bytes. Returns when that much showed, and every byte written meanwhile.
     fn grow_draft(

@@ -2792,7 +2792,7 @@ fn msg_34_a_literal_paste_can_show_rows_its_cli_wrapped() {
     // The draft's rows from row 26, the caret's row and column, the paste with its typed space, and
     // whether the reading shows that paste.
     type Case<'a> = (&'a str, &'a [&'a str], (usize, usize), &'a str, bool);
-    let cases: [Case; 19] = [
+    let cases: [Case; 20] = [
         ("one row", &["first second third"], (26, 22), words, true),
         (
             "rows wrapped between words",
@@ -2888,6 +2888,13 @@ fn msg_34_a_literal_paste_can_show_rows_its_cli_wrapped() {
         (
             "the caret on an earlier row",
             &["first second", "third"],
+            (26, 16),
+            words,
+            false,
+        ),
+        (
+            "the caret past a shorter earlier row, in the column the last row needs",
+            &["first", "second third"],
             (26, 16),
             words,
             false,
