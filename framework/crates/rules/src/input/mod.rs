@@ -21,8 +21,8 @@ use regex::Regex;
 use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::{
-    BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorRail, Frame, FrameSides,
-    InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
+    ArgumentHint, BoxInput, CountedScroll, Editor, EditorBand, EditorLiveNotice, EditorRail, Frame,
+    FrameSides, InputRule, Menu, MenuLinePattern, PasteRule, Prompt, Question, Scrolled,
 };
 
 pub use paste::{
@@ -1366,6 +1366,19 @@ fn without_prediction(row: &Cells, column: usize) -> &Cells {
     if predicted { typed } else { row }
 }
 
+/// The draft's first row up to the cursor, where the text around it is a command and its argument
+/// hint as `shape` describes them (MSG-56).
+fn without_argument_hint<'row>(
+    row: &'row Cells,
+    column: usize,
+    shape: &ArgumentHint,
+) -> &'row Cells {
+    let (typed, rest) = row.split_at(row.partition_point(|cell| cell.column < column));
+    let hinted =
+        shape.command.is_match(&joined(typed)) && shape.hint.is_match(joined(rest).trim_end());
+    if hinted { typed } else { row }
+}
+
 fn holds_writing(lines: &[&Cells]) -> bool {
     lines.iter().any(|line| line.iter().any(written))
 }
@@ -2602,6 +2615,13 @@ impl<'a> Screen<'a> {
         // MSG-56: Copilot hints a command's arguments after the cursor, such as `[print]`.
         if let Some(row) = cursor_line {
             lines[row] = without_prediction(lines[row], column);
+            // It can also draw one in the typed text's own style, after a command that starts the
+            // draft.
+            if row == 0
+                && let Some(hint) = &rail.argument_hint
+            {
+                lines[row] = without_argument_hint(lines[row], column, hint);
+            }
         }
         let place = format!("the editor at {}", row_span(first + 1, lower));
         let notice = rail

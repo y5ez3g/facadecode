@@ -4747,6 +4747,56 @@ fn msg_56_copilot_leaves_its_argument_hint_out_of_the_draft() {
     }
 }
 
+/// MSG-56: Copilot 1.0.121 draws a command's argument hint after the cursor in the typed text's own
+/// style. The log runs to the frame with `/exit` typed; its folder and plan notice are replaced.
+#[test]
+fn msg_56_copilot_leaves_an_argument_hint_in_the_typed_style_out_of_the_draft() {
+    let rule = find("copilot").unwrap().unwrap();
+    let mut last = None;
+    replay_screen_log("copilot-1.0.121-exit-hint.log", (120, 30), |view| {
+        if !view.synchronized_update {
+            last = Some(read_draft(&rule.input, view));
+        }
+    });
+    let (info, draft) = last.unwrap();
+    assert_eq!(info.state, InputState::Draft, "{}", info.evidence);
+    assert_eq!(draft.as_deref(), Some("/exit"));
+}
+
+/// MSG-56: text in the typed style is left out only in the shape Copilot's rule describes, after a
+/// command that starts the draft.
+#[test]
+fn msg_56_copilot_keeps_brackets_that_are_no_argument_hint() {
+    let rule = find("copilot").unwrap().unwrap();
+    let cap = |left: &str, fill: &str| format!("\x1b[35m{left}{}\x1b[m", fill.repeat(79));
+    for (rows, cursor, draft) in [
+        (&["/exit [print]"][..], 5, "/exit"),
+        (&["run [print]"], 3, "run [print]"),
+        (&["see /exit [print]"], 9, "see /exit [print]"),
+        (&["/exit[print]"], 5, "/exit[print]"),
+        (&["/exit [print] now"], 5, "/exit [print] now"),
+        (&["/exit [a] or [b]"], 5, "/exit [a] or [b]"),
+        (&["go", "/exit [print]"], 5, "go\n/exit [print]"),
+    ] {
+        let box_rows: String = rows
+            .iter()
+            .map(|row| format!("\x1b[35m┃\x1b[m {row}\r\n"))
+            .collect();
+        let output = format!(
+            "\x1b[3;1H{}\r\n{box_rows}{}\r\n Interactive · Allow All · @ files/sessions\x1b[{};{}H",
+            cap("╻", "▄"),
+            cap("╹", "▀"),
+            3 + rows.len(),
+            3 + cursor,
+        );
+        let mut screen = Screen::new(80, 10, 0);
+        screen.feed(output.as_bytes());
+        let (info, read) = read_draft(&rule.input, &screen.view());
+        assert_eq!(info.state, InputState::Draft, "{rows:?}: {}", info.evidence);
+        assert_eq!(read.as_deref(), Some(draft), "{rows:?}");
+    }
+}
+
 /// MSG-53, MSG-56: where Copilot's box misses its lower rule, the cursor can stand on the blank row
 /// that takes the rule's place, under the draft, as on a new line the person opened. The draft over
 /// it reads in full, and a draft as tall as the box may grow reads as one that may scroll.

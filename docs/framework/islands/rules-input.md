@@ -201,7 +201,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     Oh My Pi draws what it predicts the person types next from the cursor on, in another color than
     the text before it. The reading leaves that out of the draft, and so does Copilot's rail reading
     for its hint of a command's arguments, such as `[print]`; text drawn dim after text that is not
-    counts as another color (MSG-56).
+    counts as another color. Copilot can also draw that hint in the typed text's own style, so its rail
+    rule's `argument_hint` describes the command before the cursor and the hint after it, on the draft's
+    first row (MSG-56).
   - Copilot draws a colored rail or two plain full-width rules around its input. Both layouts
     require the hardware caret position and a recognized Interactive, Plan, Autopilot, or working
     footer below the editor. After the mode comes ` · ` and the whole permission (`Manual Approval`,
