@@ -62,7 +62,10 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     folder trust question, with `Yes, proceed` within ten rows below it, and its tool approval cards
     read as interactions with a permission wait.
     Its AskQuestion form reads as a question wait when a numbered radio-option row and the form's
-    `Enter:submit` footer both appear. A form quoted above an ordinary composer does not override that composer.
+    `Enter:submit` footer both appear. The form hangs off a band on its left: `┃` in the unified
+    build, `│` in the stable build (1.0.104). 40 columns wide, the stable build's footer leaves out
+    `· y copy`. The rule takes either band, and the footer with or without `· y copy`.
+    A form quoted above an ordinary composer does not override that composer.
     Kiro trust and Devin's `✱` trust question are also interactions. Devin's startup theme choice
     reads as an interaction when its question and confirmation footer are visible.
     Antigravity's Switch Model panel is an interaction when its heading and keyboard footer appear.

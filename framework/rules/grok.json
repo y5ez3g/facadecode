@@ -22,8 +22,8 @@
 		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$"],
 		"menus": [
 			{
-				"selected": "^  ┃  [1-9][0-9]* \\([○•]\\) \\S",
-				"hint": { "pattern": "^  ┃  ↑/↓ navigate · y copy +Enter: ?submit$" },
+				"selected": "^  [┃│]  [1-9][0-9]* \\([○•]\\) \\S",
+				"hint": { "pattern": "^  [┃│]  ↑/↓ navigate(?: · y copy)? +Enter: ?submit$" },
 				"wait_kind": "question"
 			},
 			{

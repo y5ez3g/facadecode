@@ -3849,6 +3849,103 @@ fn grok_question_form_waits_for_an_answer() {
     }
 }
 
+/// MSG-51. Grok Build 1.0.104, the stable build, draws its AskQuestion form with a light line `│`
+/// on its left, where 2.0.13 draws a heavy `┃`, and 40 columns wide it leaves `· y copy` out of
+/// the submit hint. The form reads as a question wait at 120 and 40 columns, and only with its
+/// choices and its submit hint: the light line and the footer's `│` are no question. The tool
+/// approval card of the stable build, whose numbered choices hang off the same line, still waits
+/// for permission. The form's words typed into the box, whose sides are that line too, are a
+/// draft, and with the cursor hidden they are no question either.
+#[test]
+fn msg_51_grok_reads_its_question_form_drawn_with_a_light_line() {
+    let rule = &find("grok").unwrap().unwrap().input;
+    for label in [
+        "grok-1.0.104-windows-120/ask-question",
+        "grok-1.0.104-windows-40/ask-question",
+    ] {
+        let captured = screen_of("grok", label);
+        let reading = read_box(rule, &view_of(&captured));
+        assert_eq!(
+            (reading.info.state, reading.wait_kind),
+            (InputState::Interaction, Some(WaitKind::Question)),
+            "{label}: {}",
+            reading.info.evidence
+        );
+        for missing in ["(○)", "Enter:submit"] {
+            let mut partial = captured.clone();
+            for row in partial["rows"].as_array_mut().unwrap() {
+                if row["cells"].as_str().unwrap().contains(missing) {
+                    row["cells"] = "".into();
+                }
+            }
+            let reading = read_box(rule, &view_of(&partial));
+            assert_eq!(
+                (reading.info.state, reading.wait_kind),
+                (InputState::Unknown, None),
+                "{label} without {missing}"
+            );
+        }
+    }
+
+    let card = read_box(
+        rule,
+        &view_of(&screen_of("grok", "grok-1.0.97-windows/shell-approval")),
+    );
+    assert_eq!(
+        (card.info.state, card.wait_kind),
+        (InputState::Interaction, Some(WaitKind::Permission)),
+        "{}",
+        card.info.evidence
+    );
+
+    // Each word of a draft is drawn in colour, as Grok Build draws it.
+    let words = |text: &str| {
+        let mut ranges = Vec::new();
+        let mut start = None;
+        for (index, c) in text.chars().chain([' ']).enumerate() {
+            match (c == ' ', start) {
+                (false, None) => start = Some(index),
+                (true, Some(from)) => {
+                    ranges.push(serde_json::json!([from, index]));
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        serde_json::Value::from(ranges)
+    };
+    let mut typed = screen_of("grok", "grok-1.0.97-windows/typed-wrapped");
+    let choice = "1 (○) A  Option A";
+    let hint = "↑/↓ navigate     Enter:submit";
+    for (row, text) in [
+        (34, format!("  │ > {choice:<111}│")),
+        (35, format!("  │   {hint:<111}│")),
+    ] {
+        typed["rows"][row] = serde_json::json!({ "cells": text, "colored": words(&text) });
+    }
+    typed["cursor"] = serde_json::json!({ "x": 6 + hint.chars().count(), "y": 35 });
+    let draft = read_box(rule, &view_of(&typed));
+    assert_eq!(
+        (draft.info.state, draft.wait_kind),
+        (InputState::Draft, None),
+        "{}",
+        draft.info.evidence
+    );
+    assert_eq!(
+        draft.draft.as_deref(),
+        Some(format!("{choice}\n{hint}").as_str())
+    );
+    // Without a cursor the reader looks for a menu or question of Grok's own, and finds none.
+    typed["cursor_hidden"] = true.into();
+    let hidden = read_box(rule, &view_of(&typed));
+    assert_eq!(
+        (hidden.info.state, hidden.wait_kind),
+        (InputState::Unknown, None),
+        "{}",
+        hidden.info.evidence
+    );
+}
+
 /// The rounded box's sides are no part of the input: a draft reads without them, and a box with a
 /// side missing is no input box.
 #[test]
