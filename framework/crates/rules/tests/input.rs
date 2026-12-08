@@ -13,10 +13,10 @@ use facade_base::model::{
     terminal::{HiddenRows, InputState},
 };
 use facade_rules::{
-    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, UnknownCause, find,
+    InputRule, PasteDisclosure, PasteDrawing, Pasted, Pattern, ProbeVerdict, UnknownCause, find,
     is_full_draft, is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing,
-    read_draft, read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken,
-    verdict_of,
+    read_draft, read_input, restored, shows_folded_end, shows_paste_end, shows_paste_placeholder,
+    space_taken, verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -2532,6 +2532,67 @@ fn msg_34_a_recorded_paste_with_blank_lines_shows_its_end() {
     assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
     assert!(reading.paste_drawing.is_some(), "{reading:?}");
     assert!(shows_paste_end(&reading, text), "{reading:?}");
+}
+
+/// MSG-34: Codex 0.174.0 on Windows, as it drew the end of a message of 4,372 characters. Its
+/// console takes the cloud with U+FE0F for one cell where the screen counts two, so the redraw
+/// overwrites the glyph two places on. The machine and folder names are replaced with ones of the
+/// same width.
+#[test]
+fn msg_34_a_recorded_paste_with_an_overwritten_glyph_shows_its_end() {
+    // The frames that draw the paste start here.
+    const PASTE: usize = 104;
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let data = std::fs::read(folder.join("codex-0.174.0-win32-m6-paste.log")).unwrap();
+    let text = std::fs::read_to_string(folder.join("codex-0.174.0-win32-m6-paste.txt")).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let console = Pasted {
+        text: &text,
+        windows: true,
+    };
+    let mut screen = Screen::new(80, 24, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let (mut record, mut ends) = (0, Vec::new());
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+            if record >= PASTE {
+                let reading = read_box_for_screen(&rule.input, &screen, false);
+                let draft = reading.draft.as_deref().unwrap_or_default();
+                if shows_folded_end(&rule.paste, draft, console, reading.draft_hidden()) {
+                    ends.push(record);
+                }
+            }
+            record += 1;
+        }
+    }
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(reading.paste_drawing.is_some(), "{reading:?}");
+    assert!(
+        is_own_draft(&rule.paste, draft, console, reading.draft_hidden()),
+        "{reading:?}"
+    );
+    // The end shows once the frame that draws the last placeholder is complete, and not before.
+    assert_eq!(ends.first(), Some(&478), "{ends:?}");
+    // On another screen the same rows lack a glyph of the message.
+    assert!(
+        !is_own_draft(&rule.paste, draft, &text, reading.draft_hidden()),
+        "{reading:?}"
+    );
 }
 
 fn screen_text(view: &ScreenView) -> String {

@@ -26,9 +26,9 @@ use crate::{
 };
 
 pub use paste::{
-    could_be_paste_prefix, is_full_draft, is_legacy_split_paste, is_only_paste_end, is_own_draft,
-    is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft, settle_time,
-    settle_time_with, shows_folded_end, shows_original_text, shows_paste_end,
+    Pasted, could_be_paste_prefix, is_full_draft, is_legacy_split_paste, is_only_paste_end,
+    is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
+    settle_time, settle_time_with, shows_folded_end, shows_original_text, shows_paste_end,
     shows_paste_placeholder, shows_whole, with_paste_text,
 };
 pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
@@ -447,7 +447,13 @@ impl BoxReading {
     /// by one. Every row must be in view, and the real caret must stand right after the draft, as a
     /// byte offset in its last row. A message whose own text reads as a placeholder never passes,
     /// as its literal draft looks the same.
-    pub fn shows_counted_placeholder(&self, rule: &PasteRule, text: &str) -> bool {
+    pub fn shows_counted_placeholder<'a>(
+        &self,
+        rule: &PasteRule,
+        text: impl Into<Pasted<'a>>,
+    ) -> bool {
+        let pasted = text.into();
+        let text = pasted.text;
         let Some(draft) = self.draft.as_deref() else {
             return false;
         };
@@ -455,7 +461,7 @@ impl BoxReading {
         self.info.state == InputState::Draft
             && self.draft_hidden().is_none()
             && !is_paste_placeholder(rule, text.trim_end_matches(' '))
-            && paste::shows_counted_placeholder(rule, draft, text)
+            && paste::shows_counted_placeholder(rule, draft, pasted)
             && self.draft_cursor
                 == Some((
                     last_row.len(),

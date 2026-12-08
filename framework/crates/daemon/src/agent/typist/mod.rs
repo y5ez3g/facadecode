@@ -18,7 +18,7 @@ use facade_base::{
     model::terminal::{HiddenRows, InputInfo, InputState, first_control},
 };
 use facade_rules::{
-    BoxReading, ConsoleTyping, LineCell, PasteRule, ProbeVerdict, Rule, UnknownCause,
+    BoxReading, ConsoleTyping, LineCell, PasteRule, Pasted, ProbeVerdict, Rule, UnknownCause,
 };
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -550,18 +550,31 @@ enum PasteReveal {
 
 struct PasteDraft {
     text: String,
+    /// Whether a Windows console draws the screen the paste shows on (MSG-34).
+    windows: bool,
 }
 
 impl PasteDraft {
+    fn pasted(&self) -> Pasted<'_> {
+        Pasted {
+            text: &self.text,
+            windows: self.windows,
+        }
+    }
+
     fn matches(&self, rule: &PasteRule, reading: &BoxReading, recovered: bool) -> bool {
         reading.info.state == InputState::Draft
             && reading.draft.as_deref().is_some_and(|shown| {
-                let owns = if recovered {
-                    facade_rules::is_own_recovered_draft
+                if recovered {
+                    facade_rules::is_own_recovered_draft(
+                        rule,
+                        shown,
+                        self.pasted(),
+                        reading.draft_hidden(),
+                    )
                 } else {
-                    facade_rules::is_own_draft
-                };
-                owns(rule, shown, &self.text, reading.draft_hidden())
+                    facade_rules::is_own_draft(rule, shown, self.pasted(), reading.draft_hidden())
+                }
             })
     }
 
@@ -600,9 +613,15 @@ impl PasteDraft {
 
 impl DraftCheck {
     /// The check of a paste of `text` begun at `began`, which keys wait for until `hold_until`.
-    fn new(text: String, began: Instant, hold_until: Instant, can_reveal: bool) -> Self {
+    fn new(
+        text: String,
+        windows: bool,
+        began: Instant,
+        hold_until: Instant,
+        can_reveal: bool,
+    ) -> Self {
         Self {
-            paste: PasteDraft { text },
+            paste: PasteDraft { text, windows },
             previous: None,
             recovered: false,
             edited: false,
@@ -752,11 +771,11 @@ impl DraftCheck {
             .shown
             .as_deref()
             .is_some_and(|before| facade_rules::is_paste_placeholder(rule, before));
-        let counts = facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
+        let counts = facade_rules::shows_paste_placeholder(rule, shown, self.paste.pasted())
             || facade_rules::shows_folded_end(
                 rule,
                 shown,
-                &self.paste.text,
+                self.paste.pasted(),
                 reading.draft_hidden(),
             );
         (!is_marker || unmeasured_proven || counts)
@@ -780,7 +799,7 @@ impl DraftCheck {
             && marker
                 .get(..end)
                 .is_some_and(|prefix| prefix.trim_end() == part)
-            && facade_rules::shows_paste_placeholder(rule, marker, &self.paste.text)
+            && facade_rules::shows_paste_placeholder(rule, marker, self.paste.pasted())
             && !facade_rules::is_paste_placeholder(rule, part)
     }
 
@@ -793,13 +812,13 @@ impl DraftCheck {
         reading.shows_full_row_end(&self.paste.text)
             || (reading.paste_drawing.is_some()
                 && reading.draft.as_deref().is_some_and(|shown| {
-                    facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
+                    facade_rules::shows_paste_placeholder(rule, shown, self.paste.pasted())
                         || (unmeasured_proven && facade_rules::is_paste_placeholder(rule, shown))
                         || facade_rules::shows_paste_end(reading, &self.paste.text)
                         || facade_rules::shows_folded_end(
                             rule,
                             shown,
-                            &self.paste.text,
+                            self.paste.pasted(),
                             reading.draft_hidden(),
                         )
                 }))
@@ -1563,8 +1582,9 @@ impl Typist {
                 self.read_settle_overrides();
                 let began = Instant::now();
                 let hold_until = self.holds_keys_until(began, &text);
-                let mut draft = DraftCheck::new(text, began, hold_until, false);
-                draft.previous = previous_text.map(|text| PasteDraft { text });
+                let mut draft = DraftCheck::new(text, self.windows, began, hold_until, false);
+                let windows = self.windows;
+                draft.previous = previous_text.map(|text| PasteDraft { text, windows });
                 draft.recovered = true;
                 self.batch = Some(Batch {
                     messages,
@@ -2390,7 +2410,7 @@ impl Typist {
                 // Look for the drawing after the paste. A focus report before it can move the
                 // cursor without redrawing the empty box.
                 let can_reveal = modes.bracketed_paste && rule.tab_to_expand.is_some();
-                let draft = DraftCheck::new(text, now, hold_until, can_reveal);
+                let draft = DraftCheck::new(text, self.windows, now, hold_until, can_reveal);
                 let batch = Batch {
                     messages: vec![next],
                     draft,
@@ -2691,7 +2711,7 @@ impl Typist {
                     .as_ref()
                     .is_some_and(|paste| paste.arrived.is_some() && paste.end() == queued)
                 && (reading.shows_literal_paste(rule, &draft.paste.text)
-                    || reading.shows_counted_placeholder(rule, &draft.paste.text)));
+                    || reading.shows_counted_placeholder(rule, draft.paste.pasted())));
         let observed = draft.observed;
         draft.observed |= own || (draft.edited && reading.draft.is_some());
         if !observed && draft.observed {
@@ -3319,7 +3339,7 @@ mod tests {
             .map(|row| format!("FW{row:04}qqqqqqqq"))
             .collect::<Vec<_>>()
             .join("\n");
-        let mut draft = DraftCheck::new(text, Instant::now(), Instant::now(), false);
+        let mut draft = DraftCheck::new(text, false, Instant::now(), Instant::now(), false);
         assert!(draft.owns_draft(&rule.paste, &reading, false, false));
         draft.recovered = true;
         assert!(!draft.owns_draft(&rule.paste, &reading, false, false));
@@ -3891,6 +3911,59 @@ mod tests {
                 assert_eq!(terminal.write_all(), b"\r", "{label}: {ending:?}");
             }
         }
+    }
+
+    /// MSG-34: on Windows, Codex gets its Enter over a recorded paste whose redraw overwrote a
+    /// glyph after an emoji with U+FE0F.
+    #[test]
+    fn msg_34_codex_on_windows_submits_a_recorded_paste_with_an_overwritten_glyph() {
+        let log = include_bytes!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.log");
+        let text = include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.txt");
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let mut screen = facade_screen::Screen::new(80, 24, 0);
+        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
+        let mut record = 0;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let head = std::str::from_utf8(&rest[..end]).unwrap();
+            rest = &rest[end + 1..];
+            if let Some(length) = head.strip_prefix("output ") {
+                let (bytes, after) = rest.split_at(length.parse().unwrap());
+                // The frames that draw the paste start here.
+                if record == 104 {
+                    screen.observe_paint(true);
+                }
+                screen.feed(bytes);
+                rest = after;
+                record += 1;
+            }
+        }
+        let shown = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+        let console = ConsoleTyping {
+            per_char: Duration::from_millis(3),
+            records_above_bmp: true,
+            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+            key_records: false,
+        };
+        let post = test_messages();
+        let start = Instant::now();
+        let (typing, _) = message(&post, text.trim_end(), start + Duration::from_secs(30));
+        let mut typist = Typist::new("a1", Some(rule), Some(console), post.delivery_handle());
+        typist.windows = true;
+        let mut terminal = Terminal {
+            reading: input(InputState::Usable, None),
+            ..Terminal::default()
+        };
+        typist.deliver(typing);
+        terminal.step(&mut typist, start, ANY);
+        assert!(!terminal.write_all().is_empty());
+        terminal.reading = shown;
+        let mut at = start + console.per_char * u32::try_from(text.len()).unwrap();
+        for _ in 0..3 {
+            at += Duration::from_secs(1);
+            terminal.step(&mut typist, at, ANY);
+        }
+        assert_eq!(terminal.write_all(), b"\r");
     }
 
     /// MSG-33: Grok Build on a Windows console gets a message that ends in line breaks without
@@ -5429,7 +5502,13 @@ mod tests {
     #[test]
     fn cleanup_counts_only_blank_rows_explained_by_written_enters() {
         let rule = facade_rules::find("muse").unwrap().unwrap();
-        let mut draft = DraftCheck::new("message".into(), Instant::now(), Instant::now(), false);
+        let mut draft = DraftCheck::new(
+            "message".into(),
+            false,
+            Instant::now(),
+            Instant::now(),
+            false,
+        );
         draft.first_enter_at_text_end = true;
         draft.shown = Some("message".into());
         let mut reading = input(InputState::Draft, Some("message"));
@@ -7570,7 +7649,7 @@ src/path",
     fn msg_34_a_seen_marker_changes_only_into_one_that_counts_the_paste() {
         let rule = facade_rules::find("codex").unwrap().unwrap();
         let text = "hello\nworld ".to_string();
-        let mut draft = DraftCheck::new(text, Instant::now(), Instant::now(), false);
+        let mut draft = DraftCheck::new(text, false, Instant::now(), Instant::now(), false);
         draft.shown = Some("[Pasted Content 11 chars]".into());
         let mut owns = |shown: &str, growing: bool| {
             let reading = input(InputState::Draft, Some(shown));
