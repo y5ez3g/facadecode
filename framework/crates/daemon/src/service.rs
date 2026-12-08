@@ -454,7 +454,7 @@ impl Daemon {
                         return Ok(CallResult::serialized(removed));
                     }
                     AuthorizationRevocation::RequiresAdministrator => format!(
-                        "Could not revoke SSH authorization. Run 'facade machine remove {}' in an Administrator terminal.",
+                        "Could not revoke SSH authorization. Run 'facade machine remove --bidirectional {}' in an Administrator terminal.",
                         removed.machine_id
                     ),
                     AuthorizationRevocation::Failed => {

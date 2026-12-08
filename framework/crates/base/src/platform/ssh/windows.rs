@@ -1,6 +1,7 @@
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::ptr::{self, null, null_mut};
 
 use anyhow::{Context, ensure};
 use windows_sys::Win32::Foundation::{
-    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1,
@@ -27,9 +28,17 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     GetFileInformationByHandle, WRITE_DAC, WRITE_OWNER,
 };
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, OpenThreadToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, GetExitCodeProcess, INFINITE, OpenThreadToken,
+    WaitForSingleObject,
+};
 use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_ProgramData, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHGetKnownFolderPath, ShellExecuteExW,
+};
 
 use super::files::Access;
 use crate::platform::windows_token::{Local, TokenUserSid, token_info};
@@ -70,6 +79,61 @@ pub(super) fn authorization_path() -> anyhow::Result<(PathBuf, Access)> {
             Access::Account,
         ))
     }
+}
+
+/// SEC-47: the Administrators key file in the ProgramData folder that Windows names, not the one the
+/// environment names: an edit with administrator permission takes its target from no variable.
+pub(super) fn fixed_authorization_path() -> anyhow::Result<(PathBuf, Access)> {
+    let mut path = null_mut();
+    // SAFETY: the folder ID is a constant and `path` receives a string that CoTaskMemFree frees.
+    let result = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, null_mut(), &mut path) };
+    ensure!(result >= 0, "could not find the ProgramData folder");
+    // SAFETY: a successful call returns a string that ends with a zero.
+    let folder = unsafe {
+        let length = (0..).take_while(|&at| *path.add(at) != 0).count();
+        OsString::from_wide(std::slice::from_raw_parts(path, length))
+    };
+    // SAFETY: the string came from SHGetKnownFolderPath and is not used again.
+    unsafe { CoTaskMemFree(path.cast()) };
+    Ok((
+        PathBuf::from(folder)
+            .join("ssh")
+            .join("administrators_authorized_keys"),
+        Access::Administrators,
+    ))
+}
+
+/// SEC-47: runs this program with `words` with administrator permission, which Windows asks the
+/// person for, and gives its exit code. None where permission was not given, as without a desktop.
+/// The words hold no spaces or quotes.
+pub(super) fn run_elevated(words: &[String]) -> Option<u32> {
+    let wide = |text: &OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let program = wide(std::env::current_exe().ok()?.as_os_str());
+    let arguments = wide(OsStr::new(&words.join(" ")));
+    let verb = wide(OsStr::new("runas"));
+    // SAFETY: an all-zero structure is valid, and zero for `nShow` hides the window.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = program.as_ptr();
+    info.lpParameters = arguments.as_ptr();
+    // SAFETY: the structure's strings outlive the call.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 || info.hProcess.is_null() {
+        return None;
+    }
+    // SAFETY: SEE_MASK_NOCLOSEPROCESS gave this process the handle to close.
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    let mut code = 0;
+    // SAFETY: the handle stays open for both calls, and `code` is writable.
+    unsafe {
+        if WaitForSingleObject(process.as_raw_handle(), INFINITE) != WAIT_OBJECT_0
+            || GetExitCodeProcess(process.as_raw_handle(), &mut code) == 0
+        {
+            return None;
+        }
+    }
+    Some(code)
 }
 
 pub(super) fn tilde_ssh_directory() -> anyhow::Result<PathBuf> {

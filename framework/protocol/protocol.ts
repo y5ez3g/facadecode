@@ -506,6 +506,7 @@ export interface MachineQuery {
 export interface MachineRemoveArgs {
 	readonly machine: string;
 	readonly expected_machine_id?: string;
+	readonly keep_authorization?: boolean;
 }
 
 export interface MachineRemoveResult {

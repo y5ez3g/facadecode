@@ -4048,6 +4048,10 @@
         },
         "expected_machine_id": {
           "type": "string"
+        },
+        "keep_authorization": {
+          "type": "boolean",
+          "description": "Leaves this account's SSH authorization of the machine as it is, for a caller that handles\nit itself (SEC-36)."
         }
       },
       "required": [

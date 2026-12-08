@@ -203,3 +203,13 @@ fn copy_acl(original: &File, replacement: &File) -> io::Result<()> {
     }
     Ok(())
 }
+
+/// The file a key edit of its own process changes: the account's own, as everywhere here.
+pub(super) fn fixed_authorization_path() -> anyhow::Result<(PathBuf, Access)> {
+    authorization_path()
+}
+
+/// Only Windows asks for permission to edit a key file (SEC-33).
+pub(super) fn run_elevated(_words: &[String]) -> Option<u32> {
+    None
+}

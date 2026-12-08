@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::Shutdown;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -86,6 +86,11 @@ pub(crate) fn run(
         } => return admin::link(target, bidirectional, connect).or_else(interrupted_exit),
         MachineAction::Connect(target) => {
             return foreground(target, connect).or_else(interrupted_exit);
+        }
+        // SEC-47: this one edit and nothing else, with no daemon.
+        MachineAction::AuthorizedKeys { edit } => {
+            let changed = ssh::KeyEdit::parse(&edit)?.apply()?;
+            return Ok(if changed { 0 } else { ssh::KEY_EDIT_UNCHANGED });
         }
         MachineAction::List => roster::list(&mut connect()?)?,
         MachineAction::Remove {
@@ -186,6 +191,30 @@ fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
             RevocationFailure::Other(error)
         }
     })
+}
+
+/// SEC-33: revokes the lines this machine keeps for `machine_id`, asking Windows for administrator
+/// permission where the Administrators file needs it (SEC-47).
+fn revoke_key_with_permission(machine_id: &str) -> Result<bool, RevocationFailure> {
+    match revoke_key(machine_id) {
+        Err(RevocationFailure::Elevate(path)) => {
+            ask_for_permission(&path);
+            ssh::KeyEdit::remove(machine_id)
+                .map_err(RevocationFailure::Other)?
+                .apply_elevated()
+                .ok_or(RevocationFailure::Elevate(path))
+        }
+        result => result,
+    }
+}
+
+/// Says why Windows is about to ask, on the standard error, which the background connection also
+/// passes on.
+fn ask_for_permission(path: &Path) {
+    eprintln!(
+        "Asking Windows for administrator permission to edit {}.",
+        path.display()
+    );
 }
 
 /// SEC-36: the daemon finished the route operation before its Administrators file refused it.

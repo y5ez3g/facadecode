@@ -373,7 +373,8 @@ Each detail below belongs to the rule named at its end.
   the authenticated stream; with neither, a saved connection takes the verified peer ID. `connected` can carry
   `machine.ssh_cleans_processes`, the peer's observed logout cleanup, which the Shell uses for its warning. (DAPI-37)
 - `machine.remove` can return the full saved configuration; with `expected_machine_id` it removes only that record
-  and answers `not_found` when it is missing. A two-way removal gives the authenticated peer ID on each side.
+  and answers `not_found` when it is missing. With `keep_authorization` it leaves the SSH key files as they are, for
+  a caller that handles them itself. A two-way removal gives the authenticated peer ID on each side.
   `ssh_interaction.command` names the repair command without its saved SSH arguments. (DAPI-38)
 
 **Errors, retries and takeover**
@@ -521,8 +522,9 @@ Each detail below belongs to the rule named at its end.
 - You remove a machine. The daemon uses the local table and returns the saved connection it removed. If revocation
   fails, the daemon returns an `unavailable` error. For the local person, `error.data.details.removed` contains a
   `MachineRemoveResult` with the completed route operation and a transport only if a saved connection was removed.
-  The Shell retries local revocation for that exact machine ID. The editor displays the error. On Windows, an error
-  that requires elevation to update the Administrators file gives the command to run from an Administrator terminal.
+  The editor displays the error. The Shell passes `keep_authorization` and edits the key files itself. On Windows, an
+  error that requires elevation to update the Administrators file gives the command to run from an Administrator
+  terminal.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":31,"method":"call","params":{"op":"machine.remove","args":{"machine":"devbox"}}}

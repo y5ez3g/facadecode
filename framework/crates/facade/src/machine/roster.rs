@@ -2,7 +2,7 @@
 
 use std::time::SystemTime;
 
-use facade_base::address::selector::display_machine_id;
+use facade_base::address::selector::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
     MachineIdentity, MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs,
     MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState,
@@ -10,14 +10,14 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
 use facade_base::model::terminal::display_name;
-use facade_base::ssh;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
 
-use crate::errors::about_machine;
+use crate::errors::{about_machine, repair_command};
 use crate::{single_line, table};
 
-use super::{RevocationFailure, print_removed, removed_route, revoke_key, saved_ssh};
+use super::admin::{self, KeyThere};
+use super::{machine_command_tip, print_removed, removed_route, saved_ssh};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
     let listed = daemon.call::<MachineList>(NoArgs {})?;
@@ -88,55 +88,112 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// SEC-36: takes this machine's key back from the other machine over the saved connection and
+/// removes the saved connection, saying each as it is done. This machine's key files are left alone.
 pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Result<i32> {
-    let (removed, incomplete) = match remove_route(daemon, &machine) {
-        Ok(removed) => (removed, None),
-        Err(error) => match removed_route(&error) {
-            Some(removed) => (removed, Some(error)),
-            None => return Err(edit_error(daemon, &machine, None, error)),
-        },
+    daemon.disable_auto_reconnect();
+    let local_id = daemon.hello_result.machine_id.clone();
+    let machines = daemon.call::<MachineList>(NoArgs {})?.machines;
+    let found: Vec<_> = match parse_machine_selector(&machine) {
+        Ok(selector) => identities(&machines)
+            .into_iter()
+            .filter(|identity| selector.matches(identity))
+            .collect(),
+        Err(_) => Vec::new(),
     };
-    let authorization = revoke_key(&removed.machine_id);
-    if matches!(&authorization, Err(RevocationFailure::Elevate(_)))
-        && let Some(error) = incomplete
-    {
-        return Err(error);
+    let target = match found.as_slice() {
+        [one] if one.machine_id != local_id => {
+            machines.iter().find(|row| row.machine_id == one.machine_id)
+        }
+        _ => None,
+    };
+    // The daemon says why it cannot remove anything else.
+    let Some(target) = target else {
+        let removed = remove_route(daemon, &machine)
+            .map_err(|error| edit_error(daemon, &machine, None, error))?;
+        print_removed(&removed, &machine);
+        return Ok(0);
+    };
+
+    let name = display_name(&target.name);
+    let saved = machines
+        .iter()
+        .find(|row| row.machine_id == local_id)
+        .and_then(|local| admin::saved_target(local, &local_id, &target.machine_id));
+    // A later command names the machine by its name only where that name is its own.
+    let shared_name = machines
+        .iter()
+        .filter(|row| row.name == target.name)
+        .count()
+        > 1;
+    let reference = if shared_name {
+        &target.machine_id
+    } else {
+        &target.name
+    };
+    let again = |words: &[&str]| {
+        let command = |reference: &str| {
+            let mut command: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
+            command.push(reference.to_owned());
+            repair_command(&command)
+        };
+        command(reference)
+            .or_else(|_| command(&target.machine_id))
+            .unwrap_or_else(|words| words.join(" "))
+    };
+
+    let mut code = 0;
+    if let Some(ssh_target) = &saved {
+        match admin::revoke_there(ssh_target, &target.machine_id, &local_id) {
+            KeyThere::Removed => {
+                println_or_end!("Removed the Facade Framework SSH key from {name}.");
+            }
+            KeyThere::Absent => println_or_end!(
+                "No Facade Framework SSH key from this machine was found on {name}."
+            ),
+            KeyThere::Refused => println_or_end!(
+                "{name} no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked."
+            ),
+            KeyThere::Unconfirmed(reason) => {
+                code = 1;
+                eprintln!(
+                    "Warning: Could not remove the Facade Framework SSH key from {name}: {}. {name} may still accept it.",
+                    reason.trim_end_matches('.')
+                );
+                let add = machine_command_tip(
+                    ssh_target,
+                    "add",
+                    &format!("When {name} is reachable, run"),
+                );
+                let remove = again(&["facade", "machine", "remove"]);
+                match add.strip_suffix("'.") {
+                    Some(add) => eprintln!("  Tip: {add}' and then '{remove}'."),
+                    None => eprintln!("  Tip: {add}\nThen run '{remove}'."),
+                }
+            }
+        }
     }
-    let name = print_removed(&removed, &machine);
-    // SEC-36: a connection that logs in with Facade Framework's own key was saved after an add
-    // installed that key on the other machine, which keeps it.
-    if removed
-        .transport
-        .as_ref()
-        .is_some_and(|transport| ssh::uses_dedicated_key(&transport.ssh_args))
-    {
-        eprintln!("Warning: This machine may still be authorized to connect to {name} over SSH.");
-        eprintln!(
-            "  Tip: Run 'facade machine remove {}' on {name} to revoke it.",
-            daemon.hello_result.machine_id
+    let removed = remove_route(daemon, &target.machine_id)
+        .map_err(|error| edit_error(daemon, &machine, None, error))?;
+    print_removed(&removed, &target.name);
+    if saved.is_none() {
+        println_or_end!(
+            "  Tip: To revoke {name}'s access to this machine, run '{}'.",
+            again(&["facade", "machine", "remove", "--bidirectional"])
         );
     }
-    match authorization {
-        Ok(_) => Ok(0),
-        Err(RevocationFailure::Elevate(path)) => {
-            eprintln!(
-                "Warning: SSH authorization for {name} remains in {}.\n  \
-                 Tip: Please open a terminal as Administrator to remove this authorization.",
-                path.display()
-            );
-            Ok(0)
-        }
-        Err(RevocationFailure::Other(error)) => Err(error.context(format!(
-            "Could not revoke SSH authorization for {name} on this machine"
-        ))),
-    }
+    Ok(code)
 }
 
+/// Removes the saved connection alone. A daemon that also revoked, and could not, still did that.
 fn remove_route(daemon: &mut DaemonClient, machine: &str) -> anyhow::Result<MachineRemoveResult> {
-    daemon.call::<MachineRemove>(MachineRemoveArgs {
-        machine: machine.to_owned(),
-        expected_machine_id: None,
-    })
+    daemon
+        .call::<MachineRemove>(MachineRemoveArgs {
+            machine: machine.to_owned(),
+            expected_machine_id: None,
+            keep_authorization: true,
+        })
+        .or_else(|error| removed_route(&error).ok_or(error))
 }
 
 pub(super) fn rename(
@@ -310,9 +367,9 @@ fn diagnostic(machine: &MachineInfo, id: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use facade_base::ssh;
+
+    use std::path::Path;
 
     use crate::cli::SshTarget;
     use crate::machine::{reconnect_tip, ssh_failure};

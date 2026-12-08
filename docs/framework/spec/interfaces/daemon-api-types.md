@@ -347,6 +347,7 @@ guide says.
 | <a id="machineremoveargs"></a>`MachineRemoveArgs` | | object | |  |
 | | `machine` | `string` | yes |  |
 | | `expected_machine_id` | `string` | no |  |
+| | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-36). |
 | <a id="machineremoveresult"></a>`MachineRemoveResult` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `reachable` | `boolean` | yes |  |

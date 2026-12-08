@@ -1,10 +1,10 @@
 Remove a saved SSH connection.
 
-This removes the saved connection and revokes the other machine's
-Facade Framework SSH access to this machine.
+This removes the saved connection and the Facade Framework SSH key
+this machine installed on the other machine.
 
 Add '--bidirectional' to also remove the return connection and the
-SSH access Facade Framework granted on the other machine.
+other machine's Facade Framework SSH access to this machine.
 Agents on both machines keep running.
 
 Usage: facade machine remove [--bidirectional] <MACHINE>

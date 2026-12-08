@@ -159,7 +159,9 @@ fn main() {
             | Command::Keeper
             | Command::Daemon { .. }
             | Command::Machine {
-                action: MachineAction::Serve(_) | MachineAction::SshAdmin { .. }
+                action: MachineAction::Serve(_)
+                    | MachineAction::SshAdmin { .. }
+                    | MachineAction::AuthorizedKeys { .. }
             }
     );
     let code = dispatch(command).unwrap_or_else(|error| {
@@ -190,7 +192,9 @@ fn dispatch(command: Command) -> anyhow::Result<i32> {
                 ..
             }
             | Command::Machine {
-                action: MachineAction::Serve(_) | MachineAction::SshAdmin { .. }
+                action: MachineAction::Serve(_)
+                    | MachineAction::SshAdmin { .. }
+                    | MachineAction::AuthorizedKeys { .. }
             }
     ) && let Some(code) = facade_base::programs::run_in_selected_home()?
     {

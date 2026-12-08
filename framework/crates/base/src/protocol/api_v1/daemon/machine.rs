@@ -284,6 +284,10 @@ pub struct MachineRemoveArgs {
     )]
     #[schemars(with = "String")]
     pub expected_machine_id: Option<String>,
+    /// Leaves this account's SSH authorization of the machine as it is, for a caller that handles
+    /// it itself (SEC-36).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_authorization: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

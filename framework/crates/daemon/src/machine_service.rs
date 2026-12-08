@@ -634,7 +634,12 @@ impl Daemon {
         if saved.is_some() {
             self.network.remove_saved(machine_id);
         }
-        let authorization = self.revoke_ssh_authorization(machine_id, &name);
+        // SEC-36: a caller that handles the authorization itself keeps the daemon off the file.
+        let authorization = if args.keep_authorization {
+            AuthorizationRevocation::Complete
+        } else {
+            self.revoke_ssh_authorization(machine_id, &name)
+        };
         let route = self
             .network
             .machines()

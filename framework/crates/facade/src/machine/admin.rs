@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use anyhow::{Context as _, ensure};
 use facade_base::address::selector::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    ConnectedParams, MachineIdentity, MachineList, MachineRemove, MachineRemoveArgs,
+    ConnectedParams, MachineIdentity, MachineInfo, MachineList, MachineRemove, MachineRemoveArgs,
     MachineRemoveResult,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
@@ -21,10 +21,11 @@ use facade_base::ssh::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
-    Bootstrap, HelperUnavailable, LoginChallenge, RevocationFailure, SshSession, batch_serve,
-    bootstrap_ssh, is_full_id, one_way_note, print_logout_cleanup, print_removed, print_trust,
-    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, removed_route, revoke_key,
-    save_ssh, saved_ssh, ssh_args, ssh_destination,
+    Bootstrap, HelperUnavailable, LoginChallenge, RevocationFailure, SshSession,
+    ask_for_permission, batch_serve, bootstrap_ssh, is_full_id, one_way_note, print_logout_cleanup,
+    print_removed, print_trust, protected_login, proved_serve, read_bootstrap_line, reconnect_tip,
+    removed_route, revoke_key, revoke_key_with_permission, save_ssh, saved_ssh, ssh_args,
+    ssh_destination,
 };
 use crate::{SshTarget, single_line};
 
@@ -86,6 +87,9 @@ enum Operation {
     SaveReturn,
     AbortReturn,
     Remove {
+        machine_id: String,
+    },
+    RevokeKey {
         machine_id: String,
     },
 }
@@ -390,6 +394,14 @@ impl AdminState {
             Operation::Remove { machine_id } => {
                 different_machine(&machine_id, &self.local)?;
                 Ok(remove_here(daemon, &machine_id))
+            }
+            // SEC-36: the key only; this machine's own connection back stays.
+            Operation::RevokeKey { machine_id } => {
+                different_machine(&machine_id, &self.local)?;
+                Ok(Reply::Removed {
+                    route: RouteOutcome::Absent,
+                    authorization: revoke(&machine_id),
+                })
             }
         }
     }
@@ -853,7 +865,7 @@ fn enroll_return(
     let authorization = (|| {
         let file = ssh::authorization_file()?;
         let scope = AuthorizationScope::from_file(&file, &local.account);
-        let change = file.authorize(&public_key, &admin.machine.name, expected_id)?;
+        let change = install_return_key(&file, &public_key, &admin.machine.name, expected_id)?;
         Ok::<_, anyhow::Error>((scope, change))
     })();
     let (scope, change) = match authorization {
@@ -897,7 +909,7 @@ fn enroll_return(
         }
         reply => {
             let rollback = if let Some(change) = change
-                && let Err(error) = change.rollback()
+                && let Err(error) = change.rollback(expected_id)
             {
                 Some(format!(
                     "\nCould not roll back the SSH key on {local_name}: {}.",
@@ -914,6 +926,51 @@ fn enroll_return(
                 rollback.as_deref(),
             ))
         }
+    }
+}
+
+/// The return key line this add put in this machine's key file.
+enum ReturnKey {
+    Here(AuthorizationChange),
+    /// Added with administrator permission, which taking it back needs again.
+    Elevated,
+}
+
+impl ReturnKey {
+    fn rollback(self, machine_id: &str) -> anyhow::Result<()> {
+        match self {
+            Self::Here(change) => change.rollback(),
+            Self::Elevated => match revoke_key_with_permission(machine_id) {
+                Ok(_) => Ok(()),
+                Err(RevocationFailure::Elevate(path)) => Err(anyhow::anyhow!(
+                    "writing {} requires an Administrator terminal",
+                    path.display()
+                )),
+                Err(RevocationFailure::Other(error)) => Err(error),
+            },
+        }
+    }
+}
+
+/// SEC-33: authorizes the other machine's key here, asking Windows for administrator permission
+/// where the Administrators file needs it (SEC-47). None where the key was there already.
+fn install_return_key(
+    file: &AuthorizationFile,
+    public_key: &str,
+    name: &str,
+    machine_id: &str,
+) -> anyhow::Result<Option<ReturnKey>> {
+    let error = match file.authorize(public_key, name, machine_id) {
+        Ok(change) => return Ok(change.map(ReturnKey::Here)),
+        Err(error) => error,
+    };
+    let Some(refused) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() else {
+        return Err(error);
+    };
+    ask_for_permission(refused.path());
+    match ssh::KeyEdit::add(machine_id, name, public_key)?.apply_elevated() {
+        Some(added) => Ok(added.then_some(ReturnKey::Elevated)),
+        None => Err(error),
     }
 }
 
@@ -1067,6 +1124,7 @@ fn remove_exactly(
     let removed = match daemon.call::<MachineRemove>(MachineRemoveArgs {
         machine: machine_id.to_owned(),
         expected_machine_id: Some(machine_id.to_owned()),
+        keep_authorization: true,
     }) {
         Ok(removed) => removed,
         Err(error)
@@ -1116,6 +1174,115 @@ fn remove_here(daemon: &mut DaemonClient, machine_id: &str) -> Reply {
     }
 }
 
+/// The login of the saved SSH connection from this machine to `machine_id`.
+pub(super) fn saved_target(
+    local: &MachineInfo,
+    local_id: &str,
+    machine_id: &str,
+) -> Option<SshTarget> {
+    let saved = saved_ssh(&local.connections, local_id, machine_id)?;
+    let mut target = SshTarget {
+        home: saved.remote_home.clone(),
+        login_system: None,
+        ssh_args: ssh_args(saved).to_vec(),
+    };
+    target.identify_login();
+    Some(target)
+}
+
+/// Logs in over the saved connection, installing nothing, and asks the machine there for one
+/// removal. None where it refuses the key this machine logs in with alone.
+fn ask_there(
+    target: &SshTarget,
+    machine_id: &str,
+    operation: Operation,
+) -> anyhow::Result<Option<(RouteOutcome, AuthorizationOutcome)>> {
+    let mut admin = match AdminClient::open(target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove)
+    {
+        Ok(admin) => admin,
+        // SEC-37: a machine that refuses the key this one logs in with alone no longer accepts it.
+        // Its own remove of this machine revokes it, but so does a line removed by hand, and a key
+        // file gone here refuses alike, so its side cannot be checked.
+        Err(error)
+            if ssh::uses_dedicated_key(&target.ssh_args)
+                && matches!(error.downcast_ref(), Some(LoginChallenge::Credentials)) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(target.explain_unidentified_login(error)),
+    };
+    admin.confirm(machine_id)?;
+    match admin.call(operation)? {
+        Reply::Removed {
+            route,
+            authorization,
+        } => Ok(Some((route, authorization))),
+        _ => anyhow::bail!("The SSH helper did not confirm removal"),
+    }
+}
+
+/// What became of this machine's key on the other machine (SEC-36).
+pub(super) enum KeyThere {
+    Removed,
+    Absent,
+    Refused,
+    Unconfirmed(String),
+}
+
+pub(super) fn revoke_there(target: &SshTarget, machine_id: &str, local_id: &str) -> KeyThere {
+    let operation = Operation::RevokeKey {
+        machine_id: local_id.to_owned(),
+    };
+    match ask_there(target, machine_id, operation) {
+        Ok(None) => KeyThere::Refused,
+        Ok(Some((_, AuthorizationOutcome::Revoked))) => KeyThere::Removed,
+        Ok(Some((_, AuthorizationOutcome::Absent))) => KeyThere::Absent,
+        Ok(Some((_, AuthorizationOutcome::Failed { detail }))) => {
+            KeyThere::Unconfirmed(single_line(&detail))
+        }
+        Err(error) => KeyThere::Unconfirmed(ssh_reason(&format!("{error:#}"))),
+    }
+}
+
+/// SEC-37: a full ID that is no longer listed can still have lines in this machine's key file.
+fn remove_unlisted(local_name: &str, machine_id: &str) -> i32 {
+    println_or_end!("No saved connection to {machine_id} was found.");
+    match revoke_key_with_permission(machine_id) {
+        Ok(true) => {
+            println_or_end!("Removed {machine_id}'s Facade Framework SSH key from {local_name}.");
+            0
+        }
+        Ok(false) => 0,
+        Err(failure) => {
+            report_unrevoked(failure, machine_id, local_name, machine_id);
+            1
+        }
+    }
+}
+
+fn report_unrevoked(failure: RevocationFailure, name: &str, local_name: &str, machine_id: &str) {
+    let (detail, tip) = match failure {
+        RevocationFailure::Elevate(path) => (
+            format!(
+                "writing {} requires an Administrator terminal",
+                path.display()
+            ),
+            Some(format!(
+                "  Tip: Please run 'facade machine remove --bidirectional {machine_id}' again in an \
+                 Administrator terminal."
+            )),
+        ),
+        RevocationFailure::Other(error) => (format!("{error:#}"), None),
+    };
+    eprintln!(
+        "Error: Could not revoke SSH authorization for {name} on {local_name}: {}.",
+        single_line(&detail).trim_end_matches('.')
+    );
+    if let Some(tip) = tip {
+        eprintln!("{tip}");
+    }
+}
+
 pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Result<i32> {
     daemon.disable_auto_reconnect();
     let local_id = daemon.hello_result.machine_id.clone();
@@ -1133,8 +1300,16 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         .enumerate()
         .filter(|(_, identity)| selector.matches(identity))
         .collect();
+    let local = machines
+        .iter()
+        .find(|row| row.machine_id == local_id)
+        .context("The local machine is missing from the machine list")?;
+    let local_name = display_name(&local.name);
     let idx = match matches.as_slice() {
         [(idx, _)] => *idx,
+        [] if is_full_id(&machine) => {
+            return Ok(remove_unlisted(&local_name, &machine.to_ascii_lowercase()));
+        }
         [] => anyhow::bail!(
             "No machine matches \"{}\".\n  Tip: Run 'facade machine list' to find a machine.",
             display_name(&machine)
@@ -1159,50 +1334,17 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         target.machine_id != local_id,
         "Cannot remove the local machine \"{remote_name}\"."
     );
-    let local = machines
-        .iter()
-        .find(|row| row.machine_id == local_id)
-        .context("The local machine is missing from the machine list")?;
-    let local_name = display_name(&local.name);
 
-    let remote = (|| {
-        let saved = saved_ssh(&local.connections, &local_id, &target.machine_id)
-            .context("There is no saved direct SSH connection")?;
-        let mut ssh_target = SshTarget {
-            home: saved.remote_home.clone(),
-            login_system: None,
-            ssh_args: ssh_args(saved).to_vec(),
-        };
-        ssh_target.identify_login();
-        let mut admin =
-            match AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove) {
-                Ok(admin) => admin,
-                // SEC-37: a machine that refuses the key this one logs in with alone no longer
-                // accepts it. Its own remove of this machine revokes it, but so does a line removed
-                // by hand, and a key file gone here refuses alike, so its side cannot be checked;
-                // this machine's side is still removed.
-                Err(error)
-                    if ssh::uses_dedicated_key(&ssh_target.ssh_args)
-                        && matches!(error.downcast_ref(), Some(LoginChallenge::Credentials)) =>
-                {
-                    return Ok(None);
-                }
-                Err(error) => return Err(ssh_target.explain_unidentified_login(error)),
-            };
-        admin.confirm(&target.machine_id)?;
-        match admin.call(Operation::Remove {
+    // SEC-37: with no saved connection there is no way in, so only this machine is cleaned up.
+    let remote = saved_target(local, &local_id, &target.machine_id).map(|ssh_target| {
+        let operation = Operation::Remove {
             machine_id: local_id.clone(),
-        })? {
-            Reply::Removed {
-                route,
-                authorization,
-            } => Ok(Some((route, authorization))),
-            _ => anyhow::bail!("The SSH helper did not confirm removal"),
-        }
-    })();
+        };
+        ask_there(&ssh_target, &target.machine_id, operation)
+    });
 
     let local_route = remove_exactly(daemon, &target.machine_id);
-    let local_authorization = revoke(&target.machine_id);
+    let local_authorization = revoke_key_with_permission(&target.machine_id);
     let mut failed = false;
     match local_route {
         Ok(Some(removed)) => {
@@ -1217,17 +1359,21 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
             );
         }
     }
-    if let AuthorizationOutcome::Failed { detail } = local_authorization {
-        failed = true;
-        eprintln!(
-            "Error: Could not revoke SSH authorization for {remote_name} on {local_name}: {}.",
-            single_line(&detail).trim_end_matches('.')
-        );
+    match local_authorization {
+        Ok(true) => {
+            println_or_end!("Removed {remote_name}'s Facade Framework SSH key from {local_name}.")
+        }
+        Ok(false) => {}
+        Err(failure) => {
+            failed = true;
+            report_unrevoked(failure, &remote_name, &local_name, &target.machine_id);
+        }
     }
     let mut route_unconfirmed = None;
     let mut authorization_unconfirmed = None;
     match remote {
-        Ok(None) => {
+        None => {}
+        Some(Ok(None)) => {
             println_or_end!(
                 "{remote_name} no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked."
             );
@@ -1235,7 +1381,7 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
                 println_or_end!("The local connection and SSH authorization have been removed.");
             }
         }
-        Ok(Some((route, authorization))) => {
+        Some(Ok(Some((route, authorization)))) => {
             match route {
                 RouteOutcome::Removed => println_or_end!(
                     "Removed the saved return connection from {remote_name} to {local_name}."
@@ -1249,7 +1395,7 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
                 authorization_unconfirmed = Some(detail);
             }
         }
-        Err(error) => route_unconfirmed = Some(format!("{error:#}")),
+        Some(Err(error)) => route_unconfirmed = Some(format!("{error:#}")),
     }
     if let Some(detail) = route_unconfirmed {
         failed = true;
