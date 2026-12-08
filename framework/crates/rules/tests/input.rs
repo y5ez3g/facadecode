@@ -2595,6 +2595,65 @@ fn msg_34_a_recorded_paste_with_an_overwritten_glyph_shows_its_end() {
     );
 }
 
+/// MSG-34: Codex 0.174.0 on Windows, 40 columns wide, as it drew a message whose last part it
+/// folded under a blank line. The machine and folder names are replaced with ones of the same width.
+#[test]
+fn msg_34_a_recorded_paste_folded_under_a_blank_line_shows_its_end() {
+    // The frames that draw the paste start here.
+    const PASTE: usize = 127;
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let data = std::fs::read(folder.join("codex-0.174.0-win32-m6-blank-fold.log")).unwrap();
+    let text =
+        std::fs::read_to_string(folder.join("codex-0.174.0-win32-m6-blank-fold.txt")).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let console = Pasted {
+        text: &text,
+        windows: true,
+    };
+    let mut screen = Screen::new(40, 20, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let (mut record, mut ends) = (0, Vec::new());
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+            if record >= PASTE {
+                let reading = read_box_for_screen(&rule.input, &screen, false);
+                let draft = reading.draft.as_deref().unwrap_or_default();
+                if shows_folded_end(&rule.paste, draft, console, reading.draft_hidden()) {
+                    ends.push(record);
+                }
+            }
+            record += 1;
+        }
+    }
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert!(draft.contains("\n\n[Pasted"), "{reading:?}");
+    assert!(
+        is_own_draft(&rule.paste, draft, console, reading.draft_hidden()),
+        "{reading:?}"
+    );
+    // The end shows once the frame that draws the placeholder is complete, and not before.
+    assert_eq!(ends.first(), Some(&258), "{ends:?}");
+    // Without the blank row, a fold two characters earlier would draw the same.
+    assert!(
+        !is_own_draft(&rule.paste, draft, &text, reading.draft_hidden()),
+        "{reading:?}"
+    );
+}
+
 fn screen_text(view: &ScreenView) -> String {
     view.rows
         .iter()

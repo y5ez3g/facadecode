@@ -359,7 +359,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `Pasted { text, windows }` is a paste for `is_own_draft`, `is_own_recovered_draft`,
       `shows_paste_placeholder`, `shows_folded_end` and `shows_counted_placeholder`; a `&str` is
       one on a screen no Windows console draws. With `windows`, a draft with counted placeholders
-      can lack one glyph for each U+FE0F earlier on that glyph's line (MSG-34).
+      can lack one glyph for each U+FE0F earlier on that glyph's line, and in a scrolled draft the
+      blank rows above a placeholder rule out the earlier points that lack them (MSG-34).
     - `is_own_recovered_draft(&PasteRule, draft, text, hidden) -> bool` also recognizes historical
       layouts declared by `paste.legacy_split_prefixes`. The rule verifies the visible typed prefix
       and the placeholder for the remaining paste.

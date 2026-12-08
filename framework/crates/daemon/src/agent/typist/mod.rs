@@ -3913,57 +3913,74 @@ mod tests {
         }
     }
 
-    /// MSG-34: on Windows, Codex gets its Enter over a recorded paste whose redraw overwrote a
-    /// glyph after an emoji with U+FE0F.
+    /// MSG-34: on Windows, Codex gets its Enter over two recorded pastes: one whose redraw
+    /// overwrote a glyph after an emoji with U+FE0F, and one folded under a blank line.
     #[test]
-    fn msg_34_codex_on_windows_submits_a_recorded_paste_with_an_overwritten_glyph() {
-        let log = include_bytes!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.log");
-        let text = include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.txt");
-        let rule = facade_rules::find("codex").unwrap().unwrap();
-        let mut screen = facade_screen::Screen::new(80, 24, 0);
-        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
-        let mut record = 0;
-        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-            let head = std::str::from_utf8(&rest[..end]).unwrap();
-            rest = &rest[end + 1..];
-            if let Some(length) = head.strip_prefix("output ") {
-                let (bytes, after) = rest.split_at(length.parse().unwrap());
-                // The frames that draw the paste start here.
-                if record == 104 {
-                    screen.observe_paint(true);
+    fn msg_34_codex_on_windows_submits_its_recorded_folded_pastes() {
+        // Each recording with its size and the record from which the frames draw the paste.
+        type Recorded = (&'static [u8], &'static str, (u16, u16), usize);
+        let recorded: [Recorded; 2] = [
+            (
+                include_bytes!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.log"),
+                include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.txt"),
+                (80, 24),
+                104,
+            ),
+            (
+                include_bytes!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m6-blank-fold.log"
+                ),
+                include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m6-blank-fold.txt"),
+                (40, 20),
+                127,
+            ),
+        ];
+        for (log, text, (cols, rows), paste) in recorded {
+            let rule = facade_rules::find("codex").unwrap().unwrap();
+            let mut screen = facade_screen::Screen::new(cols, rows, 0);
+            let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
+            let mut record = 0;
+            while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+                let head = std::str::from_utf8(&rest[..end]).unwrap();
+                rest = &rest[end + 1..];
+                if let Some(length) = head.strip_prefix("output ") {
+                    let (bytes, after) = rest.split_at(length.parse().unwrap());
+                    if record == paste {
+                        screen.observe_paint(true);
+                    }
+                    screen.feed(bytes);
+                    rest = after;
+                    record += 1;
                 }
-                screen.feed(bytes);
-                rest = after;
-                record += 1;
             }
+            let shown = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+            let console = ConsoleTyping {
+                per_char: Duration::from_millis(3),
+                records_above_bmp: true,
+                line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+                burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+                key_records: false,
+            };
+            let post = test_messages();
+            let start = Instant::now();
+            let (typing, _) = message(&post, text.trim_end(), start + Duration::from_secs(60));
+            let mut typist = Typist::new("a1", Some(rule), Some(console), post.delivery_handle());
+            typist.windows = true;
+            let mut terminal = Terminal {
+                reading: input(InputState::Usable, None),
+                ..Terminal::default()
+            };
+            typist.deliver(typing);
+            terminal.step(&mut typist, start, ANY);
+            assert!(!terminal.write_all().is_empty(), "{cols} columns");
+            terminal.reading = shown;
+            let mut at = start + console.per_char * u32::try_from(text.len()).unwrap();
+            for _ in 0..3 {
+                at += Duration::from_secs(1);
+                terminal.step(&mut typist, at, ANY);
+            }
+            assert_eq!(terminal.write_all(), b"\r", "{cols} columns");
         }
-        let shown = facade_rules::read_box_for_screen(&rule.input, &screen, false);
-        let console = ConsoleTyping {
-            per_char: Duration::from_millis(3),
-            records_above_bmp: true,
-            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
-            key_records: false,
-        };
-        let post = test_messages();
-        let start = Instant::now();
-        let (typing, _) = message(&post, text.trim_end(), start + Duration::from_secs(30));
-        let mut typist = Typist::new("a1", Some(rule), Some(console), post.delivery_handle());
-        typist.windows = true;
-        let mut terminal = Terminal {
-            reading: input(InputState::Usable, None),
-            ..Terminal::default()
-        };
-        typist.deliver(typing);
-        terminal.step(&mut typist, start, ANY);
-        assert!(!terminal.write_all().is_empty());
-        terminal.reading = shown;
-        let mut at = start + console.per_char * u32::try_from(text.len()).unwrap();
-        for _ in 0..3 {
-            at += Duration::from_secs(1);
-            terminal.step(&mut typist, at, ANY);
-        }
-        assert_eq!(terminal.write_all(), b"\r");
     }
 
     /// MSG-33: Grok Build on a Windows console gets a message that ends in line breaks without

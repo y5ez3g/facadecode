@@ -134,7 +134,8 @@ pub fn is_own_draft<'a>(
 
 /// MSG-34. Whether an input that scrolled the start of `text` out of sight shows its end with parts
 /// folded into placeholders that count their characters: read backwards, `draft` is `text` up to
-/// its end, and no earlier point of the typing could draw the same.
+/// its end, and no earlier point of the typing could draw the same. On a Windows console, an
+/// earlier point whose text lacks the blank rows `draft` shows above a placeholder cannot.
 pub fn shows_folded_end<'a>(
     paste: &PasteRule,
     draft: &str,
@@ -156,12 +157,47 @@ pub fn shows_folded_end<'a>(
             let Some(weight) = placeholder.count.weight() else {
                 return false;
             };
+            let ends = |shown: &str, marks: &[(Range<usize>, usize)]| {
+                let blank = match windows {
+                    true => blank_rows_above(draft, shown, marks),
+                    false => Vec::new(),
+                };
+                draws_end(shown, marks, &blank, &text, weight, windows)
+            };
             let whole = marks_of(placeholder, &shown);
-            (!whole.is_empty() && draws_end(&shown, &whole, &text, weight, windows))
-                || after_cut_marker(&shown).is_some_and(|rest| {
-                    draws_end(rest, &marks_of(placeholder, rest), &text, weight, windows)
-                })
+            (!whole.is_empty() && ends(&shown, &whole))
+                || after_cut_marker(&shown)
+                    .is_some_and(|rest| ends(rest, &marks_of(placeholder, rest)))
         })
+}
+
+/// How many blank rows `draft` shows right above each placeholder of `marks`, whose places are in
+/// `shown`, the end of the draft without its whitespace.
+fn blank_rows_above(draft: &str, shown: &str, marks: &[(Range<usize>, usize)]) -> Vec<usize> {
+    let draft = canonical_text(draft);
+    // Where each character that follows blank rows stands without the whitespace.
+    let (mut after_blank, mut at, mut breaks) = (Vec::new(), 0, 0_usize);
+    for c in draft.chars() {
+        if c.is_whitespace() {
+            breaks += usize::from(c == '\n');
+        } else {
+            if breaks > 1 {
+                after_blank.push((at, breaks - 1));
+            }
+            (at, breaks) = (at + c.len_utf8(), 0);
+        }
+    }
+    let Some(before) = at.checked_sub(shown.len()) else {
+        return Vec::new();
+    };
+    (marks.iter())
+        .map(|(span, _)| {
+            let found = after_blank
+                .iter()
+                .find(|(at, _)| *at == before + span.start);
+            found.map_or(0, |&(_, rows)| rows)
+        })
+        .collect()
 }
 
 /// What follows the rest of a marker that the input's top edge cut: a short ASCII word and its `]`.
@@ -254,10 +290,12 @@ impl<'t> Overwritten<'t> {
 }
 
 /// Whether `shown`, whose placeholders are `marks`, ends where `text` ends and at no earlier point
-/// of it.
+/// of it. Where the whitespace it leaves out does not tell the end from an earlier point, the
+/// blank rows `blank` counts above the placeholders can.
 fn draws_end(
     shown: &str,
     marks: &[(Range<usize>, usize)],
+    blank: &[usize],
     text: &[char],
     weight: fn(char) -> usize,
     windows: bool,
@@ -268,25 +306,42 @@ fn draws_end(
         totals.push(totals[totals.len() - 1] + weight(c));
     }
     let mut lost = Overwritten::of(text, windows);
-    let mut ends_at = |end| {
+    let mut ends_at = |end, blank: &[usize]| {
         Overwritten::truncate(&mut lost, 0);
-        shows_runs_back(shown, shown.len(), marks, text, &totals, end, &mut lost)
+        shows_runs_back(
+            shown,
+            shown.len(),
+            marks,
+            blank,
+            text,
+            &totals,
+            end,
+            &mut lost,
+        )
     };
     let last = (text.iter())
         .rposition(|c| !c.is_whitespace())
         .map_or(0, |at| at + 1);
-    !shown.is_empty() && ends_at(text.len()) && !(1..last).any(ends_at)
+    !shown.is_empty()
+        && ends_at(text.len(), &[])
+        && (!(1..last).any(|end| ends_at(end, &[]))
+            || blank.iter().any(|&rows| rows > 0)
+                && ends_at(text.len(), blank)
+                && !(1..last).any(|end| ends_at(end, blank)))
 }
 
 /// Whether `shown`, read backwards, shows `text[..at]` up to `at`: its typed characters are the
 /// text's last ones that are not whitespace, and each placeholder stands for the run its number
-/// counts. `totals[n]` is what the first `n` characters of `text` count. `end` is where the part of
+/// counts, after as many line breaks as `blank` asks for its blank rows, one more than it counts.
+/// `totals[n]` is what the first `n` characters of `text` count. `end` is where the part of
 /// `shown` still to read ends, and `lost` holds what a Windows console may have overwritten, which
 /// never includes the last glyph `shown` would end with.
+#[allow(clippy::too_many_arguments)]
 fn shows_runs_back(
     shown: &str,
     end: usize,
     marks: &[(Range<usize>, usize)],
+    blank: &[usize],
     text: &[char],
     totals: &[usize],
     mut at: usize,
@@ -316,6 +371,11 @@ fn shows_runs_back(
     let Some(((span, size), rest)) = marks.split_last() else {
         return true;
     };
+    let rows = blank.get(rest.len()).copied().unwrap_or(0);
+    let follows_rows = |start: usize| {
+        let space = text[..start].iter().rev().take_while(|c| c.is_whitespace());
+        rows == 0 || space.filter(|&&c| c == '\n' || c == '\r').count() > rows
+    };
     let taken = Overwritten::len(lost);
     // A glyph right after the placeholder can be gone where something shows after it.
     let mut may_lack = span.end < shown.len();
@@ -323,7 +383,8 @@ fn shows_runs_back(
         if *size > 0
             && let Some(before) = totals[at].checked_sub(*size)
             && let Ok(start) = totals[..=at].binary_search(&before)
-            && shows_runs_back(shown, span.start, rest, text, totals, start, lost)
+            && follows_rows(start)
+            && shows_runs_back(shown, span.start, rest, blank, text, totals, start, lost)
         {
             return true;
         }
@@ -1617,5 +1678,33 @@ mod tests {
         let text = format!("start {run}\u{2601}\u{fe0f}abc");
         assert!(ends(&format!("{marker}\u{2601}\u{fe0f}abc"), &text));
         assert!(!ends(&format!("{marker}\u{2601}\u{fe0f}ab"), &text));
+    }
+
+    /// MSG-34: a scrolled draft ignores whitespace, so the fold after a blank line draws as a fold
+    /// two characters earlier would. On a Windows console the blank row tells them apart.
+    #[test]
+    fn msg_34_a_blank_row_above_a_placeholder_tells_the_end_from_an_earlier_point() {
+        let codex = rule("codex");
+        let run = "x".repeat(20);
+        let marker = "[Pasted Content 20 chars]";
+        let above = Some(HiddenRows { above: 1, below: 0 });
+        let text = format!("start of it, the last line.\n\n{run}");
+        let draft = format!("the last line.\n\n{marker}");
+        assert!(shows_folded_end(codex, &draft, console(&text), above));
+        assert!(!shows_folded_end(codex, &draft, &text, above));
+        // Without a blank row, with more of them than the text has, or with one line break only.
+        for rows in ["\n", "\n\n\n"] {
+            let draft = format!("the last line.{rows}{marker}");
+            assert!(
+                !shows_folded_end(codex, &draft, console(&text), above),
+                "{rows:?}"
+            );
+        }
+        let text = format!("start of it, the last line.\n{run}");
+        assert!(!shows_folded_end(codex, &draft, console(&text), above));
+        // The blank row stands above the first placeholder as well, and typed text follows.
+        let text = format!("start of it, the last line.\n\n{run}and the end");
+        let draft = format!("the last line.\n\n{marker}and the end");
+        assert!(shows_folded_end(codex, &draft, console(&text), above));
     }
 }
