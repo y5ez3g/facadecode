@@ -717,6 +717,55 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     }
 }
 
+/// Codex's input between its two rules with the footer's rows under it, the model in color.
+fn codex_footer_screen(cols: usize, typed: &str, footer: &[&str]) -> ScreenView {
+    let border = format!("\x1b[38;5;244m{}\x1b[39m", "─".repeat(cols));
+    let input = match typed {
+        "" => "› \x1b[2mAsk Codex to do anything\x1b[22m".to_string(),
+        typed => format!("› {typed}"),
+    };
+    let mut bytes = format!("\x1b[11;1H{border}\r\n{input}\r\n{border}");
+    for (index, row) in footer.iter().enumerate() {
+        assert!(
+            unicode_width::UnicodeWidthStr::width(*row) <= cols,
+            "{cols}: {row}"
+        );
+        let color = if index == 0 { "\x1b[38;5;180m" } else { "" };
+        bytes.push_str(&format!("\r\n{color}{row}\x1b[39m"));
+    }
+    bytes.push_str(&format!("\x1b[12;{}H", 3 + typed.len()));
+    let mut screen = Screen::new(cols as u16, 24, 0);
+    screen.feed(bytes.as_bytes());
+    screen.view()
+}
+
+/// MSG-53: in a narrow terminal Codex can cut its footer after the drive instead of wrapping it.
+/// The recorded screen `codex-0.174.0-windows-40/folder-cut-after-drive` ends with the drive's
+/// colon; the other footers are made from it. A longer word before the ellipsis is no folder.
+#[test]
+fn msg_53_codex_finds_its_model_line_where_its_footer_is_cut_after_the_drive() {
+    let rule = find("codex").unwrap().unwrap();
+    for hint in ["  tab to queue message", "  ← for agents · ? for shortcuts"] {
+        for cut in ["…", "C…", "C:…"] {
+            let row = format!("  deepseek-v4.1-flash-1017 low · {cut}");
+            let footer = [row.as_str(), hint];
+            let empty =
+                read_box_for_typing(&rule.input, &codex_footer_screen(40, "", &footer), true);
+            assert_eq!(
+                empty.info.state,
+                InputState::Usable,
+                "{footer:?}: {empty:?}"
+            );
+            let (info, draft) = read_draft(&rule.input, &codex_footer_screen(40, "hello", &footer));
+            assert_eq!(info.state, InputState::Draft, "{footer:?}: {info:?}");
+            assert_eq!(draft.as_deref(), Some("hello"), "{footer:?}");
+        }
+        let footer = ["  Pick a color · Red…", hint];
+        let other = read_box_for_typing(&rule.input, &codex_footer_screen(40, "", &footer), true);
+        assert_eq!(other.info.state, InputState::Unknown, "{footer:?}");
+    }
+}
+
 /// MSG-53. In a narrow terminal Codex wraps its footer, and the row with the model can then end
 /// anywhere after the dot that leads to the folder. The recorded screen
 /// `codex-0.174.0-windows-40/folder-wraps-after-drive` ends after the drive. These footers are made
@@ -726,27 +775,6 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
 #[test]
 fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
     let rule = find("codex").unwrap().unwrap();
-    // The input between its two rules and the footer's rows under it, the model in color.
-    let screen = |cols: usize, typed: &str, footer: &[&str]| {
-        let border = format!("\x1b[38;5;244m{}\x1b[39m", "─".repeat(cols));
-        let input = match typed {
-            "" => "› \x1b[2mAsk Codex to do anything\x1b[22m".to_string(),
-            typed => format!("› {typed}"),
-        };
-        let mut bytes = format!("\x1b[11;1H{border}\r\n{input}\r\n{border}");
-        for (index, row) in footer.iter().enumerate() {
-            assert!(
-                unicode_width::UnicodeWidthStr::width(*row) <= cols,
-                "{cols}: {row}"
-            );
-            let color = if index == 0 { "\x1b[38;5;180m" } else { "" };
-            bytes.push_str(&format!("\r\n{color}{row}\x1b[39m"));
-        }
-        bytes.push_str(&format!("\x1b[12;{}H", 3 + typed.len()));
-        let mut screen = Screen::new(cols as u16, 24, 0);
-        screen.feed(bytes.as_bytes());
-        screen.view()
-    };
     let model = "  deepseek-v4.1-flash-1017 low";
     let mut wrong = Vec::new();
     for cols in [40, 60, 80, 120] {
@@ -773,8 +801,10 @@ fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
             for hint in hints {
                 let mut footer = vec![first.as_str(), second.as_str()];
                 footer.extend(hint);
-                let empty = read_box_for_typing(&rule.input, &screen(cols, "", &footer), true);
-                let (info, draft) = read_draft(&rule.input, &screen(cols, "hello", &footer));
+                let empty =
+                    read_box_for_typing(&rule.input, &codex_footer_screen(cols, "", &footer), true);
+                let (info, draft) =
+                    read_draft(&rule.input, &codex_footer_screen(cols, "hello", &footer));
                 if empty.info.state != InputState::Usable
                     || info.state != InputState::Draft
                     || draft.as_deref() != Some("hello")
@@ -808,7 +838,7 @@ fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
             &["  Pick a color ·", "done", "done"],
             &["Pick a color ·", "  /work"],
         ] {
-            let read = read_box_for_typing(&rule.input, &screen(cols, "", text), true);
+            let read = read_box_for_typing(&rule.input, &codex_footer_screen(cols, "", text), true);
             if read.info.state != InputState::Unknown {
                 wrong.push(format!("{cols} {text:?}: {}", read.info.state.as_str()));
             }

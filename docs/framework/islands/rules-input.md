@@ -239,6 +239,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     after the letter's colon. `wrapped_model_line` takes such a row only with the next row going on
     with the folder: a drive, `~` or `/` after the dot, the backslash after the colon, or the colon
     and backslash after the letter. Text that only ends in a dot or a letter is no model line.
+    Codex can instead cut the folder with `…`, which `model_line` takes right after the dot, the
+    drive letter or the letter's colon.
     A wrapped footer can end with a shortcuts row that may include aligned status, the
     `tab to queue message` hint, or a standalone warning count ending in `f2 to view` with at least
     20 leading spaces. When a draft hides the hint, a colored model label identifies the
