@@ -187,8 +187,8 @@ impl Screen {
         }
     }
 
-    /// TERM-45: from now on, U+FE0F leaves a one-column emoji one column wide where `narrow`, as a
-    /// CLI that draws this screen counts it.
+    /// TERM-45: from now on, where `narrow`, the screen counts as the CLI that draws it does:
+    /// U+FE0F leaves a one-column emoji one column wide, and a flag's two letters take one cell.
     pub fn set_narrow_selector(&mut self, narrow: bool) {
         self.terminal.term.set_selector_keeps_width(narrow);
     }

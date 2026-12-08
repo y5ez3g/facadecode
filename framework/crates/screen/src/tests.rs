@@ -1562,6 +1562,59 @@ fn term_45_a_narrow_selected_emoji_clears_an_old_character_after_it() {
     );
 }
 
+/// TERM-45: a CLI that draws a flag as one character two columns wide redraws it as one, so on its
+/// screen the two letters share a cell, and writing over either column takes the whole flag.
+#[test]
+fn term_45_a_screen_for_such_a_cli_keeps_a_flag_in_one_cell() {
+    let (br, pl) = ("\u{1f1e7}\u{1f1f7}", "\u{1f1f5}\u{1f1f1}");
+    // The row's characters that are not blank, each with its column.
+    let shown = |narrow: bool, writes: &[&str]| -> Vec<(usize, String)> {
+        let mut screen = Screen::new(10, 2, 0);
+        screen.set_narrow_selector(narrow);
+        for bytes in writes {
+            screen.feed(bytes.as_bytes());
+        }
+        let view = screen.view();
+        view.rows[0]
+            .iter()
+            .filter(|cell| !cell.text().trim().is_empty())
+            .map(|cell| (cell.column, cell.text().to_string()))
+            .collect()
+    };
+    let at = |cells: &[(usize, &str)]| -> Vec<(usize, String)> {
+        cells
+            .iter()
+            .map(|&(column, text)| (column, text.to_string()))
+            .collect()
+    };
+    let flags = format!("a{br}{pl}z");
+    assert_eq!(
+        shown(true, &[&flags]),
+        at(&[(0, "a"), (1, br), (3, pl), (5, "z")])
+    );
+    // Without it each letter has a cell of its own.
+    assert_eq!(shown(false, &[&flags])[1], (1, "\u{1f1e7}".to_string()));
+    // A letter written over either column leaves the other blank.
+    for (column, x) in [("\x1b[1;2Hx", 1), ("\x1b[1;3Hx", 2)] {
+        assert_eq!(
+            shown(true, &[&flags, column]),
+            at(&[(0, "a"), (x, "x"), (3, pl), (5, "z")])
+        );
+    }
+    // As Codex redraws an emoji one column before a flag: it writes past the two columns it counts
+    // as the emoji's, and the flag leaves both its cells.
+    let redraw = "\x1b[1;2H\u{2601}\u{fe0f}\x1b[1;5Hd";
+    assert_eq!(
+        shown(true, &[&format!("a {br}b"), redraw]),
+        at(&[(0, "a"), (1, "\u{2601}\u{fe0f}"), (4, "d")])
+    );
+    // A third letter does not join a whole flag.
+    assert_eq!(
+        shown(true, &[&format!("{br}\u{1f1f5}z")]),
+        at(&[(0, br), (2, "\u{1f1f5}"), (3, "z")])
+    );
+}
+
 /// U+FE0F turns a one-column emoji character into a color emoji two columns wide, as the CLIs
 /// measure it and kitty, WezTerm and Ghostty draw it. The screen widens that cell. A skin tone on
 /// a one-column emoji character widens it too, and the joined sequences built on them stay in it.

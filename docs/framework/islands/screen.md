@@ -75,7 +75,8 @@ The [Interface](#interface) lists each call.
   scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`), and that put
   an emoji's skin tone modifier and joined emoji in its cell and widen a one-column emoji that
   U+FE0F or a skin tone makes a color emoji, unless the screen is set to keep U+FE0F narrow, where
-  U+FE0F clears an old character in the cell after the emoji (TERM-45). A clear of
+  U+FE0F clears an old character in the cell after the emoji and a flag's two letters share a cell two
+  columns wide (TERM-45). A clear of
   the main screen erases the page in place, preserving only its earlier scrollback.
   The Screen queries the cursor row's damage as applied by the terminal parser.
 - `vte` 0.15.0, alacritty's parser, from `framework/vendor/`. Complete synchronized frames are

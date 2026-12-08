@@ -1425,6 +1425,15 @@ impl<T> Term<T> {
         if !is_emoji(cell.c) {
             return false;
         }
+        // Facade: a flag's second letter, on a screen set to count as its CLI does there.
+        if self.selector_keeps_width
+            && is_flag_letter(c)
+            && is_flag_letter(cell.c)
+            && cell.zerowidth().is_none_or(<[char]>::is_empty)
+            && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+        {
+            return true;
+        }
         modifier || cell.zerowidth().and_then(<[char]>::last) == Some(&'\u{200D}')
     }
 }
@@ -1432,6 +1441,11 @@ impl<T> Term<T> {
 /// Facade: the emoji blocks, where skin tone modifiers and zero width joiners join characters.
 fn is_emoji(c: char) -> bool {
     matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}')
+}
+
+/// Facade: a regional indicator, two of which make a flag.
+fn is_flag_letter(c: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
 
 /// Facade: the characters that U+FE0F turns into a color emoji: the emoji blocks, the keycap
@@ -1485,7 +1499,8 @@ impl<T: EventListener> Term<T> {
         match c {
             '\u{FE0F}' => !self.selector_keeps_width && has_emoji_presentation(cell.c),
             '\u{1F3FB}'..='\u{1F3FF}' => is_emoji(cell.c),
-            _ => false,
+            // `joins_emoji` lets a flag's second letter come here only where it keeps one cell.
+            _ => is_flag_letter(c) && is_flag_letter(cell.c),
         }
     }
 
