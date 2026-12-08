@@ -5485,10 +5485,12 @@ fn codex_on_windows_folds_a_message_typed_key_by_key_after_its_first_character()
 }
 
 /// MSG-55: a reading tells how many bytes from a paste's start its draft shows typed, reading the
-/// CLI's own row wraps, and nothing for a draft that shows anything else, starts below its first
-/// row, or is no draft.
+/// CLI's own row wraps; a draft that scrolled or folded parts of it is read from its end, and where
+/// its text repeats, as the earliest part that draws it. Nothing for a draft that shows anything
+/// else, or is no draft.
 #[test]
 fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
+    let rule = find("codex").unwrap().unwrap();
     let text = "first second third";
     let reading = |state, draft: &str, hidden| {
         let mut reading = facade_rules::BoxReading::new(
@@ -5512,16 +5514,59 @@ fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
         (InputState::Draft, "second", None, None),
         (InputState::Draft, "first sex", None, None),
         (InputState::Draft, "first second third!", None, None),
-        (InputState::Draft, "first", above, None),
+        (InputState::Draft, "first", above, Some(5)),
+        (InputState::Draft, "second", above, Some(12)),
+        (InputState::Draft, "cond thi", above, Some(16)),
+        (InputState::Draft, "fourth", above, None),
+        (
+            InputState::Draft,
+            "second",
+            Some(HiddenRows { above: 1, below: 1 }),
+            None,
+        ),
+        (
+            InputState::Draft,
+            "first [Pasted Content 7 chars]thi",
+            None,
+            Some(16),
+        ),
+        (
+            InputState::Draft,
+            "first [Pasted Content 9 chars]thi",
+            None,
+            None,
+        ),
+        (
+            InputState::Draft,
+            "[Pasted Content 7 chars]thi",
+            above,
+            Some(16),
+        ),
         (InputState::Usable, "first", None, None),
     ];
     for (state, draft, hidden, typed) in cases {
         assert_eq!(
-            reading(state, draft, hidden).typed_paste_len(text),
+            reading(state, draft, hidden).typed_paste_len(&rule.paste, text),
             typed,
             "{state:?} {draft:?} {hidden:?}"
         );
     }
+    // A glyph lost above the last ones hides no progress; the middle of the paste alone is none.
+    let long = "the first line of a message that is long enough to hold a middle part where a glyph can go, and after it a good deal more of the text before it ends";
+    let lost = "the first line of a message that is long enough to hold a middle art where a glyph can go, and after it a good deal more";
+    let middle = "message that is long enough to hold a middle part where a glyph can go, and after it a good deal more";
+    for (draft, typed) in [(lost, Some(121)), (middle, None)] {
+        assert_eq!(
+            reading(InputState::Draft, draft, None).typed_paste_len(&rule.paste, long),
+            typed,
+            "{draft:?}"
+        );
+    }
+    let repeated = "one two one two one two";
+    assert_eq!(
+        reading(InputState::Draft, "one two", above).typed_paste_len(&rule.paste, repeated),
+        Some(7)
+    );
 }
 
 /// MSG-56: Copilot's hint for a command's arguments after the cursor, in grey or dim, such as

@@ -954,8 +954,13 @@ impl Batch {
     /// MSG-55: where `reading` shows more of the paste typed than every reading before, and one of
     /// those showed some, moves each message's deadline on to a delivery's time after `now`, never
     /// earlier and at most to the paste's latest. Returns the deadline where one moved.
-    fn note_progress(&mut self, reading: &BoxReading, now: Instant) -> Option<Instant> {
-        let typed = reading.typed_paste_len(&self.draft.paste.text)?;
+    fn note_progress(
+        &mut self,
+        rule: &PasteRule,
+        reading: &BoxReading,
+        now: Instant,
+    ) -> Option<Instant> {
+        let typed = reading.typed_paste_len(rule, self.draft.paste.pasted())?;
         let before = self.draft.typed;
         if typed == 0 || before.is_some_and(|before| typed <= before) {
             return None;
@@ -2611,7 +2616,7 @@ impl Typist {
         let may_write = writes == BoxWrites::Allowed;
         let reading = &seen.current;
         let awaiting_after_interaction = seen.awaiting_after_interaction;
-        if let Some(until) = batch.note_progress(reading, now) {
+        if let Some(until) = batch.note_progress(rule, reading, now) {
             let numbers: Vec<u64> = batch.messages.iter().map(|m| m.number).collect();
             self.deliveries.move_deadline(&numbers, until);
         }
@@ -7938,6 +7943,71 @@ src/path",
         terminal.reading = input(InputState::Usable, None);
         terminal.step(&mut typist, whole + Duration::from_millis(100), ANY);
         assert_eq!(became(&post, number), TYPED);
+    }
+
+    /// MSG-55. Codex 0.174.0 on Windows folded the start of a long paste into placeholders and
+    /// drew the rest a few characters at a time, as recorded. Its draft counts as growing, so the
+    /// paste outlasts its first deadline, and no Enter goes over a part of it.
+    #[test]
+    fn msg_55_a_folded_draft_that_keeps_growing_moves_its_deadline() {
+        let log: &[u8] = include_bytes!(
+            "../../../../rules/tests/input/codex-0.174.0-win32-m94-folded-progress.log"
+        );
+        let text = include_str!(
+            "../../../../rules/tests/input/codex-0.174.0-win32-m94-folded-progress.txt"
+        );
+        let console = ConsoleTyping {
+            per_char: Duration::from_millis(3),
+            records_above_bmp: true,
+            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
+            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
+            key_records: false,
+        };
+        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let post = test_messages();
+        let start = Instant::now();
+        let deadline = start + crate::delivery_limit();
+        let (typing, number) = message(&post, text, deadline);
+        let mut typist = Typist::new("a1", Some(rule), Some(console), post.delivery_handle());
+        typist.windows = true;
+        let mut terminal = Terminal {
+            reading: input(InputState::Usable, None),
+            ..Terminal::default()
+        };
+        typist.deliver(typing);
+        terminal.step(&mut typist, start, ANY);
+        assert!(!terminal.write_all().is_empty());
+        let mut screen = facade_screen::Screen::new(80, 24, 0);
+        let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
+        let (mut record, mut at) = (0, start);
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let head = std::str::from_utf8(&rest[..end]).unwrap();
+            rest = &rest[end + 1..];
+            // The record from which the frames draw the paste.
+            if record == 154 {
+                screen.observe_paint(true);
+            }
+            if head == "sync_end" {
+                screen.end_synchronized_update();
+            } else if let Some(length) = head.strip_prefix("output ") {
+                let (bytes, after) = rest.split_at(length.parse().unwrap());
+                screen.feed(bytes);
+                rest = after;
+            } else {
+                continue;
+            }
+            record += 1;
+            if record > 154 {
+                // Slower than the recording, so that it spans more than a delivery's time.
+                at += Duration::from_millis(500);
+                terminal.reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+                terminal.step(&mut typist, at, ANY);
+                assert!(!terminal.write_all().contains(&b'\r'), "record {record}");
+            }
+        }
+        assert!(at > deadline + Duration::from_secs(20));
+        assert!(paste_deadline(&typist).is_some_and(|moved| moved > at));
+        assert_eq!(became(&post, number), PENDING);
     }
 
     /// MSG-55. A draft that shows no more of the paste than its first reading did fails at its

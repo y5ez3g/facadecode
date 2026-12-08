@@ -171,6 +171,64 @@ pub fn shows_folded_end<'a>(
         })
 }
 
+/// How many glyphs at the end of a draft tell how far it reads.
+const PROGRESS_TAIL: usize = 32;
+
+/// MSG-55. How far into `text` the end of a draft reads: the length of `text` up to the earliest
+/// point at which the draft's last glyphs, its placeholders whole, read backwards, show it. Rows
+/// above them are not read, so a glyph a console left or lost there hides no progress. Text that
+/// repeats can only be taken for an earlier part of it, never a later one. A draft that is all in
+/// view and folds nothing is read this way only where it is long and begins as the paste does.
+pub(super) fn shown_through(
+    paste: &PasteRule,
+    draft: &str,
+    pasted: Pasted<'_>,
+    scrolled: bool,
+) -> Option<usize> {
+    let Pasted { text, windows } = pasted;
+    let drawn = without_space(draft);
+    let shown = canonical_text(&drawn);
+    let counted = || {
+        (paste.placeholders.iter())
+            .filter(|placeholder| placeholder.amid_text)
+            .filter_map(|placeholder| Some((placeholder, placeholder.count.weight()?)))
+    };
+    let cut = shown.char_indices().rev().nth(PROGRESS_TAIL - 1);
+    let mut start = cut.map_or(0, |(at, _)| at);
+    let mut folded = false;
+    for (placeholder, _) in counted() {
+        for (span, _) in marks_of(placeholder, &shown) {
+            folded = true;
+            if span.contains(&start) {
+                start = span.start;
+            }
+        }
+    }
+    let begins = || {
+        let head: String = shown.chars().take(PROGRESS_TAIL).collect();
+        canonical_text(&without_space(text)).starts_with(&head)
+    };
+    if shown.is_empty() || !(scrolled || folded || cut.is_some() && begins()) {
+        return None;
+    }
+    let mut tail = &shown[start..];
+    // The input's top edge can cut a marker.
+    if start == 0
+        && scrolled
+        && let Some(rest) = after_cut_marker(tail).filter(|rest| !rest.is_empty())
+    {
+        tail = rest;
+    }
+    let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
+    let end = counted()
+        .map(|(placeholder, weight)| (marks_of(placeholder, tail), weight))
+        .filter(|(marks, _)| !marks.is_empty())
+        .chain(std::iter::once((Vec::new(), (|_| 1) as fn(char) -> usize)))
+        .filter_map(|(marks, weight)| first_end(tail, &marks, &text, weight, windows))
+        .min()?;
+    Some(text[..end].iter().map(|c| c.len_utf8()).sum())
+}
+
 /// How many blank rows `draft` shows right above each placeholder of `marks`, whose places are in
 /// `shown`, the end of the draft without its whitespace.
 fn blank_rows_above(draft: &str, shown: &str, marks: &[(Range<usize>, usize)]) -> Vec<usize> {
@@ -289,6 +347,41 @@ impl<'t> Overwritten<'t> {
     }
 }
 
+/// The earliest point of `text` up to which `shown`, whose placeholders are `marks`, shows it.
+fn first_end(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    text: &[char],
+    weight: fn(char) -> usize,
+    windows: bool,
+) -> Option<usize> {
+    let totals = totals(text, weight);
+    let mut lost = Overwritten::of(text, windows);
+    (1..=text.len()).find(|&end| {
+        Overwritten::truncate(&mut lost, 0);
+        shows_runs_back(
+            shown,
+            shown.len(),
+            marks,
+            &[],
+            text,
+            &totals,
+            end,
+            &mut lost,
+        )
+    })
+}
+
+/// What the first `n` characters of `text` count, for each `n`.
+fn totals(text: &[char], weight: fn(char) -> usize) -> Vec<usize> {
+    let mut totals = Vec::with_capacity(text.len() + 1);
+    totals.push(0);
+    for &c in text {
+        totals.push(totals[totals.len() - 1] + weight(c));
+    }
+    totals
+}
+
 /// Whether `shown`, whose placeholders are `marks`, ends where `text` ends and at no earlier point
 /// of it. Where the whitespace it leaves out does not tell the end from an earlier point, the
 /// blank rows `blank` counts above the placeholders can.
@@ -300,11 +393,7 @@ fn draws_end(
     weight: fn(char) -> usize,
     windows: bool,
 ) -> bool {
-    let mut totals = Vec::with_capacity(text.len() + 1);
-    totals.push(0);
-    for &c in text {
-        totals.push(totals[totals.len() - 1] + weight(c));
-    }
+    let totals = totals(text, weight);
     let mut lost = Overwritten::of(text, windows);
     let mut ends_at = |end, blank: &[usize]| {
         Overwritten::truncate(&mut lost, 0);

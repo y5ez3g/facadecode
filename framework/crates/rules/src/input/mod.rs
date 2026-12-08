@@ -387,13 +387,27 @@ impl BoxReading {
     }
 
     /// MSG-55: how many bytes from the start of the paste `text` the draft shows typed so far, in
-    /// order, with the CLI's own row wraps as [`Self::shows_literal_paste`] reads them. None where the
-    /// input shows no draft from its first row, or anything but the paste's beginning.
-    pub fn typed_paste_len(&self, text: &str) -> Option<usize> {
-        if self.info.state != InputState::Draft || self.draft_hidden().is_some() {
+    /// order, with the CLI's own row wraps as [`Self::shows_literal_paste`] reads them. A draft that
+    /// scrolled or folded parts of the paste, or is long and begins as it does but does not read on
+    /// from there, is read from its end: the earliest point of the paste that draws its last glyphs. None where the input
+    /// shows no draft, rows hidden below it, or anything else than the paste.
+    pub fn typed_paste_len<'a>(
+        &self,
+        rule: &PasteRule,
+        text: impl Into<Pasted<'a>>,
+    ) -> Option<usize> {
+        let hidden = self.draft_hidden();
+        if self.info.state != InputState::Draft || hidden.is_some_and(|rows| rows.below != 0) {
             return None;
         }
-        typed_prefix_len(self.draft.as_deref()?, text)
+        let draft = self.draft.as_deref()?;
+        let pasted = text.into();
+        if hidden.is_none()
+            && let Some(len) = typed_prefix_len(draft, pasted.text)
+        {
+            return Some(len);
+        }
+        paste::shown_through(rule, draft, pasted, hidden.is_some())
     }
 
     /// MSG-34: compares the whole literal paste, including the caret after its final spaces, as a

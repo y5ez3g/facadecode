@@ -301,7 +301,10 @@ fn paste_point(records: &[Option<&[u8]>], text: &str) -> usize {
             None => screen.end_synchronized_update(),
         };
         let reading = facade_rules::read_box(&rule.input, &screen.view());
-        if reading.typed_paste_len(text).is_some_and(|typed| typed > 0) {
+        if reading
+            .typed_paste_len(&rule.paste, text)
+            .is_some_and(|typed| typed > 0)
+        {
             return empty.expect("an empty input before the draft");
         }
         if reading.info.state == InputState::Usable {
