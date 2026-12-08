@@ -237,6 +237,8 @@ read every rule file, so a release never carries one that fails its checks.
 - `console_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI that reads
   console input records, the wait before submission for each UTF-16 code unit typed, whether
   characters above U+FFFF go as key-down records and the key a line break goes as.
+- `on_windows() -> bool`, for the typist: whether CLIs draw through a Windows console here, which it hands to the
+  readings that depend on it (MSG-34).
 - `narrows_selector(rule) -> bool`, for the daemon's screens, and `narrows_selector_on(rule, windows)`:
   whether the screen of the rule's CLI keeps an emoji with U+FE0F one column wide, which holds only
   on Windows, for a rule whose `console` sets `narrow_selector` (TERM-45).

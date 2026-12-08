@@ -316,6 +316,12 @@ pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
     console_typing_on(rule, SYSTEM == System::Windows)
 }
 
+/// Whether CLIs draw through a Windows console here, which the readings that depend on it take as
+/// an argument, so that a test can give either answer.
+pub fn on_windows() -> bool {
+    SYSTEM == System::Windows
+}
+
 /// Whether the screen of `rule`'s CLI on this system keeps an emoji with U+FE0F one column wide
 /// (TERM-45).
 pub fn narrows_selector(rule: &Rule) -> bool {

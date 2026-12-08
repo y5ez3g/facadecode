@@ -1139,7 +1139,7 @@ impl Typist {
             rule,
             console,
             typing: console.or_else(|| rule.and_then(facade_rules::key_records_typing)),
-            windows: cfg!(windows),
+            windows: facade_rules::on_windows(),
             calls: VecDeque::new(),
             current: None,
             inbox: VecDeque::new(),
