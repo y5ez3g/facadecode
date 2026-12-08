@@ -63,27 +63,25 @@ impl Run {
     }
 
     /// The arguments of the latest launch; the file goes, for the next one. OpenCode's version
-    /// probe runs the program with `--version` before a start: those are not a launch's.
+    /// probe runs the program with `--version` before a start: those are not a launch's. The file
+    /// is renamed before it is read, so that a launch that writes it meanwhile keeps its own.
     fn launched(&self) -> Vec<String> {
+        let taken = self.args.with_extension("taken");
         let mut args: Option<Vec<String>> = None;
         assert!(
             wait_until(LOADED_TIMEOUT, || {
-                args = std::fs::read_to_string(&self.args)
-                    .ok()
-                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok());
-                if args
-                    .as_ref()
-                    .is_some_and(|args| args[..].starts_with(&["--version".into()]))
-                {
-                    let _ = std::fs::remove_file(&self.args);
-                    args = None;
+                if std::fs::rename(&self.args, &taken).is_err() {
+                    return false;
                 }
+                args = std::fs::read_to_string(&taken)
+                    .ok()
+                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok())
+                    .filter(|args: &Vec<String>| !args.starts_with(&["--version".into()]));
                 args.is_some()
             }),
             "the test CLI did not start: {}",
             self.home.daemon_log()
         );
-        std::fs::remove_file(&self.args).unwrap();
         args.unwrap()
     }
 
