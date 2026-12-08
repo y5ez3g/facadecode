@@ -216,6 +216,10 @@ pub struct ConsoleRule {
     /// burst as a line break.
     #[serde(default)]
     burst_end_key: Option<BurstEndKey>,
+    /// The CLI draws an emoji that U+FE0F makes a color emoji as one column wide: it writes the
+    /// emoji and then its second column without moving the cursor (TERM-45).
+    #[serde(default)]
+    narrow_selector: bool,
 }
 
 /// A key that types no character, which ends a CLI's paste burst.
@@ -310,6 +314,21 @@ fn perf_wait_ms(folder: &std::path::Path, setting: &str, cli: &str) -> Option<u6
 /// more.
 pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
     console_typing_on(rule, SYSTEM == System::Windows)
+}
+
+/// Whether the screen of `rule`'s CLI on this system keeps an emoji with U+FE0F one column wide
+/// (TERM-45).
+pub fn narrows_selector(rule: &Rule) -> bool {
+    narrows_selector_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`narrows_selector`] as on Windows when `windows`, else as on other systems.
+pub fn narrows_selector_on(rule: &Rule, windows: bool) -> bool {
+    windows
+        && rule
+            .console
+            .as_ref()
+            .is_some_and(|console| console.narrow_selector)
 }
 
 /// [`console_typing`] as on Windows when `windows`, else as on other systems.

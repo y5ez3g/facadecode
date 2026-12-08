@@ -98,8 +98,7 @@ pub fn is_full_draft(draft: &str, text: &str, hidden: Option<HiddenRows>) -> boo
 #[derive(Clone, Copy)]
 pub struct Pasted<'a> {
     pub text: &'a str,
-    /// MSG-34: the console draws an emoji with U+FE0F one cell wide where the screen and the CLI
-    /// count two, so a redraw can overwrite one later glyph of that line.
+    /// MSG-34: the blank rows such a screen shows above a placeholder count the paste's line breaks.
     pub windows: bool,
 }
 
@@ -128,7 +127,7 @@ pub fn is_own_draft<'a>(
 ) -> bool {
     let pasted = text.into();
     draws_text(draft, pasted.text, hidden)
-        || shows_paste_placeholder(paste, draft, pasted)
+        || shows_paste_placeholder(paste, draft, pasted.text)
         || shows_folded_end(paste, draft, pasted, hidden)
 }
 
@@ -162,7 +161,7 @@ pub fn shows_folded_end<'a>(
                     true => blank_rows_above(draft, shown, marks),
                     false => Vec::new(),
                 };
-                draws_end(shown, marks, &blank, &text, weight, windows)
+                draws_end(shown, marks, &blank, &text, weight)
             };
             let whole = marks_of(placeholder, &shown);
             (!whole.is_empty() && ends(&shown, &whole))
@@ -182,10 +181,9 @@ const PROGRESS_TAIL: usize = 32;
 pub(super) fn shown_through(
     paste: &PasteRule,
     draft: &str,
-    pasted: Pasted<'_>,
+    text: &str,
     scrolled: bool,
 ) -> Option<usize> {
-    let Pasted { text, windows } = pasted;
     let drawn = without_space(draft);
     let shown = canonical_text(&drawn);
     let counted = || {
@@ -224,7 +222,7 @@ pub(super) fn shown_through(
         .map(|(placeholder, weight)| (marks_of(placeholder, tail), weight))
         .filter(|(marks, _)| !marks.is_empty())
         .chain(std::iter::once((Vec::new(), (|_| 1) as fn(char) -> usize)))
-        .filter_map(|(marks, weight)| first_end(tail, &marks, &text, weight, windows))
+        .filter_map(|(marks, weight)| first_end(tail, &marks, &text, weight))
         .min()?;
     Some(text[..end].iter().map(|c| c.len_utf8()).sum())
 }
@@ -274,102 +272,15 @@ fn marks_of(placeholder: &PastePlaceholder, shown: &str) -> Vec<(Range<usize>, u
         .collect()
 }
 
-/// MSG-34. The glyphs of a paste that a draft on a Windows console does not show: for each U+FE0F
-/// of a line, at most one glyph later on that line.
-struct Overwritten<'t> {
-    text: &'t [char],
-    /// Where each glyph of `text` starts.
-    glyphs: Vec<usize>,
-    /// Where the glyphs taken as overwritten start.
-    taken: Vec<usize>,
-}
-
-impl<'t> Overwritten<'t> {
-    /// None where nothing of `text` can be gone: on another screen, or without a U+FE0F.
-    fn of(text: &'t [char], windows: bool) -> Option<Self> {
-        (windows && text.contains(&'\u{fe0f}')).then(|| Self::new(text))
-    }
-
-    fn new(text: &'t [char]) -> Self {
-        let whole: String = text.iter().collect();
-        let mut glyphs = Vec::new();
-        let mut at = 0;
-        for glyph in whole.graphemes(true) {
-            glyphs.push(at);
-            at += glyph.chars().count();
-        }
-        Self {
-            text,
-            glyphs,
-            taken: Vec::new(),
-        }
-    }
-
-    /// Takes the glyph at `at` as overwritten, and gives where the next one starts.
-    fn after(&mut self, at: usize) -> Option<usize> {
-        let next = self.glyphs.partition_point(|&start| start <= at);
-        let end = self.glyphs.get(next).copied().unwrap_or(self.text.len());
-        (at < self.text.len() && self.take(at)).then_some(end)
-    }
-
-    /// Takes the glyph that ends at `end` as overwritten, and gives where it starts.
-    fn before(&mut self, end: usize) -> Option<usize> {
-        let found = self.glyphs.partition_point(|&start| start < end);
-        let start = *self.glyphs.get(found.checked_sub(1)?)?;
-        self.take(start).then_some(start)
-    }
-
-    /// Whether a U+FE0F earlier on its line stands for each taken glyph with this one.
-    fn take(&mut self, at: usize) -> bool {
-        self.taken.push(at);
-        let covered = self.taken.iter().all(|&taken| {
-            let line = (self.text[..taken].iter())
-                .rposition(|&c| c == '\n' || c == '\r')
-                .map_or(0, |end| end + 1);
-            let marks = self.text[line..taken].iter().filter(|&&c| c == '\u{fe0f}');
-            let lost = (self.taken.iter()).filter(|&&other| (line..=taken).contains(&other));
-            lost.count() <= marks.count()
-        });
-        if !covered {
-            self.taken.pop();
-        }
-        covered
-    }
-
-    fn len(lost: &Option<Self>) -> usize {
-        lost.as_ref().map_or(0, |lost| lost.taken.len())
-    }
-
-    fn truncate(lost: &mut Option<Self>, len: usize) {
-        if let Some(lost) = lost {
-            lost.taken.truncate(len);
-        }
-    }
-}
-
 /// The earliest point of `text` up to which `shown`, whose placeholders are `marks`, shows it.
 fn first_end(
     shown: &str,
     marks: &[(Range<usize>, usize)],
     text: &[char],
     weight: fn(char) -> usize,
-    windows: bool,
 ) -> Option<usize> {
     let totals = totals(text, weight);
-    let mut lost = Overwritten::of(text, windows);
-    (1..=text.len()).find(|&end| {
-        Overwritten::truncate(&mut lost, 0);
-        shows_runs_back(
-            shown,
-            shown.len(),
-            marks,
-            &[],
-            text,
-            &totals,
-            end,
-            &mut lost,
-        )
-    })
+    (1..=text.len()).find(|&end| shows_runs_back(shown, marks, &[], text, &totals, end))
 }
 
 /// What the first `n` characters of `text` count, for each `n`.
@@ -391,23 +302,9 @@ fn draws_end(
     blank: &[usize],
     text: &[char],
     weight: fn(char) -> usize,
-    windows: bool,
 ) -> bool {
     let totals = totals(text, weight);
-    let mut lost = Overwritten::of(text, windows);
-    let mut ends_at = |end, blank: &[usize]| {
-        Overwritten::truncate(&mut lost, 0);
-        shows_runs_back(
-            shown,
-            shown.len(),
-            marks,
-            blank,
-            text,
-            &totals,
-            end,
-            &mut lost,
-        )
-    };
+    let ends_at = |end, blank: &[usize]| shows_runs_back(shown, marks, blank, text, &totals, end);
     let last = (text.iter())
         .rposition(|c| !c.is_whitespace())
         .map_or(0, |at| at + 1);
@@ -422,38 +319,22 @@ fn draws_end(
 /// Whether `shown`, read backwards, shows `text[..at]` up to `at`: its typed characters are the
 /// text's last ones that are not whitespace, and each placeholder stands for the run its number
 /// counts, after as many line breaks as `blank` asks for its blank rows, one more than it counts.
-/// `totals[n]` is what the first `n` characters of `text` count. `end` is where the part of
-/// `shown` still to read ends, and `lost` holds what a Windows console may have overwritten, which
-/// never includes the last glyph `shown` would end with.
-#[allow(clippy::too_many_arguments)]
+/// `totals[n]` is what the first `n` characters of `text` count.
 fn shows_runs_back(
     shown: &str,
-    end: usize,
     marks: &[(Range<usize>, usize)],
     blank: &[usize],
     text: &[char],
     totals: &[usize],
     mut at: usize,
-    lost: &mut Option<Overwritten>,
 ) -> bool {
     let typed_start = marks.last().map_or(0, |(span, _)| span.end);
-    for (index, c) in shown[typed_start..end].char_indices().rev() {
-        loop {
-            while at > 0 && text[at - 1].is_whitespace() {
-                at -= 1;
-            }
-            if at > 0 && text[at - 1] == c {
-                break;
-            }
-            let followed = typed_start + index + c.len_utf8() < shown.len();
-            match lost
-                .as_mut()
-                .filter(|_| followed)
-                .and_then(|l| l.before(at))
-            {
-                Some(start) => at = start,
-                None => return false,
-            }
+    for c in shown[typed_start..].chars().rev() {
+        while at > 0 && text[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        if at == 0 || text[at - 1] != c {
+            return false;
         }
         at -= 1;
     }
@@ -465,61 +346,39 @@ fn shows_runs_back(
         let space = text[..start].iter().rev().take_while(|c| c.is_whitespace());
         rows == 0 || space.filter(|&&c| c == '\n' || c == '\r').count() > rows
     };
-    let taken = Overwritten::len(lost);
-    // A glyph right after the placeholder can be gone where something shows after it.
-    let mut may_lack = span.end < shown.len();
     loop {
         if *size > 0
             && let Some(before) = totals[at].checked_sub(*size)
             && let Ok(start) = totals[..=at].binary_search(&before)
             && follows_rows(start)
-            && shows_runs_back(shown, span.start, rest, blank, text, totals, start, lost)
+            && shows_runs_back(&shown[..span.start], rest, blank, text, totals, start)
         {
             return true;
         }
-        Overwritten::truncate(lost, taken);
-        if at > 0 && text[at - 1].is_whitespace() {
-            at -= 1;
-            continue;
+        if at == 0 || !text[at - 1].is_whitespace() {
+            return false;
         }
-        match lost
-            .as_mut()
-            .filter(|_| may_lack)
-            .and_then(|l| l.before(at))
-        {
-            Some(start) => (at, may_lack) = (start, false),
-            None => return false,
-        }
+        at -= 1;
     }
 }
 
 /// Whether the CLI draws `draft` as a placeholder for this paste's size.
-pub fn shows_paste_placeholder<'a>(
-    paste: &PasteRule,
-    draft: &str,
-    text: impl Into<Pasted<'a>>,
-) -> bool {
-    let pasted = text.into();
+pub fn shows_paste_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bool {
     paste
         .placeholders
         .iter()
-        .any(|placeholder| draws_placeholder(placeholder, draft, None, pasted, false))
+        .any(|placeholder| draws_placeholder(placeholder, draft, None, text, false))
 }
 
 /// Whether `draft` shows all of `text` as the CLI's placeholders, alone or among typed text, each
 /// number counting the characters of its run one by one (MSG-34). A count of lines or kilobytes
 /// does not tell how much of the text the CLI took.
-pub(super) fn shows_counted_placeholder<'a>(
-    paste: &PasteRule,
-    draft: &str,
-    text: impl Into<Pasted<'a>>,
-) -> bool {
-    let pasted = text.into();
+pub(super) fn shows_counted_placeholder(paste: &PasteRule, draft: &str, text: &str) -> bool {
     paste
         .placeholders
         .iter()
         .filter(|placeholder| placeholder.count.weight().is_some())
-        .any(|placeholder| draws_placeholder(placeholder, draft, None, pasted, false))
+        .any(|placeholder| draws_placeholder(placeholder, draft, None, text, false))
 }
 
 /// Whether the whole draft is one marker, with a size match when the rule gives an exact count.
@@ -538,9 +397,7 @@ pub(super) fn shows_single_placeholder(
                 && (untouched_paste || placeholder.count.is_exact())
                 && (has_paste_preview || placeholder.count != PasteCount::Unmeasured)
         })
-        .any(|placeholder| {
-            draws_placeholder(placeholder, draft, None, text.into(), untouched_paste)
-        })
+        .any(|placeholder| draws_placeholder(placeholder, draft, None, text, untouched_paste))
 }
 
 /// Whether the draft text alone identifies a paste marker, independent of its number or size: a
@@ -711,9 +568,10 @@ pub fn is_legacy_split_paste(paste: &PasteRule, draft: &str, prefix: &str, paste
             .legacy_split_prefixes
             .iter()
             .any(|known| known == prefix)
-        && paste.placeholders.iter().any(|placeholder| {
-            draws_placeholder(placeholder, draft, Some(prefix), pasted.into(), false)
-        })
+        && paste
+            .placeholders
+            .iter()
+            .any(|placeholder| draws_placeholder(placeholder, draft, Some(prefix), pasted, false))
 }
 
 /// Whether a complete recovered box shows the original paste in a layout the rule recognizes.
@@ -807,7 +665,7 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
         };
         let fits = |span: &Range<usize>| {
             paste.placeholders.iter().any(|placeholder| {
-                draws_placeholder(placeholder, &draft[span.clone()], None, text.into(), false)
+                draws_placeholder(placeholder, &draft[span.clone()], None, text, false)
             })
         };
         if let Some(span) = spans.iter().find(|span| free(span) && fits(span)) {
@@ -941,10 +799,9 @@ fn draws_placeholder(
     placeholder: &PastePlaceholder,
     draft: &str,
     legacy_prefix: Option<&str>,
-    pasted: Pasted,
+    text: &str,
     untouched_paste: bool,
 ) -> bool {
-    let text = pasted.text;
     let draft = placeholder_spacing(placeholder, draft);
     let prefix = legacy_prefix
         .map(|prefix| placeholder_spacing(placeholder, prefix))
@@ -954,7 +811,7 @@ fn draws_placeholder(
     };
     let shown = shown.trim_start();
     if placeholder.amid_text {
-        return draws_amid_text(placeholder, shown, pasted);
+        return draws_amid_text(placeholder, shown, text);
     }
     let Some(found) = placeholder.pattern.captures(shown) else {
         return false;
@@ -971,8 +828,7 @@ fn draws_placeholder(
 /// CLI folded as this placeholder, whose number counts the characters of that run exactly, in
 /// order, and at least one run folded (MSG-34). The characters it shows as typed compare
 /// canonically.
-fn draws_amid_text(placeholder: &PastePlaceholder, shown: &str, pasted: Pasted) -> bool {
-    let Pasted { text, windows } = pasted;
+fn draws_amid_text(placeholder: &PastePlaceholder, shown: &str, text: &str) -> bool {
     let Some(weight) = placeholder.count.weight() else {
         return false;
     };
@@ -983,8 +839,7 @@ fn draws_amid_text(placeholder: &PastePlaceholder, shown: &str, pasted: Pasted) 
         .filter_map(|found| Some((found.get(0)?.range(), found.get(1)?.as_str().parse().ok()?)))
         .collect();
     let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
-    let mut lost = Overwritten::of(&text, windows);
-    !marks.is_empty() && shows_runs(&shown, &marks, 0, &text, 0, weight, &mut lost)
+    !marks.is_empty() && shows_runs(&shown, &marks, 0, &text, 0, weight)
 }
 
 /// Whether `shown[from..]`, whose placeholders are `marks`, shows `text[at..]`. The characters
@@ -997,45 +852,30 @@ fn shows_runs(
     text: &[char],
     mut at: usize,
     weight: fn(char) -> usize,
-    lost: &mut Option<Overwritten>,
 ) -> bool {
     let typed_end = marks.first().map_or(shown.len(), |(span, _)| span.start);
     for c in shown[from..typed_end].chars() {
-        loop {
-            while text.get(at).is_some_and(|t| t.is_whitespace()) {
-                at += 1;
-            }
-            if text.get(at) == Some(&c) {
-                break;
-            }
-            match lost.as_mut().and_then(|lost| lost.after(at)) {
-                Some(next) => at = next,
-                None => return false,
-            }
+        while text.get(at).is_some_and(|t| t.is_whitespace()) {
+            at += 1;
+        }
+        if text.get(at) != Some(&c) {
+            return false;
         }
         at += 1;
     }
     let Some(((span, size), rest)) = marks.split_first() else {
         return text[at..].iter().all(|c| c.is_whitespace());
     };
-    let taken = Overwritten::len(lost);
-    let mut may_lack = true;
     loop {
         if let Some(end) = run_end(text, at, *size, weight)
-            && shows_runs(shown, rest, span.end, text, end, weight, lost)
+            && shows_runs(shown, rest, span.end, text, end, weight)
         {
             return true;
         }
-        Overwritten::truncate(lost, taken);
-        if text.get(at).is_some_and(|c| c.is_whitespace()) {
-            at += 1;
-            continue;
+        if !text.get(at).is_some_and(|c| c.is_whitespace()) {
+            return false;
         }
-        // The placeholder shows after a glyph right before it, so that one can be gone.
-        match lost.as_mut().filter(|_| may_lack).and_then(|l| l.after(at)) {
-            Some(next) => (at, may_lack) = (next, false),
-            None => return false,
-        }
+        at += 1;
     }
 }
 
@@ -1722,51 +1562,6 @@ mod tests {
             &format!("📨{}", marker(rest.len())),
             &tabbed
         ));
-    }
-
-    /// MSG-34: a Windows console's redraw can overwrite one glyph for each U+FE0F before it on its
-    /// line, never the last one the draft shows.
-    #[test]
-    fn msg_34_a_console_draft_can_lack_a_glyph_after_an_emoji() {
-        let codex = rule("codex");
-        let run = "x".repeat(20);
-        let marker = "[Pasted Content 20 chars]";
-        let text = format!("📨 \u{2601}\u{fe0f}燕が{run}");
-        for shown in ["\u{2601}\u{fe0f} が", "\u{2601}\u{fe0f}燕"] {
-            let draft = format!("📨 {shown}{marker}");
-            assert!(
-                shows_paste_placeholder(codex, &draft, console(&text)),
-                "{draft}"
-            );
-            assert!(!shows_paste_placeholder(codex, &draft, &text), "{draft}");
-        }
-        // Two glyphs for one U+FE0F, one without a U+FE0F, and one on the line after it.
-        for (text, shown) in [
-            (text.clone(), "\u{2601}\u{fe0f}"),
-            (format!("📨 山燕が{run}"), "山が"),
-            (
-                format!("📨 \u{2601}\u{fe0f}\n燕が{run}"),
-                "\u{2601}\u{fe0f}が",
-            ),
-        ] {
-            let draft = format!("📨 {shown}{marker}");
-            assert!(
-                !shows_paste_placeholder(codex, &draft, console(&text)),
-                "{draft}"
-            );
-        }
-
-        // Read backwards from a scrolled box, after a placeholder as well as before one.
-        let above = Some(HiddenRows { above: 1, below: 0 });
-        let ends = |draft: &str, text: &str| shows_folded_end(codex, draft, console(text), above);
-        let text = format!("start \u{2601}\u{fe0f}燕が{run}");
-        assert!(ends(&format!("\u{2601}\u{fe0f}が{marker}"), &text));
-        let text = format!("start \u{2601}\u{fe0f}{run}燕が end");
-        assert!(ends(&format!("\u{2601}\u{fe0f}{marker}が end"), &text));
-        // The draft's last glyph is still to come.
-        let text = format!("start {run}\u{2601}\u{fe0f}abc");
-        assert!(ends(&format!("{marker}\u{2601}\u{fe0f}abc"), &text));
-        assert!(!ends(&format!("{marker}\u{2601}\u{fe0f}ab"), &text));
     }
 
     /// MSG-34: a scrolled draft ignores whitespace, so the fold after a blank line draws as a fold

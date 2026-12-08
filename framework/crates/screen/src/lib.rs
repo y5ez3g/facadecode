@@ -187,6 +187,12 @@ impl Screen {
         }
     }
 
+    /// TERM-45: from now on, U+FE0F leaves a one-column emoji one column wide where `narrow`, as a
+    /// CLI that draws this screen counts it.
+    pub fn set_narrow_selector(&mut self, narrow: bool) {
+        self.terminal.term.set_selector_keeps_width(narrow);
+    }
+
     /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.
     pub fn set_colors(&mut self, colors: TerminalColors) {
         self.terminal.colors = colors;

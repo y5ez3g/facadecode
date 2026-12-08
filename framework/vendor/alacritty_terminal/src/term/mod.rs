@@ -405,6 +405,9 @@ pub struct Term<T> {
     /// Facade: cells explicitly written or erased during an input observation.
     painted: Option<PaintObservation>,
 
+    /// Facade (emoji clusters): U+FE0F leaves a one-column emoji one column wide.
+    selector_keeps_width: bool,
+
     /// Config directly for the terminal.
     config: Config,
 }
@@ -544,6 +547,7 @@ impl<T> Term<T> {
             event_proxy,
             damage,
             painted: None,
+            selector_keeps_width: false,
             config,
             grid,
             tabs,
@@ -1479,10 +1483,16 @@ impl<T: EventListener> Term<T> {
             return false;
         }
         match c {
-            '\u{FE0F}' => has_emoji_presentation(cell.c),
+            '\u{FE0F}' => !self.selector_keeps_width && has_emoji_presentation(cell.c),
             '\u{1F3FB}'..='\u{1F3FF}' => is_emoji(cell.c),
             _ => false,
         }
+    }
+
+    /// Facade: from now on, U+FE0F leaves a one-column emoji one column wide, for a CLI that
+    /// draws it so.
+    pub fn set_selector_keeps_width(&mut self, keeps: bool) {
+        self.selector_keeps_width = keeps;
     }
 
     /// Makes the one-column emoji at `column`, the cell before the cursor, two columns wide, as

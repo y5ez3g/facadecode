@@ -188,6 +188,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         trust_note: state.trust_note,
         input_gate,
         glyph: Glyph::new(rule.and_then(|rule| rule.status_glyph.as_ref())),
+        narrow_selector: rule.is_some_and(facade_rules::narrows_selector),
         glyph_at: None,
         facts: state.file,
         kept: None,
@@ -523,6 +524,8 @@ struct Actor {
     trust_note: Option<PathBuf>,
     input_gate: InputGate,
     glyph: Glyph,
+    /// Whether this CLI's screen keeps an emoji with U+FE0F one column wide (TERM-45).
+    narrow_selector: bool,
     /// When the next working glyph frame is due.
     glyph_at: Option<Instant>,
     /// The file beside the screen that keeps the state's facts.
@@ -925,6 +928,7 @@ impl Actor {
             ScreenStart::Released => (LoggedScreen::released(folder, &self.id), false, None),
         };
         screen.set_colors(colors);
+        screen.set_narrow_selector(self.narrow_selector);
         self.screen = Some(screen);
         self.set_status_glyph(None);
         // The screen folder exists now; the facts are kept there.
@@ -8033,8 +8037,13 @@ mod tests {
         assert_eq!(old.state.native_wait(), Some(WaitKind::Question));
         let kept = serde_json::from_slice(&serde_json::to_vec(&old.state.kept()).unwrap()).unwrap();
         old.screen_mut().finish().await;
-        let replayed =
-            super::super::screen::recover_after_clean_end(&before, &old.id, Some((80, 24)), &|| {});
+        let replayed = super::super::screen::recover_after_clean_end(
+            &before,
+            &old.id,
+            Some((80, 24)),
+            &|| {},
+            false,
+        );
         assert!(replayed.log.is_some());
         assert_eq!(replayed.screen.is_drawing(), open_sync);
         drop(old);

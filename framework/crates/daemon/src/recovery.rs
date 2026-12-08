@@ -269,8 +269,9 @@ impl Daemon {
             None => None,
         };
         let terminal = master.as_ref().and_then(PtyMaster::size);
+        let narrow = agent::narrows_selector(record.rule.as_deref());
         let (screen, cols, rows) = self
-            .recover_screen(&id, run.is_some(), adopted_resume, terminal, &steps)
+            .recover_screen(&id, run.is_some(), adopted_resume, terminal, &steps, narrow)
             .await?;
         let (process, exit, then) = ended_or_running(&id, record.exit.as_ref(), run.is_some());
         let (tx, rx) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
@@ -421,6 +422,7 @@ impl Daemon {
         adopted_resume: bool,
         terminal: Option<(u16, u16)>,
         steps: &Arc<AtomicU64>,
+        narrow: bool,
     ) -> anyhow::Result<(ScreenStart, u16, u16)> {
         let folder = self.screens.folder(id);
         if !held {
@@ -436,9 +438,9 @@ impl Daemon {
                 steps.fetch_add(1, Ordering::Relaxed);
             };
             if handed_over_cleanly {
-                agent::recover_after_clean_end(&folder, &agent_id, terminal, &step)
+                agent::recover_after_clean_end(&folder, &agent_id, terminal, &step, narrow)
             } else {
-                agent::recover(&folder, &agent_id, terminal, &step)
+                agent::recover(&folder, &agent_id, terminal, &step, narrow)
             }
         })
         .await?;

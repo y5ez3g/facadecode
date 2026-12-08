@@ -391,23 +391,18 @@ impl BoxReading {
     /// scrolled or folded parts of the paste, or is long and begins as it does but does not read on
     /// from there, is read from its end: the earliest point of the paste that draws its last glyphs. None where the input
     /// shows no draft, rows hidden below it, or anything else than the paste.
-    pub fn typed_paste_len<'a>(
-        &self,
-        rule: &PasteRule,
-        text: impl Into<Pasted<'a>>,
-    ) -> Option<usize> {
+    pub fn typed_paste_len(&self, rule: &PasteRule, text: &str) -> Option<usize> {
         let hidden = self.draft_hidden();
         if self.info.state != InputState::Draft || hidden.is_some_and(|rows| rows.below != 0) {
             return None;
         }
         let draft = self.draft.as_deref()?;
-        let pasted = text.into();
         if hidden.is_none()
-            && let Some(len) = typed_prefix_len(draft, pasted.text)
+            && let Some(len) = typed_prefix_len(draft, text)
         {
             return Some(len);
         }
-        paste::shown_through(rule, draft, pasted, hidden.is_some())
+        paste::shown_through(rule, draft, text, hidden.is_some())
     }
 
     /// MSG-34: compares the whole literal paste, including the caret after its final spaces, as a
@@ -461,13 +456,7 @@ impl BoxReading {
     /// by one. Every row must be in view, and the real caret must stand right after the draft, as a
     /// byte offset in its last row. A message whose own text reads as a placeholder never passes,
     /// as its literal draft looks the same.
-    pub fn shows_counted_placeholder<'a>(
-        &self,
-        rule: &PasteRule,
-        text: impl Into<Pasted<'a>>,
-    ) -> bool {
-        let pasted = text.into();
-        let text = pasted.text;
+    pub fn shows_counted_placeholder(&self, rule: &PasteRule, text: &str) -> bool {
         let Some(draft) = self.draft.as_deref() else {
             return false;
         };
@@ -475,7 +464,7 @@ impl BoxReading {
         self.info.state == InputState::Draft
             && self.draft_hidden().is_none()
             && !is_paste_placeholder(rule, text.trim_end_matches(' '))
-            && paste::shows_counted_placeholder(rule, draft, pasted)
+            && paste::shows_counted_placeholder(rule, draft, text)
             && self.draft_cursor
                 == Some((
                     last_row.len(),

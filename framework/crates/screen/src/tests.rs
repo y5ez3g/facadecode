@@ -1502,6 +1502,26 @@ fn an_emoji_sequence_takes_the_columns_of_one_emoji() {
     assert_eq!(screen.cursor(), (4, 0));
 }
 
+/// TERM-45: for a CLI that draws it so, U+FE0F leaves the emoji one column wide, while a skin tone
+/// still widens it.
+#[test]
+fn term_45_a_screen_for_a_cli_that_draws_it_so_keeps_a_selected_emoji_narrow() {
+    for (emoji, narrow, after) in [
+        ("✈\u{fe0f}", true, 1),
+        ("✈\u{fe0f}", false, 2),
+        ("1\u{fe0f}\u{20e3}", true, 1),
+        ("✌\u{1f3fd}", true, 2),
+        ("😀", true, 2),
+    ] {
+        let mut screen = Screen::new(20, 2, 0);
+        screen.set_narrow_selector(narrow);
+        screen.feed(format!("{emoji}x").as_bytes());
+        let view = screen.view();
+        let x = view.rows[0].iter().find(|cell| cell.text() == "x").unwrap();
+        assert_eq!(x.column, after, "{emoji:?} narrow {narrow}");
+    }
+}
+
 /// U+FE0F turns a one-column emoji character into a color emoji two columns wide, as the CLIs
 /// measure it and kitty, WezTerm and Ghostty draw it. The screen widens that cell. A skin tone on
 /// a one-column emoji character widens it too, and the joined sequences built on them stay in it.

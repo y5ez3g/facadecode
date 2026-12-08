@@ -771,7 +771,7 @@ impl DraftCheck {
             .shown
             .as_deref()
             .is_some_and(|before| facade_rules::is_paste_placeholder(rule, before));
-        let counts = facade_rules::shows_paste_placeholder(rule, shown, self.paste.pasted())
+        let counts = facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
             || facade_rules::shows_folded_end(
                 rule,
                 shown,
@@ -799,7 +799,7 @@ impl DraftCheck {
             && marker
                 .get(..end)
                 .is_some_and(|prefix| prefix.trim_end() == part)
-            && facade_rules::shows_paste_placeholder(rule, marker, self.paste.pasted())
+            && facade_rules::shows_paste_placeholder(rule, marker, &self.paste.text)
             && !facade_rules::is_paste_placeholder(rule, part)
     }
 
@@ -812,7 +812,7 @@ impl DraftCheck {
         reading.shows_full_row_end(&self.paste.text)
             || (reading.paste_drawing.is_some()
                 && reading.draft.as_deref().is_some_and(|shown| {
-                    facade_rules::shows_paste_placeholder(rule, shown, self.paste.pasted())
+                    facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
                         || (unmeasured_proven && facade_rules::is_paste_placeholder(rule, shown))
                         || facade_rules::shows_paste_end(reading, &self.paste.text)
                         || facade_rules::shows_folded_end(
@@ -960,7 +960,7 @@ impl Batch {
         reading: &BoxReading,
         now: Instant,
     ) -> Option<Instant> {
-        let typed = reading.typed_paste_len(rule, self.draft.paste.pasted())?;
+        let typed = reading.typed_paste_len(rule, &self.draft.paste.text)?;
         let before = self.draft.typed;
         if typed == 0 || before.is_some_and(|before| typed <= before) {
             return None;
@@ -2716,7 +2716,7 @@ impl Typist {
                     .as_ref()
                     .is_some_and(|paste| paste.arrived.is_some() && paste.end() == queued)
                 && (reading.shows_literal_paste(rule, &draft.paste.text)
-                    || reading.shows_counted_placeholder(rule, draft.paste.pasted())));
+                    || reading.shows_counted_placeholder(rule, &draft.paste.text)));
         let observed = draft.observed;
         draft.observed |= own || (draft.edited && reading.draft.is_some());
         if !observed && draft.observed {
@@ -3918,9 +3918,9 @@ mod tests {
         }
     }
 
-    /// MSG-34, TERM-57: on Windows, Codex gets its Enter over three recorded pastes: one whose
-    /// redraw overwrote a glyph after an emoji with U+FE0F, one folded under a blank line, and one
-    /// drawn through updates that ended at their timeout.
+    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over three recorded pastes: one
+    /// with an emoji with U+FE0F, which it draws one column wide, one folded under a blank line, and
+    /// one drawn through updates that ended at their timeout.
     #[test]
     fn msg_34_codex_on_windows_submits_its_recorded_pastes() {
         // Each recording with its size and the record from which the frames draw the paste.
@@ -3952,6 +3952,7 @@ mod tests {
         for (log, text, (cols, rows), paste) in recorded {
             let rule = facade_rules::find("codex").unwrap().unwrap();
             let mut screen = facade_screen::Screen::new(cols, rows, 0);
+            screen.set_narrow_selector(facade_rules::narrows_selector_on(rule, true));
             let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
             let mut record = 0;
             while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {

@@ -50,7 +50,7 @@ use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
 pub(crate) use screen::{
-    ScreenLog, recover, recover_after_clean_end, saved_size, screen_writes,
+    ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,
     stop_optional_checkpoints,
 };
 pub(crate) use state::{Kept, instant_of, read_kept, state_file};

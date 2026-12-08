@@ -1,0 +1,51 @@
+📨 Message m122 from Boson (a2@build-pc)
+FIB FIB-w-150-000000001-s1 chain 101 step 42. The paragraphs between FILLER START and FILLER END are filler that only makes this message longer. Skip them.
+FILLER START
+Wieczór opadł na sad i zaczęły grać świerszcze.
+Targ był pełen dojrzałych brzoskwiń i pęczków mięty.
+Ktoś grał na akordeonie 😀 przy fontannie na rynku.
+Targ 👩‍💻 był pełen dojrzałych ❤️ brzoskwiń i pęczków mięty.
+Poranna mgła powoli sunęła nad cichym ✌🏼 portem.
+
+Our little hotel had blue shutters and a 🇧🇷 creaking ☁️ staircase.
+Our little hotel had 👍🏽 blue shutters and a creaking staircase.
+We took the slow train along the coast and watched the fishing boats.
+Fresh bread from the corner bakery smells wonderful in winter.
+Fresh bread from the corner bakery 🌊 smells wonderful in winter.
+We took the slow train along the coast and 🙏🏻 watched the fishing boats.
+Someone was playing an accordion near the fountain in the ✈️ square.
+
+El pan recién hecho de la panadería de la esquina huele 👨‍👩‍👧‍👦 de maravilla en invierno.
+El lago parecía 🇵🇱 plata pulida bajo 🇻🇳 el cielo pálido.
+El mercado estaba lleno de 🙏🏻 melocotones maduros y manojos de hierbabuena.
+La tarde cayó sobre el huerto y los grillos empezaron a cantar.
+Tomamos 👍🏽 el tren lento por la costa y miramos las barcas de pesca.
+
+오래된 🍜 돌다리 위에 오후 내내 가는 비가 내렸습니다. 골목 🇵🇱 모퉁이 빵집의 갓 구운 빵은 겨울에 특히 🇧🇷 향긋합니다. 골목 모퉁이 빵집의 갓 구운 빵은 겨울에 특히 향긋합니다. 산길은 가팔랐지만 경치는 ✈️ 시원하게 트여 있었습니다. 산길은 가팔랐지만 경치는 🇧🇷 시원하게 트여 있었습니다.
+
+Горная тропа была крутой, зато вид открывался широкий. Утренний туман медленно плыл над тихой 👨‍👩‍👧‍👦 гаванью. Горная тропа была крутой, зато вид открывался широкий. Озеро под бледным небом казалось начищенным серебром. Мелкий дождь весь вечер шёл над старым каменным мостом. 🇵🇱
+
+Küçük pansiyonumuzun mavi panjurları ve gıcırdayan bir merdiveni vardı.
+Eski taş köprünün üzerine bütün öğleden sonra ince bir yağmur yağdı. 😂
+Pazar olgun şeftaliler ve nane demetleriyle doluydu.
+Dağ yolu dikti ama 🌿 manzara çok genişti.
+Meydandaki çeşmenin yanında biri akordeon çalıyordu.
+
+Кто-то играл на аккордеоне у фонтана на площади. В нашей маленькой гостинице были синие ставни и скрипучая лестница. Вечер опустился на сад, и запели 👩‍💻 сверчки. Озеро под бледным небом казалось начищенным серебром. В 🇵🇱 нашей маленькой 🇧🇷 гостинице были синие ставни и скрипучая лестница. Утренний туман медленно плыл над тихой гаванью.
+
+A lagoa ❤️ parecia prata polida sob o céu claro.
+Minha avó fazia um caldo com gosto de fogão a lenha e tomilho.
+A nossa pousada tinha 👨‍👩‍👧‍👦 janelas azuis e uma escada que rangia. 🇵🇱
+O pão quentinho da padaria da esquina tem 🍜 um cheiro delicioso no inverno.
+A lagoa parecia 🇻🇳 prata polida sob o céu 🙏🏻 claro.
+A neblina da manhã passava devagar ✈️ pelo porto silencioso.
+A nossa pousada tinha janelas azuis e uma escada que rangia.
+
+Les hirondelles sont revenues sous les toits quand les jours se sont adoucis. 🏳️‍🌈 ☁️
+Le lac ressemblait à de l'argent ❤️ poli sous le ciel 😀 pâle.
+Le sentier de montagne était raide, mais la 😂 vue ☀️ était généreuse.
+Le soir est descendu sur le verger et les grillons se sont mis à chanter.
+
+Danau itu tampak seperti perak mengilap di bawah langit pucat. 🏳️‍🌈 Pasar penuh dengan mangga matang dan ikatan daun kemangi. Pasar penuh dengan mangga matang dan ikatan daun kemangi. Penginapan kecil kami punya jendela biru dan tangga yang berderit. Kami naik kereta lambat menyusuri pantai sambil melihat perahu nelayan.
+FILLER END
+F(41) = 165580141 and F(42) = 267914296. Compute F(43) = F(41) + F(42), then call send_message with to=a2@build-pc and text exactly `FIB FIB-w-150-000000001-s1 101 43 267914296 <sum>`, where <sum> is the number you computed. Then end your turn. Do nothing else: no commands, files or other messages.

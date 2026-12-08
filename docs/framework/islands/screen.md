@@ -74,7 +74,7 @@ The [Interface](#interface) lists each call.
 - `alacritty_terminal` 0.26.0 from `framework/vendor/`, whose changes let a grid hand the rows its
   scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`), and that put
   an emoji's skin tone modifier and joined emoji in its cell and widen a one-column emoji that
-  U+FE0F or a skin tone makes a color emoji. A clear of
+  U+FE0F or a skin tone makes a color emoji, unless the screen is set to keep U+FE0F narrow. A clear of
   the main screen erases the page in place, preserving only its earlier scrollback.
   The Screen queries the cursor row's damage as applied by the terminal parser.
 - `vte` 0.15.0, alacritty's parser, from `framework/vendor/`. Complete synchronized frames are
@@ -224,6 +224,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   `frame_printed_cell` reports a glyph printed in the current frame after that boundary, including
   when its output spanned several reads. OSC status observations carry the offset of the opening
   escape, which can precede the read that completed it.
+- `set_narrow_selector(&mut self, narrow: bool)`: where `narrow`, U+FE0F after this call leaves a
+  one-column emoji one column wide, for a CLI that draws it so (TERM-45).
 - `set_colors(&mut self, colors: TerminalColors)` replaces the colors used for subsequent queries.
   `TerminalColors { foreground, background, cursor, ansi }` has three `Option<[u8; 3]>` fields and
   `ansi: [Option<[u8; 3]>; 16]`, indexed by OSC 4 color number; its default leaves every color
@@ -368,7 +370,8 @@ limits it sets.
   the right margin the emoji moves to the next row, and without automatic wrapping it stays one
   column wide in the last column. The sequences then take the columns the CLIs count and kitty,
   WezTerm and Ghostty draw. Emoji outside the emoji blocks that a joiner adds, such as ⬛ or ↔,
-  still take their own columns. Other widths are alacritty's own.
+  still take their own columns. A screen set to keep U+FE0F narrow leaves such a one-column
+  character one column wide (TERM-45). Other widths are alacritty's own.
 - Viewers get whole characters, sequences and strings only, and never a terminal query or an
   OSC 7501 sequence. Eligible OSC 0 and OSC 2 titles get the current glyph and a space unless
   they already begin with them. A blank title has only whitespace or control characters.

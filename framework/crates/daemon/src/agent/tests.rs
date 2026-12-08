@@ -365,7 +365,7 @@ async fn answered(answer: TypingAnswer) -> Result<(), ErrorBody> {
 
 /// The screen and size recovered from `dir`.
 fn recovered(dir: &Path) -> (Vec<String>, (u16, u16)) {
-    let recovered = screen_log::recover(dir, "a1", None, &|| {});
+    let recovered = screen_log::recover(dir, "a1", None, &|| {}, false);
     (
         recovered.screen.text(100),
         (recovered.screen.cols(), recovered.screen.rows()),

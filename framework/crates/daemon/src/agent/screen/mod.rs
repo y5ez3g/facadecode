@@ -356,6 +356,13 @@ impl ScreenLog {
     }
 }
 
+/// Whether the screen of an agent whose CLI `rule` names keeps an emoji with U+FE0F one column
+/// wide on this system (TERM-45).
+pub(crate) fn narrows_selector(rule: Option<&str>) -> bool {
+    rule.and_then(|name| facade_rules::find(name).ok().flatten())
+        .is_some_and(facade_rules::narrows_selector)
+}
+
 /// An agent's screen and log; changes reach disk before they reach the terminal engine.
 pub(crate) struct LoggedScreen {
     folder: PathBuf,
@@ -365,6 +372,7 @@ pub(crate) struct LoggedScreen {
     screen: Option<Box<Screen>>,
     title: Option<String>,
     colors: TerminalColors,
+    narrow_selector: bool,
     log: Option<ScreenLog>,
     admission: Option<Admission>,
     optional_checkpoints: bool,
@@ -401,6 +409,7 @@ impl LoggedScreen {
             screen: Some(Box::new(screen)),
             title,
             colors: TerminalColors::default(),
+            narrow_selector: false,
             log,
             admission: None,
             optional_checkpoints: true,
@@ -416,6 +425,7 @@ impl LoggedScreen {
             screen: None,
             title: None,
             colors: TerminalColors::default(),
+            narrow_selector: false,
             log: None,
             admission: None,
             optional_checkpoints: true,
@@ -444,6 +454,14 @@ impl LoggedScreen {
             ..colors
         });
     }
+    /// Sets how wide U+FE0F makes an emoji on the current screen and every screen loaded later
+    /// (TERM-45).
+    pub(crate) fn set_narrow_selector(&mut self, narrow: bool) {
+        self.narrow_selector = narrow;
+        if let Some(screen) = &mut self.screen {
+            screen.set_narrow_selector(narrow);
+        }
+    }
     /// Sets the viewer title's status glyph and returns its update bytes without logging them.
     pub(crate) fn set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8> {
         self.screen
@@ -457,10 +475,11 @@ impl LoggedScreen {
     }
 
     fn mutable_screen(&mut self) -> &mut Screen {
-        let colors = self.colors;
+        let (colors, narrow) = (self.colors, self.narrow_selector);
         self.screen.get_or_insert_with(|| {
             let mut screen = Screen::new(2, 1, 0);
             screen.set_colors(colors);
+            screen.set_narrow_selector(narrow);
             Box::new(screen)
         })
     }
@@ -710,8 +729,10 @@ impl LoggedScreen {
     }
     async fn restore(&mut self, with_log: bool) -> bool {
         let (folder, id) = (self.folder.clone(), self.id.clone());
+        let narrow = self.narrow_selector;
         if with_log && self.log_closed {
-            match tokio::task::spawn_blocking(move || recover(&folder, &id, None, &|| {})).await {
+            let recovering = move || recover(&folder, &id, None, &|| {}, narrow);
+            match tokio::task::spawn_blocking(recovering).await {
                 Ok(recovered) => {
                     self.keep_screen(recovered.screen);
                     self.log = recovered.log;
@@ -721,7 +742,7 @@ impl LoggedScreen {
                 Err(e) => warn(&format!("could not recover the screen of {}: {e}", self.id)),
             }
         } else if !self.held {
-            let read = tokio::task::spawn_blocking(move || load(&folder, &id)).await;
+            let read = tokio::task::spawn_blocking(move || load(&folder, &id, narrow)).await;
             match read {
                 Ok(Ok((screen, title))) => {
                     self.keep_screen(screen);

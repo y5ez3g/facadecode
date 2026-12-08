@@ -14,9 +14,9 @@ use facade_base::model::{
 };
 use facade_rules::{
     InputRule, PasteDisclosure, PasteDrawing, Pasted, Pattern, ProbeVerdict, UnknownCause, find,
-    is_full_draft, is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing,
-    read_draft, read_input, restored, shows_folded_end, shows_paste_end, shows_paste_placeholder,
-    space_taken, verdict_of,
+    is_full_draft, is_own_draft, moved_input, narrows_selector_on, read_box, read_box_for_screen,
+    read_box_for_typing, read_draft, read_input, restored, shows_folded_end, shows_paste_end,
+    shows_paste_placeholder, space_taken, verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -2534,65 +2534,68 @@ fn msg_34_a_recorded_paste_with_blank_lines_shows_its_end() {
     assert!(shows_paste_end(&reading, text), "{reading:?}");
 }
 
-/// MSG-34: Codex 0.174.0 on Windows, as it drew the end of a message of 4,372 characters. Its
-/// console takes the cloud with U+FE0F for one cell where the screen counts two, so the redraw
-/// overwrites the glyph two places on. The machine and folder names are replaced with ones of the
-/// same width.
+/// TERM-45, MSG-34: Codex 0.174.0 on Windows, as it drew the ends of two long messages. It writes an
+/// emoji with U+FE0F and then its second column without moving the cursor, so the emoji takes one
+/// column on its screen. A screen that widens it draws what follows one column right: in the first
+/// message a later redraw overwrites a glyph, in the second an old glyph stays behind. The machine
+/// and folder names are replaced with ones of the same width.
 #[test]
-fn msg_34_a_recorded_paste_with_an_overwritten_glyph_shows_its_end() {
-    // The frames that draw the paste start here.
-    const PASTE: usize = 104;
+fn term_45_codex_s_recorded_pastes_with_emoji_show_their_ends() {
     let rule = find("codex").unwrap().unwrap();
+    assert!(narrows_selector_on(rule, true));
+    assert!(!narrows_selector_on(rule, false));
+    for name in ["claude", "pi", "muse", "opencode"] {
+        let other = find(name).unwrap().unwrap();
+        assert!(!narrows_selector_on(other, true), "{name}");
+    }
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
-    let data = std::fs::read(folder.join("codex-0.174.0-win32-m6-paste.log")).unwrap();
-    let text = std::fs::read_to_string(folder.join("codex-0.174.0-win32-m6-paste.txt")).unwrap();
-    // The typist ends a paste with a space of its own.
-    let text = format!("{} ", text.trim_end());
-    let console = Pasted {
-        text: &text,
-        windows: true,
-    };
-    let mut screen = Screen::new(80, 24, 0);
-    let mut rest = data
-        .strip_prefix(b"facade screen log\n".as_slice())
-        .unwrap();
-    let (mut record, mut ends) = (0, Vec::new());
-    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-        let head = std::str::from_utf8(&rest[..end]).unwrap();
-        rest = &rest[end + 1..];
-        if let Some(length) = head.strip_prefix("output ") {
-            let (bytes, after) = rest.split_at(length.parse().unwrap());
-            if record == PASTE {
-                screen.observe_paint(true);
-            }
-            screen.feed(bytes);
-            rest = after;
-            if record >= PASTE {
-                let reading = read_box_for_screen(&rule.input, &screen, false);
-                let draft = reading.draft.as_deref().unwrap_or_default();
-                if shows_folded_end(&rule.paste, draft, console, reading.draft_hidden()) {
-                    ends.push(record);
+    // Each recording with its size and the record from which its frames draw the paste.
+    for (name, (cols, rows), paste) in [
+        ("codex-0.174.0-win32-m6-paste", (80, 24), 104),
+        ("codex-0.174.0-win32-m122-stale", (200, 50), 144),
+    ] {
+        let data = std::fs::read(folder.join(format!("{name}.log"))).unwrap();
+        let text = std::fs::read_to_string(folder.join(format!("{name}.txt"))).unwrap();
+        // The typist ends a paste with a space of its own.
+        let text = format!("{} ", text.trim_end());
+        let console = Pasted {
+            text: &text,
+            windows: true,
+        };
+        for narrow in [true, false] {
+            let mut screen = Screen::new(cols, rows, 0);
+            screen.set_narrow_selector(narrow);
+            let mut rest = data
+                .strip_prefix(b"facade screen log\n".as_slice())
+                .unwrap();
+            let mut record = 0;
+            while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+                let head = std::str::from_utf8(&rest[..end]).unwrap();
+                rest = &rest[end + 1..];
+                if record == paste {
+                    screen.observe_paint(true);
                 }
+                if head == "sync_end" {
+                    screen.end_synchronized_update();
+                } else if let Some(length) = head.strip_prefix("output ") {
+                    let (bytes, after) = rest.split_at(length.parse().unwrap());
+                    screen.feed(bytes);
+                    rest = after;
+                } else {
+                    continue;
+                }
+                record += 1;
             }
-            record += 1;
+            let reading = read_box_for_screen(&rule.input, &screen, false);
+            let draft = reading.draft.as_deref().unwrap();
+            assert_eq!(reading.info.state, InputState::Draft, "{name}: {reading:?}");
+            assert_eq!(
+                is_own_draft(&rule.paste, draft, console, reading.draft_hidden()),
+                narrow,
+                "{name}: {reading:?}"
+            );
         }
     }
-
-    let reading = read_box_for_screen(&rule.input, &screen, false);
-    let draft = reading.draft.as_deref().unwrap();
-    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
-    assert!(reading.paste_drawing.is_some(), "{reading:?}");
-    assert!(
-        is_own_draft(&rule.paste, draft, console, reading.draft_hidden()),
-        "{reading:?}"
-    );
-    // The end shows once the frame that draws the last placeholder is complete, and not before.
-    assert_eq!(ends.first(), Some(&478), "{ends:?}");
-    // On another screen the same rows lack a glyph of the message.
-    assert!(
-        !is_own_draft(&rule.paste, draft, &text, reading.draft_hidden()),
-        "{reading:?}"
-    );
 }
 
 /// MSG-34, TERM-57: a console paints the message's first row once, and later updates that end at
