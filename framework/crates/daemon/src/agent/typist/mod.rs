@@ -809,7 +809,7 @@ impl DraftCheck {
         reading: &BoxReading,
         unmeasured_proven: bool,
     ) -> bool {
-        reading.shows_full_row_end(&self.paste.text)
+        reading.shows_full_row_end(rule, self.paste.pasted())
             || (reading.paste_drawing.is_some()
                 && reading.draft.as_deref().is_some_and(|shown| {
                     facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
@@ -3918,14 +3918,25 @@ mod tests {
         }
     }
 
-    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over three recorded pastes: one
-    /// with an emoji with U+FE0F, which it draws one column wide, one folded under a blank line, and
-    /// one drawn through updates that ended at their timeout.
+    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over four recorded pastes: one
+    /// with an emoji with U+FE0F, which it draws one column wide, one folded under a blank line, one
+    /// drawn through updates that ended at their timeout, and one whose last placeholder fills the
+    /// input's last row.
     #[test]
     fn msg_34_codex_on_windows_submits_its_recorded_pastes() {
         // Each recording with its size and the record from which the frames draw the paste.
         type Recorded = (&'static [u8], &'static str, (u16, u16), usize);
-        let recorded: [Recorded; 3] = [
+        let recorded: [Recorded; 4] = [
+            (
+                include_bytes!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m2356-full-row.log"
+                ),
+                include_str!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m2356-full-row.txt"
+                ),
+                (40, 20),
+                1,
+            ),
             (
                 include_bytes!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.log"),
                 include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.txt"),

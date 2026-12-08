@@ -429,19 +429,27 @@ impl BoxReading {
     /// MSG-34: whether the caret under the draft is where the CLI puts it after the paste `text`
     /// filled its last row: the spaces that end the paste take at least the row's room, and the
     /// caret is at most as far along the next row as they went past it, as a CLI can leave out
-    /// the ones that did not fit. The draft shows the paste to its end, from its start unless rows
-    /// are hidden above. The row over the caret ends in a glyph, so a paste that ends in a line
-    /// break, which puts the caret there too, never shows to its end.
-    pub fn shows_full_row_end(&self, text: &str) -> bool {
+    /// the ones that did not fit. The draft shows the paste to its end, as typed text from its
+    /// start unless rows are hidden above, or with placeholders of `rule` that count their
+    /// characters. The row over the caret ends in a glyph, so a paste that ends in a line break,
+    /// which puts the caret there too, never shows to its end.
+    pub fn shows_full_row_end<'a>(&self, rule: &PasteRule, text: impl Into<Pasted<'a>>) -> bool {
+        let pasted = text.into();
         let Some((caret, draft)) = self.caret_below.zip(self.draft.as_deref()) else {
             return false;
         };
+        let text = pasted.text;
         let body = text.trim_end_matches(' ');
         let past = (text.len() - body.len()).checked_sub(caret.room);
         if past.is_none_or(|past| caret.column > past) {
             return false;
         }
         let hidden = self.draft_hidden();
+        if paste::shows_paste_placeholder(rule, draft, text)
+            || paste::shows_folded_end(rule, draft, pasted, hidden)
+        {
+            return true;
+        }
         let body = body.replace("\r\n", "\n").replace('\r', "\n");
         let (body, draft) = (canonical_text(&body), canonical_text(draft));
         wraps_literal_text(&draft, &body)

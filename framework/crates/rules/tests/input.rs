@@ -589,7 +589,7 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         screen.feed(format!("\x1b[{};1H{border}{footer}", 13 + rows.len()).as_bytes());
         screen.feed(format!("\x1b[{};{}H", 11 + rows.len() + below, column + 1).as_bytes());
         screen.feed(after.as_bytes());
-        read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+        read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(&rule.paste, text)
     };
     let shows = |rows: &[&str], caret: (usize, usize), hidden: bool, text: &str| {
         drawn(rows, caret, hidden, text, ("", ""))
@@ -694,7 +694,7 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
             let at = 13 + rows.len();
             screen.feed(format!("\x1b[{at};1H  └{foot} Grok 4 ─┘").as_bytes());
             screen.feed(format!("\x1b[{};{}H", at - 1, 7 + column).as_bytes());
-            read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+            read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(&rule.paste, text)
         };
         let header = "Message m7";
         let (short, full, over) = (
@@ -2324,7 +2324,7 @@ fn msg_34_codex_finds_the_end_of_a_scrolled_paste_whose_end_it_folded() {
     );
     assert!(draft.ends_with("[Pasted Content 3633 chars]"), "{draft}");
     let own = is_own_draft(&rule.paste, draft, text, reading.draft_hidden());
-    let end = reading.shows_full_row_end(text)
+    let end = reading.shows_full_row_end(&rule.paste, text)
         || shows_paste_placeholder(&rule.paste, draft, text)
         || shows_paste_end(&reading, text)
         || facade_rules::shows_folded_end(&rule.paste, draft, text, reading.draft_hidden());
@@ -2626,6 +2626,62 @@ fn term_45_codex_s_recorded_pastes_with_emoji_show_their_ends() {
             );
         }
     }
+}
+
+/// MSG-34: Codex 0.174.0 on Windows, 40 columns wide, as it drew the end of a long message: its last
+/// placeholder fills the input's last row, and the caret stands on the blank row under it. The
+/// machine and run names are replaced with ones of the same width.
+#[test]
+fn msg_34_codex_ends_a_paste_whose_last_placeholder_fills_its_row() {
+    let rule = find("codex").unwrap().unwrap();
+    let data = include_bytes!("input/codex-0.174.0-win32-m2356-full-row.log");
+    let text = include_str!("input/codex-0.174.0-win32-m2356-full-row.txt");
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let mut screen = Screen::new(40, 20, 0);
+    screen.set_narrow_selector(narrows_selector_on(rule, true));
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut record = 0;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        // The first record holds the screen as it was while the paste was being drawn.
+        if record == 1 {
+            screen.observe_paint(true);
+        }
+        if head == "sync_end" {
+            screen.end_synchronized_update();
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            screen.feed(bytes);
+            rest = after;
+        } else {
+            continue;
+        }
+        record += 1;
+    }
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(draft.ends_with("[Pasted Content 1517 chars]"), "{draft}");
+    // The caret under the row, with no line feed, leaves no drawn end to see.
+    assert!(reading.paste_drawing.is_none(), "{reading:?}");
+    let console = Pasted {
+        text: &text,
+        windows: true,
+    };
+    assert!(
+        reading.shows_full_row_end(&rule.paste, console),
+        "{reading:?}"
+    );
+    // A message that goes on past what the placeholder counts has not ended there.
+    let longer = format!("{}and more ", text);
+    assert!(
+        !reading.shows_full_row_end(&rule.paste, longer.as_str()),
+        "{reading:?}"
+    );
 }
 
 /// MSG-34, TERM-57: a console paints the message's first row once, and later updates that end at
