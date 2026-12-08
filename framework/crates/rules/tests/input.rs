@@ -2488,6 +2488,52 @@ fn replay_screen_log(name: &str, (cols, rows): (u16, u16), mut each: impl FnMut(
     }
 }
 
+/// MSG-34. Codex 0.174.0 on Windows, recorded at 166 by 43: the message has blank lines above its
+/// paragraphs and its short last line, and the console never redraws one of those rows. The
+/// machine and folder names are replaced with ones of the same width.
+#[test]
+fn msg_34_a_recorded_paste_with_blank_lines_shows_its_end() {
+    // The frame that draws the paste starts here.
+    const PASTE: usize = 130;
+    let rule = find("codex").unwrap().unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/input/codex-0.174.0-win32-m13-paste.log");
+    let data = std::fs::read(path).unwrap();
+    let mut screen = Screen::new(166, 43, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut record = 0;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+            record += 1;
+        }
+    }
+    let text = "📨 Message m13 from Piston (a32@build-pc)\n\
+        Please review this project (the folder you're in). This is a review only: don't modify any \
+        files. Another agent is writing README.md in this folder at the same time, so leave that \
+        file alone.\n\n\
+        Look for correctness bugs, security problems, broken or fragile logic, and anything \
+        significantly wrong with structure or maintainability. Rank findings most severe first. For \
+        each one, give the file:line, what's wrong, and a concrete scenario where it fails. Skip \
+        style nitpicks.\n\n\
+        When you're done, send your findings to a32@build-pc with send_message. ";
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(reading.paste_drawing.is_some(), "{reading:?}");
+    assert!(shows_paste_end(&reading, text), "{reading:?}");
+}
+
 fn screen_text(view: &ScreenView) -> String {
     view.rows
         .iter()
