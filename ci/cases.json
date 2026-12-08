@@ -3898,10 +3898,15 @@
     {
       "id": "framework/shell/process/machine.authorized-keys",
       "assertion": "Run the key file edit with one machine's add or remove and verify that only that machine's marked lines change and every other argument is refused.",
-      "stage": "native",
+      "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines.rs"
-      ]
+      ],
+      "test": {
+        "runner": "framework-scenario",
+        "target": "machines",
+        "name": "sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else"
+      }
     },
     {
       "id": "framework/shell/process/machine.link",

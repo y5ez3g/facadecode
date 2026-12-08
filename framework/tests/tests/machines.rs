@@ -4035,6 +4035,15 @@ fn saved_route_agent_names(holder: &Path) {
     );
 }
 
+/// SEC-47, SEC-37: the key edit command takes one machine's edit and nothing else, and a full ID
+/// that is not listed still has its lines revoked here. It stands outside `authorization`, whose
+/// helpers it uses, so that an acceptance case can name it.
+#[cfg(unix)]
+#[test]
+fn sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else() {
+    authorization::take_one_machine_s_key_edit_and_nothing_else();
+}
+
 #[cfg(unix)]
 mod authorization {
     use super::*;
@@ -4534,10 +4543,7 @@ mod authorization {
         kept_key(&local, &remote_keys, "laptop", &local_id);
     }
 
-    /// SEC-47, SEC-37: the key edit command takes one machine's edit and nothing else, and a full
-    /// ID that is not listed still has its lines revoked here.
-    #[test]
-    fn sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else() {
+    pub(super) fn take_one_machine_s_key_edit_and_nothing_else() {
         let local = TestHome::new("key-edit-laptop");
         let remote = TestHome::new("key-edit-devbox");
         let (_, _, local_keys, _) = pair(&local, &remote);
