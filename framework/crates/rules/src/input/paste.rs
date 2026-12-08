@@ -170,6 +170,10 @@ pub fn shows_folded_end<'a>(
         })
 }
 
+/// MSG-34: a CLI that folds a paste in runs of characters can end a run between an emoji and the
+/// U+FE0F that follows it. That selector, right after the run, then shows nowhere.
+const SPLIT_SELECTOR: char = '\u{fe0f}';
+
 /// How many glyphs at the end of a draft tell how far it reads.
 const PROGRESS_TAIL: usize = 32;
 
@@ -346,14 +350,23 @@ fn shows_runs_back(
         let space = text[..start].iter().rev().take_while(|c| c.is_whitespace());
         rows == 0 || space.filter(|&&c| c == '\n' || c == '\r').count() > rows
     };
-    loop {
+    // Whether the placeholder's run ends at `end`, and what comes before it shows too.
+    let run_ends = |end: usize| {
         if *size > 0
-            && let Some(before) = totals[at].checked_sub(*size)
-            && let Ok(start) = totals[..=at].binary_search(&before)
+            && let Some(before) = totals[end].checked_sub(*size)
+            && let Ok(start) = totals[..=end].binary_search(&before)
             && follows_rows(start)
-            && shows_runs_back(&shown[..span.start], rest, blank, text, totals, start)
         {
+            return shows_runs_back(&shown[..span.start], rest, blank, text, totals, start);
+        }
+        false
+    };
+    loop {
+        if run_ends(at) {
             return true;
+        }
+        if at > 0 && text[at - 1] == SPLIT_SELECTOR {
+            return run_ends(at - 1);
         }
         if at == 0 || !text[at - 1].is_whitespace() {
             return false;
@@ -868,7 +881,9 @@ fn shows_runs(
     };
     loop {
         if let Some(end) = run_end(text, at, *size, weight)
-            && shows_runs(shown, rest, span.end, text, end, weight)
+            && (shows_runs(shown, rest, span.end, text, end, weight)
+                || (text.get(end) == Some(&SPLIT_SELECTOR)
+                    && shows_runs(shown, rest, span.end, text, end + 1, weight)))
         {
             return true;
         }
@@ -1437,6 +1452,38 @@ mod tests {
                 "{draft}"
             );
         }
+    }
+
+    /// MSG-34: the one U+FE0F right after a placeholder's run need not show, read forwards over a
+    /// whole draft and backwards over a scrolled one. Nothing else may be missing.
+    #[test]
+    fn msg_34_a_selector_a_fold_split_from_its_emoji_need_not_show() {
+        let rule = crate::find("codex").unwrap().unwrap();
+        let codex = &rule.paste;
+        let above = Some(HiddenRows { above: 1, below: 0 });
+        let (first, rest) = ("alpha beta \u{2708}", "gamma delta");
+        let text = format!("{first}\u{fe0f}\n\n{rest}");
+        let folded = |count: usize| format!("[Pasted Content {count} chars]");
+        let run = first.chars().count();
+        // The run ends before the selector, and typed text or another placeholder follows.
+        let typed = format!("{}\n\n{rest}", folded(run));
+        assert!(shows_paste_placeholder(codex, &typed, &text));
+        let two = format!("{}\n\n{}", folded(run), folded(rest.len()));
+        assert!(shows_paste_placeholder(codex, &two, &text));
+        // A run one character short of the emoji leaves more than the selector out, and no glyph
+        // after the selector may be missing.
+        for wrong in [
+            format!("{}\n\n{rest}", folded(run - 1)),
+            format!("{}\n\n{}", folded(run), &rest[1..]),
+        ] {
+            assert!(!shows_paste_placeholder(codex, &wrong, &text), "{wrong:?}");
+        }
+        // Scrolled, the draft starts inside the message and reads backwards to the same selector.
+        let long = format!("start of the message.{text}");
+        let scrolled = format!("message.{typed}");
+        assert!(shows_folded_end(codex, &scrolled, long.as_str(), above));
+        let short = format!("message.{}\n\n{rest}", folded(run - 1));
+        assert!(!shows_folded_end(codex, &short, long.as_str(), above));
     }
 
     /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and

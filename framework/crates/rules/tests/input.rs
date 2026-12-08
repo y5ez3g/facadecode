@@ -2684,6 +2684,63 @@ fn msg_34_codex_ends_a_paste_whose_last_placeholder_fills_its_row() {
     );
 }
 
+/// MSG-34: Codex 0.174.0 on Windows, as it drew the ends of two long messages: one of its
+/// placeholders ends between an emoji and its U+FE0F, which then shows nowhere, with another
+/// placeholder or typed text after it. The machine and run names are replaced with ones of the same
+/// width.
+#[test]
+fn msg_34_codex_s_recorded_pastes_with_a_split_selector_show_their_ends() {
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    // Each recording with its size and the record from which its frames draw the paste.
+    for (name, (cols, rows), paste) in [
+        ("codex-0.174.0-win32-m35-split-selector", (80, 24), 128),
+        ("codex-0.174.0-win32-m369-split-selector", (200, 50), 1),
+    ] {
+        let data = std::fs::read(folder.join(format!("{name}.log"))).unwrap();
+        let text = std::fs::read_to_string(folder.join(format!("{name}.txt"))).unwrap();
+        // The typist ends a paste with a space of its own.
+        let text = format!("{} ", text.trim_end());
+        let mut screen = Screen::new(cols, rows, 0);
+        screen.set_narrow_selector(narrows_selector_on(rule, true));
+        let mut rest = data
+            .strip_prefix(b"facade screen log\n".as_slice())
+            .unwrap();
+        let mut record = 0;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let head = std::str::from_utf8(&rest[..end]).unwrap();
+            rest = &rest[end + 1..];
+            if record == paste {
+                screen.observe_paint(true);
+            }
+            if head == "sync_end" {
+                screen.end_synchronized_update();
+            } else if let Some(length) = head.strip_prefix("output ") {
+                let (bytes, after) = rest.split_at(length.parse().unwrap());
+                screen.feed(bytes);
+                rest = after;
+            } else {
+                continue;
+            }
+            record += 1;
+        }
+        let reading = read_box_for_screen(&rule.input, &screen, false);
+        let draft = reading.draft.as_deref().unwrap();
+        assert_eq!(reading.info.state, InputState::Draft, "{name}: {reading:?}");
+        assert!(reading.paste_drawing.is_some(), "{name}: {reading:?}");
+        assert!(
+            shows_paste_placeholder(&rule.paste, draft, &text),
+            "{name}: {draft}"
+        );
+        // A message that goes on has not ended there.
+        let longer = format!("{text}and more ");
+        assert!(
+            !shows_paste_placeholder(&rule.paste, draft, &longer),
+            "{name}: {draft}"
+        );
+    }
+}
+
 /// MSG-34, TERM-57: a console paints the message's first row once, and later updates that end at
 /// their timeout keep that paint, so the recorded paste still shows its end.
 #[test]

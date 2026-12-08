@@ -3918,15 +3918,35 @@ mod tests {
         }
     }
 
-    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over four recorded pastes: one
+    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over six recorded pastes: one
     /// with an emoji with U+FE0F, which it draws one column wide, one folded under a blank line, one
-    /// drawn through updates that ended at their timeout, and one whose last placeholder fills the
-    /// input's last row.
+    /// drawn through updates that ended at their timeout, one whose last placeholder fills the
+    /// input's last row, and two with a placeholder that ends between an emoji and its U+FE0F.
     #[test]
     fn msg_34_codex_on_windows_submits_its_recorded_pastes() {
         // Each recording with its size and the record from which the frames draw the paste.
         type Recorded = (&'static [u8], &'static str, (u16, u16), usize);
-        let recorded: [Recorded; 4] = [
+        let recorded: [Recorded; 6] = [
+            (
+                include_bytes!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m35-split-selector.log"
+                ),
+                include_str!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m35-split-selector.txt"
+                ),
+                (80, 24),
+                128,
+            ),
+            (
+                include_bytes!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m369-split-selector.log"
+                ),
+                include_str!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m369-split-selector.txt"
+                ),
+                (200, 50),
+                1,
+            ),
             (
                 include_bytes!(
                     "../../../../rules/tests/input/codex-0.174.0-win32-m2356-full-row.log"

@@ -300,6 +300,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     typing paused. The draft is the message's own when its typed parts are the message's text in
     order and each placeholder's number counts exactly the characters of the part it stands for,
     from where the typed text before it ends or after whitespace the draft leaves out (MSG-34).
+    A part can end between an emoji and its U+FE0F, which then shows nowhere, so the one right
+    after a counted part need not show.
   - Antigravity's mode placeholders include
     `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`.
 - **Never does:** decide when to type, write terminal input, read CLI reports, hooks or session files, or keep state between readings.
