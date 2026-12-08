@@ -93,7 +93,7 @@ fn connect_unix_client_until(path: &Path, until: Instant) -> io::Result<ClientSo
 }
 
 /// Clears the timeouts shared by the client's read and write handles.
-pub(crate) fn clear_client_timeouts(socket: &ClientSocket) -> io::Result<()> {
+pub fn clear_client_timeouts(socket: &ClientSocket) -> io::Result<()> {
     allow_timeout_on_hangup(socket, socket.set_read_timeout(None)).and(allow_timeout_on_hangup(
         socket,
         socket.set_write_timeout(None),
@@ -102,10 +102,7 @@ pub(crate) fn clear_client_timeouts(socket: &ClientSocket) -> io::Result<()> {
 
 /// macOS can reject a timeout change with EINVAL after the peer closes. A read-side hangup
 /// confirms that any remaining bytes can be read without waiting for the peer.
-pub(crate) fn allow_timeout_on_hangup(
-    socket: &ClientSocket,
-    changed: io::Result<()>,
-) -> io::Result<()> {
+pub fn allow_timeout_on_hangup(socket: &ClientSocket, changed: io::Result<()>) -> io::Result<()> {
     #[cfg(unix)]
     if changed
         .as_ref()

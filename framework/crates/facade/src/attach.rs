@@ -23,7 +23,7 @@ use facade_base::api_v1::{ErrorBody, ProcessExit, Size, Topic};
 use facade_base::console::{
     ConsoleRead, ConsoleReader, ConsoleSignal, ConsoleSignals, PointerAction, VtModes,
 };
-use facade_base::paths::ClientSocket;
+use facade_base::paths::{ClientSocket, allow_timeout_on_hangup, clear_client_timeouts};
 use facade_base::unix_process::signal_number;
 use facade_base::{base64, clipboard, desktop, service, system};
 use facade_screen::{ParsedOutput, REDRAW_SCROLLBACK_ROWS, Screen, SelectionView};
@@ -747,8 +747,7 @@ fn watch_before(
 ) -> anyhow::Result<WatchedScreen> {
     set_watch_timeout(client, deadline)?;
     let watched = watch_screen(client, target, viewer, true)?;
-    client.writer.set_read_timeout(None)?;
-    client.writer.set_write_timeout(None)?;
+    clear_client_timeouts(&client.writer)?;
     Ok(watched)
 }
 
@@ -760,8 +759,9 @@ fn set_watch_timeout(client: &DaemonClient, deadline: Instant) -> std::io::Resul
             RECONNECT_TIMED_OUT,
         ));
     }
-    client.writer.set_read_timeout(Some(remaining))?;
-    client.writer.set_write_timeout(Some(remaining))
+    let writer = &client.writer;
+    allow_timeout_on_hangup(writer, writer.set_read_timeout(Some(remaining)))?;
+    allow_timeout_on_hangup(writer, writer.set_write_timeout(Some(remaining)))
 }
 
 /// Reads the run's exit record if the watch returned an ended refusal.
@@ -2452,6 +2452,14 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     use super::*;
+
+    /// macOS refuses to set a timeout once the daemon has closed; the watch's call then says so.
+    #[cfg(unix)]
+    #[test]
+    fn a_watch_on_a_closed_connection_leaves_the_call_to_say_so() {
+        let client = crate::daemon_client::tests::client_of_a_closed_daemon("watch");
+        set_watch_timeout(&client, Instant::now() + Duration::from_secs(10)).unwrap();
+    }
 
     #[test]
     fn term_45_attach_counts_columns_as_the_daemon_s_screen_does() {
