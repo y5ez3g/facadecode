@@ -2178,6 +2178,102 @@ fn msg_53_kiro_finds_its_trust_warning_wrapped_in_a_narrow_terminal() {
     );
 }
 
+/// START-13. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
+/// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. The rule
+/// still finds the question, its trusting answer and that answer's selection, so a start with YOLO
+/// on can answer it. The sentence's first line counts cut after any of its words from `Is` on. A
+/// line that goes on with other words, or has these words further in, is not the question, and no
+/// recorded screen shows the question without its trusting answer.
+#[test]
+fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
+    let rule = find("claude").unwrap().unwrap();
+    let question = rule.yolo.question.as_ref().unwrap();
+    let patterns = [&question.shown, &question.answer, &question.selected];
+    let mut wrong = Vec::new();
+
+    let mut screen = Screen::new(40, 20, 0);
+    screen.feed(include_bytes!("input/claude-2.1.339-trust-40.vt"));
+    let rows = |screen: &Screen| -> Vec<String> {
+        (screen.view().rows.iter())
+            .map(|row| {
+                let text: String = row.iter().map(|cell| cell.text()).collect();
+                text.trim_end().to_owned()
+            })
+            .collect()
+    };
+    let at = (rows(&screen).iter())
+        .position(|row| row.ends_with("No, exit"))
+        .expect("the recorded screen shows both answers");
+    for (name, redraw, selected) in [
+        ("the recorded screen", String::new(), false),
+        (
+            "the recorded screen with the trusting answer selected",
+            format!(
+                "\x1b[{};1H\x1b[2K   No, exit\x1b[{};1H\x1b[2K \u{276f} Yes, I trust this folder",
+                at + 1,
+                at + 2
+            ),
+            true,
+        ),
+    ] {
+        screen.feed(redraw.as_bytes());
+        let found = patterns.map(|pattern| rows(&screen).iter().any(|row| pattern.is_match(row)));
+        let reading = read_input(&rule.input, &screen.view());
+        if found != [true, true, selected] || reading.state != InputState::Interaction {
+            wrong.push(format!(
+                "{name}: {} ({}); question, trusting answer, its selection found: {found:?}",
+                reading.state.as_str(),
+                reading.evidence
+            ));
+        }
+    }
+
+    let sentence = "Quick safety check: Is this a project you created or one you trust?";
+    for (end, _) in sentence.match_indices(' ').chain([(sentence.len(), "")]) {
+        let line = &sentence[..end];
+        if line.len() >= "Quick safety check: Is".len()
+            && !question.shown.is_match(&format!(" {line}"))
+        {
+            wrong.push(format!("{line:?} is not taken for the question"));
+        }
+    }
+    for line in [
+        " Quick safety check:",
+        " Quick safety check: Is this a sandbox",
+        " Quick safety check: Is this a project from last week",
+        " Quick safety check: Is the build green?",
+        " Note: Quick safety check: Is this a project you created",
+        " Note: Quick safety check: Is this a project",
+    ] {
+        if question.shown.is_match(line) {
+            wrong.push(format!("{line:?} is taken for the question"));
+        }
+    }
+    for screen in recorded("claude")
+        .into_iter()
+        .chain(recorded("claude-platforms"))
+    {
+        let found = [&question.shown, &question.answer].map(|pattern| {
+            view_of(&screen).rows.iter().any(|row| {
+                let text: String = row.iter().map(|cell| cell.text()).collect();
+                pattern.is_match(text.trim_end())
+            })
+        });
+        if found[0] != found[1] {
+            wrong.push(format!(
+                "{}: question, trusting answer found: {found:?}",
+                screen["label"]
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 #[test]
 fn kiro_can_probe_its_working_composer() {
     let rule = find("kiro-cli").unwrap().unwrap();

@@ -2,3 +2,4 @@
 *.log -text
 omp-19.2.1-*.vt binary
 *-wrapped-message.vt binary
+*-trust-40.vt binary
