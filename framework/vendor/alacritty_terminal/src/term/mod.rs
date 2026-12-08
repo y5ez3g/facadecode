@@ -1522,11 +1522,18 @@ impl<T: EventListener> Term<T> {
             return;
         }
         let column = self.grid.cursor.point.column.0;
-        if self.grid[line][Column(column)].c == ' ' {
+        let cell = &self.grid[line][Column(column)];
+        if cell.c == ' ' && cell.zerowidth().is_none_or(<[char]>::is_empty) {
             return;
         }
-        self.write_at_cursor(' ');
-        // Not a space the CLI printed.
+        // A two-column character that starts there goes with both its cells.
+        if cell.flags.contains(Flags::WIDE_CHAR) && column + 1 < self.columns() {
+            self.grid[line][Column(column + 1)].flags.remove(Flags::WIDE_CHAR_SPACER);
+        }
+        // Erased as the terminal erases: a space on the cursor's background, with none of its text
+        // style, and not a space the CLI printed.
+        let background = self.grid.cursor.template.bg;
+        self.grid[line][Column(column)] = background.into();
         self.mark_paint(line, column..column + 1, CellPaint::Changed);
         self.damage.wrote_cells(line.0 as usize, column, column);
     }

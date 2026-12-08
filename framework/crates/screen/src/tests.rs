@@ -1615,6 +1615,21 @@ fn term_45_a_screen_for_such_a_cli_keeps_a_flag_in_one_cell() {
     );
 }
 
+/// TERM-45: the cell cleared after a narrow emoji is blank. The CLI printed nothing there, so it
+/// takes none of the style the emoji was written in, and a mark on an old space goes too.
+#[test]
+fn term_45_the_cell_cleared_after_a_narrow_emoji_takes_no_text_style() {
+    for old in ["abcdef", "ab \u{301}def"] {
+        let mut screen = Screen::new(12, 2, 0);
+        screen.set_narrow_selector(true);
+        screen.feed(old.as_bytes());
+        screen.feed("\x1b[1;2H\x1b[4;7;9m\u{2601}\u{fe0f}\x1b[0m".as_bytes());
+        use alacritty_terminal::index::{Column, Line};
+        let cell = &screen.terminal.term.grid()[Line(0)][Column(2)];
+        assert!(crate::read::is_blank(cell), "{old:?}: {cell:?}");
+    }
+}
+
 /// U+FE0F turns a one-column emoji character into a color emoji two columns wide, as the CLIs
 /// measure it and kitty, WezTerm and Ghostty draw it. The screen widens that cell. A skin tone on
 /// a one-column emoji character widens it too, and the joined sequences built on them stay in it.
