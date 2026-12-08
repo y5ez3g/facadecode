@@ -121,6 +121,63 @@ fn net_56_a_command_without_a_desktop_has_the_desktop_start_the_services() {
     );
 }
 
+/// The console host of the build that `home` installed.
+#[cfg(windows)]
+fn console_host(home: &TestHome) -> std::path::PathBuf {
+    std::fs::read_dir(home.path.join("framework").join("bin"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("conpty").join("OpenConsole.exe"))
+        .find(|host| host.is_file())
+        .expect("the installed build has a console host")
+}
+
+/// NET-56: the reason reaches the command that a person ran even where the daemon answers before
+/// the launch that knows it has returned. A gate holds that launch once it has created the keeper.
+#[cfg(windows)]
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses the desktop switch and a service creation gate of debug builds"
+)]
+fn net_56_a_daemon_that_answers_first_does_not_lose_the_reason() {
+    let home = TestHome::new("desktop-start-fails-late");
+    home.run_facade_ok(&["list"]);
+    home.wait_for_idle_exit();
+    let host = console_host(&home);
+    let hidden = host.with_extension("exe.hidden");
+    std::fs::rename(&host, &hidden).unwrap();
+    let gate = "startup-after-keeper-create";
+    let mut listed = home
+        .command(&test_binaries().facade)
+        .arg("list")
+        .env("FACADE_TEST_WITHOUT_DESKTOP", "1")
+        .env("FACADE_TEST_GATES", gate)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    home.wait_for_gate(gate);
+    // The task failed before the keeper was created, so the console host can come back.
+    std::fs::rename(&hidden, &host).unwrap();
+    assert!(
+        wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()),
+        "no daemon answers: {}",
+        home.keeper_log()
+    );
+    // Time enough for the command to find the daemon, which it does within a second.
+    let returned = wait_until(secs(3), || listed.try_wait().unwrap().is_some());
+    home.release_gate(gate);
+    let listed = listed.wait_with_output().unwrap();
+    let said = stderr(&listed);
+    assert!(listed.status.success(), "{said}");
+    assert!(
+        said.contains("Warning: Facade Framework started in this SSH session"),
+        "no warning in {said:?}; returned before its launch: {returned}"
+    );
+    assert!(!returned, "returned before its launch: {said}");
+}
+
 /// NET-56, START-65: where the desktop start fails, the command that a person ran says why, with a
 /// tip, the daemon logs the same reason, and a start then warns that the services run outside the
 /// desktop. Hiding the installed build's console host keeps the task from being made.
@@ -135,11 +192,7 @@ fn net_56_a_failed_desktop_start_says_why() {
     // The first command installs the build; the services then go to sleep.
     home.run_facade_ok(&["list"]);
     home.wait_for_idle_exit();
-    let host = std::fs::read_dir(home.path.join("framework").join("bin"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path().join("conpty").join("OpenConsole.exe"))
-        .find(|host| host.is_file())
-        .expect("the installed build has a console host");
+    let host = console_host(&home);
     let hidden = host.with_extension("exe.hidden");
     std::fs::rename(&host, &hidden).unwrap();
     let mut command = home.command(&test_binaries().facade);

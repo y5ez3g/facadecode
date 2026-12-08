@@ -470,16 +470,30 @@ impl StartedKeeper {
         Ok(())
     }
 
+    fn take(&mut self, launch: programs::KeeperLaunch) {
+        if let Some(why) = launch.desktop_failure {
+            let _ = DESKTOP_FAILURE.set(why);
+        }
+        self.candidate = launch.candidate;
+    }
+
+    /// Waits until `until` for a launch still under way. A daemon can answer before the launch
+    /// returns, and only the launch knows why the desktop did not start the services (NET-56).
+    fn finish(&mut self, until: Instant) {
+        if let Some(worker) = self.worker.take()
+            && let Ok(Ok(launch)) =
+                worker.recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            self.take(launch);
+        }
+    }
+
     fn check(&mut self, logs: &Path) -> Result<(), ConnectFailure> {
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    let launch = result.map_err(permanent)?;
-                    if let Some(why) = launch.desktop_failure {
-                        let _ = DESKTOP_FAILURE.set(why);
-                    }
-                    self.candidate = launch.candidate;
+                    self.take(result.map_err(permanent)?);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -777,6 +791,7 @@ fn reach_daemon<T>(
             if let Some(connected) = connected
                 && Instant::now() < deadline
             {
+                keeper.finish(deadline);
                 return Ok(connected);
             }
         }
