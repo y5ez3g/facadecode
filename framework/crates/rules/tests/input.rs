@@ -604,6 +604,9 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     // Rows hidden above: the draft shows the message's end, not its start.
     let long = format!("hidden\nshown\n{full} ");
     assert!(shows(&["shown", &full], (1, 2), true, &long));
+    // The same with rows scrolled out below the caret too: what shows is not where the paste ends.
+    let below = "\x1b7\x1b[14;60H\x1b[2m\u{2193}\x1b[22m\x1b8";
+    assert!(!drawn(&["shown", &full], (1, 2), true, &long, ("", below)));
     // A row with room left: the caret under it follows a line break.
     assert!(!shows(
         &[header, &short],
@@ -678,7 +681,8 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     let rule = find("grok").unwrap().unwrap();
     for inner in [54, 34] {
         // The caret goes on the row under the draft's rows, `column` cells into the input.
-        let shows = |rows: &[&str], column: usize, text: &str| {
+        // `thumb` draws the scrollbar's thumb on the first row alone: rows are hidden below.
+        let drawn = |rows: &[&str], column: usize, text: &str, thumb: bool| {
             let line = "─".repeat(inner);
             let mut screen = Screen::new(60, 24, 0);
             screen.feed(format!("\x1b[11;1H  ┌{line}┐").as_bytes());
@@ -693,9 +697,13 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
             let foot = "─".repeat(inner - 8);
             let at = 13 + rows.len();
             screen.feed(format!("\x1b[{at};1H  └{foot} Grok 4 ─┘").as_bytes());
+            if thumb {
+                screen.feed(format!("\x1b[12;{}H\u{2588}", inner + 2).as_bytes());
+            }
             screen.feed(format!("\x1b[{};{}H", at - 1, 7 + column).as_bytes());
             read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(&rule.paste, text)
         };
+        let shows = |rows: &[&str], column: usize, text: &str| drawn(rows, column, text, false);
         let header = "Message m7";
         let (short, full, over) = (
             "a".repeat(inner - 6),
@@ -704,6 +712,10 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         );
         let message = |body: &str, end: &str| format!("{header}\n{body}{end}");
         assert!(shows(&[header, &full], 0, &message(&full, " ")), "{inner}");
+        assert!(
+            !drawn(&[header, &full], 0, &message(&full, " "), true),
+            "{inner}"
+        );
         assert!(shows(&[header, &over], 0, &message(&over, " ")), "{inner}");
         assert!(
             !shows(&[header, &short], 0, &message(&short, " ")),
@@ -715,6 +727,37 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
             "{inner}"
         );
     }
+}
+
+/// MSG-34: a count of kilobytes does not tell that Grok Build took the whole paste, also where its
+/// placeholder fills the row and the caret stands under it.
+#[test]
+fn msg_34_grok_s_kilobytes_under_the_caret_do_not_end_a_paste() {
+    let rule = find("grok").unwrap().unwrap();
+    let (inner, mark) = (19, "[Pasted: 1 KB]");
+    let line = "─".repeat(inner);
+    let mut screen = Screen::new(60, 24, 0);
+    screen.feed(format!("\x1b[11;1H  ┌{line}┐").as_bytes());
+    screen.observe_paint(true);
+    screen.feed(
+        format!(
+            "\x1b[12;1H  │ > {mark}{}│",
+            " ".repeat(inner - mark.len() - 3)
+        )
+        .as_bytes(),
+    );
+    screen.feed(format!("\x1b[13;1H  │{}│", " ".repeat(inner)).as_bytes());
+    screen.feed(format!("\x1b[14;1H  └{}┘", "─".repeat(inner)).as_bytes());
+    screen.feed(b"\x1b[13;7H");
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    assert_eq!(
+        reading.draft.as_deref(),
+        Some(mark),
+        "{}",
+        reading.info.evidence
+    );
+    let text = format!("{} ", "a".repeat(1100));
+    assert!(!reading.shows_full_row_end(&rule.paste, text.as_str()));
 }
 
 /// Codex's input between its two rules with the footer's rows under it, the model in color.

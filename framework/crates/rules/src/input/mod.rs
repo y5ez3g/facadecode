@@ -431,7 +431,7 @@ impl BoxReading {
     /// caret is at most as far along the next row as they went past it, as a CLI can leave out
     /// the ones that did not fit. The draft shows the paste to its end, as typed text from its
     /// start unless rows are hidden above, or with placeholders of `rule` that count their
-    /// characters. The row over the caret ends in a glyph, so a paste that ends in a line break,
+    /// characters, and has no rows hidden below. The row over the caret ends in a glyph, so a paste that ends in a line break,
     /// which puts the caret there too, never shows to its end.
     pub fn shows_full_row_end<'a>(&self, rule: &PasteRule, text: impl Into<Pasted<'a>>) -> bool {
         let pasted = text.into();
@@ -445,7 +445,10 @@ impl BoxReading {
             return false;
         }
         let hidden = self.draft_hidden();
-        if paste::shows_paste_placeholder(rule, draft, text)
+        if hidden.is_some_and(|rows| rows.below != 0) {
+            return false;
+        }
+        if paste::shows_counted_placeholder(rule, draft, text)
             || paste::shows_folded_end(rule, draft, pasted, hidden)
         {
             return true;
