@@ -199,7 +199,7 @@ fn frame_upper_rule(page: &Page, frame: &Frame, transcript: &FrameTranscript) ->
 }
 
 /// `frame_transcript` over a whole frame whose upper rule is line `upper`. Working while the
-/// working line stands over it, with at most a detail row hung under it, a usage warning and queued
+/// working line stands over it, with at most the rows hung under it, a usage warning and queued
 /// input between; idle under the CLI's header, a question it answered, the last line of an earlier
 /// conversation, or an answer whose start scrolled above the screen.
 fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option<ScreenState> {
@@ -235,16 +235,16 @@ fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option
     };
     let working =
         |at: usize| (transcript.working.is_match(page.text(at)) || squeezed(at)) && !answer(at);
-    // Right under its working line, the CLI can hang a detail row that starts as the rest of queued
-    // input does: a hook that runs, a running command's hint, or the start of the command's
-    // output, with indented rows of output under it.
-    let detail = page
+    // Right under its working line, the CLI can hang indented rows, as the summary of what it is
+    // thinking about, or a detail row that starts as the rest of queued input does, with indented
+    // rows under it: a hook that runs, a running command's hint, or the start of its output.
+    let over_hung = page
         .climb(Some(nearest), |at| page.indented(at))
-        .filter(|&at| page.text(at).starts_with(&transcript.queue_continuation));
-    let under_working = detail
-        .and_then(|at| at.checked_sub(1))
-        .is_some_and(|over| page.whole(over) && working(over));
-    if working(nearest) || under_working {
+        .and_then(|at| {
+            let detail = page.text(at).starts_with(&transcript.queue_continuation);
+            at.checked_sub(usize::from(detail))
+        });
+    if over_hung.is_some_and(|at| page.whole(at) && working(at)) {
         return Some(ScreenState::Working);
     }
     if queued {

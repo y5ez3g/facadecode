@@ -110,6 +110,33 @@ fn replay_states(cli: &str, name: &str, (cols, rows): (u16, u16)) -> Vec<(String
     readings
 }
 
+/// MSG-48: Muse Code 1.4.25 on Windows, 131 columns wide, reasoned about a question. It hung a line
+/// that summed up its thought, indented, under its working line, and the screen read as nothing, so
+/// the agent showed no work while it worked.
+#[test]
+fn muse_s_working_line_counts_over_the_summary_of_its_thought() {
+    let readings = replay_states("muse", "muse-1.4.25-win32-thinking-summary.log", (131, 40));
+    let first_work = readings
+        .iter()
+        .position(|(read, _)| read == "working")
+        .unwrap();
+    let idle = 1 + readings
+        .iter()
+        .rposition(|(read, _)| read != "idle")
+        .unwrap();
+    let wrong: Vec<_> = (first_work..idle)
+        .filter(|&at| readings[at].0 != "working")
+        .collect();
+    assert!(
+        idle < readings.len(),
+        "the finished turn does not read idle"
+    );
+    assert!(
+        wrong.is_empty(),
+        "records not working after the first: {wrong:?}"
+    );
+}
+
 /// MSG-48: Muse Code 1.4.25 on Windows at 120 by 30, recorded in a stress run, counted from 1 to
 /// 300 as asked. Its answer outgrew the screen, so only indented lines stood over the frame and the
 /// answer's `◆ ` marker had scrolled away. The working line stood over the frame until the turn
