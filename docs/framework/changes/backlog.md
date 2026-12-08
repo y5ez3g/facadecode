@@ -14,6 +14,14 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | FW-185 | `feature` | MCP | Tell a CLI how to reopen a relay that lost its binding | Implemented |
 | FW-317 | `bugfix` | Codex | Stop answering Codex's model notice from a fixed list | Approved |
 | FW-319 | `bugfix` | macOS | Start the keeper when macOS lacks the calls that FW-260 uses | Approved |
+| FW-349 | `bugfix` | Machines | Name an older build as the reason a plain removal could not take the key back | Proposed |
+| FW-350 | `bugfix` | Windows | Fail instead of waiting where nobody can answer Windows' permission prompt | Proposed |
+| FW-351 | `bugfix` | Machines | Remove a machine through an older daemon | Proposed |
+| FW-352 | `refactor` | Messages | Read a cut paste marker from the rule instead of a fixed bracket | Proposed |
+| FW-353 | `bugfix` | Machines | Keep a removal from deleting a connection saved after it began | Proposed |
+| FW-354 | `bugfix` | Terminals | Count a narrow screen's columns in an older Shell's Attach | Proposed |
+| FW-355 | `bugfix` | Messages | End the messages behind a paste whose write stalls at their deadlines | Proposed |
+| FW-356 | `refactor` | Machines | Keep the daemon's SSH removal with its network code | Proposed |
 
 ## Records
 
@@ -200,3 +208,97 @@ follows the program that started it. The warning's words await approval (REL-11)
   0.0.5.” (translated, relayed by the TPM). Approved for 0.0.6. No work starts before the 0.0.5 pre-release; when it is
   done, and with how much quota, is the owner's decision.
 - 2026-12-07 The owner renamed 0.0.6 to 0.1.0 (relayed by the TPM): approved for 0.1.0. Its priority is unchanged.
+
+### FW-349 · Name an older build as the reason a plain removal could not take the key back
+
+**Problem.** A 0.1.0 plain `machine remove` against a machine on 0.0.5 removes the saved connection, warns that the key could not be
+removed because SSH closed before Facade Framework confirmed the result, and exits 1. The warning does not say that the
+other machine's build is too old for this request, nor that adding it again upgrades it.
+
+**Source.** The 0.1.0 review (Compatibility), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the owner left it out of 0.1.0 (relayed by the TPM).
+
+### FW-350 · Fail instead of waiting where nobody can answer Windows' permission prompt
+
+**Problem.** `machine add --bidirectional` and `machine remove --bidirectional` wait without a time limit for Windows' permission
+prompt. In a session where nobody can see it, such as over SSH, the command can wait where 0.0.5 failed at once and
+named an Administrator terminal.
+
+**Source.** The 0.1.0 review (Compatibility), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the owner left it out of 0.1.0 (relayed by the TPM).
+
+### FW-351 · Remove a machine through an older daemon
+
+**Problem.** A 0.1.0 removal sends fields that a 0.0.5 daemon refuses as unknown, so it fails with `invalid_argument`. No normal path
+reaches an older daemon: the Shell and Facade Extension take an older one over first.
+
+**Source.** The 0.1.0 review (Compatibility), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the owner left it out of 0.1.0 (relayed by the TPM).
+
+### FW-352 · Read a cut paste marker from the rule instead of a fixed bracket
+
+**Problem.** `after_cut_marker` in `rules/src/input/paste.rs` takes the rest of a marker cut by the input's top edge to be a short
+ASCII word and `]`, written in the code and not taken from the rule's placeholder, which can also end in a counter.
+
+**Source.** The 0.1.0 review (Architecture and quality), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the TPM left it out of 0.1.0 (relayed by the TPM).
+
+### FW-353 · Keep a removal from deleting a connection saved after it began
+
+**Problem.** While a removal asks the other machine, the same machine can be added again; the removal then deletes the new
+connection and, with both sides, its new key. Nobody has met this.
+
+**Source.** The 0.1.0 review (Correctness and security), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the TPM left it out of 0.1.0 (relayed by the TPM).
+
+### FW-354 · Count a narrow screen's columns in an older Shell's Attach
+
+**Problem.** A 0.0.5 Shell can use a 0.1.0 daemon (NET-37), but it does not read the snapshot's `narrow_selector`. Its
+Attach to a Codex on Windows whose screen draws a U+FE0F emoji or a flag counts them wide, so the rows there can shift.
+A 0.1.0 Shell shows them right.
+
+**Source.** The 0.1.0 review's second round (User-facing and compatibility), 2026-12-08, read from the code and not run.
+
+**History.**
+
+- 2026-12-08 Proposed. Not planned: by the owner's rule, it is fixed only when someone reports it (relayed by the TPM).
+
+### FW-355 · End the messages behind a paste whose write stalls at their deadlines
+
+**Problem.** Once a delivery whose write to the CLI's terminal has not finished is reported failed, the typist neither
+ends the messages waiting behind it at their deadlines nor wakes for them. By reading the code, their sends still end
+them as `timeout`; no test or run covers this case, and nobody has met it.
+
+**Source.** The 0.1.0 review (Correctness and security, then its second round), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the TPM left it out of 0.1.0 (relayed by the TPM).
+
+### FW-356 · Keep the daemon's SSH removal with its network code
+
+**Problem.** The daemon asks the other machine's side of a removal through `OtherMachine`, which the `facade` program
+implements and which is set after the daemon is built. A daemon built without it cannot make a removal with a scope.
+
+**Change.** Move the SSH removal into the daemon's `network` module and pass what it needs to `Daemon::new`.
+
+**Source.** The 0.1.0 review (Architecture and quality, then its second round), 2026-12-08, read from the code.
+
+**History.**
+
+- 2026-12-08 Proposed; the TPM left it out of 0.1.0 (relayed by the TPM).
