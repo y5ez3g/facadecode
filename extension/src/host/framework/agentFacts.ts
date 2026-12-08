@@ -38,14 +38,11 @@ function facadeResult(text: string): FacadeResult {
 	if (!notice) { return { kind: 'other' }; }
 	const agent = notice[1];
 	const report = notice[2].trimStart();
-	const waiting = /^, which you started, waits for (permission|an answer to its question|someone to sign in|the person)\./.exec(report);
-	if (waiting) {
-		const need = waiting[1] === 'permission' ? 'permission' : waiting[1] === 'an answer to its question' ? 'input'
-			: waiting[1] === 'someone to sign in' ? 'sign-in' : 'attention';
-		return { kind: 'requires', agent, need };
+	// One summary for every wait and one for every error, whatever the notice says it waits for or why (VIEW-30)
+	if (/^, which you started, waits for (?:permission|an answer to its question|someone to sign in|the person)\./.test(report)) {
+		return { kind: 'requires', agent };
 	}
 	if (report.startsWith('has started.')) { return { kind: 'started', agent }; }
-	if (report.startsWith('is in Error because its Facade tools are unavailable:')) { return { kind: 'toolsUnavailable', agent }; }
 	if (/^(?:reported an error:|is in Error\b)/.test(report)) { return { kind: 'error', agent }; }
 	const ending = /^(was stopped|crashed|ended)(?:\.| with (?:exit code|signal) | after its terminal closed\.)/.exec(report);
 	if (ending) {

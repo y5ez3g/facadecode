@@ -46,8 +46,8 @@ From the keyboard, Shift+F10 opens a card's menu, F2 renames it, and **Show Agen
 
 | Filter | Shows |
 | --- | --- |
-| Auto, the default | This workspace's agents: those working in its folders and their worktrees, and its pinned agents |
-| All | Every running agent on every machine Facade Code can reach |
+| Auto, the default in a window with a folder | This workspace's agents: those working in its folders and their worktrees, and its pinned agents |
+| All, the default in a window without a folder | Every running agent on every machine Facade Code can reach |
 | Locations | The agents working in the folders you check |
 
 **Go to Agent...**, in the Command Palette, searches the running agents by name, CLI, folder or machine and opens the

@@ -14,6 +14,14 @@
 
 ### Changed
 
+- Show **All** by default in a window without a folder and **Auto** in one with a folder, also when you uncheck
+  every row of **Filter Agents...**. ([#140](https://github.com/y5ez3g/facadecode/pull/140))
+- Say **Action required:** on a card with the CLI's words, or `check terminal`, for any wait, and **Error:** before
+  every error. ([#140](https://github.com/y5ez3g/facadecode/pull/140))
+- Sum up every wait in a card's 🔔 line as `requires attention`, and every error as `encountered an error`.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
+- Describe an agent's location in **Resume Agent...** and **Go to Agent...** in words alone, without an icon.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Rename only the tab when you rename an agent's tab: it keeps your title until it closes. **Rename Agent...**
   renames the agent. ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Draw the Facade Code icon in the Activity Bar in the editor's own icon color, as its other icons are drawn.
@@ -39,7 +47,8 @@
 
 ### Fixed
 
-- **Devin:** Line up the rows of **New Agent...**, and say counts in words in its **Location** step.
+- **Devin:** Line up the rows of **New Agent...**, **Resume Agent...** and **Go to Agent...**, and say counts in
+  words in **Filter Agents...** and the **Location** step of **New Agent...**.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Show the folder, repository and worktree icons of location rows in editors whose own icons lack them.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
@@ -47,7 +56,7 @@
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Show an agent's whole name on its tab from the moment it opens, not its first word or a lone spinner frame.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
-- Show current folder names and matching folder, repository, or worktree icons in agent pickers and card details.
+- Show current folder names in agent pickers, and matching folder, repository, or worktree icons in card details.
   ([#134](https://github.com/y5ez3g/facadecode/pull/134))
 - Preserve the names of pinned and unpinned agents when upgrading from 0.1.5. ([#134](https://github.com/y5ez3g/facadecode/pull/134))
 - Upgrading from 0.1.5 starts an agent without a saved session again, in the same folder with the same CLI and

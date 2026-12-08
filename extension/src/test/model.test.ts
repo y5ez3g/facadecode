@@ -222,7 +222,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		]);
 	});
 
-	test('PICK-12, DATA-7: the filter persists per workspace - nothing for Auto, no choice for All; an earlier version\'s one-folder filter is that location checked once the catalog names it; machine, CLI, State and Pin choices are dropped', async () => {
+	test('PICK-12, DATA-7: the filter persists per workspace - auto for Auto, no choice for All; an earlier version\'s one-folder filter is that location checked once the catalog names it; machine, CLI, State and Pin choices are dropped', async () => {
 		const model = make();
 		model.setFilter({ kind: 'all' });
 		const all = storage.values.get('facade.panel.filter');
@@ -241,12 +241,41 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		await tick();
 		storage.values.set('facade.panel.filter', { kind: 'agents', choices: [{ kind: 'cli', id: 'claude', label: 'Claude Code' }] });
 		assert.deepStrictEqual([all, workspace, fromFolder, names(location.state()), storage.values.get('facade.panel.filter'), new PanelPrefs(storage).filter()], [
-			{ kind: 'agents', choices: [] }, undefined,
+			{ kind: 'agents', choices: [] }, { kind: 'auto' },
 			[['Agent 1'], { kind: 'locations', places: [{ machine: HERE, folder: MAIN.path }] }],
 			['Agent 1'],
 			{ kind: 'agents', choices: [{ kind: 'cli', id: 'claude', label: 'Claude Code' }] },
 			{ kind: 'workspace' }
 		]);
+	});
+
+	test('PICK-12: until the person chooses a filter, it is Auto in a window with a folder and All in one without; a chosen Auto is kept in either, and an earlier version\'s dropped choices leave the window\'s default', () => {
+		const folderless = (memory: Memory) => new PanelPrefs(memory, undefined, () => true);
+		const chosen = new Memory();
+		folderless(chosen).setFilter({ kind: 'workspace' });
+		const dropped = new Memory();
+		dropped.values.set('facade.panel.filter', { kind: 'agents', choices: [{ kind: 'cli', id: 'claude', label: 'Claude Code' }] });
+		assert.deepStrictEqual([
+			new PanelPrefs(new Memory()).filter(), folderless(new Memory()).filter(),
+			chosen.values.get('facade.panel.filter'), folderless(chosen).filter(), new PanelPrefs(chosen).filter(), folderless(dropped).filter()
+		], [{ kind: 'workspace' }, { kind: 'all' }, { kind: 'auto' }, { kind: 'workspace' }, { kind: 'workspace' }, { kind: 'all' }]);
+	});
+
+	test('PICK-12: a window that gains its first folder with its extensions running on, as a Devin agent workspace does, turns from All to Auto, and back as it loses it, until the person chooses a filter', async () => {
+		let folders = 0;
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage, undefined, () => folders === 0), words: WORDS,
+			ready: Promise.resolve(), place: run => places.get(run), details: run => details(run), focused: () => focused });
+		models.push(model);
+		const seen = [model.currentFilter()];
+		const change = (count: number) => { folders = count; model.foldersChanged(); seen.push(model.currentFilter()); };
+		change(1);
+		change(0);
+		model.setFilter({ kind: 'all' });
+		change(1);
+		model.setFilter({ kind: 'workspace' });
+		change(0);
+		await tick();
+		assert.deepStrictEqual(seen, [{ kind: 'all' }, { kind: 'workspace' }, { kind: 'all' }, { kind: 'all' }, { kind: 'workspace' }]);
 	});
 
 	test('VIEW-24: a turn that ends while its tab is not in front of the person is Done until its tab comes to the front or its next turn starts', async () => {

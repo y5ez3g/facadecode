@@ -49,17 +49,23 @@ interface AgentFilter {
 	readonly choices: readonly FilterChoice[];
 }
 
-/** What workspace storage keeps as the filter (DATA-7): its choices, or an earlier version's one location or folder. */
-type StoredFilter = PanelFilter | AgentFilter;
+/** Auto, as the person chose it (PICK-12): a window without a folder applies All where none was chosen. */
+interface AutoFilter {
+	readonly kind: 'auto';
+}
+
+/** What workspace storage keeps as the filter (DATA-7): Auto, its choices, or an earlier version's one location or folder. */
+type StoredFilter = AutoFilter | PanelFilter | AgentFilter;
 
 /**
- * The panel's filter (PICK-11): Auto, the default; All; or checked locations - one an earlier version saved by its
- * location ID or its workspace folder's URI kept, as `legacy`, until the window's catalog names its folder.
+ * The panel's filter (PICK-11): Auto; All; or checked locations - one an earlier version saved by its location ID or its workspace
+ * folder's URI kept, as `legacy`, until the window's catalog names its folder.
  */
 export type PanelFilterSetting = { readonly kind: 'workspace' } | { readonly kind: 'all' }
 	| { readonly kind: 'locations'; readonly places: readonly FilterPlace[]; readonly legacy?: readonly PanelFilter[] };
 
 export const THIS_WORKSPACE: PanelFilterSetting = { kind: 'workspace' };
+const ALL_AGENTS: PanelFilterSetting = { kind: 'all' };
 
 /** A stored choice, validated: an earlier version's machine, CLI, State and Pin choices are read, to be dropped (PICK-12). */
 function readChoice(value: unknown): FilterChoice | undefined {
@@ -80,17 +86,20 @@ function readChoice(value: unknown): FilterChoice | undefined {
 		? { kind, id, label } : undefined;
 }
 
-/** The checked locations of `choices`: a directory as it is, an earlier version's location or folder kept to be resolved; none else. */
-function locationsOf(choices: readonly FilterChoice[]): PanelFilterSetting {
+/**
+ * The checked locations of `choices`: a directory as it is, an earlier version's location or folder kept to be resolved; none else.
+ * Where none is left, `unchosen`.
+ */
+function locationsOf(choices: readonly FilterChoice[], unchosen: PanelFilterSetting): PanelFilterSetting {
 	const places = choices.flatMap(choice => choice.kind === 'directory' ? [{ machine: choice.machineId, folder: choice.folder }] : []);
 	const legacy = choices.filter((choice): choice is PanelFilter => choice.kind === 'location' || choice.kind === 'folder');
-	return places.length || legacy.length ? { kind: 'locations', places, ...legacy.length ? { legacy } : {} } : THIS_WORKSPACE;
+	return places.length || legacy.length ? { kind: 'locations', places, ...legacy.length ? { legacy } : {} } : unchosen;
 }
 
-/** The filter as workspace storage keeps it (DATA-7): nothing for Auto, no choice for All. */
-function storedOf(filter: PanelFilterSetting): StoredFilter | undefined {
+/** The filter as workspace storage keeps it (DATA-7): `auto` for Auto, no choice for All. */
+function storedOf(filter: PanelFilterSetting): StoredFilter {
 	switch (filter.kind) {
-		case 'workspace': return undefined;
+		case 'workspace': return { kind: 'auto' };
 		case 'all': return { kind: 'agents', choices: [] };
 		case 'locations': return {
 			kind: 'agents',
@@ -118,7 +127,17 @@ export class PanelPrefs {
 	/** The keys whose stored value was ignored already: each is logged once. */
 	private readonly ignored = new Set<string>();
 
-	constructor(private readonly storage: Storage, private readonly log?: LogPort) { }
+	/** `folderless` says whether the window has no folder now (PICK-12). */
+	constructor(private readonly storage: Storage, private readonly log?: LogPort, private readonly folderless: () => boolean = () => false) { }
+
+	/**
+	 * The window's default filter (PICK-12), until the person chooses one and where they uncheck every row of Filter Agents (PICK-9):
+	 * All while the window has no folder, as Auto could show only the agents pinned there, else Auto. Asked each time, as a window can
+	 * gain or lose its folders with its extensions running on.
+	 */
+	defaultFilter(): PanelFilterSetting {
+		return this.folderless() ? ALL_AGENTS : THIS_WORKSPACE;
+	}
 
 	/** A workspace AgentRef survives reopening and distinguishes equal numbers on different machines (DATA-7). */
 	keyOf(run: RunFacts): string {
@@ -152,27 +171,30 @@ export class PanelPrefs {
 		this.save(SELECTION, run && agentKey(run) ? run : undefined, 'card selection');
 	}
 
-	/** The stored filter (PICK-12); Auto where none is stored or it cannot be read. */
+	/** The stored filter (PICK-12); the window's default where none is stored or it cannot be read. */
 	filter(): PanelFilterSetting {
 		const value = this.storage.get<unknown>(FILTER);
 		if (value === undefined) {
+			return this.defaultFilter();
+		}
+		if (typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'auto') {
 			return THIS_WORKSPACE;
 		}
 		if (typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'agents' && 'choices' in value && Array.isArray(value.choices)) {
 			if (!value.choices.length) {
-				return { kind: 'all' };
+				return ALL_AGENTS;
 			}
 			const choices = value.choices.map(readChoice).filter((choice): choice is FilterChoice => choice !== undefined);
 			if (choices.length !== value.choices.length) { this.ignore(FILTER, 'filter'); }
-			return locationsOf(choices);
+			return locationsOf(choices, this.defaultFilter());
 		}
 		// An earlier version's filter for one folder or location: that one location checked (PICK-12)
 		const choice = readChoice(value);
 		if (choice?.kind === 'location' || choice?.kind === 'folder') {
-			return locationsOf([choice]);
+			return locationsOf([choice], this.defaultFilter());
 		}
 		this.ignore(FILTER, 'filter');
-		return THIS_WORKSPACE;
+		return this.defaultFilter();
 	}
 
 	setFilter(filter: PanelFilterSetting): void {

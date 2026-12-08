@@ -205,10 +205,10 @@ Sentences, states and placeholders are in sentence case. Sentences in notificati
 and input problems do not. One item takes the singular.
 
 The words are neutral and never personified (EXT-22). A state or need says `required`: `Attention required`,
-`Approval required`, `Input required`, `Sign-in required`, `Action required`. So Facade Framework's
-`waiting_for_you` is `Attention required` on a card, the badge's tooltip says `1 agent requires attention`, and
-nothing says "Waiting for you" or "needs you". A 🔔 result's summary says a state or a completed event, such as
-`{0} requires permission` or `{0} stopped`, never what an agent "waits for". The words claim only what is known:
+`Action required`, `Sign-in required`. So Facade Framework's `waiting_for_you` is `Attention required` on a card,
+its second line says `Action required: {0}`, the badge's tooltip says `1 agent requires attention`, and nothing says
+"Waiting for you" or "needs you". A 🔔 result's summary says a state or a completed event, such as
+`{0} requires attention` or `{0} stopped`, never what an agent "waits for". The words claim only what is known:
 input that was sent is never "read", a CLI that has only gone quiet is never "done" (Done is a turn's end,
 [VIEW-24](panel.md)), and a lost connection never "exited". An unreadable file shows the underlying reason. A file with invalid contents is described as having an invalid format. The shortest words that say it win.
 
@@ -444,7 +444,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/package.json` `contributes.configuration` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
 | EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page in the browser WHEN the person chooses it. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE` | none | implemented |
-| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Approval required`, `Input required`, `Sign-in required`, `Action required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires permission`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires the person for, with its CLI's words after a colon…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
+| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires attention`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
 
 ### Invariants
 
@@ -474,7 +474,7 @@ Run the commands from `extension/`.
   `clauseOf` (`extension/src/base/errors.ts`) removes it first. `openFailure` and `FrameworkAgents.reportPinFailure`
   (`extension/src/host/framework/agents.ts`) do not call it.
 - `extension/src/extension.ts` `activate` still describes the panel as "a panel of this window's agents"; the panel
-  shows every reachable machine's agents, Auto by default (PICK-11).
+  shows every reachable machine's agents, Auto by default in a window with a folder (PICK-12).
 - The extension's `l10n` bundles keep `Unpin`, `Resume` and the Pin commands' titles in English on purpose (EXT-14);
   a translation tool may "fix" them.
 - The two Learn More pages (`WINDOWS_SECURITY_PAGE`, `UPGRADE_PAGE`) open in the browser only on the person's choice;

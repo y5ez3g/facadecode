@@ -130,14 +130,14 @@ flowchart LR
 25. **VIEW-25** The second line is one line, ending in `…` where it does not fit; the accessible label says all of it,
     and the terminal shows the rest. It says the first of six that holds: an error; `Reconnecting…`; what the agent
     requires the person for; its start; the last item sent to it; else its state's own words.
-26. **VIEW-26** An error says its CLI's words as `Error: {0}`, a leading `Error:` of theirs removed; else
-    `Facade tools disconnected` or `Facade tools unavailable` where Facade Framework reports its tools disconnected or
-    otherwise unavailable ([START-46](../../framework/spec/startup.md)); else `Startup timed out: check terminal` where
-    it gives the reason `not_ready` ([START-44](../../framework/spec/startup.md)); else `Error: check terminal`.
-27. **VIEW-27** What the agent requires is said by the kind of wait Facade Framework reports
-    ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) - `Approval required`, `Input required`,
-    `Sign-in required` or `Action required` - with its CLI's words after a colon where it gave any, a leading `approve`
-    or `answer` of theirs removed; a sign-in says no words.
+26. **VIEW-26** An error says `Error:` and what went wrong: its CLI's words, a leading `Error:` of theirs removed;
+    else Facade's own reason - `Facade tools disconnected` or `Facade tools unavailable` where Facade Framework
+    reports its tools disconnected or otherwise unavailable ([START-46](../../framework/spec/startup.md)),
+    `startup timed out` where it gives the reason `not_ready` ([START-44](../../framework/spec/startup.md)); else
+    `check terminal`.
+27. **VIEW-27** What the agent requires says `Action required:` and its CLI's words, else `check terminal`, whatever
+    kind of wait Facade Framework reports ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)). The kind is
+    Facade Framework's reading of the CLI, so the card never calls a wait an approval, a question or a sign-in.
 28. **VIEW-28** A starting agent says `Starting {0}…`, `{0}` its CLI's display name (`cliDisplayName`).
 29. **VIEW-29** The last item sent is said with a mark of who sent it, from the sender Facade Framework recorded
     ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)), never from a name or from how the text starts: `🧑‍💻`
@@ -368,20 +368,15 @@ The second line says the first of these that holds:
    | Facade Framework reports | Second line |
    | --- | --- |
    | An error with its CLI's words | `Error: {0}`, its words, a leading `Error:` of theirs removed |
-   | Its Facade tools disconnected ([START-46](../../framework/spec/startup.md)) | `Facade tools disconnected` |
-   | Its Facade tools unavailable otherwise (START-46) | `Facade tools unavailable` |
-   | The reason `not_ready` ([START-44](../../framework/spec/startup.md)) | `Startup timed out: check terminal` |
+   | Its Facade tools disconnected ([START-46](../../framework/spec/startup.md)) | `Error: Facade tools disconnected` |
+   | Its Facade tools unavailable otherwise (START-46) | `Error: Facade tools unavailable` |
+   | The reason `not_ready` ([START-44](../../framework/spec/startup.md)) | `Error: startup timed out` |
    | An error without words | `Error: check terminal` |
 
 2. Its machine out of reach: `Reconnecting…`.
-3. It requires the person, yellow:
-
-   | Facade Framework's wait kind ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)) | Without its CLI's words | With them |
-   | --- | --- | --- |
-   | `permission` | `Approval required` | `Approval required: {0}` |
-   | `question` | `Input required` | `Input required: {0}` |
-   | `auth` | `Sign-in required` | `Sign-in required` |
-   | Any other | `Action required` | `Action required: {0}` |
+3. It requires the person, yellow, whatever kind of wait Facade Framework reports
+   ([DAPI-19](../../framework/spec/interfaces/daemon-api.md)): `Action required: {0}` with its CLI's words, else
+   `Action required: check terminal`.
 
 4. It starts, green: `Starting {0}…`, such as `Starting Codex…` or `Starting Codex · work…`.
 5. The last item sent:
@@ -397,9 +392,8 @@ The second line says the first of these that holds:
 
 | Facade Framework's notice | Summary |
 | --- | --- |
-| Waiting ([MSG-24](../../framework/spec/messaging.md)): for permission, an answer, a sign-in or the person | `{0} requires permission`, `{0} requires input`, `{0} requires sign-in`, `{0} requires attention` |
-| Error (MSG-24), its Facade tools unavailable | `{0}: Facade tools unavailable` |
-| Error (MSG-24), any other | `{0} encountered an error` |
+| Waiting ([MSG-24](../../framework/spec/messaging.md)): for permission, an answer, a sign-in or the person | `{0} requires attention` |
+| Error (MSG-24), its Facade tools unavailable or any other | `{0} encountered an error` |
 | Ended ([MSG-25](../../framework/spec/messaging.md)): stopped, crashed or ended | `{0} stopped`, `{0} crashed`, `{0} ended` |
 | Start result ([MSG-26](../../framework/spec/messaging.md)) | `{0} started` |
 | Failed send ([MSG-23](../../framework/spec/messaging.md)) | `Message to {0} failed`, the recipient's reference, such as `a3@devbox` |
@@ -520,7 +514,7 @@ keeps 2 px from its ends and 1 px from the right edge.
 - You open the panel while three agents run: one you started, one Shell started in this folder and a helper the first
   started. You see three cards, the newest last, each with its CLI's avatar; the helper's terminal stays closed.
 - `Ada` asks for permission to run the tests. Its dot turns yellow, its second line says
-  `Approval required: Run tests?`, and the activity bar shows 1, `1 agent requires attention`.
+  `Action required: Run tests?`, and the activity bar shows 1, `1 agent requires attention`.
 - You type `fix the login bug` in Ada's terminal. Its card says `🧑‍💻 fix the login bug`, the dot green and breathing.
   Another agent then sends Ada `tests pass`: the card says `📨 Bolt: tests pass`.
 - Ada's turn ends while you read a file. Its dot goes out and a screen reader hears it Done; when you bring Ada's tab
@@ -596,12 +590,12 @@ keeps 2 px from its ends and 1 px from the right edge.
 | VIEW-19 | WHILE the pointer is on a card, or its menu or details are open, THE page MUST show at its first line's end the ⓘ, the gear and, WHERE the card is pinned or can be, the Pin button, 18 px each, 2 px apart, 5 px from the card's top and right, each a 14 px icon, the Pin button in the Pin's place, on one card at a time, and MUST give the name back their room as they go. | `extension/src/webview/panel.ts` `make`, `action`, `setHovered`, `pointerLeft`; `extension/media/panel.css` `.actions`, `.action` | `extension/src/test/webview.test.ts` `…the pointer on a card shows its ⓘ, gear and - where it has one - Pin…`, `…the stylesheet - a card's close is 150 ms…` | implemented |
 | VIEW-20 | THE card's buttons MUST have no Tab stop, no accessible name and no tooltip and MUST be hidden from screen readers; WHEN the person presses one, THE page MUST put the keyboard on its card, never on the button, and MUST NOT pass the press to the card's own click. | `extension/src/webview/panel.ts` `make`, `action`, `keyboardTo` | `extension/src/test/webview.test.ts` `…a press on any of a card's buttons puts the keyboard on that card…`, `…the Pin button Pins or Unpins its card, and shows only where it can…`, `…nothing in the panel has a native tooltip…` | implemented |
 | VIEW-21 | THE Pin button MUST be filled WHERE its card is pinned and outlined WHERE it is not, and WHEN pressed MUST pin or unpin its card's agent as Pin Agent and Unpin Agent do. | `extension/src/webview/panel.ts` `make`, `update`, `pinIcon`; `extension/src/ui/commands/panel.ts` `registerPanelUi` (`pin`, `unpin`); `extension/src/ui/commands/agent.ts` `agentActions` | `extension/src/test/webview.test.ts` `…the pointer on a pinned card puts its Pin button where its Pin was…`, `…the Pin button Pins or Unpins its card, and shows only where it can…`; `extension/src/test/integration/journey.it.ts` `…a card's Pin button pins and unpins only its own agent's session` | implemented |
-| VIEW-22 | THE extension MUST take a card's state from Facade Framework's - an error first, then `Reconnecting…` WHILE VIEW-10 holds, then `starting`, `working`, `waiting_for_you`, `just_done`, `idle` or any other - and MUST say it `Starting`, `Working`, `Attention required`, `Error`, `Done`, `Idle`, `Unknown` or `Reconnecting…`, adding no state but Done's editor layer. | `extension/src/core/status.ts` `cardStateOf`; `extension/src/ui/cardView.ts` `cardWords`, `statusOf` | `extension/src/test/cardView.test.ts` `…the dot lights what the person must act on…`, `…an error says its CLI's words without a leading Error: of theirs…` | implemented |
+| VIEW-22 | THE extension MUST take a card's state from Facade Framework's - an error first, then `Reconnecting…` WHILE VIEW-10 holds, then `starting`, `working`, `waiting_for_you`, `just_done`, `idle` or any other - and MUST say it `Starting`, `Working`, `Attention required`, `Error`, `Done`, `Idle`, `Unknown` or `Reconnecting…`, adding no state but Done's editor layer. | `extension/src/core/status.ts` `cardStateOf`; `extension/src/ui/cardView.ts` `cardWords`, `statusOf` | `extension/src/test/cardView.test.ts` `…the dot lights what the person must act on…`, `…an error says Error: and its CLI's words without a leading Error: of theirs…` | implemented |
 | VIEW-23 | THE page MUST draw a green dot, an overlay of the row's color breathing between 0 and 65% opacity every 1.8 s, WHILE a card is `Starting` or `Working`; a steady yellow one WHILE `Attention required`; a red one for `Error`; none for `Done`, `Idle`, `Unknown` or `Reconnecting…`; 10 px at the avatar's bottom right, 1 px out, in a 2 px ring of the row's color; and MUST NOT draw an unread dot, check mark, bold name or other badge. | `extension/src/core/status.ts` `dotOf`; `extension/src/webview/panel.ts` `update`; `extension/media/panel.css` `.dot`, `facade-breathe` | `extension/src/test/cardView.test.ts` `…the dot lights what the person must act on…`; `extension/src/test/webview.test.ts` `…green work breathes and a red error is still…`, `the dot's cut-out ring is the colour the row shows…`, `a card has no unread dot, completed check, bold name or extra badge…` | implemented |
 | VIEW-24 | WHILE Facade Framework's state is `just_done`, THE card MUST be Done; WHEN Facade Framework's state goes from `working` to `idle` WHILE the agent's tab is not the active terminal or the window has no focus, THE card MUST be Done until its tab is the active terminal of a focused window or its state is `working` again. | `extension/src/ui/model.ts` `PanelModel.remember`, `PanelModel.activated`, `PanelModel.focusChanged`; `extension/src/core/status.ts` `cardStateOf` | `extension/src/test/model.test.ts` `…a turn that ends while its tab is not in front of the person is Done…`; `extension/src/test/cardView.test.ts` `…Done by either decider…` | implemented |
-| VIEW-25 | THE second line MUST be one line, 12 px in the quieter color, ending in `…` where it does not fit, and MUST say the first that holds of: an error (VIEW-26); `Reconnecting…`; what the agent requires (VIEW-27); its start (VIEW-28); the last item sent (VIEW-29); its state's own words (VIEW-31). | `extension/src/ui/cardView.ts` `statusOf`; `extension/media/panel.css` `.title` | `extension/src/test/cardView.test.ts` `…an error says its CLI's words without a leading Error: of theirs…`, `…an unreachable machine says Reconnecting… over what it requires and what was sent…`, `…what it requires the person for, with its CLI's words after a colon…` | implemented |
-| VIEW-26 | WHEN a card is in Error, THE second line MUST say `Error: {0}` with its CLI's words, a leading `Error:` of theirs removed; ELSE `Facade tools disconnected` IF Facade Framework reports its tools disconnected, or `Facade tools unavailable` IF it reports them unavailable otherwise (START-46); ELSE `Startup timed out: check terminal` IF it gives the reason `not_ready` (START-44); ELSE `Error: check terminal`. | `extension/src/ui/cardView.ts` `statusOf`, `wordsOf`; `extension/src/host/framework/agentFacts.ts` `agentFacts` (`error`, `toolsProblem`, `notReady`) | `extension/src/test/cardView.test.ts` `…an error says its CLI's words without a leading Error: of theirs…` | implemented |
-| VIEW-27 | WHEN a card requires attention, THE second line MUST say `Approval required`, `Input required`, `Sign-in required` or `Action required` by Facade Framework's wait kind (DAPI-19) - `permission`, `question`, `auth` or another - followed by `: ` and its CLI's words, a leading `approve` or `answer` removed, WHERE its CLI gave words and it is not a sign-in. | `extension/src/ui/cardView.ts` `statusOf`; `extension/src/host/framework/agentFacts.ts` `agentFacts` (`blocker`) | `extension/src/test/cardView.test.ts` `…what it requires the person for, with its CLI's words after a colon…` | implemented |
+| VIEW-25 | THE second line MUST be one line, 12 px in the quieter color, ending in `…` where it does not fit, and MUST say the first that holds of: an error (VIEW-26); `Reconnecting…`; what the agent requires (VIEW-27); its start (VIEW-28); the last item sent (VIEW-29); its state's own words (VIEW-31). | `extension/src/ui/cardView.ts` `statusOf`; `extension/media/panel.css` `.title` | `extension/src/test/cardView.test.ts` `…an error says Error: and its CLI's words without a leading Error: of theirs…`, `…an unreachable machine says Reconnecting… over what it requires and what was sent…`, `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…` | implemented |
+| VIEW-26 | WHEN a card is in Error, THE second line MUST say `Error: {0}` with its CLI's words, a leading `Error:` of theirs removed; ELSE `Error: Facade tools disconnected` IF Facade Framework reports its tools disconnected, or `Error: Facade tools unavailable` IF it reports them unavailable otherwise (START-46); ELSE `Error: startup timed out` IF it gives the reason `not_ready` (START-44); ELSE `Error: check terminal`. | `extension/src/ui/cardView.ts` `statusOf`, `wordsOf`; `extension/src/host/framework/agentFacts.ts` `agentFacts` (`error`, `toolsProblem`, `notReady`) | `extension/src/test/cardView.test.ts` `…an error says Error: and its CLI's words without a leading Error: of theirs…` | implemented |
+| VIEW-27 | WHEN a card requires attention, THE second line MUST say `Action required: {0}` with its CLI's words as Facade Framework gives them, ELSE `Action required: check terminal`, whatever Facade Framework's wait kind (DAPI-19). | `extension/src/ui/cardView.ts` `statusOf`; `extension/src/host/framework/agentFacts.ts` `agentFacts` (`blocker`) | `extension/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…` | implemented |
 | VIEW-28 | WHILE a card is starting, THE second line MUST say `Starting {0}…` with its CLI's display name (`cliDisplayName`). | `extension/src/ui/cardView.ts` `statusOf`; `extension/src/host/framework/agentFacts.ts` `agentFacts` (`displayName`) | `extension/src/test/cardView.test.ts` `…the dot lights what the person must act on…` | implemented |
 | VIEW-29 | WHEN something was sent to an agent and no line before it applies, THE second line MUST say it marked by its sender as Facade Framework's `said` records it (DAPI-19) - `🧑‍💻 {0}` for the person, `📨 {0}: {1}` with the sender's name (falling back to its sender alias, else `-`) for an agent, `📨 {0}` for the command line, `🔔 {0}` with VIEW-30's summary for a result - and never by a name or the text's first characters. | `extension/src/ui/cardView.ts` `statusOf`, `PERSON_MARK`; `extension/src/host/framework/agentFacts.ts` `saidSource` | `extension/src/test/cardView.test.ts` `…the last item sent says who sent it by its mark…` | implemented |
 | VIEW-30 | WHEN the last item sent is a result, THE summary MUST sum up the sentence of Facade Framework's notice (MSG-23 to MSG-26) as the summary table gives, `{0}` the other agent's name or the recipient's reference, and MUST be `Agent update` for any other. | `extension/src/host/framework/agentFacts.ts` `facadeResult`; `extension/src/ui/cardView.ts` `resultText`, `cardWords` | `extension/src/test/cardView.test.ts` `…a Facade result is worded from what Facade Framework's record says it reports…` | implemented |

@@ -44,13 +44,13 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			line(inState('starting')), line(inState('working')), line(inState('waiting_for_you')), line(inState('error')),
 			line(inState('just_done')), line(inState('idle')), line(inState('unknown')), line(inState('idle', { disconnected: true }))
 		], [
-			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working…'], ['attention', 'Attention required', 'Action required'],
+			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working…'], ['attention', 'Attention required', 'Action required: check terminal'],
 			['error', 'Error', 'Error: check terminal'], ['none', 'New response', 'New response'], ['none', 'Idle', 'Ready for input'],
 			['none', 'Unknown', 'Status unavailable: check terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
 		]);
 	});
 
-	test('VIEW-26: an error says its CLI\'s words without a leading Error: of theirs, else why Facade found it wrong; it comes before an unreachable machine and every other line', () => {
+	test('VIEW-26: an error says Error: and its CLI\'s words without a leading Error: of theirs, else Facade\'s own reason, else check terminal; it comes before an unreachable machine and every other line', () => {
 		const said = { said: 'Fix the build', saidSource: { kind: 'person' } } as const;
 		assert.deepStrictEqual([
 			line(inState('error', { error: { reason: 'Error: quota exceeded', source: 'cli', at: 1 }, disconnected: true, ...said })),
@@ -58,24 +58,24 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			line(inState('error', { tools: 'unavailable' })),
 			line(inState('error', { notReady: true })),
 			line(inState('error'))
-		].map(([, , text]) => text), ['Error: quota exceeded', 'Facade tools disconnected', 'Facade tools unavailable', 'Startup timed out: check terminal', 'Error: check terminal']);
+		].map(([, , text]) => text), ['Error: quota exceeded', 'Error: Facade tools disconnected', 'Error: Facade tools unavailable', 'Error: startup timed out', 'Error: check terminal']);
 	});
 
 	test('VIEW-10: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
 		const waiting = inState('waiting_for_you', { blocker: { kind: 'permission' }, said: 'Go', saidSource: { kind: 'person' } });
 		assert.deepStrictEqual([line({ ...waiting, disconnected: true }), line(waiting)],
-			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Attention required', 'Approval required']]);
+			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Attention required', 'Action required: check terminal']]);
 	});
 
-	test('VIEW-27: what it requires the person for, with its CLI\'s words after a colon - a leading approve or answer of theirs removed - over what was sent', () => {
+	test('VIEW-27: what it requires says Action required and its CLI\'s words, else check terminal, whatever the kind of wait - its words as the CLI gave them - over what was sent', () => {
 		const wait = (kind: NonNullable<RunFacts['blocker']>['kind'], text?: string) =>
 			line(inState('waiting_for_you', { blocker: { kind, ...text ? { text } : {} }, said: 'Go', saidSource: { kind: 'person' } }))[2];
 		assert.deepStrictEqual([
 			wait('permission'), wait('permission', 'Approve: run npm test'), wait('question'), wait('question', 'answer Which branch?'),
-			wait('auth', 'Sign in at example.com'), wait('unknown'), wait('unknown', 'Pick a model')
+			wait('auth'), wait('auth', 'Sign in at example.com'), wait('unknown'), wait('unknown', '  Approval required  ')
 		], [
-			'Approval required', 'Approval required: run npm test', 'Input required', 'Input required: Which branch?',
-			'Sign-in required', 'Action required', 'Action required: Pick a model'
+			'Action required: check terminal', 'Action required: Approve: run npm test', 'Action required: check terminal', 'Action required: answer Which branch?',
+			'Action required: check terminal', 'Action required: Sign in at example.com', 'Action required: check terminal', 'Action required: Approval required'
 		]);
 	});
 
@@ -86,28 +86,25 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		};
 		assert.deepStrictEqual([
 			sent({ kind: 'person' }), sent({ kind: 'agent', name: 'Maker' }), sent({ kind: 'agent', alias: 'a2' }), sent({ kind: 'commandLine' }),
-			sent({ kind: 'facade', result: { kind: 'requires', agent: 'Maker', need: 'permission' } })
+			sent({ kind: 'facade', result: { kind: 'requires', agent: 'Maker' } })
 		], [
 			['🧑‍💻 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last input: 📨 Check the build'],
 			['📨 Maker: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent Maker: 📨 Check the build'],
 			['📨 a2: 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from agent a2: 📨 Check the build'],
 			['📨 📨 Check the build', 'Ada, a1@devbox, Claude Code, Idle, Last message from the command line: 📨 Check the build'],
-			['🔔 Maker requires approval', 'Ada, a1@devbox, Claude Code, Idle, Facade Code notification: Maker requires approval']
+			['🔔 Maker requires attention', 'Ada, a1@devbox, Claude Code, Idle, Facade Code notification: Maker requires attention']
 		]);
 	});
 
-	test('VIEW-30: a Facade result is worded from what Facade Framework\'s record says it reports, never from its text; one not recognized is Agent update', () => {
+	test('VIEW-30: a Facade result is worded from what Facade Framework\'s record says it reports, never from its text - one wording for every wait and one for every error; one not recognized is Agent update', () => {
 		const results: NonNullable<Extract<RunFacts['saidSource'], { kind: 'facade' }>['result']>[] = [
-			{ kind: 'requires', agent: 'Maker', need: 'permission' }, { kind: 'requires', agent: 'Maker', need: 'input' },
-			{ kind: 'requires', agent: 'Maker', need: 'sign-in' }, { kind: 'requires', agent: 'Maker', need: 'attention' },
-			{ kind: 'toolsUnavailable', agent: 'Maker' }, { kind: 'error', agent: 'Maker' },
+			{ kind: 'requires', agent: 'Maker' }, { kind: 'error', agent: 'Maker' },
 			{ kind: 'ended', agent: 'Maker', how: 'stopped' }, { kind: 'ended', agent: 'Maker', how: 'crashed' }, { kind: 'ended', agent: 'Maker', how: 'ended' },
 			{ kind: 'started', agent: 'Maker' }, { kind: 'sendFailed', recipient: 'a7@devbox' }, { kind: 'other' }
 		];
 		assert.deepStrictEqual([...results.map(result => line(inState('idle', { said: 'Maker waits', saidSource: { kind: 'facade', result } }))[2]),
 			line(inState('idle', { said: 'x', saidSource: { kind: 'facade' } }))[2]], [
-			'🔔 Maker requires approval', '🔔 Maker requires input', '🔔 Maker requires sign-in', '🔔 Maker requires attention',
-			'🔔 Maker: Facade tools unavailable', '🔔 Maker encountered an error', '🔔 Maker stopped', '🔔 Maker crashed', '🔔 Maker ended',
+			'🔔 Maker requires attention', '🔔 Maker encountered an error', '🔔 Maker stopped', '🔔 Maker crashed', '🔔 Maker ended',
 			'🔔 Maker started', '🔔 Message to a7@devbox failed', '🔔 Agent update', '🔔 Agent update'
 		]);
 	});

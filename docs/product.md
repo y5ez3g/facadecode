@@ -106,8 +106,9 @@ The eight tools agents and external applications use through `facade-mcp`, with 
 ## VS Code extension
 
 The panel lists running agents from reachable machines, including agents started from Shell and other windows.
-**Auto**, the default filter, shows the agents associated with the workspace. The workspace remembers agents you
-start or resume there and shares its Pins across its windows.
+**Auto**, the default filter in a window with a folder, shows the agents associated with the workspace; a window
+without one shows **All**. The workspace remembers agents you start or resume there and shares its Pins across its
+windows.
 
 - **Panel.** A card shows the agent's name and CLI, a dot - yellow when it requires attention, red on an error - and
   what it is doing. Open details to see the title its CLI set, its reference, start time, and location. Click the card

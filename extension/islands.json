@@ -314,8 +314,8 @@
 		},
 		"ui/presentation.ts": {
 			"Agent operations": ["agentTarget"],
-			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "plainText"],
-			"Card model and filtering": ["agentCountText", "cliDisplayName"],
+			"Agent pickers": ["agentTarget", "ago", "cliDisplayName", "cliIcon", "editSettingsFileLabel", "inDevin", "plainText"],
+			"Card model and filtering": ["agentCountText", "cliDisplayName", "inDevin"],
 			"Editor tabs": ["cliTerminalIcon"],
 			"Location rows": ["agentCountText", "plainText"],
 			"New Agent flow": ["cliIcon", "inDevin", "plainText"],
