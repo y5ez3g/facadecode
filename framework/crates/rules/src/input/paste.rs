@@ -165,15 +165,122 @@ pub fn is_full_draft(draft: &str, text: &str, hidden: Option<HiddenRows>) -> boo
     hidden.is_none_or(|rows| rows.above == 0 && rows.below == 0) && draws_text(draft, text, None)
 }
 
-/// Whether `draft` is `text` alone in the input box, or the CLI's placeholder for a paste of
-/// `text`. `hidden` counts the draft's rows scrolled out of the input box. Never waits.
+/// Whether `draft` is `text` alone in the input box, the CLI's placeholder for a paste of
+/// `text`, or the end of `text` with parts folded into counted placeholders. `hidden` counts the draft's rows scrolled out of the input box. Never waits.
 pub fn is_own_draft(
     paste: &PasteRule,
     draft: &str,
     text: &str,
     hidden: Option<HiddenRows>,
 ) -> bool {
-    draws_text(draft, text, hidden) || shows_paste_placeholder(paste, draft, text)
+    draws_text(draft, text, hidden)
+        || shows_paste_placeholder(paste, draft, text)
+        || shows_folded_end(paste, draft, text, hidden)
+}
+
+/// MSG-34. Whether an input that scrolled the start of `text` out of sight shows its end with parts
+/// folded into placeholders that count their characters: read backwards, `draft` is `text` up to
+/// its end, and no earlier point of the typing could draw the same.
+pub fn shows_folded_end(
+    paste: &PasteRule,
+    draft: &str,
+    text: &str,
+    hidden: Option<HiddenRows>,
+) -> bool {
+    if !hidden.is_some_and(|rows| rows.above > 0 && rows.below == 0) {
+        return false;
+    }
+    let drawn = without_space(draft);
+    let shown = canonical_text(&drawn);
+    let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
+    paste
+        .placeholders
+        .iter()
+        .filter(|placeholder| placeholder.amid_text)
+        .any(|placeholder| {
+            let Some(weight) = placeholder.count.weight() else {
+                return false;
+            };
+            let whole = marks_of(placeholder, &shown);
+            (!whole.is_empty() && draws_end(&shown, &whole, &text, weight))
+                || after_cut_marker(&shown).is_some_and(|rest| {
+                    draws_end(rest, &marks_of(placeholder, rest), &text, weight)
+                })
+        })
+}
+
+/// What follows the rest of a marker that the input's top edge cut: a short ASCII word and its `]`.
+fn after_cut_marker(shown: &str) -> Option<&str> {
+    let end = shown.find(']')?;
+    let cut = &shown[..end];
+    (cut.len() <= 24 && cut.chars().all(|c| c.is_ascii_alphanumeric())).then(|| &shown[end + 1..])
+}
+
+/// Where each placeholder stands in `shown`, with the number it counts.
+fn marks_of(placeholder: &PastePlaceholder, shown: &str) -> Vec<(Range<usize>, usize)> {
+    placeholder
+        .among_text()
+        .captures_iter(shown)
+        .filter_map(|found| Some((found.get(0)?.range(), found.get(1)?.as_str().parse().ok()?)))
+        .collect()
+}
+
+/// Whether `shown`, whose placeholders are `marks`, ends where `text` ends and at no earlier point
+/// of it.
+fn draws_end(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    text: &[char],
+    weight: fn(char) -> usize,
+) -> bool {
+    let mut totals = Vec::with_capacity(text.len() + 1);
+    totals.push(0);
+    for &c in text {
+        totals.push(totals[totals.len() - 1] + weight(c));
+    }
+    let ends_at = |end| shows_runs_back(shown, marks, text, &totals, end);
+    let last = (text.iter())
+        .rposition(|c| !c.is_whitespace())
+        .map_or(0, |at| at + 1);
+    !shown.is_empty() && ends_at(text.len()) && !(1..last).any(ends_at)
+}
+
+/// Whether `shown`, read backwards, shows `text[..at]` up to `at`: its typed characters are the
+/// text's last ones that are not whitespace, and each placeholder stands for the run its number
+/// counts. `totals[n]` is what the first `n` characters of `text` count.
+fn shows_runs_back(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    text: &[char],
+    totals: &[usize],
+    mut at: usize,
+) -> bool {
+    let typed_start = marks.last().map_or(0, |(span, _)| span.end);
+    for c in shown[typed_start..].chars().rev() {
+        while at > 0 && text[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        if at == 0 || text[at - 1] != c {
+            return false;
+        }
+        at -= 1;
+    }
+    let Some(((span, size), rest)) = marks.split_last() else {
+        return true;
+    };
+    loop {
+        if *size > 0
+            && let Some(before) = totals[at].checked_sub(*size)
+            && let Ok(start) = totals[..=at].binary_search(&before)
+            && shows_runs_back(&shown[..span.start], rest, text, totals, start)
+        {
+            return true;
+        }
+        if at == 0 || !text[at - 1].is_whitespace() {
+            return false;
+        }
+        at -= 1;
+    }
 }
 
 /// Whether the CLI draws `draft` as a placeholder for this paste's size.
@@ -437,6 +544,14 @@ pub fn is_own_recovered_draft(
 pub fn is_own_paste_tail(shown: &str, text: &str) -> bool {
     let shown = without_space(shown);
     !shown.is_empty() && without_space(text).ends_with(&shown)
+}
+
+/// MSG-34. Whether the rows `shown` end `text` in one place only: no earlier part of it ends the
+/// same way.
+pub fn is_only_paste_end(shown: &str, text: &str) -> bool {
+    let shown = without_space(shown);
+    let text = without_space(text);
+    !shown.is_empty() && text.find(&shown) == text.len().checked_sub(shown.len())
 }
 
 /// Whether `draft` is still `seen`, the draft an earlier reading took for the paste of `text`: the

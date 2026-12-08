@@ -2274,6 +2274,130 @@ fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
     );
 }
 
+/// MSG-34. Typed to Codex on Windows, a long message can end folded into
+/// `[Pasted Content N chars]` after the input box has scrolled its start out of sight. The shown rows
+/// then are the message up to its end, so the draft is Facade's own and its end is found.
+#[test]
+fn msg_34_codex_finds_the_end_of_a_scrolled_paste_whose_end_it_folded() {
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(120, 30, 0);
+    screen.observe_paint(true);
+    screen.feed(include_bytes!("input/codex-windows-folded-end.vt"));
+    let text = include_str!("input/codex-windows-folded-end.txt");
+    let reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft);
+    assert!(
+        reading
+            .draft_hidden()
+            .is_some_and(|rows| rows.above > 0 && rows.below == 0)
+    );
+    assert!(draft.ends_with("[Pasted Content 3633 chars]"), "{draft}");
+    let own = is_own_draft(&rule.paste, draft, text, reading.draft_hidden());
+    let end = reading.shows_full_row_end(text)
+        || shows_paste_placeholder(&rule.paste, draft, text)
+        || shows_paste_end(&reading, text)
+        || facade_rules::shows_folded_end(&rule.paste, draft, text, reading.draft_hidden());
+    assert!(own && end, "own draft: {own}; end of the paste: {end}");
+}
+
+/// MSG-34. omp's full editor is cut at its top without a mark, so Facade takes the end of a paste
+/// from the rows it shows. A last row that fills the width leaves the cursor on its last character.
+#[test]
+fn msg_34_omp_shows_the_end_of_a_full_editor_whose_last_row_fills_the_width() {
+    let rule = find("omp").unwrap().unwrap();
+    let mut screen = Screen::new(40, 20, 0);
+    screen.observe_paint(true);
+    screen.feed(include_bytes!("input/omp-19.1.1-full-last-row-40.vt"));
+    let text = include_str!("input/omp-19.1.1-full-last-row-40.txt");
+    let reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+    let tail = reading.paste_tail.as_deref();
+    assert!(
+        tail.is_some_and(|tail| facade_rules::is_own_paste_tail(tail, text)
+            && facade_rules::is_only_paste_end(tail, text)),
+        "{}: {tail:?}",
+        reading.info.evidence
+    );
+    assert!(reading.tail_fills_row);
+}
+
+/// MSG-34. A scrolled box ends a paste only where all it shows, read backwards, is the message up
+/// to its end, each placeholder counting exactly its characters, and no earlier point of the typing
+/// would draw the same.
+#[test]
+fn msg_34_a_scrolled_box_ends_a_paste_only_where_all_it_shows_ends_the_message() {
+    let rule = find("codex").unwrap().unwrap();
+    let scrolled = Some(HiddenRows { above: 1, below: 0 });
+    let text: String = (0..200)
+        .map(|n| format!("{n:03} amber by the birch gate.\n"))
+        .chain(["The last line. ".to_owned()])
+        .collect();
+    let count = text.chars().count();
+    let part = |from: usize, to: usize| text.chars().skip(from).take(to - from).collect::<String>();
+    let mark = |size: usize| format!("[Pasted Content {size} chars]");
+    let shows =
+        |draft: &str, hidden| facade_rules::shows_folded_end(&rule.paste, draft, &text, hidden);
+    let mut wrong = Vec::new();
+    // A fold of this size starts inside a word, where one character more or less shows.
+    let size = 1111;
+    let split = count - size;
+    let earlier = split - 100 - size;
+    let folded = format!("{}{}", part(split - 400, split), mark(size));
+    let twice = format!(
+        "{}{}{}{}",
+        part(earlier - 200, earlier),
+        mark(size),
+        part(split - 100, split),
+        mark(size)
+    );
+    let typed_end = format!(
+        "{}{}{}",
+        part(split - 400, split - 200),
+        mark(size),
+        part(split - 200 + size, count)
+    );
+    let cut = format!("Content {size} chars]{folded}");
+    for (name, draft) in [
+        ("one folded at the end", &folded),
+        ("two folded", &twice),
+        ("folded amid, typed end", &typed_end),
+        ("the top row cuts a marker", &cut),
+    ] {
+        if !shows(draft, scrolled) {
+            wrong.push(format!("{name}: not taken for the end"));
+        }
+        if shows(draft, None) {
+            wrong.push(format!("{name}: taken with nothing hidden"));
+        }
+    }
+    let before = part(split - 400, split);
+    for (name, draft) in [
+        (
+            "the end has not arrived",
+            format!("{}{}", part(split - 800, split - 400), mark(size)),
+        ),
+        ("a character short", format!("{before}{}", mark(size - 2))),
+        ("one character over", format!("{before}{}", mark(size + 1))),
+        ("other text before", format!("{before}x{}", mark(size))),
+        ("no placeholder", part(count - 400, count)),
+    ] {
+        if shows(&draft, scrolled) {
+            wrong.push(format!("{name}: taken for the end"));
+        }
+    }
+    let repeated = "ha ".repeat(2000);
+    let draft = format!("ha ha ha {}", mark(1100));
+    if facade_rules::shows_folded_end(&rule.paste, &draft, &repeated, scrolled) {
+        wrong.push("a text that draws the same earlier: taken for the end".into());
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 #[test]
 fn kiro_can_probe_its_working_composer() {
     let rule = find("kiro-cli").unwrap().unwrap();

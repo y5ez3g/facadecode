@@ -324,7 +324,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     The daemon's probe uses it to follow an input that moved.
     A full unmarked editor viewport may also return `paste_tail`, the displayed text ending at
     its caret. It retains the unknown input state. The daemon can use the tail only to verify
-    an active paste that began in an observed empty box.
+    an active paste that began in an observed empty box. The tail ends at the cursor, or includes
+    its character where the cursor stays in the screen's last column of a full last row;
+    `tail_fills_row` marks the second.
     `BoxReading::new(info, draft)` builds a reading without the geometry or paste evidence.
     `frame_writes` uses Screen's cell-write evidence at the input caret it located, including a
     caret that the CLI drew away from the terminal cursor.
@@ -353,6 +355,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `is_own_draft(&PasteRule, draft, text, hidden) -> bool` matches the message in the input box before submission.
     - `is_own_paste_tail(shown, text) -> bool` compares a nonempty viewport tail with the
       same paste's suffix, ignoring layout whitespace.
+    - `is_only_paste_end(shown, text) -> bool` is true where no earlier part of the text ends with
+      those rows; the daemon asks it of a tail that `tail_fills_row` marks.
+    - `shows_folded_end(&PasteRule, draft, text, hidden) -> bool` reads a scrolled draft backwards,
+      typed text and `amid_text` placeholders alike, and is true where it is the text up to its end
+      and up to no earlier point of it. A marker that the top edge cut is passed over.
     - `is_own_recovered_draft(&PasteRule, draft, text, hidden) -> bool` also recognizes historical
       layouts declared by `paste.legacy_split_prefixes`. The rule verifies the visible typed prefix
       and the placeholder for the remaining paste.

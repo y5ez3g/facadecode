@@ -27,9 +27,9 @@ use crate::{
 
 pub use paste::{
     could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
-    is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    settle_time, settle_time_with, shows_original_text, shows_paste_end, shows_paste_placeholder,
-    shows_whole, with_paste_text,
+    is_only_paste_end, is_own_draft, is_own_paste_tail, is_own_recovered_draft,
+    is_paste_placeholder, is_same_draft, settle_time, settle_time_with, shows_folded_end,
+    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, with_paste_text,
 };
 pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
 
@@ -80,6 +80,8 @@ pub struct BoxReading {
     /// Visible text ending at the caret of a full viewport that has no scroll markers.
     /// Only a paste just made into an observed empty input can use it for confirmation.
     pub paste_tail: Option<String>,
+    /// The tail's last row fills the screen's width, with the cursor on its last character.
+    pub tail_fills_row: bool,
     /// The input's first row and the cursor, where the reader found the input.
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
@@ -213,6 +215,7 @@ impl BoxReading {
             cursor_inferred: false,
             wait_kind: None,
             paste_tail: None,
+            tail_fills_row: false,
             line: None,
             paste_drawing: None,
             caret_below: None,
@@ -645,6 +648,7 @@ fn read_box_in_frame(
     if screen.cursor_inferred {
         reading.unsure = false;
         reading.paste_tail = None;
+        reading.tail_fills_row = false;
     }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
     let caret_below = match paint {
@@ -684,6 +688,7 @@ fn read_box_in_frame(
         draft_start,
         wait_kind,
         paste_tail,
+        tail_fills_row,
         paste_preview,
         line,
         unsure,
@@ -777,6 +782,7 @@ fn read_box_in_frame(
             cursor_inferred: screen.cursor_inferred,
             wait_kind,
             paste_tail,
+            tail_fills_row,
             line,
             paste_drawing,
             caret_below,
@@ -922,6 +928,7 @@ struct Reading {
     draft_start: Option<(usize, usize)>,
     wait_kind: Option<WaitKind>,
     paste_tail: Option<String>,
+    tail_fills_row: bool,
     paste_preview: bool,
     line: Option<InputLine>,
     unsure: bool,
@@ -1177,6 +1184,7 @@ fn reading(state: InputState, evidence: impl Into<String>) -> Reading {
         draft_start: None,
         wait_kind: None,
         paste_tail: None,
+        tail_fills_row: false,
         paste_preview: false,
         line: None,
         unsure: false,
@@ -2974,9 +2982,15 @@ impl<'a> Screen<'a> {
         let last_row = lines.len() - 1;
         let last = lines[last_row];
         let at = at.min(last.len());
-        if self.cursor.1 + 1 == end && !last[at..].iter().any(written) && holds_writing(&lines) {
-            lines[last_row] = &last[..at];
+        let ahead = last[at..].iter().any(written);
+        // A last row that fills the screen's width can keep the cursor on its last character.
+        let fills = ahead && self.cursor.0 + 1 == self.cols;
+        if self.cursor.1 + 1 == end && (fills || !ahead) && holds_writing(&lines) {
+            if !fills {
+                lines[last_row] = &last[..at];
+            }
             reading.paste_tail = Some(draft_text(&lines));
+            reading.tail_fills_row = fills;
         }
         reading
     }

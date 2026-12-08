@@ -727,9 +727,11 @@ impl DraftCheck {
             && !self.edited
             && seen.after_write
             && reading.info.state == InputState::Unknown
-            && let Some(tail) = reading
-                .paste_tail
-                .take_if(|tail| facade_rules::is_own_paste_tail(tail, &self.paste.text))
+            && let Some(tail) = reading.paste_tail.take_if(|tail| {
+                facade_rules::is_own_paste_tail(tail, &self.paste.text)
+                    && (!reading.tail_fills_row
+                        || facade_rules::is_only_paste_end(tail, &self.paste.text))
+            })
         {
             reading.info.state = InputState::Draft;
             reading.info.hidden = Some(HiddenRows { above: 1, below: 0 });
@@ -831,7 +833,13 @@ impl DraftCheck {
             .shown
             .as_deref()
             .is_some_and(|before| facade_rules::is_paste_placeholder(rule, before));
-        let counts = facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text);
+        let counts = facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
+            || facade_rules::shows_folded_end(
+                rule,
+                shown,
+                &self.paste.text,
+                reading.draft_hidden(),
+            );
         (!is_marker || unmeasured_proven || counts)
             && (!saw_marker || self.is_same(reading) || (growing && counts))
     }
@@ -869,6 +877,12 @@ impl DraftCheck {
                     facade_rules::shows_paste_placeholder(rule, shown, &self.paste.text)
                         || (unmeasured_proven && facade_rules::is_paste_placeholder(rule, shown))
                         || facade_rules::shows_paste_end(reading, &self.paste.text)
+                        || facade_rules::shows_folded_end(
+                            rule,
+                            shown,
+                            &self.paste.text,
+                            reading.draft_hidden(),
+                        )
                 }))
     }
 
