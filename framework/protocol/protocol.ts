@@ -507,6 +507,7 @@ export interface MachineRemoveArgs {
 	readonly machine: string;
 	readonly expected_machine_id?: string;
 	readonly keep_authorization?: boolean;
+	readonly scope?: RemovalScope;
 }
 
 export interface MachineRemoveResult {
@@ -515,6 +516,8 @@ export interface MachineRemoveResult {
 	readonly transport?: SshTransport;
 	readonly name?: string;
 	readonly via?: string;
+	readonly there?: RemovalThere;
+	readonly authorization?: RemovalStep;
 }
 
 export interface MachineRenameArgs {
@@ -603,6 +606,28 @@ export interface ProtocolMismatchDetails {
 }
 
 export type QueryStatus = 'answered' | 'unavailable' | 'timed_out' | 'error';
+
+/** What a `machine.remove` with a scope removes (SEC-36, SEC-37). */
+export type RemovalScope = 'plain' | 'bidirectional';
+
+/** What became of one thing a removal takes. */
+export type RemovalStatus = 'removed' | 'failed' | 'unknown' | 'absent' | 'requires_administrator';
+
+export interface RemovalStep {
+	readonly status: RemovalStatus;
+	readonly reason?: string;
+}
+
+/** The other machine's side of a removal. */
+export interface RemovalThere {
+	readonly status: RemovalThereStatus;
+	readonly reason?: string;
+	readonly key?: RemovalStep;
+	readonly return_connection?: RemovalStep;
+}
+
+/** How the other machine took a removal asked over the saved connection. */
+export type RemovalThereStatus = 'unknown' | 'answered' | 'refused' | 'unconfirmed';
 
 export interface RemoveResult {
 	readonly reference: AgentRef;

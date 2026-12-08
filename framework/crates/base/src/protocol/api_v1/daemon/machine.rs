@@ -288,6 +288,83 @@ pub struct MachineRemoveArgs {
     /// it itself (SEC-36).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_authorization: bool,
+    /// Takes the other machine's side too, over the saved connection. Without it, no SSH is used.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "RemovalScope")]
+    pub scope: Option<RemovalScope>,
+}
+
+/// What a `machine.remove` with a scope removes (SEC-36, SEC-37).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalScope {
+    /// The saved connection, after taking this machine's SSH key back from the other machine.
+    Plain,
+    /// Both sides: also the connection the other machine saved back, and its SSH key here.
+    Bidirectional,
+}
+
+/// How the other machine took a removal asked over the saved connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalThereStatus {
+    /// It answered; `key` and `return_connection` say what became of each.
+    Answered,
+    /// It refused the key this machine logs in with alone, so its side could not be checked.
+    Refused,
+    /// The login or the request failed, for `reason`.
+    Unconfirmed,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The other machine's side of a removal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RemovalThere {
+    pub status: RemovalThereStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// This machine's SSH key there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<RemovalStep>,
+    /// The connection it saved back to this machine, with the `bidirectional` scope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub return_connection: Option<RemovalStep>,
+}
+
+/// What became of one thing a removal takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalStatus {
+    Removed,
+    /// There was none.
+    Absent,
+    /// The Windows Administrators key file needs elevation, which the daemon does not ask for.
+    RequiresAdministrator,
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RemovalStep {
+    pub status: RemovalStatus,
+    /// Why it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl From<RemovalStatus> for RemovalStep {
+    fn from(status: RemovalStatus) -> Self {
+        Self {
+            status,
+            reason: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -300,6 +377,12 @@ pub struct MachineRemoveResult {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// With a scope, the other machine's side, where a connection to it was saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub there: Option<RemovalThere>,
+    /// With the `bidirectional` scope, its SSH key in this account's authorized_keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<RemovalStep>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

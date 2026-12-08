@@ -5,7 +5,8 @@ use std::time::SystemTime;
 use facade_base::address::selector::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
     MachineIdentity, MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs,
-    MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState,
+    MachineRemoveResult, MachineRename, MachineRenameArgs, MachineState, RemovalScope,
+    RemovalStatus, RemovalThereStatus,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
@@ -16,7 +17,7 @@ use serde::Deserialize;
 use crate::errors::{about_machine, repair_command};
 use crate::{single_line, table};
 
-use super::admin::{self, KeyThere};
+use super::admin;
 use super::{machine_command_tip, print_removed, removed_route, saved_ssh};
 
 pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
@@ -142,39 +143,58 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
             .unwrap_or_else(|words| words.join(" "))
     };
 
+    // SEC-36: the daemon asks the other machine, where a connection was saved, then removes it.
+    let removed = daemon
+        .call::<MachineRemove>(MachineRemoveArgs {
+            machine: target.machine_id.clone(),
+            expected_machine_id: None,
+            keep_authorization: false,
+            scope: Some(RemovalScope::Plain),
+        })
+        .map_err(|error| edit_error(daemon, &machine, None, error))?;
+
     let mut code = 0;
-    if let Some(ssh_target) = &saved {
-        match admin::revoke_there(ssh_target, &target.machine_id, &local_id) {
-            KeyThere::Removed => {
-                println_or_end!("Removed the Facade Framework SSH key from {name}.");
+    if let Some(ssh_target) = &saved
+        && let Some(there) = &removed.there
+    {
+        let key = there.key.as_ref();
+        let unconfirmed = match (there.status, key.map(|step| step.status)) {
+            (RemovalThereStatus::Refused, _) => {
+                println_or_end!(
+                    "{name} no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked."
+                );
+                None
             }
-            KeyThere::Absent => println_or_end!(
-                "No Facade Framework SSH key from this machine was found on {name}."
-            ),
-            KeyThere::Refused => println_or_end!(
-                "{name} no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked."
-            ),
-            KeyThere::Unconfirmed(reason) => {
-                code = 1;
-                eprintln!(
-                    "Warning: Could not remove the Facade Framework SSH key from {name}: {}. {name} may still accept it.",
-                    reason.trim_end_matches('.')
+            (RemovalThereStatus::Answered, Some(RemovalStatus::Removed)) => {
+                println_or_end!("Removed the Facade Framework SSH key from {name}.");
+                None
+            }
+            (RemovalThereStatus::Answered, Some(RemovalStatus::Absent)) => {
+                println_or_end!(
+                    "No Facade Framework SSH key from this machine was found on {name}."
                 );
-                let add = machine_command_tip(
-                    ssh_target,
-                    "add",
-                    &format!("When {name} is reachable, run"),
-                );
-                let remove = again(&["facade", "machine", "remove"]);
-                match add.strip_suffix("'.") {
-                    Some(add) => eprintln!("  Tip: {add}' and then '{remove}'."),
-                    None => eprintln!("  Tip: {add}\nThen run '{remove}'."),
-                }
+                None
+            }
+            _ => there
+                .reason
+                .as_deref()
+                .or_else(|| key.and_then(|step| step.reason.as_deref())),
+        };
+        if let Some(reason) = unconfirmed {
+            code = 1;
+            eprintln!(
+                "Warning: Could not remove the Facade Framework SSH key from {name}: {}. {name} may still accept it.",
+                reason.trim_end_matches('.')
+            );
+            let add =
+                machine_command_tip(ssh_target, "add", &format!("When {name} is reachable, run"));
+            let remove = again(&["facade", "machine", "remove"]);
+            match add.strip_suffix("'.") {
+                Some(add) => eprintln!("  Tip: {add}' and then '{remove}'."),
+                None => eprintln!("  Tip: {add}\nThen run '{remove}'."),
             }
         }
     }
-    let removed = remove_route(daemon, &target.machine_id)
-        .map_err(|error| edit_error(daemon, &machine, None, error))?;
     print_removed(&removed, &target.name);
     if saved.is_none() {
         println_or_end!(
@@ -192,6 +212,7 @@ fn remove_route(daemon: &mut DaemonClient, machine: &str) -> anyhow::Result<Mach
             machine: machine.to_owned(),
             expected_machine_id: None,
             keep_authorization: true,
+            scope: None,
         })
         .or_else(|error| removed_route(&error).ok_or(error))
 }

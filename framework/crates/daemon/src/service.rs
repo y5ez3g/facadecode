@@ -44,7 +44,7 @@ use crate::agent::{AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, Ty
 use crate::api;
 use crate::delivery::{InputWait, SendControl};
 use crate::lifecycle::{Work, WorkGuard};
-use crate::machine_service::{AgentAddresses, AuthorizationRevocation, MachineStream};
+use crate::machine_service::{AgentAddresses, MachineStream};
 use crate::network_operations::{
     LIST_DEADLINE, Query, machine_query_result, machine_selector, require_person,
 };
@@ -445,23 +445,29 @@ impl Daemon {
             }
             if let wire::DaemonCall::MachineRemove(args) = call {
                 require_person(caller).map_err(api::project_error)?;
+                // SEC-36, SEC-37: with a scope the result says what became of each side.
+                if let Some(scope) = args.scope {
+                    return self
+                        .remove_machine_with_scope(args, scope)
+                        .await
+                        .map(CallResult::serialized)
+                        .map_err(api::project_error);
+                }
                 let (removed, authorization) = self
                     .remove_machine(args)
                     .await
                     .map_err(api::project_error)?;
-                let message = match authorization {
-                    AuthorizationRevocation::Complete => {
-                        return Ok(CallResult::serialized(removed));
-                    }
-                    AuthorizationRevocation::RequiresAdministrator => format!(
+                let message = match authorization.status {
+                    wire::RemovalStatus::RequiresAdministrator => format!(
                         "Could not revoke SSH authorization. Run 'facade machine remove --bidirectional {}' in an Administrator terminal.",
                         removed.machine_id
                     ),
-                    AuthorizationRevocation::Failed => {
+                    wire::RemovalStatus::Failed => {
                         let name =
                             display_name(removed.name.as_deref().unwrap_or(&removed.machine_id));
                         format!("Could not revoke SSH authorization for {name} on this machine")
                     }
+                    _ => return Ok(CallResult::serialized(removed)),
                 };
                 let mut error = api::error("unavailable", message);
                 // SEC-36, DAPI-38: only the local person can receive the saved route receipt.

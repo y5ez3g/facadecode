@@ -167,7 +167,7 @@ the agent checks permissions and runs it.
     machine ID is checked against the verified peer, and a saved connection is committed before `connected`. A
     temporary connect installs nothing: an older build connects as it is, a newer one is refused, and a home without
     Facade Framework fails with the `facade machine add` command that installs it.
-38. **DAPI-38** `machine.list` and `machine.remove` use no SSH. Saved SSH details go only to the local person,
+38. **DAPI-38** `machine.list` uses no SSH, and `machine.remove` only with a `scope`. Saved SSH details go only to the local person,
     including in an error receipt after revocation fails. An SSH entry that needs a login gives the local person a
     reason and names the repair command.
 39. **DAPI-39** Every error is `{code, message, data: {reason, details?}}`. Clients branch on reasons they know and
@@ -373,8 +373,10 @@ Each detail below belongs to the rule named at its end.
   the authenticated stream; with neither, a saved connection takes the verified peer ID. `connected` can carry
   `machine.ssh_cleans_processes`, the peer's observed logout cleanup, which the Shell uses for its warning. (DAPI-37)
 - `machine.remove` can return the full saved configuration; with `expected_machine_id` it removes only that record
-  and answers `not_found` when it is missing. With `keep_authorization` it leaves the SSH key files as they are, for
-  a caller that handles them itself. A two-way removal gives the authenticated peer ID on each side.
+  and answers `not_found` when it is missing. With a `scope` of `plain` or `bidirectional` it also asks the other
+  machine over the saved connection, and `there` and `authorization` in the result say what became of each side; a
+  failure of one side is no error. With `keep_authorization`, which a `scope` does not take, it leaves the SSH key
+  files as they are. A two-way removal gives the authenticated peer ID on each side.
   `ssh_interaction.command` names the repair command without its saved SSH arguments. (DAPI-38)
 
 **Errors, retries and takeover**
@@ -522,9 +524,9 @@ Each detail below belongs to the rule named at its end.
 - You remove a machine. The daemon uses the local table and returns the saved connection it removed. If revocation
   fails, the daemon returns an `unavailable` error. For the local person, `error.data.details.removed` contains a
   `MachineRemoveResult` with the completed route operation and a transport only if a saved connection was removed.
-  The editor displays the error. The Shell passes `keep_authorization` and edits the key files itself. On Windows, an
-  error that requires elevation to update the Administrators file gives the command to run from an Administrator
-  terminal.
+  The editor and the Shell pass a `scope` instead, and read the outcome of each side from the result. On Windows,
+  where the Administrators file needs elevation, `authorization.status` is then `requires_administrator`; without a
+  `scope` the error gives the command to run from an Administrator terminal.
 
 ```jsonl daemon-local
 {"jsonrpc":"2.0","id":31,"method":"call","params":{"op":"machine.remove","args":{"machine":"devbox"}}}
@@ -612,7 +614,7 @@ Each detail below belongs to the rule named at its end.
 | DAPI-35 | WHEN two daemons open a machine session, EACH MUST introduce its machine ID and boot ID and MUST acknowledge the initial `advertise` before routing over it. | `framework/crates/daemon/src/network/wire.rs` `introduce`; `framework/crates/daemon/src/service.rs` `machine_hello` | `framework/tests/tests/machines.rs` `initial_and_live_machine_advertisements_route_exact_calls` | implemented |
 | DAPI-36 | WHEN a daemon receives `forward`, IT MUST check the next machine and the remaining time budget and decode the inner call with its own registry. | `framework/crates/daemon/src/network_operations.rs` `forward_call`; `framework/crates/daemon/src/server/connection.rs` `forward` | `framework/crates/base/tests/guide_examples.rs` `flattened_forward_rejects_unevaluated_fields`; `framework/tests/tests/machines.rs` `a_start_through_another_machine_installs_nothing_behind_it` | implemented |
 | DAPI-37 | WHEN `machine.connect` names or implies an expected machine ID, THE daemon MUST refuse a different verified peer; WHEN the mode is saved, THE daemon MUST commit the normalized SSH arguments before `connected`; WHEN the mode is temporary, THE Shell MUST NOT install, and IF the home has no Facade Framework, THEN the connect MUST fail naming `facade machine add`. | `framework/crates/daemon/src/machine_service.rs` `machine_connect_plan`, `checked_ssh_args`; `framework/crates/facade/src/machine.rs` `serve_stdio`, `bootstrap_ssh` | `framework/crates/daemon/src/store/machines.rs` `a_saved_connection_changes_only_with_the_expected_machine_id`; `framework/tests/tests/machines.rs` `machine_serve_passes_only_machine_hello_to_the_daemon`, `a_foreground_connection_installs_nothing` | implemented |
-| DAPI-38 | WHEN `machine.list` or `machine.remove` runs, THE daemon MUST NOT use SSH and MUST give saved SSH details only to a local person, including in `error.data.details.removed` after revocation fails. | `framework/crates/daemon/src/machine_service.rs` `public_machines`, `remove_machine`; `framework/crates/daemon/src/service.rs` `run_api_call` | `framework/tests/tests/cli.rs` `machine_list_and_remove_on_a_lone_machine`; `framework/tests/tests/machines.rs` `authorization::remove_reports_a_failed_revocation_with_the_completed_route` | implemented |
+| DAPI-38 | WHEN `machine.list` runs, or `machine.remove` without a `scope`, THE daemon MUST NOT use SSH; WHEN `machine.list` or `machine.remove` runs, THE daemon MUST give saved SSH details only to a local person, including in `error.data.details.removed` after revocation fails. | `framework/crates/daemon/src/machine_service.rs` `public_machines`, `remove_machine`; `framework/crates/daemon/src/service.rs` `run_api_call` | `framework/tests/tests/cli.rs` `machine_list_and_remove_on_a_lone_machine`; `framework/tests/tests/machines.rs` `authorization::remove_reports_a_failed_revocation_with_the_completed_route`, `authorization::sec_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it` | implemented |
 | DAPI-39 | WHEN a request fails, THE daemon MUST answer `{code, message, data: {reason, details?}}` with code -32700, -32600, -32601, -32602 or -32000. | `framework/crates/base/src/model/error.rs` `ErrorBody` | `framework/tests/tests/protocol.rs` `malformed_requests_get_json_rpc_errors_and_oversized_lines_close_connection` | implemented |
 | DAPI-40 | WHEN an authorized send fails after its message was assigned, THE daemon MUST include `message_ref` and, where confirmed, `delivered_via` and `message_address`; WHEN a route fails, THE daemon MUST say whether the operation ran. | `framework/crates/daemon/src/delivery.rs` `report_send_failure`; `framework/crates/daemon/src/network/wire.rs` `unavailable` | `framework/tests/tests/messages.rs` `a_result_wait_interrupted_after_delivery_reports_both_facts`; `framework/tests/tests/machines.rs` `raw_input_on_a_cut_peer_link_reports_unknown_and_arrives_once` | implemented |
 | DAPI-41 | WHEN a change breaks the published contract of an operation, topic, field, default, permission or effect, THE change MUST take a new API version of that endpoint, and the replaced version MUST keep working for at least three months. | `framework/crates/base/src/protocol/api_v1/daemon.rs` `SUPPORTED_API_VERSIONS` | none | decided |

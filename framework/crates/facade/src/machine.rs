@@ -5,6 +5,7 @@ use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -30,6 +31,11 @@ use crate::{MachineAction, ServeArgs, SshTarget};
 
 mod admin;
 mod roster;
+
+pub(crate) use admin::OverSsh;
+
+/// Set where this program is the daemon, which has no console to lend OpenSSH on Windows.
+static WITHOUT_A_CONSOLE: AtomicBool = AtomicBool::new(false);
 
 // The wire representation is also checked by the existing protocol round-trip test.
 #[cfg(test)]
@@ -88,8 +94,19 @@ pub(crate) fn run(
             return foreground(target, connect).or_else(interrupted_exit);
         }
         // SEC-47: this one edit and nothing else, with no daemon.
-        MachineAction::AuthorizedKeys { edit } => {
-            let changed = ssh::KeyEdit::parse(&edit)?.apply()?;
+        MachineAction::AuthorizedKeys { edit, ask } => {
+            let edit = ssh::KeyEdit::parse(&edit)?;
+            anyhow::ensure!(
+                !ask || matches!(edit, ssh::KeyEdit::Remove { .. }),
+                "--ask takes a removal"
+            );
+            let changed = match edit.apply() {
+                // Facade Extension has no way to raise Windows' prompt of its own.
+                Err(error) if ask && error.is::<ssh::AuthorizationRequiresAdministrator>() => {
+                    edit.apply_elevated().ok_or(error)?
+                }
+                result => result?,
+            };
             return Ok(if changed { 0 } else { ssh::KEY_EDIT_UNCHANGED });
         }
         MachineAction::List => roster::list(&mut connect()?)?,
@@ -390,7 +407,11 @@ struct SshSession {
 
 impl SshSession {
     fn spawn(words: &[OsString], interactive: bool) -> anyhow::Result<Self> {
-        let mut command = Command::new("ssh");
+        let mut command = if WITHOUT_A_CONSOLE.load(Ordering::Relaxed) {
+            facade_base::programs::command("ssh")
+        } else {
+            Command::new("ssh")
+        };
         command.args(words).stderr(Stdio::piped());
         let (mut child, input, output) = ssh::spawn_ssh(command).context(errors::NO_OPENSSH)?;
         let stderr = read_ssh_stderr(child.stderr.take(), interactive);

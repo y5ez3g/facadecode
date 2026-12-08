@@ -4052,6 +4052,10 @@
         "keep_authorization": {
           "type": "boolean",
           "description": "Leaves this account's SSH authorization of the machine as it is, for a caller that handles\nit itself (SEC-36)."
+        },
+        "scope": {
+          "$ref": "#/$defs/RemovalScope",
+          "description": "Takes the other machine's side too, over the saved connection. Without it, no SSH is used."
         }
       },
       "required": [
@@ -4075,6 +4079,14 @@
         },
         "via": {
           "type": "string"
+        },
+        "there": {
+          "description": "With a scope, the other machine's side, where a connection to it was saved.",
+          "$ref": "#/$defs/RemovalThere"
+        },
+        "authorization": {
+          "description": "With the `bidirectional` scope, its SSH key in this account's authorized_keys.",
+          "$ref": "#/$defs/RemovalStep"
         }
       },
       "required": [
@@ -5314,6 +5326,108 @@
         "result"
       ],
       "additionalProperties": false
+    },
+    "RemovalScope": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "plain",
+          "description": "The saved connection, after taking this machine's SSH key back from the other machine."
+        },
+        {
+          "type": "string",
+          "const": "bidirectional",
+          "description": "Both sides: also the connection the other machine saved back, and its SSH key here."
+        }
+      ],
+      "description": "What a `machine.remove` with a scope removes (SEC-36, SEC-37)."
+    },
+    "RemovalStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "removed",
+            "failed",
+            "unknown"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "absent",
+          "description": "There was none."
+        },
+        {
+          "type": "string",
+          "const": "requires_administrator",
+          "description": "The Windows Administrators key file needs elevation, which the daemon does not ask for."
+        }
+      ],
+      "description": "What became of one thing a removal takes."
+    },
+    "RemovalStep": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/RemovalStatus"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why it failed."
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
+    "RemovalThere": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/RemovalThereStatus"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "key": {
+          "description": "This machine's SSH key there.",
+          "$ref": "#/$defs/RemovalStep"
+        },
+        "return_connection": {
+          "description": "The connection it saved back to this machine, with the `bidirectional` scope.",
+          "$ref": "#/$defs/RemovalStep"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "description": "The other machine's side of a removal."
+    },
+    "RemovalThereStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "unknown"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "answered",
+          "description": "It answered; `key` and `return_connection` say what became of each."
+        },
+        {
+          "type": "string",
+          "const": "refused",
+          "description": "It refused the key this machine logs in with alone, so its side could not be checked."
+        },
+        {
+          "type": "string",
+          "const": "unconfirmed",
+          "description": "The login or the request failed, for `reason`."
+        }
+      ],
+      "description": "How the other machine took a removal asked over the saved connection."
     },
     "RemoveResult": {
       "type": "object",

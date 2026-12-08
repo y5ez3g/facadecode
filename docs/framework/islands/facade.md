@@ -350,10 +350,11 @@ cleanup and key-rollback facts before one final trust-check Tip (SEC-34). It rec
 current or previous context templates. Other return diagnostics retain their original rendering;
 an older caller still uses its original first-line display.
 
-`remove` asks the machine over the saved login to revoke the lines marked with this machine's ID, then has the daemon
-drop the saved connection with `keep_authorization`, and leaves the local key files alone (SEC-36, DAPI-38).
-`remove --bidirectional` uses the saved SSH login to confirm the remote machine ID and request reciprocal cleanup,
-then revokes the other machine's lines here; without a saved login, or for a full ID that is no longer listed, it
+`remove` has the daemon run `machine.remove` with the `plain` scope and prints what became of the key on the other
+machine and of the saved connection; it leaves the local key files alone (SEC-36, DAPI-38). The daemon asks the other
+machine through `OverSsh`, which this program hands it when it runs as the daemon: over the saved SSH login it confirms
+the remote machine ID and requests the removal. `remove --bidirectional` uses the `bidirectional` scope, which requests
+reciprocal cleanup there and revokes the other machine's lines here; without a saved login, or for a full ID that is no longer listed, it
 cleans up this machine alone (SEC-37). The remote side checks authorization even when a saved return connection is
 absent. Shell reports each side's outcome and returns 1 when it cannot confirm both sides. Removal matches
 authorization to a machine ID so a machine rename does not interfere. Where a two-way add or removal has to edit the

@@ -357,6 +357,11 @@ export interface HumanPort {
 export interface FacadeShell {
 	/** Opens an editor terminal named `name` running the bundled `facade machine <args>` (Add Machine, Sign In). */
 	terminal(name: string, args: readonly string[]): void;
+	/**
+	 * Takes the machine's SSH key out of this machine's key file with the bundled `facade`, which asks Windows for
+	 * administrator permission (SEC-47). False where it did not, as in a remote window, whose prompt nobody would see.
+	 */
+	removeKey(machineId: string): Promise<boolean>;
 }
 
 export interface LogPort {

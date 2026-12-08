@@ -269,7 +269,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				listResumes: args => link.call('agent.resume_list', args),
 				facade: facadeShell(program, deps.root),
 				renameMachine: (machine, name) => link.call('machine.rename', { machine, name }),
-				removeMachine: machine => link.call('machine.remove', { machine }),
+				removeMachine: (machine, scope) => link.call('machine.remove', { machine, scope }),
 				start: args => withSettingsError(args.scope?.kind !== 'machine', () => agents.start(args, agent => {
 					launchHistory.rememberStart({ cli: args.cli, machine: agent.reference.machine_id, folder: agent.cwd });
 				})),
@@ -277,6 +277,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				isSettingsError: error => error instanceof HostSettingsError,
 				human: { error: reportError },
 				settingsProblem: problem => human.warning(problem, { settingsFile: true }),
+				notifyWarning: text => human.warning(text),
 				notifyError,
 				icons: icon
 			},

@@ -127,7 +127,7 @@ The window sends its manifest's `facadeFrameworkVersion` as `build` in the hello
 | `cli.list` | New Agent, and the window's ask for the list New Agent will draw, once the workspace has loaded and when this machine's `facade.json` changes ([PICK-18](../pickers.md)); Edit in facade.json where the file is missing, so that Facade Framework writes it ([CMD-12](commands.md), [SET-2](../../../framework/spec/interfaces/settings.md)) | New Agent: `folder`, `scope` for another machine, `env` on this machine; Edit in facade.json: `scope` `local` alone | New Agent: the usable CLIs and any problem of the settings file; Edit in facade.json: nothing |
 | `daemon.status` | Edit in facade.json, first, for the file's path ([CMD-11](commands.md)); a 0.1.5 Pin's CLI type ([AGENT-32](../workspace-agents.md)) | Nothing | `settings_file` |
 | `machine.rename` | Manage Machines' Rename... ([PICK-51](../pickers.md)) | `machine`, the machine's `selector` from the `machines` watch, and `name`, as typed and trimmed | Nothing |
-| `machine.remove` | Manage Machines' Remove... ([PICK-52](../pickers.md)) | `machine`, the machine's `selector` from the `machines` watch | Nothing |
+| `machine.remove` | Manage Machines' Remove... ([PICK-52](../pickers.md)) | `machine`, the machine's `selector` from the `machines` watch, and `scope`, `plain` or `bidirectional` | `machine_id`, `there` and `authorization` |
 | `agent.type`, as a notification | Keys typed in an agent tab ([TAB-15](../terminals.md)) | `target`, `input` of `kind` `raw` in base64 | No answer |
 | `attach.resize`, as a notification | An agent tab's size and colors ([TAB-20](../terminals.md)) | `watch`, `size`, `colors` | No answer |
 

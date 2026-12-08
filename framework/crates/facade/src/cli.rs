@@ -348,6 +348,9 @@ pub(crate) enum MachineAction {
     AuthorizedKeys {
         #[arg(value_name = "EDIT", required = true)]
         edit: Vec<String>,
+        /// Asks Windows for permission where the file needs it: `remove` only (SEC-47).
+        #[arg(long)]
+        ask: bool,
     },
     #[command(hide = true, override_help = SSH_ADMIN_HELP)]
     SshAdmin {

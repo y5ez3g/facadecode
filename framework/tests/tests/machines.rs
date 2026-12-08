@@ -4543,6 +4543,139 @@ mod authorization {
         kept_key(&local, &remote_keys, "laptop", &local_id);
     }
 
+    /// A client as Facade Extension is one, whose removals the Shell has no part in.
+    fn editor(home: &TestHome) -> DaemonTestClient {
+        let mut wire = DaemonTestClient::open(home);
+        let welcome = wire.request(
+            "hello",
+            json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "ide" }),
+        );
+        assert_eq!(welcome["result"]["api_version"], 1, "{welcome}");
+        wire
+    }
+
+    fn saved_connection(home: &TestHome, id: &str) -> bool {
+        let local = connect(home).call_ok("machine.list", json!({}));
+        let rows = local["machines"].as_array().unwrap();
+        rows.iter().any(|row| {
+            row["connections"].as_array().is_some_and(|connections| {
+                connections
+                    .iter()
+                    .any(|saved| saved["kind"] == "saved" && saved["machine_id"] == id)
+            })
+        })
+    }
+
+    /// SEC-36, SEC-37, DAPI-38: with a scope the daemon takes the other machine's side too, and its
+    /// result says what became of each side.
+    #[test]
+    fn sec_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
+        let local = TestHome::new("scope-laptop");
+        let remote = TestHome::new("scope-devbox");
+        let (local_id, remote_id, local_keys, remote_keys) = pair(&local, &remote);
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let devbox_key_here = fs::read_to_string(&local_keys.authorized).unwrap();
+        assert_ne!(devbox_key_here, local_keys.initial);
+
+        let refused = editor(&local).call(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain", "keep_authorization": true }),
+        );
+        assert_eq!(error_reason(&refused), "invalid_argument", "{refused}");
+
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({ "status": "answered", "key": { "status": "removed" } }),
+            "{removed}"
+        );
+        assert!(removed.get("authorization").is_none(), "{removed}");
+        assert!(removed["transport"].is_object(), "{removed}");
+        assert!(!saved_connection(&local, &remote_id));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial,
+            "laptop's key went from devbox"
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            devbox_key_here,
+            "a plain removal leaves devbox's key here"
+        );
+
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "bidirectional" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({
+                "status": "answered",
+                "key": { "status": "removed" },
+                "return_connection": { "status": "removed" },
+            }),
+            "{removed}"
+        );
+        assert_eq!(
+            removed["authorization"],
+            json!({ "status": "removed" }),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+        assert!(!saved_connection(&remote, &local_id));
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+
+        // A machine that cannot be reached: the connection goes, and the reason is given.
+        add_one_way(&local, &remote);
+        fs::write(remote.folder().join("ssh-offline"), []).unwrap();
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain" }),
+        );
+        assert_eq!(removed["there"]["status"], "unconfirmed", "{removed}");
+        assert!(
+            removed["there"]["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty() && !reason.contains('\n')),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+        fs::remove_file(remote.folder().join("ssh-offline")).unwrap();
+
+        // A machine that already removed this one's key refuses the login.
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        add_one_way(&local, &remote);
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "bidirectional" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({ "status": "refused" }),
+            "{removed}"
+        );
+        assert_eq!(
+            removed["authorization"],
+            json!({ "status": "absent" }),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+    }
+
     pub(super) fn take_one_machine_s_key_edit_and_nothing_else() {
         let local = TestHome::new("key-edit-laptop");
         let remote = TestHome::new("key-edit-devbox");
@@ -4558,6 +4691,7 @@ mod authorization {
             &["add", id, "Dev Box", key],
             &["add", id, "devbox", "not-a-key"],
             &["replace", id],
+            &["add", id, "devbox", key, "--ask"],
         ] {
             let result = edit(refused);
             assert!(!result.status.success(), "{refused:?}");
@@ -4595,6 +4729,9 @@ mod authorization {
         );
         let nothing = edit(&["remove", id]);
         assert_eq!(nothing.status.code(), Some(3), "{}", stderr(&nothing));
+        // A file this account can write needs no permission, with `--ask` too.
+        let asked = edit(&["remove", id, "--ask"]);
+        assert_eq!(asked.status.code(), Some(3), "{}", stderr(&asked));
     }
 
     #[test]

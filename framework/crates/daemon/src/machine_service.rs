@@ -63,12 +63,6 @@ pub(crate) enum MachineStream {
     Foreground(FrontConnection, WorkGuard),
 }
 
-pub(crate) enum AuthorizationRevocation {
-    Complete,
-    RequiresAdministrator,
-    Failed,
-}
-
 pub(crate) fn agent_caller(info: &ManagedAgent) -> wire::Caller {
     wire::Caller::Agent {
         agent: api::wire_ref(&info.reference()),
@@ -584,16 +578,59 @@ impl Daemon {
         error
     }
 
-    /// Removes the saved connection to a machine and, SEC-36, revokes the Facade Framework SSH
-    /// authorization this account gave it: the `# facade:<name>:<ID>` lines of its
-    /// authorized_keys. A machine known here that has no saved connection still has its lines
-    /// revoked, and the result then carries no transport; a machine never seen here is refused.
-    pub(crate) async fn remove_machine(
+    /// SEC-36, SEC-37: a removal with a scope. The other machine is asked over the saved
+    /// connection first, then the connection here goes whatever it answered, and with
+    /// `bidirectional` its SSH authorization here. Once begun it runs to its end, also where the
+    /// caller leaves: the other machine cannot be unasked.
+    pub(crate) async fn remove_machine_with_scope(
         &self,
-        args: wire::MachineRemoveArgs,
-    ) -> Result<(wire::MachineRemoveResult, AuthorizationRevocation), ErrorBody> {
-        let _changing = self.machine_changes.lock().await;
-        let (id, name, known) = if let Some(id) = args.expected_machine_id {
+        mut args: wire::MachineRemoveArgs,
+        scope: wire::RemovalScope,
+    ) -> Result<wire::MachineRemoveResult, ErrorBody> {
+        if args.keep_authorization {
+            return Err(ErrorBody::invalid_argument(
+                "Keep_authorization cannot be given with a scope",
+            ));
+        }
+        let (id, _, _) = self.removal_target(&args)?;
+        let saved = blocking_in_place(|| self.store.saved_ssh())
+            .map_err(ErrorBody::internal)?
+            .into_iter()
+            .find(|saved| saved.config.machine_id == id);
+        let there = match saved {
+            Some(saved) => {
+                let login = wire::SshTransport {
+                    ssh_destination: saved.config.ssh_destination,
+                    ssh_args: saved.argv,
+                    remote_home: saved.config.remote_home,
+                };
+                let other = self.other_machine.get().cloned().ok_or_else(|| {
+                    ErrorBody::internal(anyhow::anyhow!("no way to ask the other machine"))
+                })?;
+                let (machine_id, local_id) = (id.clone(), self.machine_id.clone());
+                let asking = tokio::task::spawn_blocking(move || {
+                    other.remove(&login, &machine_id, &local_id, scope)
+                });
+                Some(asking.await.map_err(ErrorBody::internal)?)
+            }
+            None => None,
+        };
+        // The record that was asked about, even where its name has changed since.
+        args.expected_machine_id = Some(id);
+        args.keep_authorization = scope == wire::RemovalScope::Plain;
+        let (mut removed, authorization) = self.remove_machine(args).await?;
+        removed.there = there;
+        removed.authorization =
+            (scope == wire::RemovalScope::Bidirectional).then_some(authorization);
+        Ok(removed)
+    }
+
+    /// The machine a `machine.remove` names: its ID, its name, and whether it is known here.
+    fn removal_target(
+        &self,
+        args: &wire::MachineRemoveArgs,
+    ) -> Result<(String, String, bool), ErrorBody> {
+        let (id, name, known) = if let Some(id) = args.expected_machine_id.clone() {
             if !is_uuid_v4(&id) {
                 return Err(ErrorBody::invalid_argument(
                     "Expected_machine_id must be a full machine ID",
@@ -606,13 +643,26 @@ impl Daemon {
             let target = self.select_machine(machine_selector(&args.machine)?)?;
             (target.machine_id, target.name, true)
         };
-        let machine_id = &id;
-        if *machine_id == self.machine_id {
+        if id == self.machine_id {
             return Err(self.machine_failure(
-                machine_id,
+                &id,
                 ErrorBody::invalid_argument("Cannot remove the local machine"),
             ));
         }
+        Ok((id, name, known))
+    }
+
+    /// Removes the saved connection to a machine and, SEC-36, revokes the Facade Framework SSH
+    /// authorization this account gave it: the `# facade:<name>:<ID>` lines of its
+    /// authorized_keys. A machine known here that has no saved connection still has its lines
+    /// revoked, and the result then carries no transport; a machine never seen here is refused.
+    pub(crate) async fn remove_machine(
+        &self,
+        args: wire::MachineRemoveArgs,
+    ) -> Result<(wire::MachineRemoveResult, wire::RemovalStep), ErrorBody> {
+        let _changing = self.machine_changes.lock().await;
+        let (id, name, known) = self.removal_target(&args)?;
+        let machine_id = &id;
         let live = self
             .network
             .machines()
@@ -636,7 +686,7 @@ impl Daemon {
         }
         // SEC-36: a caller that handles the authorization itself keeps the daemon off the file.
         let authorization = if args.keep_authorization {
-            AuthorizationRevocation::Complete
+            wire::RemovalStatus::Absent.into()
         } else {
             self.revoke_ssh_authorization(machine_id, &name)
         };
@@ -661,6 +711,8 @@ impl Daemon {
             }),
             reachable,
             via,
+            there: None,
+            authorization: None,
         };
         Ok((removed, authorization))
     }
@@ -668,21 +720,24 @@ impl Daemon {
     /// SEC-36: revokes the lines this account's authorized_keys keeps for `machine_id`, under the
     /// file's own lock, replacing the file whole with its permissions kept. An Administrators file
     /// that requires elevation reports that separately from other failures (SEC-33).
-    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> AuthorizationRevocation {
+    fn revoke_ssh_authorization(&self, machine_id: &str, name: &str) -> wire::RemovalStep {
         let revoked = blocking_in_place(|| {
             let file = facade_base::ssh::authorization_file()?;
             let revoked = file.revoke_peer(machine_id)?;
             Ok::<_, anyhow::Error>((revoked, file.path().to_owned()))
         });
         match revoked {
-            Ok((true, path)) => crate::log(
-                "info",
-                &format!(
-                    "revoked the SSH authorization of machine {name} ({machine_id}) in {}",
-                    path.display()
-                ),
-            ),
-            Ok((false, _)) => {}
+            Ok((true, path)) => {
+                crate::log(
+                    "info",
+                    &format!(
+                        "revoked the SSH authorization of machine {name} ({machine_id}) in {}",
+                        path.display()
+                    ),
+                );
+                wire::RemovalStatus::Removed.into()
+            }
+            Ok((false, _)) => wire::RemovalStatus::Absent.into(),
             Err(error) => {
                 crate::log(
                     "warn",
@@ -690,14 +745,16 @@ impl Daemon {
                         "could not revoke the SSH authorization of machine {name} ({machine_id}): {error:#}"
                     ),
                 );
-                return if error.is::<AuthorizationRequiresAdministrator>() {
-                    AuthorizationRevocation::RequiresAdministrator
+                if error.is::<AuthorizationRequiresAdministrator>() {
+                    wire::RemovalStatus::RequiresAdministrator.into()
                 } else {
-                    AuthorizationRevocation::Failed
-                };
+                    wire::RemovalStep {
+                        status: wire::RemovalStatus::Failed,
+                        reason: Some(format!("{error:#}")),
+                    }
+                }
             }
         }
-        AuthorizationRevocation::Complete
     }
 
     pub(crate) async fn rename_local_machine(

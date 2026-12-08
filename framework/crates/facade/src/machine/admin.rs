@@ -9,7 +9,8 @@ use anyhow::{Context as _, ensure};
 use facade_base::address::selector::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
     ConnectedParams, MachineIdentity, MachineInfo, MachineList, MachineRemove, MachineRemoveArgs,
-    MachineRemoveResult,
+    MachineRemoveResult, RemovalScope, RemovalStatus, RemovalStep, RemovalThere,
+    RemovalThereStatus, SshTransport,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
@@ -1125,6 +1126,7 @@ fn remove_exactly(
         machine: machine_id.to_owned(),
         expected_machine_id: Some(machine_id.to_owned()),
         keep_authorization: true,
+        scope: None,
     }) {
         Ok(removed) => removed,
         Err(error)
@@ -1221,27 +1223,72 @@ fn ask_there(
     }
 }
 
-/// What became of this machine's key on the other machine (SEC-36).
-pub(super) enum KeyThere {
-    Removed,
-    Absent,
-    Refused,
-    Unconfirmed(String),
+/// The other machine's side of a `machine.remove` with a scope, for the daemon this program runs
+/// (SEC-36, SEC-37).
+pub(crate) struct OverSsh;
+
+impl facade_daemon::OtherMachine for OverSsh {
+    fn remove(
+        &self,
+        saved: &SshTransport,
+        machine_id: &str,
+        local_id: &str,
+        scope: RemovalScope,
+    ) -> RemovalThere {
+        super::WITHOUT_A_CONSOLE.store(true, std::sync::atomic::Ordering::Relaxed);
+        let mut target = SshTarget {
+            home: saved.remote_home.clone(),
+            login_system: None,
+            ssh_args: ssh_args(saved).to_vec(),
+        };
+        target.identify_login();
+        let machine_id_here = local_id.to_owned();
+        let operation = match scope {
+            RemovalScope::Plain => Operation::RevokeKey {
+                machine_id: machine_id_here,
+            },
+            RemovalScope::Bidirectional => Operation::Remove {
+                machine_id: machine_id_here,
+            },
+        };
+        removal_there(ask_there(&target, machine_id, operation), scope)
+    }
 }
 
-pub(super) fn revoke_there(target: &SshTarget, machine_id: &str, local_id: &str) -> KeyThere {
-    let operation = Operation::RevokeKey {
-        machine_id: local_id.to_owned(),
+fn removal_there(
+    answer: anyhow::Result<Option<(RouteOutcome, AuthorizationOutcome)>>,
+    scope: RemovalScope,
+) -> RemovalThere {
+    let mut there = RemovalThere {
+        status: RemovalThereStatus::Answered,
+        reason: None,
+        key: None,
+        return_connection: None,
     };
-    match ask_there(target, machine_id, operation) {
-        Ok(None) => KeyThere::Refused,
-        Ok(Some((_, AuthorizationOutcome::Revoked))) => KeyThere::Removed,
-        Ok(Some((_, AuthorizationOutcome::Absent))) => KeyThere::Absent,
-        Ok(Some((_, AuthorizationOutcome::Failed { detail }))) => {
-            KeyThere::Unconfirmed(single_line(&detail))
+    let failed = |reason: String| RemovalStep {
+        status: RemovalStatus::Failed,
+        reason: Some(reason),
+    };
+    match answer {
+        Ok(None) => there.status = RemovalThereStatus::Refused,
+        Err(error) => {
+            there.status = RemovalThereStatus::Unconfirmed;
+            there.reason = Some(ssh_reason(&format!("{error:#}")));
         }
-        Err(error) => KeyThere::Unconfirmed(ssh_reason(&format!("{error:#}"))),
+        Ok(Some((route, authorization))) => {
+            there.key = Some(match authorization {
+                AuthorizationOutcome::Revoked => RemovalStatus::Removed.into(),
+                AuthorizationOutcome::Absent => RemovalStatus::Absent.into(),
+                AuthorizationOutcome::Failed { detail } => failed(single_line(&detail)),
+            });
+            there.return_connection = (scope == RemovalScope::Bidirectional).then(|| match route {
+                RouteOutcome::Removed => RemovalStatus::Removed.into(),
+                RouteOutcome::Absent => RemovalStatus::Absent.into(),
+                RouteOutcome::Failed { detail } => failed(ssh_reason(&detail)),
+            });
+        }
     }
+    there
 }
 
 /// SEC-37: a full ID that is no longer listed can still have lines in this machine's key file.
@@ -1335,16 +1382,42 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
         "Cannot remove the local machine \"{remote_name}\"."
     );
 
-    // SEC-37: with no saved connection there is no way in, so only this machine is cleaned up.
-    let remote = saved_target(local, &local_id, &target.machine_id).map(|ssh_target| {
-        let operation = Operation::Remove {
-            machine_id: local_id.clone(),
-        };
-        ask_there(&ssh_target, &target.machine_id, operation)
+    // SEC-37: the daemon asks the other machine, where a connection was saved, then cleans up here.
+    // It does not ask Windows for permission: where it could not revoke, this process does.
+    let removed = daemon.call::<MachineRemove>(MachineRemoveArgs {
+        machine: target.machine_id.clone(),
+        expected_machine_id: Some(target.machine_id.clone()),
+        keep_authorization: false,
+        scope: Some(RemovalScope::Bidirectional),
     });
-
-    let local_route = remove_exactly(daemon, &target.machine_id);
-    let local_authorization = revoke_key_with_permission(&target.machine_id);
+    let revoked_there =
+        removed
+            .as_ref()
+            .ok()
+            .and_then(|result| match result.authorization.as_ref()?.status {
+                RemovalStatus::Removed => Some(true),
+                RemovalStatus::Absent => Some(false),
+                _ => None,
+            });
+    let local_authorization = match revoked_there {
+        Some(revoked) => Ok(revoked),
+        None => revoke_key_with_permission(&target.machine_id),
+    };
+    let there = removed
+        .as_ref()
+        .ok()
+        .and_then(|result| result.there.clone());
+    let local_route = match removed {
+        Ok(removed) => Ok(removed.transport.is_some().then_some(removed)),
+        Err(error)
+            if error
+                .downcast_ref::<ErrorBody>()
+                .is_some_and(|body| body.data.reason == "not_found") =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    };
     let mut failed = false;
     match local_route {
         Ok(Some(removed)) => {
@@ -1371,9 +1444,9 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
     }
     let mut route_unconfirmed = None;
     let mut authorization_unconfirmed = None;
-    match remote {
+    match there {
         None => {}
-        Some(Ok(None)) => {
+        Some(there) if there.status == RemovalThereStatus::Refused => {
             println_or_end!(
                 "{remote_name} no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked."
             );
@@ -1381,21 +1454,25 @@ pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Resu
                 println_or_end!("The local connection and SSH authorization have been removed.");
             }
         }
-        Some(Ok(Some((route, authorization)))) => {
-            match route {
-                RouteOutcome::Removed => println_or_end!(
-                    "Removed the saved return connection from {remote_name} to {local_name}."
-                ),
-                RouteOutcome::Absent => println_or_end!(
-                    "No saved return connection from {remote_name} to {local_name} was found."
-                ),
-                RouteOutcome::Failed { detail } => route_unconfirmed = Some(detail),
+        Some(there) if there.status == RemovalThereStatus::Answered => {
+            if let Some(step) = there.return_connection {
+                match step.status {
+                    RemovalStatus::Removed => println_or_end!(
+                        "Removed the saved return connection from {remote_name} to {local_name}."
+                    ),
+                    RemovalStatus::Absent => println_or_end!(
+                        "No saved return connection from {remote_name} to {local_name} was found."
+                    ),
+                    _ => route_unconfirmed = Some(step.reason.unwrap_or_default()),
+                }
             }
-            if let AuthorizationOutcome::Failed { detail } = authorization {
-                authorization_unconfirmed = Some(detail);
+            if let Some(step) = there.key
+                && step.status == RemovalStatus::Failed
+            {
+                authorization_unconfirmed = Some(step.reason.unwrap_or_default());
             }
         }
-        Some(Err(error)) => route_unconfirmed = Some(format!("{error:#}")),
+        Some(there) => route_unconfirmed = Some(there.reason.unwrap_or_default()),
     }
     if let Some(detail) = route_unconfirmed {
         failed = true;
