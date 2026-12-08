@@ -220,3 +220,65 @@ suite('An agent\'s terminal draws its run as it stands, from its screen (TAB-7)'
 		assert.deepStrictEqual(typed, []);
 	});
 });
+
+suite('An agent\'s tab is titled by its agent until the person names it (TAB-11, TAB-12, TAB-14)', () => {
+	const made: { dispose(): void }[] = [];
+	teardown(() => { made.splice(0).forEach(each => each.dispose()); });
+	/** An agent's terminal whose frame stands still, as under reduced motion, and the titles it gives its tab. */
+	const load = (name: string) => {
+		const vscode = { EventEmitter: TestEmitter };
+		const module = withModules({ vscode })<typeof AgentPtyModule>(require.resolve('../host/terminal/agentPty'));
+		const pty = new module.AgentPty(name, () => true);
+		made.push(pty);
+		const titles: string[] = [];
+		pty.onDidChangeName(title => titles.push(title));
+		return { pty, titles };
+	};
+	/** What the editor's open of the pseudoterminal is done with, and what comes at once after it. */
+	const opened = () => Promise.resolve();
+
+	test('TAB-12: a tab is created under the agent\'s name, or its reference without one, and told its title only once the editor has opened it', async () => {
+		const { pty, titles } = load('Ada');
+		pty.label('a7@devbox', false);
+		const unnamed = load('  ').pty;
+		unnamed.label('a8@devbox', false);
+		assert.deepStrictEqual([pty.creationName(), unnamed.creationName()], ['Ada', 'a8@devbox']);
+		pty.spin(true);
+		pty.open({ columns: 80, rows: 24 });
+		assert.deepStrictEqual(titles, [], 'nothing is said while the editor opens it');
+		await opened();
+		assert.deepStrictEqual(titles, ['⠋ Ada']);
+	});
+
+	test('TAB-12, AGENT-11, TAB-14: a title the person gives the tab is theirs until it closes - no name and no spinner frame said over it, theirs given again over a title of its own that comes after it, and the agent keeps its name - while its own titles, late or after a frame, are not theirs; the agent\'s next tab is titled again', async () => {
+		const { pty, titles } = load('Ada');
+		pty.label('a7@devbox', false);
+		pty.creationName();
+		pty.open({ columns: 80, rows: 24 });
+		await opened();
+		pty.spin(true);
+		pty.rename('Bea');
+		// The editor shows what was said in its order, late; its own first name and a frame before a name said are the tab's own
+		for (const title of ['Ada', '⠋ Ada', '⠋ Bea', 'Bea', '⠙ Bea']) {
+			pty.shown(title);
+		}
+		pty.spin(false);
+		const before = titles.splice(0);
+		pty.shown('Build');
+		pty.spin(true);
+		pty.rename('Cy');
+		pty.label('a7@devbox', true);
+		pty.spin(false);
+		// A frame said before theirs reaches the tab after it, as Cursor lets one; then the person names the tab anew
+		pty.shown('⠙ Bea');
+		pty.shown('Build');
+		pty.shown('Build 2');
+		pty.rename('Dee');
+		const named = titles.splice(0);
+		pty.close();
+		const next = pty.creationName();
+		pty.open({ columns: 80, rows: 24 });
+		await opened();
+		assert.deepStrictEqual([before, named, next, titles], [['Ada', '⠋ Ada', '⠋ Bea', 'Bea'], ['Build'], 'Dee · a7@devbox', ['Dee · a7@devbox']]);
+	});
+});

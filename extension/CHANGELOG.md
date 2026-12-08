@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Rename only the tab when you rename an agent's tab: it keeps your title until it closes. **Rename Agent...**
+  renames the agent. ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Draw the Facade Code icon in the Activity Bar in the editor's own icon color, as its other icons are drawn.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Explain each `facade.json` setting more clearly when you hover over it.
@@ -37,6 +39,10 @@
 
 ### Fixed
 
+- Open a new agent's tab in the active editor group, even where the editor has locked that group.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
+- Show an agent's whole name on its tab from the moment it opens, not its first word or a lone spinner frame.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Show current folder names and matching folder, repository, or worktree icons in agent pickers and card details.
   ([#134](https://github.com/y5ez3g/facadecode/pull/134))
 - Preserve the names of pinned and unpinned agents when upgrading from 0.1.5. ([#134](https://github.com/y5ez3g/facadecode/pull/134))

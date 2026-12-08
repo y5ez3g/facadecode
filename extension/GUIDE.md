@@ -86,7 +86,8 @@ folder.
 | You do | What happens |
 | --- | --- |
 | Close the tab | The tab hides. The agent keeps running, and its card opens the tab again. Closing a tab that shows its pin also unpins the agent. |
-| Rename the tab, or choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
+| Choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
+| Rename the tab | Only that tab is renamed, and it keeps your title until you close it. The agent keeps its name. To see the agent's name on the tab again, close the tab and open the agent. |
 | **Stop Agent** | The agent stops immediately and its Pin is removed. Its folder and worktree remain. If the CLI saved a session, you can continue it with **Resume Agent...**. |
 | Reload or close the window | By default, agents started, resumed or pinned in this workspace stop, along with their child agents on any machine. Select **Keep all agents running** to continue working with them after closing the window. |
 

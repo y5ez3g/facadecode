@@ -53,7 +53,7 @@ suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', 
 			replacePin: (before: FrameworkPin, after: FrameworkPin) => { pins = pins.map(each => each === before ? after : each); }
 		};
 		const terminals = {
-			onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
+			onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
 			setLabels: () => undefined, setReachable: () => undefined, rename: () => undefined, bind: () => undefined,
 			spin: () => undefined, pin: () => undefined, isOpen: () => true, openPair: () => undefined,
 			openPinned: async () => undefined, pinnedOpened: () => undefined, attached: async () => undefined
@@ -117,7 +117,7 @@ suite('Facade Framework agents: a reload brings the pinned tabs back (TAB-36)', 
 		// What the pinned tabs' terminals were asked, in order: each opening in its turn, and the selection's move once they are open
 		const steps: string[] = [];
 		const terminals = {
-			onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
+			onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
 			setLabels: () => undefined, setReachable: () => undefined, rename: () => undefined, bind: () => undefined,
 			spin: () => undefined, pin: () => undefined, isOpen: () => true,
 			openPair: () => undefined,

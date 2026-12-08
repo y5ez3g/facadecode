@@ -62,7 +62,7 @@ It never does these:
 | --- | --- | --- |
 | Root, `host/framework/index.ts` `activateFramework` | Opens the workspace with `openFrameworkWorkspace`, makes `FrameworkAgents` with the link, the terminals and the workspace, then calls `loadWorkspace`, `restorePins` and `recheckLegacyPins`, and waits for `pendingPinRecovery` as the window closes | [Interface](#interface) |
 | Facade Framework connection | `FrameworkLink`: `agent.start`, `agent.resume`, `agent.stop`, `agent.rename`, `agent.inspect`, `agent.screen`, `agent.list`, `agent.resume_list`, `daemon.status`, and `watch agents` | [framework calls](../spec/interfaces/framework.md); [framework connection](framework-connection.md) |
-| Terminal view | `FrameworkTerminals`: opens, reveals, binds, renames, marks and closes an agent's tab; tells of a tab's rename, its pin and the close of a marked tab | [terminal view](terminal-view.md) |
+| Terminal view | `FrameworkTerminals`: opens, reveals, binds, renames, marks and closes an agent's tab; tells of a tab's pin and the close of a marked tab | [terminal view](terminal-view.md) |
 | Panel and pickers | Uses `FrameworkAgents` as the `Agents` port and the card actions: `list`, `get`, `onDidChange`, `open`, `stop`, `rename`, `setPinned`, `pins`, `reorderPins`, `title`; gives back `shownInThisWorkspace` | [panel and pickers](panel-and-pickers.md) |
 | migration | Its `legacyPinMigration` answers a carried Pin's shared recovery; this island reads 0.1.5's Pins with `readLegacyPins`; migration uses `resolveWorkspaceRecord` | [migration](migration.md) |
 | Local Window Component | `legacyWindowInstance`: the token of the window's 0.1.5 instance, for a window without a folder | [window component](window-component.md) |

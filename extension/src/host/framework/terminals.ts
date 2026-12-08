@@ -69,8 +69,6 @@ export class FrameworkTerminals implements vscode.Disposable {
 	private labels = new Map<RunId, { readonly reference: string; readonly repeated: boolean }>();
 	private readonly activations = new vscode.EventEmitter<RunId | undefined>();
 	readonly onDidActivate = this.activations.event;
-	private readonly renameRequests = new vscode.EventEmitter<{ readonly run: RunId; readonly name: string }>();
-	readonly onDidRequestRename = this.renameRequests.event;
 	/** The person pinned or unpinned an agent's tab natively (TAB-27). */
 	private readonly tabPins = new vscode.EventEmitter<{ readonly run: RunId; readonly pinned: boolean }>();
 	readonly onDidPinTab = this.tabPins.event;
@@ -83,7 +81,6 @@ export class FrameworkTerminals implements vscode.Disposable {
 		this.terminals = new AgentTerminals({
 			...options,
 			activated: run => this.activations.fire(run),
-			renamed: (run, name) => this.renameRequests.fire({ run, name }),
 			pinned: (run, pinned) => this.tabPins.fire({ run, pinned }),
 			placed: (run, column) => this.place(run, column === undefined ? 'hidden' : { column }),
 			closed: (run, marked) => {
@@ -239,7 +236,6 @@ export class FrameworkTerminals implements vscode.Disposable {
 		this.pairs.clear();
 		this.terminals.dispose();
 		this.activations.dispose();
-		this.renameRequests.dispose();
 		this.tabPins.dispose();
 		this.markedCloses.dispose();
 	}

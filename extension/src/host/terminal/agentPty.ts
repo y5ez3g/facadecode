@@ -27,12 +27,6 @@ function shownAs(title: string): string {
 	return title.replace(/[\n\r\t]/g, '');
 }
 
-/**
- * What an agent's tab showing a title means (TAB-12): `reset`, the editor naming it by the name its terminal was created
- * with, as it does after each open of its pseudoterminal; or the name a person gave the tab.
- */
-export type TabShown = 'reset' | { readonly renamed: string };
-
 /** A run's screen: the number of the last output in it, and the size the run has where known. */
 export interface RunScreen {
 	readonly screen: string;
@@ -102,14 +96,14 @@ export class AgentPty implements vscode.Pseudoterminal {
 	private ended = false;
 	/** The line saying how its process ended, once it did: drawn after the run's screen. */
 	private exitLine: string | undefined;
-	/** The name the terminal was created with, which the editor gives its tab once more after each open (TAB-12). */
+	/** The name its current terminal was created with: its tab's first title, one of its own (TAB-12), and a copy's name (TAB-10). */
 	private created: string;
-	/** Whether the editor's naming of the tab by {@link created} is to come: from each open until it is seen or the agent renamed. */
-	private resetDue = false;
 	/** The names said for the tab, oldest first: dropped once one said after it is seen. */
 	private said: string[] = [];
 	/** What the tab was last seen showing. */
 	private seen: string;
+	/** The title the person gave the current terminal's tab, which it keeps until it closes: none where they gave none (TAB-12). */
+	private personal: string | undefined;
 	/** The mouse reports the person's clicks type, a release the editor could not measure given its press's position (TAB-17). */
 	private readonly mouse = new MouseReports();
 	/** The terminal's mouse as what was written to it set it: settings that would change nothing are not written (TAB-18). */
@@ -245,18 +239,10 @@ export class AgentPty implements vscode.Pseudoterminal {
 		}
 	}
 
-	/** The agent was renamed: the editor's naming of the tab by the name it was created with is no longer to come for this open. */
+	/** The agent was renamed: its tab shows the new name, but where the person named the tab (TAB-11, TAB-12). */
 	rename(name: string): void {
 		if (name !== this.name) {
 			this.name = name;
-			this.resetDue = false;
-			this.say();
-		}
-	}
-
-	/** Gives its tab the name it has again, once open: the editor or a person named the tab otherwise meanwhile (TAB-12). */
-	sayName(): void {
-		if (this.opened) {
 			this.say();
 		}
 	}
@@ -270,7 +256,6 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.reference = reference;
 		this.repeated = repeated;
 		if (this.tabName() !== before) {
-			this.resetDue = false;
 			this.say();
 		}
 	}
@@ -318,7 +303,7 @@ export class AgentPty implements vscode.Pseudoterminal {
 	private turn(): void {
 		this.spinner = setInterval(() => {
 			this.frame = (this.frame + 1) % FRAMES.length;
-			if (this.opened) {
+			if (this.opened && this.personal === undefined) {
 				this.nameEmitter.fire(this.titled());
 			}
 		}, FRAME_MS);
@@ -334,50 +319,49 @@ export class AgentPty implements vscode.Pseudoterminal {
 		return this.created;
 	}
 
-	/** The native terminal's initial name, set before VS Code opens the pseudoterminal. */
+	/**
+	 * The name a new native terminal for the agent is created with, before VS Code opens the pseudoterminal: its title (TAB-11), with
+	 * no spinner frame (TAB-12). A new tab is Facade Extension's to title, whatever the person named the one before.
+	 */
 	creationName(): string {
 		this.created = this.tabName();
 		this.seen = this.created;
+		this.personal = undefined;
 		return this.created;
 	}
 
 	/**
-	 * The tab shows `title` now (TAB-12): undefined where that is no change, or a name this terminal said - the editor shows
-	 * them in the order they were said, each perhaps late; `reset` where the editor named the tab by the name the terminal was created
-	 * with, as it does after each open; else the complete name the person gave it.
+	 * The tab shows `title` now (TAB-12). A title that is not its own is the person's, who renamed the tab: the tab keeps it until it
+	 * closes, and the agent keeps its name (AGENT-11). A title of its own said before the person's can reach the tab after theirs, as
+	 * Cursor lets one: the tab is given theirs again.
 	 */
-	shown(title: string): TabShown | undefined {
+	shown(title: string): void {
 		if (title === this.seen) {
-			return undefined;
+			return;
 		}
 		this.seen = title;
-		const shown = shownAs(title);
-		if (this.resetDue && shown === shownAs(this.created)) {
-			this.resetDue = false;
-			return 'reset';
+		if (!this.ours(shownAs(title))) {
+			this.personal = title;
+		} else if (this.personal !== undefined) {
+			this.nameEmitter.fire(this.personal);
 		}
-		// Match titles we sent, including their spinner frames, before interpreting a native rename (TAB-12).
+	}
+
+	/**
+	 * Whether a tab showing `shown` shows a title of its own: one this terminal said - the editor shows them in the order they were
+	 * said, each perhaps late, after a spinner frame where the agent works - or the agent's name, or the name the terminal was created with.
+	 */
+	private ours(shown: string): boolean {
 		const spun = spunName(shown);
 		let at = this.said.indexOf(shown);
 		if (at < 0 && spun !== undefined) { at = this.said.indexOf(spun); }
 		if (at >= 0) {
 			// The names said before it are shown already, or never will be
 			this.said.splice(0, at);
-			return undefined;
+			return true;
 		}
-		if (spun !== undefined && spun === shownAs(this.tabName())) {
-			return undefined;
-		}
-		return { renamed: this.withoutOwnReference(spun ?? shown) };
-	}
-
-	/**
-	 * A name typed on the tab, with one trailing ` · {reference}` removed if it is this tab's own (TAB-12).
-	 */
-	private withoutOwnReference(named: string): string {
-		if (!this.reference) { return named; }
-		const suffix = ` · ${this.reference}`;
-		return named.endsWith(suffix) ? named.slice(0, -suffix.length) : named;
+		const own = [shownAs(this.created), shownAs(this.tabName())];
+		return own.includes(shown) || (spun !== undefined && own.includes(spun));
 	}
 
 	open(dimensions: vscode.TerminalDimensions | undefined): void {
@@ -387,8 +371,6 @@ export class AgentPty implements vscode.Pseudoterminal {
 		for (const waiter of this.openWaiters.splice(0)) {
 			waiter(true);
 		}
-		// The editor names the tab by the name it was created with once its process is ready, after each open - a relaunch's too
-		this.resetDue = true;
 		this.size = dimensions;
 		this.screenGrid = undefined;
 		// A terminal opened, or opened anew, has the default mouse until it is written (TAB-18)
@@ -404,7 +386,13 @@ export class AgentPty implements vscode.Pseudoterminal {
 		if (!reopened) {
 			this.askColours();
 		}
-		this.say();
+		// The title is said once the editor has opened the tab: one said while it opens comes before the editor's own naming of the
+		// tab as its process is ready, which Cursor makes a cut of that title - its first word, or a lone spinner frame (TAB-12)
+		queueMicrotask(() => {
+			if (this.opened) {
+				this.say();
+			}
+		});
 		if (this.binding && (reopened || this.applied === undefined || this.stale)) {
 			// Relaunching the native terminal clears its renderer; the same live run needs its current screen drawn again.
 			this.take();
@@ -477,13 +465,18 @@ export class AgentPty implements vscode.Pseudoterminal {
 		this.nameEmitter.dispose();
 	}
 
-	/** Names the tab by {@link tabName}, noting it as said: as the tab shows it, it is not a person's name for it. */
+	/**
+	 * Names the tab by {@link tabName}, noting it as said: as the tab shows it, it is not a person's name for it. A tab the person named
+	 * is told nothing (TAB-12).
+	 */
 	private say(): void {
+		if (this.personal !== undefined) {
+			return;
+		}
 		const name = this.tabName();
 		const said = shownAs(name);
 		if (said === shownAs(this.seen)) {
-			// The tab shows it already - a person named it so - and no change will say so: the names said before it are over, and a
-			// person naming the tab one of them again renames the agent (TAB-12)
+			// The tab shows it already, and no change will say so: the names said before it are over
 			this.said = [said];
 		} else {
 			this.said.push(said);

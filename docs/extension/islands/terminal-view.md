@@ -21,7 +21,7 @@ It has two parts, as `extension/islands.json` names them:
 ```mermaid
 flowchart LR
     agents["Workspace agents<br/>FrameworkAgents"] -->|openPair, bind, reveal, pin, openPinned| ft["FrameworkTerminals<br/>one Pair per agent"]
-    ft -->|activated, rename, tab pin, marked close| agents
+    ft -->|activated, tab pin, marked close| agents
     ft --> at["AgentTerminals<br/>tabs, focus, marks"]
     at --> pty["AgentPty<br/>one per tab"]
     ft <-->|watch attach, attach.resize, agent.type| link["Facade Framework connection<br/>FrameworkLink"]
@@ -81,7 +81,7 @@ It never does these:
 | --- | --- |
 | `host/framework/terminals.ts` | `FrameworkTerminals`: one `Pair` per agent; each open tab's Attach view (`watchAttach`, `snapshot`, `change`, `redraw`, `input`, `resize`, `suspend`); tab titles from the cards; a busy tab's spinner (`spin`); `facade.tabPlaces`; the opening failures (`TerminalAgentError`). |
 | `host/terminal/agentTerminals.ts` | `AgentTerminals`: the editor's terminals and tabs, which tab is whose, showing a tab and making its group active, pin marks, copies of tabs, the pinned tabs' turns after a reload, registrations with the Window Component. |
-| `host/terminal/agentPty.ts` | `AgentPty`: the `Pseudoterminal` of one tab. It draws a screen, writes output, sets the grid, writes the lost-connection line, names the tab, tells a person's rename, and filters the person's input. |
+| `host/terminal/agentPty.ts` | `AgentPty`: the `Pseudoterminal` of one tab. It draws a screen, writes output, sets the grid, writes the lost-connection line, names the tab, keeps a title the person gave the tab (`shown`), and filters the person's input. |
 | `base/terminalReplies.ts` | `TerminalReplies`: which answers of the editor's terminal reach the CLI, and the colors they teach. |
 | `base/mouseModes.ts` | `MouseModes`: leaves out mouse settings that would change nothing in the tab. |
 | `base/displayErases.ts` | `DisplayErases`: writes each full display erase to the tab as an erase in place. |
@@ -142,7 +142,7 @@ What other islands use, as `extension/islands.json` lists it:
 
 | Name | File | Used by | What it is |
 | --- | --- | --- | --- |
-| `FrameworkTerminals` | `host/framework/terminals.ts` | Agent operations, Root | The window's agent tabs. Methods: `openPair`, `bind`, `setReachable`, `reveal`, `attached`, `openPinned`, `pinnedOpened`, `pinnedSequenceOver`, `setLabels`, `rename`, `pin`, `spin`, `isOpen`, `removePair`, `exited`, `systemMotion`, `dispose`. Events: `onDidActivate`, `onDidRequestRename`, `onDidPinTab`, `onDidCloseMarkedTab` |
+| `FrameworkTerminals` | `host/framework/terminals.ts` | Agent operations, Root | The window's agent tabs. Methods: `openPair`, `bind`, `setReachable`, `reveal`, `attached`, `openPinned`, `pinnedOpened`, `pinnedSequenceOver`, `setLabels`, `rename`, `pin`, `spin`, `isOpen`, `removePair`, `exited`, `systemMotion`, `dispose`. Events: `onDidActivate`, `onDidPinTab`, `onDidCloseMarkedTab` |
 | `TerminalAgentError` | `host/framework/terminals.ts` | Agent operations | An opening's failure because the agent `ended` or was `removed` |
 | `WindowColours` | `host/terminal/terminalColours.ts` | Editor tabs, Root | `current`, `currentHex`, `learn`, `onDidChange` |
 | `AgentPty`, `ScreenBinding` | `host/terminal/agentPty.ts` | Editor tabs | The tab's pseudoterminal and the binding to an Attach |
