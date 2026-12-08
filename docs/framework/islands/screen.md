@@ -264,6 +264,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   handles unit and synchronized-frame endings in stream order, including when one read finishes
   an old frame and carries a new one. Tracking starts at the old frame's ending and follows
   the cells if they scroll.
+  Ending a synchronized update at its timeout keeps the earlier tracking and holds the update's
+  own until the CLI closes it, forgetting it if another update begins first (TERM-57).
 - `set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8>` sets or clears the glyph.
   When the glyph changes and the title is eligible, it returns a title sequence. It may
   repeat the title viewers already see if the CLI's title begins with the glyph and a space.

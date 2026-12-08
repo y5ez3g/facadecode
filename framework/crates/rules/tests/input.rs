@@ -2595,6 +2595,48 @@ fn msg_34_a_recorded_paste_with_an_overwritten_glyph_shows_its_end() {
     );
 }
 
+/// MSG-34, TERM-57: a console paints the message's first row once, and later updates that end at
+/// their timeout keep that paint, so the recorded paste still shows its end.
+#[test]
+fn msg_34_a_recorded_paste_drawn_through_timed_out_updates_shows_its_end() {
+    // The frames that draw the paste start after this record.
+    const PASTE: usize = 110;
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let data = std::fs::read(folder.join("codex-0.174.0-win32-m2-timed-out.log")).unwrap();
+    let text =
+        std::fs::read_to_string(folder.join("codex-0.174.0-win32-m2-timed-out.txt")).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{text} ");
+    let mut screen = Screen::new(120, 30, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let (mut record, mut timed_out) = (0, 0);
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if head == "sync_end" {
+            timed_out += usize::from(record > PASTE);
+            screen.end_synchronized_update();
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+        } else {
+            continue;
+        }
+        record += 1;
+    }
+
+    assert!(timed_out > 0);
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    assert!(shows_paste_end(&reading, &text), "{reading:?}");
+}
+
 /// MSG-34: Codex 0.174.0 on Windows, 40 columns wide, as it drew a message whose last part it
 /// folded under a blank line. The machine and folder names are replaced with ones of the same width.
 #[test]

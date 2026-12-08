@@ -152,24 +152,21 @@ async fn enter_follows(actor: &mut Actor) -> bool {
     false
 }
 
-/// The frame the actor reads now: a draft whose paint since the paste is gone.
-fn read_without_paint(actor: &Actor) -> facade_rules::BoxReading {
+/// The frame the actor reads now, as a draft without paint since the paste.
+fn read_without_paint(actor: &mut Actor) -> facade_rules::BoxReading {
+    forget_paint(actor);
     let reading = actor.read_screen_input();
     assert_eq!(reading.info.state, InputState::Draft);
-    assert_eq!(
-        reading.paste_drawing, None,
-        "the timeouts discarded the paste's paint"
-    );
+    assert_eq!(reading.paste_drawing, None);
     reading
 }
 
 // MSG-34. While Codex drew m2 under load, its synchronized updates outlasted their timeout 15
-// times, and each timeout discarded the paint observed since the paste. Codex printed only the
-// cells that changed, so in the last frame only the end of the last row counts as painted after
-// the paste. That frame still shows the whole paste, its body wrapped at Codex's word breaks, with
-// the caret after the typed space, and the paste is the terminal's last input, so Enter follows.
+// times. Even without any paint since the paste, the last frame shows the whole paste, its body
+// wrapped at Codex's word breaks, with the caret after the typed space, and the paste is the
+// terminal's last input, so Enter follows.
 #[tokio::test]
-async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_whose_paint_timed_out() {
+async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_without_paint() {
     let records = journal();
     let home = crate::test_folder::TestFolder::new("codex-w264-a1-replay");
     let (messages, _) = messages();
@@ -177,7 +174,7 @@ async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_whose_paint_timed_out(
     for record in &records[BEFORE_PASTE..] {
         replay(&mut actor, *record);
     }
-    read_without_paint(&actor);
+    read_without_paint(&mut actor);
 
     assert!(enter_follows(&mut actor).await, "the Enter over m2's draft");
     issue_delivery(&mut actor).await;
@@ -210,7 +207,7 @@ async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_ch
     replay(&mut actor, None);
     let caret_only = format!("\x1b[?2026h\x1b[27;{caret}H\x1b[?25h\x1b[?2026l");
     replay(&mut actor, Some(caret_only.as_bytes()));
-    read_without_paint(&actor);
+    read_without_paint(&mut actor);
 
     assert!(enter_follows(&mut actor).await, "the Enter over m2's draft");
     issue_delivery(&mut actor).await;
@@ -236,7 +233,8 @@ async fn msg_34_codex_gets_no_enter_over_a_literal_draft_after_a_person_s_keys()
         replay(&mut actor, *record);
     }
     let rule = facade_rules::find("codex").unwrap().unwrap();
-    let reading = read_without_paint(&actor);
+    assert!(!enter_follows(&mut actor).await, "with paint");
+    let reading = read_without_paint(&mut actor);
     assert!(reading.shows_literal_paste(&rule.paste, &format!("{M2} ")));
 
     assert!(!enter_follows(&mut actor).await);

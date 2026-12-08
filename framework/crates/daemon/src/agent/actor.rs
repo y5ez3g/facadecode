@@ -5901,15 +5901,15 @@ mod tests {
     }
 
     /// Replays the paste excerpt from the screen journal. A test can alter the final frame before
-    /// its normal close so that the actor never sees the unaltered finished draft. With `stall`,
-    /// one more synchronized update opens after that frame and closes at its timeout, which clears
-    /// the paint observations: only the literal draft and its caret can then show the paste's end.
+    /// its normal close so that the actor never sees the unaltered finished draft. With
+    /// `unpainted`, the finished frame shows no paint since the paste: only the literal draft and
+    /// its caret can then show the paste's end.
     async fn replay_codex_console_paste(
         actor: &mut Actor,
         cli: &mut TestCli,
         log: &[u8],
         final_change: &[u8],
-        stall: bool,
+        unpainted: bool,
     ) {
         let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
         let mut timeouts = 0;
@@ -5934,33 +5934,32 @@ mod tests {
         }
         assert!(rest.is_empty());
         assert_eq!(timeouts, 6);
-        if stall {
-            read_output(actor, cli, b"\x1b[?2026h").await;
-            actor.end_sync();
+        if unpainted {
+            forget_paint(actor);
         }
         assert!(actor.screen().screen().output_frame_complete());
         let reading = actor.read_screen_input();
         assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
-        // Without a stall the paint shows the end: the cells ConPTY left as they were lie on rows
+        // As recorded, the paint shows the end: the cells ConPTY left as they were lie on rows
         // with other glyphs painted after the paste, and the last glyph has paint too (MSG-34).
-        assert_eq!(reading.paste_drawing.is_none(), stall, "{reading:?}");
+        assert_eq!(reading.paste_drawing.is_none(), unpainted, "{reading:?}");
     }
 
     /// MSG-34: ConPTY reused two glyphs from the header after the daemon closed a stalled
     /// synchronized update. The Windows L25 messages m40 and m47 lost paint for those cells, but
-    /// each row keeps other painted glyphs, and so does the end. Once a later stall clears that
-    /// paint too, the complete literal draft and its caret show the end.
+    /// each row keeps other painted glyphs, and so does the end. Without that paint, the complete
+    /// literal draft and its caret show the end.
     #[tokio::test]
     async fn msg_34_codex_console_submits_each_complete_literal_draft_after_sync_timeouts() {
         for (log, text) in [
             (CODEX_WINDOWS_M47, CODEX_WINDOWS_M47_TEXT),
             (CODEX_WINDOWS_M40, CODEX_WINDOWS_M40_TEXT),
         ] {
-            for stall in [false, true] {
+            for unpainted in [false, true] {
                 let home = crate::test_folder::TestFolder::new("actor-codex-console-literal");
                 let (mut actor, mut cli, settled) = codex_console_paste(&home, text, false).await;
                 let pasted = actor.terminal.input_through();
-                replay_codex_console_paste(&mut actor, &mut cli, log, b"", stall).await;
+                replay_codex_console_paste(&mut actor, &mut cli, log, b"", unpainted).await;
                 assert_eq!(actor.read_screen_input().draft.as_deref(), Some(text));
                 assert!(settled.borrow().is_none());
                 write_automatic_submission(&mut actor, &mut cli).await;
@@ -5968,7 +5967,7 @@ mod tests {
                 let empty = synchronized(CODEX_WINDOWS_COMPOSER);
                 read_output(&mut actor, &mut cli, empty.as_bytes()).await;
                 actor.type_next();
-                assert!(was_delivered(&settled), "stall {stall}");
+                assert!(was_delivered(&settled), "unpainted {unpainted}");
                 assert_eq!(actor.terminal.input_through(), pasted + 1);
                 assert!(actor.pending_delivery.is_none());
             }
@@ -5976,7 +5975,7 @@ mod tests {
     }
 
     /// MSG-39. The Windows literal-delta path must use the same last-write frame as other Enters.
-    /// A stall after the draft clears its paint, so only the literal draft shows the end.
+    /// A unpainted after the draft clears its paint, so only the literal draft shows the end.
     #[tokio::test]
     async fn msg_39_codex_console_does_not_submit_a_guarded_literal_without_a_post_write_frame() {
         let home = crate::test_folder::TestFolder::new("actor-codex-guarded-delta");
@@ -6174,7 +6173,8 @@ mod tests {
     }
 
     /// Reads the frame of `count` as far as its digits and ends its synchronized update there, as
-    /// the screen does at the update's timeout: the paint seen since the paste is discarded, and
+    /// the screen does at the update's timeout: what it drew counts as painted only once the CLI
+    /// closes it (TERM-57), and
     /// the caret stands after the digits.
     async fn time_out_at_digits(actor: &mut Actor, cli: &mut TestCli, count: usize) {
         let open = format!("\x1b[?2026h\x1b[27;19H{count}");
@@ -6182,17 +6182,22 @@ mod tests {
         actor.end_sync();
     }
 
+    /// Starts the paint observation again, so that the frame on screen shows no paint since the
+    /// paste, as where a console drew its cells before the paste and never again (MSG-34).
+    fn forget_paint(actor: &mut Actor) {
+        actor.screen_mut().observe_paint(true);
+    }
+
     /// The rest of a frame cut at its digits: the caret right after the placeholder.
     const CARET_AFTER_PLACEHOLDER: &[u8] = b"\x1b[27;28H\x1b[?2026l";
 
-    /// MSG-34. A synchronized update of Codex's console outlasted its timeout after the placeholder
-    /// was drawn and discarded the paint seen since the paste, and ConPTY printed only digits after
-    /// that, so the placeholder never shows as painted. A complete frame with a placeholder that
+    /// MSG-34. The placeholder shows no paint since the paste, and synchronized updates of Codex's
+    /// console outlast their timeout while ConPTY prints only its digits. A complete frame with a placeholder that
     /// counts the whole message and the caret right after it, while the paste is still the
     /// terminal's last input, gets the Enter; a frame cut with the caret on the digits does not
     /// count.
     #[tokio::test]
-    async fn msg_34_codex_console_gets_its_enter_over_its_placeholder_after_a_sync_timeout() {
+    async fn msg_34_codex_console_gets_its_enter_over_its_placeholder_without_paint() {
         let home = crate::test_folder::TestFolder::new("actor-codex-console-placeholder-timeout");
         let (mut actor, mut cli, settled) =
             codex_console_paste(&home, CONSOLE_KEYS_MESSAGE, false).await;
@@ -6205,12 +6210,10 @@ mod tests {
         read_output(&mut actor, &mut cli, CARET_AFTER_PLACEHOLDER).await;
         count_on(&mut actor, &mut cli, 41..=whole - 1).await;
         time_out_at_digits(&mut actor, &mut cli, whole).await;
+        forget_paint(&mut actor);
         let reading = actor.read_screen_input();
         assert_eq!(reading.draft, Some(codex_placeholder(whole)));
-        assert!(
-            reading.paste_drawing.is_none(),
-            "the timeouts discarded the paint"
-        );
+        assert!(reading.paste_drawing.is_none());
         assert!(
             !reading.shows_counted_placeholder(&rule.paste, &text),
             "the caret stands on the digits"
@@ -6241,6 +6244,8 @@ mod tests {
         time_out_at_digits(&mut actor, &mut cli, 40).await;
         read_output(&mut actor, &mut cli, CARET_AFTER_PLACEHOLDER).await;
         count_on(&mut actor, &mut cli, 41..=whole).await;
+        assert!(!enter_follows_console(&mut actor).await, "with paint");
+        forget_paint(&mut actor);
         let reading = actor.read_screen_input();
         assert!(reading.paste_drawing.is_none());
         assert!(reading.shows_counted_placeholder(&rule.paste, &text));

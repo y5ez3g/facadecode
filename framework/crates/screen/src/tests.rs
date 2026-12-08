@@ -515,6 +515,35 @@ fn paint_observation_begins_after_any_open_frame() {
     assert!(!screen.has_painted(1, 0..1));
 }
 
+/// TERM-57: ending an update at its timeout takes no paint from earlier frames, and what it held
+/// back counts once the CLI closes it, but not if the CLI begins another update first.
+#[test]
+fn term_57_a_timed_out_update_s_paint_counts_once_closed_and_takes_no_earlier_paint() {
+    for closed in [true, false] {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.observe_paint(true);
+        screen.feed(b"\x1b[?2026hhead\x1b[?2026l");
+        screen.feed(b"\x1b[?2026h\r\nheld");
+        screen.end_synchronized_update();
+        assert!(screen.has_painted(0, 0..4), "an earlier frame");
+        assert!(!screen.has_painted(1, 0..4), "not closed yet");
+        assert_eq!(screen.painted_at(1, 0), None, "not closed yet");
+        screen.feed(b"\r\nlate");
+        assert!(
+            screen.has_painted(2, 0..4),
+            "written after the update ended"
+        );
+        let next: &[u8] = match closed {
+            true => b"\x1b[?2026l",
+            false => b"\x1b[?2026h\x1b[?2026l\x1b[?2026l",
+        };
+        screen.feed(next);
+        assert!(screen.has_painted(0, 0..4), "closed {closed}");
+        assert_eq!(screen.has_painted(1, 0..4), closed);
+        assert!(screen.has_painted(2, 0..4), "closed {closed}");
+    }
+}
+
 #[test]
 fn a_new_synchronized_frame_survives_the_old_frame_ending_in_the_same_read() {
     for split in [true, false] {

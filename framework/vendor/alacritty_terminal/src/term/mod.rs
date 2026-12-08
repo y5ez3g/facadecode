@@ -412,12 +412,23 @@ pub struct Term<T> {
 struct PaintObservation {
     cells: Vec<CellPaint>,
     order: u32,
+    /// Marks made after the first order and up to the second do not count yet.
+    held: Option<(u32, u32)>,
 }
 
 impl PaintObservation {
     fn next_order(&mut self) -> u32 {
         self.order = self.order.saturating_add(1);
         self.order
+    }
+
+    fn is_held(&self, paint: CellPaint) -> bool {
+        match paint {
+            CellPaint::Changed(at) | CellPaint::PrintedSpace(at) => {
+                self.held.is_some_and(|(after, through)| at > after && at <= through)
+            },
+            CellPaint::Unseen => false,
+        }
     }
 }
 
@@ -808,6 +819,7 @@ impl<T> Term<T> {
         self.painted = enabled.then(|| PaintObservation {
             cells: vec![CellPaint::Unseen; (self.columns() + 1) * self.screen_lines()],
             order: 0,
+            held: None,
         });
     }
 
@@ -820,6 +832,43 @@ impl<T> Term<T> {
     pub fn discard_observed_paint(&mut self) {
         if let Some(painted) = &mut self.painted {
             painted.cells.fill(CellPaint::Unseen);
+            painted.held = None;
+        }
+    }
+
+    /// Facade: the order of the latest mark, to hold the ones that follow it.
+    pub fn paint_order(&self) -> u32 {
+        self.painted.as_ref().map_or(0, |painted| painted.order)
+    }
+
+    /// Facade: leave the marks made since `order` out of every reading until they are released.
+    pub fn hold_paint_after(&mut self, order: u32) {
+        if let Some(painted) = &mut self.painted {
+            painted.held = (painted.order > order).then_some((order, painted.order));
+        }
+    }
+
+    /// Facade: whether marks are being held.
+    pub fn holds_paint(&self) -> bool {
+        self.painted.as_ref().is_some_and(|painted| painted.held.is_some())
+    }
+
+    /// Facade: count the held marks.
+    pub fn release_held_paint(&mut self) {
+        if let Some(painted) = &mut self.painted {
+            painted.held = None;
+        }
+    }
+
+    /// Facade: forget the held marks, keeping the others.
+    pub fn discard_held_paint(&mut self) {
+        if let Some(painted) = &mut self.painted {
+            for at in 0..painted.cells.len() {
+                if painted.is_held(painted.cells[at]) {
+                    painted.cells[at] = CellPaint::Unseen;
+                }
+            }
+            painted.held = None;
         }
     }
 
@@ -831,7 +880,7 @@ impl<T> Term<T> {
                 && columns.end <= self.columns()
                 && painted.cells[row * (self.columns() + 1)..][columns]
                     .iter()
-                    .all(|painted| !matches!(painted, CellPaint::Unseen))
+                    .all(|&cell| !matches!(cell, CellPaint::Unseen) && !painted.is_held(cell))
         })
     }
 
@@ -868,7 +917,9 @@ impl<T> Term<T> {
         if row >= self.screen_lines() {
             return None;
         }
-        Some(self.painted.as_ref()?.cells[row * (self.columns() + 1) + column])
+        let painted = self.painted.as_ref()?;
+        let cell = painted.cells[row * (self.columns() + 1) + column];
+        Some(if painted.is_held(cell) { CellPaint::Unseen } else { cell })
     }
 
     #[inline]

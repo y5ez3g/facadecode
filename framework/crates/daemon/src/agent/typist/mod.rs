@@ -3913,13 +3913,14 @@ mod tests {
         }
     }
 
-    /// MSG-34: on Windows, Codex gets its Enter over two recorded pastes: one whose redraw
-    /// overwrote a glyph after an emoji with U+FE0F, and one folded under a blank line.
+    /// MSG-34, TERM-57: on Windows, Codex gets its Enter over three recorded pastes: one whose
+    /// redraw overwrote a glyph after an emoji with U+FE0F, one folded under a blank line, and one
+    /// drawn through updates that ended at their timeout.
     #[test]
-    fn msg_34_codex_on_windows_submits_its_recorded_folded_pastes() {
+    fn msg_34_codex_on_windows_submits_its_recorded_pastes() {
         // Each recording with its size and the record from which the frames draw the paste.
         type Recorded = (&'static [u8], &'static str, (u16, u16), usize);
-        let recorded: [Recorded; 2] = [
+        let recorded: [Recorded; 3] = [
             (
                 include_bytes!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.log"),
                 include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m6-paste.txt"),
@@ -3934,6 +3935,14 @@ mod tests {
                 (40, 20),
                 127,
             ),
+            (
+                include_bytes!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m2-timed-out.log"
+                ),
+                include_str!("../../../../rules/tests/input/codex-0.174.0-win32-m2-timed-out.txt"),
+                (120, 30),
+                110,
+            ),
         ];
         for (log, text, (cols, rows), paste) in recorded {
             let rule = facade_rules::find("codex").unwrap().unwrap();
@@ -3943,15 +3952,19 @@ mod tests {
             while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
                 let head = std::str::from_utf8(&rest[..end]).unwrap();
                 rest = &rest[end + 1..];
-                if let Some(length) = head.strip_prefix("output ") {
+                if head == "sync_end" {
+                    screen.end_synchronized_update();
+                } else if let Some(length) = head.strip_prefix("output ") {
                     let (bytes, after) = rest.split_at(length.parse().unwrap());
                     if record == paste {
                         screen.observe_paint(true);
                     }
                     screen.feed(bytes);
                     rest = after;
-                    record += 1;
+                } else {
+                    continue;
                 }
+                record += 1;
             }
             let shown = facade_rules::read_box_for_screen(&rule.input, &screen, false);
             let console = ConsoleTyping {
