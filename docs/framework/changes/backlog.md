@@ -147,6 +147,7 @@ question. The settings template's text changes once its words are approved (REL-
 - 2026-12-06 Taken out of 0.0.5 by the owner: “Publish the pre-release. Then put the cut corners into 0.0.6, not into
   0.0.5.” (translated, relayed by the TPM). Approved for 0.0.6. No work starts before the 0.0.5 pre-release; when it is
   done, and with how much quota, is the owner's decision.
+- 2026-12-07 The owner renamed 0.0.6 to 0.1.0 (relayed by the TPM): approved for 0.1.0. Its priority is unchanged.
 
 ### FW-319 · Start the keeper when macOS lacks the calls that FW-260 uses
 
@@ -198,3 +199,4 @@ follows the program that started it. The warning's words await approval (REL-11)
 - 2026-12-06 Taken out of 0.0.5 by the owner: “Publish the pre-release. Then put the cut corners into 0.0.6, not into
   0.0.5.” (translated, relayed by the TPM). Approved for 0.0.6. No work starts before the 0.0.5 pre-release; when it is
   done, and with how much quota, is the owner's decision.
+- 2026-12-07 The owner renamed 0.0.6 to 0.1.0 (relayed by the TPM): approved for 0.1.0. Its priority is unchanged.
