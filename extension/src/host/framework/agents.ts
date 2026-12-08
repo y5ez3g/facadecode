@@ -91,6 +91,7 @@ interface AgentDeps {
 	readonly machineName: (machineId: string) => string | undefined;
 	readonly environment: (folder: string | undefined) => Record<string, string>;
 	readonly notifyError: (error: unknown) => void;
+	readonly notifyWarning: (text: string) => void;
 	readonly log: LogPort;
 	/** PICK-11's Auto, the workspace's agents, for crash notifications (AGENT-15); without it none shows. */
 	readonly shownInThisWorkspace?: (facts: RunFacts) => boolean;
@@ -217,7 +218,9 @@ export class FrameworkAgents implements vscode.Disposable {
 			env: input.scope?.kind === 'machine' ? undefined : this.deps.environment(input.folder),
 			request_id: requestId
 		};
-		return (await this.deps.link.call('agent.start', args, queued)).agent;
+		const started = await this.deps.link.call('agent.start', args, queued);
+		this.warnOutsideDesktop(started);
+		return started.agent;
 	}
 
 	async resume({ target, machine_id, folder }: ResumeCandidate): Promise<RunId | undefined> {
@@ -782,11 +785,29 @@ export class FrameworkAgents implements vscode.Disposable {
 		return (await this.requestResume(machineId, target, folder, queued)).agent;
 	}
 
-	private requestResume(machineId: string, target: ResumeTarget, folder?: string, queued?: StartupNotice): Promise<DaemonOperations['agent.resume']['result']> {
-		return this.deps.link.call('agent.resume', {
+	private async requestResume(machineId: string, target: ResumeTarget, folder?: string, queued?: StartupNotice): Promise<DaemonOperations['agent.resume']['result']> {
+		const resumed = await this.deps.link.call('agent.resume', {
 			target, size: INITIAL_TERMINAL_SIZE,
 			...(machineId === this.deps.link.machineId ? { env: this.deps.environment(folder) } : {})
 		}, queued);
+		this.warnOutsideDesktop(resumed);
+		return resumed;
+	}
+
+	/**
+	 * START-65: after a start or a resume on a machine whose Facade Framework runs on Windows outside a desktop session,
+	 * what Shell prints as its warning and its tip, each a warning of its own, as one notification holds only one of
+	 * them (EXT-10). A reason this build does not know says nothing.
+	 */
+	private warnOutsideDesktop({ outside_desktop: reason, agent }: Pick<DaemonOperations['agent.start']['result'], 'outside_desktop' | 'agent'>): void {
+		const machine = agent.address.slice(agent.address.lastIndexOf('@') + 1);
+		if (reason === 'signed_out') {
+			this.deps.notifyWarning(vscode.l10n.t('Facade Framework on {0} started while the Windows account running it was not signed in to the desktop. Some CLI programs or saved sign-ins may be unavailable.', machine));
+			this.deps.notifyWarning(vscode.l10n.t('Please sign in to the Windows desktop on {0} using the account running Facade Framework. After the running agents on {0} end, Facade Framework will try to use the desktop session on its next start.', machine));
+		} else if (reason === 'task_failed') {
+			this.deps.notifyWarning(vscode.l10n.t('Facade Framework on {0} could not start in the Windows desktop session. Some CLI programs or saved sign-ins may be unavailable.', machine));
+			this.deps.notifyWarning(vscode.l10n.t('Check framework/logs/daemon.log in the Facade Framework home on {0} for details.', machine));
+		}
 	}
 
 	/** The running managed agent with this machine, CLI and session, as the watch last reported it (AGENT-25 case 2). */

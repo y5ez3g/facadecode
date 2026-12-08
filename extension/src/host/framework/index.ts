@@ -203,6 +203,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			machineName: machineId => machines.get(machineId)?.name,
 			environment: environmentAt,
 			notifyError, log,
+			notifyWarning: text => human.warning(text),
 			shownInThisWorkspace: facts => shownInThisWorkspace?.(facts) ?? false,
 			// No action: a reload is offered only once a test shows it restores the updates (WIN-20)
 			updatesLost: error => {
