@@ -8,8 +8,7 @@
 
 use std::cell::OnceCell;
 use std::collections::VecDeque;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -45,7 +44,7 @@ use super::startup_diagnostic::StartupDiagnostic;
 use super::state::{Kept, StateTracker, UnknownHold, Viewing, keep};
 use super::terminal::{
     CheckedInput, DeliveryInput, InputWrite, MAX_READ_BYTES, ProbeKey, Terminal, TerminalEvent,
-    TerminalWait, WriteFenceAction,
+    TerminalWait,
 };
 use super::typist::{
     BoxWrites, DeliveryWrite, InputObservation, MessageTyping, Modes, Typing, Typist,
@@ -94,22 +93,6 @@ fn publish_delay() -> Duration {
 
 fn log(level: &str, message: &str) {
     facade_base::log::write("daemon", level, message);
-}
-
-fn update_write_fence(typist: &mut Typist, action: WriteFenceAction) -> io::Result<bool> {
-    match action {
-        WriteFenceAction::Prepare {
-            offset,
-            count,
-            erase,
-        } => typist
-            .before_actor_write(offset, count, erase)
-            .ok_or_else(|| io::Error::other("could not save paste cleanup before writing")),
-        WriteFenceAction::CancelUnissuedErase => {
-            typist.cancel_unissued_erase();
-            Ok(false)
-        }
-    }
 }
 
 /// What the actor shares with the agent's handles.
@@ -243,7 +226,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         captures,
         launch_command,
         undrawn: None,
-        recovered_empty: false,
         process: info.process,
         exit: info.exit.clone(),
         exit_sent: false,
@@ -266,7 +248,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         input_drawn_at: None,
         delivery_frames: DeliveryFrames::default(),
         redraw_nudge: None,
-        cleanup_frame_after_drain: false,
         catch_up_at: None,
         publish_at: None,
         typist_at: None,
@@ -591,8 +572,6 @@ struct Actor {
     launch_command: Option<String>,
     /// Why the screen may not show the CLI's input yet; cleared once the CLI writes.
     undrawn: Option<&'static str>,
-    /// The live drain at takeover already showed an empty box. It can only finish cleanup.
-    recovered_empty: bool,
     /// The process state viewers' snapshots carry.
     process: ProcessState,
     exit: Option<ProcessExit>,
@@ -626,8 +605,6 @@ struct Actor {
     input_drawn_at: Option<Instant>,
     delivery_frames: DeliveryFrames,
     redraw_nudge: Option<RedrawNudge>,
-    /// A recovered cleanup observes paint only after the output already readable has been read.
-    cleanup_frame_after_drain: bool,
     catch_up_at: Option<Instant>,
     publish_at: Option<Instant>,
     typist_at: Option<Instant>,
@@ -648,47 +625,6 @@ struct Actor {
 enum RedrawNudge {
     /// Ends when the CLI writes, or at its deadline if it has one.
     Restart(Option<Instant>),
-    RecoveredCleanup,
-}
-
-/// The last size requested for this paste's redraw. A paused CLI could remember any size that
-/// reached its terminal, including one the prior daemon never observed it draw at.
-#[derive(serde::Deserialize, serde::Serialize)]
-struct CleanupResize {
-    paste: u64,
-    size: (u16, u16),
-}
-
-impl CleanupResize {
-    fn reserve(path: &Path, paste: u64, requested: (u16, u16)) -> io::Result<Option<(u16, u16)>> {
-        let previous = match std::fs::read(path) {
-            Ok(bytes) => Some(serde_json::from_slice::<Self>(&bytes).map_err(io::Error::other)?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        let (cols, rows) = previous
-            .filter(|last| last.paste == paste)
-            .map_or(requested, |last| {
-                (requested.0.min(last.size.0), requested.1.min(last.size.1))
-            });
-        // Descend through distinct sizes so a CLI that missed one or more resizes still sees a
-        // change. Prefer moving its bottom-aligned composer by a row.
-        let size = if rows > 1 {
-            (cols, rows - 1)
-        } else if cols > 1 {
-            (cols - 1, requested.1)
-        } else {
-            return Ok(None);
-        };
-        let temporary = path.with_extension("next");
-        let output = facade_base::files::create_private_file(&temporary)?;
-        serde_json::to_writer(&output, &Self { paste, size }).map_err(io::Error::other)?;
-        output.sync_all()?;
-        drop(output);
-        std::fs::rename(temporary, path)?;
-        facade_base::files::sync_folder(path.parent().expect("an agent screen folder"))?;
-        Ok(Some(size))
-    }
 }
 
 struct PendingDelivery {
@@ -710,7 +646,6 @@ impl PendingDelivery {
             deadline: self.deadline,
             pastes: matches!(self.kind, DeliveryWrite::Paste),
             protects_draft,
-            framed: !matches!(self.kind, DeliveryWrite::Erase { .. }),
         }
     }
 }
@@ -868,7 +803,7 @@ impl Actor {
                 _ = sleep_until(reply_at), if reply_at.is_some() => self.finish_escape(Instant::now()),
                 // TERM-48. An eligible checkpoint can proceed while the PTY stays readable.
                 slot = admission, if waiting => self.screen_mut().admit_checkpoint(slot),
-                event = self.terminal.ready_with_input(wait, input, |action| update_write_fence(&mut self.typist, action)) => self.take_terminal(event),
+                event = self.terminal.ready_with_input(wait, input) => self.take_terminal(event),
                 Ok(()) = self.links.tools_connections.changed() => {
                     self.state_changed = true;
                 }
@@ -1032,20 +967,11 @@ impl Actor {
             return;
         }
         let (cols, rows) = self.size();
-        let input_rule = self.input_rule;
         if self.input_gate.needs_recovery_redraw() {
             // Keep replayed paint and any frame already open on the earlier side of the boundary.
             self.screen_mut().mark_pending_frame_earlier();
         }
-        self.screen_mut().observe_paint(input_rule.is_some());
-        self.recovered_empty = self.read_unread_output()
-            && input_rule.is_some_and(|rule| {
-                facade_rules::read_box_after_paint(rule, self.screen().screen())
-                    .info
-                    .state
-                    == InputState::Usable
-            });
-        self.screen_mut().observe_paint(false);
+        self.read_unread_output();
         // Its output may have changed the title since clients took their snapshots.
         self.publish();
         // The replayed composer may have crossed the handover without a complete live frame.
@@ -1473,23 +1399,6 @@ impl Actor {
                 draft,
             } => {
                 self.typist.finish_paste(messages, previous_text, draft);
-                let recovered_empty = std::mem::take(&mut self.recovered_empty);
-                if self.typist.awaiting_cleanup_frame() {
-                    self.observe_cleanup_frame(self.typist.recovering_cleanup());
-                    if recovered_empty
-                        && self.drain_cleanup_output()
-                        && self.input_rule.is_some_and(|rule| {
-                            facade_rules::read_box(rule, &self.screen().screen().view())
-                                .info
-                                .state
-                                == InputState::Usable
-                        })
-                        && self.typist.finish_recovered_cleanup()
-                    {
-                        self.undrawn = None;
-                        self.screen_mut().observe_paint(false);
-                    }
-                }
             }
             Input::Raw(_) => {}
         }
@@ -1705,15 +1614,8 @@ impl Actor {
                     self.input_drawn_at = None;
                     self.screen_mut().mark_pending_frame_earlier();
                 }
-                let length = if matches!(pending.kind, DeliveryWrite::Erase { .. }) {
-                    self.terminal.issued_length(offset, wrote)
-                } else {
-                    pending.write.len()
-                };
-                self.typist.delivery_issued(pending.kind, offset, length);
-                if matches!(pending.kind, DeliveryWrite::Erase { .. }) {
-                    self.end_cleanup_nudge();
-                }
+                self.typist
+                    .delivery_issued(pending.kind, offset, pending.write.len());
                 if wrote {
                     self.wrote_input();
                 }
@@ -1773,9 +1675,7 @@ impl Actor {
         {
             self.readiness.tool_write_arrived(at);
         }
-        self.typist.wrote(written);
         self.finish_composer_edit();
-        self.typist.note_erasure_write(written);
         self.links.room.notify_waiters();
         if self.typist.busy() {
             self.type_next();
@@ -1832,9 +1732,7 @@ impl Actor {
             submission.cleared_at = None;
             submission.confirmed_at = None;
         }
-        if self.terminal.read_starts_at_cleanup()
-            || (self.terminal.read_starts_at_paste() && self.typist.watches_paste_paint())
-        {
+        if self.terminal.read_starts_at_paste() && self.typist.watches_paste_paint() {
             self.screen_mut().observe_paint(true);
         }
         if self.terminal.read_starts_after_write()
@@ -2042,20 +1940,6 @@ impl Actor {
         self.follow_enter();
     }
 
-    /// Uses the latest available frame for cleanup, including output in later reads of this
-    /// already available prefix. A full log or the drain bound withholds authorization.
-    fn drain_cleanup_output(&mut self) -> bool {
-        let mut read = 0;
-        while read < MAX_DRAIN_BYTES && !self.screen().is_full() {
-            let Some(bytes) = self.terminal.read_now() else {
-                return self.terminal.is_open();
-            };
-            read += bytes;
-            self.apply_output();
-        }
-        false
-    }
-
     /// Applies reports and complete frames in the order the CLI emitted them.
     fn feed_cli_output(&mut self, output: &[u8]) -> (ParsedOutput, bool) {
         let (rule, ended) = (self.input_rule, self.ended());
@@ -2105,11 +1989,8 @@ impl Actor {
                         observe_delivery_interaction(typist, submitting, terminal, start);
                     }
                     interrupt_submissions(typist, submitting, terminal, evidence);
-                } else if was_waiting {
-                    if sync_open {
-                        gate.withdrew_in_sync();
-                    }
-                    disown_unproven_erase(typist, terminal, report_start);
+                } else if was_waiting && sync_open {
+                    gate.withdrew_in_sync();
                 }
             }
             InputEvent::TimedOutUpdateClosed(screen, writes) => {
@@ -2118,7 +1999,7 @@ impl Actor {
                     && typist.can_keep_probe_restore_frame()
                     && state.native_wait().is_none()
                 {
-                    let reading = read_box(rule, ended, None, screen, untouched, false);
+                    let reading = read_box(rule, ended, None, screen, untouched);
                     if reading.frame_writes(screen, writes) == CursorRowWrites::Current {
                         // MSG-32. The CLI closed a frame the viewer already showed at timeout.
                         // It can supply an ordinary reading, without the synchronized shortcut.
@@ -2131,7 +2012,7 @@ impl Actor {
                     && !gate.blocks_delivery()
                     && typist.awaiting_submission_confirmation()
                 {
-                    let reading = read_box(rule, ended, None, screen, untouched, false);
+                    let reading = read_box(rule, ended, None, screen, untouched);
                     // Empty as `observe` reads it: a native submission hint, or a probed hint.
                     let empty = typist.delivery_frame_state(&typist.recall(reading.clone()));
                     if empty == InputState::Usable
@@ -2151,7 +2032,7 @@ impl Actor {
                     && typist.awaiting_submission_confirmation()
                     && writes == CursorRowWrites::Current
                 {
-                    let reading = read_box(rule, ended, None, screen, false, false);
+                    let reading = read_box(rule, ended, None, screen, false);
                     if reading.cursor_inferred && reading.info.state == InputState::Usable {
                         delivery.observe(reading, position, before_edit, typist);
                     }
@@ -2234,7 +2115,7 @@ impl Actor {
                     && (input_written || complete)
                 {
                     let probe_reading = if untouched && input_written {
-                        read_box(rule, ended, None, screen, true, false)
+                        read_box(rule, ended, None, screen, true)
                     } else {
                         reading.clone()
                     };
@@ -2288,7 +2169,7 @@ impl Actor {
                 } else if input_written {
                     if observes_delivery {
                         let reading = if untouched {
-                            read_box(rule, ended, None, screen, true, false)
+                            read_box(rule, ended, None, screen, true)
                         } else {
                             reading
                         };
@@ -2581,44 +2462,9 @@ impl Actor {
         }
     }
 
-    fn end_cleanup_nudge(&mut self) {
-        if matches!(self.redraw_nudge, Some(RedrawNudge::RecoveredCleanup)) {
-            self.end_nudge();
-        }
-    }
-
-    /// A cleanup carried through restart needs a whole redraw. Its observation opens only after
-    /// the output already readable is read, so a frame drawn before cannot pass for the redraw;
-    /// reading stopped by its bound or a full log leaves it closed until a later step. Keep the
-    /// changed size until cleanup advances so a busy CLI cannot miss both resize events between
-    /// its draws.
-    fn observe_cleanup_frame(&mut self, recovered: bool) {
-        self.cleanup_frame_after_drain = recovered && !self.drain_cleanup_output();
-        if self.cleanup_frame_after_drain {
-            self.screen_mut().observe_paint(false);
-            return;
-        }
-        if recovered && let Some(paste) = self.typist.delivery_batch() {
-            let path = self.facts.with_file_name("cleanup-resize");
-            let requested = self.size();
-            match crate::blocking_in_place(|| CleanupResize::reserve(&path, paste, requested)) {
-                Ok(Some((cols, rows))) => {
-                    self.terminal.set_size(cols, rows);
-                    self.redraw_nudge = Some(RedrawNudge::RecoveredCleanup);
-                }
-                Ok(None) => {}
-                Err(error) => log(
-                    "warn",
-                    &format!("#{} could not reserve a cleanup resize: {error}", self.id),
-                ),
-            }
-        }
-        self.screen_mut().observe_paint(true);
-    }
-
     /// Reads what a recovered CLI wrote while no daemon read it, so that the redraw the nudge asks
     /// for comes after it. No viewer is attached yet.
-    fn read_unread_output(&mut self) -> bool {
+    fn read_unread_output(&mut self) {
         let mut read = 0;
         while read < MAX_DRAIN_BYTES && !self.screen().is_full() {
             let Some(n) = self.terminal.read_now() else {
@@ -2630,7 +2476,6 @@ impl Actor {
             self.take_parsed(fed);
             self.screen_mut().checkpoint_if_due();
         }
-        read != 0
     }
 
     /// Reads the last output into the screen before removal, and ends an open synchronized update.
@@ -2795,7 +2640,6 @@ impl Actor {
             self.undrawn,
             self.screen().screen(),
             untouched_input,
-            false,
         )
     }
 
@@ -2835,22 +2679,6 @@ impl Actor {
         let now = Instant::now();
         self.finish_escape(now);
         self.end_unshown_composer_edit(now);
-        let expired_recovered = self.typist.expired_recovered_draft(now);
-        let cleanup_frame = expired_recovered || self.typist.awaiting_cleanup_frame();
-        let deferred = std::mem::take(&mut self.cleanup_frame_after_drain);
-        // Both cases are recoveries: only a recovered cleanup defers its observation, and an
-        // expired draft here is a recovered one.
-        if cleanup_frame
-            && (deferred
-                || (expired_recovered
-                    && !matches!(self.redraw_nudge, Some(RedrawNudge::RecoveredCleanup))))
-        {
-            self.observe_cleanup_frame(true);
-        }
-        let caught_up = !cleanup_frame
-            || (!self.cleanup_frame_after_drain
-                && self.drain_cleanup_output()
-                && self.terminal.cleanup_output_seen());
         let previous = self.pending_delivery.take();
         let screen = self
             .screen
@@ -2877,25 +2705,11 @@ impl Actor {
         let pasting = self.typist.pasting();
         let (rule, ended) = (self.input_rule, self.ended());
         let undrawn = self.undrawn;
-        let cleanup_undrawn = if caught_up {
-            undrawn
-        } else {
-            Some("the cleanup frame may have more terminal output")
-        };
         let untouched_input = self.untouched_input;
         // The screen stays as it is during a step: it is read once, where the step needs it.
         let reading = OnceCell::new();
         let read_screen = || {
-            let read = || {
-                read_box(
-                    rule,
-                    ended,
-                    undrawn,
-                    screen.screen(),
-                    untouched_input,
-                    false,
-                )
-            };
+            let read = || read_box(rule, ended, undrawn, screen.screen(), untouched_input);
             reading.get_or_init(read).clone()
         };
         // With a paste in the input, what that shows may be the paste alone.
@@ -2952,7 +2766,6 @@ impl Actor {
         let writes = if classifying {
             BoxWrites::AwaitingEscape
         } else if frame_incomplete
-            || self.erase_waits_for_edit()
             || screen.is_full()
             || start_first
             || held_first
@@ -3009,14 +2822,11 @@ impl Actor {
         let empty_after_write = self.delivery_frames.confirmed_empty_at;
         let disclosure_rule = rule.filter(|_| !ended && undrawn.is_none());
         let observe = || {
-            let current = if cleanup_frame {
-                read_box(rule, ended, cleanup_undrawn, screen.screen(), false, true)
-            } else {
-                let live = read_screen();
-                self.delivery_frames
-                    .read_disclosure(disclosure_rule, screen.screen(), &live)
-                    .map_or(live, |(reading, _)| reading)
-            };
+            let live = read_screen();
+            let current = self
+                .delivery_frames
+                .read_disclosure(disclosure_rule, screen.screen(), &live)
+                .map_or(live, |(reading, _)| reading);
             InputObservation {
                 after_write: !waits_for_frame
                     && self.delivery_frames.drawn.as_ref() == Some(&current),
@@ -3055,35 +2865,19 @@ impl Actor {
                     .observe_probe_from(queued + 1, ProbeKey::Space);
             }
         }
-        let still_observing = self.typist.awaiting_cleanup_frame();
-        if !cleanup_frame && still_observing {
-            self.observe_cleanup_frame(self.typist.recovering_cleanup());
-        } else if cleanup_frame && !still_observing {
-            self.screen_mut().observe_paint(false);
-            self.terminal.stop_observing_cleanup();
-        }
-        if !still_observing {
-            self.end_cleanup_nudge();
-        }
         if let Some(deadline) = step.tool_start_deadline {
             self.pending_tool_write = Some(PendingToolWrite {
                 write: step.write,
                 deadline,
                 read_through: None,
             });
-        } else if let Some(mut kind) = step.delivery {
-            let previous = previous.filter(|previous| {
-                previous.matches(kind)
-                    && (!matches!(kind, DeliveryWrite::Erase { .. }) || now < previous.deadline)
-            });
-            let mut deadline = self.typist.delivery_deadline(kind);
+        } else if let Some(kind) = step.delivery {
+            let previous = previous.filter(|previous| previous.matches(kind));
+            let mut deadline = self.typist.delivery_deadline();
             let read_through = previous.and_then(|previous| {
                 deadline = deadline.min(previous.deadline);
                 previous.read_through
             });
-            if let DeliveryWrite::Erase { until, .. } = &mut kind {
-                *until = deadline;
-            }
             self.pending_delivery = Some(PendingDelivery {
                 kind,
                 write: step.write,
@@ -3093,9 +2887,7 @@ impl Actor {
         } else {
             self.write_external_input(&step.write, step.composer, InputWrite::Composer);
             if !self.typist.occupies_input() {
-                if !still_observing {
-                    self.screen_mut().observe_paint(false);
-                }
+                self.screen_mut().observe_paint(false);
                 self.terminal.stop_observing_delivery();
                 self.terminal.clear_original_draft();
                 self.delivery_frames = DeliveryFrames::default();
@@ -3137,7 +2929,6 @@ impl Actor {
             && !self.quiet
             && !self.terminal.delivery_output_pending()
             && !self.input_gate.blocks_delivery()
-            && !self.erase_waits_for_edit()
             && !self.delivery_waits_for_person(Instant::now())
             && !self.readiness.readies_tools()
             && self.start_prompt_bytes.is_none()
@@ -3176,10 +2967,6 @@ impl Actor {
             reading.draft.as_deref(),
             !self.input_gate.blocks_delivery() && !self.state.works(),
         )
-    }
-
-    fn erase_waits_for_edit(&self) -> bool {
-        self.typist.follows_erase() && self.terminal.draft_edit_is_pending()
     }
 
     /// What the typist submitted is said to the agent, and an Enter it typed asks the CLI to do
@@ -3384,9 +3171,6 @@ impl Actor {
     /// sequence, the person's Enter, the run's start keys, a hint probe or a message that goes into
     /// the input.
     fn waits(&self, came: Instant, next: &Input) -> bool {
-        if self.terminal.erasure_under_way() {
-            return true;
-        }
         // A quiet agent holds nothing back, as the next daemon has none of it.
         if self.quiet {
             return false;
@@ -3527,29 +3311,13 @@ impl Actor {
 
     /// Keeps the person's keys in their queue until a saved draft observation is revoked.
     fn release_draft_evidence(&mut self) -> bool {
-        let menu = self.delivery_blocked();
-        let observing_paint = self.typist.awaiting_cleanup_frame();
-        let released = if menu {
+        // A menu takes the keys in the input's place, so the paste stays the typist's.
+        let released = if self.delivery_blocked() {
             self.typist.revoke_paste_observation()
         } else {
             self.typist.forget_paste_draft()
         };
         if released {
-            if observing_paint && !menu {
-                self.screen_mut().observe_paint(false);
-                self.terminal.stop_observing_cleanup();
-            }
-            // MSG-37. A cleanup the person's keys revoked no longer owns the draft: its offered
-            // erase must not follow their keys into the input.
-            if !self.typist.occupies_input()
-                && self
-                    .pending_delivery
-                    .as_ref()
-                    .is_some_and(|pending| matches!(pending.kind, DeliveryWrite::Erase { .. }))
-            {
-                self.pending_delivery = None;
-            }
-            self.end_cleanup_nudge();
             return true;
         }
         let retry = Instant::now() + ENTER_READ_AGAIN;
@@ -3727,10 +3495,6 @@ impl Actor {
         if let Some(KeyOffset::Packet(at)) = partial {
             self.terminal.watch_draft_edit(first + at as u64, true);
         }
-        if self.erase_waits_for_edit() {
-            self.pending_delivery
-                .take_if(|intent| matches!(intent.kind, DeliveryWrite::Erase { .. }));
-        }
     }
 
     fn observe_person_keys(&mut self, edits_input: bool, starts_escape: bool) {
@@ -3738,7 +3502,7 @@ impl Actor {
         if reading.info.state == InputState::Interaction {
             // A menu or question of the CLI's own takes the keys in the input's place.
             self.person.sees(&reading);
-        } else if !(self.typist.follows_erase() && self.input_gate.blocked()) {
+        } else {
             self.escape_may_edit |= starts_escape;
             if edits_input {
                 self.note_input_edited();
@@ -4437,12 +4201,6 @@ fn observe_gate_frame(
         interrupt_submissions(typist, submitting, terminal, redrawn.then_some(read_start));
         return;
     }
-    if input_was_written
-        && native_wait.is_none()
-        && matches!(state, InputState::Usable | InputState::Draft)
-    {
-        disown_unproven_erase(typist, terminal, Some(read_start));
-    }
     let ordinary_frame = if needs_redraw {
         frame_closed && frame_follows_write && redrawn
     } else {
@@ -4474,14 +4232,6 @@ fn observe_delivery_interaction(
     );
 }
 
-fn disown_unproven_erase(typist: &mut Typist, terminal: &Terminal, evidence: Option<u64>) {
-    if typist.follows_erase()
-        && evidence.is_some_and(|start| terminal.output_follows_draft_edit(start))
-    {
-        typist.input_edited();
-    }
-}
-
 /// Reads a CLI's input and whether the frame printed its menu. Unknown without a rule, once the run
 /// `ended`, or while the screen may not show its input yet, `undrawn` saying why.
 fn read_box(
@@ -4490,7 +4240,6 @@ fn read_box(
     undrawn: Option<&str>,
     screen: &facade_screen::Screen,
     untouched_input: bool,
-    cleanup_frame: bool,
 ) -> BoxReading {
     let unknown = |evidence: &str, rule: Option<&InputRule>| {
         BoxReading::new(
@@ -4510,7 +4259,6 @@ fn read_box(
         ),
         (Some(rule), _) if ended => unknown("the agent ended", Some(rule)),
         (Some(rule), Some(why)) => unknown(why, Some(rule)),
-        (Some(rule), None) if cleanup_frame => facade_rules::read_box_after_paint(rule, screen),
         (Some(rule), None) if screen.observes_paint() => {
             facade_rules::read_box_for_screen(rule, screen, untouched_input)
         }
@@ -4530,7 +4278,7 @@ fn read_gate_box(
     if check_composer && let (Some(rule), false, None) = (rule, ended, undrawn) {
         return facade_rules::read_box_with_redraw(rule, screen, false);
     }
-    let reading = read_box(rule, ended, undrawn, screen, false, false);
+    let reading = read_box(rule, ended, undrawn, screen, false);
     if reading.info.state == InputState::Interaction
         && let Some(rule) = rule
     {
@@ -4915,10 +4663,10 @@ mod tests {
         blocked.await.unwrap();
     }
 
-    /// MSG-36, MSG-37: both Enters add a blank row. The erase includes both breaks and the next
-    /// message gets the empty composer.
+    /// MSG-36, MSG-37: both Enters add a blank row. The message stays in the composer, and the next
+    /// one waits there until the composer is empty.
     #[tokio::test(start_paused = true)]
-    async fn muse_retries_once_and_clears_both_added_blank_rows() {
+    async fn muse_retries_once_and_leaves_both_added_blank_rows() {
         // The PTY uses the real clock. Hold Tokio's clock until the test advances it.
         let (keep_clock, clock) = std::sync::mpsc::channel::<()>();
         let blocked = tokio::task::spawn_blocking(move || {
@@ -4969,14 +4717,7 @@ mod tests {
 
         tokio::time::advance(deadline - Instant::now()).await;
         actor.type_next();
-        let erase = actor
-            .pending_delivery
-            .as_ref()
-            .expect("the draft is erasable");
-        assert!(matches!(erase.kind, DeliveryWrite::Erase { .. }));
-        assert_eq!(erase.write.len(), 145);
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &[0x7f; 145]);
+        assert!(actor.pending_delivery.is_none(), "no Backspace goes");
         assert!(matches!(
             first.borrow().as_ref(),
             Some(Settled::Kept(message))
@@ -4989,13 +4730,11 @@ mod tests {
             &messages,
             Instant::now() + Duration::from_secs(5),
         );
-        // The first Backspace restores the recorded frame with a single blank row.
-        replay_muse_output(&mut actor, &mut cli, &frames[123..124]).await;
-        replay_muse_output(&mut actor, &mut cli, &frames[153..]).await;
-        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("📨"));
+        actor.type_next();
         assert!(actor.pending_delivery.is_none() && next.borrow().is_none());
-        // The next Backspace removes the two display cells of the envelope.
-        read_output(&mut actor, &mut cli, b"\x1b[5;3H  \x1b[5;3H").await;
+        // The person empties the composer.
+        let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
+        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         issue_delivery(&mut actor).await;
         expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
@@ -5451,118 +5190,6 @@ mod tests {
         );
     }
 
-    /// MSG-37. Grok Build swallows all three Enters and draws nothing, the deadline offers the
-    /// erase, and the person presses Backspace before that erase reaches the terminal. The
-    /// cleanup is revoked with its offer: only the person's key reaches the CLI, their text keeps
-    /// all but that key, and nothing panics.
-    #[tokio::test]
-    async fn a_persons_key_revokes_an_offered_erase_of_an_undrawn_grok_draft() {
-        let home = crate::test_folder::TestFolder::new("grok-person-revokes-undrawn-erase");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_sized(&home, &messages, "grok", 120, 40).await;
-        let rule = "─".repeat(114);
-        let lower = format!("  ╰{} Grok 4.7 ─╯", "─".repeat(103));
-        let row = |text: &str| {
-            format!(
-                "\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H",
-                7 + text.len()
-            )
-        };
-        let empty = format!(
-            "\x1b[35;1H  ╭{rule}╮{}\x1b[37;1H{lower}\x1b[39;1H  Shift+Tab:mode  │  \
-             Ctrl+x:shortcuts{}",
-            row(""),
-            row("")
-        );
-        read_output(&mut actor, &mut cli, synchronized(&empty).as_bytes()).await;
-        let advance = |ms| async move {
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_millis(ms)).await;
-            tokio::time::resume();
-        };
-
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(5),
-        );
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
-        read_output(
-            &mut actor,
-            &mut cli,
-            synchronized(&row("a message")).as_bytes(),
-        )
-        .await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-        advance(81).await;
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-        // The CLI draws nothing after any Enter: each retry goes over the undrawn draft.
-        for _ in 0..2 {
-            advance(1_001).await;
-            actor.type_next();
-            assert!(matches!(
-                actor.pending_delivery.as_ref().map(|offer| offer.kind),
-                Some(DeliveryWrite::Submit)
-            ));
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, b"\r");
-        }
-        advance(5_000).await;
-        actor.type_next();
-        assert!(matches!(
-            actor.pending_delivery.as_ref().map(|offer| offer.kind),
-            Some(DeliveryWrite::Erase { .. })
-        ));
-        let written = actor.terminal.written();
-
-        // The person's Backspace comes before the offered erase is issued.
-        actor
-            .take_input(Input::Raw(b"\x7f".to_vec()), actor.run)
-            .unwrap();
-        assert!(
-            actor.pending_delivery.is_none(),
-            "the revoked cleanup withdraws its erase"
-        );
-        write_input(&mut actor).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-        expect_cli_input(&mut cli, b"\x7f");
-        assert_eq!(
-            actor.terminal.written(),
-            written + 1,
-            "(1) only the person's key was written"
-        );
-        read_output(
-            &mut actor,
-            &mut cli,
-            synchronized(&row("a messag")).as_bytes(),
-        )
-        .await;
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(
-            actor.terminal.written(),
-            written + 1,
-            "(1) no Backspace of Facade's"
-        );
-        assert_eq!(
-            actor.read_screen_input().draft.as_deref(),
-            Some("a messag"),
-            "(2) the person's text lost only their own key"
-        );
-        let Some(Settled::Kept(message)) = settled.borrow().clone() else {
-            panic!("the message is settled");
-        };
-        assert_eq!(
-            message.delivery.reason,
-            Some(DeliveryFailure::SubmissionUnconfirmed)
-        );
-        // (3) Reaching here: the actor did not panic over the withdrawn erase.
-    }
-
     #[tokio::test]
     async fn opencode_shell_mode_holds_delivery_until_chat_returns() {
         let home = crate::test_folder::TestFolder::new("opencode-shell-interaction");
@@ -5675,290 +5302,6 @@ mod tests {
         (actor, cli)
     }
 
-    #[tokio::test]
-    async fn a_persons_key_sees_the_requested_size_after_recovered_cleanup_is_revoked() {
-        use crate::store::{CleanupProgress, DraftProof};
-
-        let home = crate::test_folder::TestFolder::new("actor-recovered-resize-person-key");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let original = cli.size();
-        let text = "a message";
-        draw_input(&mut actor, text);
-
-        let mut pending = message(0, "a1");
-        pending.text = text.into();
-        pending.delivery.deadline = Some(facade_base::time::iso_now());
-        let (kept, _) = post_new(&messages, pending);
-        let number = crate::messages::number(&kept);
-        let deliveries = messages.delivery_handle();
-        assert_eq!(deliveries.begin_paste(&[number], None), Some(vec![number]));
-        let mut proof = DraftProof::observed([7; 32]);
-        assert!(deliveries.observe_paste(number, &proof.digest));
-        proof.cleanup = Some(CleanupProgress::default());
-        assert!(deliveries.record_cleanup(number, proof));
-        let typing = MessageTyping::new(
-            text.into(),
-            number,
-            Instant::now() - Duration::from_secs(1),
-            Submission {
-                text: text.into(),
-                sender: Sender::person(),
-            },
-        );
-        let run = actor.run;
-        actor
-            .take_input(
-                Input::BegunPaste {
-                    messages: vec![typing],
-                    previous_text: None,
-                    draft: Some(proof),
-                },
-                run,
-            )
-            .unwrap();
-        assert!(actor.typist.awaiting_cleanup_frame());
-        assert_eq!(cli.size(), (original.0, original.1 - 1));
-
-        actor.take_input(Input::Raw(b"x".to_vec()), run).unwrap();
-        assert!(!actor.typist.awaiting_cleanup_frame());
-        assert!(!actor.typist.reads_input());
-        assert_eq!(
-            cli.size(),
-            original,
-            "restore the size before writing the key"
-        );
-        assert_eq!(actor.terminal.queued(), 1);
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Wrote));
-        actor.take_terminal(event);
-        expect_cli_input(&mut cli, b"x");
-        assert_eq!(cli.size(), original);
-    }
-
-    #[tokio::test]
-    async fn an_expired_recovered_draft_needs_paint_before_its_first_erase() {
-        let before = crate::test_folder::TestFolder::new("actor-recovery-first-paste");
-        let after = crate::test_folder::TestFolder::new("actor-recovery-first-fresh-erase");
-        let (messages, _) = messages();
-        let (mut first, mut cli, _) = pending_paste_in(&before, &messages).await;
-        issue_delivery(&mut first).await;
-        let draft = plain_claude_frame("a message ", "");
-        read_output(&mut first, &mut cli, draft.as_bytes()).await;
-        let proof = messages
-            .paste_messages(1)
-            .unwrap()
-            .draft
-            .expect("saved draft");
-        assert!(proof.cleanup.is_none());
-        drop(first);
-
-        let (mut recovered, mut cli) = test_actor(&after, &messages).await;
-        draw_input(&mut recovered, "a message ");
-        let text = "a message";
-        let typing = MessageTyping::new(
-            text.into(),
-            1,
-            Instant::now() - Duration::from_secs(1),
-            Submission {
-                text: text.into(),
-                sender: Sender::person(),
-            },
-        );
-        recovered
-            .take_input(
-                Input::BegunPaste {
-                    messages: vec![typing],
-                    previous_text: None,
-                    draft: Some(proof),
-                },
-                recovered.run,
-            )
-            .unwrap();
-        assert!(recovered.pending_delivery.is_none());
-        // The console can restore the old cursor without painting the composer.
-        read_output(&mut recovered, &mut cli, b"\x1b[3;13H").await;
-        assert!(recovered.pending_delivery.is_none());
-
-        read_output(&mut recovered, &mut cli, draft.as_bytes()).await;
-        assert!(matches!(
-            recovered.pending_delivery.as_ref().map(|write| write.kind),
-            Some(DeliveryWrite::Erase { .. })
-        ));
-    }
-
-    #[tokio::test]
-    async fn a_frame_left_unread_when_recovered_cleanup_begins_is_no_cleanup_evidence() {
-        use super::super::screen::{Checkpoint, ScreenLog};
-        use crate::store::CleanupProgress;
-        use tokio::sync::oneshot;
-
-        // A planned cleanup begins with the paste; an expired draft begins on the typist's step.
-        for planned in [true, false] {
-            let before = crate::test_folder::TestFolder::new("actor-unread-cleanup-paste");
-            let after = crate::test_folder::TestFolder::new("actor-unread-cleanup-recovery");
-            let (messages, _) = messages();
-            let (mut first, mut cli, _) = pending_paste_in(&before, &messages).await;
-            issue_delivery(&mut first).await;
-            let draft = plain_claude_frame("a message ", "");
-            read_output(&mut first, &mut cli, draft.as_bytes()).await;
-            let mut proof = messages
-                .paste_messages(1)
-                .unwrap()
-                .draft
-                .expect("saved draft");
-            drop(first);
-            if planned {
-                proof.cleanup = Some(CleanupProgress::default());
-                assert!(messages.delivery_handle().record_cleanup(1, proof));
-            }
-
-            let (mut recovered, mut cli) = test_actor(&after, &messages).await;
-            let size = cli.size();
-            // The restored screen shows the draft, and its full log waits for a checkpoint.
-            let mut screen = facade_screen::Screen::new(80, 24, super::super::SCROLLBACK_ROWS);
-            screen.feed(draft.as_bytes());
-            let folder = after.join("screen");
-            let (release, released) = oneshot::channel();
-            let mut log = ScreenLog::create(folder.clone(), "a1", Checkpoint::capture(&screen));
-            log.begin_stalled_checkpoint(Checkpoint::capture(&screen), released);
-            log.fill_to_the_cap();
-            recovered.screen = Some(LoggedScreen::recovered(folder, "a1", screen, Some(log)));
-            recovered.input_drawn_at = Some(Instant::now());
-            assert!(recovered.screen().is_full());
-            // The CLI drew this frame before the recovery, and no daemon has read it yet.
-            cli.write_output(draft.as_bytes()).unwrap();
-            recovered.terminal.wait_for_queued_output(draft.len()).await;
-
-            let text = "a message";
-            let typing = MessageTyping::new(
-                text.into(),
-                1,
-                Instant::now() - Duration::from_secs(1),
-                Submission {
-                    text: text.into(),
-                    sender: Sender::person(),
-                },
-            );
-            recovered
-                .take_input(
-                    Input::BegunPaste {
-                        messages: vec![typing],
-                        previous_text: None,
-                        draft: Some(proof),
-                    },
-                    recovered.run,
-                )
-                .unwrap();
-            assert!(recovered.pending_delivery.is_none());
-            // Until the old output is read, nothing asks for the redraw or watches paint.
-            assert_eq!(cli.size(), size, "planned: {planned}");
-            assert!(
-                !recovered.facts.with_file_name("cleanup-resize").exists(),
-                "planned: {planned}"
-            );
-            assert!(
-                !recovered.screen().screen().observes_paint(),
-                "planned: {planned}"
-            );
-
-            release.send(()).unwrap();
-            let written = recovered.screen_mut().checkpoint_written().await;
-            recovered.screen_mut().finish_checkpoint(written);
-            recovered.screen_mut().checkpoint_if_due();
-            assert!(!recovered.screen().is_full());
-            recovered.after_checkpoint();
-            assert_eq!(
-                recovered.terminal.output_position(),
-                draft.len() as u64,
-                "the old frame was read"
-            );
-            assert!(
-                recovered.pending_delivery.is_none(),
-                "a frame drawn before the observation is no cleanup evidence (planned: {planned})"
-            );
-            assert_eq!(
-                cli.size(),
-                (size.0, size.1 - 1),
-                "the redraw is asked for once the old output is read"
-            );
-            assert!(
-                recovered.facts.with_file_name("cleanup-resize").exists(),
-                "the redraw size is reserved where the deferral was checked (planned: {planned})"
-            );
-
-            read_output(&mut recovered, &mut cli, draft.as_bytes()).await;
-            assert!(
-                matches!(
-                    recovered.pending_delivery.as_ref().map(|write| write.kind),
-                    Some(DeliveryWrite::Erase { .. })
-                ),
-                "a frame drawn after the old output is read is (planned: {planned})"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn a_declined_erase_does_not_leave_a_durable_write_fence() {
-        for buffered_output in [true, false] {
-            let home = crate::test_folder::TestFolder::new("actor-declined-erase-fence");
-            let (messages, _) = messages();
-            let (mut actor, mut cli, _) = pending_paste_in(&home, &messages).await;
-            issue_delivery(&mut actor).await;
-            let draft = plain_claude_frame("a message ", "");
-            read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-
-            let due = actor.typist.draft_deadline().unwrap();
-            tokio::time::pause();
-            tokio::time::advance(due.saturating_duration_since(Instant::now())).await;
-            tokio::time::resume();
-            actor.type_next();
-            let erase = actor.pending_delivery.as_mut().expect("offered erase");
-            assert!(matches!(erase.kind, DeliveryWrite::Erase { .. }));
-            let written = actor.terminal.written();
-            let progress = || {
-                messages
-                    .paste_messages(1)
-                    .unwrap()
-                    .draft
-                    .unwrap()
-                    .cleanup
-                    .unwrap()
-            };
-            assert_eq!(progress().written, 0);
-            assert!(!progress().writing);
-
-            if buffered_output {
-                let title = b"\x1b]0;new title\x07";
-                cli.write_output(title).unwrap();
-                actor.terminal.wait_for_queued_output(title.len()).await;
-                let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-                assert!(matches!(event, TerminalEvent::Read));
-                actor.take_terminal(event);
-            } else {
-                // The platform checks its own clock, independent of the test's Tokio clock.
-                erase.deadline =
-                    Instant::from_std(std::time::Instant::now() - Duration::from_secs(1));
-                let wait = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite);
-                assert!(
-                    tokio::time::timeout(Duration::from_millis(20), wait)
-                        .await
-                        .is_err()
-                );
-            }
-
-            assert_eq!(actor.terminal.written(), written);
-            assert_eq!(progress().written, 0);
-            assert!(
-                !progress().writing,
-                "unissued erase, buffered_output={buffered_output}"
-            );
-            actor.type_next();
-            issue_delivery(&mut actor).await;
-            assert!(actor.terminal.written() > written);
-        }
-    }
-
     /// Sends a paste and queues a person's Enter over it. The test controls the order of
     /// terminal writes and frames so that a frame can reach the actor ahead of the Enter.
     async fn waiting_for_the_paste_frame(
@@ -6029,9 +5372,7 @@ mod tests {
             });
         tokio::time::timeout(
             Duration::from_secs(5),
-            actor.terminal.ready_with_input(wait, pending, |action| {
-                update_write_fence(&mut actor.typist, action)
-            }),
+            actor.terminal.ready_with_input(wait, pending),
         )
         .await
         .expect("terminal I/O")
@@ -6067,11 +5408,7 @@ mod tests {
         loop {
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::WriteOnly, |offset, count| {
-                        actor.typist.before_write(offset, count)
-                    }),
+                actor.terminal.ready(TerminalWait::WriteOnly),
             )
             .await
             .expect("the terminal takes the queued input");
@@ -6296,11 +5633,7 @@ mod tests {
         while actor.terminal.output_position() < end {
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::ReadAndWrite, |offset, count| {
-                        actor.typist.before_write(offset, count)
-                    }),
+                actor.terminal.ready(TerminalWait::ReadAndWrite),
             )
             .await
             .expect("buffered output can be read again");
@@ -7091,11 +6424,7 @@ mod tests {
             if before_first_read {
                 use std::future::{Future, poll_fn};
                 use std::task::Poll;
-                let mut read = std::pin::pin!(
-                    actor
-                        .terminal
-                        .ready(TerminalWait::ReadAndWrite, |_, _| true)
-                );
+                let mut read = std::pin::pin!(actor.terminal.ready(TerminalWait::ReadAndWrite));
                 poll_fn(|cx| {
                     assert!(
                         read.as_mut().poll(cx).is_pending(),
@@ -7112,9 +6441,7 @@ mod tests {
             }
             let read = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::ReadAndWrite, |_, _| true),
+                actor.terminal.ready(TerminalWait::ReadAndWrite),
             )
             .await
             .expect("the first PTY read returns the empty frame");
@@ -7543,13 +6870,12 @@ mod tests {
                 deadline,
                 pastes: false,
                 protects_draft: false,
-                framed: false,
             });
             let read = tokio::time::timeout(
                 Duration::from_secs(5),
                 actor
                     .terminal
-                    .ready_with_delivery(TerminalWait::ReadAndWrite, first_frame, |_| Ok(false)),
+                    .ready_with_delivery(TerminalWait::ReadAndWrite, first_frame),
             )
             .await
             .unwrap();
@@ -7662,15 +6988,12 @@ mod tests {
                 deadline,
                 pastes: false,
                 protects_draft: false,
-                framed: false,
             };
             let read = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor.terminal.ready_with_delivery(
-                    TerminalWait::ReadAndWrite,
-                    Some(first_frame),
-                    |_| Ok(false),
-                ),
+                actor
+                    .terminal
+                    .ready_with_delivery(TerminalWait::ReadAndWrite, Some(first_frame)),
             )
             .await
             .unwrap();
@@ -7681,10 +7004,7 @@ mod tests {
             actor.take_terminal(read);
             tokio::time::timeout(Duration::from_secs(5), async {
                 while actor.terminal.is_open() {
-                    let event = actor
-                        .terminal
-                        .ready(TerminalWait::ReadAndWrite, |_, _| true)
-                        .await;
+                    let event = actor.terminal.ready(TerminalWait::ReadAndWrite).await;
                     actor.take_terminal(event);
                 }
             })
@@ -7713,10 +7033,7 @@ mod tests {
         let empty = synchronized(&plain_claude_frame("", ""));
         cli.write_output(empty.as_bytes()).unwrap();
         assert!(matches!(
-            actor
-                .terminal
-                .ready(TerminalWait::ReadAndWrite, |_, _| true)
-                .await,
+            actor.terminal.ready(TerminalWait::ReadAndWrite).await,
             TerminalEvent::Read
         ));
         actor.apply_output();
@@ -7752,9 +7069,7 @@ mod tests {
             cli.write_output(empty.as_bytes()).unwrap();
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::ReadAndWrite, |_, _| true),
+                actor.terminal.ready(TerminalWait::ReadAndWrite),
             )
             .await
             .expect("read the CLI's empty composer");
@@ -7782,10 +7097,7 @@ mod tests {
             if close_peer {
                 tokio::time::timeout(Duration::from_secs(5), async {
                     while actor.terminal.is_open() {
-                        let event = actor
-                            .terminal
-                            .ready(TerminalWait::ReadAndWrite, |_, _| true)
-                            .await;
+                        let event = actor.terminal.ready(TerminalWait::ReadAndWrite).await;
                         actor.take_terminal(event);
                     }
                 })
@@ -7861,7 +7173,7 @@ mod tests {
         let mut screen = facade_screen::Screen::new(80, 24, 0);
         screen.feed(menu.as_bytes());
         assert_eq!(
-            read_box(actor.input_rule, false, None, &screen, false, false)
+            read_box(actor.input_rule, false, None, &screen, false)
                 .info
                 .state,
             InputState::Interaction
@@ -7906,7 +7218,7 @@ mod tests {
         screen.feed(draft.as_bytes());
         assert!(!screen.feed(menu.as_bytes()).cursor_row_cells_written);
         assert_eq!(
-            read_box(actor.input_rule, false, None, &screen, false, false)
+            read_box(actor.input_rule, false, None, &screen, false)
                 .info
                 .state,
             InputState::Interaction
@@ -7947,7 +7259,7 @@ mod tests {
         screen.feed(draft.as_bytes());
         assert!(!screen.feed(menu.as_bytes()).cursor_row_cells_written);
         assert_eq!(
-            read_box(actor.input_rule, false, None, &screen, false, false)
+            read_box(actor.input_rule, false, None, &screen, false)
                 .info
                 .state,
             InputState::Interaction
@@ -8219,9 +7531,7 @@ mod tests {
             cli.write_output(empty.as_bytes()).unwrap();
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::ReadAndWrite, |_, _| true),
+                actor.terminal.ready(TerminalWait::ReadAndWrite),
             )
             .await
             .expect("read the CLI's empty input");
@@ -8263,9 +7573,7 @@ mod tests {
         cli.write_output(empty.as_bytes()).unwrap();
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor
-                .terminal
-                .ready(TerminalWait::ReadAndWrite, |_, _| true),
+            actor.terminal.ready(TerminalWait::ReadAndWrite),
         )
         .await
         .expect("read the CLI's empty input");
@@ -8338,9 +7646,7 @@ mod tests {
             cli.write_output(empty.as_bytes()).unwrap();
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::ReadAndWrite, |_, _| true),
+                actor.terminal.ready(TerminalWait::ReadAndWrite),
             )
             .await
             .expect("read the CLI's empty input");
@@ -8367,10 +7673,7 @@ mod tests {
             if close_peer {
                 tokio::time::timeout(Duration::from_secs(5), async {
                     while actor.terminal.is_open() {
-                        let event = actor
-                            .terminal
-                            .ready(TerminalWait::ReadAndWrite, |_, _| true)
-                            .await;
+                        let event = actor.terminal.ready(TerminalWait::ReadAndWrite).await;
                         actor.take_terminal(event);
                     }
                 })
@@ -8401,9 +7704,7 @@ mod tests {
         cli.write_output(empty.as_bytes()).unwrap();
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor
-                .terminal
-                .ready(TerminalWait::ReadAndWrite, |_, _| true),
+            actor.terminal.ready(TerminalWait::ReadAndWrite),
         )
         .await
         .expect("read the candidate empty input");
@@ -8891,11 +8192,9 @@ mod tests {
         let pending = actor.pending_delivery.as_mut().unwrap();
         assert!(matches!(pending.kind, DeliveryWrite::Submit));
 
-        let without_reads = actor.terminal.ready_with_delivery(
-            TerminalWait::WriteOnly,
-            Some(pending.terminal_input(false)),
-            |_| Ok(false),
-        );
+        let without_reads = actor
+            .terminal
+            .ready_with_delivery(TerminalWait::WriteOnly, Some(pending.terminal_input(false)));
         assert!(
             tokio::time::timeout(Duration::from_millis(20), without_reads)
                 .await
@@ -9172,247 +8471,6 @@ mod tests {
         assert!(
             !was_delivered(&settled),
             "the native report only accounts for the earlier edit"
-        );
-    }
-
-    async fn short_erase_waiting_in_a_menu(home: &Path) -> (Actor, TestCli, usize) {
-        let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(home).await;
-        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
-        draw_input(&mut actor, "a message");
-        actor.type_next();
-        let due = actor
-            .typist
-            .draft_deadline()
-            .expect("the paste has a deadline");
-        tokio::time::pause();
-        tokio::time::advance(due.saturating_duration_since(Instant::now())).await;
-        tokio::time::resume();
-        actor.type_next();
-        let erase = actor
-            .pending_delivery
-            .as_mut()
-            .expect("the draft is offered for cleanup");
-        assert!(matches!(erase.kind, DeliveryWrite::Erase { .. }));
-        let remaining = erase.write.len() - 2;
-        assert!(remaining > 0);
-        let until = erase.deadline;
-        // The terminal accepted just the first two independent Backspaces.
-        erase.write.truncate(2);
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\x7f\x7f");
-
-        let mut wait = BLOCKED.to_vec();
-        wait.extend_from_slice(MENU.as_bytes());
-        read_output(&mut actor, &mut cli, &wait).await;
-        assert!(actor.input_gate.blocked());
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        tokio::time::pause();
-        tokio::time::advance(
-            until.saturating_duration_since(Instant::now()) + Duration::from_millis(1),
-        )
-        .await;
-        tokio::time::resume();
-        actor.type_next();
-        assert!(settled.borrow().is_some());
-        (actor, cli, remaining)
-    }
-
-    #[tokio::test]
-    async fn a_short_erase_tail_never_types_over_a_person_s_new_draft() {
-        let home = crate::test_folder::TestFolder::new("actor-short-erase-and-human-draft");
-        let (mut actor, mut cli, _) = short_erase_waiting_in_a_menu(&home).await;
-        // The CLI restores the old remainder, then takes the person's edit while reads are paused.
-        write_person_bytes(&mut actor, &mut cli, b"\r").await;
-        let restored = format!(
-            "{IDLE}\x1b[?25h{}",
-            synchronized(&plain_claude_frame("a messag", ""))
-        );
-        let restored_at = actor.terminal.output_position();
-        cli.write_output(restored.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(restored.len()).await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        write_person_bytes(&mut actor, &mut cli, b"\x15a m").await;
-        let human = synchronized(&plain_claude_frame("a m", ""));
-        cli.write_output(human.as_bytes()).unwrap();
-        let end = restored_at + (restored.len() + human.len()) as u64;
-        let readable = end.saturating_sub(actor.terminal.output_position()) as usize;
-        read_buffered_frames(&mut actor, readable).await;
-        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("a m"));
-
-        let written = actor.terminal.written();
-        if actor.pending_delivery.is_some() {
-            issue_delivery(&mut actor).await;
-        }
-        assert_eq!(
-            actor.terminal.written(),
-            written,
-            "cleanup must leave the person's draft alone"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_menu_only_edit_keeps_the_owned_erase_tail() {
-        let (report, terminator) = BLOCKED.split_at(BLOCKED.len() - 1);
-        for acknowledgement in [&[MENU.as_bytes()][..], &[BLOCKED], &[report, terminator]] {
-            let home = crate::test_folder::TestFolder::new("actor-short-erase-and-menu-edit");
-            let (mut actor, mut cli, remaining) = short_erase_waiting_in_a_menu(&home).await;
-            write_person_bytes(&mut actor, &mut cli, b"\x7f").await;
-            for output in acknowledgement {
-                read_output(&mut actor, &mut cli, output).await;
-            }
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            expect_restored_erase_tail(&mut actor, &mut cli, remaining).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_complete_menu_redraw_keeps_the_erase_tail_across_reads() {
-        let split = MENU.find("No, exit").unwrap() + "No".len();
-        for split in [MENU.len(), split] {
-            let home = crate::test_folder::TestFolder::new("actor-menu-redraw-across-reads");
-            let (mut actor, mut cli, remaining) = short_erase_waiting_in_a_menu(&home).await;
-            read_output(&mut actor, &mut cli, IDLE.as_bytes()).await;
-            write_person_bytes(&mut actor, &mut cli, b"\x7f").await;
-            let written = actor.terminal.written();
-            let (first, rest) = MENU.as_bytes().split_at(split);
-            read_output(&mut actor, &mut cli, first).await;
-            if !rest.is_empty() {
-                assert!(!actor.delivery_can_issue());
-                assert_eq!(actor.terminal.written(), written);
-                read_output(&mut actor, &mut cli, rest).await;
-            }
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            expect_restored_erase_tail(&mut actor, &mut cli, remaining).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn an_earlier_wait_withdrawal_preserves_the_later_proven_menu_edit() {
-        for split in [0, IDLE.len() - 1] {
-            let home = crate::test_folder::TestFolder::new("actor-old-withdrawal-before-menu-edit");
-            let (mut actor, mut cli, remaining) = short_erase_waiting_in_a_menu(&home).await;
-
-            let (prefix, unread) = IDLE.as_bytes().split_at(split);
-            let preceding = if prefix.is_empty() {
-                // Both reports are already in the pipe when Backspace reaches the new question.
-                let preceding = [unread, BLOCKED].concat();
-                cli.write_output(&preceding).unwrap();
-                actor.terminal.wait_for_queued_output(preceding.len()).await;
-                preceding.len()
-            } else {
-                // The old withdrawal started before the key. Only its terminator comes later.
-                read_output(&mut actor, &mut cli, prefix).await;
-                0
-            };
-            let position_before_edit = actor.terminal.output_position();
-            write_person_bytes(&mut actor, &mut cli, b"\x7f").await;
-            let mut acknowledged = if preceding == 0 {
-                unread.to_vec()
-            } else {
-                Vec::new()
-            };
-            acknowledged.extend_from_slice(BLOCKED);
-            acknowledged.extend_from_slice(MENU.as_bytes());
-            cli.write_output(&acknowledged).unwrap();
-            let end = position_before_edit + (preceding + acknowledged.len()) as u64;
-            let readable = end.saturating_sub(actor.terminal.output_position()) as usize;
-            read_buffered_frames(&mut actor, readable).await;
-            assert!(actor.input_gate.blocked());
-
-            expect_restored_erase_tail(&mut actor, &mut cli, remaining).await;
-        }
-    }
-
-    async fn expect_restored_erase_tail(actor: &mut Actor, cli: &mut TestCli, remaining: usize) {
-        write_person_bytes(actor, cli, b"\r").await;
-        let restored = format!(
-            "{IDLE}\x1b[?25h{}",
-            synchronized(&plain_claude_frame("a messag", ""))
-        );
-        cli.write_output(restored.as_bytes()).unwrap();
-        read_buffered_frames(actor, restored.len()).await;
-        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("a messag"));
-        let before = actor.terminal.written();
-        if actor.pending_delivery.is_some() {
-            issue_delivery(actor).await;
-        }
-        assert_eq!(
-            actor.terminal.written() - before,
-            remaining as u64,
-            "a menu edit leaves the original cleanup remainder owned"
-        );
-        expect_cli_input(cli, &vec![0x7f; remaining]);
-    }
-
-    #[tokio::test]
-    async fn unrelated_output_cannot_refresh_the_stale_menu_for_cleanup() {
-        for on_selected_row in [false, true] {
-            check_stale_wait_cannot_authorize_cleanup(IDLE.as_bytes(), |actor| {
-                let (cols, rows) = actor.size();
-                let (row, column) = if on_selected_row {
-                    (7, cols)
-                } else {
-                    (rows, 1)
-                };
-                format!("\x1b7\x1b[{row};{column}H*\x1b8").into_bytes()
-            })
-            .await;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_wait_report_started_before_the_composer_edit_cannot_authorize_cleanup() {
-        let (report, terminator) = BLOCKED.split_at(BLOCKED.len() - 1);
-        check_stale_wait_cannot_authorize_cleanup(report, |_| terminator.to_vec()).await;
-    }
-
-    async fn check_stale_wait_cannot_authorize_cleanup(
-        before_edit: &[u8],
-        after_edit: impl FnOnce(&Actor) -> Vec<u8>,
-    ) {
-        let home = crate::test_folder::TestFolder::new("actor-stale-menu-and-person-draft");
-        let (mut actor, mut cli, _) = short_erase_waiting_in_a_menu(&home).await;
-        write_person_bytes(&mut actor, &mut cli, b"\r").await;
-        // The editor takes the person's keys before it has repainted the composer.
-        read_output(&mut actor, &mut cli, before_edit).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x15a m").await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        let after_edit = after_edit(&actor);
-        read_output(&mut actor, &mut cli, &after_edit).await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        let human = format!(
-            "{IDLE}\x1b[?25h{}",
-            synchronized(&plain_claude_frame("a m", ""))
-        );
-        let written = actor.terminal.written();
-        read_output(&mut actor, &mut cli, human.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().draft.as_deref(), Some("a m"));
-        if let Some(pending) = &actor.pending_delivery {
-            assert!(matches!(pending.kind, DeliveryWrite::Erase { .. }));
-            issue_delivery(&mut actor).await;
-        }
-        assert_eq!(
-            actor.terminal.written() - written,
-            0,
-            "input in the composer belongs to the person"
         );
     }
 
@@ -9732,11 +8790,7 @@ mod tests {
         assert!(settled.borrow().is_none());
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor
-                .terminal
-                .ready(TerminalWait::ReadAndWrite, |offset, count| {
-                    actor.typist.before_write(offset, count)
-                }),
+            actor.terminal.ready(TerminalWait::ReadAndWrite),
         )
         .await
         .expect("the earlier frame reaches the actor");
@@ -9764,11 +8818,7 @@ mod tests {
         actor.take_terminal(TerminalEvent::Wrote);
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor
-                .terminal
-                .ready(TerminalWait::ReadAndWrite, |offset, count| {
-                    actor.typist.before_write(offset, count)
-                }),
+            actor.terminal.ready(TerminalWait::ReadAndWrite),
         )
         .await
         .expect("the old synchronized update reaches the actor");
@@ -9816,11 +8866,7 @@ mod tests {
             .unwrap();
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor
-                .terminal
-                .ready(TerminalWait::ReadAndWrite, |offset, count| {
-                    actor.typist.before_write(offset, count)
-                }),
+            actor.terminal.ready(TerminalWait::ReadAndWrite),
         )
         .await
         .expect("the CLI's response reaches the actor");
@@ -9855,11 +8901,7 @@ mod tests {
             actor.take_terminal(TerminalEvent::Wrote);
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::ReadAndWrite, |offset, count| {
-                        actor.typist.before_write(offset, count)
-                    }),
+                actor.terminal.ready(TerminalWait::ReadAndWrite),
             )
             .await
             .expect("the old synchronized update reaches the actor");
@@ -10131,7 +9173,7 @@ mod tests {
         actor.type_next();
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor.terminal.ready(TerminalWait::WriteOnly, |_, _| true),
+            actor.terminal.ready(TerminalWait::WriteOnly),
         )
         .await
         .unwrap();
@@ -10161,7 +9203,7 @@ mod tests {
         actor.type_next();
         let event = tokio::time::timeout(
             Duration::from_secs(5),
-            actor.terminal.ready(TerminalWait::WriteOnly, |_, _| true),
+            actor.terminal.ready(TerminalWait::WriteOnly),
         )
         .await
         .unwrap();
@@ -11737,11 +10779,7 @@ mod tests {
             let before = actor.terminal.written();
             let event = tokio::time::timeout(
                 Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready(TerminalWait::WriteOnly, |offset, count| {
-                        actor.typist.before_write(offset, count)
-                    }),
+                actor.terminal.ready(TerminalWait::WriteOnly),
             )
             .await
             .expect("the terminal processes the queued input");
@@ -14304,9 +13342,8 @@ mod tests {
     async fn a_menu_redrawn_after_escape_cannot_hide_a_composer_edit() {
         let home = crate::test_folder::TestFolder::new("actor-escape-before-menu");
         let (actor, settled) = escape_around_a_menu(&home, false).await;
-        assert_eq!(
-            pending_delivery_bytes(&actor),
-            0,
+        assert!(
+            !actor.typist.occupies_input(),
             "the earlier Escape touched the draft"
         );
         let result = settled.borrow();
@@ -14323,11 +13360,8 @@ mod tests {
     async fn an_escape_into_a_visible_menu_keeps_the_paste_under_care() {
         let home = crate::test_folder::TestFolder::new("actor-menu-before-escape");
         let (actor, _) = escape_around_a_menu(&home, true).await;
-        assert_eq!(
-            pending_delivery_bytes(&actor),
-            "a message ".len(),
-            "the menu took the Escape"
-        );
+        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
+        assert!(actor.typist.occupies_input(), "the menu took the Escape");
     }
 
     /// The keys of a key call for `name`.
@@ -14928,17 +13962,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_fragmented_focus_report_leaves_an_expired_own_draft_erasable() {
+    async fn a_fragmented_focus_report_keeps_an_expired_own_draft_under_care() {
         let home = crate::test_folder::TestFolder::new("actor-focus-and-expired-draft");
         let (actor, _) = draft_after_split_focus(&home, false, b"[I").await;
-        assert_eq!(pending_delivery_bytes(&actor), "a message ".len());
+        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
+        assert!(
+            actor.typist.occupies_input(),
+            "the paste is still the typist's"
+        );
     }
 
     #[tokio::test]
-    async fn a_split_focus_report_with_a_menu_between_its_bytes_keeps_cleanup() {
+    async fn a_split_focus_report_with_a_menu_between_its_bytes_keeps_the_paste() {
         let home = crate::test_folder::TestFolder::new("actor-focus-across-menu");
         let (actor, _) = draft_after_split_focus(&home, true, b"[I").await;
-        assert_eq!(pending_delivery_bytes(&actor), "a message ".len());
+        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
+        assert!(
+            actor.typist.occupies_input(),
+            "the paste is still the typist's"
+        );
     }
 
     #[tokio::test]
@@ -14946,6 +13988,7 @@ mod tests {
         let home = crate::test_folder::TestFolder::new("actor-edit-after-split-focus");
         let (actor, settled) = draft_after_split_focus(&home, false, b"[Ix").await;
         assert_eq!(actor.terminal.queued(), 0);
+        assert!(!actor.typist.occupies_input());
         let result = settled.borrow();
         let Some(Settled::Kept(message)) = result.as_ref() else {
             panic!("the deadline settles delivery: {result:?}");
@@ -14957,7 +14000,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unclassified_escape_defers_cleanup_beyond_the_receipt_deadline() {
+    async fn an_unclassified_escape_at_the_deadline_keeps_the_paste_under_care() {
         let home = crate::test_folder::TestFolder::new("actor-focus-pending-at-deadline");
         let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
         let deadline = actor
@@ -14990,7 +14033,11 @@ mod tests {
         assert_eq!(cli.read_input(&mut tail).unwrap(), 1);
         assert_eq!(tail, [b'I']);
         actor.type_next();
-        assert_eq!(pending_delivery_bytes(&actor), "a message ".len());
+        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
+        assert!(
+            actor.typist.occupies_input(),
+            "the paste is still the typist's"
+        );
     }
 
     #[tokio::test]

@@ -82,8 +82,7 @@ impl Outcome {
         }
     }
 
-    /// Takes a message out of its inbox when it expired before pasting or the terminal confirmed
-    /// clearing its paste before submission.
+    /// Takes a message out of its inbox when it expired before any of it was written.
     pub(super) fn withdraws(self, pasted: bool) -> bool {
         match self {
             Outcome::Withdrawn { .. } => pasted,

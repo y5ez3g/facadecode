@@ -14,21 +14,8 @@ use super::{BoxReading, canonical_text, caret_in_paste};
 use crate::{BackspaceUnit, PasteCount, PastePlaceholder, PasteRule};
 
 impl PasteRule {
-    /// The number of Backspaces to issue before reading the box again. The number of
-    /// graphemes is a lower bound when the editor's unit is unknown.
-    pub fn backspace_count(&self, text: &str) -> usize {
-        let unit = self.backspace_unit.unwrap_or(BackspaceUnit::Grapheme);
-        match unit {
-            BackspaceUnit::CodePoint => text.chars().count(),
-            _ if self.backspace_single_code_points.is_none() => {
-                text.graphemes(unit == BackspaceUnit::Grapheme).count()
-            }
-            _ => self.grapheme_backspaces(text, unit).count(),
-        }
-    }
-
     /// The prefix one Backspace leaves when the editor's erase unit is known. ASCII has
-    /// the same boundary in each unit. A lower bound for cleanup cannot confirm an edit.
+    /// the same boundary in each unit.
     pub fn after_backspace<'a>(&self, text: &'a str) -> Option<&'a str> {
         let end = if text.is_ascii() {
             text.len().checked_sub(1)
@@ -39,50 +26,6 @@ impl PasteRule {
             }
         }?;
         Some(&text[..end])
-    }
-
-    /// An editor with an unknown unit can need another batch after its next complete drawing.
-    pub fn rechecks_cleanup(&self) -> bool {
-        self.backspace_unit.is_none()
-    }
-
-    /// Checks which literal remainder the complete box actually shows after confirmed keys.
-    /// Without an editor rule, look for the grapheme or scalar remainder of the original or
-    /// its canonical spellings. More keys still use the lower bound.
-    pub fn remaining_cleanup(
-        &self,
-        text: &str,
-        written: usize,
-        shows: impl Fn(&str) -> bool,
-    ) -> Option<usize> {
-        let after_code_points = |text: &str| {
-            match_remainder(text, written, code_point_backspaces(text), &shows)
-                .map(|(remaining, _)| self.backspace_count(remaining))
-        };
-        let after_graphemes = |unit| {
-            match_remainder(text, written, self.grapheme_backspaces(text, unit), &shows)
-                .map(|(_, remaining)| remaining.count())
-        };
-        match self.backspace_unit {
-            Some(BackspaceUnit::CodePoint) => {
-                return match_remainder(text, written, code_point_backspaces(text), &shows)
-                    .map(|(_, remaining)| remaining.count());
-            }
-            Some(unit) => return after_graphemes(unit),
-            None => {}
-        }
-        after_graphemes(BackspaceUnit::Grapheme)
-            .or_else(|| after_code_points(text))
-            .or_else(|| {
-                if text.is_ascii() {
-                    return None;
-                }
-                let composed = canonical_text(text);
-                after_code_points(&composed).or_else(|| {
-                    let decomposed: String = text.nfd().collect();
-                    after_code_points(&decomposed)
-                })
-            })
     }
 
     /// Walks the grapheme boundaries once. Only each cluster's trailing exceptions are split
@@ -113,21 +56,6 @@ impl PasteRule {
 
 fn code_point_backspaces(text: &str) -> impl Iterator<Item = usize> + '_ {
     text.char_indices().rev().map(|(at, _)| at)
-}
-
-/// Leaves the iterator ready to count the keys still needed, using the same boundary scan.
-fn match_remainder<I: Iterator<Item = usize>>(
-    text: &str,
-    written: usize,
-    mut backspaces: I,
-    shows: impl Fn(&str) -> bool,
-) -> Option<(&str, I)> {
-    let end = match written.checked_sub(1) {
-        Some(last) => backspaces.nth(last)?,
-        None => text.len(),
-    };
-    let remaining = &text[..end];
-    (!remaining.is_empty() && shows(remaining)).then_some((remaining, backspaces))
 }
 
 impl PasteRule {
@@ -481,36 +409,6 @@ fn visible_presentation(text: &str) -> String {
     visible
 }
 
-/// How many characters Backspace can remove from a complete, plain draft at its end.
-/// A paste marker, clipped rows, or an unproved cursor position has no such bound.
-pub fn draft_backspace_count(paste: &PasteRule, reading: &BoxReading) -> Option<usize> {
-    if reading.info.state != InputState::Draft
-        || reading
-            .draft_hidden()
-            .is_some_and(|hidden| hidden.above != 0 || hidden.below != 0)
-    {
-        return None;
-    }
-    let (shown, line) = (reading.draft.as_deref()?, reading.line.as_ref()?);
-    if is_paste_placeholder(paste, shown) {
-        return None;
-    }
-    let last = shown.lines().last()?;
-    let last_row = line.row + shown.lines().count() - 1;
-    let width = if last_row == line.row {
-        line.cells.len()
-    } else if last.is_ascii() {
-        last.len()
-    } else {
-        return None;
-    };
-    let (column, row) = line.cursor;
-    if row != last_row || column < line.start + width {
-        return None;
-    }
-    Some(paste.backspace_count(shown) + column - line.start - width)
-}
-
 /// For recovery, whether the visible draft shows the old typed prefix followed by the CLI's
 /// placeholder for the separately pasted text.
 pub fn is_legacy_split_paste(paste: &PasteRule, draft: &str, prefix: &str, pasted: &str) -> bool {
@@ -569,7 +467,7 @@ pub fn shows_whole(draft: &str, text: &str, hidden: Option<HiddenRows>) -> bool 
 }
 
 /// Whether a literal draft could still be a prefix of the paste. Wrapped whitespace can be
-/// absent, and a code-point editor can erase a combining mark while leaving its base character.
+/// absent, and a combining mark can be gone while its base character stays.
 pub fn could_be_paste_prefix(paste: &str, shown: &str) -> bool {
     let visible = |ch: &char| !ch.is_whitespace();
     let mut original = paste.chars().filter(visible);
@@ -1031,81 +929,29 @@ mod tests {
         let code_point: PasteRule =
             serde_json::from_str(r#"{"backspace_unit":"code_point"}"#).unwrap();
         let unknown = PasteRule::default();
-        let decomposed = "helloe\u{301}!";
-        assert_eq!(pi.backspace_count(decomposed), 7);
         assert_eq!(pi.after_backspace("e\u{301}"), Some(""));
         assert_eq!(code_point.after_backspace("e\u{301}"), Some("e"));
         assert_eq!(unknown.after_backspace("e\u{301}"), None);
         assert_eq!(unknown.after_backspace("x"), Some(""));
-        assert_eq!(
-            pi.remaining_cleanup(decomposed, 2, |text| text == "hello"),
-            Some(5)
-        );
-        assert_eq!(
-            pi.remaining_cleanup(decomposed, 2, |text| text == "helloe"),
-            None
-        );
-        assert_eq!(code_point.backspace_count(decomposed), 8);
-        assert_eq!(
-            code_point.remaining_cleanup(decomposed, 2, |text| text == "helloe"),
-            Some(6)
-        );
-        assert_eq!(unknown.backspace_count(decomposed), 7);
-        assert_eq!(
-            unknown.remaining_cleanup(decomposed, 2, |text| text == "hello"),
-            Some(5)
-        );
-        assert_eq!(
-            unknown.remaining_cleanup(decomposed, 2, |text| text == "helloe"),
-            Some(6)
-        );
-        assert_eq!(unknown.backspace_count("hello\u{e9}!"), 7);
-        assert_eq!(
-            unknown.remaining_cleanup("hello\u{e9}!?", 8, |text| text == "h"),
-            Some(1)
-        );
-        assert_eq!(
-            unknown.remaining_cleanup("hello\u{e9}!?", 8, |text| text == "he"),
-            None
-        );
     }
 
     #[test]
     fn the_managed_editors_use_their_observed_backspace_boundaries() {
         let plain = "q\u{301}!";
         let thai = "\u{e01}\u{e48}!";
-        for (cli, unit, thai_keys) in [
-            ("agy", BackspaceUnit::Grapheme, 2),
-            ("claude", BackspaceUnit::Grapheme, 2),
-            ("codex", BackspaceUnit::LegacyGrapheme, 3),
-            ("muse", BackspaceUnit::Grapheme, 2),
-            ("opencode", BackspaceUnit::Grapheme, 2),
-            ("pi", BackspaceUnit::Grapheme, 2),
+        for (cli, unit, thai_left) in [
+            ("agy", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("claude", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("codex", BackspaceUnit::LegacyGrapheme, "\u{e01}\u{e48}"),
+            ("muse", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("opencode", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("pi", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
         ] {
             let paste = rule(cli);
             assert_eq!(paste.backspace_unit, Some(unit), "{cli}");
-            assert_eq!(paste.backspace_count(plain), 2, "{cli}");
-            assert_eq!(paste.backspace_count(thai), thai_keys, "{cli}");
-            assert_eq!(
-                paste.remaining_cleanup(thai, 2, |text| text == "\u{e01}"),
-                (thai_keys > 2).then_some(1),
-                "{cli}"
-            );
+            assert_eq!(paste.after_backspace(plain), Some("q\u{301}"), "{cli}");
+            assert_eq!(paste.after_backspace(thai), Some(thai_left), "{cli}");
         }
-        assert!(rule("fake").rechecks_cleanup());
-    }
-
-    #[test]
-    fn codex_finds_a_partial_cleanup_boundary_in_a_full_length_draft() {
-        let codex = rule("codex");
-        let text = format!("paste: {}\u{e01}\u{e48}!", "🇺🇸".repeat(3995));
-        facade_base::model::message::check_message_text(&text).unwrap();
-        assert_eq!(codex.backspace_count(&text), 4005);
-        let expected = format!("paste: {}", "🇺🇸".repeat(1998));
-        assert_eq!(
-            codex.remaining_cleanup(&text, 2000, |shown| shown == expected),
-            Some(2005)
-        );
     }
 
     #[test]

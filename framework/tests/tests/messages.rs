@@ -1254,8 +1254,8 @@ fn a_result_wait_that_times_out_after_delivery_reports_both_facts() {
 
 /// A delivery to a CLI that never reads its input fails by its deadline without Enter. Earlier
 /// keys must show their effect before a paste can begin, even if ConPTY accepts the keys. The second
-/// message withdraws without typing. If the CLI starts reading again, the next message goes in
-/// only after any paste that reached the terminal is erased.
+/// message withdraws without typing. If the CLI starts reading again, a paste that reached the
+/// terminal stays in its input, and the next message waits for it (MSG-37).
 #[test]
 fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_submitted() {
     let home = TestHome::new("sendunread");
@@ -1320,15 +1320,15 @@ fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_s
         "{sent}"
     );
     assert!(home.submitted_messages().is_empty());
-    a_late_paste_is_erased_before_the_next_message();
+    a_late_paste_stays_and_the_next_message_waits();
 }
 
-fn a_late_paste_is_erased_before_the_next_message() {
+fn a_late_paste_stays_and_the_next_message_waits() {
     let home = TestHome::new("sendlateread");
     home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "5000")]);
     let read_gate = home.folder().join("read-input");
     let keys = home.folder().join("keys");
-    home.start_named_fake(
+    let worker = home.start_named_fake(
         "worker",
         &[
             ("FAKECLI_READ_GATE", read_gate.to_str().unwrap()),
@@ -1354,29 +1354,35 @@ fn a_late_paste_is_erased_before_the_next_message() {
     std::fs::write(read_gate, []).unwrap();
     let second = second.receipt();
     assert_eq!(second["message"]["message_id"], "m2", "{second}");
-    assert_eq!(delivery_of(&second), typed_in(), "{second}");
+    assert_eq!(
+        delivery_of(&second),
+        (
+            json!("failure"),
+            json!("input_draft"),
+            json!("none"),
+            Value::Null,
+        ),
+        "{second}"
+    );
+    assert!(home.submitted_messages().is_empty());
+    let read = std::fs::read(&keys).unwrap();
+    // The paste's own line breaks are inside it: nothing follows its end.
+    assert!(
+        read.ends_with(b"\x1b[201~") && !read.iter().any(|key| matches!(key, 0x7f | 0x08)),
+        "no key follows the late paste: {read:?}"
+    );
+
+    // Someone clears the input, and the next message goes in.
+    type_raw(&mut connect(&home), &worker.address, "\x03");
+    let third_text = "after the input was cleared";
+    let third = begin_send(&home, "worker", third_text, None).receipt();
+    assert_eq!(delivery_of(&third), typed_in(), "{third}");
     assert!(wait_until(secs(5), || !home
         .submitted_messages()
         .is_empty()));
     assert_eq!(
         home.submitted_messages(),
-        [format!("📨 Message m2 from command line\n{second_text} ")]
-    );
-
-    let keys = std::fs::read(keys).unwrap();
-    let position = |text: &str| {
-        keys.windows(text.len())
-            .position(|bytes| bytes == text.as_bytes())
-            .expect("the fake read the paste")
-    };
-    let after_first = position(first_text) + first_text.len();
-    let before_second = position(second_text);
-    assert!(
-        after_first < before_second
-            && keys[after_first..before_second]
-                .iter()
-                .any(|key| matches!(key, 0x7f | 0x08)),
-        "the fake must read the first paste and its erasure before the second paste"
+        [format!("📨 Message m3 from command line\n{third_text} ")]
     );
 }
 
@@ -2018,7 +2024,7 @@ fn a_message_read_when_its_daemon_crashes_is_never_typed_by_the_next() {
     not(debug_assertions),
     ignore = "uses the debug hold on message submission"
 )]
-fn a_confirmed_erase_after_daemon_restart_withdraws_the_original_failed_send() {
+fn an_expired_paste_stays_in_the_input_through_a_daemon_restart() {
     let home = TestHome::new("restart-late-withdrawal");
     home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
     home.fault("hold-message-enter", "");
@@ -2053,27 +2059,7 @@ fn a_confirmed_erase_after_daemon_restart_withdraws_the_original_failed_send() {
     );
     assert!(pasted.ends_with(b"\x1b[201~"));
 
-    // The CLI retains the draft and its terminal takes the erase. Holding the CLI makes the
-    // sender receive its failure before any empty frame can confirm the erase.
-    pause_process(worker.pid);
     let original = send.receipt();
-    let cleanup_written = store
-        .query_row(
-            "SELECT substr(paste_draft, 33) FROM messages WHERE number = 1 AND paste = 1 \
-             AND status = 'failure' AND reason = 'submission_unconfirmed' AND text_written = 'full' \
-             AND enter_written = 0 AND withdrawn = 0 AND text = ?1 AND length(paste_draft) = 37",
-            [text],
-            |row| row.get::<_, Vec<u8>>(0),
-        );
-    let old = home.kill_daemon();
-    let replacement = home.wait_for_daemon_after(old, LOADED_TIMEOUT);
-    resume_process(worker.pid);
-    replacement.expect("the keeper starts a replacement for the same CLI");
-    let cleanup_written =
-        cleanup_written.expect("a durable full/zero-key failure with cleanup progress");
-    assert_eq!(cleanup_written[0], 1, "the write is acknowledged");
-    let erase_count = u32::from_le_bytes(cleanup_written[1..].try_into().unwrap()) as usize;
-    assert!(erase_count > 0);
     assert_eq!(original["id"], receipt_id(&home, &worker.id, "m1"));
     assert_eq!(
         delivery_of(&original),
@@ -2086,29 +2072,21 @@ fn a_confirmed_erase_after_daemon_restart_withdraws_the_original_failed_send() {
     );
     assert_eq!(original["message"]["delivery"]["enter_written"], false);
 
-    assert!(wait_until(LOADED_TIMEOUT, || store
-        .query_row(
-            "SELECT paste_draft IS NULL FROM messages WHERE number = 1 AND paste = 1",
-            [],
-            |row| row.get::<_, bool>(0),
-        )
-        .unwrap()));
-    for _ in 0..2 {
-        let retry = repeat_send(&home, "worker", text, request);
-        assert_eq!(retry["id"], original["id"], "{retry}");
-        assert_eq!(
-            retry["message"]["delivery"], original["message"]["delivery"],
-            "{retry}"
-        );
-        assert_eq!(retry["withdrawn"], true, "{retry}");
-        assert_eq!(retry["message"]["text"], "", "{retry}");
-    }
-    assert!(kept(&home, 1).is_none());
-    assert!(home.submitted_messages().is_empty());
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, LOADED_TIMEOUT)
+        .expect("the keeper starts a replacement for the same CLI");
+    let retry = repeat_send(&home, "worker", text, request);
+    assert_eq!(retry["id"], original["id"], "{retry}");
     assert_eq!(
-        &std::fs::read(&keys).unwrap()[pasted.len()..],
-        vec![0x7f; erase_count]
+        retry["message"]["delivery"], original["message"]["delivery"],
+        "{retry}"
     );
+    assert_ne!(retry["withdrawn"], true, "{retry}");
+    assert_eq!(std::fs::read(&keys).unwrap(), pasted, "no key follows");
+    let screen = home.screen(&worker.address);
+    assert!(screen.contains("[Pasted text #1 +1 lines]"), "{screen}");
+    assert!(home.submitted_messages().is_empty());
+    type_raw(&mut connect(&home), &worker.address, "\x03");
 
     std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
     assert_eq!(

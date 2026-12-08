@@ -315,8 +315,8 @@ fn paste_point(records: &[Option<&[u8]>], text: &str) -> usize {
 
 // MSG-55. Codex drew the opening message of each seat over more than its deadline, and first showed
 // all of it in the frame the daemon read when the deadline passed, so the message failed. The
-// replay keeps each seat's frames and their order, and puts the deadline 2 s after the paste, after
-// every frame but that last one. The frames before it show the draft growing, and each that shows
+// replay keeps each seat's frames and their order, and puts the deadline after every frame but that
+// last one, on a clock paused once the paste is written, so a slow host cannot pass it. The frames before it show the draft growing, and each that shows
 // more of the message moves the deadline on, so the last one gets its Enter.
 #[tokio::test]
 async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() {
@@ -328,9 +328,10 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
         let pasted = paste_point(&records, &text);
         let home = crate::test_folder::TestFolder::new("codex-w264-slow-draft");
         let (messages, _) = messages();
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         let (mut actor, mut cli, settled) =
             paste_after(&home, &messages, &records[..pasted], &text, deadline).await;
+        tokio::time::pause();
         let (last, growing) = records[pasted..].split_last().unwrap();
         for record in growing {
             replay(&mut actor, *record);
@@ -348,6 +349,7 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
         replay(&mut actor, *last);
         if !enter_follows(&mut actor).await {
             missed.push(seat);
+            tokio::time::resume();
             continue;
         }
         issue_delivery(&mut actor).await;
@@ -356,6 +358,7 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
             settled.borrow().is_none(),
             "{seat}: delivered once Codex shows it"
         );
+        tokio::time::resume();
     }
     assert!(
         missed.is_empty(),
@@ -375,9 +378,10 @@ async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadli
     let pasted = paste_point(&records, &text);
     let home = crate::test_folder::TestFolder::new("codex-w264-slow-send");
     let (messages, _) = messages();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let (mut actor, mut cli, settled, kept) =
         paste_numbered(&home, &messages, &records[..pasted], &text, deadline).await;
+    tokio::time::pause();
     let backstop = tokio::spawn({
         let messages = messages.clone();
         let mut settled = settled.clone();

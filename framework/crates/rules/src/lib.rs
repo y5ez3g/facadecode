@@ -38,13 +38,12 @@ pub use compose::{
 pub use formats::shell_word;
 pub use input::{
     BoxReading, CaretBelow, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict,
-    UnknownCause, canonical_text, could_be_paste_prefix, draft_backspace_count, is_full_draft,
-    is_legacy_split_paste, is_only_paste_end, is_own_draft, is_own_paste_tail,
-    is_own_recovered_draft, is_paste_placeholder, is_same_draft, moved_input, read_box,
-    read_box_after_paint, read_box_for_screen, read_box_for_typing, read_box_with_redraw,
-    read_draft, read_input, restored, settle_time, settle_time_with, shape_of, shows_folded_end,
-    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, space_taken,
-    verdict_of, with_paste_text,
+    UnknownCause, canonical_text, could_be_paste_prefix, is_full_draft, is_legacy_split_paste,
+    is_only_paste_end, is_own_draft, is_own_paste_tail, is_own_recovered_draft,
+    is_paste_placeholder, is_same_draft, moved_input, read_box, read_box_for_screen,
+    read_box_for_typing, read_box_with_redraw, read_draft, read_input, restored, settle_time,
+    settle_time_with, shape_of, shows_folded_end, shows_original_text, shows_paste_end,
+    shows_paste_placeholder, shows_whole, space_taken, verdict_of, with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -389,7 +388,7 @@ pub struct PasteRule {
     #[serde(default)]
     retry_submit_ms: Option<u64>,
     /// The CLI was seen to swallow a submission key without drawing anything: an input it never
-    /// redrew after the key still shows the draft from before it (MSG-36, MSG-37).
+    /// redrew after the key still shows the draft from before it (MSG-36).
     #[serde(default)]
     retry_undrawn: bool,
     /// The CLI can draw the paste in pieces on Windows even without console input settings.

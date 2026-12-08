@@ -13,7 +13,7 @@ flowchart LR
     V["ScreenView or Screen<br/>from the agent's screen"] --> R["input readers<br/>read_box, read_draft, ..."]
     IR["the rule's input and paste sections"] --> R
     R -->|BoxReading, InputInfo| A["daemon: agent actor"]
-    A --> T["typist: paste, submit, erase"]
+    A --> T["typist: paste, submit"]
     A --> Y["readiness: tool startup"]
     T -->|probe rows| P["probe: space_taken, verdict_of, restored"]
 ```
@@ -279,9 +279,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - `paste.bracketed` says the CLI enables bracketed paste on all screens where Facade can deliver a message.
   - `paste.backspace_unit` records how the editor deletes literal text. It accepts `grapheme`,
     `legacy_grapheme` and `code_point`. `paste.backspace_single_code_points` records any characters
-    the editor deletes individually at the end. If no unit is recorded, one key per grapheme
-    is safe. After confirmed keys, Rules can compare the observed box with literal remainders of
-    the original paste and its canonical spellings under either deletion unit.
+    the editor deletes individually at the end. They say what one Backspace leaves, for a person's
+    keys and for the line break an Enter added.
   - Kiro's `tab_to_expand` cue matches the colored single-row disclosure at its native caret.
     It offers Tab to reveal a paste. The resulting draft must show the full text for
     confirmation, with the usual whitespace handling. If the prompt scrolls above the viewport,
@@ -338,9 +337,6 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     meaning as in `read_box_for_typing`. The returned flag covers the menu anchor in an interaction
     and both borders, the prompt and visible text in a complete ordinary frame.
     The actor supplies complete frames in output order.
-  - `read_box_after_paint(&InputRule, &Screen) -> BoxReading` requires the cells making up the
-    visible draft, or the start of a confirmed empty input, to have been painted since the actor's
-    last write boundary.
   - A menu can supply a `wait_kind` with its input interaction. Sign-in menus identify the wait
     as `auth` without reading what the person types into them. Codex browser sign-in uses the
     cancellation footer anywhere below its title on the visible screen because the link can
@@ -385,10 +381,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       draft for another submission. Enable it where a submission key on an empty input is harmless.
       Built-in rules that configure both timings use the same interval for both. Qoder and Grok Build
       settle for 80 ms before their first Enter.
-    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets retry or deadline
-      cleanup use the last unchanged draft when the typist can prove ownership. Grok Build's
-      retry interval enables that retry. Qoder uses the setting for deadline cleanup (MSG-37).
-      Retries still require an unedited draft and permission to write (MSG-36).
+    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets a retry use the last
+      unchanged draft when the typist can prove ownership. Grok Build's retry interval enables that
+      retry. Retries still require an unedited draft and permission to write (MSG-36).
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies a configured paste marker that stands alone,
       or right after a first character the CLI typed alone. A placeholder among more text could be
@@ -428,8 +423,6 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       real caret must stand right after the draft. A message whose own text reads as a
       placeholder never passes. The typist uses this evidence for live Windows console
       submission (MSG-34).
-    - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
-      plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.
   - For the typist's probe, each from the row before its key and the reading after:
     - `space_taken(&InputLine, &BoxReading) -> bool`: whether its space went in: the cursor one column on, the row its space ahead of the text it held, or its space alone.

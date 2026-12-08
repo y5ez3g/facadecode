@@ -32,7 +32,7 @@ use super::{Store, log};
 /// What a message not yet delivered satisfies. `messages_undelivered` holds the messages it
 /// selects, and a query that repeats it uses that index.
 const UNDELIVERED: &str = "status != 'success'";
-/// A timeout after writing the full text records a paste confirmed cleared before consumption.
+/// A timeout after writing the full text records a paste that 0.0.5 confirmed cleared.
 const UNSUBMITTED_NOTICE: &str = "\"from\" = 'facade' AND status = 'failure' \
     AND (enter_written = 0 OR (reason = 'timeout' AND text_written = 'full'))";
 /// The columns a message is read from and written to, in order.
@@ -132,51 +132,6 @@ pub(super) fn migrate_paste_evidence(connection: &Connection) -> rusqlite::Resul
 
 pub(crate) type DraftDigest = [u8; 32];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CleanupProgress {
-    pub(crate) written: u32,
-    pub(crate) writing: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DraftProof {
-    pub(crate) digest: DraftDigest,
-    pub(crate) cleanup: Option<CleanupProgress>,
-}
-
-impl DraftProof {
-    pub(crate) fn observed(digest: DraftDigest) -> Self {
-        Self {
-            digest,
-            cleanup: None,
-        }
-    }
-
-    /// Bare digests remain 32 bytes. The optional tail records cleanup for this observation.
-    fn encode(self) -> Vec<u8> {
-        let mut bytes = self.digest.to_vec();
-        if let Some(cleanup) = self.cleanup {
-            bytes.push(if cleanup.writing { 2 } else { 1 });
-            bytes.extend_from_slice(&cleanup.written.to_le_bytes());
-        }
-        bytes
-    }
-
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        let (digest, tail) = bytes.split_at_checked(32)?;
-        let mut proof = Self::observed(digest.try_into().ok()?);
-        proof.cleanup = match tail {
-            [] => None,
-            [kind @ (1 | 2), count @ ..] => Some(CleanupProgress {
-                written: u32::from_le_bytes(count.try_into().ok()?),
-                writing: *kind == 2,
-            }),
-            _ => return None,
-        };
-        Some(proof)
-    }
-}
-
 /// The heading used for the whole paste. The version identifies its text even when a CLI
 /// shows only a placeholder with its line count.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -204,7 +159,7 @@ pub(crate) struct KeptPaste {
     pub(crate) messages: Vec<Message>,
     /// Pastes written before the version was recorded have no value.
     pub(crate) header_version: Option<i64>,
-    pub(crate) draft: Option<DraftProof>,
+    pub(crate) draft: Option<DraftDigest>,
 }
 
 /// The first recipient and checked reply of a send, retained by its originating machine.
@@ -330,13 +285,11 @@ pub(crate) struct Gone {
     pub(crate) to: String,
 }
 
-/// What a settlement wrote, including inbox changes after a confirmed erase.
+/// What a settlement wrote.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Settlement {
     pub(crate) settled: Vec<u64>,
     pub(crate) results: Vec<u64>,
-    pub(crate) cleaned_notices: Vec<Message>,
-    pub(crate) late_withdrawals: Vec<String>,
 }
 
 /// A read of eligible pending mail, or of history as well when paging or reading the tail.
@@ -742,11 +695,8 @@ pub(crate) struct MessageTable(Arc<Store>);
 
 enum Withdrawal<'a> {
     Unstarted(&'a [u64]),
-    CleanedPaste {
-        withdraw: &'a [u64],
-        batch: &'a [u64],
-        confirmed_erase: bool,
-    },
+    /// A reserved paste of which nothing was written.
+    UnissuedPaste(&'a [u64]),
 }
 
 impl MessageTable {
@@ -1067,21 +1017,6 @@ impl MessageTable {
         Ok(changed == 1)
     }
 
-    /// Changes the cleanup progress of the same observation. A revoked observation stays revoked.
-    pub(crate) fn record_cleanup(&self, paste: u64, proof: DraftProof) -> anyhow::Result<bool> {
-        let changed = self.0.with(
-            || format!("save cleanup progress of paste #m{paste}"),
-            |connection| {
-                connection.execute(
-                    "UPDATE messages SET paste_draft = ?2
-                     WHERE number = ?1 AND paste = ?1 AND substr(paste_draft, 1, 32) = ?3",
-                    params![paste as i64, proof.encode(), proof.digest.as_slice()],
-                )
-            },
-        )?;
-        Ok(changed == 1)
-    }
-
     /// Revokes a saved observation before anything else edits the terminal draft.
     pub(crate) fn forget_paste_draft(&self, paste: u64) -> anyhow::Result<()> {
         self.0.with(
@@ -1138,26 +1073,18 @@ impl MessageTable {
         )
     }
 
-    /// Settles a confirmed erase and retires its saved observation in the same transaction.
-    /// A settled Facade notice may become readable. A confirmed erase withdraws an ordinary
-    /// message when its stored failure receipt proves the paste went in without a submission key.
-    pub(crate) fn settle_cleaned_paste(
+    /// Settles a reserved paste of which nothing was written.
+    pub(crate) fn settle_unissued_paste(
         &self,
         settled: &[(u64, &Delivery)],
         results: &[(u64, Message)],
         withdrawals: &[u64],
-        batch: &[u64],
-        confirmed_erase: bool,
     ) -> anyhow::Result<Settlement> {
         self.write_deliveries(
             settled,
             "status = 'pending'",
             results,
-            Withdrawal::CleanedPaste {
-                withdraw: withdrawals,
-                batch,
-                confirmed_erase,
-            },
+            Withdrawal::UnissuedPaste(withdrawals),
         )
     }
 
@@ -1198,7 +1125,7 @@ impl MessageTable {
                 let mut written = Settlement::default();
                 for (number, delivery) in deliveries {
                     let (withdraw, eligible) = match withdrawal {
-                        Withdrawal::CleanedPaste { withdraw, .. } => (
+                        Withdrawal::UnissuedPaste(withdraw) => (
                             withdraw.contains(number),
                             "status = 'pending' AND paste IS NOT NULL",
                         ),
@@ -1220,48 +1147,6 @@ impl MessageTable {
                     if withdraw {
                         hide_withdrawal(transaction, *number)?;
                     }
-                }
-                if let Withdrawal::CleanedPaste {
-                    batch, confirmed_erase, ..
-                } = withdrawal
-                    && let Some(&paste) = batch.first()
-                {
-                    // Refine the outcome of an automatic notice without changing the known key
-                    // write or settling a sender again. Both facts survive a daemon replacement.
-                    let mut cleared = transaction.prepare(&format!(
-                        "UPDATE messages SET reason = 'timeout', text_written = 'full' \
-                         WHERE number = ?1 AND paste = ?2 AND \"from\" = 'facade' AND status = 'failure' \
-                         AND reason = 'submission_unconfirmed' AND withdrawn = 0 AND private_receipt = 0 \
-                         RETURNING {COLUMNS}"
-                    ))?;
-                    let mut unconsumed = transaction.prepare(
-                        "SELECT \"to\" FROM messages WHERE number = ?1 AND paste = ?2 \
-                         AND \"from\" != 'facade' AND status = 'failure' \
-                         AND reason = 'submission_unconfirmed' AND text_written = 'full' \
-                         AND enter_written = 0 \
-                         AND withdrawn = 0 AND private_receipt = 0",
-                    )?;
-                    for &number in batch {
-                        if let Some(notice) = cleared
-                            .query_row(params![number as i64, paste as i64], read_message)
-                            .optional()?
-                        {
-                            written.cleaned_notices.push(notice.message);
-                        }
-                        if confirmed_erase
-                            && let Some(to) = unconsumed
-                                .query_row(params![number as i64, paste as i64], |row| row.get(0))
-                                .optional()?
-                        {
-                            hide_withdrawal(transaction, number)?;
-                            written.late_withdrawals.push(to);
-                        }
-                    }
-                    transaction.execute(
-                        "UPDATE messages SET paste_draft = NULL WHERE number = ?1 AND paste = ?1 \
-                         AND paste_draft IS NOT NULL",
-                        [paste as i64],
-                    )?;
                 }
                 Ok(written)
             },
@@ -1420,20 +1305,6 @@ impl MessageTable {
         self.select("status = 'pending'", None, [])
     }
 
-    /// Cleanup can outlive the delivery receipt. Only the paste's first message holds its proof.
-    pub(crate) fn settled_cleanups(&self) -> anyhow::Result<Vec<(String, u64)>> {
-        self.0.with(
-            || "read cleanups whose deliveries have settled".to_string(),
-            |connection| {
-                let mut query = connection.prepare(
-                    "SELECT \"to\", number FROM messages WHERE number = paste AND status != 'pending' \
-                     AND withdrawn = 0 AND length(paste_draft) = 37",
-                )?;
-                query.query_map([], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)))?.collect()
-            },
-        )
-    }
-
     /// The messages of a paste, by number, with the recorded format and observed draft.
     pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
         let messages = self.select_messages("paste = ?1", None, [paste as i64])?;
@@ -1446,7 +1317,9 @@ impl MessageTable {
                         [paste as i64],
                         |row| {
                             let draft: Option<Vec<u8>> = row.get(1)?;
-                            Ok((row.get(0)?, draft.as_deref().and_then(DraftProof::decode)))
+                            // A longer value is a draft that 0.0.5 had begun to erase: not the
+                            // one it observed.
+                            Ok((row.get(0)?, draft.and_then(|draft| draft.try_into().ok())))
                         },
                     )
                     .optional()?
@@ -1491,12 +1364,7 @@ impl MessageTable {
                     "DELETE FROM messages WHERE (withdrawn OR private_receipt) AND at < ?1",
                     [since],
                 )?;
-                delete_returning(
-                    connection,
-                    "at < ?1 AND (paste IS NULL OR paste NOT IN (SELECT number FROM messages \
-                        WHERE number = paste AND withdrawn = 0 AND length(paste_draft) = 37))",
-                    before,
-                )
+                delete_returning(connection, "at < ?1", before)
             },
         )
     }
@@ -1585,10 +1453,32 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_that_0_0_5_had_begun_to_erase_is_no_observation() {
+        let framework = Facade::new("draft-with-erase-progress");
+        let store = framework.open();
+        let table = store.message_table();
+        store.insert_message(&message(0, "a2"), None).unwrap();
+        table.begin_paste(&[1], None).unwrap();
+        assert!(table.observe_paste(1, &[7; 32]).unwrap());
+        // As 0.0.5 saved it: the digest, then the kind and the count of the erase keys.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE messages SET paste_draft = ?1 WHERE number = 1",
+                [[[7; 32].as_slice(), &[1, 3, 0, 0, 0]].concat()],
+            )
+            .unwrap();
+        let kept = table.paste_messages(1).unwrap();
+        assert_eq!(numbers(&kept.messages), ["m1"]);
+        assert_eq!(kept.draft, None);
+    }
+
+    #[test]
     fn the_paste_grant_and_previous_draft_revocation_survive_together() {
         let framework = Facade::new("grant-and-draft-revocation");
         let digest = [7; 32];
-        let proof = DraftProof::observed(digest);
         {
             let store = framework.open();
             let table = store.message_table();
@@ -1620,7 +1510,7 @@ mod tests {
         {
             let store = framework.open();
             let table = store.message_table();
-            assert_eq!(table.paste_messages(1).unwrap().draft, Some(proof));
+            assert_eq!(table.paste_messages(1).unwrap().draft, Some(digest));
             assert!(table.paste_messages(2).unwrap().messages.is_empty());
             store
                 .connection
@@ -1633,126 +1523,6 @@ mod tests {
         let table = framework.open().message_table();
         assert_eq!(table.paste_messages(1).unwrap().draft, None);
         assert_eq!(numbers(&table.paste_messages(2).unwrap().messages), ["m2"]);
-    }
-
-    #[test]
-    fn cleanup_progress_survives_reopen_and_cannot_restore_revoked_draft_evidence() {
-        let framework = Facade::new("cleanup-progress");
-        let digest = [7; 32];
-        let mut proof = DraftProof::observed(digest);
-        {
-            let store = framework.open();
-            store.insert_message(&message(0, "a2"), None).unwrap();
-            let table = store.message_table();
-            table.begin_paste(&[1], None).unwrap();
-            assert!(table.observe_paste(1, &digest).unwrap());
-            assert_eq!(table.paste_messages(1).unwrap().draft, Some(proof));
-            proof.cleanup = Some(CleanupProgress {
-                written: 0,
-                writing: true,
-            });
-            assert!(table.record_cleanup(1, proof).unwrap());
-        }
-        let store = framework.open();
-        let table = store.message_table();
-        assert_eq!(table.paste_messages(1).unwrap().draft, Some(proof));
-        proof.cleanup = Some(CleanupProgress {
-            written: 5,
-            writing: false,
-        });
-        assert!(table.record_cleanup(1, proof).unwrap());
-        assert_eq!(table.paste_messages(1).unwrap().draft, Some(proof));
-        table.forget_paste_draft(1).unwrap();
-        assert!(!table.record_cleanup(1, proof).unwrap());
-        assert_eq!(table.paste_messages(1).unwrap().draft, None);
-        assert_eq!(DraftProof::decode(&[7; 36]), None);
-    }
-
-    #[test]
-    fn a_settled_cleanup_keeps_its_paste_until_the_observation_is_revoked() {
-        let framework = Facade::new("settled-cleanup");
-        let store = framework.open();
-        for _ in 0..2 {
-            store.insert_message(&message(0, "a2"), None).unwrap();
-        }
-        let table = store.message_table();
-        table.begin_paste(&[1, 2], None).unwrap();
-        let digest = [8; 32];
-        assert!(table.observe_paste(1, &digest).unwrap());
-        let proof = DraftProof {
-            digest,
-            cleanup: Some(CleanupProgress::default()),
-        };
-        assert!(table.record_cleanup(1, proof).unwrap());
-        assert!(table.settled_cleanups().unwrap().is_empty());
-        let delivery = failure(DeliveryFailure::SubmissionUnconfirmed);
-        table
-            .settle_messages(&[(1, &delivery), (2, &delivery)], &[])
-            .unwrap();
-        drop((table, store));
-
-        let table = framework.open().message_table();
-        let expire = || {
-            table
-                .expire_messages("9999", String::new, String::new)
-                .unwrap()
-        };
-        assert_eq!(table.settled_cleanups().unwrap(), [("a2".into(), 1)]);
-        assert!(table.pending_messages().unwrap().is_empty());
-        assert!(
-            expire().is_empty(),
-            "expiry cannot discard an active cleanup"
-        );
-        let kept = table.paste_messages(1).unwrap();
-        assert_eq!(kept.draft, Some(proof));
-        assert_eq!(numbers(&kept.messages), ["m1", "m2"]);
-        table.forget_paste_draft(1).unwrap();
-        assert!(table.settled_cleanups().unwrap().is_empty());
-        assert_eq!(expire().len(), 2);
-    }
-
-    #[test]
-    fn a_late_confirmed_erase_withdraws_unsubmitted_messages_and_keeps_the_receipts() {
-        let store = Store::in_memory();
-        let request = RequestId {
-            id: "late-erase",
-            since: "2026-11-10T00:00:00.000Z",
-            caller_window_id: None,
-        };
-        store
-            .insert_message(&message(0, "a2"), Some(request))
-            .unwrap();
-        for _ in 0..2 {
-            store.insert_message(&message(0, "a2"), None).unwrap();
-        }
-        let table = store.message_table();
-        table.begin_paste(&[1, 2, 3], None).unwrap();
-        let failure = Delivery {
-            text_written: TextWritten::Full,
-            ..failure(DeliveryFailure::SubmissionUnconfirmed)
-        };
-        let submitted = Delivery {
-            enter_written: Some(true),
-            ..failure.clone()
-        };
-        table
-            .settle_messages(&[(1, &failure), (2, &failure), (3, &submitted)], &[])
-            .unwrap();
-
-        let erase = table
-            .settle_cleaned_paste(&[], &[], &[], &[1, 2, 3], true)
-            .unwrap();
-        assert_eq!(erase.late_withdrawals, ["a2", "a2"]);
-        assert!(erase.settled.is_empty());
-        assert_eq!(numbers(&table.inbox("a2").unwrap()), ["m3"]);
-        let receipt = store.find_request("a1", "a2", request).unwrap().unwrap();
-        assert!(receipt.withdrawn && receipt.message.text.is_empty());
-        assert_eq!(receipt.message.delivery, failure);
-
-        let repeated = table
-            .settle_cleaned_paste(&[], &[], &[], &[1, 2, 3], true)
-            .unwrap();
-        assert!(repeated.late_withdrawals.is_empty());
     }
 
     #[test]
@@ -2232,7 +2002,6 @@ mod tests {
             Settlement {
                 settled: vec![1],
                 results: vec![1],
-                ..Settlement::default()
             }
         );
         assert_eq!(owed(&store, 1), None, "the prompt owes nothing more");
@@ -2247,7 +2016,6 @@ mod tests {
             Settlement {
                 settled: vec![1],
                 results: vec![],
-                ..Settlement::default()
             },
             "a later read delivers the prompt with no second result"
         );
@@ -2345,7 +2113,6 @@ mod tests {
                 Settlement {
                     settled: vec![number],
                     results: vec![],
-                    ..Settlement::default()
                 },
                 "{caller}"
             );

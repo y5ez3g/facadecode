@@ -47,7 +47,7 @@ use crate::agent::{
 use crate::lifecycle::Work;
 use crate::messages::{self, Outcome, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
-use crate::store::{AgentRecord, DraftProof, KeptMessage, KeptPaste, PasteHeader};
+use crate::store::{AgentRecord, DraftDigest, KeptMessage, KeptPaste, PasteHeader};
 use crate::{Daemon, PASTE_SEPARATOR, Sender, blocking_in_place};
 
 /// How many agents recover at once: bounds the keeper's requests and the memory screen replays
@@ -103,7 +103,7 @@ type Delivering = (Message, watch::Receiver<Option<Settled>>);
 struct BegunPaste {
     typings: Vec<MessageTyping>,
     previous_text: Option<String>,
-    draft: Option<DraftProof>,
+    draft: Option<DraftDigest>,
     pending: Vec<Delivering>,
     deadline: Instant,
 }
@@ -534,19 +534,6 @@ impl Daemon {
                 first_prompts.insert(id, prompt);
             }
         }
-        for (recipient, paste) in self.messages.settled_cleanups()? {
-            if self
-                .get_agent(&recipient)
-                .is_some_and(|agent| !agent.is_guest() && agent.exit().borrow().is_none())
-            {
-                typists
-                    .entry(recipient)
-                    .or_default()
-                    .pastes
-                    .entry(paste)
-                    .or_insert((started, Vec::new()));
-            }
-        }
         for agent in self.agents() {
             self.watch_creator(&agent, first_prompts.remove(agent.id()))
                 .await;
@@ -688,9 +675,7 @@ impl Daemon {
             header_version,
             draft,
         } = self.messages.paste_messages(paste)?;
-        if messages.is_empty()
-            || (pending.is_empty() && draft.and_then(|proof| proof.cleanup).is_none())
-        {
+        if messages.is_empty() || pending.is_empty() {
             return Ok(None);
         }
         let Some(header) =

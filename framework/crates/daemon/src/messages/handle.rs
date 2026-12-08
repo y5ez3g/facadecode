@@ -7,7 +7,7 @@ use facade_base::model::{agent::ManagedAgent, message::DeliveryFailure};
 use tokio::time::Instant;
 
 use super::{Deliveries, Outcome, PromptNotice, PromptWatch, warn};
-use crate::store::{DraftDigest, DraftProof};
+use crate::store::DraftDigest;
 use crate::{blocking_in_place, pause_for_test};
 
 /// What a typist may ask of the messages: whether a message is still to be typed, leave to paste
@@ -110,13 +110,6 @@ impl DeliveryHandle {
         blocking_in_place(|| self.0.table.forget_paste_draft(number))
             .inspect_err(|err| warn(&format!("{err:#}")))
             .is_ok()
-    }
-
-    pub(crate) fn record_cleanup(&self, number: u64, proof: DraftProof) -> bool {
-        blocking_in_place(|| self.0.table.record_cleanup(number, proof)).unwrap_or_else(|err| {
-            warn(&format!("{err:#}"));
-            false
-        })
     }
 
     /// Returns a durably reserved paste to the pending messages when no bytes were issued.

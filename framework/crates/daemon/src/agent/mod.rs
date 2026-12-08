@@ -44,7 +44,7 @@ use tokio::time::Instant;
 
 use crate::messages::{DeliveryHandle, PromptWatch};
 use crate::startup_slots::StartupSlot;
-use crate::store::DraftProof;
+use crate::store::DraftDigest;
 use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
@@ -134,7 +134,7 @@ pub(crate) enum Input {
     BegunPaste {
         messages: Vec<MessageTyping>,
         previous_text: Option<String>,
-        draft: Option<DraftProof>,
+        draft: Option<DraftDigest>,
     },
 }
 

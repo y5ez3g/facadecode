@@ -39,7 +39,6 @@
 	"paste": {
 		"bracketed": true,
 		"enter_ms": 80,
-		"retry_undrawn": true,
 		"placeholders": [
 			{ "pattern": "^\\[Pasted Text: (\\d+) chars?(?: #\\d+)?\\]$", "count": "utf16", "spaced": true },
 			{ "pattern": "^\\[Pasted Text: (\\d+) lines?(?: #\\d+)?\\]$", "count": "lines", "spaced": true }

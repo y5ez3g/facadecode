@@ -455,21 +455,13 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
 }
 
 /// A terminal caller can stop several children while the creator's CLI survives a crash.
-/// An expired paste on that terminal must be cleared before the later notices are delivered.
+/// An expired paste on that terminal stays, and the later notices go in once someone clears it
+/// (MSG-37).
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn an_expired_notice_paste_does_not_block_concurrent_end_notices_after_a_crash() {
+fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
     let home = TestHome::new("expired-end-notice");
     home.start_facade_with(&[("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN)]);
-    // A hosted runner's long name makes the notice reach the edge of the terminal.
-    let hello = home.hello_result().expect("the local daemon");
-    let selector = hello["machine_id"].as_str().unwrap().replace('-', "");
-    home.run_facade_ok(&[
-        "machine",
-        "rename",
-        &selector,
-        "ci-runner-for-isolated-concurrent-end-notice-delivery-tests-1",
-    ]);
     let (boss, keys) = start_notice_recipient(&home, &[]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let first = start_child(&home, &mut creator, "first", None);
@@ -500,6 +492,11 @@ fn an_expired_notice_paste_does_not_block_concurrent_end_notices_after_a_crash()
             "{response}"
         );
     }
+    assert!(notices(&home).is_empty());
+    let screen = home.screen(&boss.address);
+    assert!(screen.contains("[Pasted text #1"), "{screen}");
+    assert!(!std::fs::read(&keys).unwrap().contains(&0x7f));
+    type_raw(&mut terminal, &boss.address, "\x03");
     assert!(
         wait_until(secs(30), || notices(&home).len() >= children.len()),
         "{} of {} later notices submitted; creator screen:\n{}",
@@ -510,87 +507,8 @@ fn an_expired_notice_paste_does_not_block_concurrent_end_notices_after_a_crash()
     assert_end_notices(&home, &children);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let unread = creator.call("read_messages", json!({}));
-    let messages = unread["data"]["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 1, "{unread}");
-    assert!(
-        messages[0]["text"]
-            .as_str()
-            .unwrap()
-            .contains(first["id"].as_str().unwrap())
-    );
-    assert_end_notices(&home, &children);
-}
-
-#[cfg(windows)]
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn an_expired_notice_is_cleared_when_the_recovered_cli_misses_the_resize_window() {
-    let home = TestHome::new("expired-end-notice");
-    home.start_facade_with(&[
-        ("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN),
-        ("FACADE_TEST_DELIVERY_MS", "6000"),
-    ]);
-    let size_log = home.folder().join("creator-size.log");
-    let (boss, keys) =
-        start_notice_recipient(&home, &[("FAKECLI_SIZE_LOG", size_log.to_str().unwrap())]);
-    let mut creator = McpTestClient::open(&home, &boss.id);
-    let first = start_child(&home, &mut creator, "first", None);
-    let later = start_child(&home, &mut creator, "later", None);
-    home.run_facade_ok(&["stop", first["id"].as_str().unwrap()]);
-    wait_for_untaken_notice(&home, &keys);
-    let (deadline, observed): (String, bool) = read_store(&home)
-        .query_row(
-            "SELECT deadline, length(paste_draft) = 32 FROM messages WHERE number = 1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
-    assert!(observed, "the first daemon stored the draft before Enter");
-
-    let keeper = home.lock_record("keeper").unwrap().0;
-    pause_process(keeper);
-    pause_process(boss.pid);
-    let old = home.kill_daemon();
-    assert!(wait_until(LOADED_TIMEOUT, || facade_base::time::iso_now() >= deadline));
-    resume_process(keeper);
-    home.wait_for_daemon_after(old, LOADED_TIMEOUT)
-        .expect("the keeper starts a replacement");
-    let cleanup_proof = || {
-        read_store(&home)
-            .query_row(
-                "SELECT substr(paste_draft, 33) FROM messages WHERE number = 1",
-                [],
-                |row| row.get::<_, Option<Vec<u8>>>(0),
-            )
-            .unwrap()
-    };
-    assert!(wait_until(LOADED_TIMEOUT, || cleanup_proof().as_deref()
-        == Some(&[1, 0, 0, 0, 0])));
-    // Simulate a CLI that gets no turn during the short restart resize.
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    assert_eq!(cleanup_proof().as_deref(), Some(&[1, 0, 0, 0, 0][..]));
-    resume_process(boss.pid);
-    assert!(
-        wait_until(secs(6), || cleanup_proof().is_none()),
-        "the expired draft remained in the composer; CLI sizes:\n{}\nscreen:\n{}",
-        std::fs::read_to_string(&size_log).unwrap(),
-        home.screen(&boss.address),
-    );
-    assert!(
-        wait_until(secs(6), || {
-            let sizes = std::fs::read_to_string(&size_log).unwrap();
-            let original = sizes.lines().next();
-            sizes.lines().any(|size| Some(size) != original) && sizes.lines().last() == original
-        }),
-        "the CLI should see the resize and return to its original size",
-    );
-
-    let mut terminal = connect(&home);
-    let stop = stop_from_terminal(&mut terminal, &later["id"]);
-    let response = terminal.wait_for_response(stop, LOADED_TIMEOUT).unwrap();
-    assert_eq!(response["result"]["items"][0]["status"], "stopped");
-    assert!(wait_until(secs(8), || notices(&home).len() == 1));
-    assert_end_notices(&home, &[later]);
+    // Whether the CLI took the first notice's Enter is not known, so it is not listed as unread.
+    assert_eq!(unread["data"]["messages"], json!([]), "{unread}");
 }
 
 /// An already saved exit and an exit that happens while no daemon runs both owe a notice.
@@ -758,277 +676,6 @@ fn recover_a_replaced_notice_draft(expired: bool) {
     );
     assert!(home.screen(&boss.address).contains(replacement));
     assert!(notices(&home).is_empty());
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn an_expired_notice_is_cleared_after_a_crash_before_the_first_backspace() {
-    recover_notice_cleanup(CleanupCrash::BeforeWrite);
-}
-
-#[cfg(windows)]
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn an_expired_notice_is_cleared_after_a_second_daemon_misses_the_first_resize() {
-    recover_notice_cleanup(CleanupCrash::BeforeWriteMissesResize);
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn an_expired_notice_keeps_the_cleanup_receipt_across_a_second_crash() {
-    recover_notice_cleanup(CleanupCrash::AfterWrite);
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gates of debug builds")]
-fn a_settled_notice_recovers_its_unfinished_cleanup_without_reopening_the_receipt() {
-    recover_notice_cleanup(CleanupCrash::AfterSettlement);
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn an_expired_combining_notice_clears_without_a_declared_delete_unit() {
-    let home = TestHome::new("combining-notice-cleanup");
-    home.start_facade_with(&[
-        ("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN),
-        ("FACADE_TEST_DELIVERY_MS", "12000"),
-    ]);
-    let (boss, keys) = start_notice_recipient(&home, &[]);
-    let mut creator = McpTestClient::open(&home, &boss.id);
-    let name = "helloe\u{301}";
-    let child = start_child(&home, &mut creator, name, None);
-    home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
-    wait_for_untaken_notice(&home, &keys);
-    let proof: Vec<u8> = read_store(&home)
-        .query_row(
-            "SELECT paste_draft FROM messages WHERE number = 1",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(proof.len(), 32);
-
-    let keeper = home.lock_record("keeper").unwrap().0;
-    pause_process(keeper);
-    let old = home.kill_daemon();
-    std::thread::sleep(secs(12));
-    resume_process(keeper);
-    home.wait_for_daemon_after(old, LOADED_TIMEOUT)
-        .expect("the keeper starts a replacement");
-    assert!(
-        wait_until(secs(5), || {
-            std::fs::read(&keys).unwrap().contains(&0x7f)
-                && !home.screen(&boss.address).contains("[Pasted text #1")
-        }),
-        "the recovered notification's draft did not leave the composer"
-    );
-    home.run_facade_ok(&["send", &boss.address, "after combining cleanup", "-w"]);
-    assert!(notices(&home).is_empty());
-    let inbox = system_inbox(&mut McpTestClient::open(&home, &boss.id));
-    assert_eq!(inbox.len(), 1);
-    assert_eq!(inbox[0]["id"], "m1");
-    assert!(inbox[0]["text"].as_str().unwrap().contains(name));
-}
-
-#[derive(PartialEq, Eq)]
-enum CleanupCrash {
-    BeforeWrite,
-    BeforeWriteMissesResize,
-    AfterWrite,
-    AfterSettlement,
-}
-
-fn recover_notice_cleanup(crash: CleanupCrash) {
-    let home = TestHome::new("notice-cleanup-crash");
-    let already_written = crash == CleanupCrash::AfterWrite;
-    let misses_resize = crash == CleanupCrash::BeforeWriteMissesResize;
-    let gate = if already_written {
-        "after-paste-cleanup-write"
-    } else {
-        "before-paste-cleanup"
-    };
-    let gates = format!("{NOTICE_ENTER_WRITTEN},{gate}");
-    home.start_facade_with(&[
-        ("FACADE_TEST_GATES", &gates),
-        ("FACADE_TEST_DELIVERY_MS", "12000"),
-    ]);
-    let sizes = home.folder().join("creator-sizes");
-    let (boss, keys) =
-        start_notice_recipient(&home, &[("FAKECLI_SIZE_LOG", sizes.to_str().unwrap())]);
-    let mut creator = McpTestClient::open(&home, &boss.id);
-    let child = start_child(&home, &mut creator, "child", None);
-    let later = misses_resize.then(|| start_child(&home, &mut creator, "later", None));
-    home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
-    wait_for_untaken_notice(&home, &keys);
-    if misses_resize {
-        // Start with a durable cleanup plan for the observed paste, before any erase was issued.
-        // This makes the first replacement enter the redraw path even if startup itself paints.
-        let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-        let mut proof: Vec<u8> = store
-            .query_row(
-                "SELECT paste_draft FROM messages WHERE number = 1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(proof.len(), 32);
-        proof.extend_from_slice(&[1, 0, 0, 0, 0]);
-        assert_eq!(
-            store
-                .execute(
-                    "UPDATE messages SET paste_draft = ?1 WHERE number = 1",
-                    [&proof]
-                )
-                .unwrap(),
-            1,
-        );
-    }
-
-    let keeper = home.lock_record("keeper").unwrap().0;
-    pause_process(keeper);
-    let first = home.kill_daemon();
-    std::thread::sleep(secs(12));
-    resume_process(keeper);
-    home.wait_for_gate(gate);
-    let backspaces = || {
-        std::fs::read(&keys)
-            .unwrap()
-            .iter()
-            .filter(|&&b| b == 0x7f)
-            .count()
-    };
-    let written = if already_written {
-        let evidence: Vec<u8> = read_store(&home)
-            .query_row(
-                "SELECT paste_draft FROM messages WHERE number = 1 AND \"from\" = 'facade'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(evidence.len(), 37);
-        assert_eq!(evidence[32], 1, "the terminal acknowledged the write");
-        let written = u32::from_le_bytes(evidence[33..].try_into().unwrap()) as usize;
-        assert!(written > 0);
-        assert!(wait_until(LOADED_TIMEOUT, || backspaces() >= written));
-        assert_eq!(backspaces(), written);
-        written
-    } else {
-        assert_eq!(backspaces(), 0);
-        0
-    };
-    if crash == CleanupCrash::AfterSettlement {
-        pause_process(keeper);
-    }
-    // A recovered actor can reach the gate before its daemon starts serving hello.
-    let (old, _) = home
-        .lock_record("daemon")
-        .expect("the replacement holds the home");
-    assert_ne!(old, first);
-    if misses_resize {
-        assert!(wait_until(LOADED_TIMEOUT, || {
-            std::fs::read_to_string(&sizes).unwrap().lines().last() == Some("120x29")
-        }));
-        assert_eq!(backspaces(), 0, "the first resize preceded the first erase");
-        pause_process(boss.pid);
-    }
-    kill_process(old);
-    if crash == CleanupCrash::AfterSettlement {
-        // Reproduce the durable receipt at a crash after its deadline, with the planned cleanup
-        // still unissued. The real Keeper and the CLI retain their terminal across the restart.
-        let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-        store
-            .execute(
-                "UPDATE messages SET status = 'failure', reason = 'submission_unconfirmed', \
-             text_written = 'unknown', enter_written = NULL, deadline = NULL \
-             WHERE number = 1 AND \"from\" = 'facade' AND status = 'pending'",
-                [],
-            )
-            .unwrap();
-        let progress: Vec<u8> = store.query_row(
-            "SELECT substr(paste_draft, 33) FROM messages WHERE number = 1 AND \"from\" = 'facade' \
-             AND status = 'failure' AND reason = 'submission_unconfirmed' AND deadline IS NULL",
-            [],
-            |row| row.get(0),
-        ).expect("the notice receipt settled while the cleanup is still planned");
-        assert_eq!(progress, [1, 0, 0, 0, 0]);
-        drop(store);
-        resume_process(keeper);
-    }
-    let replacement = home.wait_for_daemon_after(old, LOADED_TIMEOUT);
-    if misses_resize {
-        // The CLI still remembers the first changed size when the second daemon starts.
-        std::thread::sleep(std::time::Duration::from_millis(600));
-        let proof: Vec<u8> = read_store(&home)
-            .query_row(
-                "SELECT substr(paste_draft, 33) FROM messages WHERE number = 1",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            proof,
-            [1, 0, 0, 0, 0],
-            "old paint must authorize no erasure"
-        );
-        resume_process(boss.pid);
-    }
-    replacement.expect("the keeper starts a second replacement");
-    let clear_timeout = if misses_resize {
-        secs(6)
-    } else {
-        LOADED_TIMEOUT
-    };
-    assert!(
-        wait_until(clear_timeout, || {
-            backspaces() > 0 && !home.screen(&boss.address).contains("[Pasted text #1")
-        }),
-        "cleanup did not clear the composer; CLI sizes:\n{}\nscreen:\n{}",
-        std::fs::read_to_string(&sizes).unwrap(),
-        home.screen(&boss.address),
-    );
-    if crash == CleanupCrash::AfterSettlement {
-        assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
-            .query_row(
-                "SELECT status = 'failure' AND reason = 'timeout' AND text_written = 'full' \
-             AND enter_written IS NULL AND withdrawn = 0 \
-             AND delivered_via IS NULL AND deadline IS NULL AND paste_draft IS NULL \
-             FROM messages WHERE number = 1",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap()));
-    }
-    home.run_facade_ok(&["send", &boss.address, "after cleanup", "-w"]);
-    if already_written {
-        assert_eq!(
-            backspaces(),
-            written,
-            "the recovered actor replayed the erase"
-        );
-    }
-    assert!(notices(&home).is_empty());
-    let mut creator = McpTestClient::open(&home, &boss.id);
-    if crash == CleanupCrash::AfterSettlement {
-        let unread = creator.call("read_messages", json!({}));
-        let messages = unread["data"]["messages"].as_array().unwrap();
-        assert_eq!(messages.len(), 1, "{unread}");
-        assert_eq!(messages[0]["id"], "m1", "{unread}");
-        let next_read = creator.call("read_messages", json!({}));
-        assert_eq!(next_read["data"]["messages"], json!([]), "{next_read}");
-    } else {
-        assert_eq!(system_inbox(&mut creator)[0]["id"], "m1");
-    }
-    if let Some(later) = later {
-        assert!(wait_until(LOADED_TIMEOUT, || {
-            std::fs::read_to_string(&sizes).unwrap().lines().last() == Some("120x30")
-        }));
-        let mut terminal = connect(&home);
-        let stop = stop_from_terminal(&mut terminal, &later["id"]);
-        let response = terminal.wait_for_response(stop, LOADED_TIMEOUT).unwrap();
-        assert_eq!(response["result"]["items"][0]["status"], "stopped");
-        assert!(wait_until(LOADED_TIMEOUT, || notices(&home).len() == 1));
-        assert_end_notices(&home, &[later]);
-    }
 }
 
 #[test]

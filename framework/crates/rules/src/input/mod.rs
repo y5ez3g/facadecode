@@ -26,10 +26,10 @@ use crate::{
 };
 
 pub use paste::{
-    could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
-    is_only_paste_end, is_own_draft, is_own_paste_tail, is_own_recovered_draft,
-    is_paste_placeholder, is_same_draft, settle_time, settle_time_with, shows_folded_end,
-    shows_original_text, shows_paste_end, shows_paste_placeholder, shows_whole, with_paste_text,
+    could_be_paste_prefix, is_full_draft, is_legacy_split_paste, is_only_paste_end, is_own_draft,
+    is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft, settle_time,
+    settle_time_with, shows_folded_end, shows_original_text, shows_paste_end,
+    shows_paste_placeholder, shows_whole, with_paste_text,
 };
 pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
 
@@ -566,15 +566,9 @@ pub fn read_box_for_typing(
     read_box_in_frame(rule, view, untouched_input, BoxPaint::None, None).0
 }
 
-/// Reads a cleanup response only where the CLI has painted the displayed input since the write.
-pub fn read_box_after_paint(rule: &InputRule, screen: &facade_screen::Screen) -> BoxReading {
-    read_box_in_frame(rule, &screen.view(), false, BoxPaint::Cleanup(screen), None).0
-}
-
 enum BoxPaint<'a> {
     None,
     Paste(&'a facade_screen::Screen),
-    Cleanup(&'a facade_screen::Screen),
 }
 
 /// Reads the current frame with any input painting tracked from the paste's write.
@@ -668,15 +662,6 @@ fn read_box_in_frame(
                 && paint.output_frame_complete()
                 && reading.plain_draft(view, paint, cursor);
             (drawing, plain, Some(paint))
-        }
-        BoxPaint::Cleanup(paint) => {
-            if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
-                reading = unknown_for(
-                    UnknownCause::Redrawing,
-                    "the CLI has not redrawn the input box after the cleanup input was sent",
-                );
-            }
-            (None, false, None)
         }
         BoxPaint::Paste(_) | BoxPaint::None => (None, false, None),
     };
@@ -1023,73 +1008,6 @@ impl Reading {
             room: edge.checked_sub(margin)?.checked_sub(end)?,
             column: column.checked_sub(left)?,
         })
-    }
-
-    fn painted(
-        &self,
-        rule: &InputRule,
-        view: &ScreenView,
-        screen: &facade_screen::Screen,
-        wrapped_padding: bool,
-        cursor: (usize, usize),
-    ) -> bool {
-        match self.state {
-            InputState::Draft => {
-                let Some(((start, top), draft)) = self.draft_start.zip(self.draft.as_deref())
-                else {
-                    return false;
-                };
-                if matches!(
-                    rule,
-                    InputRule::PromptRow {
-                        placeholder: None,
-                        ..
-                    }
-                ) && !(top..top + draft.split('\n').count()).contains(&cursor.1)
-                    && !wrapped_padding
-                {
-                    return false;
-                }
-                draft.split('\n').enumerate().all(|(index, line)| {
-                    let row = top + index;
-                    let Some(cells) = view.rows.get(row) else {
-                        return false;
-                    };
-                    let mut bytes = line.len();
-                    let last = cells
-                        .iter()
-                        .skip_while(|cell| cell.column < start)
-                        .take_while(|cell| {
-                            let remains = bytes != 0;
-                            bytes = bytes.saturating_sub(cell.text().len());
-                            remains
-                        })
-                        .last();
-                    bytes == 0
-                        && screen
-                            .has_painted(row, start..last.map_or(start, |cell| cell.column) + 1)
-                })
-            }
-            InputState::Usable => {
-                let (column, row) = cursor;
-                // A bare prompt-row rule can locate its prompt independently of the cursor.
-                if let InputRule::PromptRow {
-                    prompt,
-                    placeholder: None,
-                    ..
-                } = rule
-                    && view
-                        .rows
-                        .iter()
-                        .rposition(|cells| joined(cells).starts_with(prompt))
-                        != Some(row)
-                {
-                    return false;
-                }
-                screen.has_painted(row, column..column + 1)
-            }
-            _ => true,
-        }
     }
 
     fn paste_drawing(

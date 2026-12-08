@@ -54,7 +54,7 @@ request sent with a reply wait carries a `cN@machine` address. A plain command-l
 Its record number is available in the inbox (MSG-11).
 
 The daemon writes the fixed 0.0.2 heading and records the existing value 2 alongside the paste number.
-Recovery uses that value to match a draft or count the keys to erase it. It also recognizes pastes
+Recovery uses that value to match a draft. It also recognizes pastes
 recorded by 0.0.3 under value 3, and the two older spellings for unmarked pastes. Older or revoked
 observations provide no authority to press a key. A Claude draft
 from an older run can show a typed header prefix before its
@@ -65,43 +65,13 @@ Recovery requires a matching digest of the full draft the original typist saw af
 The digest includes the logical text in Unicode NFC, the placeholder number where shown, and
 the caret's byte offset in that text. Reads also recognize existing v7 raw-byte proofs. Moving or
 rewrapping the box preserves the proof. Final horizontal padding maps to a single caret position
-at the end of the text. The typist counts cleanup keys from the original paste using the editor's
-deletion unit from Rules. A matching draft may be submitted within its original deadline or
-cleared afterward if the cleanup count is known. The actor revokes the observation before
-allowing other input to write.
+at the end of the text. A matching draft may be submitted within its original deadline. The actor revokes the
+observation before allowing other input to write.
 
-The local `paste_draft` blob keeps its 32-byte digest and appends five bytes when cleanup begins,
-including when the confirmed Backspace count is zero. Before a PTY write that could contain
-cleanup keys, the actor commits a marker for the outstanding write. A checked offer releases its
-marker if the final check defers the write or the offer is canceled before system issue. The
-terminal's returned byte count advances the confirmed count. After a confirmed partial write,
-the remaining Backspaces require a complete repaint of the current draft after the write
-boundary. The typist checks the saved digest and the exact literal prefix and caret left by the
-confirmed keys.
-Canonical spellings of a combining character match at the same logical caret. Without a
-recorded deletion unit, the typist issues at most one Backspace per grapheme before reading
-again. Each additional batch needs the confirmed write progress and a complete repaint
-showing the exact remaining prefix at its end. Reading the cleared box ends cleanup.
-A recovered plan with zero confirmed writes also needs a current complete input frame. The actor
-drains available terminal output within its existing bounds before checking the box. An outstanding
-write or an unreadable box leaves the cleanup intent waiting for more evidence.
-At takeover, a live drain that shows a freshly painted empty input can also finish cleanup.
-When a saved cleanup needs a redraw, the actor temporarily changes the row count. This lets a
-bottom-aligned input move so a terminal that emits only changed cells can send the current box.
-First the actor reads the output already available. A read stopped by its bound or by a full
-log leaves the resize and paint tracking to a later step, so a frame drawn earlier cannot
-authorize cleanup. The actor then saves the size it requests for that paste, sends the resize,
-and tracks fresh paint. Another daemon recovering the same paste chooses a different size.
-The changed size stays in effect until the first cleanup write goes out, recovery of the draft
-ends, or the requested terminal size changes. An edit that revokes cleanup restores the requested
-size before the actor releases the person's keys. A complete painted frame and the saved draft
-proof authorize cleanup in either case.
-
-The delivery receipt settles on its original deadline and graces. An unresolved cleanup stays
-in the v7 field across receipt settlement, inbox history expiry, and daemon takeover. A complete
-reading that shows the paste has left the input, an edit from another writer, or the end of the
-run retires its cleanup. Recovery resumes the cleanup of a settled message without reopening its
-receipt or repasting the message.
+The delivery receipt settles on its original deadline and graces, and nothing erases the paste
+(MSG-37). A restart does not take up a paste whose delivery had been reported. The local
+`paste_draft` blob holds the 32-byte digest. A longer value, which 0.0.5 wrote for a draft it had
+begun to erase, is no observation.
 
 An explicit inbox-only send returns after storage commits, and delivery continues on its background deadline.
 For a send from an authenticated agent, the original admission stores `notify_failure` with the sender and
@@ -123,9 +93,8 @@ the private reply receipt. The persisted original remains identifiable after the
 
 - Post serializes the first terminal paste, inbox settlement and withdrawal under its delivery
   lock. A read takes pending messages whose paste has yet to begin and Facade notices proved
-  unsubmitted. That proof can be a known unissued submission key or a confirmed erase of the
-  original draft. The daemon records a completed erase and makes the notice readable in the same
-  transaction, including when the automatic delivery receipt already settled. An explicit history
+  unsubmitted. That proof is a known unissued submission key, or the record 0.0.5 kept of a draft it
+  erased. An explicit history
   page can also include delivered messages and unconfirmed notices. The selector and optional
   reply filter run before applying the limit. The client projects complete messages and returns the prefix Post
   must settle. Post commits that prefix and the results it owes together.
