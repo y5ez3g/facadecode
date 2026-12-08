@@ -217,7 +217,8 @@ pub struct ConsoleRule {
     #[serde(default)]
     burst_end_key: Option<BurstEndKey>,
     /// The CLI draws an emoji that U+FE0F makes a color emoji as one column wide: it writes the
-    /// emoji and then its second column without moving the cursor (TERM-45).
+    /// emoji and then its second column without moving the cursor. Its screen then also clears a
+    /// character left after such an emoji and keeps a flag's two letters in one cell (TERM-45).
     #[serde(default)]
     narrow_selector: bool,
 }
@@ -322,8 +323,8 @@ pub fn on_windows() -> bool {
     SYSTEM == System::Windows
 }
 
-/// Whether the screen of `rule`'s CLI on this system keeps an emoji with U+FE0F one column wide
-/// (TERM-45).
+/// Whether the screen of `rule`'s CLI on this system counts columns as the CLI does: U+FE0F
+/// narrow, the cell after such an emoji cleared and a flag in one cell (TERM-45).
 pub fn narrows_selector(rule: &Rule) -> bool {
     narrows_selector_on(rule, SYSTEM == System::Windows)
 }

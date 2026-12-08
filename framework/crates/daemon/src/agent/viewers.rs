@@ -46,6 +46,8 @@ pub(crate) struct ViewerSnapshot {
     pub(crate) resume_hint: Option<String>,
     pub(crate) process: ProcessState,
     pub(crate) working: Option<bool>,
+    /// TERM-45: how the screen that drew `redraw` counts columns.
+    pub(crate) narrow_selector: bool,
 }
 
 /// A viewer asking for its snapshot.
@@ -261,6 +263,7 @@ impl Viewers {
             },
             process,
             working: request.kind.reports_activity().then_some(self.working),
+            narrow_selector: screen.narrow_selector(),
         };
         let replied = request.reply.send(snapshot).is_ok();
         // A final snapshot can release the output queue as soon as its reply arrives.
@@ -535,4 +538,30 @@ pub(crate) fn viewer_channel_with_exit()
     let (signal, exit) = oneshot::channel();
     tx.exit_signal = Some(signal);
     (tx, rx, exit)
+}
+
+#[cfg(test)]
+mod narrow_selector_tests {
+    use super::*;
+
+    #[test]
+    fn term_45_a_snapshot_says_how_its_screen_counts_columns() {
+        for narrow in [true, false] {
+            let mut screen = Screen::new(20, 3, 0);
+            screen.set_narrow_selector(narrow);
+            let (tx, _changes) = viewer_channel();
+            let (reply, mut snapshot) = oneshot::channel();
+            let request = ViewerRequest {
+                viewer: 1,
+                kind: ViewKind::Test,
+                size: None,
+                tx,
+                keep_scrollback: false,
+                include_scrollback: false,
+                reply,
+            };
+            Viewers::new().admit(request, &screen, None, ProcessState::Running, "a1");
+            assert_eq!(snapshot.try_recv().unwrap().narrow_selector, narrow);
+        }
+    }
 }

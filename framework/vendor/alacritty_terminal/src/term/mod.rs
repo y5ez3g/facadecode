@@ -1531,8 +1531,8 @@ impl<T: EventListener> Term<T> {
         self.damage.wrote_cells(line.0 as usize, column, column);
     }
 
-    /// Facade: from now on, U+FE0F leaves a one-column emoji one column wide, for a CLI that
-    /// draws it so.
+    /// Facade: from now on, for a CLI that counts so: U+FE0F leaves a one-column emoji one column
+    /// wide and clears a character left after it, and a flag's two letters share one cell.
     pub fn set_selector_keeps_width(&mut self, keeps: bool) {
         self.selector_keeps_width = keeps;
     }

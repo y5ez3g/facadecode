@@ -524,7 +524,7 @@ struct Actor {
     trust_note: Option<PathBuf>,
     input_gate: InputGate,
     glyph: Glyph,
-    /// Whether this CLI's screen keeps an emoji with U+FE0F one column wide (TERM-45).
+    /// Whether this CLI's screen counts columns as the CLI does (TERM-45).
     narrow_selector: bool,
     /// When the next working glyph frame is due.
     glyph_at: Option<Instant>,

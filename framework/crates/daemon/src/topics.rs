@@ -373,6 +373,7 @@ impl Daemon {
                 drawn.process.into()
             }),
             working: drawn.working,
+            narrow_selector: drawn.narrow_selector,
         };
         let snapshot = value_of(snapshot);
         let (changes, sent) = mpsc::channel(CHANGES_WAITING);

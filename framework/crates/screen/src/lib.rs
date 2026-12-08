@@ -160,6 +160,7 @@ pub struct Screen {
     tab_stops: TabStops,
     scrollback: Scrollback,
     paint_waits_for_frame: bool,
+    narrow_selector: bool,
 }
 
 impl Screen {
@@ -182,6 +183,7 @@ impl Screen {
             splitter: Splitter::default(),
             modes: KeptModes::default(),
             paint_waits_for_frame: false,
+            narrow_selector: false,
             tab_stops: TabStops::new(size.cols),
             scrollback,
         }
@@ -190,7 +192,14 @@ impl Screen {
     /// TERM-45: from now on, where `narrow`, the screen counts as the CLI that draws it does:
     /// U+FE0F leaves a one-column emoji one column wide, and a flag's two letters take one cell.
     pub fn set_narrow_selector(&mut self, narrow: bool) {
+        self.narrow_selector = narrow;
         self.terminal.term.set_selector_keeps_width(narrow);
+    }
+
+    /// Whether the screen counts as `set_narrow_selector(true)` asks, which a client that replays
+    /// its redraws and output must do too.
+    pub fn narrow_selector(&self) -> bool {
+        self.narrow_selector
     }
 
     /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.

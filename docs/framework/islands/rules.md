@@ -150,7 +150,7 @@ Rust regular expressions.
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
 | `mcp` | the exact process chain to the CLI's native MCP host, the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
 | `yolo` | `work` controls for native permissions, `startup` controls for unattended launches with YOLO on, optional `off_args` for explicit consent mode, and the trust question to answer |
-| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `burst_end_key`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break, and `narrow_selector`, for a CLI that draws an emoji with U+FE0F one column wide (TERM-45) |
+| `console` | on Windows, for a CLI that reads console input records: `per_char_ms`, the wait before submission for each UTF-16 code unit, `records_above_bmp`, `line_break`, the key that puts a line break in the CLI's input (`shift_enter` or `alt_enter`), for a CLI whose Enter submits, and `burst_end_key`, a key that types nothing (`right`), pressed once after the text, for a CLI that holds fast typing as a paste burst and takes an Enter during it as a line break, and `narrow_selector`, for a CLI that draws an emoji with U+FE0F one column wide, one switch for the three things TERM-45 names: that width, clearing a character left after such an emoji, and keeping a flag's two letters in one cell |
 
 **A session the person's words choose.** A start may choose its session with the CLI's own words: an
 existing session by ID or name, the most recent, the CLI's picker, a fork, the ID of a new session, or
@@ -240,8 +240,9 @@ read every rule file, so a release never carries one that fails its checks.
 - `on_windows() -> bool`, for the typist: whether CLIs draw through a Windows console here, which it hands to the
   readings that depend on it (MSG-34).
 - `narrows_selector(rule) -> bool`, for the daemon's screens, and `narrows_selector_on(rule, windows)`:
-  whether the screen of the rule's CLI keeps an emoji with U+FE0F one column wide, which holds only
-  on Windows, for a rule whose `console` sets `narrow_selector` (TERM-45).
+  whether the screen of the rule's CLI counts columns as that CLI does, with U+FE0F narrow, the cell
+  after such an emoji cleared and a flag in one cell, which holds only on Windows, for a rule whose
+  `console` sets `narrow_selector` (TERM-45).
 - `key_records_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI whose rule sets
   `paste.key_records_on_windows`, the whole paste as key-down records, with no wait for each character; keys go
   as before (MSG-33).

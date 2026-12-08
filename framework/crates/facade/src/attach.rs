@@ -70,18 +70,7 @@ const ALTERNATE_SCROLL: &[u8] = b"\x1b[?1007h";
 const ORDINARY_CURSOR_KEYS: &[u8] = b"\x1b[?1l";
 
 /// Owns terminal modes and serializes display writes with terminal handback.
-static TERMINAL: Mutex<Display> = Mutex::new(Display {
-    console: None,
-    signal_worker_started: false,
-    shared: None,
-    host_alternate: false,
-    cli_title_shown: false,
-    mouse: MouseOwner::Host,
-    captured: None,
-    input_modes: Vec::new(),
-    held: None,
-    write_error: None,
-});
+static TERMINAL: Mutex<Display> = Mutex::new(Display::new());
 
 /// The person's terminal size, when both dimensions are nonzero.
 pub(crate) fn console_size() -> Option<(u16, u16)> {
@@ -577,6 +566,7 @@ fn show_snapshot(
     let grid = (snapshot.size.cols, snapshot.size.rows);
     let capacity = console_size();
     if !terminal.present(input, |terminal| {
+        terminal.watch_screen(grid, capacity, snapshot.narrow_selector);
         terminal.draw_frame(&snapshot.redraw, grid, capacity)
     }) {
         return Ok(Some(AttachEnd::Detached));
@@ -1601,6 +1591,21 @@ impl DragSelection {
 }
 
 impl Display {
+    const fn new() -> Self {
+        Self {
+            console: None,
+            signal_worker_started: false,
+            shared: None,
+            host_alternate: false,
+            cli_title_shown: false,
+            mouse: MouseOwner::Host,
+            captured: None,
+            input_modes: Vec::new(),
+            held: None,
+            write_error: None,
+        }
+    }
+
     fn active_input(&self) -> Option<&Arc<AgentInput>> {
         self.console.as_ref()?.input.as_ref()
     }
@@ -1617,6 +1622,22 @@ impl Display {
             return false;
         }
         true
+    }
+
+    /// The screen this watch replays into, counting columns as the daemon's screen does before
+    /// anything reaches it (TERM-45).
+    fn watch_screen(
+        &mut self,
+        grid: (u16, u16),
+        capacity: Option<(u16, u16)>,
+        narrow_selector: bool,
+    ) -> &mut SharedScreen {
+        let shared = self.shared.get_or_insert_with(|| SharedScreen {
+            screen: Screen::new(grid.0, grid.1, REDRAW_SCROLLBACK_ROWS),
+            capacity,
+        });
+        shared.screen.set_narrow_selector(narrow_selector);
+        shared
     }
 
     /// Seeds a new watch or replaces the visible frame while keeping this watch's history.
@@ -2431,6 +2452,16 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     use super::*;
+
+    #[test]
+    fn term_45_attach_counts_columns_as_the_daemon_s_screen_does() {
+        for (narrow, after) in [(true, 1), (false, 2)] {
+            let mut display = Display::new();
+            let shared = display.watch_screen((20, 3), None, narrow);
+            shared.screen.feed("\u{2708}\u{fe0f}".as_bytes());
+            assert_eq!(shared.screen.cursor().0, after, "{narrow}");
+        }
+    }
 
     #[test]
     fn the_host_keeps_its_saved_lines_and_mouse_modes() {

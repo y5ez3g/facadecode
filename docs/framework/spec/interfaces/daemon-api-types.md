@@ -489,6 +489,7 @@ guide says.
 | | `resume_hint` | `string` | no |  |
 | | `process` | `ProcessState` | no |  |
 | | `working` | `boolean` | no |  |
+| | `narrow_selector` | `boolean` | no | TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two letters in one cell. A client that draws from `redraw` and the output after it with a screen of its own counts the same way. |
 | <a id="screentext"></a>`ScreenText` | | object | |  |
 | | `reference` | `AgentRef` | yes |  |
 | | `address` | `string` | yes |  |

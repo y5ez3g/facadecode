@@ -332,7 +332,8 @@ Each detail below belongs to the rule named at its end.
   admission count each paste's UTF-8 bytes and delimiters and each key's terminal bytes against the same 1 MiB.
   (DAPI-31)
 - Apply the snapshot's `size` before decoding `redraw`; feed `output` and `redraw` bytes to one parser in arrival
-  order. A `redraw` replaces the visible screen and can change the size. `report_activity` asks for the `working`
+  order. Where the snapshot has `narrow_selector`, a parser of your own counts columns as TERM-45 says, or its rows
+  drift from the daemon's. A `redraw` replaces the visible screen and can change the size. `report_activity` asks for the `working`
   flag and activity changes. Give the view's capacity in the watch and later through `attach.resize`. Start a new
   watch for a new snapshot; the last view to leave leaves the grid at its size. (DAPI-32, DAPI-33)
 - Send `attach.shell` as the first operation after a Terminal hello that lists it. After a foreground start or

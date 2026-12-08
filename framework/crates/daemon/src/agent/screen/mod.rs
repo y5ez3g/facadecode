@@ -356,8 +356,8 @@ impl ScreenLog {
     }
 }
 
-/// Whether the screen of an agent whose CLI `rule` names keeps an emoji with U+FE0F one column
-/// wide on this system (TERM-45).
+/// Whether the screen of an agent whose CLI `rule` names counts columns as that CLI does on this
+/// system (TERM-45).
 pub(crate) fn narrows_selector(rule: Option<&str>) -> bool {
     rule.and_then(|name| facade_rules::find(name).ok().flatten())
         .is_some_and(facade_rules::narrows_selector)
@@ -454,8 +454,7 @@ impl LoggedScreen {
             ..colors
         });
     }
-    /// Sets how wide U+FE0F makes an emoji on the current screen and every screen loaded later
-    /// (TERM-45).
+    /// Sets how the current screen, and every screen loaded later, counts columns (TERM-45).
     pub(crate) fn set_narrow_selector(&mut self, narrow: bool) {
         self.narrow_selector = narrow;
         if let Some(screen) = &mut self.screen {

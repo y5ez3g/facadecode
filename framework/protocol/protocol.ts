@@ -729,6 +729,7 @@ export interface ScreenSnapshot {
 	readonly resume_hint?: string;
 	readonly process?: ProcessState;
 	readonly working?: boolean;
+	readonly narrow_selector?: boolean;
 }
 
 export interface ScreenText {
