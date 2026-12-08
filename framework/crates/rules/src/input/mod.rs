@@ -107,7 +107,7 @@ pub struct BoxReading {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnknownCause {
     /// The CLI is between frames: in a synchronized update, or it has not drawn the input again
-    /// since a cleanup write.
+    /// since a probe.
     Redrawing,
     /// The CLI shows that it is still getting its input ready.
     Starting,

@@ -14,8 +14,7 @@ use crate::delivery_limit;
 pub(crate) enum Outcome {
     /// The CLI took the submitted message out of its input.
     Typed,
-    /// A reserved paste was never issued, or the terminal cleared its unconsumed draft.
-    /// An earlier daemon's Enter can be unknown after cleanup.
+    /// A reserved paste was never issued, so nothing reached the CLI.
     Withdrawn {
         reason: DeliveryFailure,
         text_written: TextWritten,

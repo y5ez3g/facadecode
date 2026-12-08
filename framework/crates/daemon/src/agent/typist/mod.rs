@@ -2982,16 +2982,9 @@ impl Typist {
         if left && self.forget_paste_draft() {
             return self.after_batch();
         }
-        self.expire_inbox(
-            now,
-            match state {
-                InputState::Usable => DeliveryFailure::Timeout,
-                InputState::Draft => DeliveryFailure::InputDraft,
-                InputState::Interaction => DeliveryFailure::InputInteraction,
-                _ => DeliveryFailure::InputUnknown,
-            },
-            None,
-        );
+        // MSG-54: what Facade saw, as for a message that expires before any paste.
+        let (reason, cause) = self.unpasted_reason(&seen);
+        self.expire_inbox(now, reason, cause);
         let wake = self
             .inbox
             .iter()
@@ -7320,6 +7313,42 @@ src/path",
                 )
             );
         }
+    }
+
+    /// MSG-37, MSG-54: a message that expires behind a failed paste the input still holds says why
+    /// as one that expired before any paste does.
+    #[test]
+    fn a_message_behind_a_kept_paste_says_what_facade_saw() {
+        let start = Instant::now();
+        let post = test_messages();
+        let mut typist = typist_for("fake", &post);
+        let mut terminal = Terminal {
+            reading: input(InputState::Usable, None),
+            ..Terminal::default()
+        };
+        let (first, first_number) = message(&post, "first", start + Duration::from_secs(5));
+        typist.deliver(first);
+        terminal.step(&mut typist, start, ANY);
+        assert!(!terminal.write_all().is_empty(), "the first is pasted");
+        terminal.reading = input(InputState::Unknown, None);
+        terminal.reading.unknown_cause = Some(UnknownCause::Starting);
+        terminal.step(&mut typist, start + Duration::from_secs(6), ANY);
+        assert_ne!(became(&post, first_number), PENDING, "the first failed");
+        let (second, number, told) = message_told(&post, "second", start + Duration::from_secs(20));
+        typist.deliver(second);
+        terminal.step(&mut typist, start + Duration::from_secs(7), ANY);
+        terminal.step(&mut typist, start + Duration::from_secs(20), ANY);
+        assert!(terminal.write_all().is_empty(), "the second is not pasted");
+        let Some(crate::messages::Settled::Withdrawn(message)) = told.borrow().clone() else {
+            panic!("#m{number}'s send was told nothing");
+        };
+        assert_eq!(
+            (message.delivery.reason, message.delivery.seen),
+            (
+                Some(DeliveryFailure::InputUnknown),
+                Some(DeliverySeen::CliStarting)
+            ),
+        );
     }
 
     #[test]

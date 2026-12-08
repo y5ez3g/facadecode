@@ -214,9 +214,9 @@ fn a_repeated_request_gets_the_same_result_and_what_facade_saw() {
 }
 
 /// A cancellation takes a message out of the inbox and keeps its receipt for a repeated send.
-/// A send cannot cancel a begun paste. Its typist can withdraw it after confirming cleanup.
+/// A send cannot cancel a begun paste. Its typist withdraws it where it never wrote the paste.
 #[test]
-fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
+fn a_cancelled_message_and_a_paste_never_written_are_withdrawn_and_not_kept() {
     let folder = TestFolder::new("messages-cancelled");
     let (post, _store) = messages_on_disk(&folder);
     let typist = post.delivery_handle();
@@ -269,7 +269,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
         &[2],
         Outcome::Withdrawn {
             reason: DeliveryFailure::Timeout,
-            text_written: TextWritten::Full,
+            text_written: TextWritten::None,
             enter_written: Some(false),
             seen: None,
         },
@@ -285,7 +285,7 @@ fn a_message_whose_paste_has_not_begun_is_withdrawn_and_not_kept() {
         (
             DeliveryStatus::Failure,
             Some(DeliveryFailure::Timeout),
-            TextWritten::Full,
+            TextWritten::None,
             Some(false)
         )
     );
