@@ -1699,6 +1699,10 @@ suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 			authorization: { status: 'removed' }
 		});
 		assert.deepStrictEqual(stays.warnings, ['Removed the connection to gpu, but the connection gpu saved back to this machine could not be removed: the database is locked.']);
+		// A machine that did not answer left both undone there.
+		const unreached = await run('Remove Both Sides', { there: { status: 'unconfirmed', reason: 'Connection refused' }, authorization: { status: 'removed' } });
+		assert.deepStrictEqual(unreached.warnings,
+			[unconfirmed, 'Removed the connection to gpu, but the connection gpu saved back to this machine could not be removed: Connection refused.']);
 
 		const asking: Partial<MachineRemoveResult> = { there: { status: 'refused' }, authorization: { status: 'requires_administrator' } };
 		const permitted = await run('Remove Both Sides', asking, true);

@@ -454,7 +454,7 @@ impl Daemon {
                         .map_err(api::project_error);
                 }
                 let (removed, authorization) = self
-                    .remove_machine(args)
+                    .remove_machine(args, false)
                     .await
                     .map_err(api::project_error)?;
                 let message = match authorization.status {

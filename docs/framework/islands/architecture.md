@@ -403,6 +403,13 @@ The dependency column lists direct Facade Framework crate dependencies. Run the 
   folder checks and Git worktree creation. [Exports](../../../framework/crates/daemon/src/windows/mod.rs) ·
   [Location request](../../../framework/crates/daemon/src/service.rs) (`Daemon::location_request`) ·
   [Start preflight](../../../framework/crates/daemon/src/operations.rs) (`Daemon::check_local_start`).
+- **The other machine's side of a removal.** The daemon owns the order of a `machine.remove` with a `scope` and asks
+  the other machine through `OtherMachine`, which the program that runs it provides. The `facade` crate implements it
+  over the saved connection, with the Shell's own SSH login (SEC-36, SEC-37).
+  [Interface](../../../framework/crates/daemon/src/lib.rs) (`OtherMachine`) ·
+  [Implementation](../../../framework/crates/facade/src/machine/admin.rs) (`OverSsh`) ·
+  [Scenario](../../../framework/tests/tests/machines.rs)
+  (`sec_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it`).
 - **MCP catalog and relay.** The daemon binds each shipped tool definition to a typed action. The live catalog feeds
   listing, validation, dispatch and send/read cancellation. The client controls when it exposes definitions to its
   model. `initialize` supplies the managed instructions for verified runs that use server instructions. Other

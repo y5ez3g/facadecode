@@ -552,9 +552,11 @@ async function removeMachine(deps: AgentPickerDeps, flow: Flow, selector: string
 		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}, but this machine's SSH key could not be removed from it: {1}. {0} may still accept it.",
 			name, clauseOf(there.reason ?? there.key?.reason ?? '')));
 	}
-	if (there?.return_connection?.status === 'failed') {
+	// A machine that did not answer removed nothing, its connection back to this machine included.
+	const unanswered = scope === 'bidirectional' && there && there.status !== 'answered' && there.status !== 'refused';
+	if (unanswered || there?.return_connection?.status === 'failed') {
 		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}, but the connection {0} saved back to this machine could not be removed: {1}.",
-			name, clauseOf(there.return_connection.reason ?? '')));
+			name, clauseOf((unanswered ? there?.reason : there?.return_connection?.reason) ?? '')));
 	}
 	if (keyStays) {
 		deps.notifyWarning(vscode.l10n.t('{0} can still sign in to this machine: removing its SSH key needs administrator permission. Run "{1}" in an Administrator terminal.',

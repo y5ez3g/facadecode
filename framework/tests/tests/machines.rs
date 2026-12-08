@@ -4309,8 +4309,8 @@ mod authorization {
         );
     }
 
-    /// SEC-36, SEC-37: a remove through the daemon alone, as Facade Extension or any protocol
-    /// client sends it, revokes the removed machine's key here. A `remove --bidirectional` from the
+    /// SEC-36, SEC-37: a remove without a scope, as a protocol client can send it, revokes the
+    /// removed machine's key here. A `remove --bidirectional` from the
     /// other end afterwards still succeeds: it says that the machine refusing its key could not be
     /// checked, and cleans its own end without logging in again.
     #[test]
@@ -4465,6 +4465,50 @@ mod authorization {
              from devbox.\n"
         );
         assert!(revoked.stderr.is_empty(), "{}", stderr(&revoked));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36, SEC-37: a machine known here that is no longer listed is still removed by its name,
+    /// by the daemon that both removals ask.
+    #[test]
+    fn sec_37_a_known_machine_that_is_no_longer_listed_is_removed_by_its_name() {
+        let local = TestHome::new("gone-laptop");
+        let remote = TestHome::new("gone-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
+        // The connection ends with nothing asked of devbox, which keeps laptop's key.
+        let mut wire = DaemonTestClient::open(&local);
+        wire.request(
+            "hello",
+            json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "ide" }),
+        );
+        let reply = wire.call(
+            "machine.remove",
+            json!({ "machine": "devbox", "keep_authorization": true }),
+        );
+        assert!(reply.get("error").is_none(), "{reply}");
+        assert!(wait_until(secs(30), || {
+            !stdout(&remote.run_facade(&["machine", "list"])).contains("laptop")
+        }));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = remote.run_facade(&["machine", "remove", "laptop"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "No saved connection to laptop was found.\n  Tip: To revoke laptop's access to this \
+             machine, run 'facade machine remove --bidirectional laptop'.\n"
+        );
+        let revoked = remote.run_facade(&["machine", "remove", "--bidirectional", "laptop"]);
+        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
+        assert_eq!(
+            stdout(&revoked),
+            "No saved connection to laptop was found.\nRemoved laptop's Facade Framework SSH key \
+             from devbox.\n"
+        );
         assert_eq!(
             fs::read_to_string(&remote_keys.authorized).unwrap(),
             remote_keys.initial

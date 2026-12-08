@@ -592,7 +592,18 @@ impl Daemon {
                 "Keep_authorization cannot be given with a scope",
             ));
         }
-        let (id, _, _) = self.removal_target(&args)?;
+        let (id, _, _) = match self.removal_target(&args) {
+            // SEC-37: a full ID that nothing here names any more can still have key lines here.
+            Err(error)
+                if scope == wire::RemovalScope::Bidirectional
+                    && error.data.reason == Reason::NotFound
+                    && is_uuid_v4(&args.machine.to_ascii_lowercase()) =>
+            {
+                args.expected_machine_id = Some(args.machine.to_ascii_lowercase());
+                self.removal_target(&args)?
+            }
+            target => target?,
+        };
         let saved = blocking_in_place(|| self.store.saved_ssh())
             .map_err(ErrorBody::internal)?
             .into_iter()
@@ -618,7 +629,8 @@ impl Daemon {
         // The record that was asked about, even where its name has changed since.
         args.expected_machine_id = Some(id);
         args.keep_authorization = scope == wire::RemovalScope::Plain;
-        let (mut removed, authorization) = self.remove_machine(args).await?;
+        let unseen_too = scope == wire::RemovalScope::Bidirectional;
+        let (mut removed, authorization) = self.remove_machine(args, unseen_too).await?;
         removed.there = there;
         removed.authorization =
             (scope == wire::RemovalScope::Bidirectional).then_some(authorization);
@@ -655,10 +667,12 @@ impl Daemon {
     /// Removes the saved connection to a machine and, SEC-36, revokes the Facade Framework SSH
     /// authorization this account gave it: the `# facade:<name>:<ID>` lines of its
     /// authorized_keys. A machine known here that has no saved connection still has its lines
-    /// revoked, and the result then carries no transport; a machine never seen here is refused.
+    /// revoked, and the result then carries no transport; a machine never seen here is refused
+    /// unless `unseen_too`.
     pub(crate) async fn remove_machine(
         &self,
         args: wire::MachineRemoveArgs,
+        unseen_too: bool,
     ) -> Result<(wire::MachineRemoveResult, wire::RemovalStep), ErrorBody> {
         let _changing = self.machine_changes.lock().await;
         let (id, name, known) = self.removal_target(&args)?;
@@ -672,7 +686,7 @@ impl Daemon {
         let name = live.map_or(name, |machine| machine.name);
         let saved = blocking_in_place(|| self.store.delete_connection(machine_id))
             .map_err(ErrorBody::internal)?;
-        if saved.is_none() && !known {
+        if saved.is_none() && !known && !unseen_too {
             return Err(self.machine_failure(
                 machine_id,
                 ErrorBody::new(
