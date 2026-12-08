@@ -1522,6 +1522,46 @@ fn term_45_a_screen_for_a_cli_that_draws_it_so_keeps_a_selected_emoji_narrow() {
     }
 }
 
+/// TERM-45: a CLI that redraws only what changed counts the cell after a selected emoji as the
+/// emoji's, so on its screen the selector clears an old character there and leaves the cursor.
+#[test]
+fn term_45_a_narrow_selected_emoji_clears_an_old_character_after_it() {
+    let row = |narrow: bool, old: &str, redraw: &str| -> String {
+        let mut screen = Screen::new(12, 2, 0);
+        screen.set_narrow_selector(narrow);
+        screen.feed(old.as_bytes());
+        screen.feed(redraw.as_bytes());
+        let view = screen.view();
+        view.rows[0].iter().map(|cell| cell.text()).collect()
+    };
+    // A flag's two letters take a cell each. The emoji drawn over the first leaves out the second.
+    let flag = "a \u{1f1e7}\u{1f1f7} bc";
+    assert_eq!(
+        row(true, flag, "\x1b[1;3H\u{2601}\u{fe0f}\x1b[1;6Hbc").trim_end(),
+        "a \u{2601}\u{fe0f}  bc"
+    );
+    // What the CLI writes there right after still shows, with the cursor next to the emoji.
+    assert_eq!(
+        row(true, "abcdef", "\x1b[1;2H\u{2601}\u{fe0f}X").trim_end(),
+        "a\u{2601}\u{fe0f}Xdef"
+    );
+    // A two-column character that starts there goes with both its cells.
+    assert_eq!(
+        row(true, "a \u{6f22}z", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
+        "a\u{2601}\u{fe0f}  z"
+    );
+    // An emoji that is two columns wide by itself keeps what follows it.
+    assert_eq!(
+        row(true, "abcdef", "\x1b[1;2H\u{1f600}\u{fe0f}").trim_end(),
+        "a\u{1f600}\u{fe0f}def"
+    );
+    // A screen that widens covers the cell with the emoji, as before.
+    assert_eq!(
+        row(false, "abcdef", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
+        "a\u{2601}\u{fe0f}def"
+    );
+}
+
 /// U+FE0F turns a one-column emoji character into a color emoji two columns wide, as the CLIs
 /// measure it and kitty, WezTerm and Ghostty draw it. The screen widens that cell. A skin tone on
 /// a one-column emoji character widens it too, and the joined sequences built on them stay in it.

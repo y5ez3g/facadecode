@@ -2684,6 +2684,59 @@ fn msg_34_codex_ends_a_paste_whose_last_placeholder_fills_its_row() {
     );
 }
 
+/// MSG-34, TERM-45: Codex 0.174.0 on Windows, as it drew the end of a long message 40 columns
+/// wide. An emoji with U+FE0F moved to where a flag had been, and Codex left the cell after it alone,
+/// which held the flag's second letter. The input shows the message's end without that letter. The
+/// machine and run names are replaced with ones of the same width.
+#[test]
+fn term_45_codex_s_recorded_redraw_over_a_flag_shows_the_message_s_end() {
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let name = "codex-0.174.0-win32-m224-flag-letter";
+    let data = std::fs::read(folder.join(format!("{name}.log"))).unwrap();
+    let text = std::fs::read_to_string(folder.join(format!("{name}.txt"))).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let mut screen = Screen::new(40, 20, 0);
+    screen.set_narrow_selector(narrows_selector_on(rule, true));
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut record = 0;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if record == 1 {
+            screen.observe_paint(true);
+        }
+        if head == "sync_end" {
+            screen.end_synchronized_update();
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            screen.feed(bytes);
+            rest = after;
+        } else {
+            continue;
+        }
+        record += 1;
+    }
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(
+        draft.contains("\u{2601}\u{fe0f}  prata"),
+        "the flag's letter: {draft}"
+    );
+    let pasted = Pasted {
+        text: &text,
+        windows: true,
+    };
+    assert!(
+        shows_folded_end(&rule.paste, draft, pasted, reading.draft_hidden()),
+        "{draft}"
+    );
+}
+
 /// MSG-34: Codex 0.174.0 on Windows, as it drew the ends of two long messages: one of its
 /// placeholders ends between an emoji and its U+FE0F, which then shows nowhere, with another
 /// placeholder or typed text after it. The machine and run names are replaced with ones of the same

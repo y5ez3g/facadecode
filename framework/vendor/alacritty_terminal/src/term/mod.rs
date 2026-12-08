@@ -1489,6 +1489,33 @@ impl<T: EventListener> Term<T> {
         }
     }
 
+    /// Facade: whether `c`, just put in the one-column cell at `column`, is a U+FE0F that leaves its
+    /// emoji one column wide, as `set_selector_keeps_width` asks.
+    fn keeps_selected_emoji_narrow(&self, line: Line, column: Column, c: char) -> bool {
+        let cell = &self.grid[line][column];
+        c == '\u{FE0F}'
+            && self.selector_keeps_width
+            && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+            && has_emoji_presentation(cell.c)
+    }
+
+    /// Facade: clears a character left in the cell after such an emoji, where the cursor stays. Its
+    /// CLI counts that cell as part of the emoji where it redraws, so it leaves an old character
+    /// there, such as the second letter of a flag the emoji replaced.
+    fn clear_after_narrow_emoji(&mut self, line: Line) {
+        if self.grid.cursor.input_needs_wrap {
+            return;
+        }
+        let column = self.grid.cursor.point.column.0;
+        if self.grid[line][Column(column)].c == ' ' {
+            return;
+        }
+        self.write_at_cursor(' ');
+        // Not a space the CLI printed.
+        self.mark_paint(line, column..column + 1, CellPaint::Changed);
+        self.damage.wrote_cells(line.0 as usize, column, column);
+    }
+
     /// Facade: from now on, U+FE0F leaves a one-column emoji one column wide, for a CLI that
     /// draws it so.
     pub fn set_selector_keeps_width(&mut self, keeps: bool) {
@@ -1571,6 +1598,8 @@ impl<T: EventListener> Handler for Term<T> {
             self.damage.wrote_cells(line.0 as usize, column.0, column.0);
             if before && self.shows_as_color_emoji(line, column, c) {
                 self.widen_emoji(line, column);
+            } else if before && self.keeps_selected_emoji_narrow(line, column, c) {
+                self.clear_after_narrow_emoji(line);
             }
             return;
         }

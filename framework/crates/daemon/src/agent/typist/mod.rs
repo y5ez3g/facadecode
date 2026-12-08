@@ -3918,15 +3918,26 @@ mod tests {
         }
     }
 
-    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over six recorded pastes: one
+    /// MSG-34, TERM-45, TERM-57: on Windows, Codex gets its Enter over seven recorded pastes: one
     /// with an emoji with U+FE0F, which it draws one column wide, one folded under a blank line, one
     /// drawn through updates that ended at their timeout, one whose last placeholder fills the
-    /// input's last row, and two with a placeholder that ends between an emoji and its U+FE0F.
+    /// input's last row, two with a placeholder that ends between an emoji and its U+FE0F, and one
+    /// where an emoji replaced a flag.
     #[test]
     fn msg_34_codex_on_windows_submits_its_recorded_pastes() {
         // Each recording with its size and the record from which the frames draw the paste.
         type Recorded = (&'static [u8], &'static str, (u16, u16), usize);
-        let recorded: [Recorded; 6] = [
+        let recorded: [Recorded; 7] = [
+            (
+                include_bytes!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m224-flag-letter.log"
+                ),
+                include_str!(
+                    "../../../../rules/tests/input/codex-0.174.0-win32-m224-flag-letter.txt"
+                ),
+                (40, 20),
+                1,
+            ),
             (
                 include_bytes!(
                     "../../../../rules/tests/input/codex-0.174.0-win32-m35-split-selector.log"
