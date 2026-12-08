@@ -1615,6 +1615,17 @@ fn term_45_a_screen_for_such_a_cli_keeps_a_flag_in_one_cell() {
     );
 }
 
+/// TERM-45: only a flag's two letters written one after the other widen a cell, so a joiner between
+/// them leaves a screen that does not count flags so as it was.
+#[test]
+fn term_45_a_joiner_between_two_flag_letters_widens_no_cell() {
+    let mut screen = Screen::new(10, 2, 0);
+    screen.feed("\u{1f1fa}\u{200d}\u{1f1f8}x".as_bytes());
+    let view = screen.view();
+    let x = view.rows[0].iter().find(|cell| cell.text() == "x").unwrap();
+    assert_eq!(x.column, 1);
+}
+
 /// TERM-45: the cell cleared after a narrow emoji is blank. The CLI printed nothing there, so it
 /// takes none of the style the emoji was written in, and a mark on an old space goes too.
 #[test]

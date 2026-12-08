@@ -1499,8 +1499,11 @@ impl<T: EventListener> Term<T> {
         match c {
             '\u{FE0F}' => !self.selector_keeps_width && has_emoji_presentation(cell.c),
             '\u{1F3FB}'..='\u{1F3FF}' => is_emoji(cell.c),
-            // `joins_emoji` lets a flag's second letter come here only where it keeps one cell.
-            _ => is_flag_letter(c) && is_flag_letter(cell.c),
+            // A flag's second letter straight after the first, where `joins_emoji` put it there
+            // for a screen that counts a flag as one character.
+            _ => {
+                is_flag_letter(c) && is_flag_letter(cell.c) && cell.zerowidth() == Some(&[c][..])
+            },
         }
     }
 
