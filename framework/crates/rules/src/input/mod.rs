@@ -2923,8 +2923,13 @@ impl<'a> Screen<'a> {
         let last = lines[last_row];
         let at = at.min(last.len());
         let ahead = last[at..].iter().any(written);
-        // A last row that fills the screen's width can keep the cursor on its last character.
-        let fills = ahead && self.cursor.0 + 1 == self.cols;
+        // A last row that fills the screen's width can keep the cursor on its last character,
+        // which can be two columns wide.
+        let mut rest = last[at..].iter().filter(|cell| written(cell));
+        let fills = matches!((rest.next(), rest.next()), (Some(cell), None)
+            if cell.column == self.cursor.0
+                && cell.column + unicode_width::UnicodeWidthStr::width(cell.text()).max(1)
+                    == self.cols);
         if self.cursor.1 + 1 == end && (fills || !ahead) && holds_writing(&lines) {
             if !fills {
                 lines[last_row] = &last[..at];

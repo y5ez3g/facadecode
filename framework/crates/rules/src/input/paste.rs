@@ -846,11 +846,7 @@ fn draws_amid_text(placeholder: &PastePlaceholder, shown: &str, text: &str) -> b
         return false;
     };
     let shown = canonical_text(shown);
-    let marks: Vec<(Range<usize>, usize)> = placeholder
-        .among_text()
-        .captures_iter(&shown)
-        .filter_map(|found| Some((found.get(0)?.range(), found.get(1)?.as_str().parse().ok()?)))
-        .collect();
+    let marks = marks_of(placeholder, &shown);
     let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
     !marks.is_empty() && shows_runs(&shown, &marks, 0, &text, 0, weight)
 }

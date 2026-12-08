@@ -2351,6 +2351,27 @@ fn msg_34_omp_shows_the_end_of_a_full_editor_whose_last_row_fills_the_width() {
     assert!(reading.tail_fills_row);
 }
 
+/// MSG-34: a full last row can end in a character two columns wide, with the cursor on its first.
+#[test]
+fn msg_34_omp_shows_the_end_of_a_full_editor_that_ends_in_a_wide_character() {
+    let rule = find("omp").unwrap().unwrap();
+    let mut screen = Screen::new(40, 20, 0);
+    screen.observe_paint(true);
+    screen.feed(include_bytes!("input/omp-19.1.1-full-last-row-40.vt"));
+    let row = screen.cursor().1 + 1;
+    // In the text's own color, as the CLI draws what was typed.
+    let wide = format!("\x1b[{row};39H\x1b[38;2;0;0;0m\u{6f22}\x1b[0m\x1b[{row};39H");
+    screen.feed(wide.as_bytes());
+    let reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+    let tail = reading.paste_tail.as_deref();
+    assert!(
+        tail.is_some_and(|tail| tail.ends_with('\u{6f22}')),
+        "{}: {tail:?}",
+        reading.info.evidence
+    );
+    assert!(reading.tail_fills_row);
+}
+
 /// MSG-34. A scrolled box ends a paste only where all it shows, read backwards, is the message up
 /// to its end, each placeholder counting exactly its characters, and no earlier point of the typing
 /// would draw the same.
