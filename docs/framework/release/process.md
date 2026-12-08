@@ -232,8 +232,13 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/facade/src/cli.rs` | Shell arguments and usage |
 | `framework/crates/facade/src/errors.rs` | Shell errors and repair commands |
 | `framework/crates/facade/src/commands.rs` | Shell command output |
+| `framework/crates/facade/src/machine.rs` | The notice before Windows asks for permission, and key edit errors |
 | `framework/crates/facade/src/machine/` | Machine setup and removal messages |
 | `framework/crates/facade/src/upgrade.rs` | Upgrade messages |
+| `framework/crates/daemon/src/service.rs` | Errors the daemon gives a person, such as a removal's |
+| `framework/crates/daemon/src/machine_service.rs` | Machine errors |
+| `framework/crates/base/src/platform/ssh/authorization.rs` | SSH key edit errors |
+| `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
 | `framework/crates/daemon/src/delivery.rs` | Delivery notices |
 | `framework/crates/daemon/src/agent/state.rs` | State reasons |
 | `framework/crates/daemon/src/runs/preparation/environment.rs` | Launch notes in an agent's status |
