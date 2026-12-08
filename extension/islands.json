@@ -318,7 +318,7 @@
 			"Card model and filtering": ["agentCountText", "cliDisplayName"],
 			"Editor tabs": ["cliTerminalIcon"],
 			"Location rows": ["agentCountText", "plainText"],
-			"New Agent flow": ["cliIcon", "plainText"],
+			"New Agent flow": ["cliIcon", "inDevin", "plainText"],
 			"Root": ["openSettingsLabel"]
 		},
 		"webview/protocol.ts": {

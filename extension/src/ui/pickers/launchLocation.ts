@@ -11,7 +11,7 @@ import type { MachineInfo } from '../../base/frameworkProtocol';
 import { leadingRepository } from '../../core/names';
 import type { FolderRead, HumanPort, LocationCatalog, MachineLocation } from '../../core/ports';
 import { nextStepOf, withNextStep } from '../failures';
-import { plainText } from '../presentation';
+import { inDevin, plainText } from '../presentation';
 import { byMachine, locationItem, nativeLook } from './location';
 import { BACK, Flow, pickLoaded } from './stepping';
 
@@ -104,7 +104,8 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select where the agent will run"),
 			back: true, accepts: row => row.location !== undefined || row.does !== undefined, staysOnFailure: true,
 			initial: picker => {
-				badges = nativeLook(picker);
+				// PICK-57: in Devin a row's buttons show only under the pointer, so its counts are words
+				badges = nativeLook(picker) && !inDevin();
 				fill();
 				const active = atNewLocation ? options[1] : places.find(row => same(row.location, current.location.machine, current.location.path));
 				return { items: ordered(), active };

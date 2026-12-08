@@ -39,6 +39,10 @@
 
 ### Fixed
 
+- **Devin:** Line up the rows of **New Agent...**, and say counts in words in its **Location** step.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
+- Show the folder, repository and worktree icons of location rows in editors whose own icons lack them.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Open a new agent's tab in the active editor group, even where the editor has locked that group.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Show an agent's whole name on its tab from the moment it opens, not its first word or a lone spinner frame.

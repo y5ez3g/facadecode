@@ -27,7 +27,8 @@ export function placeTextOf(location: Placed, hostMachineId: string): PlaceText 
 export function locationItem(location: Placed, agents: number, hostMachineId: string, badges = false): vscode.QuickPickItem & { readonly iconPath: vscode.ThemeIcon } {
 	const { icon, name, context } = placeTextOf(location, hostMachineId);
 	const label = plainText(name);
-	const iconPath = new vscode.ThemeIcon(icon);
+	// Facade Extension's own copy of the codicon, which every editor draws (PICK-5)
+	const iconPath = new vscode.ThemeIcon(`facade-${icon}`);
 	if (agents === 0) {
 		return { label, description: plainText(context), iconPath };
 	}

@@ -13,7 +13,7 @@ import type { DaemonOperations, MachineInfo } from '../../base/frameworkProtocol
 import { normalizeName } from '../../core/names';
 import type { HumanPort, LaunchPreferences, LocationCatalog, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
-import { cliIcon, plainText } from '../presentation';
+import { cliIcon, inDevin, plainText } from '../presentation';
 import { chooseLocation, machineNameOf, type LaunchTarget } from './launchLocation';
 import { placeTextOf } from './location';
 import { BACK, Flow, pickLoaded, type LoadedRows } from './stepping';
@@ -144,12 +144,17 @@ function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
 	return [name, context, machine].filter(Boolean).join(' · ');
 }
 
-/** The usable CLIs, then Options (PICK-18, PICK-20). */
+/**
+ * The usable CLIs, then Options (PICK-18, PICK-20): each row with its icon, `Location` with its location's (PICK-19); in Devin none,
+ * so that every row lines up where the CLIs' images leave their places empty (PICK-57).
+ */
 function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, result: CliListResult | undefined): LoadedRows<CliRow> {
+	const devin = inDevin();
+	const icon = (iconPath: () => vscode.IconPath): Pick<CliRow, 'iconPath'> => devin ? {} : { iconPath: iconPath() };
 	const options: CliRow[] = [
 		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
-		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), iconPath: new vscode.ThemeIcon(target.branch ? 'worktree' : placeTextOf(target.location, deps.hostMachineId()).icon), alwaysShow: true, does: 'location' },
-		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Auto-assign"), iconPath: new vscode.ThemeIcon('edit'), alwaysShow: true, does: 'name' }
+		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), ...icon(() => new vscode.ThemeIcon(`facade-${target.branch ? 'worktree' : placeTextOf(target.location, deps.hostMachineId()).icon}`)), alwaysShow: true, does: 'location' },
+		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Auto-assign"), ...icon(() => new vscode.ThemeIcon('edit')), alwaysShow: true, does: 'name' }
 	];
 	const local = target.location.machine === deps.hostMachineId();
 	const usable = result?.clis.filter(cli => cli.available) ?? [];
@@ -157,10 +162,10 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, res
 		if (!local) {
 			return { items: options, placeholder: vscode.l10n.t("No CLI is available on {0}. Install or configure one on that machine.", machineNameOf(deps, target.location.machine)) };
 		}
-		const settings: CliRow = { label: vscode.l10n.t("Open Settings"), iconPath: new vscode.ThemeIcon('gear'), does: 'settings' };
+		const settings: CliRow = { label: vscode.l10n.t("Open Settings"), ...icon(() => new vscode.ThemeIcon('gear')), does: 'settings' };
 		return { items: [settings, ...options], placeholder: vscode.l10n.t("No CLI is available on this machine. Install or configure one to start an agent.") };
 	}
-	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), iconPath: cliIcon(deps.media, deps.icons(cli.cli)), does: 'start', cli }));
+	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), ...icon(() => cliIcon(deps.media, deps.icons(cli.cli))), does: 'start', cli }));
 	// PICK-18: the cursor on the last CLI used; with none used yet, VS Code's first row keeps it, never a row without a CLI
 	const last = deps.preferences.preferences().cli;
 	return { items: [...rows, ...options], active: last === undefined ? undefined : rows.find(row => row.cli?.cli === last) };

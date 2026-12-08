@@ -34,6 +34,8 @@ class Ui {
 	folders: ((start: number, deleteCount: number, added: readonly { readonly uri: { readonly path: string } }[]) => void) | undefined;
 	/** Whether a Quick Pick has the extension host's internal `update`, as VS Code's has (DEV-2), or one that throws. */
 	native: boolean | 'throws' = false;
+	/** The editor's name, `vscode.env.appName`: Devin's pickers have their own look (PICK-57). */
+	appName = 'Visual Studio Code';
 }
 
 type Item = { label: string; description?: string; detail?: string; kind?: number; alwaysShow?: boolean; buttons?: readonly unknown[] } & Record<string, unknown>;
@@ -130,7 +132,7 @@ function badgeOf(item: Item): { readonly tooltip: string; readonly dark: string;
 
 function vscodeFor(ui: Ui) {
 	return {
-		env: { language: 'en' },
+		env: { language: 'en', get appName() { return ui.appName; } },
 		EventEmitter: TestEmitter,
 		window: {
 			createQuickPick: () => ui.native === 'throws' ? new BrokenInput('pick', ui) : ui.native ? new NativeInput('pick', ui) : new Input('pick', ui),
@@ -554,7 +556,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				const picker = ui.current!;
 				assert.deepStrictEqual(picker.labels(), ['Codex', 'Claude Code', 'Options', 'Location', 'Name']);
 				assert.strictEqual(picker.activeItems[0]?.label, 'Claude Code');
-				assert.strictEqual((picker.item('Location').iconPath as { id: string }).id, 'worktree');
+				assert.strictEqual((picker.item('Location').iconPath as { id: string }).id, 'facade-worktree');
 				picker.hide();
 				await done;
 				assert.deepStrictEqual(asked.splice(0).sort(), [['clis', undefined, folder], ['locations', 'local-id', folder]]);
@@ -709,7 +711,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual(picker.labels(), ['This machine · Local', 'shop', 'docs', 'local', 'remote', 'api', 'notes', 'Options', 'New Location...']);
 			assert.strictEqual(picker.draws.length, 1);
 			assert.deepStrictEqual(peerReads, [['remote', api.path], ['remote', '/work/notes']]);
-			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'folder');
+			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'facade-folder');
 			picker.activate(2);
 			const active = picker.activeItems[0];
 			workspaceRows = [
@@ -719,7 +721,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			pending.resolve();
 			await settle();
 			assert.deepStrictEqual(picker.labels(), ['This machine · Local', 'shop', 'fix', 'docs', 'local', 'remote', 'work', 'api', 'notes', 'Options', 'New Location...']);
-			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'worktree');
+			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'facade-worktree');
 			assert.strictEqual(picker.item('api').description, 'work');
 			assert.strictEqual(badgeOf(picker.item('api'))?.tooltip, '2 agents');
 			assert.strictEqual(picker.activeItems[0]?.label, active.label);
@@ -810,6 +812,31 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				['Options', undefined, undefined], ['New Location...', undefined, undefined]
 			]);
 			assert.deepStrictEqual(asked, [DOCS.path, SHOP.path]);
+		});
+
+		test('PICK-57: in Devin, New Agent shows no icon on any row, so that its rows line up, and its Location step says its counts in words, its rows keeping their icons', async () => {
+			ui.appName = 'Devin';
+			ui.native = true;
+			const { newAgent } = frameworkPickers({
+				locations: launchCatalog(() => [SHOP]),
+				agentFolders: () => [{ machine: 'local-id', folder: SHOP.path }],
+				listClis: async () => ({ clis: [codex] })
+			});
+			const done = newAgent();
+			await settle();
+			const opened = ui.current!.items.filter(item => item.kind !== -1).map(item => [item.label, 'iconPath' in item]);
+			ui.current!.accept('Location');
+			await settle();
+			const picker = ui.current as NativeInput;
+			const rows = picker.items.map(item => [item.label, item.description, (item.iconPath as { readonly id?: string } | undefined)?.id, item.buttons?.length ?? 0]);
+			picker.hide();
+			await done;
+			assert.deepStrictEqual(opened, [['Codex', false], ['Location', false], ['Name', false]]);
+			assert.deepStrictEqual(rows, [
+				['This machine · Local', undefined, undefined, 0], ['shop', '/ · 1 agent', 'facade-folder', 0],
+				['Options', undefined, undefined, 0], ['New Location...', undefined, 'add', 0]
+			]);
+			assert.deepStrictEqual(picker.updates, [{ hideCheckAll: true }]);
 		});
 
 		test('PICK-24, PICK-4: the Location step orders its rows as Filter Agents does - a worktree where an agent runs led by its repository\'s row, plain folders after, the home folder last as ~', async () => {
@@ -1268,7 +1295,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				{ location: { ...HERE, path: '/alpha', kind: 'folder' } as MachineLocation, count: 0 }
 			];
 			const { input, set, done } = open({ kind: 'workspace' }, false, { workspace: 1, all: 1 }, rows, () => read.promise);
-			assert.strictEqual((input.item('shop').iconPath as { id: string }).id, 'folder');
+			assert.strictEqual((input.item('shop').iconPath as { id: string }).id, 'facade-folder');
 			assert.ok(input.labels().indexOf('alpha') < input.labels().indexOf('shop'));
 			input.check('shop');
 			input.type('sho');
@@ -1279,7 +1306,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await settle();
 			assert.ok(input.item('shop').description?.includes('1 agent'));
 			assert.ok(input.labels().indexOf('shop') < input.labels().indexOf('alpha'));
-			assert.deepStrictEqual([(input.item('shop').iconPath as { id: string }).id, checked(input), input.activeItems[0]?.label, input.value], ['repo', ['shop'], 'shop', 'sho']);
+			assert.deepStrictEqual([(input.item('shop').iconPath as { id: string }).id, checked(input), input.activeItems[0]?.label, input.value], ['facade-repo', ['shop'], 'shop', 'sho']);
 			input.accept();
 			await done;
 			assert.deepStrictEqual(set, [{ kind: 'locations', places: [{ machine: 'here', folder: '/shop' }] }]);

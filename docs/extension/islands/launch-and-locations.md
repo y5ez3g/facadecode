@@ -87,8 +87,8 @@ It never does these:
 
 - Shared modules: `core/ports.ts` for `LocationCatalog`, `MachineLocation`, `FolderRead` and `LaunchPreferences`;
   `core/names.ts` for `placeText`, `leadingRepository` and `normalizeName`; `base/files.ts` for comparing paths;
-  `ui/pickers/stepping.ts` for `Flow` and `pickLoaded`; `ui/presentation.ts` for `plainText`, `cliIcon` and
-  `agentCountText`; `ui/catalog.ts` for `COMMANDS` and `CONTEXT`; `host/notify.ts` for Install's failure;
+  `ui/pickers/stepping.ts` for `Flow` and `pickLoaded`; `ui/presentation.ts` for `plainText`, `cliIcon`,
+  `agentCountText` and `inDevin`; `ui/catalog.ts` for `COMMANDS` and `CONTEXT`; `host/notify.ts` for Install's failure;
   `record/paths.ts` for `FACADE_HOME_VARIABLE`; `base/errors.ts` and `base/json.ts`.
 - The generated `base/frameworkProtocol.ts` for the types of `location.list`, `cli.list` and `agent.start`, and for
   `MachineInfo`.
