@@ -214,10 +214,10 @@ pub(super) fn shown_through(
         return None;
     }
     let mut tail = &shown[start..];
-    // The input's top edge can cut a marker.
-    if start == 0
-        && scrolled
-        && let Some(rest) = after_cut_marker(tail).filter(|rest| !rest.is_empty())
+    // The input's top edge can cut a marker, and the glyphs read can start in what is left of it.
+    if scrolled
+        && let Some(rest) = after_cut_marker(&shown).filter(|rest| !rest.is_empty())
+        && start < shown.len() - rest.len()
     {
         tail = rest;
     }
@@ -1480,6 +1480,27 @@ mod tests {
         assert!(shows_folded_end(codex, &scrolled, long.as_str(), above));
         let short = format!("message.{}\n\n{rest}", folded(run - 1));
         assert!(!shows_folded_end(codex, &short, long.as_str(), above));
+    }
+
+    /// MSG-55: the input's top edge can cut the marker a long draft begins with, also where the
+    /// glyphs read from its end start inside what is left of that marker.
+    #[test]
+    fn msg_55_a_cut_marker_hides_no_progress_where_the_read_tail_starts_inside_it() {
+        let codex = &crate::find("codex").unwrap().unwrap().paste;
+        let text = format!("{}bravo charlie delta echo", "a".repeat(3633));
+        for typed in [
+            "bravo charlie",
+            "bravo charlie delta",
+            "bravo charlie delta echo",
+        ] {
+            let draft = format!("Content 3633 chars]{typed}");
+            let through = text.find(typed).unwrap() + typed.len();
+            assert_eq!(
+                shown_through(codex, &draft, &text, true),
+                Some(through),
+                "{typed}"
+            );
+        }
     }
 
     /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and
