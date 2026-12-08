@@ -9,7 +9,8 @@ Install the Facade Code extension from the Visual Studio Marketplace or Open VSX
 Window Component with it. To install a release by hand, take the platform VSIX and the Window Component from the same
 release, and use
 [Extensions: Install from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
-in the workspace's window.
+in the workspace's window. Then run **Reload Window** from the Command Palette. Until the window reloads, it keeps
+the version it started with, and the new version's icons and settings do not appear.
 
 The extension runs on the workspace host. That's your computer for a local folder, the remote machine for
 Remote-SSH, the distribution for WSL, or the container for Dev Containers. The extension includes Facade Framework.

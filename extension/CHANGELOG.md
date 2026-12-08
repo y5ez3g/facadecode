@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Draw the Facade Code icon in the Activity Bar in the editor's own icon color, as its other icons are drawn.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Explain each `facade.json` setting more clearly when you hover over it.
   ([#137](https://github.com/y5ez3g/facadecode/pull/137))
 - Show what went wrong and what to do next in error messages. ([#134](https://github.com/y5ez3g/facadecode/pull/134))

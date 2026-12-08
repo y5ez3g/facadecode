@@ -42,7 +42,10 @@ keeps what is the extension's own. Its code's design is in [architecture](archit
 4. **DEV-4** The icon fonts are maintained assets: `scripts/robot-icons.py` draws the 16 robots into `media/robots.woff`
    and their images under `media/agents/`, and `scripts/agent-icons.py` the built-in CLIs' logos into
    `media/agent-icons.woff`, with fontTools 4.60.1 (and Pillow 11.3.0 for the logos) in a temporary virtual
-   environment. Packaging and running need no Python.
+   environment. `scripts/codicons.py` keeps the codicons Facade Extension draws from its own font, `new-session`,
+   `folder`, `repo` and `worktree`, in `media/codicons.woff`, from the `codicon.ttf` a VS Code build ships, and
+   `scripts/logo-icon.py` draws `media/facade.svg` into `media/facade-logo.woff` with skia-pathops 0.9.2. Packaging
+   and running need no Python.
 
 #### Layout and build
 
@@ -285,7 +288,7 @@ flowchart LR
 | DEV-1 | THE extension MUST use only VS Code's public extension API and documented workbench commands a person can bind to a key, AND MUST NOT declare `enabledApiProposals` or run an internal or underscore-prefixed command. | `extension/package.json` (no `enabledApiProposals`); `extension/src/host/terminal/agentTerminals.ts` `GROUP_FOCUS`; `extension/src/host/framework/settings.ts` `openSettingsOf` | none | implemented |
 | DEV-2 | WHERE a Quick Pick has its internal `update`, THE extension MAY send it `hideCheckAll` and `alwaysVisible` for Filter Agents and New Agent's Location step, AND MUST work on WHERE `update` is missing or throws; THE extension MUST NOT use any other VS Code internal. | `extension/src/ui/pickers/location.ts` `nativeLook`, `withVisibleButtons` | `extension/src/test/pickers.test.ts` `…with the editor's update, Filter Agents has no select-all box and each number is a round badge ending its row…`, `…with the editor's update, the Location step's rows end with a badge of the agents running there…` | implemented |
 | DEV-3 | THE workspace extension and THE Window Component MUST declare `engines.vscode` `^1.105.0`, AND THE code MUST compile against `@types/vscode` 1.105.0. | `extension/package.json` `engines`, `devDependencies`; `extension/window/package.json` `engines` | none | implemented |
-| DEV-4 | WHEN an icon font changes, THE maintainer MUST rebuild it with `scripts/robot-icons.py` or `scripts/agent-icons.py` (fontTools 4.60.1, Pillow 11.3.0) in a temporary environment; packaging and running MUST NOT need Python. | `extension/scripts/robot-icons.py`; `extension/scripts/agent-icons.py` | `extension/scripts/package.test.mjs` `all built-in terminal logos are packaged native icons with color layers and monochrome outlines…`, `the 16 robots an entry's icon can name are packaged…` | implemented |
+| DEV-4 | WHEN an icon font changes, THE maintainer MUST rebuild it with `scripts/robot-icons.py`, `scripts/agent-icons.py`, `scripts/codicons.py` or `scripts/logo-icon.py` (fontTools 4.60.1, Pillow 11.3.0, skia-pathops 0.9.2) in a temporary environment; packaging and running MUST NOT need Python. | `extension/scripts/robot-icons.py`; `extension/scripts/agent-icons.py`; `extension/scripts/codicons.py`; `extension/scripts/logo-icon.py` | `extension/scripts/package.test.mjs` `all built-in terminal logos are packaged native icons with color layers and monochrome outlines…`, `the 16 robots an entry's icon can name are packaged…` | implemented |
 | DEV-5 | WHEN the extension is built, THE build MUST write only under `extension/build/`, `extension/bin/` and `extension/.framework-release/`, which Git MUST ignore. | `extension/.gitignore`; `extension/scripts/build.mjs`, `build-it.mjs`, `package.mjs`, `framework.mjs` | none | implemented |
 | DEV-6 | WHEN dependencies are installed for a clean build or CI, THE installation MUST use `npm ci` with Node 24 AND the committed lockfile; a dependency change MUST change `package-lock.json` in the same commit. | `extension/.nvmrc`; `extension/package-lock.json`; `extension/scripts/postinstall.mjs`; `.github/workflows/extension-check.yml` | none | implemented |
 | DEV-7 | WHEN the build stages the extension, IT MUST copy `README.md` without the one block between `<!-- repository-only:start -->` and `<!-- repository-only:end -->`, whole where it has no marker, MUST fail where the markers are not one start and one end in that order, AND MUST stage the license and the third-party notices. | `extension/scripts/readme.mjs` `packageReadme`; `extension/scripts/build.mjs` | `extension/scripts/package.test.mjs` `README staging preserves all content outside one optional repository block`, `malformed README markers fail instead of silently discarding product content`, `the staged product has usable README links and preserves both product and upstream notices` | implemented |
@@ -348,7 +351,7 @@ The test commands are in [testing](../quality/testing.md).
 | `scripts/l10n.mjs` | Translation export and check (DEV-19) |
 | `scripts/readme.mjs` | The staged README (DEV-7) |
 | `scripts/postinstall.mjs` | Makes node-pty's `spawn-helper` executable after an install (DEV-6) |
-| `scripts/robot-icons.py`, `scripts/agent-icons.py` | The icon fonts (DEV-4) |
+| `scripts/robot-icons.py`, `scripts/agent-icons.py`, `scripts/codicons.py`, `scripts/logo-icon.py` | The icon fonts (DEV-4) |
 | `scripts/test-agent-icons.mjs` | Opens a tab for each logo and robot in an isolated VS Code, to look at the icons |
 | `scripts/stop-test-processes.cs` | Ends a Windows run's own processes. `scripts/build-it.mjs` builds it with the test fixtures (DEV-27) |
 

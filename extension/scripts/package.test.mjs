@@ -89,14 +89,31 @@ test('production manifest and executable bundles include Stop and exclude integr
 	assert.deepStrictEqual(fs.readdirSync(path.join(stage, 'dist', 'webview')).filter(file => !file.endsWith('.map')).sort(), ['webview.js']);
 });
 
-test('the staged product carries the font of New Agent\'s own icon and the Codicons notice it needs (VIEW-2)', () => {
+test('the staged product carries the font of its own Codicons, each icon a glyph of its own, and the notice they need (VIEW-2, PICK-5)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const { fontPath } = manifest.contributes.icons['facade-new-agent'].default;
 	// A WOFF of its own, beside the manifest
-	assert.equal(fs.readFileSync(path.join(stage, fontPath)).subarray(0, 4).toString('latin1'), 'wOFF');
+	const bytes = fs.readFileSync(path.join(stage, fontPath));
+	assert.equal(bytes.subarray(0, 4).toString('latin1'), 'wOFF');
+	const glyphOf = glyphsOf(wOFFTables(bytes).get('cmap'));
+	const glyphs = ['facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree'].map(id => {
+		const icon = manifest.contributes.icons[id].default;
+		assert.equal(icon.fontPath, fontPath, `${id} is in the Codicons font`);
+		return glyphOf(parseInt(icon.fontCharacter.slice(1), 16));
+	});
+	assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === glyphs.length, `each icon has a glyph of its own: ${glyphs}`);
 	const notices = fs.readFileSync(path.join(stage, 'ThirdPartyNotices.txt'), 'utf8');
-	assert.match(notices, /^@vscode\/codicons: the new-session icon \(media\/new-agent\.woff\)$/m);
+	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo and worktree icons \(media\/codicons\.woff\)$/m);
 	assert.match(notices, /Creative Commons Attribution 4\.0 International Public License/);
+});
+
+test('the staged product carries the font of the activity bar\'s logo, its glyph at the code point the manifest names (VIEW-1)', () => {
+	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
+	assert.equal(manifest.contributes.viewsContainers.activitybar[0].icon, '$(facade-logo)');
+	const { fontPath, fontCharacter } = manifest.contributes.icons['facade-logo'].default;
+	const bytes = fs.readFileSync(path.join(stage, fontPath));
+	assert.equal(bytes.subarray(0, 4).toString('latin1'), 'wOFF');
+	assert.ok(glyphsOf(wOFFTables(bytes).get('cmap'))(parseInt(fontCharacter.slice(1), 16)), `${fontPath} has the logo`);
 });
 
 /** The tables of the WOFF `bytes`, each inflated where it was compressed. */
