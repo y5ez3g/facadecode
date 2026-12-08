@@ -3210,6 +3210,45 @@ fn codex_counts_the_blank_rows_after_its_draft_through_the_caret() {
     assert_eq!(blank_rows(&screen), None);
 }
 
+/// MSG-34. Codex 0.174.0 on Windows grows its input upward over its own padding row. Where that
+/// row is a blank line of the draft, it stays as it was, and the console draws nothing of it. Built
+/// from a report's account of the frames at 166 by 43, not recorded.
+#[test]
+fn msg_34_a_blank_row_the_console_never_redraws_does_not_hide_the_paste_end() {
+    let rule = find("codex").unwrap().unwrap();
+    let gray = "\x1b[48;2;57;57;57m";
+    let mut screen = facade_screen::Screen::new(166, 43, 0);
+    screen.feed(
+        format!(
+            "\x1b[39;1H{gray}\x1b[K\x1b[40;1H› \x1b[2mAsk Codex to do anything\x1b[22m\x1b[K\
+             \x1b[41;1H\x1b[K\x1b[0m\x1b[42;1H  model · C:\\fixture\x1b[40;3H"
+        )
+        .as_bytes(),
+    );
+    screen.observe_paint(true);
+    screen.feed(
+        format!(
+            "\x1b[?2026h\x1b[36;1H{gray}\x1b[K\
+             \x1b[37;1H› 📨 Message m40 from Piston (a32@build-pc)\x1b[K\
+             \x1b[38;1H  Delivery test A.\x1b[K\
+             \x1b[40;1H  Reply with the single word ok. \x1b[K\x1b[0m\x1b[40;34H\x1b[?2026l"
+        )
+        .as_bytes(),
+    );
+    let text = "📨 Message m40 from Piston (a32@build-pc)\nDelivery test A.\n\n\
+                Reply with the single word ok. ";
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+
+    assert_eq!(
+        reading.draft.as_deref(),
+        Some(text.trim_end()),
+        "{reading:?}"
+    );
+    assert!(reading.paste_drawing.is_some(), "{reading:?}");
+    assert!(shows_paste_end(&reading, text), "{reading:?}");
+}
+
 // MSG-34: ConPTY prints only the cells a frame changes and moves over the others, blanks and
 // glyphs alike. A word the paste leaves unchanged on a row it prints still shows the paste's end;
 // an unchanged last word, or a row the paste never printed, does not.

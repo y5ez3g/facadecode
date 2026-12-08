@@ -399,7 +399,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       `read_box_for_screen` attaches evidence from cells painted since the paste began. Each
       row of the draft that holds glyphs needs one of them painted since then, and the last
       glyph needs paint too. ConPTY prints only the cells a frame changes, so the other glyphs
-      and blanks need no paint of their own (MSG-34). Soft wraps join one logical line. Painted
+      and blanks need no paint of their own, a blank row with text under it included; a blank row
+      under the text needs a line feed or paint at its first column (MSG-34). Soft wraps join one
+      logical line. Painted
       horizontal blanks, including Unicode spaces, and line feeds can prove the tail after the
       last glyph. The reader compares canonical text using the draft summary's logical layout
       rules. A unique visible suffix and its painted tail can locate the original last glyph

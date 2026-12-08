@@ -1100,6 +1100,7 @@ impl Reading {
     ) -> Option<PasteDrawing> {
         let ((start, top), draft) = self.draft_start.zip(self.draft.as_deref())?;
         let mut end = None;
+        let text_rows = draft.trim_end_matches('\n').split('\n').count();
         for (index, line) in draft.split('\n').enumerate() {
             let row = top + index;
             let cells = view.rows.get(row)?;
@@ -1122,9 +1123,13 @@ impl Reading {
                     end = Some((cell.column + 1, row, order));
                 }
             }
+            // A blank row with text under it needs no paint: it can have been that blank before
+            // the paste, and ConPTY then prints nothing of it. A blank row under the text still
+            // needs the paste to show it got there.
             if bytes != 0
                 || (unpainted && !painted)
-                || (line.is_empty()
+                || (index >= text_rows
+                    && line.is_empty()
                     && screen.line_feed_at(row).is_none()
                     && !screen.has_painted(row, start..start + 1))
             {
