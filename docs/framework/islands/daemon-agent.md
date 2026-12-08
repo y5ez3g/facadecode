@@ -436,7 +436,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     match at each redraw, and the whole line too unless both rows show a hint the rule names (its
     placeholder or submission hint), as Kiro's working hint counts its seconds. A complete frame where
     the input disappears, changes or becomes an interaction ends that evidence. The Space echo
-    and Backspace restoration still need their own evidence.
+    and Backspace restoration still need their own evidence. After Backspace, a complete redraw
+    of the same input on another row moves the probe's input there the same way.
     When a person dismisses a menu during the run, a fresh complete redraw of an ambiguous
     input row lets the typist use a previous hint verdict or apply the same reversible probe.
     A confirmed hint provides the empty reading. A later complete frame with a draft gives the

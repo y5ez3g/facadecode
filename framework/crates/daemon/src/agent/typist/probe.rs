@@ -160,6 +160,15 @@ impl Probe {
                 self.follows_redraws = true;
             }
         }
+        // MSG-31. Output above the input can also move it before the redraw that takes the Space
+        // back out: that redraw of the same input on another row is the input.
+        if self.pressed == Pressed::Backspace
+            && complete
+            && !self.followed
+            && let Some(shifted) = moved_input(rule, &self.before, &reading)
+        {
+            self.before = shifted;
+        }
         let synchronized = synchronized && complete && !reading.cursor_inferred && !self.followed;
         let first_restore_read = self.frame.as_ref().and_then(|frame| {
             frame.first_restore_read.filter(|_| {

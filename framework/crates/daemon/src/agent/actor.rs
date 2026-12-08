@@ -4295,6 +4295,7 @@ mod tests {
     mod codex_m307;
     mod codex_w264_a1;
     mod devin_m121;
+    mod devin_moved_probe;
     mod kiro_windows_probe;
     mod m129;
     mod said_hint;
