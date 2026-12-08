@@ -400,8 +400,10 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
     run.records(CHOSEN);
     run.facade(&["start", "-d", "--name", "other", "grok"]);
     run.launched();
-    let other = run.home.agent_from_watch("other").unwrap();
-    let other_session = other["session"].clone();
+    // The launch is not the report: its session is read once it is there.
+    let session_of_other = || run.home.agent_from_watch("other").unwrap()["session"].clone();
+    assert!(wait_until(secs(30), || !session_of_other().is_null()));
+    let other_session = session_of_other();
     let hook_file = run.home.project.join(".grok/hooks/facade.json");
     assert!(hook_file.is_file());
 
@@ -417,10 +419,7 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
     ));
     type_raw(&mut connect(&run.home), "worker", "conversation B\r");
     run.records(REPORTED);
-    assert_eq!(
-        run.home.agent_from_watch("other").unwrap()["session"],
-        other_session
-    );
+    assert_eq!(session_of_other(), other_session);
 
     // Give the nested report a saved session so rejection cannot be explained by an unsaved ID.
     let nested = "a6da4482-2bae-4a45-b193-a5664c19826c";
