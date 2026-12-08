@@ -309,9 +309,13 @@ fn draws_end(
 ) -> bool {
     let totals = totals(text, weight);
     let ends_at = |end, blank: &[usize]| shows_runs_back(shown, marks, blank, text, &totals, end);
-    let last = (text.iter())
+    let mut last = (text.iter())
         .rposition(|c| !c.is_whitespace())
         .map_or(0, |at| at + 1);
+    // A run can stop short of a selector that ends the text: that point is the end, not earlier.
+    if last > 0 && text[last - 1] == SPLIT_SELECTOR {
+        last -= 1;
+    }
     !shown.is_empty()
         && ends_at(text.len(), &[])
         && (!(1..last).any(|end| ends_at(end, &[]))
@@ -1480,6 +1484,26 @@ mod tests {
         assert!(shows_folded_end(codex, &scrolled, long.as_str(), above));
         let short = format!("message.{}\n\n{rest}", folded(run - 1));
         assert!(!shows_folded_end(codex, &short, long.as_str(), above));
+    }
+
+    /// MSG-34: a message can end in an emoji and its U+FE0F, and the fold of its last run can stop
+    /// at the emoji. The selector then shows nowhere, with nothing after it.
+    #[test]
+    fn msg_34_a_selector_split_off_at_the_very_end_still_ends_the_paste() {
+        let codex = &crate::find("codex").unwrap().unwrap().paste;
+        let above = Some(HiddenRows { above: 1, below: 0 });
+        let run = "alpha beta \u{2601}";
+        let folded = format!("message.[Pasted Content {} chars]", run.chars().count());
+        for end in ["\u{fe0f}", "\u{fe0f} "] {
+            let text = format!("start of the message.{run}{end}");
+            assert!(
+                shows_folded_end(codex, &folded, text.as_str(), above),
+                "{end:?}"
+            );
+        }
+        // More after the selector is not shown, so the draft does not end the message.
+        let more = format!("start of the message.{run}\u{fe0f} and more");
+        assert!(!shows_folded_end(codex, &folded, more.as_str(), above));
     }
 
     /// MSG-55: the input's top edge can cut the marker a long draft begins with, also where the
