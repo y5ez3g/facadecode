@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Call the extension **Facade Code: Your Modern Agent Panel** in the editor and the Marketplace.
+  ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Show **All** by default in a window without a folder and **Auto** in one with a folder, also when you uncheck
   every row of **Filter Agents...**. ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Say **Action required:** on a card with the CLI's words, or `check terminal`, for any wait, and **Error:** before
