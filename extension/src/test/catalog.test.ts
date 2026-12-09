@@ -47,13 +47,21 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 
 	test('one view container and webview, startup activation, native New Agent and CLI icons; no keybindings or languages (VIEW-1, TAB-13, VIEW-47, CMD-8)', () => {
 		assert.deepStrictEqual([Object.keys(contributes), manifest.activationEvents], [['viewsContainers', 'views', 'commands', 'menus', 'icons', 'configuration', 'jsonValidation'], ['onStartupFinished']]);
-		// Facade Extension's own copy of codicons' `new-session`, at its codicon's code point in the font beside the manifest
-		assert.deepStrictEqual(contributes.icons['facade-new-agent'], { description: '%icon.newAgent%', default: { fontPath: './media/new-agent.woff', fontCharacter: '\\EC84' } });
-		// Besides New Agent's, each built-in's logo and each of Facade Extension's robots, for terminal tabs (TAB-13)
-		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-new-agent', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'].map(cli => `facade-cli-${cli}`), ...ROBOTS.map(robot => `facade-robot-${robot}`)].sort());
-		assert.ok(fs.statSync(path.join(ROOT, 'media', 'new-agent.woff')).isFile());
-		assert.strictEqual(english('%icon.newAgent%'), 'New Agent icon');
-		assert.deepStrictEqual(contributes.viewsContainers, { activitybar: [{ id: 'facade', title: '%view.container%', icon: 'media/facade.svg' }] });
+		// Facade Extension's own copies of codicons' `new-session`, `folder`, `repo` and `worktree`, each at its codicon's code point in
+		// the font beside the manifest, which every editor then draws (VIEW-2, PICK-5)
+		const codicon = (description: string, fontCharacter: string) => ({ description, default: { fontPath: './media/codicons.woff', fontCharacter } });
+		assert.deepStrictEqual(['facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree'].map(id => contributes.icons[id]), [
+			codicon('%icon.newAgent%', '\\EC84'), codicon('%icon.folder%', '\\EA83'), codicon('%icon.repo%', '\\EA62'), codicon('%icon.worktree%', '\\EC7E')
+		]);
+		// The activity bar's logo, drawn from media/facade.svg in one color as an editor colors its own icons (VIEW-1)
+		assert.deepStrictEqual(contributes.icons['facade-logo'], { description: '%icon.logo%', default: { fontPath: './media/facade-logo.woff', fontCharacter: '\\E100' } });
+		assert.ok(fs.statSync(path.join(ROOT, 'media', 'facade-logo.woff')).isFile());
+		assert.strictEqual(english('%icon.logo%'), 'Facade Code logo');
+		// Besides those, each built-in's logo and each of Facade Extension's robots, for terminal tabs (TAB-13)
+		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-logo', 'facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'].map(cli => `facade-cli-${cli}`), ...ROBOTS.map(robot => `facade-robot-${robot}`)].sort());
+		assert.ok(fs.statSync(path.join(ROOT, 'media', 'codicons.woff')).isFile());
+		assert.deepStrictEqual(['%icon.newAgent%', '%icon.folder%', '%icon.repo%', '%icon.worktree%'].map(english), ['New Agent icon', 'Folder icon', 'Repository icon', 'Worktree icon']);
+		assert.deepStrictEqual(contributes.viewsContainers, { activitybar: [{ id: 'facade', title: '%view.container%', icon: '$(facade-logo)' }] });
 		assert.deepStrictEqual(contributes.views, { facade: [{ type: 'webview', id: 'facade.agents', name: '%view.container%' }] });
 		assert.strictEqual(english('%view.container%'), 'Facade Code');
 	});
@@ -179,7 +187,7 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 				env: { language: 'en', remoteName: undefined, clipboard: { writeText: async () => undefined } },
 				commands: { registerCommand: (id: string) => { ids.push(id); return none; }, executeCommand: async () => undefined },
 				window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined, onDidChangeWindowState: () => none, state: { focused: true } },
-				workspace: { onDidChangeConfiguration: () => none, getConfiguration: () => ({ get: () => undefined }) },
+				workspace: { onDidChangeConfiguration: () => none, onDidChangeWorkspaceFolders: () => none, getConfiguration: () => ({ get: () => undefined }) },
 				ThemeIcon: class { constructor(readonly id: string) { } }
 			};
 			(globalThis as { FACADE_TEST_MODE?: boolean }).FACADE_TEST_MODE = testMode;

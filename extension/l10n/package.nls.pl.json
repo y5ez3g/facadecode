@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code: nowoczesny panel wielu agentów",
+	"displayName": "Facade Code: nowoczesny panel agentów",
 	"description": "Uruchamiaj Claude Code, Codex i innych agentów programistycznych w terminalach obok plików.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
@@ -29,7 +29,11 @@
 	"windowDisplayName": "Składnik okna Facade Code",
 	"windowDescription": "Wymagany przez rozszerzenie Facade Code do zarządzania terminalami agentów.",
 	"command.filter": "Filtruj agentów...",
+	"icon.logo": "Logo Facade Code",
 	"icon.newAgent": "Ikona polecenia „Nowy agent”",
+	"icon.folder": "Ikona folderu",
+	"icon.repo": "Ikona repozytorium",
+	"icon.worktree": "Ikona drzewa roboczego",
 	"icon.robot": "Awatar robota agenta",
 	"command.resumeAgent": "Resume Agent...",
 	"command.goToAgent": "Przejdź do agenta...",

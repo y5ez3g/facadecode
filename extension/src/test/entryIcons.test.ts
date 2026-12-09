@@ -48,7 +48,7 @@ suite('Entry icons (VIEW-16)', () => {
 			env: { language: 'en', remoteName: undefined, clipboard: { writeText: async () => undefined } },
 			commands: { registerCommand: (id: string, handler: (...args: unknown[]) => unknown) => { handlers.set(id, handler); return none; }, executeCommand: async () => undefined },
 			window: { registerWebviewViewProvider: () => none, withProgress: async () => undefined, onDidChangeWindowState: () => none, state: { focused: true } },
-			workspace: { onDidChangeConfiguration: () => none, getConfiguration: () => ({ get: () => undefined }) },
+			workspace: { onDidChangeConfiguration: () => none, onDidChangeWorkspaceFolders: () => none, getConfiguration: () => ({ get: () => undefined }) },
 			ThemeIcon: class { constructor(readonly id: string) { } }
 		};
 		const agent = {

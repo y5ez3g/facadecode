@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code：你的現代化多 Agent 面板",
+	"displayName": "Facade Code：你的現代化 Agent 面板",
 	"description": "在終端機中執行 Claude Code、Codex 及其他程式設計 Agent，與你的檔案並排檢視。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
@@ -29,7 +29,11 @@
 	"windowDisplayName": "Facade Code 視窗元件",
 	"windowDescription": "此元件是 Facade Code 擴充功能管理 Agent 終端機所必需的。",
 	"command.filter": "篩選 Agent…",
+	"icon.logo": "Facade Code 標誌",
 	"icon.newAgent": "新增 Agent 圖示",
+	"icon.folder": "資料夾圖示",
+	"icon.repo": "存放庫圖示",
+	"icon.worktree": "工作樹圖示",
 	"icon.robot": "Agent 的機器人頭像",
 	"command.resumeAgent": "恢復 Agent…",
 	"command.goToAgent": "前往 Agent…",

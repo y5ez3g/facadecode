@@ -13,19 +13,14 @@ import { cliDisplayName } from './presentation';
 export interface CardWords {
 	/** Each state as the accessible label says it (VIEW-22). */
 	readonly states: { readonly [state in CardState]: string };
-	/** The second line's words (VIEW-25), each `{0}` its CLI's. */
+	/** The second line's words (VIEW-25), each `{0}` its CLI's: `Error:` and what went wrong (VIEW-26), `Action required:` and what to do (VIEW-27). */
 	readonly error: (words: string) => string;
 	readonly errorUnworded: string;
 	readonly toolsDisconnected: string;
 	readonly toolsUnavailable: string;
 	readonly noInitialState: string;
-	readonly permission: string;
-	readonly permissionWorded: (words: string) => string;
-	readonly input: string;
-	readonly inputWorded: (words: string) => string;
-	readonly signIn: string;
-	readonly action: string;
-	readonly actionWorded: (words: string) => string;
+	readonly action: (words: string) => string;
+	readonly actionUnworded: string;
 	/** `Starting {0}…`, {0} the CLI's name. */
 	readonly startingCli: (cli: string) => string;
 	readonly readyForInput: string;
@@ -34,8 +29,7 @@ export interface CardWords {
 	readonly stateUnavailable: string;
 	/** A Facade result's summary (VIEW-30), each `{0}` the other agent's name, or the recipient's reference. */
 	readonly results: {
-		readonly requires: { readonly [need in Extract<FacadeResult, { kind: 'requires' }>['need']]: (agent: string) => string };
-		readonly toolsUnavailable: (agent: string) => string;
+		readonly requires: (agent: string) => string;
 		readonly error: (agent: string) => string;
 		readonly ended: { readonly [how in Extract<FacadeResult, { kind: 'ended' }>['how']]: (agent: string) => string };
 		readonly started: (agent: string) => string;
@@ -66,19 +60,12 @@ export function cardWords(): CardWords {
 		// {0} is the error its CLI reported, in its own words
 		error: words => vscode.l10n.t("Error: {0}", words),
 		errorUnworded: vscode.l10n.t("Error: check terminal"),
-		toolsDisconnected: vscode.l10n.t("Facade tools disconnected"),
-		toolsUnavailable: vscode.l10n.t("Facade tools unavailable"),
-		noInitialState: vscode.l10n.t("Startup timed out: check terminal"),
-		permission: vscode.l10n.t("Approval required"),
-		// {0} is what its CLI asks permission for, in its own words
-		permissionWorded: words => vscode.l10n.t("Approval required: {0}", words),
-		input: vscode.l10n.t("Input required"),
-		// {0} is its CLI's question, in its own words
-		inputWorded: words => vscode.l10n.t("Input required: {0}", words),
-		signIn: vscode.l10n.t("Sign-in required"),
-		action: vscode.l10n.t("Action required"),
-		// {0} is what its CLI waits for, in its own words
-		actionWorded: words => vscode.l10n.t("Action required: {0}", words),
+		toolsDisconnected: vscode.l10n.t("Error: Facade tools disconnected"),
+		toolsUnavailable: vscode.l10n.t("Error: Facade tools unavailable"),
+		noInitialState: vscode.l10n.t("Error: startup timed out"),
+		// {0} is what its CLI asks the person for, in its own words: a permission, a question, a sign-in or anything else
+		action: words => vscode.l10n.t("Action required: {0}", words),
+		actionUnworded: vscode.l10n.t("Action required: check terminal"),
 		// {0} is the CLI's name, such as Claude Code
 		startingCli: cli => vscode.l10n.t("Starting {0}…", cli),
 		readyForInput: vscode.l10n.t("Ready for input"),
@@ -87,13 +74,7 @@ export function cardWords(): CardWords {
 		stateUnavailable: vscode.l10n.t("Status unavailable: check terminal"),
 		results: {
 			// {0} is the other agent's name
-			requires: {
-				permission: agent => vscode.l10n.t("{0} requires approval", agent),
-				input: agent => vscode.l10n.t("{0} requires input", agent),
-				'sign-in': agent => vscode.l10n.t("{0} requires sign-in", agent),
-				attention: agent => vscode.l10n.t("{0} requires attention", agent)
-			},
-			toolsUnavailable: agent => vscode.l10n.t("{0}: Facade tools unavailable", agent),
+			requires: agent => vscode.l10n.t("{0} requires attention", agent),
 			error: agent => vscode.l10n.t("{0} encountered an error", agent),
 			ended: {
 				stopped: agent => vscode.l10n.t("{0} stopped", agent),
@@ -152,13 +133,9 @@ export function statusOf(facts: RunFacts, words: CardWords, editorDone = false):
 		case 'reconnecting':
 			return plain(stateText);
 		case 'attention': {
-			const text = wordsOf(facts.blocker?.text, /^(?:approve|answer)\b[:\s]*/iu);
-			switch (facts.blocker?.kind) {
-				case 'permission': return plain(text ? words.permissionWorded(text) : words.permission);
-				case 'question': return plain(text ? words.inputWorded(text) : words.input);
-				case 'auth': return plain(words.signIn);
-				default: return plain(text ? words.actionWorded(text) : words.action);
-			}
+			// One line whatever the kind of wait: the kind is Facade Framework's reading of the CLI (VIEW-27)
+			const text = (facts.blocker?.text ?? '').trim();
+			return plain(text ? words.action(text) : words.actionUnworded);
 		}
 		case 'starting':
 			return plain(words.startingCli(cliDisplayName(facts.displayName)));
@@ -188,8 +165,7 @@ export function statusOf(facts: RunFacts, words: CardWords, editorDone = false):
 function resultText(result: FacadeResult | undefined, words: CardWords): string {
 	const { results } = words;
 	switch (result?.kind) {
-		case 'requires': return results.requires[result.need](result.agent);
-		case 'toolsUnavailable': return results.toolsUnavailable(result.agent);
+		case 'requires': return results.requires(result.agent);
 		case 'error': return results.error(result.agent);
 		case 'ended': return results.ended[result.how](result.agent);
 		case 'started': return results.started(result.agent);

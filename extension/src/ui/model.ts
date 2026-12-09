@@ -188,6 +188,17 @@ export class PanelModel implements Disposable {
 		return this.filter;
 	}
 
+	/** The window's default filter: Auto with a folder, All without (PICK-12). */
+	defaultFilter(): PanelFilterSetting {
+		return this.deps.prefs.defaultFilter();
+	}
+
+	/** The window's folders changed: the filter is read again, as the default follows them until the person chooses one (PICK-12). */
+	foldersChanged(): void {
+		this.filter = this.deps.prefs.filter();
+		this.schedule();
+	}
+
 	/** Sets the filter, kept in workspace storage (PICK-12). */
 	setFilter(filter: PanelFilterSetting): void {
 		this.filter = filter;

@@ -21,6 +21,14 @@ const LOGOS: { readonly [cli: string]: { readonly name: string; readonly light: 
 	copilot: { name: 'GitHub Copilot CLI', light: 'copilot-light.svg', dark: 'copilot-dark.svg' }
 };
 
+/**
+ * Whether the editor is Devin (PICK-57), whose pickers leave an empty place where a row's icon is an image and show a row's
+ * buttons only under the pointer: there a picker of agents or CLIs has no icons, and counts are words.
+ */
+export function inDevin(): boolean {
+	return /^Devin\b/u.test(vscode.env.appName ?? '');
+}
+
 /** The name behind a built-in's logo, for searching rows that show only that logo (PICK-44). */
 export function cliDisplayName(cli: string): string {
 	return Object.hasOwn(LOGOS, cli) ? LOGOS[cli].name : cli;

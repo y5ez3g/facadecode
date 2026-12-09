@@ -62,12 +62,13 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 ---------------------------------------------------------
 
-@vscode/codicons: the new-session icon (media/new-agent.woff)
+@vscode/codicons: the new-session, folder, repo and worktree icons (media/codicons.woff)
 
 Source: https://github.com/microsoft/vscode-codicons
 
-media/new-agent.woff is the Codicons font as VS Code 1.144.0 ships it (out/media/codicon.ttf) with every glyph but
-`new-session` removed, the metrics kept. Facade Code's view title draws New Agent with it.
+media/codicons.woff is the Codicons font as VS Code 1.149.0 ships it (out/media/codicon.ttf) with every glyph but
+`new-session`, `folder`, `repo` and `worktree` removed, the metrics kept. Facade Code's view title draws New Agent
+with it, and its pickers the kind of each location.
 
 Copyright (c) Microsoft Corporation. The Codicons are licensed under the
 Creative Commons Attribution 4.0 International Public License (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/legalcode.

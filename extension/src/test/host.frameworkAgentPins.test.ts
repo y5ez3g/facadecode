@@ -42,7 +42,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 					return disposal();
 				},
 				stopOnClose: async (args: unknown) => { stopped.push(args); } },
-			workspace, terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined },
+			workspace, terminals: { onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined },
 			locations: { onDidChange: disposal }, onDidChangeMachineNames: disposal, machineName: () => undefined,
 			environment: () => ({}), notifyError: assert.fail, log, shownInThisWorkspace: (card: { name: string }) => card.name === outside.name
 		} as never);
@@ -153,7 +153,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 						assert.strictEqual(op, 'agent.resume');
 						return { agent: record };
 					} },
-				workspace, terminals: { onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
+				workspace, terminals: { onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
 					setLabels: () => undefined, pinnedOpened: () => undefined },
 				locations: { onDidChange: disposal }, onDidChangeMachineNames: disposal, machineName: () => undefined,
 				environment: () => ({}), notifyError: assert.fail, log
@@ -219,7 +219,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 		const effects: unknown[][] = [];
 		let open = true;
 		const terminals = {
-			onDidRequestRename: disposal, onDidPinTab: nativePins.event, onDidCloseMarkedTab: markedCloses.event,
+			onDidPinTab: nativePins.event, onDidCloseMarkedTab: markedCloses.event,
 			setLabels: () => undefined, setReachable: () => undefined, rename: () => undefined, bind: () => undefined,
 			openPair: (facts: { readonly run: string; readonly pinned?: true }) => effects.push(['openPair', facts.run, !!facts.pinned]),
 			reveal: async (run: string) => { effects.push(['reveal', run]); return true; },

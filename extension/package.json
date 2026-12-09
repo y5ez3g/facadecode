@@ -54,7 +54,7 @@
 				{
 					"id": "facade",
 					"title": "%view.container%",
-					"icon": "media/facade.svg"
+					"icon": "$(facade-logo)"
 				}
 			]
 		},
@@ -262,11 +262,39 @@
 			]
 		},
 		"icons": {
+			"facade-logo": {
+				"description": "%icon.logo%",
+				"default": {
+					"fontPath": "./media/facade-logo.woff",
+					"fontCharacter": "\\E100"
+				}
+			},
 			"facade-new-agent": {
 				"description": "%icon.newAgent%",
 				"default": {
-					"fontPath": "./media/new-agent.woff",
+					"fontPath": "./media/codicons.woff",
 					"fontCharacter": "\\EC84"
+				}
+			},
+			"facade-folder": {
+				"description": "%icon.folder%",
+				"default": {
+					"fontPath": "./media/codicons.woff",
+					"fontCharacter": "\\EA83"
+				}
+			},
+			"facade-repo": {
+				"description": "%icon.repo%",
+				"default": {
+					"fontPath": "./media/codicons.woff",
+					"fontCharacter": "\\EA62"
+				}
+			},
+			"facade-worktree": {
+				"description": "%icon.worktree%",
+				"default": {
+					"fontPath": "./media/codicons.woff",
+					"fontCharacter": "\\EC7E"
 				}
 			},
 			"facade-cli-claude": {

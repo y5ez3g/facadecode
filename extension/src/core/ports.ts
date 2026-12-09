@@ -163,8 +163,7 @@ export type Activity = 'working' | 'not_working' | 'unknown';
  * What a Facade result reports, read from the first sentence of Facade Framework's own result text, whose record has no result kind;
  * a sentence it does not recognize is `other` (VIEW-30). `agent` is the other agent's name, `recipient` its reference.
  */
-export type FacadeResult = { readonly kind: 'requires'; readonly agent: string; readonly need: 'permission' | 'input' | 'sign-in' | 'attention' }
-	| { readonly kind: 'toolsUnavailable'; readonly agent: string }
+export type FacadeResult = { readonly kind: 'requires'; readonly agent: string }
 	| { readonly kind: 'error'; readonly agent: string }
 	| { readonly kind: 'ended'; readonly agent: string; readonly how: 'stopped' | 'crashed' | 'ended' }
 	| { readonly kind: 'started'; readonly agent: string }

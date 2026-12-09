@@ -9,7 +9,8 @@ Install the Facade Code extension from the Visual Studio Marketplace or Open VSX
 Window Component with it. To install a release by hand, take the platform VSIX and the Window Component from the same
 release, and use
 [Extensions: Install from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
-in the workspace's window.
+in the workspace's window. Then run **Reload Window** from the Command Palette. Until the window reloads, it keeps
+the version it started with, and the new version's icons and settings do not appear.
 
 The extension runs on the workspace host. That's your computer for a local folder, the remote machine for
 Remote-SSH, the distribution for WSL, or the container for Dev Containers. The extension includes Facade Framework.
@@ -45,8 +46,8 @@ From the keyboard, Shift+F10 opens a card's menu, F2 renames it, and **Show Agen
 
 | Filter | Shows |
 | --- | --- |
-| Auto, the default | This workspace's agents: those working in its folders and their worktrees, and its pinned agents |
-| All | Every running agent on every machine Facade Code can reach |
+| Auto, the default in a window with a folder | This workspace's agents: those working in its folders and their worktrees, and its pinned agents |
+| All, the default in a window without a folder | Every running agent on every machine Facade Code can reach |
 | Locations | The agents working in the folders you check |
 
 **Go to Agent...**, in the Command Palette, searches the running agents by name, CLI, folder or machine and opens the
@@ -85,7 +86,8 @@ folder.
 | You do | What happens |
 | --- | --- |
 | Close the tab | The tab hides. The agent keeps running, and its card opens the tab again. Closing a tab that shows its pin also unpins the agent. |
-| Rename the tab, or choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
+| Choose **Rename Agent...** | The agent is renamed. Names may repeat; the reference stays. |
+| Rename the tab | Only that tab is renamed, and it keeps your title until you close it. The agent keeps its name. To see the agent's name on the tab again, close the tab and open the agent. |
 | **Stop Agent** | The agent stops immediately and its Pin is removed. Its folder and worktree remain. If the CLI saved a session, you can continue it with **Resume Agent...**. |
 | Reload or close the window | By default, agents started, resumed or pinned in this workspace stop, along with their child agents on any machine. Select **Keep all agents running** to continue working with them after closing the window. |
 

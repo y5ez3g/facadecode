@@ -133,13 +133,6 @@ export class FrameworkAgents implements vscode.Disposable {
 			this.changed,
 			deps.workspace.onDidChange(() => this.render()),
 			deps.onDidChangeMachineNames(() => this.render()),
-			deps.terminals.onDidRequestRename(({ run, name }) => {
-				const card = this.cards.get(run);
-				if (!card) { return; }
-				const target = this.targetOf(card);
-				void this.rename(run, name).catch(error =>
-					showNotification('error', failureText('rename', target, error)));
-			}),
 			deps.terminals.onDidPinTab(({ run, pinned }) => this.tabPinned(run, pinned)),
 			deps.terminals.onDidCloseMarkedTab(run => this.markedTabClosed(run)),
 			deps.link.onDidConnect(() => this.captureWorkspaceMembers()),

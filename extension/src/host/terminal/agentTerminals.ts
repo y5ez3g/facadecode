@@ -78,7 +78,6 @@ interface TerminalOptions {
 	/** The person closed `run`'s tab - `marked` where it showed its pin mark - as the editor reports a close of theirs (TAB-6, TAB-28). */
 	readonly closed: (run: RunId, marked: boolean) => void;
 	readonly pinned?: (run: RunId, pinned: boolean) => void;
-	readonly renamed?: (run: RunId, name: string) => void;
 	/** The window's terminal colours, which each terminal reports as it opens and the theme changes (TAB-22). */
 	readonly colours?: WindowColours;
 	/** Where `run`'s tab is now: open in the group of `column`, or hidden - kept for a reload (TAB-38). */
@@ -1082,8 +1081,7 @@ export class AgentTerminals implements vscode.Disposable {
 		pair.background = reveal ? undefined : { since: Date.now(), ...covered ? { covered } : {}, ...coveredTerminal ? { coveredTerminal } : {} };
 		if (!reveal) {
 			// Its tab, opening in front of its group, is Facade Extension's doing there, the active group or not, until it is known
-			const column = this.columnFor(pair);
-			const withdraw = this.expect(column === vscode.ViewColumn.Active ? vscode.window.tabGroups.activeTabGroup.viewColumn : column,
+			const withdraw = this.expect(this.columnFor(pair),
 				tab => !!tab && tab.input instanceof vscode.TabInputTerminal && (!this.pairOfTab(tab) || this.pairOfTab(tab) === pair));
 			pair.opensExpected = withdraw;
 			setTimeout(() => { if (pair.opensExpected === withdraw) { pair.opensExpected = undefined; withdraw(); } }, OPENING_MS);
@@ -1101,9 +1099,14 @@ export class AgentTerminals implements vscode.Disposable {
 		this.opening.push({ pair, at: Date.now() });
 	}
 
-	/** The group `pair`'s tab opens in: the one it was in, the last one where that is gone, else the active one (TAB-36). */
+	/**
+	 * The group `pair`'s tab opens in: the one it was in, the last one where that is gone, else the active one (TAB-2, TAB-36). The active
+	 * group goes by its column, as the editor puts a tab asked for in the active group elsewhere where it locked that group, which it
+	 * does to a group whose only tab is a terminal while another group is open, and opens a tab in a group named by its column even so.
+	 */
 	private columnFor(pair: TerminalEntry): vscode.ViewColumn {
-		return pair.openIn === undefined ? vscode.ViewColumn.Active : this.openingColumn(pair.openIn) ?? vscode.ViewColumn.Active;
+		const active = vscode.window.tabGroups.activeTabGroup.viewColumn;
+		return pair.openIn === undefined ? active : this.openingColumn(pair.openIn) ?? active;
 	}
 
 	/** Where a tab whose group was `column` opens: that group, else the last one where it is gone; none where no group is open. */
@@ -1326,21 +1329,13 @@ export class AgentTerminals implements vscode.Disposable {
 	}
 
 	/**
-	 * What each run's tab shows now, read from the run's own terminal - never matched by a title, which can repeat (TAB-12).
-	 * The editor's naming of a tab by the name its terminal was created with is undone. A person's rename of a tab is told, as the
-	 * name they gave it; then the tab says the agent's name - its new one where the rename took, else the one it has.
+	 * What each run's tab shows now, read from the run's own terminal - never matched by a title, which can repeat (TAB-12): a title of
+	 * the person's makes the tab theirs until it closes, and renames no agent (AGENT-11).
 	 */
 	observeNames(): void {
-		for (const pair of [...this.entries.values()]) {
-			const shown = pair.terminal && this.entries.get(pair.run) === pair ? pair.pty.shown(pair.terminal.name) : undefined;
-			if (shown === 'reset') {
-				pair.pty.sayName();
-			} else if (shown) {
-				const before = pair.pty.tabName();
-				this.options.renamed?.(pair.run, shown.renamed);
-				if (this.entries.get(pair.run) === pair && pair.pty.tabName() === before) {
-					pair.pty.sayName();
-				}
+		for (const pair of this.entries.values()) {
+			if (pair.terminal) {
+				pair.pty.shown(pair.terminal.name);
 			}
 		}
 	}

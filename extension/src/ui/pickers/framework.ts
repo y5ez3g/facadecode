@@ -8,7 +8,7 @@ import { clauseOf, messageOf } from '../../base/errors';
 import type { DaemonOperations, MachineInfo, MachineState } from '../../base/frameworkProtocol';
 import type { Agents, FacadeShell, HumanPort, LocationCatalog, RunFacts, RunId } from '../../core/ports';
 import { agentActions, type FrameworkCardActions } from '../commands/agent';
-import { agentTarget, ago, cliDisplayName, cliIcon, plainText } from '../presentation';
+import { agentTarget, ago, cliDisplayName, cliIcon, inDevin, plainText } from '../presentation';
 import { placeTextOf } from './location';
 import { CliLists, newAgent, prefetchClis, type LaunchPickerDeps } from './newAgent';
 import { matchesCliSearch } from './search';
@@ -137,10 +137,18 @@ function agoText(time: number | undefined): string | undefined {
 	return time !== undefined && Number.isFinite(time) ? ago(time, Date.now(), vscode.env.language) : undefined;
 }
 
-/** Put the trusted location icon beside the folder. Names, titles and paths are plain text. */
-function agentDescription(deps: Pick<AgentPickerDeps, 'locations' | 'hostMachineId'>, machine: string, folder: string, at: number | undefined, title?: string): string {
+/**
+ * An agent's or a session's when and where: how long ago, its folder and context with no icon (PICK-5), and its title; in Devin its
+ * CLI's name first, as no icon shows it there (PICK-57). Names, titles and paths are plain text.
+ */
+function agentDescription(deps: Pick<AgentPickerDeps, 'locations' | 'hostMachineId'>, cli: string, machine: string, folder: string, at: number | undefined, title?: string): string {
 	const place = placeTextOf(deps.locations.placeOf(machine, folder), deps.hostMachineId());
-	return [agoText(at), `$(${place.icon}) ${rowText(place.name)}`, rowText(place.context), rowText(title)].filter(Boolean).join(' · ');
+	return [inDevin() ? rowText(cliDisplayName(cli)) : '', agoText(at), rowText(place.name), rowText(place.context), rowText(title)].filter(Boolean).join(' · ');
+}
+
+/** A row's CLI icon, but in Devin, whose pickers leave an image icon's place empty (PICK-57). */
+function cliIconOf(deps: Pick<AgentPickerDeps, 'media' | 'icons'>, cli: string): Pick<vscode.QuickPickItem, 'iconPath'> {
+	return inDevin() ? {} : { iconPath: cliIcon(deps.media, deps.icons(cli)) };
 }
 
 async function refreshPlaces(deps: Pick<AgentPickerDeps, 'locations' | 'log'>, places: readonly { readonly machine: string; readonly folder: string }[]): Promise<void> {
@@ -220,7 +228,6 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	const host = deps.hostMachineId();
 	const keyOf = (candidate: ResumeCandidate) => JSON.stringify([candidate.machine_id, candidate.cli, candidate.session]);
 	const timeOf = (candidate: ResumeCandidate) => candidate.at === undefined ? -Infinity : Date.parse(candidate.at);
-	const icon = (cli: string) => cliIcon(deps.media, deps.icons(cli));
 	const machineNames = new Map<string, string>();
 	const nameOf = (machine: string) => machineNames.get(machine) ?? machineNameOf(deps, machine);
 	const seen = new Set<string>();
@@ -247,8 +254,8 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const repeated = (names.get(nameKey(candidate)) ?? 0) > 1;
 			return {
 				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : session ? sessionText(session) : '-'),
-				get description() { return agentDescription(deps, machine, candidate.folder, timeOf(candidate), session && sessionText(session)); },
-				iconPath: icon(candidate.cli),
+				get description() { return agentDescription(deps, candidate.cli, machine, candidate.folder, timeOf(candidate), session && sessionText(session)); },
+				...cliIconOf(deps, candidate.cli),
 				cli: candidate.cli,
 				searchText: [candidate.folder, reference, candidate.session, candidate.session_name, candidate.title, nameOf(machine)].join(' '),
 				candidate,
@@ -269,8 +276,8 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const title = candidate.session_name?.trim() || candidate.title?.trim();
 			return {
 				label: rowText(title ? sessionText(title) : '-'),
-				get description() { return agentDescription(deps, candidate.machine_id, candidate.folder, timeOf(candidate)); },
-				iconPath: icon(candidate.cli),
+				get description() { return agentDescription(deps, candidate.cli, candidate.machine_id, candidate.folder, timeOf(candidate)); },
+				...cliIconOf(deps, candidate.cli),
 				cli: candidate.cli,
 				searchText: [candidate.folder, candidate.session, candidate.session_name, candidate.title, nameOf(candidate.machine_id)].join(' '),
 				candidate,
@@ -369,8 +376,8 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 				const reference = facts.address ?? '';
 				const row: RunningRow = {
 					label: rowText(name ? (deps.repeated(facts.id) ? `${name} · ${facts.framework.reference.agent_id}` : name) : title || '-'),
-					description: agentDescription(deps, machine, facts.cwd, facts.startedAt, title),
-					iconPath: cliIcon(deps.media, deps.icons(facts.cli)),
+					description: agentDescription(deps, facts.cli, machine, facts.cwd, facts.startedAt, title),
+					...cliIconOf(deps, facts.cli),
 					cli: facts.cli,
 					searchText: [facts.cwd, reference, title, nameOf(machine)].join(' '),
 					run: facts.id

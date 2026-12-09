@@ -57,7 +57,7 @@ names in the code that still differ; a change that touches one renames it.
 | Reconnecting… | A card's word for an agent whose machine cannot be reached now | offline, disconnected (on a card) |
 | turn | The work after someone sets an agent working: the person's Enter, a message, `facade send`, the first prompt | - |
 | result | As [Facade Framework](../framework/glossary.md#messages): a 🔔 notice from Facade; a card's second line shows its summary | - |
-| Facade tools | An agent's CLI's Facade Framework [tools](../framework/glossary.md#states); a card says `Facade tools unavailable` or `Facade tools disconnected` | MCP (alone), collaboration |
+| Facade tools | An agent's CLI's Facade Framework [tools](../framework/glossary.md#states); a card says `Error: Facade tools unavailable` or `Error: Facade tools disconnected` | MCP (alone), collaboration |
 | saved CLI session | A session a CLI saved itself that no agent used, which Resume Agent lists under `Saved CLI Sessions` | conversation |
 | start, stop, resume, end | As [Facade Framework](../framework/glossary.md#starting-and-ending) | launch, terminate, restore, restart, finish |
 | Pin | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders): keep an agent on the workspace's list of agents to resume when it reopens. Unpin takes it off | favorite |
@@ -72,7 +72,7 @@ names in the code that still differ; a change that touches one renames it.
 | picker | A native Quick Pick the extension opens: Filter Agents, New Agent, Resume Agent, Go to Agent and Manage Machines | menu, dialog |
 | filter | What the panel shows: All, Auto, or the checked locations | view, scope |
 | All | The filter that shows every running agent on every reachable machine | All Agents |
-| Auto | The default filter: the agents in the workspace's folders and their worktrees, and its pinned agents | This Workspace |
+| Auto | The filter of the agents in the workspace's folders and their worktrees, and its pinned agents; the default in a window with a folder | This Workspace |
 | location | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders): a machine and folder, here a repository, a worktree or a folder | place, directory |
 | repository | A location that is a Git repository's main folder (`main` on the wire) | main checkout, repo |
 | worktree, folder, home folder | As Facade Framework; pickers write the home folder `~` | directory, dir |

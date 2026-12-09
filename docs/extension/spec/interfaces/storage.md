@@ -164,7 +164,7 @@ VS Code keeps these for the window's workspace in one editor profile; two profil
 | Key | Holds | Rule |
 | --- | --- | --- |
 | `facade.orchestrator.facade.panel.order` | The cards' order, as `<machine ID>/<agent number>` keys | VIEW-42 |
-| `facade.orchestrator.facade.panel.filter` | The filter: none for Auto; `{"kind":"agents","choices":[]}` for All; the checked locations as `{"kind":"directory","machineId","folder","label"}`; an earlier build's choices, read | [PICK-12](../pickers.md) |
+| `facade.orchestrator.facade.panel.filter` | The filter: none until the person chooses one, for PICK-12's default, Auto with a workspace folder and All without; `{"kind":"auto"}` for Auto; `{"kind":"agents","choices":[]}` for All; the checked locations as `{"kind":"directory","machineId","folder","label"}`; an earlier build's choices, read | [PICK-12](../pickers.md) |
 | `facade.orchestrator.facade.panel.selection` | The selected card's key | VIEW-43 |
 | `facade.launch.cli` | The last CLI a person's accepted start used | [PICK-23](../pickers.md) |
 | `facade.launch.start` | Left by earlier builds: the last accepted start's machine and folder. Nothing reads or writes it now | [PICK-23](../pickers.md) |

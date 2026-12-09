@@ -90,7 +90,6 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 				TerminalAgentError: class extends Error { },
 				FrameworkTerminals: class {
 					readonly onDidActivate = disposal;
-					readonly onDidRequestRename = disposal;
 					readonly onDidPinTab = disposal;
 					readonly onDidCloseMarkedTab = disposal;
 					openPair(facts: PairFacts) { opened.push(facts); }

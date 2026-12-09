@@ -31,7 +31,7 @@ suite('Facade Framework agents: a busy tab spins (TAB-14)', () => {
 		const turns: boolean[] = [];
 		let spinning: boolean | undefined;
 		const terminals = {
-			onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
+			onDidPinTab: disposal, onDidCloseMarkedTab: disposal,
 			setLabels: () => undefined, setReachable: () => undefined, rename: () => undefined, bind: () => undefined,
 			openPair: () => undefined, reveal: async () => true, attached: async () => undefined, pin: () => undefined,
 			spin: (run: string, busy: boolean) => {

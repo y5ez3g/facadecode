@@ -163,7 +163,7 @@ suite('The agent panel in Chromium', function () {
 			['Fix the login', 'a1@devbox', 'Started just now', 'main shop'],
 			'Session: Fix the login, Agent reference: a1@devbox, Started just now, Path: /project']);
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: 'Attention required',
-			line: '<Input required>', label: 'Agent 1, a1@devbox, Claude Code, Attention required, <Input required>' })], { revision: 3 })`) });
+			line: '<Action required: check terminal>', label: 'Agent 1, a1@devbox, Claude Code, Attention required, <Action required: check terminal>' })], { revision: 3 })`) });
 		assert.deepStrictEqual(await evaluate(`(() => {
 			const card = document.querySelector('.agent');
 			document.documentElement.style.setProperty('--vscode-charts-yellow', '#deb921');
@@ -171,7 +171,7 @@ suite('The agent panel in Chromium', function () {
 			return [card.querySelector('.line.bottom').textContent, card.getAttribute('aria-label'), dot.className,
 				getComputedStyle(dot).getPropertyValue('--facade-dot-color').trim(), getComputedStyle(dot, '::after').animationName,
 				window.posted.filter(message => message.type === 'act').map(({ what, target }) => [what, target]), window.errors];
-		})()`), ['<Input required>', 'Agent 1, a1@devbox, Claude Code, Attention required, <Input required>', 'dot attention', '#deb921', 'none', [], []]);
+		})()`), ['<Action required: check terminal>', 'Agent 1, a1@devbox, Claude Code, Attention required, <Action required: check terminal>', 'dot attention', '#deb921', 'none', [], []]);
 	});
 
 	test('VIEW-33: a card\'s details are four lines drawn at once from the card, each an icon and one fact: its session, `-` without one; its full reference; when it started; where it works, its icon its kind\'s and its context quieter; a card without a place asks for it and shows nothing until all four can; a screen reader hears each after its label', async () => {
@@ -883,8 +883,8 @@ suite('The agent panel in Chromium', function () {
 		// Every field a card can have: a field the host's cards gain that the page's check does not know fails here, as `repeated` did
 		const every: { readonly [K in keyof Required<Card>]: Card[K] } = {
 			pinned: true, pinnable: true, runId: 'run-1', selected: true, name: 'Ada', reference: 'a1@devbox', avatar: { file: 'avatar-claude.png' }, repeated: true,
-			dot: 'attention', stateText: 'Attention required', line: 'Input required', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
-			label: 'Ada, a1@devbox, Pinned, Claude Code, Attention required, Input required', startedAt: Date.now(),
+			dot: 'attention', stateText: 'Attention required', line: 'Action required: check terminal', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Attention required, Action required: check terminal', startedAt: Date.now(),
 			menu: { moveUp: false, moveDown: true } satisfies Required<Card['menu']>
 		};
 		const twin: Card = { ...every, pinned: undefined, selected: false, runId: 'run-2', reference: 'a2@devbox', avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' }, menu: { moveUp: true, moveDown: false } };
@@ -2198,7 +2198,7 @@ suite('The agent panel in Chromium', function () {
 
 	test('New Agent\'s own icon draws where codicons\' `new-session` does: at 300 px, ink from 38 to 281 px of a 300 px advance, as its outline is placed in VS Code\'s codicon.ttf (VIEW-2)', async () => {
 		const root = path.resolve(__dirname, '../../..');
-		const font = fs.readFileSync(path.join(root, 'media', 'new-agent.woff')).toString('base64');
+		const font = fs.readFileSync(path.join(root, 'media', 'codicons.woff')).toString('base64');
 		const drawn = await evaluate(`(async () => {
 			const face = new FontFace('facade-new-agent-test', 'url(data:font/woff;base64,${font})');
 			document.fonts.add(await face.load());

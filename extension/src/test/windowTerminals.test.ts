@@ -29,6 +29,8 @@ suite('Window terminal registration: actual objects across workspace host genera
 	let storage: ReturnType<typeof tempDir>;
 	/** Where a test holds them back, the close events of terminals disposed of meanwhile: the editor tells them later, not at once. */
 	let closeLater: Native[] | undefined;
+	/** The editor's active group, by its column where a test gives one. */
+	let activeGroup: { readonly viewColumn?: number };
 	const commands: { kind: string; run?: string; actual?: unknown }[] = [];
 	const create = (name: string, announce = true, creationOptions: Native['creationOptions'] = { name }): Native => {
 		const terminal: Native = { name, creationOptions, processId: Promise.resolve(-1), disposed: 0, shown: [], show(preserveFocus) { this.shown.push(preserveFocus); }, dispose() {
@@ -72,13 +74,14 @@ suite('Window terminal registration: actual objects across workspace host genera
 	const manager = (remote = true) => {
 		const { AgentTerminals: Manager } = load<typeof import('../host/terminal/agentTerminals')>(require.resolve('../host/terminal/agentTerminals'));
 		const result = new Manager({ media: {} as vscode.Uri, log: () => undefined, terminalOwner: { ...owner, remote },
-			activated: () => undefined, closed: () => undefined, renamed: () => undefined });
+			activated: () => undefined, closed: () => undefined });
 		managers.push(result);
 		return result;
 	};
 
 	setup(() => {
 		closeLater = undefined;
+		activeGroup = {};
 		clock = FakeClock.install();
 		storage = tempDir('fc-terminal-retirement-');
 		terminals = []; managers = []; commands.length = 0; publishOpen = true; beforeCommand = undefined;
@@ -95,7 +98,7 @@ suite('Window terminal registration: actual objects across workspace host genera
 				get terminals() { return terminals; },
 				onDidOpenTerminal: opened.event, onDidCloseTerminal: closed.event, onDidChangeActiveTerminal: changed.event,
 				activeColorTheme: { kind: 2 }, onDidChangeActiveColorTheme: changed.event,
-				tabGroups: { onDidChangeTabs: changed.event, onDidChangeTabGroups: changed.event, all: [], activeTabGroup: {} },
+				tabGroups: { onDidChangeTabs: changed.event, onDidChangeTabGroups: changed.event, all: [], get activeTabGroup() { return activeGroup; } },
 				createTerminal: (options: vscode.ExtensionTerminalOptions) => create(options.name, publishOpen, options)
 			},
 			commands: { executeCommand: async (_command: string, request: { kind: string }, actual?: unknown) => {
@@ -281,6 +284,17 @@ suite('Window terminal registration: actual objects across workspace host genera
 		}
 		nextHost(true);
 		assert.deepStrictEqual(retired(), []);
+	});
+
+	test('TAB-2: a new agent\'s tab asks for the active group by its column, which takes it where the editor has locked that group, never for whichever group is active', async () => {
+		activeGroup = { viewColumn: 3 };
+		const runtime = manager(false);
+		runtime.create({ run: 'run-a', name: 'Ada', cli: 'claude' }, false).open(false);
+		runtime.create({ run: 'run-b', name: 'Bea', cli: 'claude' }, false).open(true);
+		await clock.tick(0);
+		assert.deepStrictEqual(terminals.map(each => (each.creationOptions as vscode.ExtensionTerminalOptions).location), [
+			{ viewColumn: 3, preserveFocus: true }, { viewColumn: 3, preserveFocus: false }
+		]);
 	});
 
 	test('local runtime supplies the actual object and never a title-shaped reconstruction', async () => {

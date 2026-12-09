@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code: モダンなマルチエージェントパネル",
+	"displayName": "Facade Code: モダンなエージェントパネル",
 	"description": "Claude Code、Codex などのコーディングエージェントを、ファイルの隣のターミナルで実行できます。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
@@ -29,7 +29,11 @@
 	"windowDisplayName": "Facade Code ウィンドウコンポーネント",
 	"windowDescription": "Facade Code 拡張機能がエージェントのターミナルを管理するために必要です。",
 	"command.filter": "エージェントをフィルター...",
+	"icon.logo": "Facade Code のロゴ",
 	"icon.newAgent": "新しいエージェントのアイコン",
+	"icon.folder": "フォルダーのアイコン",
+	"icon.repo": "リポジトリのアイコン",
+	"icon.worktree": "作業ツリーのアイコン",
 	"icon.robot": "エージェントのロボットアバター",
 	"command.resumeAgent": "Resume Agent...",
 	"command.goToAgent": "エージェントに移動...",

@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code: Modern Çok Aracılı Paneliniz",
+	"displayName": "Facade Code: Modern Aracı Paneliniz",
 	"description": "Claude Code, Codex ve diğer kodlama aracılarını dosyalarınızın yanındaki terminallerde çalıştırın.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
@@ -29,7 +29,11 @@
 	"windowDisplayName": "Facade Code Pencere Bileşeni",
 	"windowDescription": "Facade Code uzantısının aracı terminallerini yönetmesi için gereklidir.",
 	"command.filter": "Aracıları Filtrele...",
+	"icon.logo": "Facade Code logosu",
 	"icon.newAgent": "Yeni Aracı simgesi",
+	"icon.folder": "Klasör simgesi",
+	"icon.repo": "Depo simgesi",
+	"icon.worktree": "Çalışma ağacı simgesi",
 	"icon.robot": "Bir aracının robot avatarı",
 	"command.resumeAgent": "Resume Agent...",
 	"command.goToAgent": "Aracıya Git...",

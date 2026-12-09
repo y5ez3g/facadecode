@@ -7,10 +7,10 @@ import { isEqualPath } from '../../base/files';
 import type { MachineLocation } from '../../core/ports';
 import type { FilterRow, PanelModel } from '../model';
 import type { FilterPlace, PanelFilterSetting } from '../order';
-import { agentCountText } from '../presentation';
+import { agentCountText, inDevin } from '../presentation';
 import { badgeButton, byMachine, locationItem, nativeLook } from './location';
 
-type Model = Pick<PanelModel, 'count' | 'currentFilter' | 'filterRows' | 'setFilter' | 'state' | 'onDidChange'>;
+type Model = Pick<PanelModel, 'count' | 'currentFilter' | 'defaultFilter' | 'filterRows' | 'setFilter' | 'state' | 'onDidChange'>;
 
 /** A row: All, Auto, or a location; or a machine's separator. */
 type Item = vscode.QuickPickItem & { readonly does?: 'workspace' | 'all' | FilterPlace; readonly machineName?: string };
@@ -65,23 +65,24 @@ function checkedOf(items: readonly Item[], filter: PanelFilterSetting, host: str
 		does.machine === machine && (machine === host ? isEqualPath(does.folder, folder) : does.folder === folder)));
 }
 
-/** The filter the checked rows apply: All or Auto alone, else the checked locations; none checked is Auto. */
-function filterOf(checked: readonly Item[]): PanelFilterSetting {
+/** The filter the checked rows apply: All or Auto alone, else the checked locations; none checked is the window's default, `unchecked`. */
+function filterOf(checked: readonly Item[], unchecked: PanelFilterSetting): PanelFilterSetting {
 	const places = checked.flatMap(item => isPlace(item.does) ? [item.does] : []);
 	if (places.length) { return { kind: 'locations', places }; }
-	return checked.some(item => item.does === 'all') ? { kind: 'all' } : { kind: 'workspace' };
+	return checked.some(item => item.does === 'all') ? { kind: 'all' } : checked.some(item => item.does === 'workspace') ? { kind: 'workspace' } : unchecked;
 }
 
 /**
  * Filter Agents (PICK-1): one native multi-select of All (every running agent), Auto (this workspace's agents) and the locations
  * where agents run, grouped by machine, each with its number; busy, with no rows, while the agent list loads. Checking All or Auto
- * unchecks every other row, a location unchecks those two, and none checked is Auto. A search keeps
+ * unchecks every other row, a location unchecks those two, and none checked is the window's default (PICK-12). A search keeps
  * every location of a machine whose name it matches. Enter applies the checked rows, Escape changes nothing. Where the editor allows
  * `nativeLook`, it has no select-all box and each number is a badge at its row's end, a click on which checks or unchecks the row.
  */
 export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> {
 	const picker = vscode.window.createQuickPick<Item>();
-	const badges = nativeLook(picker);
+	// PICK-57: in Devin a row's buttons show only under the pointer, so its counts are words
+	const badges = nativeLook(picker) && !inDevin();
 	picker.title = vscode.l10n.t("Filter Agents");
 	picker.placeholder = vscode.l10n.t("Select which agents to show in the panel");
 	picker.canSelectMany = true;
@@ -119,14 +120,14 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 			select(items.filter(item => item.does !== undefined && keys.has(keyOf(item.does))));
 		}
 	};
-	/** PICK-9: All or Auto alone, else the locations. An empty selection checks Auto. */
+	/** PICK-9: All or Auto alone, else the locations. An empty selection checks the window's default (PICK-12). */
 	const selected = (selection: readonly Item[]) => {
 		if (setting) { return; }
 		const before = new Set(checked);
 		const added = selection.filter(item => !before.has(item));
 		let next: readonly Item[];
 		if (!selection.length) {
-			next = items.filter(item => item.does === 'workspace');
+			next = checkedOf(items, model.defaultFilter(), deps.hostMachineId());
 		} else {
 			const whole = added.find(item => !isPlace(item.does));
 			next = whole ? [whole] : added.length ? selection.filter(item => isPlace(item.does)) : selection;
@@ -161,7 +162,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 					visible.add(key(main.machine, main.path));
 				}
 			}
-			show(updated, filterOf(checked));
+			show(updated, filterOf(checked, model.defaultFilter()));
 		});
 	};
 	const listeners: vscode.Disposable[] = [];
@@ -174,7 +175,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 				picker.onDidChangeValue(search),
 				picker.onDidAccept(() => {
 					if (!picker.busy) {
-						model.setFilter(filterOf(checked));
+						model.setFilter(filterOf(checked, model.defaultFilter()));
 					}
 					resolve();
 				}),
