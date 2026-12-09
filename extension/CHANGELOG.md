@@ -49,6 +49,8 @@
 
 ### Fixed
 
+- Stop running **Add Machine...** again each time VS Code starts, which asked for Windows administrator permission
+  again for a two-way connection. ([#141](https://github.com/y5ez3g/facadecode/pull/141))
 - **Devin:** Line up the rows of **New Agent...**, **Resume Agent...** and **Go to Agent...**, and say counts in
   words in **Filter Agents...** and the **Location** step of **New Agent...**.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))

@@ -13,7 +13,8 @@ const NO_KEY = 3;
 /**
  * Shell's own `facade machine` commands (PICK-53): `program` the installed `facade`, run with `home` as
  * its FACADE_HOME. Add Machine and Sign In run in a terminal, where SSH's questions are answered and Shell's and ssh's own
- * errors appear.
+ * errors appear. The editor keeps no such terminal across a restart: it would run the command again, adding the machine
+ * once more and, for a two-way connection, asking for Windows' permission again.
  */
 export function facadeShell(program: string, home: string): FacadeShell {
 	return {
@@ -27,7 +28,9 @@ export function facadeShell(program: string, home: string): FacadeShell {
 				error => resolve(!error || error.code === NO_KEY));
 		}),
 		terminal: (name, args) => {
-			vscode.window.createTerminal({ name, shellPath: program, shellArgs: ['machine', ...args], env: { [FACADE_HOME_VARIABLE]: home } }).show();
+			vscode.window.createTerminal({
+				name, shellPath: program, shellArgs: ['machine', ...args], env: { [FACADE_HOME_VARIABLE]: home }, isTransient: true
+			}).show();
 		}
 	};
 }
