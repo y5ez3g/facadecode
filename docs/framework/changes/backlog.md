@@ -22,6 +22,7 @@ The records in this file were reconstructed from the Git history. See [Files](RE
 | FW-354 | `bugfix` | Terminals | Count a narrow screen's columns in an older Shell's Attach | Proposed |
 | FW-355 | `bugfix` | Messages | End the messages behind a paste whose write stalls at their deadlines | Proposed |
 | FW-356 | `refactor` | Machines | Keep the daemon's SSH removal with its network code | Proposed |
+| FW-359 | `bugfix` | macOS | Stop logging a refused SIGKILL for a CLI that has just ended | Proposed |
 
 ## Records
 
@@ -302,3 +303,19 @@ implements and which is set after the daemon is built. A daemon built without it
 **History.**
 
 - 2026-12-08 Proposed; the TPM left it out of 0.1.0 (relayed by the TPM).
+
+### FW-359 · Stop logging a refused SIGKILL for a CLI that has just ended
+
+**Problem.** On macOS, stopping an agent can leave one warning in the keeper's log, `could not send SIGKILL: Operation not
+permitted (os error 1)`, although the CLI has ended and no process is left. Seen twice with Devin, about 13 ms after
+SIGHUP, in the millisecond the CLI ended.
+
+**Cause.** The keeper already takes this refusal on macOS as an ended run where the process group has nothing left to
+signal. At that instant the group did not yet read as empty.
+
+**Source.** The smoke of the final 0.1.0 build on macOS, 2026-12-08.
+
+**History.**
+
+- 2026-12-08 Proposed. The owner: not fixed in 0.1.0, as it is one more log line (relayed by the TPM).
+
