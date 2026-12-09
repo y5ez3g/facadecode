@@ -14,6 +14,9 @@ import { CliLists, newAgent, prefetchClis, type LaunchPickerDeps } from './newAg
 import { matchesCliSearch } from './search';
 import { BACK, Flow, pickLoaded } from './stepping';
 
+type Removal = DaemonOperations['machine.remove']['result'];
+type RemovalScope = NonNullable<DaemonOperations['machine.remove']['args']['scope']>;
+
 type ResumeListArgs = DaemonOperations['agent.resume_list']['args'];
 type ResumeListResult = DaemonOperations['agent.resume_list']['result'];
 type ResumeCandidate = ResumeListResult['items'][number];
@@ -25,7 +28,9 @@ export interface AgentPickerDeps {
 	readonly facade: FacadeShell;
 	/** Facade Framework's `machine.rename` and `machine.remove` of the machine `machine` selects. */
 	readonly renameMachine: (machine: string, name: string) => Promise<unknown>;
-	readonly removeMachine: (machine: string) => Promise<unknown>;
+	readonly removeMachine: (machine: string, scope: RemovalScope) => Promise<Removal>;
+	/** A change that was made but left something behind (PICK-52). */
+	readonly notifyWarning: (text: string) => void;
 	readonly hostMachineId: () => string;
 	/** Root's machines watch. */
 	readonly machines: () => readonly MachineInfo[];
@@ -77,7 +82,9 @@ export interface FrameworkPickerDeps extends LaunchPickerDeps {
 	readonly resume: (candidate: ResumeCandidate) => Promise<RunId | undefined>;
 	readonly facade: FacadeShell;
 	readonly renameMachine: (machine: string, name: string) => Promise<unknown>;
-	readonly removeMachine: (machine: string) => Promise<unknown>;
+	readonly removeMachine: (machine: string, scope: RemovalScope) => Promise<Removal>;
+	/** A change that was made but left something behind (PICK-52). */
+	readonly notifyWarning: (text: string) => void;
 }
 
 export interface FrameworkPickers {
@@ -510,17 +517,52 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 			}
 			case 'remove': {
 				const remove = vscode.l10n.t("Remove");
+				const both = vscode.l10n.t("Remove Both Sides");
 				const chosen = await flow.aside(() => vscode.window.showWarningMessage(vscode.l10n.t("Remove the connection to {0}?", name), {
 					modal: true,
-					detail: vscode.l10n.t("This will remove the saved connection to {0} and the SSH access Facade Code granted it on this machine. Agents on {0} will continue running.", name)
-				}, remove));
-				if (chosen === remove) {
-					// Facade Framework's `machine.remove`, which also revokes its key lines here (SEC-36)
-					await step(deps, flow, () => deps.removeMachine(machine.selector), error => failureText('removeMachine', name, error));
+					detail: vscode.l10n.t("Remove deletes the saved connection to {0} and takes this machine's SSH key back from it. Any access {0} has to this machine stays. Remove Both Sides also removes that access and the connection {0} saved back to this machine. Agents on {0} will continue running.", name)
+				}, remove, both));
+				if (chosen === remove || chosen === both) {
+					await removeMachine(deps, flow, machine.selector, name, chosen === both ? 'bidirectional' : 'plain');
 				}
 				return false;
 			}
 		}
+	}
+}
+
+/**
+ * Removes a machine through Facade Framework, which does what `facade machine remove` does (SEC-36, SEC-37), asks for
+ * administrator permission where this machine's key file needs it, and says what could not be removed (PICK-52).
+ */
+async function removeMachine(deps: AgentPickerDeps, flow: Flow, selector: string, name: string, scope: RemovalScope): Promise<void> {
+	let removed: Removal | undefined;
+	let keyStays = false;
+	await step(deps, flow, async () => {
+		removed = await deps.removeMachine(selector, scope);
+		keyStays = removed.authorization?.status === 'requires_administrator' && !await deps.facade.removeKey(removed.machine_id);
+	}, error => failureText('removeMachine', name, error));
+	if (!removed) {
+		return;
+	}
+	const there = removed.there;
+	if (there?.status === 'refused') {
+		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}. {0} no longer accepts this machine's SSH key, so its side could not be checked.", name));
+	} else if (there && (there.status !== 'answered' || there.key?.status === 'failed')) {
+		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}, but this machine's SSH key could not be removed from it: {1}. {0} may still accept it.",
+			name, clauseOf(there.reason ?? there.key?.reason ?? '')));
+	}
+	// A machine that did not answer removed nothing, its connection back to this machine included.
+	const unanswered = scope === 'bidirectional' && there && there.status !== 'answered' && there.status !== 'refused';
+	if (unanswered || there?.return_connection?.status === 'failed') {
+		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}, but the connection {0} saved back to this machine could not be removed: {1}.",
+			name, clauseOf((unanswered ? there?.reason : there?.return_connection?.reason) ?? '')));
+	}
+	if (keyStays) {
+		deps.notifyWarning(vscode.l10n.t('{0} can still sign in to this machine: removing its SSH key needs administrator permission. Run "{1}" in an Administrator terminal.',
+			name, `facade machine remove --bidirectional ${removed.machine_id}`));
+	} else if (removed.authorization?.status === 'failed') {
+		deps.notifyError(failureText('removeMachine', name, new Error(removed.authorization.reason)));
 	}
 }
 

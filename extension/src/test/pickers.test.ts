@@ -6,7 +6,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs } from '../base/frameworkProtocol';
+import type { CliListArgs, LocationListArgs, MachineInfo, ResumeCandidate, ResumeListArgs, StartArgs, MachineRemoveResult } from '../base/frameworkProtocol';
 import type { LaunchPreferences, Location, MachineLocation, WorkspaceFolderInfo } from '../core/ports';
 import type { AgentPickerDeps, FrameworkPickerDeps } from '../ui/pickers/framework';
 import type { LaunchLocationDeps } from '../ui/pickers/launchLocation';
@@ -204,7 +204,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			preferences: { preferences: () => ({}) }, isFolder: async () => true, agentFolders: () => [], isSettingsError: () => false, human: { error: unexpected }, settingsProblem: unexpected,
 			hostMachineId: () => 'local-id', machines: () => [],
 			listClis: unexpected, listResumes: unexpected, start: unexpected, resume: unexpected,
-			select: unexpected, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
+			select: unexpected, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected, removeKey: unexpected }, renameMachine: unexpected, removeMachine: unexpected, notifyWarning: unexpected,
 			...overrides
 		});
 	}
@@ -222,7 +222,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			},
 			agents: { get: unexpected, list: unexpected, open: unexpected, stop: unexpected, rename: unexpected, setPinned: unexpected },
 			hostMachineId: () => 'local-id', machines: () => [], listResumes: unexpected, resume: unexpected, ready: Promise.resolve(),
-			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
+			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected, removeKey: unexpected }, renameMachine: unexpected, removeMachine: unexpected, notifyWarning: unexpected,
 			...overrides
 		});
 	}
@@ -1496,7 +1496,7 @@ suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 			},
 			agents: { get: unexpected, list: unexpected, open: unexpected, stop: unexpected, rename: unexpected, setPinned: unexpected },
 			hostMachineId: () => HOST, machines: () => [], listResumes: unexpected, resume: unexpected, ready: Promise.resolve(),
-			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected }, renameMachine: unexpected, removeMachine: unexpected,
+			select: unexpected, repeated: () => false, notifyError: unexpected, icons: cli => cli, facade: { terminal: unexpected, removeKey: unexpected }, renameMachine: unexpected, removeMachine: unexpected, notifyWarning: unexpected,
 			...overrides
 		});
 	}
@@ -1630,33 +1630,93 @@ suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 		await managing;
 	});
 
-	test('PICK-52: removing a machine asks first, then removes it through Facade Framework; a failure says Facade Framework\'s reason', async () => {
-		const removed: string[] = [];
-		const errors: string[] = [];
-		ui.answer = 'Remove';
-		const managing = agentPickers({
-			machines: () => MACHINES, notifyError: text => { errors.push(text); },
-			removeMachine: async machine => { removed.push(machine); throw new Error('the machine gpu has running agents of this one.'); }
-		}).manageMachines();
+	const REMOVAL = {
+		modal: true, detail: 'Remove deletes the saved connection to gpu and takes this machine\'s SSH key back from it. Any access gpu has to this machine stays. Remove Both Sides also removes that access and the connection gpu saved back to this machine. Agents on gpu will continue running.'
+	};
+
+	/** Chooses `Remove...` on `gpu` and answers the dialog with `button`, until the machines are back. */
+	async function removeGpu(button: 'Remove' | 'Remove Both Sides', overrides: Partial<AgentPickerDeps>): Promise<void> {
+		ui.answer = button;
+		const managing = agentPickers({ machines: () => MACHINES, ...overrides }).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.accept('gpu');
 		await waitFor(() => ui.current?.title === 'Manage Machines · gpu (Online)');
 		ui.current!.accept('Remove...');
-		await waitFor(() => removed.length > 0);
-		assert.deepStrictEqual(ui.dialogs.map(dialog => dialog.args), [['Remove the connection to gpu?', {
-			modal: true, detail: 'This will remove the saved connection to gpu and the SSH access Facade Code granted it on this machine. Agents on gpu will continue running.'
-		}, 'Remove']]);
-		assert.deepStrictEqual(removed, ['gpu.lab']);
-		await waitFor(() => errors.length > 0);
-		assert.deepStrictEqual(errors, ['Facade Code could not remove the connection to gpu: the machine gpu has running agents of this one. Please resolve the issue and try again.']);
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.hide();
 		await managing;
+	}
+
+	test('PICK-52: removing a machine asks first, then removes it through Facade Framework; a failure says Facade Framework\'s reason', async () => {
+		const removed: string[] = [];
+		const errors: string[] = [];
+		await removeGpu('Remove', {
+			notifyError: text => { errors.push(text); },
+			removeMachine: async machine => { removed.push(machine); throw new Error('the machine gpu has running agents of this one.'); }
+		});
+		assert.deepStrictEqual(ui.dialogs.map(dialog => dialog.args), [['Remove the connection to gpu?', REMOVAL, 'Remove', 'Remove Both Sides']]);
+		assert.deepStrictEqual(removed, ['gpu.lab']);
+		await waitFor(() => errors.length > 0);
+		assert.deepStrictEqual(errors, ['Facade Code could not remove the connection to gpu: the machine gpu has running agents of this one. Please resolve the issue and try again.']);
+	});
+
+	test('PICK-52: each button sends its scope, and only what could not be removed is said', async () => {
+		const id = '22222222-2222-4222-8222-222222222222';
+		const command = `facade machine remove --bidirectional ${id}`;
+		const unconfirmed = 'Removed the connection to gpu, but this machine\'s SSH key could not be removed from it: Connection refused. gpu may still accept it.';
+		const refused = 'Removed the connection to gpu. gpu no longer accepts this machine\'s SSH key, so its side could not be checked.';
+		const needsAdministrator = `gpu can still sign in to this machine: removing its SSH key needs administrator permission. Run "${command}" in an Administrator terminal.`;
+		const run = async (button: 'Remove' | 'Remove Both Sides', outcome: Partial<MachineRemoveResult>, permitted = false) => {
+			const sent: [string, string][] = [];
+			const asked: string[] = [];
+			const warnings: string[] = [];
+			const errors: string[] = [];
+			await removeGpu(button, {
+				removeMachine: async (machine, scope) => {
+					sent.push([machine, scope]);
+					return { machine_id: id, reachable: false, ...outcome };
+				},
+				facade: { terminal: () => assert.fail('no terminal'), removeKey: async machine => { asked.push(machine); return permitted; } },
+				notifyWarning: text => { warnings.push(text); },
+				notifyError: text => { errors.push(text); }
+			});
+			return { sent, asked, warnings, errors };
+		};
+		const quiet = { sent: [['gpu.lab', 'plain']], asked: [], warnings: [], errors: [] };
+		assert.deepStrictEqual(await run('Remove', { there: { status: 'answered', key: { status: 'removed' } } }), quiet);
+		assert.deepStrictEqual(await run('Remove', { there: { status: 'answered', key: { status: 'absent' } } }), quiet);
+		assert.deepStrictEqual((await run('Remove', { there: { status: 'unconfirmed', reason: 'Connection refused' } })).warnings, [unconfirmed]);
+		assert.deepStrictEqual((await run('Remove', { there: { status: 'answered', key: { status: 'failed', reason: 'Connection refused.' } } })).warnings, [unconfirmed]);
+
+		const both = await run('Remove Both Sides', {
+			there: { status: 'answered', key: { status: 'removed' }, return_connection: { status: 'removed' } },
+			authorization: { status: 'removed' }
+		});
+		assert.deepStrictEqual(both, { sent: [['gpu.lab', 'bidirectional']], asked: [], warnings: [], errors: [] });
+		assert.deepStrictEqual((await run('Remove Both Sides', { there: { status: 'refused' }, authorization: { status: 'absent' } })).warnings, [refused]);
+		const stays = await run('Remove Both Sides', {
+			there: { status: 'answered', key: { status: 'removed' }, return_connection: { status: 'failed', reason: 'the database is locked.' } },
+			authorization: { status: 'removed' }
+		});
+		assert.deepStrictEqual(stays.warnings, ['Removed the connection to gpu, but the connection gpu saved back to this machine could not be removed: the database is locked.']);
+		// A machine that did not answer left both undone there.
+		const unreached = await run('Remove Both Sides', { there: { status: 'unconfirmed', reason: 'Connection refused' }, authorization: { status: 'removed' } });
+		assert.deepStrictEqual(unreached.warnings,
+			[unconfirmed, 'Removed the connection to gpu, but the connection gpu saved back to this machine could not be removed: Connection refused.']);
+
+		const asking: Partial<MachineRemoveResult> = { there: { status: 'refused' }, authorization: { status: 'requires_administrator' } };
+		const permitted = await run('Remove Both Sides', asking, true);
+		assert.deepStrictEqual([permitted.asked, permitted.warnings], [[id], [refused]]);
+		const declined = await run('Remove Both Sides', asking, false);
+		assert.deepStrictEqual([declined.asked, declined.warnings], [[id], [refused, needsAdministrator]]);
+
+		const failed = await run('Remove Both Sides', { authorization: { status: 'failed', reason: 'the file is locked' } });
+		assert.deepStrictEqual([failed.warnings, failed.errors], [[], ['Facade Code could not remove the connection to gpu: the file is locked. Please resolve the issue and try again.']]);
 	});
 
 	test('PICK-47, PICK-49: Add Machine... opens a terminal running Shell\'s own add with what was typed, --bidirectional first wherever it was typed; this machine\'s step offers Rename... alone', async () => {
 		const terminals: [string, readonly string[]][] = [];
-		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
+		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); }, removeKey: async () => false };
 		const adding = agentPickers({ machines: () => MACHINES, facade }).manageMachines();
 		await waitFor(() => ui.current?.title === 'Manage Machines');
 		ui.current!.accept('Add Machine...');
@@ -1713,7 +1773,7 @@ suite('Pickers: Go to Agent and Manage Machines (PICK-41, PICK-47)', () => {
 			machine(EDGE, 'edge', 'online')
 		];
 		const terminals: [string, readonly string[]][] = [];
-		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); } };
+		const facade = { terminal: (name: string, args: readonly string[]) => { terminals.push([name, args]); }, removeKey: async () => false };
 		const step = async (name: string, state: string) => {
 			const managing = agentPickers({ machines: () => machines, facade }).manageMachines();
 			await waitFor(() => ui.current?.title === 'Manage Machines');

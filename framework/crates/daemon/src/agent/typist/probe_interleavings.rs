@@ -152,7 +152,6 @@ impl<'a> Run<'a> {
         if self.pasted {
             return Vec::new();
         }
-        self.typist.wrote(self.written);
         let can_probe = !self.attached;
         let reading = self.current;
         let step = self.typist.step(

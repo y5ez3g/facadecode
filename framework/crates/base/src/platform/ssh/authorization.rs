@@ -39,6 +39,110 @@ pub fn authorization_file() -> anyhow::Result<AuthorizationFile> {
     Ok(AuthorizationFile { path, access })
 }
 
+/// The exit code of an edit that left the file as it was.
+pub const KEY_EDIT_UNCHANGED: i32 = 3;
+
+/// SEC-47: one edit of the lines the key file keeps for one machine, which the program makes again
+/// with administrator permission where Windows needs it.
+pub enum KeyEdit {
+    Add {
+        machine_id: String,
+        name: String,
+        key: String,
+    },
+    Remove {
+        machine_id: String,
+    },
+}
+
+impl KeyEdit {
+    /// The edit that authorizes the dedicated key `public_key` of a machine.
+    pub fn add(machine_id: &str, machine_name: &str, public_key: &str) -> anyhow::Result<Self> {
+        let line = PublicKey::parse(public_key)?.line();
+        let key = line
+            .split_whitespace()
+            .nth(1)
+            .context("incomplete SSH key")?;
+        Self::parse(&["add", machine_id, &marker_name(machine_name), key].map(str::to_owned))
+    }
+
+    pub fn remove(machine_id: &str) -> anyhow::Result<Self> {
+        Self::parse(&["remove", machine_id].map(str::to_owned))
+    }
+
+    /// `add <MACHINE ID> <NAME> <KEY>` or `remove <MACHINE ID>`, and nothing else.
+    pub fn parse(words: &[String]) -> anyhow::Result<Self> {
+        match words {
+            [action, id] if action == "remove" => Ok(Self::Remove {
+                machine_id: full_id(id)?,
+            }),
+            [action, id, name, key] if action == "add" => {
+                ensure!(*name == marker_name(name), "unexpected machine name");
+                ensure!(
+                    key.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte)),
+                    "unexpected SSH key"
+                );
+                let line = format!("ssh-ed25519 {key}");
+                ensure!(
+                    PublicKey::parse(&line)?.kind == "ssh-ed25519",
+                    "unexpected SSH key"
+                );
+                Ok(Self::Add {
+                    machine_id: full_id(id)?,
+                    name: name.clone(),
+                    key: key.clone(),
+                })
+            }
+            _ => anyhow::bail!("unexpected SSH key edit"),
+        }
+    }
+
+    /// Makes the edit in this process, answering whether the file changed. The edit names the
+    /// file itself.
+    pub fn apply(&self) -> anyhow::Result<bool> {
+        let (path, access) = os::fixed_authorization_path()?;
+        let file = AuthorizationFile { path, access };
+        match self {
+            Self::Add {
+                machine_id,
+                name,
+                key,
+            } => file
+                .authorize(&format!("ssh-ed25519 {key}"), name, machine_id)
+                .map(|change| change.is_some()),
+            Self::Remove { machine_id } => file.revoke_peer(machine_id),
+        }
+    }
+
+    /// Has this program make the edit with administrator permission, which Windows asks the
+    /// person for. Answers whether the file changed, or None where permission was not given or
+    /// the edit failed.
+    pub fn apply_elevated(&self) -> Option<bool> {
+        let mut words = vec!["machine".to_owned(), "authorized-keys".to_owned()];
+        match self {
+            Self::Add {
+                machine_id,
+                name,
+                key,
+            } => words.extend([
+                "add".to_owned(),
+                machine_id.clone(),
+                name.clone(),
+                key.clone(),
+            ]),
+            Self::Remove { machine_id } => {
+                words.extend(["remove".to_owned(), machine_id.clone()]);
+            }
+        }
+        match os::run_elevated(&words)? {
+            0 => Some(true),
+            code if code == KEY_EDIT_UNCHANGED as u32 => Some(false),
+            _ => None,
+        }
+    }
+}
+
 impl AuthorizationFile {
     pub fn path(&self) -> &Path {
         &self.path

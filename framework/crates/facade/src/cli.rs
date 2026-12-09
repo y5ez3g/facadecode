@@ -264,6 +264,16 @@ Options
       --no-start             Use the running service without starting one
   -h, --help                 Show help";
 
+/// `facade machine authorized-keys --help`.
+const AUTHORIZED_KEYS_HELP: &str = "\
+Edit one machine's lines in the SSH key file.
+
+Facade Framework runs this command itself, with administrator permission
+on Windows. Use 'facade machine add' or 'facade machine remove' instead.
+
+Usage: facade machine authorized-keys <EDIT>...
+";
+
 /// `facade machine ssh-admin --help`.
 const SSH_ADMIN_HELP: &str = "\
 Handle Facade Framework SSH setup requests.
@@ -333,6 +343,15 @@ pub(crate) enum MachineAction {
     // The far end of a machine session, which SSH runs on the other machine.
     #[command(hide = true, override_help = SERVE_HELP)]
     Serve(ServeArgs),
+    // SEC-47: one key file edit, which add or remove runs again with administrator permission.
+    #[command(hide = true, override_help = AUTHORIZED_KEYS_HELP)]
+    AuthorizedKeys {
+        #[arg(value_name = "EDIT", required = true)]
+        edit: Vec<String>,
+        /// Asks Windows for permission where the file needs it: `remove` only (SEC-47).
+        #[arg(long)]
+        ask: bool,
+    },
     #[command(hide = true, override_help = SSH_ADMIN_HELP)]
     SshAdmin {
         #[arg(long)]
@@ -551,7 +570,7 @@ fn public_scope(words: &[OsString]) -> Option<&'static Page> {
     match command {
         "daemon" | "keeper" | "hook" => None,
         "machine" => match words.get(1).and_then(|word| word.to_str()) {
-            Some("link" | "serve" | "ssh-admin") => None,
+            Some("link" | "serve" | "ssh-admin" | "authorized-keys") => None,
             Some(action) => {
                 help::page(&format!("machine {action}")).or_else(|| help::page("machine"))
             }

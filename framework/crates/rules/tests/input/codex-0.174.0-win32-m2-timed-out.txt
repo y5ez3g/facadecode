@@ -1,0 +1,2 @@
+📨 Message m2 from Photon (a2@build-pc)
+What is 1+1? Reply by calling send_message with to=a2@build-pc and text set to just the number. Do nothing else.

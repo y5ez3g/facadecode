@@ -15,9 +15,10 @@ use facade_base::api_v1::{
     ApiVersion, ApiVersions, ErrorBody, NoArgs, Request, ServerMessage, encode_line, keeper,
     read_server_message,
 };
+use facade_base::paths::{ClientSocket, allow_timeout_on_hangup};
 use facade_base::service::{self, Candidate, Report, Service};
 use facade_base::unix_process::{Presence, presence};
-use facade_base::{paths::ClientSocket, programs, startup};
+use facade_base::{programs, startup};
 
 use crate::errors::{self, Problem, ServeFailure};
 
@@ -327,15 +328,14 @@ fn ask_to_take_over(
     let result = match purpose {
         Purpose::Command(Some(until)) => client.call_until::<DaemonUpgrade>(upgrade, until),
         Purpose::Attachment(until) => {
-            client
-                .writer
-                .set_write_timeout(Some(time_left(until, cancelled)?))
+            // The daemon may close at any step here; what follows then says so.
+            let wait = Some(time_left(until, cancelled)?);
+            allow_timeout_on_hangup(&client.writer, client.writer.set_write_timeout(wait))
                 .map_err(permanent)?;
             match client.begin_call::<DaemonUpgrade>(upgrade) {
                 Ok(id) => {
-                    client
-                        .writer
-                        .set_read_timeout(Some(time_left(until, cancelled)?))
+                    let wait = Some(time_left(until, cancelled)?);
+                    allow_timeout_on_hangup(&client.writer, client.writer.set_read_timeout(wait))
                         .map_err(permanent)?;
                     client.result::<DaemonUpgrade>(id)
                 }
@@ -391,7 +391,7 @@ fn wait_for_closing(
     let mut line = Vec::new();
     loop {
         let wait = time_left(until, cancelled)?;
-        if let Err(error) = writer.set_read_timeout(Some(wait)) {
+        if let Err(error) = allow_timeout_on_hangup(&writer, writer.set_read_timeout(Some(wait))) {
             return if transient_transport(&error) {
                 Ok(())
             } else {
@@ -470,16 +470,30 @@ impl StartedKeeper {
         Ok(())
     }
 
+    fn take(&mut self, launch: programs::KeeperLaunch) {
+        if let Some(why) = launch.desktop_failure {
+            let _ = DESKTOP_FAILURE.set(why);
+        }
+        self.candidate = launch.candidate;
+    }
+
+    /// Waits until `until` for a launch still under way. A daemon can answer before the launch
+    /// returns, and only the launch knows why the desktop did not start the services (NET-56).
+    fn finish(&mut self, until: Instant) {
+        if let Some(worker) = self.worker.take()
+            && let Ok(Ok(launch)) =
+                worker.recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            self.take(launch);
+        }
+    }
+
     fn check(&mut self, logs: &Path) -> Result<(), ConnectFailure> {
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
                 Ok(result) => {
                     self.worker = None;
-                    let launch = result.map_err(permanent)?;
-                    if let Some(why) = launch.desktop_failure {
-                        let _ = DESKTOP_FAILURE.set(why);
-                    }
-                    self.candidate = launch.candidate;
+                    self.take(result.map_err(permanent)?);
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -777,6 +791,7 @@ fn reach_daemon<T>(
             if let Some(connected) = connected
                 && Instant::now() < deadline
             {
+                keeper.finish(deadline);
                 return Ok(connected);
             }
         }
@@ -1135,8 +1150,76 @@ fn report_editor_startup(error: anyhow::Error) -> anyhow::Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A client whose daemon answered its hello and has since closed the connection.
+    #[cfg(unix)]
+    pub(crate) fn client_of_a_closed_daemon(name: &str) -> DaemonClient {
+        use std::io::{BufRead as _, BufReader};
+        use std::os::unix::net::UnixListener;
+
+        // A short path: a socket's must stay within 103 bytes.
+        let folder = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir(&folder).unwrap();
+        let socket = folder.join("d");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let hello = daemon::HelloResult {
+            api_version: daemon::SUPPORTED_API_VERSIONS[0],
+            build: "0.1.0".into(),
+            machine_id: "machine".into(),
+            pid: 1,
+            agent_count: 0,
+            ops: Vec::new(),
+            topics: Vec::new(),
+            keeper: None,
+            machine: None,
+            project_restore_warnings: Vec::new(),
+        };
+        let (connected, close) = std::sync::mpsc::channel::<()>();
+        let daemon_end = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let answer = serde_json::json!({
+                "jsonrpc": "2.0", "id": request["id"], "result": hello,
+            });
+            writeln!(stream, "{answer}").unwrap();
+            let _ = close.recv();
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        let client = DaemonClient::connect(&socket, until, &mut |_| true)
+            .unwrap()
+            .expect("the hello is answered");
+        connected.send(()).unwrap();
+        daemon_end.join().unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        client
+    }
+
+    /// macOS refuses to set a timeout once the daemon has closed. A takeover then goes on to what
+    /// the connection says: the request cannot be sent, and the old daemon is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_takeover_reads_a_daemon_that_has_closed() {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut client = client_of_a_closed_daemon("takeover");
+        let purpose = Purpose::Attachment(until);
+        let Err(ConnectFailure::Permanent(refused)) =
+            ask_to_take_over(&mut client, "0.1.0", None, purpose, &|| false)
+        else {
+            panic!("a closed daemon takes no request");
+        };
+        let said = refused.to_string();
+        assert!(!said.contains("Invalid argument"), "{said}");
+
+        let closing = wait_for_closing(client_of_a_closed_daemon("closing"), until, &|| false);
+        if let Err(ConnectFailure::Permanent(error)) = closing {
+            panic!("a closed connection has closed: {error}");
+        }
+    }
 
     #[test]
     fn only_launchers_left_on_the_earlier_facade_are_reported() {

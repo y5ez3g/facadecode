@@ -347,6 +347,8 @@ pub(crate) struct Daemon {
     /// Why this daemon runs on Windows in a login without a desktop, read as it starts; each start
     /// and resume result carries it (START-65).
     outside_desktop: Option<wire::OutsideDesktop>,
+    /// Set as the daemon starts to serve.
+    other_machine: std::sync::OnceLock<Arc<dyn OtherMachine>>,
 }
 
 impl LifecycleActivity for Daemon {
@@ -496,9 +498,23 @@ pub fn session_hook_run(agent: &str, rule: &str) -> Option<facade_base::process:
     Store::session_hook_run(&facade_base::paths::framework_dir().ok()?, agent, rule)
 }
 
+/// The other machine's side of a `machine.remove` with a scope, asked over the saved connection
+/// (SEC-36, SEC-37). The program that runs the daemon provides it; the daemon owns the order.
+pub trait OtherMachine: Send + Sync {
+    /// Asks `machine_id` to remove the key lines marked with `local_id` and, with the
+    /// `bidirectional` scope, the connection it saved back. It blocks until SSH ends.
+    fn remove(
+        &self,
+        saved: &wire::SshTransport,
+        machine_id: &str,
+        local_id: &str,
+        scope: wire::RemovalScope,
+    ) -> wire::RemovalThere;
+}
+
 /// Runs the daemon: `facade daemon`. The keeper starts it in the background; it can also run in
 /// the foreground.
-pub fn run() -> anyhow::Result<()> {
+pub fn run(other_machine: Arc<dyn OtherMachine>) -> anyhow::Result<()> {
     let mut channel = StartupChannel::take();
     base_service::close_inherited(channel.as_ref(), None)
         .map_err(|err| failed(&mut channel, err.into()))?;
@@ -523,7 +539,7 @@ pub fn run() -> anyhow::Result<()> {
         .map_err(|err| failed(&mut channel, err.into()))?;
     runtime.block_on(async {
         let mut progress = None;
-        start_and_serve(&mut channel, &mut progress)
+        start_and_serve(&mut channel, &mut progress, other_machine)
             .await
             .map_err(|err| {
                 if let (Some(progress), Ok(framework)) =
@@ -575,6 +591,7 @@ fn failed(channel: &mut Option<StartupChannel>, err: anyhow::Error) -> anyhow::E
 async fn start_and_serve(
     channel: &mut Option<StartupChannel>,
     startup: &mut Option<DaemonProgress>,
+    other_machine: Arc<dyn OtherMachine>,
 ) -> anyhow::Result<()> {
     let framework = base_service::create_private_home()?;
     // The lock comes before the store, the keeper and the socket: a daemon that does not get it
@@ -667,6 +684,7 @@ async fn start_and_serve(
         network,
         runs,
     ));
+    let _ = daemon.other_machine.set(other_machine);
     if daemon.outside_desktop == Some(wire::OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
             .and_then(|attempt| attempt.desktop_failure())
@@ -896,6 +914,7 @@ impl Daemon {
             results: mcp::results_folder(framework),
             watch_ends: Mutex::default(),
             outside_desktop: facade_base::programs::outside_desktop(framework),
+            other_machine: std::sync::OnceLock::new(),
             messages: Arc::new(Messages::new(store.message_table(), machine_id.clone())),
             send_store: tokio::sync::Mutex::default(),
             command_replies: command_replies::CommandReplies::default(),

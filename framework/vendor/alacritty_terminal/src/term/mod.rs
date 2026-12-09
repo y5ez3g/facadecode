@@ -405,6 +405,9 @@ pub struct Term<T> {
     /// Facade: cells explicitly written or erased during an input observation.
     painted: Option<PaintObservation>,
 
+    /// Facade (emoji clusters): U+FE0F leaves a one-column emoji one column wide.
+    selector_keeps_width: bool,
+
     /// Config directly for the terminal.
     config: Config,
 }
@@ -412,12 +415,23 @@ pub struct Term<T> {
 struct PaintObservation {
     cells: Vec<CellPaint>,
     order: u32,
+    /// Marks made after the first order and up to the second do not count yet.
+    held: Option<(u32, u32)>,
 }
 
 impl PaintObservation {
     fn next_order(&mut self) -> u32 {
         self.order = self.order.saturating_add(1);
         self.order
+    }
+
+    fn is_held(&self, paint: CellPaint) -> bool {
+        match paint {
+            CellPaint::Changed(at) | CellPaint::PrintedSpace(at) => {
+                self.held.is_some_and(|(after, through)| at > after && at <= through)
+            },
+            CellPaint::Unseen => false,
+        }
     }
 }
 
@@ -533,6 +547,7 @@ impl<T> Term<T> {
             event_proxy,
             damage,
             painted: None,
+            selector_keeps_width: false,
             config,
             grid,
             tabs,
@@ -808,6 +823,7 @@ impl<T> Term<T> {
         self.painted = enabled.then(|| PaintObservation {
             cells: vec![CellPaint::Unseen; (self.columns() + 1) * self.screen_lines()],
             order: 0,
+            held: None,
         });
     }
 
@@ -820,6 +836,43 @@ impl<T> Term<T> {
     pub fn discard_observed_paint(&mut self) {
         if let Some(painted) = &mut self.painted {
             painted.cells.fill(CellPaint::Unseen);
+            painted.held = None;
+        }
+    }
+
+    /// Facade: the order of the latest mark, to hold the ones that follow it.
+    pub fn paint_order(&self) -> u32 {
+        self.painted.as_ref().map_or(0, |painted| painted.order)
+    }
+
+    /// Facade: leave the marks made since `order` out of every reading until they are released.
+    pub fn hold_paint_after(&mut self, order: u32) {
+        if let Some(painted) = &mut self.painted {
+            painted.held = (painted.order > order).then_some((order, painted.order));
+        }
+    }
+
+    /// Facade: whether marks are being held.
+    pub fn holds_paint(&self) -> bool {
+        self.painted.as_ref().is_some_and(|painted| painted.held.is_some())
+    }
+
+    /// Facade: count the held marks.
+    pub fn release_held_paint(&mut self) {
+        if let Some(painted) = &mut self.painted {
+            painted.held = None;
+        }
+    }
+
+    /// Facade: forget the held marks, keeping the others.
+    pub fn discard_held_paint(&mut self) {
+        if let Some(painted) = &mut self.painted {
+            for at in 0..painted.cells.len() {
+                if painted.is_held(painted.cells[at]) {
+                    painted.cells[at] = CellPaint::Unseen;
+                }
+            }
+            painted.held = None;
         }
     }
 
@@ -831,7 +884,7 @@ impl<T> Term<T> {
                 && columns.end <= self.columns()
                 && painted.cells[row * (self.columns() + 1)..][columns]
                     .iter()
-                    .all(|painted| !matches!(painted, CellPaint::Unseen))
+                    .all(|&cell| !matches!(cell, CellPaint::Unseen) && !painted.is_held(cell))
         })
     }
 
@@ -868,7 +921,9 @@ impl<T> Term<T> {
         if row >= self.screen_lines() {
             return None;
         }
-        Some(self.painted.as_ref()?.cells[row * (self.columns() + 1) + column])
+        let painted = self.painted.as_ref()?;
+        let cell = painted.cells[row * (self.columns() + 1) + column];
+        Some(if painted.is_held(cell) { CellPaint::Unseen } else { cell })
     }
 
     #[inline]
@@ -1370,6 +1425,15 @@ impl<T> Term<T> {
         if !is_emoji(cell.c) {
             return false;
         }
+        // Facade: a flag's second letter, on a screen set to count as its CLI does there.
+        if self.selector_keeps_width
+            && is_flag_letter(c)
+            && is_flag_letter(cell.c)
+            && cell.zerowidth().is_none_or(<[char]>::is_empty)
+            && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+        {
+            return true;
+        }
         modifier || cell.zerowidth().and_then(<[char]>::last) == Some(&'\u{200D}')
     }
 }
@@ -1377,6 +1441,11 @@ impl<T> Term<T> {
 /// Facade: the emoji blocks, where skin tone modifiers and zero width joiners join characters.
 fn is_emoji(c: char) -> bool {
     matches!(c, '\u{1F000}'..='\u{1FAFF}' | '\u{2600}'..='\u{27BF}')
+}
+
+/// Facade: a regional indicator, two of which make a flag.
+fn is_flag_letter(c: char) -> bool {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
 
 /// Facade: the characters that U+FE0F turns into a color emoji: the emoji blocks, the keycap
@@ -1428,10 +1497,54 @@ impl<T: EventListener> Term<T> {
             return false;
         }
         match c {
-            '\u{FE0F}' => has_emoji_presentation(cell.c),
+            '\u{FE0F}' => !self.selector_keeps_width && has_emoji_presentation(cell.c),
             '\u{1F3FB}'..='\u{1F3FF}' => is_emoji(cell.c),
-            _ => false,
+            // A flag's second letter straight after the first, where `joins_emoji` put it there
+            // for a screen that counts a flag as one character.
+            _ => {
+                is_flag_letter(c) && is_flag_letter(cell.c) && cell.zerowidth() == Some(&[c][..])
+            },
         }
+    }
+
+    /// Facade: whether `c`, just put in the one-column cell at `column`, is a U+FE0F that leaves its
+    /// emoji one column wide, as `set_selector_keeps_width` asks.
+    fn keeps_selected_emoji_narrow(&self, line: Line, column: Column, c: char) -> bool {
+        let cell = &self.grid[line][column];
+        c == '\u{FE0F}'
+            && self.selector_keeps_width
+            && !cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+            && has_emoji_presentation(cell.c)
+    }
+
+    /// Facade: clears a character left in the cell after such an emoji, where the cursor stays. Its
+    /// CLI counts that cell as part of the emoji where it redraws, so it leaves an old character
+    /// there, such as the second letter of a flag the emoji replaced.
+    fn clear_after_narrow_emoji(&mut self, line: Line) {
+        if self.grid.cursor.input_needs_wrap {
+            return;
+        }
+        let column = self.grid.cursor.point.column.0;
+        let cell = &self.grid[line][Column(column)];
+        if cell.c == ' ' && cell.zerowidth().is_none_or(<[char]>::is_empty) {
+            return;
+        }
+        // A two-column character that starts there goes with both its cells.
+        if cell.flags.contains(Flags::WIDE_CHAR) && column + 1 < self.columns() {
+            self.grid[line][Column(column + 1)].flags.remove(Flags::WIDE_CHAR_SPACER);
+        }
+        // Erased as the terminal erases: a space on the cursor's background, with none of its text
+        // style, and not a space the CLI printed.
+        let background = self.grid.cursor.template.bg;
+        self.grid[line][Column(column)] = background.into();
+        self.mark_paint(line, column..column + 1, CellPaint::Changed);
+        self.damage.wrote_cells(line.0 as usize, column, column);
+    }
+
+    /// Facade: from now on, for a CLI that counts so: U+FE0F leaves a one-column emoji one column
+    /// wide and clears a character left after it, and a flag's two letters share one cell.
+    pub fn set_selector_keeps_width(&mut self, keeps: bool) {
+        self.selector_keeps_width = keeps;
     }
 
     /// Makes the one-column emoji at `column`, the cell before the cursor, two columns wide, as
@@ -1510,6 +1623,8 @@ impl<T: EventListener> Handler for Term<T> {
             self.damage.wrote_cells(line.0 as usize, column.0, column.0);
             if before && self.shows_as_color_emoji(line, column, c) {
                 self.widen_emoji(line, column);
+            } else if before && self.keeps_selected_emoji_narrow(line, column, c) {
+                self.clear_after_narrow_emoji(line);
             }
             return;
         }

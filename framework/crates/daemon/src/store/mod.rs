@@ -45,8 +45,8 @@ mod windows;
 pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use machines::MachineObservation;
 pub(crate) use messages::{
-    CleanupProgress, CommandRequest, DraftDigest, DraftProof, Gone, InboxPage, Kept, KeptMessage,
-    KeptPaste, MessageTable, PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
+    CommandRequest, DraftDigest, Gone, InboxPage, Kept, KeptMessage, KeptPaste, MessageTable,
+    PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
 };
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
@@ -1084,7 +1084,7 @@ fn write_exit(
     if changed == 1 {
         connection.execute(
             "UPDATE messages SET paste_draft = NULL WHERE \"to\" = ?1 AND paste_draft IS NOT NULL \
-             AND (status = 'pending' OR length(paste_draft) = 37)",
+             AND status = 'pending'",
             [agent_id],
         )?;
     }

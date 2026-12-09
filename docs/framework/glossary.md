@@ -71,7 +71,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | take | Collect a waiting message with `read_messages` | — |
 | inbox | The messages waiting for one agent | mailbox |
 | settle | A delivery getting its outcome: delivered or failed | — |
-| withdraw | Remove a waiting message after a successful cancellation or when its delivery deadline passes. Clear a draft that still belongs to that message | retract |
+| withdraw | Remove a message that was not written to its CLI, after a successful cancellation or when its delivery deadline passes. Text already in a CLI's input stays | retract |
 | reply | A message from the original recipient to the original sender, linked with `reply_to` | result (for this) |
 | result | A message Facade Framework sends when an agent's first prompt fails. It is shown as a 🔔 notice from Facade and takes no reply | — |
 | person | Someone using Facade Framework, addressed as "you" in help | user |

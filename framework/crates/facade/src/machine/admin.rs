@@ -4,12 +4,12 @@ use std::io::{self, BufRead, Write};
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use anyhow::{Context as _, ensure};
-use facade_base::address::selector::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    ConnectedParams, MachineIdentity, MachineList, MachineRemove, MachineRemoveArgs,
-    MachineRemoveResult,
+    ConnectedParams, MachineList, MachineRemove, MachineRemoveArgs, MachineRemoveResult,
+    RemovalScope, RemovalStatus, RemovalStep, RemovalThere, RemovalThereStatus, SshTransport,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
@@ -21,10 +21,11 @@ use facade_base::ssh::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
-    Bootstrap, HelperUnavailable, LoginChallenge, RevocationFailure, SshSession, batch_serve,
-    bootstrap_ssh, is_full_id, one_way_note, print_logout_cleanup, print_removed, print_trust,
-    protected_login, proved_serve, read_bootstrap_line, reconnect_tip, removed_route, revoke_key,
-    save_ssh, saved_ssh, ssh_args, ssh_destination,
+    Bootstrap, Caller, DAEMON_SSH_LIMIT, HelperUnavailable, LoginChallenge, RevocationFailure,
+    SshSession, ask_for_permission, batch_serve, bootstrap_ssh, is_full_id, one_way_note,
+    print_logout_cleanup, print_trust, protected_login, proved_serve, read_bootstrap_line,
+    reconnect_tip, removed_route, revoke_key, revoke_key_with_permission, save_ssh, saved_login,
+    ssh_destination, ssh_reason,
 };
 use crate::{SshTarget, single_line};
 
@@ -86,6 +87,9 @@ enum Operation {
     SaveReturn,
     AbortReturn,
     Remove {
+        machine_id: String,
+    },
+    RevokeKey {
         machine_id: String,
     },
 }
@@ -205,14 +209,16 @@ impl AdminClient {
         target: &SshTarget,
         mode: ssh::SshMode,
         purpose: ssh::SshAdminMode,
+        caller: Caller,
     ) -> anyhow::Result<Self> {
         let mut session = bootstrap_ssh(
             target,
             &protected_login(target, mode)?,
             Bootstrap::Admin(purpose),
             mode == ssh::SshMode::Add,
+            caller,
         )?;
-        let hello = read_frame(&mut session.output);
+        let hello = session.talk(|_, output| read_frame(output));
         match hello {
             Ok(Some(Reply::Hello { machine })) if is_full_id(&machine.machine_id) => Ok(Self {
                 machine,
@@ -239,14 +245,15 @@ impl AdminClient {
             .session
             .as_mut()
             .expect("an open SSH administration stream");
-        write_frame(
-            &mut session.input,
-            &Request {
-                expected_machine_id: self.machine.machine_id.clone(),
-                operation,
-            },
-        )?;
-        match read_frame(&mut session.output)? {
+        let request = Request {
+            expected_machine_id: self.machine.machine_id.clone(),
+            operation,
+        };
+        let reply = session.talk(|input, output| {
+            write_frame(input, &request)?;
+            read_frame(output)
+        })?;
+        match reply {
             Some(Reply::Error { detail }) => anyhow::bail!("{detail}"),
             Some(reply) => Ok(reply),
             None => anyhow::bail!("SSH closed before Facade Framework confirmed the result"),
@@ -391,6 +398,14 @@ impl AdminState {
                 different_machine(&machine_id, &self.local)?;
                 Ok(remove_here(daemon, &machine_id))
             }
+            // SEC-36: the key only; this machine's own connection back stays.
+            Operation::RevokeKey { machine_id } => {
+                different_machine(&machine_id, &self.local)?;
+                Ok(Reply::Removed {
+                    route: RouteOutcome::Absent,
+                    authorization: revoke(&machine_id),
+                })
+            }
         }
     }
 
@@ -488,7 +503,15 @@ impl ReturnAttempt {
             None,
             self.target.remote_system(),
         )?;
-        let dial = || bootstrap_ssh(&self.target, &words, Bootstrap::InstalledServe, false);
+        let dial = || {
+            bootstrap_ssh(
+                &self.target,
+                &words,
+                Bootstrap::InstalledServe,
+                false,
+                Caller::Shell,
+            )
+        };
         let mut session = dial();
         if matches!(
             session
@@ -691,7 +714,12 @@ fn save_forward(target: &SshTarget, connect: &Connect<'_>) -> anyhow::Result<For
         },
     };
     // A host-key confirmation can make the original credentials usable in batch mode.
-    let admin = match AdminClient::open(target, ssh::SshMode::Add, ssh::SshAdminMode::Enroll) {
+    let admin = match AdminClient::open(
+        target,
+        ssh::SshMode::Add,
+        ssh::SshAdminMode::Enroll,
+        Caller::Shell,
+    ) {
         Err(error) if !error.is::<HelperUnavailable>() => return Err(error),
         result => result,
     };
@@ -793,7 +821,12 @@ fn enroll_return(
 ) -> anyhow::Result<ReturnReceipt> {
     let mut admin = match admin {
         Some(admin) => admin,
-        None => AdminClient::open(target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove)?,
+        None => AdminClient::open(
+            target,
+            ssh::SshMode::Saved,
+            ssh::SshAdminMode::Remove,
+            Caller::Shell,
+        )?,
     };
     admin.confirm(expected_id)?;
     let local = Greeting::local(&mut connect()?)?;
@@ -853,7 +886,7 @@ fn enroll_return(
     let authorization = (|| {
         let file = ssh::authorization_file()?;
         let scope = AuthorizationScope::from_file(&file, &local.account);
-        let change = file.authorize(&public_key, &admin.machine.name, expected_id)?;
+        let change = install_return_key(&file, &public_key, &admin.machine.name, expected_id)?;
         Ok::<_, anyhow::Error>((scope, change))
     })();
     let (scope, change) = match authorization {
@@ -897,7 +930,7 @@ fn enroll_return(
         }
         reply => {
             let rollback = if let Some(change) = change
-                && let Err(error) = change.rollback()
+                && let Err(error) = change.rollback(expected_id)
             {
                 Some(format!(
                     "\nCould not roll back the SSH key on {local_name}: {}.",
@@ -914,6 +947,51 @@ fn enroll_return(
                 rollback.as_deref(),
             ))
         }
+    }
+}
+
+/// The return key line this add put in this machine's key file.
+enum ReturnKey {
+    Here(AuthorizationChange),
+    /// Added with administrator permission, which taking it back needs again.
+    Elevated,
+}
+
+impl ReturnKey {
+    fn rollback(self, machine_id: &str) -> anyhow::Result<()> {
+        match self {
+            Self::Here(change) => change.rollback(),
+            Self::Elevated => match revoke_key_with_permission(machine_id) {
+                Ok(_) => Ok(()),
+                Err(RevocationFailure::Elevate(path)) => Err(anyhow::anyhow!(
+                    "writing {} requires an Administrator terminal",
+                    path.display()
+                )),
+                Err(RevocationFailure::Other(error)) => Err(error),
+            },
+        }
+    }
+}
+
+/// SEC-33: authorizes the other machine's key here, asking Windows for administrator permission
+/// where the Administrators file needs it (SEC-47). None where the key was there already.
+fn install_return_key(
+    file: &AuthorizationFile,
+    public_key: &str,
+    name: &str,
+    machine_id: &str,
+) -> anyhow::Result<Option<ReturnKey>> {
+    let error = match file.authorize(public_key, name, machine_id) {
+        Ok(change) => return Ok(change.map(ReturnKey::Here)),
+        Err(error) => error,
+    };
+    let Some(refused) = error.downcast_ref::<ssh::AuthorizationRequiresAdministrator>() else {
+        return Err(error);
+    };
+    ask_for_permission(refused.path());
+    match ssh::KeyEdit::add(machine_id, name, public_key)?.apply_elevated() {
+        Some(added) => Ok(added.then_some(ReturnKey::Elevated)),
+        None => Err(error),
     }
 }
 
@@ -1047,19 +1125,6 @@ fn bidirectional_add_tip(target: &SshTarget) -> String {
         .unwrap_or_else(|_| "'facade machine add --bidirectional'".into())
 }
 
-fn ssh_reason(detail: &str) -> String {
-    let first = detail.lines().next().unwrap_or(detail);
-    let reason = first
-        .split_once(" over SSH: ")
-        .map_or(first, |(_, reason)| reason);
-    let reason = if reason.starts_with("ssh: connect to host ") {
-        reason.rsplit_once(": ").map_or(reason, |(_, cause)| cause)
-    } else {
-        reason
-    };
-    single_line(reason)
-}
-
 fn remove_exactly(
     daemon: &mut DaemonClient,
     machine_id: &str,
@@ -1067,6 +1132,8 @@ fn remove_exactly(
     let removed = match daemon.call::<MachineRemove>(MachineRemoveArgs {
         machine: machine_id.to_owned(),
         expected_machine_id: Some(machine_id.to_owned()),
+        keep_authorization: true,
+        scope: None,
     }) {
         Ok(removed) => removed,
         Err(error)
@@ -1116,168 +1183,106 @@ fn remove_here(daemon: &mut DaemonClient, machine_id: &str) -> Reply {
     }
 }
 
-pub(super) fn remove(daemon: &mut DaemonClient, machine: String) -> anyhow::Result<i32> {
-    daemon.disable_auto_reconnect();
-    let local_id = daemon.hello_result.machine_id.clone();
-    let machines = daemon.call::<MachineList>(NoArgs {})?.machines;
-    let identities = machines
-        .iter()
-        .map(|machine| MachineIdentity {
-            machine_id: machine.machine_id.clone(),
-            name: machine.name.clone(),
-        })
-        .collect::<Vec<_>>();
-    let selector = parse_machine_selector(&machine)?;
-    let matches: Vec<_> = identities
-        .iter()
-        .enumerate()
-        .filter(|(_, identity)| selector.matches(identity))
-        .collect();
-    let idx = match matches.as_slice() {
-        [(idx, _)] => *idx,
-        [] => anyhow::bail!(
-            "No machine matches \"{}\".\n  Tip: Run 'facade machine list' to find a machine.",
-            display_name(&machine)
-        ),
-        ambiguous => {
-            let ids = ambiguous
-                .iter()
-                .filter_map(|(_, identity)| {
-                    display_machine_id(&identity.machine_id, &identities).ok()
-                })
-                .collect::<Vec<_>>();
-            anyhow::bail!(
-                "More than one machine matches \"{}\".\n  Tip: Use a full machine ID from 'facade machine list': {}.",
-                display_name(&machine),
-                ids.join(", ")
-            );
+/// Logs in over the saved connection, installing nothing, and asks the machine there for one
+/// removal. None where it refuses the key this machine logs in with alone.
+fn ask_there(
+    target: &SshTarget,
+    machine_id: &str,
+    operation: Operation,
+    caller: Caller,
+) -> anyhow::Result<Option<(RouteOutcome, AuthorizationOutcome)>> {
+    let mut admin = match AdminClient::open(
+        target,
+        ssh::SshMode::Saved,
+        ssh::SshAdminMode::Remove,
+        caller,
+    ) {
+        Ok(admin) => admin,
+        // SEC-37: a machine that refuses the key this one logs in with alone no longer accepts it.
+        // Its own remove of this machine revokes it, but so does a line removed by hand, and a key
+        // file gone here refuses alike, so its side cannot be checked.
+        Err(error)
+            if ssh::uses_dedicated_key(&target.ssh_args)
+                && matches!(error.downcast_ref(), Some(LoginChallenge::Credentials)) =>
+        {
+            return Ok(None);
         }
+        Err(error) => return Err(target.explain_unidentified_login(error)),
     };
-    let target = &machines[idx];
-    let remote_name = display_name(&target.name);
-    ensure!(
-        target.machine_id != local_id,
-        "Cannot remove the local machine \"{remote_name}\"."
-    );
-    let local = machines
-        .iter()
-        .find(|row| row.machine_id == local_id)
-        .context("The local machine is missing from the machine list")?;
-    let local_name = display_name(&local.name);
+    admin.confirm(machine_id)?;
+    match admin.call(operation)? {
+        Reply::Removed {
+            route,
+            authorization,
+        } => Ok(Some((route, authorization))),
+        _ => anyhow::bail!("The SSH helper did not confirm removal"),
+    }
+}
 
-    let remote = (|| {
-        let saved = saved_ssh(&local.connections, &local_id, &target.machine_id)
-            .context("There is no saved direct SSH connection")?;
-        let mut ssh_target = SshTarget {
-            home: saved.remote_home.clone(),
-            login_system: None,
-            ssh_args: ssh_args(saved).to_vec(),
+/// The other machine's side of a `machine.remove` with a scope, for the daemon this program runs
+/// (SEC-36, SEC-37).
+pub(crate) struct OverSsh;
+
+impl facade_daemon::OtherMachine for OverSsh {
+    fn remove(
+        &self,
+        saved: &SshTransport,
+        machine_id: &str,
+        local_id: &str,
+        scope: RemovalScope,
+    ) -> RemovalThere {
+        let caller = Caller::Daemon {
+            until: Instant::now() + DAEMON_SSH_LIMIT,
         };
-        ssh_target.identify_login();
-        let mut admin =
-            match AdminClient::open(&ssh_target, ssh::SshMode::Saved, ssh::SshAdminMode::Remove) {
-                Ok(admin) => admin,
-                // SEC-37: a machine that refuses the key this one logs in with alone no longer
-                // accepts it. Its own remove of this machine revokes it, but so does a line removed
-                // by hand, and a key file gone here refuses alike, so its side cannot be checked;
-                // this machine's side is still removed.
-                Err(error)
-                    if ssh::uses_dedicated_key(&ssh_target.ssh_args)
-                        && matches!(error.downcast_ref(), Some(LoginChallenge::Credentials)) =>
-                {
-                    return Ok(None);
-                }
-                Err(error) => return Err(ssh_target.explain_unidentified_login(error)),
-            };
-        admin.confirm(&target.machine_id)?;
-        match admin.call(Operation::Remove {
-            machine_id: local_id.clone(),
-        })? {
-            Reply::Removed {
-                route,
-                authorization,
-            } => Ok(Some((route, authorization))),
-            _ => anyhow::bail!("The SSH helper did not confirm removal"),
-        }
-    })();
+        let mut target = saved_login(saved);
+        target.identify_login();
+        let machine_id_here = local_id.to_owned();
+        let operation = match scope {
+            RemovalScope::Plain => Operation::RevokeKey {
+                machine_id: machine_id_here,
+            },
+            RemovalScope::Bidirectional => Operation::Remove {
+                machine_id: machine_id_here,
+            },
+        };
+        removal_there(ask_there(&target, machine_id, operation, caller), scope)
+    }
+}
 
-    let local_route = remove_exactly(daemon, &target.machine_id);
-    let local_authorization = revoke(&target.machine_id);
-    let mut failed = false;
-    match local_route {
-        Ok(Some(removed)) => {
-            print_removed(&removed, &target.name);
-        }
-        Ok(None) => println_or_end!("No saved connection to {remote_name} was found."),
+fn removal_there(
+    answer: anyhow::Result<Option<(RouteOutcome, AuthorizationOutcome)>>,
+    scope: RemovalScope,
+) -> RemovalThere {
+    let mut there = RemovalThere {
+        status: RemovalThereStatus::Answered,
+        reason: None,
+        key: None,
+        return_connection: None,
+    };
+    let failed = |reason: String| RemovalStep {
+        status: RemovalStatus::Failed,
+        reason: Some(reason),
+    };
+    match answer {
+        Ok(None) => there.status = RemovalThereStatus::Refused,
         Err(error) => {
-            failed = true;
-            eprintln!(
-                "Error: Could not remove the saved connection to {remote_name} on {local_name}: {}.",
-                ssh_reason(&format!("{error:#}")).trim_end_matches('.')
-            );
-        }
-    }
-    if let AuthorizationOutcome::Failed { detail } = local_authorization {
-        failed = true;
-        eprintln!(
-            "Error: Could not revoke SSH authorization for {remote_name} on {local_name}: {}.",
-            single_line(&detail).trim_end_matches('.')
-        );
-    }
-    let mut route_unconfirmed = None;
-    let mut authorization_unconfirmed = None;
-    match remote {
-        Ok(None) => {
-            println_or_end!(
-                "{remote_name} no longer accepts this machine's Facade Framework SSH key. Its connection and authorization settings could not be checked."
-            );
-            if !failed {
-                println_or_end!("The local connection and SSH authorization have been removed.");
-            }
+            there.status = RemovalThereStatus::Unconfirmed;
+            there.reason = Some(ssh_reason(&format!("{error:#}")));
         }
         Ok(Some((route, authorization))) => {
-            match route {
-                RouteOutcome::Removed => println_or_end!(
-                    "Removed the saved return connection from {remote_name} to {local_name}."
-                ),
-                RouteOutcome::Absent => println_or_end!(
-                    "No saved return connection from {remote_name} to {local_name} was found."
-                ),
-                RouteOutcome::Failed { detail } => route_unconfirmed = Some(detail),
-            }
-            if let AuthorizationOutcome::Failed { detail } = authorization {
-                authorization_unconfirmed = Some(detail);
-            }
+            there.key = Some(match authorization {
+                AuthorizationOutcome::Revoked => RemovalStatus::Removed.into(),
+                AuthorizationOutcome::Absent => RemovalStatus::Absent.into(),
+                AuthorizationOutcome::Failed { detail } => failed(single_line(&detail)),
+            });
+            there.return_connection = (scope == RemovalScope::Bidirectional).then(|| match route {
+                RouteOutcome::Removed => RemovalStatus::Removed.into(),
+                RouteOutcome::Absent => RemovalStatus::Absent.into(),
+                RouteOutcome::Failed { detail } => failed(ssh_reason(&detail)),
+            });
         }
-        Err(error) => route_unconfirmed = Some(format!("{error:#}")),
     }
-    if let Some(detail) = route_unconfirmed {
-        failed = true;
-        let detail = ssh_reason(&detail);
-        let detail = if detail.eq_ignore_ascii_case("connection timed out") {
-            "SSH connection timed out"
-        } else {
-            &detail
-        };
-        eprintln!(
-            "Warning: Could not confirm removal on {remote_name}: {}.",
-            detail.trim_end_matches('.')
-        );
-        eprintln!(
-            "  Tip: Please check the return connection and SSH authorization on {remote_name}."
-        );
-        eprintln!(
-            "On {remote_name}, run 'facade machine list' and find the saved return connection to {local_name} (machine ID {local_id}). If it is still listed, run 'facade machine remove <MACHINE>' with the ID shown in that row."
-        );
-    }
-    if let Some(detail) = authorization_unconfirmed {
-        failed = true;
-        eprintln!(
-            "Warning: Could not confirm SSH authorization cleanup on {remote_name}: {}.",
-            single_line(&detail).trim_end_matches('.')
-        );
-    }
-    Ok(i32::from(failed))
+    there
 }
 
 #[cfg(test)]

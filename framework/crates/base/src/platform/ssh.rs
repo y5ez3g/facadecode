@@ -24,7 +24,8 @@ mod os;
 mod os;
 
 pub use authorization::{
-    AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, authorization_file,
+    AuthorizationChange, AuthorizationFile, AuthorizationRequiresAdministrator, KEY_EDIT_UNCHANGED,
+    KeyEdit, authorization_file,
 };
 pub use keys::{
     DedicatedIdentity, HostTrust, HostTrustCleanupUnconfirmed, SshKeyProof, dedicated_identity,

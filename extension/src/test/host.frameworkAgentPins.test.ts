@@ -61,6 +61,61 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 		}
 	});
 
+	test('START-65: a start and a resume outside the Windows desktop warn with the reason\'s two sentences, and say nothing without one', async () => {
+		const temp = tempDir('fc-outside-desktop-');
+		const disposal = () => ({ dispose: () => undefined });
+		const modules = withModules({ vscode: { EventEmitter: TestEmitter, env: {}, l10n: {
+			t: (text: string, ...values: unknown[]) => text.replace(/\{(\d)\}/g, (_, at) => String(values[Number(at)]))
+		} } });
+		const { FrameworkWorkspace } = modules<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
+		const { FrameworkAgents } = modules<typeof import('../host/framework/agents')>(require.resolve('../host/framework/agents'));
+		const log = { event: () => undefined };
+		const workspace = new FrameworkWorkspace(temp.dir, {}, log);
+		const record = { reference: REFERENCE, address: 'a7@gpu', type: 'managed', name: 'a7', cli: 'codex', cwd: '/work', args: [], process: 'running' };
+		let reason: string | undefined;
+		const warnings: string[] = [];
+		const agents = new FrameworkAgents({
+			link: {
+				machineId: MACHINE, onDidConnect: disposal, watch: disposal,
+				call: async () => ({ agent: record, outside_desktop: reason })
+			},
+			workspace,
+			terminals: {
+				onDidRequestRename: disposal, onDidPinTab: disposal, onDidCloseMarkedTab: disposal, setLabels: () => undefined,
+				setReachable: () => undefined, rename: () => undefined, bind: () => undefined, spin: () => undefined, pin: () => undefined,
+				openPair: () => undefined, reveal: async () => true, attached: async () => undefined, isOpen: () => false
+			},
+			locations: { onDidChange: disposal, snapshot: () => ({ locations: [] }) },
+			onDidChangeMachineNames: disposal, machineName: () => undefined, environment: () => ({}),
+			// The tab of the started agent is none of this test's: its failure to open is ignored
+			notifyError: () => undefined, notifyWarning: (text: string) => { warnings.push(text); }, log
+		} as never);
+		const unavailable = 'Some CLI programs or saved sign-ins may be unavailable.';
+		const said: Record<string, string[]> = {
+			signed_out: [
+				`Facade Framework on gpu started while the Windows account running it was not signed in to the desktop. ${unavailable}`,
+				'Please sign in to the Windows desktop on gpu using the account running Facade Framework. After the running agents on gpu end, Facade Framework will try to use the desktop session on its next start.'
+			],
+			task_failed: [
+				`Facade Framework on gpu could not start in the Windows desktop session. ${unavailable}`,
+				'Check framework/logs/daemon.log in the Facade Framework home on gpu for details.'
+			]
+		};
+		try {
+			for (const each of ['signed_out', 'task_failed', 'a_later_reason', undefined]) {
+				reason = each;
+				await agents.start({ cli: 'codex', folder: '/work' } as never, () => undefined);
+				assert.deepStrictEqual(warnings.splice(0), said[each ?? ''] ?? [], `start ${each}`);
+				await agents.resume({ target: { kind: 'agent', reference: REFERENCE }, machine_id: MACHINE, folder: '/work' } as never);
+				assert.deepStrictEqual(warnings.splice(0), said[each ?? ''] ?? [], `resume ${each}`);
+			}
+		} finally {
+			agents.dispose();
+			workspace.dispose();
+			temp.remove();
+		}
+	});
+
 	for (const action of ['stop', 'restore'] as const) {
 		const behavior = action === 'stop' ? 'AGENT-13: Stop removes a Pin just saved by another window'
 			: 'AGENT-23: restoration skips a session unpinned by another window during inspection';

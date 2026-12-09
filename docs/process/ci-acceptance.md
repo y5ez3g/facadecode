@@ -3,7 +3,7 @@
 Generated from [ci/cases.json](../../ci/cases.json) by `python3 -B ci/acceptance.py table`.
 See the [CI design](ci.md) for the acceptance policy.
 
-242 API obligations and 62 P0 cases. 213 have exact bindings and 91 are pending.
+243 API obligations and 62 P0 cases. 214 have exact bindings and 91 are pending.
 
 Bound rows in the current plan require passing evidence. Historical rows describe checks for earlier builds.
 
@@ -310,6 +310,7 @@ Bound rows in the current plan require passing evidence. Historical rows describ
 | `framework/shell/process/hook.session-prompt` | pr | `hooks` · `the_prompt_hook_records_the_session_a_prompt_names` | Supply a fake Qoder prompt payload that names the session and its transcript, and verify that the run records that session. | [hooks.rs](../../framework/crates/facade/src/hooks.rs), [hooks.rs](../../framework/tests/tests/hooks.rs#L113) |
 | `framework/shell/process/hook.title` | pr | `resume` · `antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own` | Run the title hook with fixture input; verify the saved conversation and that only the configured title command's stdout reaches the CLI after it receives the original input. | [hooks.rs](../../framework/crates/facade/src/hooks.rs), [resume.rs](../../framework/tests/tests/resume.rs#L468) |
 | `framework/shell/process/keeper` | pr | Pending | Start through the installed launcher and prove the Keeper owns the test CLI terminal. | [cli.rs](../../framework/crates/facade/src/cli.rs), [attach.rs](../../framework/tests/tests/attach.rs), [cli.rs](../../framework/tests/tests/cli.rs), [commands.rs](../../framework/tests/tests/commands.rs#L518), [keeper.rs](../../framework/tests/tests/keeper.rs#L119) |
+| `framework/shell/process/machine.authorized-keys` | pr | `machines` · `sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else` | Run the key file edit with one machine's add or remove and verify that only that machine's marked lines change and every other argument is refused. | [cli.rs](../../framework/crates/facade/src/cli.rs), [machines.rs](../../framework/tests/tests/machines.rs) |
 | `framework/shell/process/machine.link` | pr | Pending | Start the background SSH link in an isolated home and verify the command returns with the expected saved peer and the link still carrying requests. | [cli.rs](../../framework/crates/facade/src/cli.rs), [machines.rs](../../framework/tests/tests/machines.rs) |
 | `framework/shell/process/machine.serve` | pr | Pending | Pass an authenticated machine hello over the process's stdio and verify malformed or incompatible offers are refused before opening the daemon or changing running agents. | [cli.rs](../../framework/crates/facade/src/cli.rs), [machines.rs](../../framework/tests/tests/machines.rs) |
 | `framework/shell/process/machine.ssh-admin` | native | Pending | Exercise SSH administration in two isolated homes and verify that only the paired authorization is installed or removed, including refusal for a mismatched peer. | [cli.rs](../../framework/crates/facade/src/cli.rs), [machines.rs](../../framework/tests/tests/machines.rs) |

@@ -160,6 +160,7 @@ pub struct Screen {
     tab_stops: TabStops,
     scrollback: Scrollback,
     paint_waits_for_frame: bool,
+    narrow_selector: bool,
 }
 
 impl Screen {
@@ -182,9 +183,23 @@ impl Screen {
             splitter: Splitter::default(),
             modes: KeptModes::default(),
             paint_waits_for_frame: false,
+            narrow_selector: false,
             tab_stops: TabStops::new(size.cols),
             scrollback,
         }
+    }
+
+    /// TERM-45: from now on, where `narrow`, the screen counts as the CLI that draws it does:
+    /// U+FE0F leaves a one-column emoji one column wide, and a flag's two letters take one cell.
+    pub fn set_narrow_selector(&mut self, narrow: bool) {
+        self.narrow_selector = narrow;
+        self.terminal.term.set_selector_keeps_width(narrow);
+    }
+
+    /// Whether the screen counts as `set_narrow_selector(true)` asks, which a client that replays
+    /// its redraws and output must do too.
+    pub fn narrow_selector(&self) -> bool {
+        self.narrow_selector
     }
 
     /// Sets the colors used to reply to subsequent OSC 4, 10, 11 and 12 queries.
@@ -290,7 +305,7 @@ impl Screen {
             self.terminal.title.as_deref().is_some_and(title_has_text),
             &mut self.title_negotiation,
             self.status_glyph.as_deref(),
-            observe.is_some() || self.paint_waits_for_frame,
+            observe.is_some() || self.paint_waits_for_frame || self.terminal.term.holds_paint(),
             &mut self.cursor_restore,
         );
         let mut earlier_through = if earlier_sync {
@@ -338,8 +353,10 @@ impl Screen {
             left_alternate |= on_alternate && !self.on_alternate_screen();
             match mark {
                 Mark::CarriedUnitEnd => self.finish_preexisting_frame(true),
-                Mark::BeginSync => {}
+                // TERM-57. A new update began without the close the timed-out one waits for.
+                Mark::BeginSync => self.terminal.term.discard_held_paint(),
                 Mark::EndSync => {
+                    self.terminal.term.release_held_paint();
                     self.finish_preexisting_frame(true);
                     if !self.is_drawing()
                         && let Some(observe) = &mut observe
@@ -572,9 +589,11 @@ impl Screen {
         };
         let on_alternate = self.on_alternate_screen();
         if self.synchronized_update_deadline().is_some() {
+            let painted = self.terminal.term.paint_order();
             self.terminal.end_update();
-            // An update that ended at its timeout can still be shown to viewers.
-            self.terminal.term.discard_observed_paint();
+            // TERM-57. An update that ended at its timeout can still be shown to viewers: what it
+            // held back counts as painted once the CLI closes it, and earlier paint still counts.
+            self.terminal.term.hold_paint_after(painted);
             self.finish_preexisting_frame(!self.has_unfinished_unit());
         }
         let requests = self.terminal.take_requests();

@@ -618,9 +618,16 @@ fn daemon_and_shell_remove_only_the_selected_saved_route() {
     let before = attempts();
     let shell = local.run_facade(&["machine", "remove", &selected_id]);
     assert_eq!(shell.status.code(), Some(0), "{}", stderr(&shell));
-    assert_eq!(stdout(&shell), "Removed the saved connection to devbox.\n");
+    assert_eq!(
+        stdout(&shell),
+        "No Facade Framework SSH key from this machine was found on devbox.\n\
+         Removed the saved connection to devbox.\n"
+    );
     assert_eq!(retained_route(), decoy_route);
-    assert_eq!(attempts(), before);
+    // The Shell logs in to the selected machine alone to take its key back (SEC-36).
+    assert_ne!(ssh_attempts(&selected), before.0);
+    assert_eq!(ssh_attempts(&decoy), before.1);
+    let before = attempts();
 
     // A cold read checks what was saved, then an exact agent query uses the surviving route.
     local.kill_home_processes();
@@ -4028,6 +4035,15 @@ fn saved_route_agent_names(holder: &Path) {
     );
 }
 
+/// SEC-47, SEC-37: the key edit command takes one machine's edit and nothing else, and a full ID
+/// that is not listed still has its lines revoked here. It stands outside `authorization`, whose
+/// helpers it uses, so that an acceptance case can name it.
+#[cfg(unix)]
+#[test]
+fn sec_47_the_key_edit_command_takes_one_machine_s_edit_and_nothing_else() {
+    authorization::take_one_machine_s_key_edit_and_nothing_else();
+}
+
 #[cfg(unix)]
 mod authorization {
     use super::*;
@@ -4233,7 +4249,7 @@ mod authorization {
         );
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\nRemoved the saved return connection from devbox to laptop.\n"
+            "Removed the saved connection to devbox.\nRemoved devbox's Facade Framework SSH key from laptop.\nRemoved the saved return connection from devbox to laptop.\n"
         );
         assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
         assert_eq!(
@@ -4281,16 +4297,20 @@ mod authorization {
         let machine = machine_json(&local, &local_id).unwrap();
         assert_eq!(saved_ssh(&machine, &local_id, &remote_id)["kind"], "saved");
 
-        let attempts = ssh_attempts(&remote);
         let result = local.run_facade(&["machine", "remove", "devbox"]);
         assert_eq!(result.status.code(), Some(0), "{}", stderr(&result));
-        assert_eq!(stdout(&result), "Removed the saved connection to devbox.\n");
-        assert_eq!(ssh_attempts(&remote), attempts, "default removal is local");
-        kept_key(&local, &remote_keys, "laptop", &local_id);
+        assert_eq!(
+            stdout(&result),
+            "Removed the Facade Framework SSH key from devbox.\nRemoved the saved connection to devbox.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
     }
 
-    /// SEC-36, SEC-37: a remove through the daemon alone, as Facade Extension or any protocol
-    /// client sends it, revokes the removed machine's key here. A `remove --bidirectional` from the
+    /// SEC-36, SEC-37: a remove without a scope, as a protocol client can send it, revokes the
+    /// removed machine's key here. A `remove --bidirectional` from the
     /// other end afterwards still succeeds: it says that the machine refusing its key could not be
     /// checked, and cleans its own end without logging in again.
     #[test]
@@ -4323,7 +4343,8 @@ mod authorization {
         );
         assert_eq!(
             stdout(&removed),
-            "Removed the saved connection to devbox.\ndevbox no longer accepts this machine's \
+            "Removed the saved connection to devbox.\nRemoved devbox's Facade Framework SSH key \
+             from laptop.\ndevbox no longer accepts this machine's \
              Facade Framework SSH key. Its connection and authorization settings could not be \
              checked.\nThe local connection and SSH authorization have been removed.\n"
         );
@@ -4373,13 +4394,22 @@ mod authorization {
             assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
         }
 
-        let retry = remote.run_facade(&["machine", "remove", &local_id]);
+        let retry = remote.run_facade(&["machine", "remove", "--bidirectional", &local_id]);
         assert_eq!(retry.status.code(), Some(1), "{}", stderr(&retry));
+        assert!(
+            stderr(&retry).starts_with("Error: Could not revoke SSH authorization for laptop on "),
+            "{}",
+            stderr(&retry)
+        );
         assert_eq!(fs::read(&remote_keys.authorized).unwrap(), original);
         fs::remove_dir(&lock).unwrap();
-        let retry = remote.run_facade(&["machine", "remove", &local_id]);
+        let retry = remote.run_facade(&["machine", "remove", "--bidirectional", &local_id]);
         assert_eq!(retry.status.code(), Some(0), "{}", stderr(&retry));
-        assert_eq!(stdout(&retry), "No saved connection to laptop was found.\n");
+        assert_eq!(
+            stdout(&retry),
+            "No saved connection to laptop was found.\n\
+             Removed laptop's Facade Framework SSH key from devbox.\n"
+        );
         assert_eq!(
             fs::read_to_string(&remote_keys.authorized).unwrap(),
             remote_keys.initial
@@ -4388,11 +4418,7 @@ mod authorization {
 
     /// SEC-36: a machine that added this one with a password keeps no key here once it is
     /// removed, though this machine never saved a connection to it.
-    #[test]
-    fn removing_a_machine_without_a_saved_connection_revokes_its_key() {
-        let local = TestHome::new("one-way-laptop");
-        let remote = TestHome::new("one-way-devbox");
-        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+    fn add_one_way(local: &TestHome, remote: &TestHome) {
         let added = local
             .command(&test_binaries().facade)
             .env(
@@ -4410,13 +4436,78 @@ mod authorization {
             .output()
             .unwrap();
         assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+    }
+
+    /// SEC-36: with no saved connection a plain remove changes no key file, and the command it
+    /// names revokes the other machine's access.
+    #[test]
+    fn sec_36_a_plain_remove_without_a_saved_connection_leaves_the_keys_and_names_the_command() {
+        let local = TestHome::new("one-way-laptop");
+        let remote = TestHome::new("one-way-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
         kept_key(&local, &remote_keys, "laptop", &local_id);
 
         let removed = remote.run_facade(&["machine", "remove", "laptop"]);
         assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
         assert_eq!(
             stdout(&removed),
-            "No saved connection to laptop was found.\n"
+            "No saved connection to laptop was found.\n  Tip: To revoke laptop's access to this \
+             machine, run 'facade machine remove --bidirectional laptop'.\n"
+        );
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let revoked = remote.run_facade(&["machine", "remove", "--bidirectional", "laptop"]);
+        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
+        assert_eq!(
+            stdout(&revoked),
+            "No saved connection to laptop was found.\nRemoved laptop's Facade Framework SSH key \
+             from devbox.\n"
+        );
+        assert!(revoked.stderr.is_empty(), "{}", stderr(&revoked));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+    }
+
+    /// SEC-36, SEC-37: a machine known here that is no longer listed is still removed by its name,
+    /// by the daemon that both removals ask.
+    #[test]
+    fn sec_37_a_known_machine_that_is_no_longer_listed_is_removed_by_its_name() {
+        let local = TestHome::new("gone-laptop");
+        let remote = TestHome::new("gone-devbox");
+        let (local_id, _, _, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
+        // The connection ends with nothing asked of devbox, which keeps laptop's key.
+        let mut wire = DaemonTestClient::open(&local);
+        wire.request(
+            "hello",
+            json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "ide" }),
+        );
+        let reply = wire.call(
+            "machine.remove",
+            json!({ "machine": "devbox", "keep_authorization": true }),
+        );
+        assert!(reply.get("error").is_none(), "{reply}");
+        assert!(wait_until(secs(30), || {
+            !stdout(&remote.run_facade(&["machine", "list"])).contains("laptop")
+        }));
+        kept_key(&local, &remote_keys, "laptop", &local_id);
+
+        let removed = remote.run_facade(&["machine", "remove", "laptop"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "No saved connection to laptop was found.\n  Tip: To revoke laptop's access to this \
+             machine, run 'facade machine remove --bidirectional laptop'.\n"
+        );
+        let revoked = remote.run_facade(&["machine", "remove", "--bidirectional", "laptop"]);
+        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
+        assert_eq!(
+            stdout(&revoked),
+            "No saved connection to laptop was found.\nRemoved laptop's Facade Framework SSH key \
+             from devbox.\n"
         );
         assert_eq!(
             fs::read_to_string(&remote_keys.authorized).unwrap(),
@@ -4424,67 +4515,267 @@ mod authorization {
         );
     }
 
-    /// SEC-36: a default remove of a machine that an add with a password gave this machine's key
-    /// says that the key stays there and names the command that revokes it; run there, that
-    /// command revokes it.
+    /// SEC-36: a plain remove takes this machine's key back from the other machine, and says so
+    /// only where it did.
     #[test]
-    fn sec_36_a_default_remove_names_the_command_that_revokes_this_machine_s_key_there() {
+    fn sec_36_a_plain_remove_takes_this_machine_s_key_back_and_says_what_it_did() {
         let local = TestHome::new("key-note-laptop");
         let remote = TestHome::new("key-note-devbox");
-        let (local_id, _, _, remote_keys) = pair(&local, &remote);
-        let added = local
-            .command(&test_binaries().facade)
-            .env(
-                "FACADE_TEST_SSH_HOST_KEYS",
-                local.folder().join("ssh-host-keys"),
-            )
-            .args([
-                "machine",
-                "add",
-                "--home",
-                remote.path.to_str().unwrap(),
-                "devbox",
-            ])
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let (local_id, _, local_keys, remote_keys) = pair(&local, &remote);
+        add_one_way(&local, &remote);
         kept_key(&local, &remote_keys, "laptop", &local_id);
-
         let removed = local.run_facade(&["machine", "remove", "devbox"]);
         assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "Removed the Facade Framework SSH key from devbox.\nRemoved the saved connection to \
+             devbox.\n"
+        );
+        assert!(removed.stderr.is_empty(), "{}", stderr(&removed));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial
+        );
+
+        // The key line there without Facade Framework's mark is not its own to remove.
+        add_one_way(&local, &remote);
+        let marked = fs::read_to_string(&remote_keys.authorized).unwrap();
+        let unmarked = marked.replace(&format!(" # facade:laptop:{local_id}"), "");
+        assert_ne!(unmarked, marked);
+        fs::write(&remote_keys.authorized, &unmarked).unwrap();
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            "No Facade Framework SSH key from this machine was found on devbox.\nRemoved the saved \
+             connection to devbox.\n"
+        );
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            unmarked
+        );
+
+        // A machine that cannot be reached keeps the key; the saved connection still goes.
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        add_one_way(&local, &remote);
+        fs::write(remote.folder().join("ssh-offline"), []).unwrap();
+        let removed = local.run_facade(&["machine", "remove", "devbox"]);
+        assert_eq!(removed.status.code(), Some(1), "{}", stderr(&removed));
         assert_eq!(
             stdout(&removed),
             "Removed the saved connection to devbox.\n"
         );
         let warning = stderr(&removed);
-        assert_eq!(
-            warning,
-            format!(
-                "Warning: This machine may still be authorized to connect to devbox over SSH.\n  Tip: Run \
-                 'facade machine remove {local_id}' on devbox to revoke it.\n"
-            )
+        assert!(
+            warning.starts_with(
+                "Warning: Could not remove the Facade Framework SSH key from devbox: "
+            ),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("devbox may still accept it.\n  Tip: When devbox is reachable, run 'facade machine add --home "),
+            "{warning}"
+        );
+        assert!(
+            warning.ends_with("devbox' and then 'facade machine remove devbox'.\n"),
+            "{warning}"
         );
         kept_key(&local, &remote_keys, "laptop", &local_id);
+    }
 
-        let command: Vec<_> = warning
-            .split_once("Run 'facade ")
-            .and_then(|(_, rest)| rest.split_once("' on devbox"))
-            .unwrap()
-            .0
-            .split(' ')
-            .collect();
-        let revoked = remote.run_facade(&command);
-        assert_eq!(revoked.status.code(), Some(0), "{}", stderr(&revoked));
-        assert_eq!(
-            stdout(&revoked),
-            "No saved connection to laptop was found.\n"
+    /// A client as Facade Extension is one, whose removals the Shell has no part in.
+    fn editor(home: &TestHome) -> DaemonTestClient {
+        let mut wire = DaemonTestClient::open(home);
+        let welcome = wire.request(
+            "hello",
+            json!({ "api_versions": DAEMON_API_VERSIONS, "build": "test", "kind": "ide" }),
         );
-        assert!(revoked.stderr.is_empty(), "{}", stderr(&revoked));
+        assert_eq!(welcome["result"]["api_version"], 1, "{welcome}");
+        wire
+    }
+
+    fn saved_connection(home: &TestHome, id: &str) -> bool {
+        let local = connect(home).call_ok("machine.list", json!({}));
+        let rows = local["machines"].as_array().unwrap();
+        rows.iter().any(|row| {
+            row["connections"].as_array().is_some_and(|connections| {
+                connections
+                    .iter()
+                    .any(|saved| saved["kind"] == "saved" && saved["machine_id"] == id)
+            })
+        })
+    }
+
+    /// SEC-36, SEC-37, DAPI-38: with a scope the daemon takes the other machine's side too, and its
+    /// result says what became of each side.
+    #[test]
+    fn sec_37_a_removal_with_a_scope_takes_each_side_and_says_what_became_of_it() {
+        let local = TestHome::new("scope-laptop");
+        let remote = TestHome::new("scope-devbox");
+        let (local_id, remote_id, local_keys, remote_keys) = pair(&local, &remote);
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let devbox_key_here = fs::read_to_string(&local_keys.authorized).unwrap();
+        assert_ne!(devbox_key_here, local_keys.initial);
+
+        let refused = editor(&local).call(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain", "keep_authorization": true }),
+        );
+        assert_eq!(error_reason(&refused), "invalid_argument", "{refused}");
+
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({ "status": "answered", "key": { "status": "removed" } }),
+            "{removed}"
+        );
+        assert!(removed.get("authorization").is_none(), "{removed}");
+        assert!(removed["transport"].is_object(), "{removed}");
+        assert!(!saved_connection(&local, &remote_id));
+        assert_eq!(
+            fs::read_to_string(&remote_keys.authorized).unwrap(),
+            remote_keys.initial,
+            "laptop's key went from devbox"
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            devbox_key_here,
+            "a plain removal leaves devbox's key here"
+        );
+
+        let added = add_pair(&local, &remote);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "bidirectional" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({
+                "status": "answered",
+                "key": { "status": "removed" },
+                "return_connection": { "status": "removed" },
+            }),
+            "{removed}"
+        );
+        assert_eq!(
+            removed["authorization"],
+            json!({ "status": "removed" }),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+        assert!(!saved_connection(&remote, &local_id));
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial
+        );
         assert_eq!(
             fs::read_to_string(&remote_keys.authorized).unwrap(),
             remote_keys.initial
         );
+
+        // A machine that cannot be reached: the connection goes, and the reason is given.
+        add_one_way(&local, &remote);
+        fs::write(remote.folder().join("ssh-offline"), []).unwrap();
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "plain" }),
+        );
+        assert_eq!(removed["there"]["status"], "unconfirmed", "{removed}");
+        assert!(
+            removed["there"]["reason"]
+                .as_str()
+                .is_some_and(|reason| !reason.is_empty() && !reason.contains('\n')),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+        fs::remove_file(remote.folder().join("ssh-offline")).unwrap();
+
+        // A machine that already removed this one's key refuses the login.
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        add_one_way(&local, &remote);
+        fs::write(&remote_keys.authorized, &remote_keys.initial).unwrap();
+        let removed = editor(&local).call_ok(
+            "machine.remove",
+            json!({ "machine": remote_id, "scope": "bidirectional" }),
+        );
+        assert_eq!(
+            removed["there"],
+            json!({ "status": "refused" }),
+            "{removed}"
+        );
+        assert_eq!(
+            removed["authorization"],
+            json!({ "status": "absent" }),
+            "{removed}"
+        );
+        assert!(!saved_connection(&local, &remote_id));
+    }
+
+    pub(super) fn take_one_machine_s_key_edit_and_nothing_else() {
+        let local = TestHome::new("key-edit-laptop");
+        let remote = TestHome::new("key-edit-devbox");
+        let (_, _, local_keys, _) = pair(&local, &remote);
+        let id = "8abd1e14-8b27-42c0-8eb6-6b687b7b9af0";
+        let public = generate(&local, &local.folder().join("peer-key"));
+        let key = public.split_whitespace().nth(1).unwrap();
+        let edit =
+            |words: &[&str]| local.run_facade(&[&["machine", "authorized-keys"], words].concat());
+        for refused in [
+            &["remove", "devbox"][..],
+            &["remove", id, "more"],
+            &["add", id, "Dev Box", key],
+            &["add", id, "devbox", "not-a-key"],
+            &["replace", id],
+            &["add", id, "devbox", key, "--ask"],
+        ] {
+            let result = edit(refused);
+            assert!(!result.status.success(), "{refused:?}");
+            assert_eq!(
+                fs::read_to_string(&local_keys.authorized).unwrap(),
+                local_keys.initial,
+                "{refused:?}"
+            );
+        }
+        let added = edit(&["add", id, "devbox", key]);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let text = fs::read_to_string(&local_keys.authorized).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "{}ssh-ed25519 {key} # facade:devbox:{id}\n",
+                local_keys.initial
+            )
+        );
+        let again = edit(&["add", id, "devbox", key]);
+        assert_eq!(again.status.code(), Some(3), "{}", stderr(&again));
+
+        let removed = local.run_facade(&["machine", "remove", "--bidirectional", id]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+        assert_eq!(
+            stdout(&removed),
+            format!(
+                "No saved connection to {id} was found.\nRemoved {id}'s Facade Framework SSH key \
+                 from laptop.\n"
+            )
+        );
+        assert_eq!(
+            fs::read_to_string(&local_keys.authorized).unwrap(),
+            local_keys.initial
+        );
+        let nothing = edit(&["remove", id]);
+        assert_eq!(nothing.status.code(), Some(3), "{}", stderr(&nothing));
+        // A file this account can write needs no permission, with `--ask` too.
+        let asked = edit(&["remove", id, "--ask"]);
+        assert_eq!(asked.status.code(), Some(3), "{}", stderr(&asked));
     }
 
     #[test]
@@ -4517,7 +4808,10 @@ mod authorization {
             stdout(&result),
             stderr(&result)
         );
-        assert_eq!(stdout(&result), "Removed the saved connection to devbox.\n");
+        assert_eq!(
+            stdout(&result),
+            "Removed the saved connection to devbox.\nRemoved devbox's Facade Framework SSH key from laptop.\n"
+        );
         let error = stderr(&result);
         assert!(
             error.starts_with("Warning: Could not confirm removal on devbox: "),
@@ -7782,7 +8076,13 @@ fn three_machines_switch_routes_and_keep_saved_ssh_diagnostics() {
         connect(&first).call("agent.screen", json!({ "target": "other" }))["result"].is_object(),
         "the offline saved peer does not block a unique reachable agent"
     );
-    first.run_facade_ok(&["machine", "remove", "lookout-host"]);
+    // The other machine refuses this login now, so the removal says its key stays there.
+    let removed = first.run_facade(&["machine", "remove", "lookout-host"]);
+    assert_eq!(removed.status.code(), Some(1), "{}", stderr(&removed));
+    assert_eq!(
+        stdout(&removed),
+        "Removed the saved connection to lookout-host.\n"
+    );
     assert!(
         connect(&first).call("agent.screen", json!({ "target": "other" }))["result"].is_object()
     );

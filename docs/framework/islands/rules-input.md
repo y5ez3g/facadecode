@@ -13,7 +13,7 @@ flowchart LR
     V["ScreenView or Screen<br/>from the agent's screen"] --> R["input readers<br/>read_box, read_draft, ..."]
     IR["the rule's input and paste sections"] --> R
     R -->|BoxReading, InputInfo| A["daemon: agent actor"]
-    A --> T["typist: paste, submit, erase"]
+    A --> T["typist: paste, submit"]
     A --> Y["readiness: tool startup"]
     T -->|probe rows| P["probe: space_taken, verdict_of, restored"]
 ```
@@ -239,6 +239,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     after the letter's colon. `wrapped_model_line` takes such a row only with the next row going on
     with the folder: a drive, `~` or `/` after the dot, the backslash after the colon, or the colon
     and backslash after the letter. Text that only ends in a dot or a letter is no model line.
+    Codex can instead cut the folder with `…`, which `model_line` takes right after the dot, the
+    drive letter or the letter's colon.
     A wrapped footer can end with a shortcuts row that may include aligned status, the
     `tab to queue message` hint, or a standalone warning count ending in `f2 to view` with at least
     20 leading spaces. When a draft hides the hint, a colored model label identifies the
@@ -279,9 +281,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - `paste.bracketed` says the CLI enables bracketed paste on all screens where Facade can deliver a message.
   - `paste.backspace_unit` records how the editor deletes literal text. It accepts `grapheme`,
     `legacy_grapheme` and `code_point`. `paste.backspace_single_code_points` records any characters
-    the editor deletes individually at the end. If no unit is recorded, one key per grapheme
-    is safe. After confirmed keys, Rules can compare the observed box with literal remainders of
-    the original paste and its canonical spellings under either deletion unit.
+    the editor deletes individually at the end. They say what one Backspace leaves, for a person's
+    keys and for the line break an Enter added.
   - Kiro's `tab_to_expand` cue matches the colored single-row disclosure at its native caret.
     It offers Tab to reveal a paste. The resulting draft must show the full text for
     confirmation, with the usual whitespace handling. If the prompt scrolls above the viewport,
@@ -299,6 +300,8 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     typing paused. The draft is the message's own when its typed parts are the message's text in
     order and each placeholder's number counts exactly the characters of the part it stands for,
     from where the typed text before it ends or after whitespace the draft leaves out (MSG-34).
+    A part can end between an emoji and its U+FE0F, which then shows nowhere, so the one right
+    after a counted part need not show.
   - Antigravity's mode placeholders include
     `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`.
 - **Never does:** decide when to type, write terminal input, read CLI reports, hooks or session files, or keep state between readings.
@@ -324,7 +327,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     The daemon's probe uses it to follow an input that moved.
     A full unmarked editor viewport may also return `paste_tail`, the displayed text ending at
     its caret. It retains the unknown input state. The daemon can use the tail only to verify
-    an active paste that began in an observed empty box.
+    an active paste that began in an observed empty box. The tail ends at the cursor, or includes
+    its character where the cursor stays in the screen's last column of a full last row;
+    `tail_fills_row` marks the second.
     `BoxReading::new(info, draft)` builds a reading without the geometry or paste evidence.
     `frame_writes` uses Screen's cell-write evidence at the input caret it located, including a
     caret that the CLI drew away from the terminal cursor.
@@ -336,9 +341,6 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     meaning as in `read_box_for_typing`. The returned flag covers the menu anchor in an interaction
     and both borders, the prompt and visible text in a complete ordinary frame.
     The actor supplies complete frames in output order.
-  - `read_box_after_paint(&InputRule, &Screen) -> BoxReading` requires the cells making up the
-    visible draft, or the start of a confirmed empty input, to have been painted since the actor's
-    last write boundary.
   - A menu can supply a `wait_kind` with its input interaction. Sign-in menus identify the wait
     as `auth` without reading what the person types into them. Codex browser sign-in uses the
     cancellation footer anywhere below its title on the visible screen because the link can
@@ -353,6 +355,15 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     - `is_own_draft(&PasteRule, draft, text, hidden) -> bool` matches the message in the input box before submission.
     - `is_own_paste_tail(shown, text) -> bool` compares a nonempty viewport tail with the
       same paste's suffix, ignoring layout whitespace.
+    - `is_only_paste_end(shown, text) -> bool` is true where no earlier part of the text ends with
+      those rows; the daemon asks it of a tail that `tail_fills_row` marks.
+    - `shows_folded_end(&PasteRule, draft, text, hidden) -> bool` reads a scrolled draft backwards,
+      typed text and `amid_text` placeholders alike, and is true where it is the text up to its end
+      and up to no earlier point of it. A marker that the top edge cut is passed over.
+    - `Pasted { text, windows }` is a paste for `is_own_draft`, `is_own_recovered_draft`,
+      `shows_paste_placeholder`, `shows_folded_end` and `shows_counted_placeholder`; a `&str` is
+      one on a screen no Windows console draws. With `windows`, in a scrolled draft the blank rows
+      above a placeholder rule out the earlier points that lack them (MSG-34).
     - `is_own_recovered_draft(&PasteRule, draft, text, hidden) -> bool` also recognizes historical
       layouts declared by `paste.legacy_split_prefixes`. The rule verifies the visible typed prefix
       and the placeholder for the remaining paste.
@@ -378,10 +389,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       draft for another submission. Enable it where a submission key on an empty input is harmless.
       Built-in rules that configure both timings use the same interval for both. Qoder and Grok Build
       settle for 80 ms before their first Enter.
-    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets retry or deadline
-      cleanup use the last unchanged draft when the typist can prove ownership. Grok Build's
-      retry interval enables that retry. Qoder uses the setting for deadline cleanup (MSG-37).
-      Retries still require an unedited draft and permission to write (MSG-36).
+    - `PasteRule::trusts_undrawn_input() -> bool` (`paste.retry_undrawn`) lets a retry use the last
+      unchanged draft when the typist can prove ownership. Grok Build's retry interval enables that
+      retry. Retries still require an unedited draft and permission to write (MSG-36).
     - `is_same_draft(draft, seen, text, hidden) -> bool` compares the observed drafts, including the placeholder's paste number.
     - `is_paste_placeholder(&PasteRule, draft)` identifies a configured paste marker that stands alone,
       or right after a first character the CLI typed alone. A placeholder among more text could be
@@ -392,22 +402,25 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       `read_box_for_screen` attaches evidence from cells painted since the paste began. Each
       row of the draft that holds glyphs needs one of them painted since then, and the last
       glyph needs paint too. ConPTY prints only the cells a frame changes, so the other glyphs
-      and blanks need no paint of their own (MSG-34). Soft wraps join one logical line. Painted
+      and blanks need no paint of their own, a blank row with text under it included; a blank row
+      under the text needs a line feed or paint at its first column (MSG-34). Soft wraps join one
+      logical line. Painted
       horizontal blanks, including Unicode spaces, and line feeds can prove the tail after the
       last glyph. The reader compares canonical text using the draft summary's logical layout
       rules. A unique visible suffix and its painted tail can locate the original last glyph
       with the start of the draft scrolled out.
       The blank count starts after the actual final grapheme, including a retained zero-width one.
       The caller establishes ownership of the box.
-    - `BoxReading::shows_full_row_end(text)` identifies the end of a paste that filled the last row
+    - `BoxReading::shows_full_row_end(&PasteRule, text)` identifies the end of a paste that filled the last row
       of its draft, where a `prompt` or `frame` rule sets `wrap_margin`: the columns the input
       leaves free before its right edge, which is the screen's edge or the frame's right side. The
       CLI then draws the caret on the blank row underneath itself, with no terminal wrap or line
       feed, which otherwise reads as a line break. The spaces that end the paste must take at least
       the last row's room, and the caret may be no further along the next row than they went past
       it, as Grok Build leaves out a space that did not fit. The draft must show the paste to its
-      end, which a paste that ends in a line break never does (MSG-34). Codex and Grok Build set it;
-      Muse Code keeps its caret on the full row and needs nothing.
+      end, as its typed text or as `shows_paste_placeholder` or `shows_folded_end` tell it, which a
+      paste that ends in a line break never does (MSG-34). Codex and Grok Build set it; Muse Code
+      keeps its caret on the full row and needs nothing.
     - `BoxReading::shows_literal_paste(&PasteRule, text)` checks the entire visible prompt draft
       against the literal paste in a complete frame. Its cells through the real terminal caret
       must be unstyled. The caret's position includes the paste's final ASCII spaces. The typist
@@ -419,8 +432,6 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
       real caret must stand right after the draft. A message whose own text reads as a
       placeholder never passes. The typist uses this evidence for live Windows console
       submission (MSG-34).
-    - `draft_backspace_count(&PasteRule, &BoxReading)` gives the observed size of a complete
-      plain draft with the cursor at the end, including trailing cells. The caller establishes ownership.
     - `shows_whole(draft, text, hidden) -> bool`: a draft shows all of a message, alone or among other text. A placeholder or a scrolled draft does not.
   - For the typist's probe, each from the row before its key and the reading after:
     - `space_taken(&InputLine, &BoxReading) -> bool`: whether its space went in: the cursor one column on, the row its space ahead of the text it held, or its space alone.

@@ -122,7 +122,7 @@ reach Facade Framework. A command then connects to the daemon of its Facade home
 | `machine add` | `facade machine add [--home <PATH>] [--bidirectional] <SSH_ARGS>...` | Saves the verified SSH arguments and installs or upgrades Facade Framework there. To update an address, add the same remote Facade home with the new SSH destination. |
 | `machine connect` | `facade machine connect [--home <PATH>] <SSH_ARGS>...` | Two-way connection while it runs; installs nothing |
 | `machine list` | `facade machine list` | No SSH |
-| `machine remove` | `facade machine remove [--bidirectional] <MACHINE>` | Offline by default |
+| `machine remove` | `facade machine remove [--bidirectional] <MACHINE>` | Logs in over the saved connection to take this machine's key back (NET-35) |
 | `machine rename` | `facade machine rename <MACHINE> <NAME>` | Lowercase letters, digits, hyphens |
 | `upgrade` | `facade upgrade [--version X.Y.Z]` | Hands off running services without stopping agents |
 

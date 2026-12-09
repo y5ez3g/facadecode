@@ -137,8 +137,7 @@ impl Deliveries {
 
     /// Ends the open deliveries among `numbers` as `outcome` says, `open` held: writes them and the
     /// results they owe in one transaction, tells their sends, and withdraws those the outcome
-    /// takes back. A confirmed erase can also make a settled notice readable or withdraw a
-    /// settled message. Returns false if a required store commit failed and its proof must be kept.
+    /// takes back. Returns false if a required store commit failed.
     /// With `warns`, logs a warning for each message it fails (MSG-54); a typist's actor logs its
     /// own, with what the input showed.
     pub(super) fn settle_open(
@@ -148,16 +147,16 @@ impl Deliveries {
         outcome: Outcome,
         warns: bool,
     ) -> bool {
-        let cleaned_paste = matches!(outcome, Outcome::Withdrawn { .. });
+        let unissued = matches!(outcome, Outcome::Withdrawn { .. });
         let ending: Vec<u64> = numbers
             .iter()
             .copied()
             .filter(|number| {
                 open.get(number)
-                    .is_some_and(|delivery| !cleaned_paste || delivery.pasted)
+                    .is_some_and(|delivery| !unissued || delivery.pasted)
             })
             .collect();
-        if ending.is_empty() && !cleaned_paste {
+        if ending.is_empty() {
             return true;
         }
         let at = facade_base::time::iso_now();
@@ -198,23 +197,9 @@ impl Deliveries {
             facade_base::perf::MessageKey(numbers.first().copied().unwrap_or_default())
         );
         let recorded = blocking_in_place(|| {
-            if cleaned_paste {
-                // An unissued reservation also withdraws. Only a confirmed erase can retire a
-                // settled message. Its receipt supplies the earlier daemon's write facts.
-                let confirmed_erase = matches!(
-                    outcome,
-                    Outcome::Withdrawn {
-                        text_written: TextWritten::Full,
-                        ..
-                    }
-                );
-                self.table.settle_cleaned_paste(
-                    &writes,
-                    &results,
-                    &withdrawals,
-                    numbers,
-                    confirmed_erase,
-                )
+            if unissued {
+                self.table
+                    .settle_unissued_paste(&writes, &results, &withdrawals)
             } else if withdrawals.is_empty() {
                 self.table.settle_messages(&writes, &results)
             } else {
@@ -243,7 +228,7 @@ impl Deliveries {
             Ok(written) => written,
             Err(err) => {
                 warn(&format!("{err:#}"));
-                if cleaned_paste
+                if unissued
                     || results.iter().any(|(_, result)| {
                         result
                             .result
@@ -302,13 +287,6 @@ impl Deliveries {
                     .send_replace(Some(Settled::Kept(Box::new(message.clone()))));
                 self.updated(&message);
             }
-        }
-        for mut notice in written.cleaned_notices {
-            self.identify(&mut notice);
-            self.updated(&notice);
-        }
-        for to in written.late_withdrawals {
-            self.removed(to);
         }
         self.hand_on(open, results, &written.results, &due);
         true

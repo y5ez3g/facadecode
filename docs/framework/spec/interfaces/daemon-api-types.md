@@ -347,12 +347,16 @@ guide says.
 | <a id="machineremoveargs"></a>`MachineRemoveArgs` | | object | |  |
 | | `machine` | `string` | yes |  |
 | | `expected_machine_id` | `string` | no |  |
+| | `keep_authorization` | `boolean` | no | Leaves this account's SSH authorization of the machine as it is, for a caller that handles it itself (SEC-36). |
+| | `scope` | `RemovalScope` | no | Takes the other machine's side too, over the saved connection. Without it, no SSH is used. |
 | <a id="machineremoveresult"></a>`MachineRemoveResult` | | object | |  |
 | | `machine_id` | `string` | yes |  |
 | | `reachable` | `boolean` | yes |  |
 | | `transport` | `SshTransport` | no |  |
 | | `name` | `string` | no |  |
 | | `via` | `string` | no |  |
+| | `there` | `RemovalThere` | no | With a scope, the other machine's side, where a connection to it was saved. |
+| | `authorization` | `RemovalStep` | no | With the `bidirectional` scope, its SSH key in this account's authorized_keys. |
 | <a id="machinerenameargs"></a>`MachineRenameArgs` | | object | |  |
 | | `machine` | `string` | yes |  |
 | | `name` | `string` | yes |  |
@@ -406,6 +410,17 @@ guide says.
 | | `supported_api_versions` | `ApiVersions` | yes |  |
 | | `agents` | `AgentLabel[]` | no |  |
 | <a id="querystatus"></a>`QueryStatus` | | `'answered' \| 'unavailable' \| 'timed_out' \| 'error'` | |  |
+| <a id="removalscope"></a>`RemovalScope` | | `'plain' \| 'bidirectional'` | | What a `machine.remove` with a scope removes (SEC-36, SEC-37). |
+| <a id="removalstatus"></a>`RemovalStatus` | | `'removed' \| 'failed' \| 'unknown' \| 'absent' \| 'requires_administrator'` | | What became of one thing a removal takes. |
+| <a id="removalstep"></a>`RemovalStep` | | object | |  |
+| | `status` | `RemovalStatus` | yes |  |
+| | `reason` | `string` | no | Why it failed. |
+| <a id="removalthere"></a>`RemovalThere` | | object | | The other machine's side of a removal. |
+| | `status` | `RemovalThereStatus` | yes |  |
+| | `reason` | `string` | no |  |
+| | `key` | `RemovalStep` | no | This machine's SSH key there. |
+| | `return_connection` | `RemovalStep` | no | The connection it saved back to this machine, with the `bidirectional` scope. |
+| <a id="removaltherestatus"></a>`RemovalThereStatus` | | `'unknown' \| 'answered' \| 'refused' \| 'unconfirmed'` | | How the other machine took a removal asked over the saved connection. |
 | <a id="removeresult"></a>`RemoveResult` | | object | |  |
 | | `reference` | `AgentRef` | yes |  |
 | | `address` | `string` | yes |  |
@@ -474,6 +489,7 @@ guide says.
 | | `resume_hint` | `string` | no |  |
 | | `process` | `ProcessState` | no |  |
 | | `working` | `boolean` | no |  |
+| | `narrow_selector` | `boolean` | no | TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two letters in one cell. A client that draws from `redraw` and the output after it with a screen of its own counts the same way. |
 | <a id="screentext"></a>`ScreenText` | | object | |  |
 | | `reference` | `AgentRef` | yes |  |
 | | `address` | `string` | yes |  |

@@ -47,7 +47,7 @@ use crate::agent::{
 use crate::lifecycle::Work;
 use crate::messages::{self, Outcome, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
-use crate::store::{AgentRecord, DraftProof, KeptMessage, KeptPaste, PasteHeader};
+use crate::store::{AgentRecord, DraftDigest, KeptMessage, KeptPaste, PasteHeader};
 use crate::{Daemon, PASTE_SEPARATOR, Sender, blocking_in_place};
 
 /// How many agents recover at once: bounds the keeper's requests and the memory screen replays
@@ -103,7 +103,7 @@ type Delivering = (Message, watch::Receiver<Option<Settled>>);
 struct BegunPaste {
     typings: Vec<MessageTyping>,
     previous_text: Option<String>,
-    draft: Option<DraftProof>,
+    draft: Option<DraftDigest>,
     pending: Vec<Delivering>,
     deadline: Instant,
 }
@@ -269,8 +269,9 @@ impl Daemon {
             None => None,
         };
         let terminal = master.as_ref().and_then(PtyMaster::size);
+        let narrow = agent::narrows_selector(record.rule.as_deref());
         let (screen, cols, rows) = self
-            .recover_screen(&id, run.is_some(), adopted_resume, terminal, &steps)
+            .recover_screen(&id, run.is_some(), adopted_resume, terminal, &steps, narrow)
             .await?;
         let (process, exit, then) = ended_or_running(&id, record.exit.as_ref(), run.is_some());
         let (tx, rx) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
@@ -421,6 +422,7 @@ impl Daemon {
         adopted_resume: bool,
         terminal: Option<(u16, u16)>,
         steps: &Arc<AtomicU64>,
+        narrow: bool,
     ) -> anyhow::Result<(ScreenStart, u16, u16)> {
         let folder = self.screens.folder(id);
         if !held {
@@ -436,9 +438,9 @@ impl Daemon {
                 steps.fetch_add(1, Ordering::Relaxed);
             };
             if handed_over_cleanly {
-                agent::recover_after_clean_end(&folder, &agent_id, terminal, &step)
+                agent::recover_after_clean_end(&folder, &agent_id, terminal, &step, narrow)
             } else {
-                agent::recover(&folder, &agent_id, terminal, &step)
+                agent::recover(&folder, &agent_id, terminal, &step, narrow)
             }
         })
         .await?;
@@ -532,19 +534,6 @@ impl Daemon {
             let is_prompt = recovered_prompts.contains(&messages::number(&kept.message));
             if let Some((id, prompt)) = self.take_up(kept, is_prompt, now, started, &mut typists) {
                 first_prompts.insert(id, prompt);
-            }
-        }
-        for (recipient, paste) in self.messages.settled_cleanups()? {
-            if self
-                .get_agent(&recipient)
-                .is_some_and(|agent| !agent.is_guest() && agent.exit().borrow().is_none())
-            {
-                typists
-                    .entry(recipient)
-                    .or_default()
-                    .pastes
-                    .entry(paste)
-                    .or_insert((started, Vec::new()));
             }
         }
         for agent in self.agents() {
@@ -688,9 +677,7 @@ impl Daemon {
             header_version,
             draft,
         } = self.messages.paste_messages(paste)?;
-        if messages.is_empty()
-            || (pending.is_empty() && draft.and_then(|proof| proof.cleanup).is_none())
-        {
+        if messages.is_empty() || pending.is_empty() {
             return Ok(None);
         }
         let Some(header) =

@@ -18,11 +18,6 @@ impl Messages {
         Ok(pending)
     }
 
-    /// Gives the typists their remaining cleanup work without reopening a receipt.
-    pub(crate) fn settled_cleanups(&self) -> anyhow::Result<Vec<(String, u64)>> {
-        blocking_in_place(|| self.deliveries.table.settled_cleanups())
-    }
-
     /// Every message in the paste, in order, with the evidence the old daemon left.
     pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
         blocking_in_place(|| self.deliveries.table.paste_messages(paste))

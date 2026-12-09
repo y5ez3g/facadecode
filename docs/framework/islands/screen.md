@@ -74,7 +74,9 @@ The [Interface](#interface) lists each call.
 - `alacritty_terminal` 0.26.0 from `framework/vendor/`, whose changes let a grid hand the rows its
   scrollback lets go of to a `HistoryKeeper` and take rows back (`vendor/README.md`), and that put
   an emoji's skin tone modifier and joined emoji in its cell and widen a one-column emoji that
-  U+FE0F or a skin tone makes a color emoji. A clear of
+  U+FE0F or a skin tone makes a color emoji, unless the screen is set to keep U+FE0F narrow, where
+  U+FE0F clears an old character in the cell after the emoji and a flag's two letters share a cell two
+  columns wide (TERM-45). A clear of
   the main screen erases the page in place, preserving only its earlier scrollback.
   The Screen queries the cursor row's damage as applied by the terminal parser.
 - `vte` 0.15.0, alacritty's parser, from `framework/vendor/`. Complete synchronized frames are
@@ -224,6 +226,11 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   `frame_printed_cell` reports a glyph printed in the current frame after that boundary, including
   when its output spanned several reads. OSC status observations carry the offset of the opening
   escape, which can precede the read that completed it.
+- `set_narrow_selector(&mut self, narrow: bool)` and `narrow_selector()`: one switch for a CLI that
+  counts columns its own way. Where set, output after the call counts three things differently
+  (TERM-45): U+FE0F leaves a one-column emoji one column wide; it then clears a character left in the
+  cell after the emoji; and a flag's two letters share one cell two columns wide. A client that
+  replays this screen's redraws sets its own screen the same.
 - `set_colors(&mut self, colors: TerminalColors)` replaces the colors used for subsequent queries.
   `TerminalColors { foreground, background, cursor, ansi }` has three `Option<[u8; 3]>` fields and
   `ansi: [Option<[u8; 3]>; 16]`, indexed by OSC 4 color number; its default leaves every color
@@ -264,6 +271,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   handles unit and synchronized-frame endings in stream order, including when one read finishes
   an old frame and carries a new one. Tracking starts at the old frame's ending and follows
   the cells if they scroll.
+  Ending a synchronized update at its timeout keeps the earlier tracking and holds the update's
+  own until the CLI closes it, forgetting it if another update begins first (TERM-57).
 - `set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8>` sets or clears the glyph.
   When the glyph changes and the title is eligible, it returns a title sequence. It may
   repeat the title viewers already see if the CLI's title begins with the glyph and a space.
@@ -366,7 +375,9 @@ limits it sets.
   the right margin the emoji moves to the next row, and without automatic wrapping it stays one
   column wide in the last column. The sequences then take the columns the CLIs count and kitty,
   WezTerm and Ghostty draw. Emoji outside the emoji blocks that a joiner adds, such as ⬛ or ↔,
-  still take their own columns. Other widths are alacritty's own.
+  still take their own columns. A screen with `set_narrow_selector` leaves such a one-column
+  character one column wide, clears a character left after it, and keeps a flag's two letters in
+  one cell (TERM-45). Other widths are alacritty's own.
 - Viewers get whole characters, sequences and strings only, and never a terminal query or an
   OSC 7501 sequence. Eligible OSC 0 and OSC 2 titles get the current glyph and a space unless
   they already begin with them. A blank title has only whitespace or control characters.

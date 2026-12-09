@@ -3,10 +3,10 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::Shutdown;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use facade_base::api_v1::daemon::{
@@ -26,14 +26,29 @@ use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, Ss
 use serde::Deserialize;
 
 use crate::errors::{self, Problem, ServeFailure, about_connection, repair_command};
-use crate::{MachineAction, ServeArgs, SshTarget};
+use crate::{MachineAction, ServeArgs, SshTarget, single_line};
 
 mod admin;
 mod roster;
 
+pub(crate) use admin::OverSsh;
+
+/// What starts an SSH login.
+#[derive(Clone, Copy)]
+enum Caller {
+    /// A command a person runs, which lends OpenSSH its console.
+    Shell,
+    /// The daemon, which has no console to lend OpenSSH on Windows and nobody to end a login that
+    /// stalls: SSH is killed at `until`.
+    Daemon { until: Instant },
+}
+
 // The wire representation is also checked by the existing protocol round-trip test.
 #[cfg(test)]
 use facade_base::api_v1::daemon::MachineListResult;
+
+/// How long the daemon's whole exchange with another machine may take (SEC-36, SEC-37).
+const DAEMON_SSH_LIMIT: Duration = Duration::from_secs(120);
 
 // Leave time for the person's SSH prompts before the daemon's machine handshake starts.
 const SSH_LOGIN_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -87,6 +102,22 @@ pub(crate) fn run(
         MachineAction::Connect(target) => {
             return foreground(target, connect).or_else(interrupted_exit);
         }
+        // SEC-47: this one edit and nothing else, with no daemon.
+        MachineAction::AuthorizedKeys { edit, ask } => {
+            let edit = ssh::KeyEdit::parse(&edit)?;
+            anyhow::ensure!(
+                !ask || matches!(edit, ssh::KeyEdit::Remove { .. }),
+                "--ask takes a removal"
+            );
+            let changed = match edit.apply() {
+                // Facade Extension has no way to raise Windows' prompt of its own.
+                Err(error) if ask && error.is::<ssh::AuthorizationRequiresAdministrator>() => {
+                    edit.apply_elevated().ok_or(error)?
+                }
+                result => result?,
+            };
+            return Ok(if changed { 0 } else { ssh::KEY_EDIT_UNCHANGED });
+        }
         MachineAction::List => roster::list(&mut connect()?)?,
         MachineAction::Remove {
             machine,
@@ -94,7 +125,7 @@ pub(crate) fn run(
         } => {
             let mut daemon = connect()?;
             return if bidirectional {
-                admin::remove(&mut daemon, machine)
+                roster::remove_both(&mut daemon, machine)
             } else {
                 roster::remove(&mut daemon, machine)
             };
@@ -172,6 +203,51 @@ fn print_removed(removed: &MachineRemoveResult, given: &str) -> String {
     name
 }
 
+/// The login of a saved SSH connection, its system not yet looked up.
+fn saved_login(transport: &SshTransport) -> SshTarget {
+    SshTarget {
+        home: transport.remote_home.clone(),
+        login_system: None,
+        ssh_args: ssh_args(transport).to_vec(),
+    }
+}
+
+fn ssh_reason(detail: &str) -> String {
+    let first = detail.lines().next().unwrap_or(detail);
+    let reason = first
+        .split_once(" over SSH: ")
+        .map_or(first, |(_, reason)| reason);
+    let reason = if reason.starts_with("ssh: connect to host ") {
+        reason.rsplit_once(": ").map_or(reason, |(_, cause)| cause)
+    } else {
+        reason
+    };
+    single_line(reason)
+}
+
+fn report_unrevoked(failure: RevocationFailure, name: &str, local_name: &str, machine_id: &str) {
+    let (detail, tip) = match failure {
+        RevocationFailure::Elevate(path) => (
+            format!(
+                "writing {} requires an Administrator terminal",
+                path.display()
+            ),
+            Some(format!(
+                "  Tip: Please run 'facade machine remove --bidirectional {machine_id}' again in an \
+                 Administrator terminal."
+            )),
+        ),
+        RevocationFailure::Other(error) => (format!("{error:#}"), None),
+    };
+    eprintln!(
+        "Error: Could not revoke SSH authorization for {name} on {local_name}: {}.",
+        single_line(&detail).trim_end_matches('.')
+    );
+    if let Some(tip) = tip {
+        eprintln!("{tip}");
+    }
+}
+
 enum RevocationFailure {
     Elevate(PathBuf),
     Other(anyhow::Error),
@@ -186,6 +262,30 @@ fn revoke_key(machine_id: &str) -> Result<bool, RevocationFailure> {
             RevocationFailure::Other(error)
         }
     })
+}
+
+/// SEC-33: revokes the lines this machine keeps for `machine_id`, asking Windows for administrator
+/// permission where the Administrators file needs it (SEC-47).
+fn revoke_key_with_permission(machine_id: &str) -> Result<bool, RevocationFailure> {
+    match revoke_key(machine_id) {
+        Err(RevocationFailure::Elevate(path)) => {
+            ask_for_permission(&path);
+            ssh::KeyEdit::remove(machine_id)
+                .map_err(RevocationFailure::Other)?
+                .apply_elevated()
+                .ok_or(RevocationFailure::Elevate(path))
+        }
+        result => result,
+    }
+}
+
+/// Says why Windows is about to ask, on the standard error, which the background connection also
+/// passes on.
+fn ask_for_permission(path: &Path) {
+    eprintln!(
+        "Asking Windows for administrator permission to edit {}.",
+        path.display()
+    );
 }
 
 /// SEC-36: the daemon finished the route operation before its Administrators file refused it.
@@ -357,11 +457,15 @@ struct SshSession {
     input: ChildStdin,
     output: BufReader<ChildStdout>,
     stderr: std::thread::JoinHandle<SshDiagnostics>,
+    until: Option<Instant>,
 }
 
 impl SshSession {
-    fn spawn(words: &[OsString], interactive: bool) -> anyhow::Result<Self> {
-        let mut command = Command::new("ssh");
+    fn spawn(words: &[OsString], interactive: bool, caller: Caller) -> anyhow::Result<Self> {
+        let (mut command, until) = match caller {
+            Caller::Shell => (Command::new("ssh"), None),
+            Caller::Daemon { until } => (facade_base::programs::command("ssh"), Some(until)),
+        };
         command.args(words).stderr(Stdio::piped());
         let (mut child, input, output) = ssh::spawn_ssh(command).context(errors::NO_OPENSSH)?;
         let stderr = read_ssh_stderr(child.stderr.take(), interactive);
@@ -370,6 +474,39 @@ impl SshSession {
             input,
             output: BufReader::new(output),
             stderr,
+            until,
+        })
+    }
+
+    /// Runs `talk` on SSH's pipes. Where the session has an end and `talk` outlasts it, SSH is
+    /// killed, which `talk` reads as SSH closing.
+    fn talk<T: Send>(
+        &mut self,
+        talk: impl FnOnce(&mut ChildStdin, &mut BufReader<ChildStdout>) -> T + Send,
+    ) -> T {
+        let Self {
+            child,
+            input,
+            output,
+            until,
+            ..
+        } = self;
+        let Some(until) = *until else {
+            return talk(input, output);
+        };
+        std::thread::scope(|scope| {
+            let (running, ended) = mpsc::channel::<()>();
+            let talking = scope.spawn(move || {
+                let _running = running;
+                talk(input, output)
+            });
+            let left = until.saturating_duration_since(Instant::now());
+            if ended.recv_timeout(left) == Err(mpsc::RecvTimeoutError::Timeout) {
+                let _ = child.kill();
+            }
+            talking
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         })
     }
 
@@ -379,9 +516,18 @@ impl SshSession {
             input,
             output,
             stderr,
+            until,
         } = self;
         drop((input, output));
-        if kill {
+        if let Some(until) = until
+            && !kill
+        {
+            while child.try_wait()?.is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // A child that has already ended ignores this.
+        if kill || until.is_some() {
             let _ = child.kill();
         }
         let status = child.wait()?;
@@ -407,6 +553,7 @@ fn bootstrap_ssh(
     words: &[OsString],
     bootstrap: Bootstrap,
     interactive: bool,
+    caller: Caller,
 ) -> anyhow::Result<SshSession> {
     let ssh_args = &target.ssh_args;
     let destination = ssh_destination(target)?;
@@ -433,7 +580,7 @@ fn bootstrap_ssh(
     };
     // Validate the home and release before asking SSH to log in.
     let unix_command = command(RemoteLoginShell::Unix)?;
-    let mut session = SshSession::spawn(words, interactive)
+    let mut session = SshSession::spawn(words, interactive, caller)
         .map_err(|error| ssh_failure(destination, ssh_args, &format!("{error:#}")))?;
     let probe_login = |input: &mut ChildStdin,
                        output: &mut BufReader<ChildStdout>|
@@ -487,7 +634,10 @@ fn bootstrap_ssh(
         scope.spawn(move || {
             let _ = report.send(probe_login(input, output));
         });
-        match result.recv_timeout(SSH_LOGIN_PROBE_TIMEOUT) {
+        let left = session.until.map_or(SSH_LOGIN_PROBE_TIMEOUT, |until| {
+            SSH_LOGIN_PROBE_TIMEOUT.min(until.saturating_duration_since(Instant::now()))
+        });
+        match result.recv_timeout(left) {
             Ok(result) => result,
             Err(error) => {
                 // End this SSH process before joining the blocked probe reader.
@@ -542,7 +692,7 @@ fn bootstrap_ssh(
             );
         }
     };
-    match send_ssh(&mut session.input, directive) {
+    match session.talk(|input, _| send_ssh(input, directive)) {
         Ok(true) => {}
         Ok(false) => {
             let (status, stderr) = session.finish(false)?;
@@ -553,7 +703,7 @@ fn bootstrap_ssh(
             return Err(ssh_failure(destination, ssh_args, &error.to_string()));
         }
     }
-    let reason = match read_bootstrap_line(&mut session.output) {
+    let reason = match session.talk(|_, output| read_bootstrap_line(output)) {
         Ok(Some(line)) if line.as_slice() == ssh::BOOTSTRAP_READY.as_bytes() => return Ok(session),
         Ok(Some(line)) if line.as_slice() == ssh::BOOTSTRAP_UNSUPPORTED.as_bytes() => {
             session.finish(false)?;
@@ -686,6 +836,7 @@ fn batch_session(target: &SshTarget, bootstrap: Bootstrap) -> anyhow::Result<Ssh
         &protected_login(target, SshMode::Saved)?,
         bootstrap,
         false,
+        Caller::Shell,
     )
 }
 
@@ -700,6 +851,7 @@ fn proved_serve(
         &proof.login_args(&target.ssh_args, target.remote_system())?,
         Bootstrap::InstalledServe,
         false,
+        Caller::Shell,
     )?;
     if let Err(error) = proof.verify() {
         session.finish(true)?;
@@ -869,7 +1021,7 @@ fn foreground(
     )
     .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
     let daemon = connect()?;
-    let session = bootstrap_ssh(&target, &words, Bootstrap::Connect, true)
+    let session = bootstrap_ssh(&target, &words, Bootstrap::Connect, true, Caller::Shell)
         .map_err(|error| target.explain_unidentified_login(error))?;
     let mut machine = String::new();
     relay_machine(
@@ -984,6 +1136,7 @@ fn relay_machine(
         input: mut to_ssh,
         output: from_ssh,
         stderr: ssh_said,
+        until: _,
     } = session;
     let (handshake_end, handshake_pending) = mpsc::channel();
     let input_result = copy_to_daemon(to_daemon, Some(handshake_pending), move |socket| {
@@ -1258,6 +1411,37 @@ mod tests {
 
     const MACHINE_ID: &str = "67cafe12-9a12-4b73-8e9f-cc2d44289832";
     const BOOT_ID: &str = "833b79e1-0fca-44f9-b480-1d8072f3d975";
+
+    #[cfg(unix)]
+    #[test]
+    fn sec_36_a_daemon_s_ssh_that_stalls_is_killed_at_its_end() {
+        use std::io::BufRead;
+        use std::time::{Duration, Instant};
+
+        let stalled = || {
+            let mut command = std::process::Command::new("sleep");
+            command.arg("60").stderr(std::process::Stdio::piped());
+            let (mut child, input, output) = facade_base::ssh::spawn_ssh(command).unwrap();
+            super::SshSession {
+                stderr: super::read_ssh_stderr(child.stderr.take(), false),
+                child,
+                input,
+                output: BufReader::new(output),
+                until: Some(Instant::now() + Duration::from_millis(200)),
+            }
+        };
+        let started = Instant::now();
+        let mut session = stalled();
+        let read = session.talk(|_, output| output.read_line(&mut String::new()).unwrap());
+        assert_eq!(read, 0, "the reply that never comes ends as SSH closing");
+        session.finish(false).unwrap();
+        let (status, _) = stalled().finish(false).unwrap();
+        assert!(
+            !status.success(),
+            "SSH that outlives its pipes is killed too"
+        );
+        assert!(started.elapsed() < Duration::from_secs(30));
+    }
 
     #[test]
     fn machine_serve_refuses_bad_offers_before_opening_a_socket() {

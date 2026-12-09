@@ -14,8 +14,7 @@ use crate::delivery_limit;
 pub(crate) enum Outcome {
     /// The CLI took the submitted message out of its input.
     Typed,
-    /// A reserved paste was never issued, or the terminal cleared its unconsumed draft.
-    /// An earlier daemon's Enter can be unknown after cleanup.
+    /// A reserved paste was never issued, so nothing reached the CLI.
     Withdrawn {
         reason: DeliveryFailure,
         text_written: TextWritten,
@@ -82,8 +81,7 @@ impl Outcome {
         }
     }
 
-    /// Takes a message out of its inbox when it expired before pasting or the terminal confirmed
-    /// clearing its paste before submission.
+    /// Takes a message out of its inbox when it expired before any of it was written.
     pub(super) fn withdraws(self, pasted: bool) -> bool {
         match self {
             Outcome::Withdrawn { .. } => pasted,

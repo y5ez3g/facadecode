@@ -159,7 +159,9 @@ fn main() {
             | Command::Keeper
             | Command::Daemon { .. }
             | Command::Machine {
-                action: MachineAction::Serve(_) | MachineAction::SshAdmin { .. }
+                action: MachineAction::Serve(_)
+                    | MachineAction::SshAdmin { .. }
+                    | MachineAction::AuthorizedKeys { .. }
             }
     );
     let code = dispatch(command).unwrap_or_else(|error| {
@@ -190,7 +192,9 @@ fn dispatch(command: Command) -> anyhow::Result<i32> {
                 ..
             }
             | Command::Machine {
-                action: MachineAction::Serve(_) | MachineAction::SshAdmin { .. }
+                action: MachineAction::Serve(_)
+                    | MachineAction::SshAdmin { .. }
+                    | MachineAction::AuthorizedKeys { .. }
             }
     ) && let Some(code) = facade_base::programs::run_in_selected_home()?
     {
@@ -573,7 +577,7 @@ fn run(command: Command) -> anyhow::Result<i32> {
         } => daemon_client::await_startup(&words),
         Command::Daemon { .. } => {
             facade_base::programs::validate_running_build()?;
-            facade_daemon::run().map(|()| 0)
+            facade_daemon::run(std::sync::Arc::new(machine::OverSsh)).map(|()| 0)
         }
         Command::Machine { action } => {
             let connect: fn() -> anyhow::Result<DaemonClient> = match &action {

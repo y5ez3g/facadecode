@@ -26,10 +26,10 @@ use crate::{
 };
 
 pub use paste::{
-    could_be_paste_prefix, draft_backspace_count, is_full_draft, is_legacy_split_paste,
+    Pasted, could_be_paste_prefix, is_full_draft, is_legacy_split_paste, is_only_paste_end,
     is_own_draft, is_own_paste_tail, is_own_recovered_draft, is_paste_placeholder, is_same_draft,
-    settle_time, settle_time_with, shows_original_text, shows_paste_end, shows_paste_placeholder,
-    shows_whole, with_paste_text,
+    settle_time, settle_time_with, shows_folded_end, shows_original_text, shows_paste_end,
+    shows_paste_placeholder, shows_whole, with_paste_text,
 };
 pub use probe::{ProbeVerdict, moved_input, restored, shape_of, space_taken, verdict_of};
 
@@ -80,6 +80,8 @@ pub struct BoxReading {
     /// Visible text ending at the caret of a full viewport that has no scroll markers.
     /// Only a paste just made into an observed empty input can use it for confirmation.
     pub paste_tail: Option<String>,
+    /// The tail's last row fills the screen's width, with the cursor on its last character.
+    pub tail_fills_row: bool,
     /// The input's first row and the cursor, where the reader found the input.
     pub line: Option<InputLine>,
     /// The visible draft and its logical end were painted during this paste.
@@ -105,7 +107,7 @@ pub struct BoxReading {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnknownCause {
     /// The CLI is between frames: in a synchronized update, or it has not drawn the input again
-    /// since a cleanup write.
+    /// since a probe.
     Redrawing,
     /// The CLI shows that it is still getting its input ready.
     Starting,
@@ -213,6 +215,7 @@ impl BoxReading {
             cursor_inferred: false,
             wait_kind: None,
             paste_tail: None,
+            tail_fills_row: false,
             line: None,
             paste_drawing: None,
             caret_below: None,
@@ -384,13 +387,22 @@ impl BoxReading {
     }
 
     /// MSG-55: how many bytes from the start of the paste `text` the draft shows typed so far, in
-    /// order, with the CLI's own row wraps as [`Self::shows_literal_paste`] reads them. None where the
-    /// input shows no draft from its first row, or anything but the paste's beginning.
-    pub fn typed_paste_len(&self, text: &str) -> Option<usize> {
-        if self.info.state != InputState::Draft || self.draft_hidden().is_some() {
+    /// order, with the CLI's own row wraps as [`Self::shows_literal_paste`] reads them. A draft that
+    /// scrolled or folded parts of the paste, or is long and begins as it does but does not read on
+    /// from there, is read from its end: the earliest point of the paste that draws its last glyphs. None where the input
+    /// shows no draft, rows hidden below it, or anything else than the paste.
+    pub fn typed_paste_len(&self, rule: &PasteRule, text: &str) -> Option<usize> {
+        let hidden = self.draft_hidden();
+        if self.info.state != InputState::Draft || hidden.is_some_and(|rows| rows.below != 0) {
             return None;
         }
-        typed_prefix_len(self.draft.as_deref()?, text)
+        let draft = self.draft.as_deref()?;
+        if hidden.is_none()
+            && let Some(len) = typed_prefix_len(draft, text)
+        {
+            return Some(len);
+        }
+        paste::shown_through(rule, draft, text, hidden.is_some())
     }
 
     /// MSG-34: compares the whole literal paste, including the caret after its final spaces, as a
@@ -417,19 +429,30 @@ impl BoxReading {
     /// MSG-34: whether the caret under the draft is where the CLI puts it after the paste `text`
     /// filled its last row: the spaces that end the paste take at least the row's room, and the
     /// caret is at most as far along the next row as they went past it, as a CLI can leave out
-    /// the ones that did not fit. The draft shows the paste to its end, from its start unless rows
-    /// are hidden above. The row over the caret ends in a glyph, so a paste that ends in a line
-    /// break, which puts the caret there too, never shows to its end.
-    pub fn shows_full_row_end(&self, text: &str) -> bool {
+    /// the ones that did not fit. The draft shows the paste to its end, as typed text from its
+    /// start unless rows are hidden above, or with placeholders of `rule` that count their
+    /// characters, and has no rows hidden below. The row over the caret ends in a glyph, so a paste that ends in a line break,
+    /// which puts the caret there too, never shows to its end.
+    pub fn shows_full_row_end<'a>(&self, rule: &PasteRule, text: impl Into<Pasted<'a>>) -> bool {
+        let pasted = text.into();
         let Some((caret, draft)) = self.caret_below.zip(self.draft.as_deref()) else {
             return false;
         };
+        let text = pasted.text;
         let body = text.trim_end_matches(' ');
         let past = (text.len() - body.len()).checked_sub(caret.room);
         if past.is_none_or(|past| caret.column > past) {
             return false;
         }
         let hidden = self.draft_hidden();
+        if hidden.is_some_and(|rows| rows.below != 0) {
+            return false;
+        }
+        if paste::shows_counted_placeholder(rule, draft, text)
+            || paste::shows_folded_end(rule, draft, pasted, hidden)
+        {
+            return true;
+        }
         let body = body.replace("\r\n", "\n").replace('\r', "\n");
         let (body, draft) = (canonical_text(&body), canonical_text(draft));
         wraps_literal_text(&draft, &body)
@@ -563,15 +586,9 @@ pub fn read_box_for_typing(
     read_box_in_frame(rule, view, untouched_input, BoxPaint::None, None).0
 }
 
-/// Reads a cleanup response only where the CLI has painted the displayed input since the write.
-pub fn read_box_after_paint(rule: &InputRule, screen: &facade_screen::Screen) -> BoxReading {
-    read_box_in_frame(rule, &screen.view(), false, BoxPaint::Cleanup(screen), None).0
-}
-
 enum BoxPaint<'a> {
     None,
     Paste(&'a facade_screen::Screen),
-    Cleanup(&'a facade_screen::Screen),
 }
 
 /// Reads the current frame with any input painting tracked from the paste's write.
@@ -645,6 +662,7 @@ fn read_box_in_frame(
     if screen.cursor_inferred {
         reading.unsure = false;
         reading.paste_tail = None;
+        reading.tail_fills_row = false;
     }
     let wrapped_cursor = reading.wrapped_padding_cursor(view, cursor);
     let caret_below = match paint {
@@ -665,15 +683,6 @@ fn read_box_in_frame(
                 && reading.plain_draft(view, paint, cursor);
             (drawing, plain, Some(paint))
         }
-        BoxPaint::Cleanup(paint) => {
-            if !reading.painted(rule, view, paint, wrapped_cursor.is_some(), cursor) {
-                reading = unknown_for(
-                    UnknownCause::Redrawing,
-                    "the CLI has not redrawn the input box after the cleanup input was sent",
-                );
-            }
-            (None, false, None)
-        }
         BoxPaint::Paste(_) | BoxPaint::None => (None, false, None),
     };
     let Reading {
@@ -684,6 +693,7 @@ fn read_box_in_frame(
         draft_start,
         wait_kind,
         paste_tail,
+        tail_fills_row,
         paste_preview,
         line,
         unsure,
@@ -777,6 +787,7 @@ fn read_box_in_frame(
             cursor_inferred: screen.cursor_inferred,
             wait_kind,
             paste_tail,
+            tail_fills_row,
             line,
             paste_drawing,
             caret_below,
@@ -922,6 +933,7 @@ struct Reading {
     draft_start: Option<(usize, usize)>,
     wait_kind: Option<WaitKind>,
     paste_tail: Option<String>,
+    tail_fills_row: bool,
     paste_preview: bool,
     line: Option<InputLine>,
     unsure: bool,
@@ -1018,73 +1030,6 @@ impl Reading {
         })
     }
 
-    fn painted(
-        &self,
-        rule: &InputRule,
-        view: &ScreenView,
-        screen: &facade_screen::Screen,
-        wrapped_padding: bool,
-        cursor: (usize, usize),
-    ) -> bool {
-        match self.state {
-            InputState::Draft => {
-                let Some(((start, top), draft)) = self.draft_start.zip(self.draft.as_deref())
-                else {
-                    return false;
-                };
-                if matches!(
-                    rule,
-                    InputRule::PromptRow {
-                        placeholder: None,
-                        ..
-                    }
-                ) && !(top..top + draft.split('\n').count()).contains(&cursor.1)
-                    && !wrapped_padding
-                {
-                    return false;
-                }
-                draft.split('\n').enumerate().all(|(index, line)| {
-                    let row = top + index;
-                    let Some(cells) = view.rows.get(row) else {
-                        return false;
-                    };
-                    let mut bytes = line.len();
-                    let last = cells
-                        .iter()
-                        .skip_while(|cell| cell.column < start)
-                        .take_while(|cell| {
-                            let remains = bytes != 0;
-                            bytes = bytes.saturating_sub(cell.text().len());
-                            remains
-                        })
-                        .last();
-                    bytes == 0
-                        && screen
-                            .has_painted(row, start..last.map_or(start, |cell| cell.column) + 1)
-                })
-            }
-            InputState::Usable => {
-                let (column, row) = cursor;
-                // A bare prompt-row rule can locate its prompt independently of the cursor.
-                if let InputRule::PromptRow {
-                    prompt,
-                    placeholder: None,
-                    ..
-                } = rule
-                    && view
-                        .rows
-                        .iter()
-                        .rposition(|cells| joined(cells).starts_with(prompt))
-                        != Some(row)
-                {
-                    return false;
-                }
-                screen.has_painted(row, column..column + 1)
-            }
-            _ => true,
-        }
-    }
-
     fn paste_drawing(
         &self,
         view: &ScreenView,
@@ -1093,6 +1038,7 @@ impl Reading {
     ) -> Option<PasteDrawing> {
         let ((start, top), draft) = self.draft_start.zip(self.draft.as_deref())?;
         let mut end = None;
+        let text_rows = draft.trim_end_matches('\n').split('\n').count();
         for (index, line) in draft.split('\n').enumerate() {
             let row = top + index;
             let cells = view.rows.get(row)?;
@@ -1115,9 +1061,13 @@ impl Reading {
                     end = Some((cell.column + 1, row, order));
                 }
             }
+            // A blank row with text under it needs no paint: it can have been that blank before
+            // the paste, and ConPTY then prints nothing of it. A blank row under the text still
+            // needs the paste to show it got there.
             if bytes != 0
                 || (unpainted && !painted)
-                || (line.is_empty()
+                || (index >= text_rows
+                    && line.is_empty()
                     && screen.line_feed_at(row).is_none()
                     && !screen.has_painted(row, start..start + 1))
             {
@@ -1177,6 +1127,7 @@ fn reading(state: InputState, evidence: impl Into<String>) -> Reading {
         draft_start: None,
         wait_kind: None,
         paste_tail: None,
+        tail_fills_row: false,
         paste_preview: false,
         line: None,
         unsure: false,
@@ -2974,9 +2925,20 @@ impl<'a> Screen<'a> {
         let last_row = lines.len() - 1;
         let last = lines[last_row];
         let at = at.min(last.len());
-        if self.cursor.1 + 1 == end && !last[at..].iter().any(written) && holds_writing(&lines) {
-            lines[last_row] = &last[..at];
+        let ahead = last[at..].iter().any(written);
+        // A last row that fills the screen's width can keep the cursor on its last character,
+        // which can be two columns wide.
+        let mut rest = last[at..].iter().filter(|cell| written(cell));
+        let fills = matches!((rest.next(), rest.next()), (Some(cell), None)
+            if cell.column == self.cursor.0
+                && cell.column + unicode_width::UnicodeWidthStr::width(cell.text()).max(1)
+                    == self.cols);
+        if self.cursor.1 + 1 == end && (fills || !ahead) && holds_writing(&lines) {
+            if !fills {
+                lines[last_row] = &last[..at];
+            }
             reading.paste_tail = Some(draft_text(&lines));
+            reading.tail_fills_row = fills;
         }
         reading
     }

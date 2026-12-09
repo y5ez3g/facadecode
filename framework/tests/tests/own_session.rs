@@ -63,27 +63,25 @@ impl Run {
     }
 
     /// The arguments of the latest launch; the file goes, for the next one. OpenCode's version
-    /// probe runs the program with `--version` before a start: those are not a launch's.
+    /// probe runs the program with `--version` before a start: those are not a launch's. The file
+    /// is renamed before it is read, so that a launch that writes it meanwhile keeps its own.
     fn launched(&self) -> Vec<String> {
+        let taken = self.args.with_extension("taken");
         let mut args: Option<Vec<String>> = None;
         assert!(
             wait_until(LOADED_TIMEOUT, || {
-                args = std::fs::read_to_string(&self.args)
-                    .ok()
-                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok());
-                if args
-                    .as_ref()
-                    .is_some_and(|args| args[..].starts_with(&["--version".into()]))
-                {
-                    let _ = std::fs::remove_file(&self.args);
-                    args = None;
+                if std::fs::rename(&self.args, &taken).is_err() {
+                    return false;
                 }
+                args = std::fs::read_to_string(&taken)
+                    .ok()
+                    .and_then(|text| facade_scenarios::serde_json::from_str(&text).ok())
+                    .filter(|args: &Vec<String>| !args.starts_with(&["--version".into()]));
                 args.is_some()
             }),
             "the test CLI did not start: {}",
             self.home.daemon_log()
         );
-        std::fs::remove_file(&self.args).unwrap();
         args.unwrap()
     }
 
@@ -402,8 +400,10 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
     run.records(CHOSEN);
     run.facade(&["start", "-d", "--name", "other", "grok"]);
     run.launched();
-    let other = run.home.agent_from_watch("other").unwrap();
-    let other_session = other["session"].clone();
+    // The launch is not the report: its session is read once it is there.
+    let session_of_other = || run.home.agent_from_watch("other").unwrap()["session"].clone();
+    assert!(wait_until(secs(30), || !session_of_other().is_null()));
+    let other_session = session_of_other();
     let hook_file = run.home.project.join(".grok/hooks/facade.json");
     assert!(hook_file.is_file());
 
@@ -419,10 +419,7 @@ fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
     ));
     type_raw(&mut connect(&run.home), "worker", "conversation B\r");
     run.records(REPORTED);
-    assert_eq!(
-        run.home.agent_from_watch("other").unwrap()["session"],
-        other_session
-    );
+    assert_eq!(session_of_other(), other_session);
 
     // Give the nested report a saved session so rejection cannot be explained by an unsaved ID.
     let nested = "a6da4482-2bae-4a45-b193-a5664c19826c";

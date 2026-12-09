@@ -736,3 +736,49 @@ fn a_text_call_held_by_one_agent_holds_nothing_else_on_its_connection() {
         .expect("the stop answers the held call");
     assert_eq!(error_reason(&answered), "partial_input", "{answered}");
 }
+
+/// TERM-45. The console bundled with Facade Framework hands a program's output on byte for byte.
+/// Codex writes an emoji with U+FE0F and then its second column without moving the cursor, and its
+/// screen on Windows is read by those very bytes. A console that drew the output again would fail
+/// this.
+#[test]
+#[cfg_attr(not(windows), ignore = "checks the bundled Windows console")]
+fn term_45_the_windows_console_hands_a_program_s_output_on_unchanged() {
+    const DRAWN: &str = "\x1b[5;3H\u{2708}\u{fe0f}\x1b[39;49m \x1b[38;2;1;2;3mpassed on\x1b[0m";
+    let home = TestHome::new("console-bytes");
+    let frame = home.project.join("frame");
+    std::fs::write(&frame, DRAWN).unwrap();
+    let agent = home.start_fake_with(
+        "drawer",
+        &[("FAKECLI_SCREEN_FILE", frame.to_str().unwrap())],
+    );
+    home.run_facade_ok(&["type", &agent.id, "/fake screen", "--enter"]);
+    let log = home
+        .path
+        .join("framework/screens")
+        .join(&agent.id)
+        .join("1.log");
+    // The agent's screen log keeps the output the console gave, record by record.
+    let output = || {
+        let data = std::fs::read(&log).unwrap_or_default();
+        let mut rest = data
+            .strip_prefix(b"facade screen log\n".as_slice())
+            .unwrap_or_default();
+        let mut output = Vec::new();
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let head = std::str::from_utf8(&rest[..end]).unwrap_or_default();
+            rest = &rest[end + 1..];
+            if let Some(length) = head.strip_prefix("output ") {
+                let length = length.parse().unwrap_or(0).min(rest.len());
+                output.extend_from_slice(&rest[..length]);
+                rest = &rest[length..];
+            }
+        }
+        String::from_utf8_lossy(&output).into_owned()
+    };
+    assert!(
+        wait_until(LOADED_TIMEOUT, || output().contains(DRAWN)),
+        "{:?}",
+        output()
+    );
+}

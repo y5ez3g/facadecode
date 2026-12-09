@@ -151,7 +151,7 @@ impl OpeningLink {
             if left.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            stream.set_write_timeout(Some(left))?;
+            allow_after_hang_up(&stream, stream.set_write_timeout(Some(left)))?;
         }
         crate::perf::perf_mark!("c4.relay.hello", crate::perf::agent());
         stream.write_all(&hello.to_line()).map_err(|err| {
@@ -192,8 +192,8 @@ impl OpeningLink {
         }
         #[cfg(unix)]
         if until.is_some() {
-            stream.set_read_timeout(None)?;
-            stream.set_write_timeout(None)?;
+            allow_after_hang_up(&stream, stream.set_read_timeout(None))?;
+            allow_after_hang_up(&stream, stream.set_write_timeout(None))?;
         }
         if until.is_some_and(|until| Instant::now() >= until) {
             return Err(io::ErrorKind::TimedOut.into());
@@ -253,7 +253,7 @@ fn read_hello_response(
                 return Err(io::ErrorKind::TimedOut.into());
             }
             #[cfg(unix)]
-            stream.set_read_timeout(Some(left))?;
+            allow_after_hang_up(stream, stream.set_read_timeout(Some(left)))?;
         }
         match lines.fill(stream) {
             Ok(0) => {
@@ -276,6 +276,24 @@ impl DaemonLink {
     pub(crate) fn respond_to_closing(&mut self) -> io::Result<()> {
         self.stream.write_all(CLOSING_RESPONSE)
     }
+}
+
+/// macOS refuses to change a timeout, with `EINVAL`, once the other end has closed. A read then
+/// returns at once, with what that end sent or none, and a write fails, so the read or write says
+/// what happened. A refusal for any other reason stays an error.
+#[cfg(unix)]
+fn allow_after_hang_up(stream: &UnixStream, changed: io::Result<()>) -> io::Result<()> {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::AsFd;
+
+    let Err(err) = changed else {
+        return Ok(());
+    };
+    let mut reads = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
+    let hung_up = err.kind() == io::ErrorKind::InvalidInput
+        && poll(&mut reads, PollTimeout::ZERO).is_ok()
+        && (reads[0].revents()).is_some_and(|events| events.contains(PollFlags::POLLHUP));
+    if hung_up { Ok(()) } else { Err(err) }
 }
 
 fn installation_changed() -> io::Error {
@@ -510,6 +528,48 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// macOS refuses to set a timeout once the daemon end has closed: the relay still reads what
+    /// that end sent, and else says that it closed.
+    #[cfg(unix)]
+    #[test]
+    fn the_relay_reads_what_a_closed_daemon_end_sent() -> std::io::Result<()> {
+        use std::io::{self, Write};
+        use std::os::unix::net::UnixStream;
+        use std::path::Path;
+        use std::time::{Duration, Instant};
+
+        use super::read_hello_response;
+
+        let socket = Path::new("d");
+        let until = Some(Instant::now() + Duration::from_secs(10));
+
+        let (mut relay, daemon) = UnixStream::pair()?;
+        drop(daemon);
+        let Err(closed) = read_hello_response(&mut relay, socket, until) else {
+            panic!("the daemon end sent nothing");
+        };
+        assert_eq!(
+            closed.to_string(),
+            "Facade Framework at d closed before it responded"
+        );
+
+        let answer: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}";
+        let (mut relay, mut daemon) = UnixStream::pair()?;
+        daemon.write_all(answer)?;
+        daemon.write_all(b"\n")?;
+        drop(daemon);
+        let (_, line) = read_hello_response(&mut relay, socket, until)?;
+        assert_eq!(line.trim_ascii_end(), answer);
+        super::allow_after_hang_up(&relay, relay.set_read_timeout(None))?;
+        super::allow_after_hang_up(&relay, relay.set_write_timeout(None))?;
+
+        // A refusal while the daemon end is open stays an error.
+        let (relay, _daemon) = UnixStream::pair()?;
+        let refused = io::Error::from(io::ErrorKind::InvalidInput);
+        assert!(super::allow_after_hang_up(&relay, Err(refused)).is_err());
         Ok(())
     }
 

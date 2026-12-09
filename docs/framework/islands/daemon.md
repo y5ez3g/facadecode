@@ -159,6 +159,10 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 - A guarded `machine.remove` uses the supplied full machine ID as the store key under the machine
   mutation lock. It returns the full normalized transport from the deleted row. An absent saved
   route gives not-found for that ID. Requests without a guard use the published machine selector.
+- A `machine.remove` with a `scope` first asks the other machine over the saved connection, outside the mutation lock,
+  through the `OtherMachine` the program that runs the daemon provides, then removes as above; once begun it runs to
+  its end, also where the caller leaves (SEC-36, SEC-37). With `bidirectional`, a full ID that no machine here has
+  still gets its key lines revoked.
 - The daemon reads the persisted Facade home and follows the [daemon API compatibility policy](../spec/interfaces/daemon-api.md).
 - The person's diagnostics read up to 200 lines of `framework/logs/daemon.log`, with the home written
   as `~`. Only the daemon writes and prunes this log.

@@ -13,10 +13,10 @@ use facade_base::model::{
     terminal::{HiddenRows, InputState},
 };
 use facade_rules::{
-    InputRule, PasteDisclosure, PasteDrawing, Pattern, ProbeVerdict, UnknownCause, find,
-    is_full_draft, is_own_draft, moved_input, read_box, read_box_for_screen, read_box_for_typing,
-    read_draft, read_input, restored, shows_paste_end, shows_paste_placeholder, space_taken,
-    verdict_of,
+    InputRule, PasteDisclosure, PasteDrawing, Pasted, Pattern, ProbeVerdict, UnknownCause, find,
+    is_full_draft, is_own_draft, moved_input, narrows_selector_on, read_box, read_box_for_screen,
+    read_box_for_typing, read_draft, read_input, restored, shows_folded_end, shows_paste_end,
+    shows_paste_placeholder, space_taken, verdict_of,
 };
 use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
@@ -589,7 +589,7 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         screen.feed(format!("\x1b[{};1H{border}{footer}", 13 + rows.len()).as_bytes());
         screen.feed(format!("\x1b[{};{}H", 11 + rows.len() + below, column + 1).as_bytes());
         screen.feed(after.as_bytes());
-        read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+        read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(&rule.paste, text)
     };
     let shows = |rows: &[&str], caret: (usize, usize), hidden: bool, text: &str| {
         drawn(rows, caret, hidden, text, ("", ""))
@@ -604,6 +604,9 @@ fn codex_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     // Rows hidden above: the draft shows the message's end, not its start.
     let long = format!("hidden\nshown\n{full} ");
     assert!(shows(&["shown", &full], (1, 2), true, &long));
+    // The same with rows scrolled out below the caret too: what shows is not where the paste ends.
+    let below = "\x1b7\x1b[14;60H\x1b[2m\u{2193}\x1b[22m\x1b8";
+    assert!(!drawn(&["shown", &full], (1, 2), true, &long, ("", below)));
     // A row with room left: the caret under it follows a line break.
     assert!(!shows(
         &[header, &short],
@@ -678,7 +681,8 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     let rule = find("grok").unwrap().unwrap();
     for inner in [54, 34] {
         // The caret goes on the row under the draft's rows, `column` cells into the input.
-        let shows = |rows: &[&str], column: usize, text: &str| {
+        // `thumb` draws the scrollbar's thumb on the first row alone: rows are hidden below.
+        let drawn = |rows: &[&str], column: usize, text: &str, thumb: bool| {
             let line = "─".repeat(inner);
             let mut screen = Screen::new(60, 24, 0);
             screen.feed(format!("\x1b[11;1H  ┌{line}┐").as_bytes());
@@ -693,9 +697,13 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
             let foot = "─".repeat(inner - 8);
             let at = 13 + rows.len();
             screen.feed(format!("\x1b[{at};1H  └{foot} Grok 4 ─┘").as_bytes());
+            if thumb {
+                screen.feed(format!("\x1b[12;{}H\u{2588}", inner + 2).as_bytes());
+            }
             screen.feed(format!("\x1b[{};{}H", at - 1, 7 + column).as_bytes());
-            read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(text)
+            read_box_for_screen(&rule.input, &screen, false).shows_full_row_end(&rule.paste, text)
         };
+        let shows = |rows: &[&str], column: usize, text: &str| drawn(rows, column, text, false);
         let header = "Message m7";
         let (short, full, over) = (
             "a".repeat(inner - 6),
@@ -704,6 +712,10 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
         );
         let message = |body: &str, end: &str| format!("{header}\n{body}{end}");
         assert!(shows(&[header, &full], 0, &message(&full, " ")), "{inner}");
+        assert!(
+            !drawn(&[header, &full], 0, &message(&full, " "), true),
+            "{inner}"
+        );
         assert!(shows(&[header, &over], 0, &message(&over, " ")), "{inner}");
         assert!(
             !shows(&[header, &short], 0, &message(&short, " ")),
@@ -717,6 +729,86 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
     }
 }
 
+/// MSG-34: a count of kilobytes does not tell that Grok Build took the whole paste, also where its
+/// placeholder fills the row and the caret stands under it.
+#[test]
+fn msg_34_grok_s_kilobytes_under_the_caret_do_not_end_a_paste() {
+    let rule = find("grok").unwrap().unwrap();
+    let (inner, mark) = (19, "[Pasted: 1 KB]");
+    let line = "─".repeat(inner);
+    let mut screen = Screen::new(60, 24, 0);
+    screen.feed(format!("\x1b[11;1H  ┌{line}┐").as_bytes());
+    screen.observe_paint(true);
+    screen.feed(
+        format!(
+            "\x1b[12;1H  │ > {mark}{}│",
+            " ".repeat(inner - mark.len() - 3)
+        )
+        .as_bytes(),
+    );
+    screen.feed(format!("\x1b[13;1H  │{}│", " ".repeat(inner)).as_bytes());
+    screen.feed(format!("\x1b[14;1H  └{}┘", "─".repeat(inner)).as_bytes());
+    screen.feed(b"\x1b[13;7H");
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    assert_eq!(
+        reading.draft.as_deref(),
+        Some(mark),
+        "{}",
+        reading.info.evidence
+    );
+    let text = format!("{} ", "a".repeat(1100));
+    assert!(!reading.shows_full_row_end(&rule.paste, text.as_str()));
+}
+
+/// Codex's input between its two rules with the footer's rows under it, the model in color.
+fn codex_footer_screen(cols: usize, typed: &str, footer: &[&str]) -> ScreenView {
+    let border = format!("\x1b[38;5;244m{}\x1b[39m", "─".repeat(cols));
+    let input = match typed {
+        "" => "› \x1b[2mAsk Codex to do anything\x1b[22m".to_string(),
+        typed => format!("› {typed}"),
+    };
+    let mut bytes = format!("\x1b[11;1H{border}\r\n{input}\r\n{border}");
+    for (index, row) in footer.iter().enumerate() {
+        assert!(
+            unicode_width::UnicodeWidthStr::width(*row) <= cols,
+            "{cols}: {row}"
+        );
+        let color = if index == 0 { "\x1b[38;5;180m" } else { "" };
+        bytes.push_str(&format!("\r\n{color}{row}\x1b[39m"));
+    }
+    bytes.push_str(&format!("\x1b[12;{}H", 3 + typed.len()));
+    let mut screen = Screen::new(cols as u16, 24, 0);
+    screen.feed(bytes.as_bytes());
+    screen.view()
+}
+
+/// MSG-53: in a narrow terminal Codex can cut its footer after the drive instead of wrapping it.
+/// The recorded screen `codex-0.174.0-windows-40/folder-cut-after-drive` ends with the drive's
+/// colon; the other footers are made from it. A longer word before the ellipsis is no folder.
+#[test]
+fn msg_53_codex_finds_its_model_line_where_its_footer_is_cut_after_the_drive() {
+    let rule = find("codex").unwrap().unwrap();
+    for hint in ["  tab to queue message", "  ← for agents · ? for shortcuts"] {
+        for cut in ["…", "C…", "C:…"] {
+            let row = format!("  deepseek-v4.1-flash-1017 low · {cut}");
+            let footer = [row.as_str(), hint];
+            let empty =
+                read_box_for_typing(&rule.input, &codex_footer_screen(40, "", &footer), true);
+            assert_eq!(
+                empty.info.state,
+                InputState::Usable,
+                "{footer:?}: {empty:?}"
+            );
+            let (info, draft) = read_draft(&rule.input, &codex_footer_screen(40, "hello", &footer));
+            assert_eq!(info.state, InputState::Draft, "{footer:?}: {info:?}");
+            assert_eq!(draft.as_deref(), Some("hello"), "{footer:?}");
+        }
+        let footer = ["  Pick a color · Red…", hint];
+        let other = read_box_for_typing(&rule.input, &codex_footer_screen(40, "", &footer), true);
+        assert_eq!(other.info.state, InputState::Unknown, "{footer:?}");
+    }
+}
+
 /// MSG-53. In a narrow terminal Codex wraps its footer, and the row with the model can then end
 /// anywhere after the dot that leads to the folder. The recorded screen
 /// `codex-0.174.0-windows-40/folder-wraps-after-drive` ends after the drive. These footers are made
@@ -726,27 +818,6 @@ fn grok_s_caret_under_a_full_row_ends_the_paste_that_filled_it() {
 #[test]
 fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
     let rule = find("codex").unwrap().unwrap();
-    // The input between its two rules and the footer's rows under it, the model in color.
-    let screen = |cols: usize, typed: &str, footer: &[&str]| {
-        let border = format!("\x1b[38;5;244m{}\x1b[39m", "─".repeat(cols));
-        let input = match typed {
-            "" => "› \x1b[2mAsk Codex to do anything\x1b[22m".to_string(),
-            typed => format!("› {typed}"),
-        };
-        let mut bytes = format!("\x1b[11;1H{border}\r\n{input}\r\n{border}");
-        for (index, row) in footer.iter().enumerate() {
-            assert!(
-                unicode_width::UnicodeWidthStr::width(*row) <= cols,
-                "{cols}: {row}"
-            );
-            let color = if index == 0 { "\x1b[38;5;180m" } else { "" };
-            bytes.push_str(&format!("\r\n{color}{row}\x1b[39m"));
-        }
-        bytes.push_str(&format!("\x1b[12;{}H", 3 + typed.len()));
-        let mut screen = Screen::new(cols as u16, 24, 0);
-        screen.feed(bytes.as_bytes());
-        screen.view()
-    };
     let model = "  deepseek-v4.1-flash-1017 low";
     let mut wrong = Vec::new();
     for cols in [40, 60, 80, 120] {
@@ -773,8 +844,10 @@ fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
             for hint in hints {
                 let mut footer = vec![first.as_str(), second.as_str()];
                 footer.extend(hint);
-                let empty = read_box_for_typing(&rule.input, &screen(cols, "", &footer), true);
-                let (info, draft) = read_draft(&rule.input, &screen(cols, "hello", &footer));
+                let empty =
+                    read_box_for_typing(&rule.input, &codex_footer_screen(cols, "", &footer), true);
+                let (info, draft) =
+                    read_draft(&rule.input, &codex_footer_screen(cols, "hello", &footer));
                 if empty.info.state != InputState::Usable
                     || info.state != InputState::Draft
                     || draft.as_deref() != Some("hello")
@@ -808,7 +881,7 @@ fn codex_finds_its_model_line_wherever_its_footer_wraps_after_the_dot() {
             &["  Pick a color ·", "done", "done"],
             &["Pick a color ·", "  /work"],
         ] {
-            let read = read_box_for_typing(&rule.input, &screen(cols, "", text), true);
+            let read = read_box_for_typing(&rule.input, &codex_footer_screen(cols, "", text), true);
             if read.info.state != InputState::Unknown {
                 wrong.push(format!("{cols} {text:?}: {}", read.info.state.as_str()));
             }
@@ -2178,6 +2251,247 @@ fn msg_53_kiro_finds_its_trust_warning_wrapped_in_a_narrow_terminal() {
     );
 }
 
+/// START-13. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
+/// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. The rule
+/// still finds the question, its trusting answer and that answer's selection, so a start with YOLO
+/// on can answer it. The sentence's first line counts cut after any of its words from `Is` on. A
+/// line that goes on with other words, or has these words further in, is not the question, and no
+/// recorded screen shows the question without its trusting answer.
+#[test]
+fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
+    let rule = find("claude").unwrap().unwrap();
+    let question = rule.yolo.question.as_ref().unwrap();
+    let patterns = [&question.shown, &question.answer, &question.selected];
+    let mut wrong = Vec::new();
+
+    let mut screen = Screen::new(40, 20, 0);
+    screen.feed(include_bytes!("input/claude-2.1.339-trust-40.vt"));
+    let rows = |screen: &Screen| -> Vec<String> {
+        (screen.view().rows.iter())
+            .map(|row| {
+                let text: String = row.iter().map(|cell| cell.text()).collect();
+                text.trim_end().to_owned()
+            })
+            .collect()
+    };
+    let at = (rows(&screen).iter())
+        .position(|row| row.ends_with("No, exit"))
+        .expect("the recorded screen shows both answers");
+    for (name, redraw, selected) in [
+        ("the recorded screen", String::new(), false),
+        (
+            "the recorded screen with the trusting answer selected",
+            format!(
+                "\x1b[{};1H\x1b[2K   No, exit\x1b[{};1H\x1b[2K \u{276f} Yes, I trust this folder",
+                at + 1,
+                at + 2
+            ),
+            true,
+        ),
+    ] {
+        screen.feed(redraw.as_bytes());
+        let found = patterns.map(|pattern| rows(&screen).iter().any(|row| pattern.is_match(row)));
+        let reading = read_input(&rule.input, &screen.view());
+        if found != [true, true, selected] || reading.state != InputState::Interaction {
+            wrong.push(format!(
+                "{name}: {} ({}); question, trusting answer, its selection found: {found:?}",
+                reading.state.as_str(),
+                reading.evidence
+            ));
+        }
+    }
+
+    let sentence = "Quick safety check: Is this a project you created or one you trust?";
+    for (end, _) in sentence.match_indices(' ').chain([(sentence.len(), "")]) {
+        let line = &sentence[..end];
+        if line.len() >= "Quick safety check: Is".len()
+            && !question.shown.is_match(&format!(" {line}"))
+        {
+            wrong.push(format!("{line:?} is not taken for the question"));
+        }
+    }
+    for line in [
+        " Quick safety check:",
+        " Quick safety check: Is this a sandbox",
+        " Quick safety check: Is this a project from last week",
+        " Quick safety check: Is the build green?",
+        " Note: Quick safety check: Is this a project you created",
+        " Note: Quick safety check: Is this a project",
+    ] {
+        if question.shown.is_match(line) {
+            wrong.push(format!("{line:?} is taken for the question"));
+        }
+    }
+    for screen in recorded("claude")
+        .into_iter()
+        .chain(recorded("claude-platforms"))
+    {
+        let found = [&question.shown, &question.answer].map(|pattern| {
+            view_of(&screen).rows.iter().any(|row| {
+                let text: String = row.iter().map(|cell| cell.text()).collect();
+                pattern.is_match(text.trim_end())
+            })
+        });
+        if found[0] != found[1] {
+            wrong.push(format!(
+                "{}: question, trusting answer found: {found:?}",
+                screen["label"]
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// MSG-34. Typed to Codex on Windows, a long message can end folded into
+/// `[Pasted Content N chars]` after the input box has scrolled its start out of sight. The shown rows
+/// then are the message up to its end, so the draft is Facade's own and its end is found.
+#[test]
+fn msg_34_codex_finds_the_end_of_a_scrolled_paste_whose_end_it_folded() {
+    let rule = find("codex").unwrap().unwrap();
+    let mut screen = Screen::new(120, 30, 0);
+    screen.observe_paint(true);
+    screen.feed(include_bytes!("input/codex-windows-folded-end.vt"));
+    let text = include_str!("input/codex-windows-folded-end.txt");
+    let reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft);
+    assert!(
+        reading
+            .draft_hidden()
+            .is_some_and(|rows| rows.above > 0 && rows.below == 0)
+    );
+    assert!(draft.ends_with("[Pasted Content 3633 chars]"), "{draft}");
+    let own = is_own_draft(&rule.paste, draft, text, reading.draft_hidden());
+    let end = reading.shows_full_row_end(&rule.paste, text)
+        || shows_paste_placeholder(&rule.paste, draft, text)
+        || shows_paste_end(&reading, text)
+        || facade_rules::shows_folded_end(&rule.paste, draft, text, reading.draft_hidden());
+    assert!(own && end, "own draft: {own}; end of the paste: {end}");
+}
+
+/// MSG-34. omp's full editor is cut at its top without a mark, so Facade takes the end of a paste
+/// from the rows it shows. A last row that fills the width leaves the cursor on its last character.
+#[test]
+fn msg_34_omp_shows_the_end_of_a_full_editor_whose_last_row_fills_the_width() {
+    let rule = find("omp").unwrap().unwrap();
+    let mut screen = Screen::new(40, 20, 0);
+    screen.observe_paint(true);
+    screen.feed(include_bytes!("input/omp-19.1.1-full-last-row-40.vt"));
+    let text = include_str!("input/omp-19.1.1-full-last-row-40.txt");
+    let reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+    let tail = reading.paste_tail.as_deref();
+    assert!(
+        tail.is_some_and(|tail| facade_rules::is_own_paste_tail(tail, text)
+            && facade_rules::is_only_paste_end(tail, text)),
+        "{}: {tail:?}",
+        reading.info.evidence
+    );
+    assert!(reading.tail_fills_row);
+}
+
+/// MSG-34: a full last row can end in a character two columns wide, with the cursor on its first.
+#[test]
+fn msg_34_omp_shows_the_end_of_a_full_editor_that_ends_in_a_wide_character() {
+    let rule = find("omp").unwrap().unwrap();
+    let mut screen = Screen::new(40, 20, 0);
+    screen.observe_paint(true);
+    screen.feed(include_bytes!("input/omp-19.1.1-full-last-row-40.vt"));
+    let row = screen.cursor().1 + 1;
+    // In the text's own color, as the CLI draws what was typed.
+    let wide = format!("\x1b[{row};39H\x1b[38;2;0;0;0m\u{6f22}\x1b[0m\x1b[{row};39H");
+    screen.feed(wide.as_bytes());
+    let reading = facade_rules::read_box_for_screen(&rule.input, &screen, false);
+    let tail = reading.paste_tail.as_deref();
+    assert!(
+        tail.is_some_and(|tail| tail.ends_with('\u{6f22}')),
+        "{}: {tail:?}",
+        reading.info.evidence
+    );
+    assert!(reading.tail_fills_row);
+}
+
+/// MSG-34. A scrolled box ends a paste only where all it shows, read backwards, is the message up
+/// to its end, each placeholder counting exactly its characters, and no earlier point of the typing
+/// would draw the same.
+#[test]
+fn msg_34_a_scrolled_box_ends_a_paste_only_where_all_it_shows_ends_the_message() {
+    let rule = find("codex").unwrap().unwrap();
+    let scrolled = Some(HiddenRows { above: 1, below: 0 });
+    let text: String = (0..200)
+        .map(|n| format!("{n:03} amber by the birch gate.\n"))
+        .chain(["The last line. ".to_owned()])
+        .collect();
+    let count = text.chars().count();
+    let part = |from: usize, to: usize| text.chars().skip(from).take(to - from).collect::<String>();
+    let mark = |size: usize| format!("[Pasted Content {size} chars]");
+    let shows =
+        |draft: &str, hidden| facade_rules::shows_folded_end(&rule.paste, draft, &text, hidden);
+    let mut wrong = Vec::new();
+    // A fold of this size starts inside a word, where one character more or less shows.
+    let size = 1111;
+    let split = count - size;
+    let earlier = split - 100 - size;
+    let folded = format!("{}{}", part(split - 400, split), mark(size));
+    let twice = format!(
+        "{}{}{}{}",
+        part(earlier - 200, earlier),
+        mark(size),
+        part(split - 100, split),
+        mark(size)
+    );
+    let typed_end = format!(
+        "{}{}{}",
+        part(split - 400, split - 200),
+        mark(size),
+        part(split - 200 + size, count)
+    );
+    let cut = format!("Content {size} chars]{folded}");
+    for (name, draft) in [
+        ("one folded at the end", &folded),
+        ("two folded", &twice),
+        ("folded amid, typed end", &typed_end),
+        ("the top row cuts a marker", &cut),
+    ] {
+        if !shows(draft, scrolled) {
+            wrong.push(format!("{name}: not taken for the end"));
+        }
+        if shows(draft, None) {
+            wrong.push(format!("{name}: taken with nothing hidden"));
+        }
+    }
+    let before = part(split - 400, split);
+    for (name, draft) in [
+        (
+            "the end has not arrived",
+            format!("{}{}", part(split - 800, split - 400), mark(size)),
+        ),
+        ("a character short", format!("{before}{}", mark(size - 2))),
+        ("one character over", format!("{before}{}", mark(size + 1))),
+        ("other text before", format!("{before}x{}", mark(size))),
+        ("no placeholder", part(count - 400, count)),
+    ] {
+        if shows(&draft, scrolled) {
+            wrong.push(format!("{name}: taken for the end"));
+        }
+    }
+    let repeated = "ha ".repeat(2000);
+    let draft = format!("ha ha ha {}", mark(1100));
+    if facade_rules::shows_folded_end(&rule.paste, &draft, &repeated, scrolled) {
+        wrong.push("a text that draws the same earlier: taken for the end".into());
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
 #[test]
 fn kiro_can_probe_its_working_composer() {
     let rule = find("kiro-cli").unwrap().unwrap();
@@ -2266,6 +2580,383 @@ fn replay_screen_log(name: &str, (cols, rows): (u16, u16), mut each: impl FnMut(
             each(&screen.view());
         }
     }
+}
+
+/// MSG-34. Codex 0.174.0 on Windows, recorded at 166 by 43: the message has blank lines above its
+/// paragraphs and its short last line, and the console never redraws one of those rows. The
+/// machine and folder names are replaced with ones of the same width.
+#[test]
+fn msg_34_a_recorded_paste_with_blank_lines_shows_its_end() {
+    // The frame that draws the paste starts here.
+    const PASTE: usize = 130;
+    let rule = find("codex").unwrap().unwrap();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/input/codex-0.174.0-win32-m13-paste.log");
+    let data = std::fs::read(path).unwrap();
+    let mut screen = Screen::new(166, 43, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut record = 0;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+            record += 1;
+        }
+    }
+    let text = "📨 Message m13 from Piston (a32@build-pc)\n\
+        Please review this project (the folder you're in). This is a review only: don't modify any \
+        files. Another agent is writing README.md in this folder at the same time, so leave that \
+        file alone.\n\n\
+        Look for correctness bugs, security problems, broken or fragile logic, and anything \
+        significantly wrong with structure or maintainability. Rank findings most severe first. For \
+        each one, give the file:line, what's wrong, and a concrete scenario where it fails. Skip \
+        style nitpicks.\n\n\
+        When you're done, send your findings to a32@build-pc with send_message. ";
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(reading.paste_drawing.is_some(), "{reading:?}");
+    assert!(shows_paste_end(&reading, text), "{reading:?}");
+}
+
+/// TERM-45, MSG-34: Codex 0.174.0 on Windows, as it drew the ends of two long messages. It writes an
+/// emoji with U+FE0F and then its second column without moving the cursor, so the emoji takes one
+/// column on its screen. A screen that widens it draws what follows one column right: in the first
+/// message a later redraw overwrites a glyph, in the second an old glyph stays behind. The machine
+/// and folder names are replaced with ones of the same width.
+#[test]
+fn term_45_codex_s_recorded_pastes_with_emoji_show_their_ends() {
+    let rule = find("codex").unwrap().unwrap();
+    assert!(narrows_selector_on(rule, true));
+    assert!(!narrows_selector_on(rule, false));
+    for name in ["claude", "pi", "muse", "opencode"] {
+        let other = find(name).unwrap().unwrap();
+        assert!(!narrows_selector_on(other, true), "{name}");
+    }
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    // Each recording with its size and the record from which its frames draw the paste.
+    for (name, (cols, rows), paste) in [
+        ("codex-0.174.0-win32-m6-paste", (80, 24), 104),
+        ("codex-0.174.0-win32-m122-stale", (200, 50), 144),
+    ] {
+        let data = std::fs::read(folder.join(format!("{name}.log"))).unwrap();
+        let text = std::fs::read_to_string(folder.join(format!("{name}.txt"))).unwrap();
+        // The typist ends a paste with a space of its own.
+        let text = format!("{} ", text.trim_end());
+        let console = Pasted {
+            text: &text,
+            windows: true,
+        };
+        for narrow in [true, false] {
+            let mut screen = Screen::new(cols, rows, 0);
+            screen.set_narrow_selector(narrow);
+            let mut rest = data
+                .strip_prefix(b"facade screen log\n".as_slice())
+                .unwrap();
+            let mut record = 0;
+            while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+                let head = std::str::from_utf8(&rest[..end]).unwrap();
+                rest = &rest[end + 1..];
+                if record == paste {
+                    screen.observe_paint(true);
+                }
+                if head == "sync_end" {
+                    screen.end_synchronized_update();
+                } else if let Some(length) = head.strip_prefix("output ") {
+                    let (bytes, after) = rest.split_at(length.parse().unwrap());
+                    screen.feed(bytes);
+                    rest = after;
+                } else {
+                    continue;
+                }
+                record += 1;
+            }
+            let reading = read_box_for_screen(&rule.input, &screen, false);
+            let draft = reading.draft.as_deref().unwrap();
+            assert_eq!(reading.info.state, InputState::Draft, "{name}: {reading:?}");
+            assert_eq!(
+                is_own_draft(&rule.paste, draft, console, reading.draft_hidden()),
+                narrow,
+                "{name}: {reading:?}"
+            );
+        }
+    }
+}
+
+/// MSG-34: Codex 0.174.0 on Windows, 40 columns wide, as it drew the end of a long message: its last
+/// placeholder fills the input's last row, and the caret stands on the blank row under it. The
+/// machine and run names are replaced with ones of the same width.
+#[test]
+fn msg_34_codex_ends_a_paste_whose_last_placeholder_fills_its_row() {
+    let rule = find("codex").unwrap().unwrap();
+    let data = include_bytes!("input/codex-0.174.0-win32-m2356-full-row.log");
+    let text = include_str!("input/codex-0.174.0-win32-m2356-full-row.txt");
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let mut screen = Screen::new(40, 20, 0);
+    screen.set_narrow_selector(narrows_selector_on(rule, true));
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut record = 0;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        // The first record holds the screen as it was while the paste was being drawn.
+        if record == 1 {
+            screen.observe_paint(true);
+        }
+        if head == "sync_end" {
+            screen.end_synchronized_update();
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            screen.feed(bytes);
+            rest = after;
+        } else {
+            continue;
+        }
+        record += 1;
+    }
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(draft.ends_with("[Pasted Content 1517 chars]"), "{draft}");
+    // The caret under the row, with no line feed, leaves no drawn end to see.
+    assert!(reading.paste_drawing.is_none(), "{reading:?}");
+    let console = Pasted {
+        text: &text,
+        windows: true,
+    };
+    assert!(
+        reading.shows_full_row_end(&rule.paste, console),
+        "{reading:?}"
+    );
+    // A message that goes on past what the placeholder counts has not ended there.
+    let longer = format!("{}and more ", text);
+    assert!(
+        !reading.shows_full_row_end(&rule.paste, longer.as_str()),
+        "{reading:?}"
+    );
+}
+
+/// MSG-34, TERM-45: Codex 0.174.0 on Windows, as it drew the end of a long message 40 columns
+/// wide. An emoji with U+FE0F moved to where a flag had been, and Codex left the cell after it alone,
+/// which held the flag's second letter. The input shows the message's end without that letter. The
+/// machine and run names are replaced with ones of the same width.
+#[test]
+fn term_45_codex_s_recorded_redraw_over_a_flag_shows_the_message_s_end() {
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let name = "codex-0.174.0-win32-m224-flag-letter";
+    let data = std::fs::read(folder.join(format!("{name}.log"))).unwrap();
+    let text = std::fs::read_to_string(folder.join(format!("{name}.txt"))).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let mut screen = Screen::new(40, 20, 0);
+    screen.set_narrow_selector(narrows_selector_on(rule, true));
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let mut record = 0;
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if record == 1 {
+            screen.observe_paint(true);
+        }
+        if head == "sync_end" {
+            screen.end_synchronized_update();
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            screen.feed(bytes);
+            rest = after;
+        } else {
+            continue;
+        }
+        record += 1;
+    }
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert_eq!(reading.info.state, InputState::Draft, "{reading:?}");
+    assert!(
+        draft.contains("\u{2601}\u{fe0f}  prata"),
+        "the flag's letter: {draft}"
+    );
+    let pasted = Pasted {
+        text: &text,
+        windows: true,
+    };
+    assert!(
+        shows_folded_end(&rule.paste, draft, pasted, reading.draft_hidden()),
+        "{draft}"
+    );
+}
+
+/// MSG-34: Codex 0.174.0 on Windows, as it drew the ends of two long messages: one of its
+/// placeholders ends between an emoji and its U+FE0F, which then shows nowhere, with another
+/// placeholder or typed text after it. The machine and run names are replaced with ones of the same
+/// width.
+#[test]
+fn msg_34_codex_s_recorded_pastes_with_a_split_selector_show_their_ends() {
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    // Each recording with its size and the record from which its frames draw the paste.
+    for (name, (cols, rows), paste) in [
+        ("codex-0.174.0-win32-m35-split-selector", (80, 24), 128),
+        ("codex-0.174.0-win32-m369-split-selector", (200, 50), 1),
+    ] {
+        let data = std::fs::read(folder.join(format!("{name}.log"))).unwrap();
+        let text = std::fs::read_to_string(folder.join(format!("{name}.txt"))).unwrap();
+        // The typist ends a paste with a space of its own.
+        let text = format!("{} ", text.trim_end());
+        let mut screen = Screen::new(cols, rows, 0);
+        screen.set_narrow_selector(narrows_selector_on(rule, true));
+        let mut rest = data
+            .strip_prefix(b"facade screen log\n".as_slice())
+            .unwrap();
+        let mut record = 0;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let head = std::str::from_utf8(&rest[..end]).unwrap();
+            rest = &rest[end + 1..];
+            if record == paste {
+                screen.observe_paint(true);
+            }
+            if head == "sync_end" {
+                screen.end_synchronized_update();
+            } else if let Some(length) = head.strip_prefix("output ") {
+                let (bytes, after) = rest.split_at(length.parse().unwrap());
+                screen.feed(bytes);
+                rest = after;
+            } else {
+                continue;
+            }
+            record += 1;
+        }
+        let reading = read_box_for_screen(&rule.input, &screen, false);
+        let draft = reading.draft.as_deref().unwrap();
+        assert_eq!(reading.info.state, InputState::Draft, "{name}: {reading:?}");
+        assert!(reading.paste_drawing.is_some(), "{name}: {reading:?}");
+        assert!(
+            shows_paste_placeholder(&rule.paste, draft, &text),
+            "{name}: {draft}"
+        );
+        // A message that goes on has not ended there.
+        let longer = format!("{text}and more ");
+        assert!(
+            !shows_paste_placeholder(&rule.paste, draft, &longer),
+            "{name}: {draft}"
+        );
+    }
+}
+
+/// MSG-34, TERM-57: a console paints the message's first row once, and later updates that end at
+/// their timeout keep that paint, so the recorded paste still shows its end.
+#[test]
+fn msg_34_a_recorded_paste_drawn_through_timed_out_updates_shows_its_end() {
+    // The frames that draw the paste start after this record.
+    const PASTE: usize = 110;
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let data = std::fs::read(folder.join("codex-0.174.0-win32-m2-timed-out.log")).unwrap();
+    let text =
+        std::fs::read_to_string(folder.join("codex-0.174.0-win32-m2-timed-out.txt")).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{text} ");
+    let mut screen = Screen::new(120, 30, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let (mut record, mut timed_out) = (0, 0);
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if head == "sync_end" {
+            timed_out += usize::from(record > PASTE);
+            screen.end_synchronized_update();
+        } else if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+        } else {
+            continue;
+        }
+        record += 1;
+    }
+
+    assert!(timed_out > 0);
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    assert!(shows_paste_end(&reading, &text), "{reading:?}");
+}
+
+/// MSG-34: Codex 0.174.0 on Windows, 40 columns wide, as it drew a message whose last part it
+/// folded under a blank line. The machine and folder names are replaced with ones of the same width.
+#[test]
+fn msg_34_a_recorded_paste_folded_under_a_blank_line_shows_its_end() {
+    // The frames that draw the paste start here.
+    const PASTE: usize = 127;
+    let rule = find("codex").unwrap().unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
+    let data = std::fs::read(folder.join("codex-0.174.0-win32-m6-blank-fold.log")).unwrap();
+    let text =
+        std::fs::read_to_string(folder.join("codex-0.174.0-win32-m6-blank-fold.txt")).unwrap();
+    // The typist ends a paste with a space of its own.
+    let text = format!("{} ", text.trim_end());
+    let console = Pasted {
+        text: &text,
+        windows: true,
+    };
+    let mut screen = Screen::new(40, 20, 0);
+    let mut rest = data
+        .strip_prefix(b"facade screen log\n".as_slice())
+        .unwrap();
+    let (mut record, mut ends) = (0, Vec::new());
+    while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+        let head = std::str::from_utf8(&rest[..end]).unwrap();
+        rest = &rest[end + 1..];
+        if let Some(length) = head.strip_prefix("output ") {
+            let (bytes, after) = rest.split_at(length.parse().unwrap());
+            if record == PASTE {
+                screen.observe_paint(true);
+            }
+            screen.feed(bytes);
+            rest = after;
+            if record >= PASTE {
+                let reading = read_box_for_screen(&rule.input, &screen, false);
+                let draft = reading.draft.as_deref().unwrap_or_default();
+                if shows_folded_end(&rule.paste, draft, console, reading.draft_hidden()) {
+                    ends.push(record);
+                }
+            }
+            record += 1;
+        }
+    }
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+    let draft = reading.draft.as_deref().unwrap();
+    assert!(draft.contains("\n\n[Pasted"), "{reading:?}");
+    assert!(
+        is_own_draft(&rule.paste, draft, console, reading.draft_hidden()),
+        "{reading:?}"
+    );
+    // The end shows once the frame that draws the placeholder is complete, and not before.
+    assert_eq!(ends.first(), Some(&258), "{ends:?}");
+    // Without the blank row, a fold two characters earlier would draw the same.
+    assert!(
+        !is_own_draft(&rule.paste, draft, &text, reading.draft_hidden()),
+        "{reading:?}"
+    );
 }
 
 fn screen_text(view: &ScreenView) -> String {
@@ -2988,6 +3679,45 @@ fn codex_counts_the_blank_rows_after_its_draft_through_the_caret() {
     screen.feed(b"\x1b[27;3Hhello");
     screen.feed(line_break.as_bytes());
     assert_eq!(blank_rows(&screen), None);
+}
+
+/// MSG-34. Codex 0.174.0 on Windows grows its input upward over its own padding row. Where that
+/// row is a blank line of the draft, it stays as it was, and the console draws nothing of it. Built
+/// from a report's account of the frames at 166 by 43, not recorded.
+#[test]
+fn msg_34_a_blank_row_the_console_never_redraws_does_not_hide_the_paste_end() {
+    let rule = find("codex").unwrap().unwrap();
+    let gray = "\x1b[48;2;57;57;57m";
+    let mut screen = facade_screen::Screen::new(166, 43, 0);
+    screen.feed(
+        format!(
+            "\x1b[39;1H{gray}\x1b[K\x1b[40;1H› \x1b[2mAsk Codex to do anything\x1b[22m\x1b[K\
+             \x1b[41;1H\x1b[K\x1b[0m\x1b[42;1H  model · C:\\fixture\x1b[40;3H"
+        )
+        .as_bytes(),
+    );
+    screen.observe_paint(true);
+    screen.feed(
+        format!(
+            "\x1b[?2026h\x1b[36;1H{gray}\x1b[K\
+             \x1b[37;1H› 📨 Message m40 from Piston (a32@build-pc)\x1b[K\
+             \x1b[38;1H  Delivery test A.\x1b[K\
+             \x1b[40;1H  Reply with the single word ok. \x1b[K\x1b[0m\x1b[40;34H\x1b[?2026l"
+        )
+        .as_bytes(),
+    );
+    let text = "📨 Message m40 from Piston (a32@build-pc)\nDelivery test A.\n\n\
+                Reply with the single word ok. ";
+
+    let reading = read_box_for_screen(&rule.input, &screen, false);
+
+    assert_eq!(
+        reading.draft.as_deref(),
+        Some(text.trim_end()),
+        "{reading:?}"
+    );
+    assert!(reading.paste_drawing.is_some(), "{reading:?}");
+    assert!(shows_paste_end(&reading, text), "{reading:?}");
 }
 
 // MSG-34: ConPTY prints only the cells a frame changes and moves over the others, blanks and
@@ -5018,10 +5748,12 @@ fn codex_on_windows_folds_a_message_typed_key_by_key_after_its_first_character()
 }
 
 /// MSG-55: a reading tells how many bytes from a paste's start its draft shows typed, reading the
-/// CLI's own row wraps, and nothing for a draft that shows anything else, starts below its first
-/// row, or is no draft.
+/// CLI's own row wraps; a draft that scrolled or folded parts of it is read from its end, and where
+/// its text repeats, as the earliest part that draws it. Nothing for a draft that shows anything
+/// else, or is no draft.
 #[test]
 fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
+    let rule = find("codex").unwrap().unwrap();
     let text = "first second third";
     let reading = |state, draft: &str, hidden| {
         let mut reading = facade_rules::BoxReading::new(
@@ -5045,16 +5777,59 @@ fn msg_55_a_reading_counts_the_typed_part_of_a_paste() {
         (InputState::Draft, "second", None, None),
         (InputState::Draft, "first sex", None, None),
         (InputState::Draft, "first second third!", None, None),
-        (InputState::Draft, "first", above, None),
+        (InputState::Draft, "first", above, Some(5)),
+        (InputState::Draft, "second", above, Some(12)),
+        (InputState::Draft, "cond thi", above, Some(16)),
+        (InputState::Draft, "fourth", above, None),
+        (
+            InputState::Draft,
+            "second",
+            Some(HiddenRows { above: 1, below: 1 }),
+            None,
+        ),
+        (
+            InputState::Draft,
+            "first [Pasted Content 7 chars]thi",
+            None,
+            Some(16),
+        ),
+        (
+            InputState::Draft,
+            "first [Pasted Content 9 chars]thi",
+            None,
+            None,
+        ),
+        (
+            InputState::Draft,
+            "[Pasted Content 7 chars]thi",
+            above,
+            Some(16),
+        ),
         (InputState::Usable, "first", None, None),
     ];
     for (state, draft, hidden, typed) in cases {
         assert_eq!(
-            reading(state, draft, hidden).typed_paste_len(text),
+            reading(state, draft, hidden).typed_paste_len(&rule.paste, text),
             typed,
             "{state:?} {draft:?} {hidden:?}"
         );
     }
+    // A glyph lost above the last ones hides no progress; the middle of the paste alone is none.
+    let long = "the first line of a message that is long enough to hold a middle part where a glyph can go, and after it a good deal more of the text before it ends";
+    let lost = "the first line of a message that is long enough to hold a middle art where a glyph can go, and after it a good deal more";
+    let middle = "message that is long enough to hold a middle part where a glyph can go, and after it a good deal more";
+    for (draft, typed) in [(lost, Some(121)), (middle, None)] {
+        assert_eq!(
+            reading(InputState::Draft, draft, None).typed_paste_len(&rule.paste, long),
+            typed,
+            "{draft:?}"
+        );
+    }
+    let repeated = "one two one two one two";
+    assert_eq!(
+        reading(InputState::Draft, "one two", above).typed_paste_len(&rule.paste, repeated),
+        Some(7)
+    );
 }
 
 /// MSG-56: Copilot's hint for a command's arguments after the cursor, in grey or dim, such as

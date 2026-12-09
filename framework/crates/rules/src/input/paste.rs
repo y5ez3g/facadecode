@@ -14,21 +14,8 @@ use super::{BoxReading, canonical_text, caret_in_paste};
 use crate::{BackspaceUnit, PasteCount, PastePlaceholder, PasteRule};
 
 impl PasteRule {
-    /// The number of Backspaces to issue before reading the box again. The number of
-    /// graphemes is a lower bound when the editor's unit is unknown.
-    pub fn backspace_count(&self, text: &str) -> usize {
-        let unit = self.backspace_unit.unwrap_or(BackspaceUnit::Grapheme);
-        match unit {
-            BackspaceUnit::CodePoint => text.chars().count(),
-            _ if self.backspace_single_code_points.is_none() => {
-                text.graphemes(unit == BackspaceUnit::Grapheme).count()
-            }
-            _ => self.grapheme_backspaces(text, unit).count(),
-        }
-    }
-
     /// The prefix one Backspace leaves when the editor's erase unit is known. ASCII has
-    /// the same boundary in each unit. A lower bound for cleanup cannot confirm an edit.
+    /// the same boundary in each unit.
     pub fn after_backspace<'a>(&self, text: &'a str) -> Option<&'a str> {
         let end = if text.is_ascii() {
             text.len().checked_sub(1)
@@ -39,50 +26,6 @@ impl PasteRule {
             }
         }?;
         Some(&text[..end])
-    }
-
-    /// An editor with an unknown unit can need another batch after its next complete drawing.
-    pub fn rechecks_cleanup(&self) -> bool {
-        self.backspace_unit.is_none()
-    }
-
-    /// Checks which literal remainder the complete box actually shows after confirmed keys.
-    /// Without an editor rule, look for the grapheme or scalar remainder of the original or
-    /// its canonical spellings. More keys still use the lower bound.
-    pub fn remaining_cleanup(
-        &self,
-        text: &str,
-        written: usize,
-        shows: impl Fn(&str) -> bool,
-    ) -> Option<usize> {
-        let after_code_points = |text: &str| {
-            match_remainder(text, written, code_point_backspaces(text), &shows)
-                .map(|(remaining, _)| self.backspace_count(remaining))
-        };
-        let after_graphemes = |unit| {
-            match_remainder(text, written, self.grapheme_backspaces(text, unit), &shows)
-                .map(|(_, remaining)| remaining.count())
-        };
-        match self.backspace_unit {
-            Some(BackspaceUnit::CodePoint) => {
-                return match_remainder(text, written, code_point_backspaces(text), &shows)
-                    .map(|(_, remaining)| remaining.count());
-            }
-            Some(unit) => return after_graphemes(unit),
-            None => {}
-        }
-        after_graphemes(BackspaceUnit::Grapheme)
-            .or_else(|| after_code_points(text))
-            .or_else(|| {
-                if text.is_ascii() {
-                    return None;
-                }
-                let composed = canonical_text(text);
-                after_code_points(&composed).or_else(|| {
-                    let decomposed: String = text.nfd().collect();
-                    after_code_points(&decomposed)
-                })
-            })
     }
 
     /// Walks the grapheme boundaries once. Only each cluster's trailing exceptions are split
@@ -113,21 +56,6 @@ impl PasteRule {
 
 fn code_point_backspaces(text: &str) -> impl Iterator<Item = usize> + '_ {
     text.char_indices().rev().map(|(at, _)| at)
-}
-
-/// Leaves the iterator ready to count the keys still needed, using the same boundary scan.
-fn match_remainder<I: Iterator<Item = usize>>(
-    text: &str,
-    written: usize,
-    mut backspaces: I,
-    shows: impl Fn(&str) -> bool,
-) -> Option<(&str, I)> {
-    let end = match written.checked_sub(1) {
-        Some(last) => backspaces.nth(last)?,
-        None => text.len(),
-    };
-    let remaining = &text[..end];
-    (!remaining.is_empty() && shows(remaining)).then_some((remaining, backspaces))
 }
 
 impl PasteRule {
@@ -165,15 +93,290 @@ pub fn is_full_draft(draft: &str, text: &str, hidden: Option<HiddenRows>) -> boo
     hidden.is_none_or(|rows| rows.above == 0 && rows.below == 0) && draws_text(draft, text, None)
 }
 
-/// Whether `draft` is `text` alone in the input box, or the CLI's placeholder for a paste of
-/// `text`. `hidden` counts the draft's rows scrolled out of the input box. Never waits.
-pub fn is_own_draft(
+/// A paste as it was typed, and whether a Windows console draws the screen that shows it. A `&str`
+/// converts to a paste on any other screen.
+#[derive(Clone, Copy)]
+pub struct Pasted<'a> {
+    pub text: &'a str,
+    /// MSG-34: the blank rows such a screen shows above a placeholder count the paste's line breaks.
+    pub windows: bool,
+}
+
+impl<'a> From<&'a str> for Pasted<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            text,
+            windows: false,
+        }
+    }
+}
+
+impl<'a> From<&'a String> for Pasted<'a> {
+    fn from(text: &'a String) -> Self {
+        text.as_str().into()
+    }
+}
+
+/// Whether `draft` is `text` alone in the input box, the CLI's placeholder for a paste of
+/// `text`, or the end of `text` with parts folded into counted placeholders. `hidden` counts the draft's rows scrolled out of the input box. Never waits.
+pub fn is_own_draft<'a>(
+    paste: &PasteRule,
+    draft: &str,
+    text: impl Into<Pasted<'a>>,
+    hidden: Option<HiddenRows>,
+) -> bool {
+    let pasted = text.into();
+    draws_text(draft, pasted.text, hidden)
+        || shows_paste_placeholder(paste, draft, pasted.text)
+        || shows_folded_end(paste, draft, pasted, hidden)
+}
+
+/// MSG-34. Whether an input that scrolled the start of `text` out of sight shows its end with parts
+/// folded into placeholders that count their characters: read backwards, `draft` is `text` up to
+/// its end, and no earlier point of the typing could draw the same. On a Windows console, an
+/// earlier point whose text lacks the blank rows `draft` shows above a placeholder cannot.
+pub fn shows_folded_end<'a>(
+    paste: &PasteRule,
+    draft: &str,
+    text: impl Into<Pasted<'a>>,
+    hidden: Option<HiddenRows>,
+) -> bool {
+    let Pasted { text, windows } = text.into();
+    if !hidden.is_some_and(|rows| rows.above > 0 && rows.below == 0) {
+        return false;
+    }
+    let drawn = without_space(draft);
+    let shown = canonical_text(&drawn);
+    let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
+    paste
+        .placeholders
+        .iter()
+        .filter(|placeholder| placeholder.amid_text)
+        .any(|placeholder| {
+            let Some(weight) = placeholder.count.weight() else {
+                return false;
+            };
+            let ends = |shown: &str, marks: &[(Range<usize>, usize)]| {
+                let blank = match windows {
+                    true => blank_rows_above(draft, shown, marks),
+                    false => Vec::new(),
+                };
+                draws_end(shown, marks, &blank, &text, weight)
+            };
+            let whole = marks_of(placeholder, &shown);
+            (!whole.is_empty() && ends(&shown, &whole))
+                || after_cut_marker(&shown)
+                    .is_some_and(|rest| ends(rest, &marks_of(placeholder, rest)))
+        })
+}
+
+/// MSG-34: a CLI that folds a paste in runs of characters can end a run between an emoji and the
+/// U+FE0F that follows it. That selector, right after the run, then shows nowhere.
+const SPLIT_SELECTOR: char = '\u{fe0f}';
+
+/// How many glyphs at the end of a draft tell how far it reads.
+const PROGRESS_TAIL: usize = 32;
+
+/// MSG-55. How far into `text` the end of a draft reads: the length of `text` up to the earliest
+/// point at which the draft's last glyphs, its placeholders whole, read backwards, show it. Rows
+/// above them are not read, so a glyph a console left or lost there hides no progress. Text that
+/// repeats can only be taken for an earlier part of it, never a later one. A draft that is all in
+/// view and folds nothing is read this way only where it is long and begins as the paste does.
+pub(super) fn shown_through(
     paste: &PasteRule,
     draft: &str,
     text: &str,
-    hidden: Option<HiddenRows>,
+    scrolled: bool,
+) -> Option<usize> {
+    let drawn = without_space(draft);
+    let shown = canonical_text(&drawn);
+    let counted = || {
+        (paste.placeholders.iter())
+            .filter(|placeholder| placeholder.amid_text)
+            .filter_map(|placeholder| Some((placeholder, placeholder.count.weight()?)))
+    };
+    let cut = shown.char_indices().rev().nth(PROGRESS_TAIL - 1);
+    let mut start = cut.map_or(0, |(at, _)| at);
+    let mut folded = false;
+    for (placeholder, _) in counted() {
+        for (span, _) in marks_of(placeholder, &shown) {
+            folded = true;
+            if span.contains(&start) {
+                start = span.start;
+            }
+        }
+    }
+    let begins = || {
+        let head: String = shown.chars().take(PROGRESS_TAIL).collect();
+        canonical_text(&without_space(text)).starts_with(&head)
+    };
+    if shown.is_empty() || !(scrolled || folded || cut.is_some() && begins()) {
+        return None;
+    }
+    let mut tail = &shown[start..];
+    // The input's top edge can cut a marker, and the glyphs read can start in what is left of it.
+    if scrolled
+        && let Some(rest) = after_cut_marker(&shown).filter(|rest| !rest.is_empty())
+        && start < shown.len() - rest.len()
+    {
+        tail = rest;
+    }
+    let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
+    let end = counted()
+        .map(|(placeholder, weight)| (marks_of(placeholder, tail), weight))
+        .filter(|(marks, _)| !marks.is_empty())
+        .chain(std::iter::once((Vec::new(), (|_| 1) as fn(char) -> usize)))
+        .filter_map(|(marks, weight)| first_end(tail, &marks, &text, weight))
+        .min()?;
+    Some(text[..end].iter().map(|c| c.len_utf8()).sum())
+}
+
+/// How many blank rows `draft` shows right above each placeholder of `marks`, whose places are in
+/// `shown`, the end of the draft without its whitespace.
+fn blank_rows_above(draft: &str, shown: &str, marks: &[(Range<usize>, usize)]) -> Vec<usize> {
+    let draft = canonical_text(draft);
+    // Where each character that follows blank rows stands without the whitespace.
+    let (mut after_blank, mut at, mut breaks) = (Vec::new(), 0, 0_usize);
+    for c in draft.chars() {
+        if c.is_whitespace() {
+            breaks += usize::from(c == '\n');
+        } else {
+            if breaks > 1 {
+                after_blank.push((at, breaks - 1));
+            }
+            (at, breaks) = (at + c.len_utf8(), 0);
+        }
+    }
+    let Some(before) = at.checked_sub(shown.len()) else {
+        return Vec::new();
+    };
+    (marks.iter())
+        .map(|(span, _)| {
+            let found = after_blank
+                .iter()
+                .find(|(at, _)| *at == before + span.start);
+            found.map_or(0, |&(_, rows)| rows)
+        })
+        .collect()
+}
+
+/// What follows the rest of a marker that the input's top edge cut: a short ASCII word and its `]`.
+fn after_cut_marker(shown: &str) -> Option<&str> {
+    let end = shown.find(']')?;
+    let cut = &shown[..end];
+    (cut.len() <= 24 && cut.chars().all(|c| c.is_ascii_alphanumeric())).then(|| &shown[end + 1..])
+}
+
+/// Where each placeholder stands in `shown`, with the number it counts.
+fn marks_of(placeholder: &PastePlaceholder, shown: &str) -> Vec<(Range<usize>, usize)> {
+    placeholder
+        .among_text()
+        .captures_iter(shown)
+        .filter_map(|found| Some((found.get(0)?.range(), found.get(1)?.as_str().parse().ok()?)))
+        .collect()
+}
+
+/// The earliest point of `text` up to which `shown`, whose placeholders are `marks`, shows it.
+fn first_end(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    text: &[char],
+    weight: fn(char) -> usize,
+) -> Option<usize> {
+    let totals = totals(text, weight);
+    (1..=text.len()).find(|&end| shows_runs_back(shown, marks, &[], text, &totals, end))
+}
+
+/// What the first `n` characters of `text` count, for each `n`.
+fn totals(text: &[char], weight: fn(char) -> usize) -> Vec<usize> {
+    let mut totals = Vec::with_capacity(text.len() + 1);
+    totals.push(0);
+    for &c in text {
+        totals.push(totals[totals.len() - 1] + weight(c));
+    }
+    totals
+}
+
+/// Whether `shown`, whose placeholders are `marks`, ends where `text` ends and at no earlier point
+/// of it. Where the whitespace it leaves out does not tell the end from an earlier point, the
+/// blank rows `blank` counts above the placeholders can.
+fn draws_end(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    blank: &[usize],
+    text: &[char],
+    weight: fn(char) -> usize,
 ) -> bool {
-    draws_text(draft, text, hidden) || shows_paste_placeholder(paste, draft, text)
+    let totals = totals(text, weight);
+    let ends_at = |end, blank: &[usize]| shows_runs_back(shown, marks, blank, text, &totals, end);
+    let mut last = (text.iter())
+        .rposition(|c| !c.is_whitespace())
+        .map_or(0, |at| at + 1);
+    // A run can stop short of a selector that ends the text: that point is the end, not earlier.
+    if last > 0 && text[last - 1] == SPLIT_SELECTOR {
+        last -= 1;
+    }
+    !shown.is_empty()
+        && ends_at(text.len(), &[])
+        && (!(1..last).any(|end| ends_at(end, &[]))
+            || blank.iter().any(|&rows| rows > 0)
+                && ends_at(text.len(), blank)
+                && !(1..last).any(|end| ends_at(end, blank)))
+}
+
+/// Whether `shown`, read backwards, shows `text[..at]` up to `at`: its typed characters are the
+/// text's last ones that are not whitespace, and each placeholder stands for the run its number
+/// counts, after as many line breaks as `blank` asks for its blank rows, one more than it counts.
+/// `totals[n]` is what the first `n` characters of `text` count.
+fn shows_runs_back(
+    shown: &str,
+    marks: &[(Range<usize>, usize)],
+    blank: &[usize],
+    text: &[char],
+    totals: &[usize],
+    mut at: usize,
+) -> bool {
+    let typed_start = marks.last().map_or(0, |(span, _)| span.end);
+    for c in shown[typed_start..].chars().rev() {
+        while at > 0 && text[at - 1].is_whitespace() {
+            at -= 1;
+        }
+        if at == 0 || text[at - 1] != c {
+            return false;
+        }
+        at -= 1;
+    }
+    let Some(((span, size), rest)) = marks.split_last() else {
+        return true;
+    };
+    let rows = blank.get(rest.len()).copied().unwrap_or(0);
+    let follows_rows = |start: usize| {
+        let space = text[..start].iter().rev().take_while(|c| c.is_whitespace());
+        rows == 0 || space.filter(|&&c| c == '\n' || c == '\r').count() > rows
+    };
+    // Whether the placeholder's run ends at `end`, and what comes before it shows too.
+    let run_ends = |end: usize| {
+        if *size > 0
+            && let Some(before) = totals[end].checked_sub(*size)
+            && let Ok(start) = totals[..=end].binary_search(&before)
+            && follows_rows(start)
+        {
+            return shows_runs_back(&shown[..span.start], rest, blank, text, totals, start);
+        }
+        false
+    };
+    loop {
+        if run_ends(at) {
+            return true;
+        }
+        if at > 0 && text[at - 1] == SPLIT_SELECTOR {
+            return run_ends(at - 1);
+        }
+        if at == 0 || !text[at - 1].is_whitespace() {
+            return false;
+        }
+        at -= 1;
+    }
 }
 
 /// Whether the CLI draws `draft` as a placeholder for this paste's size.
@@ -374,36 +577,6 @@ fn visible_presentation(text: &str) -> String {
     visible
 }
 
-/// How many characters Backspace can remove from a complete, plain draft at its end.
-/// A paste marker, clipped rows, or an unproved cursor position has no such bound.
-pub fn draft_backspace_count(paste: &PasteRule, reading: &BoxReading) -> Option<usize> {
-    if reading.info.state != InputState::Draft
-        || reading
-            .draft_hidden()
-            .is_some_and(|hidden| hidden.above != 0 || hidden.below != 0)
-    {
-        return None;
-    }
-    let (shown, line) = (reading.draft.as_deref()?, reading.line.as_ref()?);
-    if is_paste_placeholder(paste, shown) {
-        return None;
-    }
-    let last = shown.lines().last()?;
-    let last_row = line.row + shown.lines().count() - 1;
-    let width = if last_row == line.row {
-        line.cells.len()
-    } else if last.is_ascii() {
-        last.len()
-    } else {
-        return None;
-    };
-    let (column, row) = line.cursor;
-    if row != last_row || column < line.start + width {
-        return None;
-    }
-    Some(paste.backspace_count(shown) + column - line.start - width)
-}
-
 /// For recovery, whether the visible draft shows the old typed prefix followed by the CLI's
 /// placeholder for the separately pasted text.
 pub fn is_legacy_split_paste(paste: &PasteRule, draft: &str, prefix: &str, pasted: &str) -> bool {
@@ -419,13 +592,15 @@ pub fn is_legacy_split_paste(paste: &PasteRule, draft: &str, prefix: &str, paste
 }
 
 /// Whether a complete recovered box shows the original paste in a layout the rule recognizes.
-pub fn is_own_recovered_draft(
+pub fn is_own_recovered_draft<'a>(
     paste: &PasteRule,
     draft: &str,
-    text: &str,
+    text: impl Into<Pasted<'a>>,
     hidden: Option<HiddenRows>,
 ) -> bool {
-    is_own_draft(paste, draft, text, hidden)
+    let pasted = text.into();
+    let text = pasted.text;
+    is_own_draft(paste, draft, pasted, hidden)
         || (hidden.is_none()
             && paste.legacy_split_prefixes.iter().any(|prefix| {
                 text.strip_prefix(prefix)
@@ -437,6 +612,14 @@ pub fn is_own_recovered_draft(
 pub fn is_own_paste_tail(shown: &str, text: &str) -> bool {
     let shown = without_space(shown);
     !shown.is_empty() && without_space(text).ends_with(&shown)
+}
+
+/// MSG-34. Whether the rows `shown` end `text` in one place only: no earlier part of it ends the
+/// same way.
+pub fn is_only_paste_end(shown: &str, text: &str) -> bool {
+    let shown = without_space(shown);
+    let text = without_space(text);
+    !shown.is_empty() && text.find(&shown) == text.len().checked_sub(shown.len())
 }
 
 /// Whether `draft` is still `seen`, the draft an earlier reading took for the paste of `text`: the
@@ -454,7 +637,7 @@ pub fn shows_whole(draft: &str, text: &str, hidden: Option<HiddenRows>) -> bool 
 }
 
 /// Whether a literal draft could still be a prefix of the paste. Wrapped whitespace can be
-/// absent, and a code-point editor can erase a combining mark while leaving its base character.
+/// absent, and a combining mark can be gone while its base character stays.
 pub fn could_be_paste_prefix(paste: &str, shown: &str) -> bool {
     let visible = |ch: &char| !ch.is_whitespace();
     let mut original = paste.chars().filter(visible);
@@ -667,11 +850,7 @@ fn draws_amid_text(placeholder: &PastePlaceholder, shown: &str, text: &str) -> b
         return false;
     };
     let shown = canonical_text(shown);
-    let marks: Vec<(Range<usize>, usize)> = placeholder
-        .among_text()
-        .captures_iter(&shown)
-        .filter_map(|found| Some((found.get(0)?.range(), found.get(1)?.as_str().parse().ok()?)))
-        .collect();
+    let marks = marks_of(placeholder, &shown);
     let text: Vec<char> = text.replace("\r\n", "\n").chars().collect();
     !marks.is_empty() && shows_runs(&shown, &marks, 0, &text, 0, weight)
 }
@@ -702,7 +881,9 @@ fn shows_runs(
     };
     loop {
         if let Some(end) = run_end(text, at, *size, weight)
-            && shows_runs(shown, rest, span.end, text, end, weight)
+            && (shows_runs(shown, rest, span.end, text, end, weight)
+                || (text.get(end) == Some(&SPLIT_SELECTOR)
+                    && shows_runs(shown, rest, span.end, text, end + 1, weight)))
         {
             return true;
         }
@@ -726,6 +907,13 @@ fn run_end(text: &[char], start: usize, size: usize, weight: fn(char) -> usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn console(text: &str) -> Pasted<'_> {
+        Pasted {
+            text,
+            windows: true,
+        }
+    }
 
     fn rule(name: &str) -> &'static PasteRule {
         &crate::find(name).unwrap().unwrap().paste
@@ -916,81 +1104,29 @@ mod tests {
         let code_point: PasteRule =
             serde_json::from_str(r#"{"backspace_unit":"code_point"}"#).unwrap();
         let unknown = PasteRule::default();
-        let decomposed = "helloe\u{301}!";
-        assert_eq!(pi.backspace_count(decomposed), 7);
         assert_eq!(pi.after_backspace("e\u{301}"), Some(""));
         assert_eq!(code_point.after_backspace("e\u{301}"), Some("e"));
         assert_eq!(unknown.after_backspace("e\u{301}"), None);
         assert_eq!(unknown.after_backspace("x"), Some(""));
-        assert_eq!(
-            pi.remaining_cleanup(decomposed, 2, |text| text == "hello"),
-            Some(5)
-        );
-        assert_eq!(
-            pi.remaining_cleanup(decomposed, 2, |text| text == "helloe"),
-            None
-        );
-        assert_eq!(code_point.backspace_count(decomposed), 8);
-        assert_eq!(
-            code_point.remaining_cleanup(decomposed, 2, |text| text == "helloe"),
-            Some(6)
-        );
-        assert_eq!(unknown.backspace_count(decomposed), 7);
-        assert_eq!(
-            unknown.remaining_cleanup(decomposed, 2, |text| text == "hello"),
-            Some(5)
-        );
-        assert_eq!(
-            unknown.remaining_cleanup(decomposed, 2, |text| text == "helloe"),
-            Some(6)
-        );
-        assert_eq!(unknown.backspace_count("hello\u{e9}!"), 7);
-        assert_eq!(
-            unknown.remaining_cleanup("hello\u{e9}!?", 8, |text| text == "h"),
-            Some(1)
-        );
-        assert_eq!(
-            unknown.remaining_cleanup("hello\u{e9}!?", 8, |text| text == "he"),
-            None
-        );
     }
 
     #[test]
     fn the_managed_editors_use_their_observed_backspace_boundaries() {
         let plain = "q\u{301}!";
         let thai = "\u{e01}\u{e48}!";
-        for (cli, unit, thai_keys) in [
-            ("agy", BackspaceUnit::Grapheme, 2),
-            ("claude", BackspaceUnit::Grapheme, 2),
-            ("codex", BackspaceUnit::LegacyGrapheme, 3),
-            ("muse", BackspaceUnit::Grapheme, 2),
-            ("opencode", BackspaceUnit::Grapheme, 2),
-            ("pi", BackspaceUnit::Grapheme, 2),
+        for (cli, unit, thai_left) in [
+            ("agy", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("claude", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("codex", BackspaceUnit::LegacyGrapheme, "\u{e01}\u{e48}"),
+            ("muse", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("opencode", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("pi", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
         ] {
             let paste = rule(cli);
             assert_eq!(paste.backspace_unit, Some(unit), "{cli}");
-            assert_eq!(paste.backspace_count(plain), 2, "{cli}");
-            assert_eq!(paste.backspace_count(thai), thai_keys, "{cli}");
-            assert_eq!(
-                paste.remaining_cleanup(thai, 2, |text| text == "\u{e01}"),
-                (thai_keys > 2).then_some(1),
-                "{cli}"
-            );
+            assert_eq!(paste.after_backspace(plain), Some("q\u{301}"), "{cli}");
+            assert_eq!(paste.after_backspace(thai), Some(thai_left), "{cli}");
         }
-        assert!(rule("fake").rechecks_cleanup());
-    }
-
-    #[test]
-    fn codex_finds_a_partial_cleanup_boundary_in_a_full_length_draft() {
-        let codex = rule("codex");
-        let text = format!("paste: {}\u{e01}\u{e48}!", "🇺🇸".repeat(3995));
-        facade_base::model::message::check_message_text(&text).unwrap();
-        assert_eq!(codex.backspace_count(&text), 4005);
-        let expected = format!("paste: {}", "🇺🇸".repeat(1998));
-        assert_eq!(
-            codex.remaining_cleanup(&text, 2000, |shown| shown == expected),
-            Some(2005)
-        );
     }
 
     #[test]
@@ -1318,6 +1454,79 @@ mod tests {
         }
     }
 
+    /// MSG-34: the one U+FE0F right after a placeholder's run need not show, read forwards over a
+    /// whole draft and backwards over a scrolled one. Nothing else may be missing.
+    #[test]
+    fn msg_34_a_selector_a_fold_split_from_its_emoji_need_not_show() {
+        let rule = crate::find("codex").unwrap().unwrap();
+        let codex = &rule.paste;
+        let above = Some(HiddenRows { above: 1, below: 0 });
+        let (first, rest) = ("alpha beta \u{2708}", "gamma delta");
+        let text = format!("{first}\u{fe0f}\n\n{rest}");
+        let folded = |count: usize| format!("[Pasted Content {count} chars]");
+        let run = first.chars().count();
+        // The run ends before the selector, and typed text or another placeholder follows.
+        let typed = format!("{}\n\n{rest}", folded(run));
+        assert!(shows_paste_placeholder(codex, &typed, &text));
+        let two = format!("{}\n\n{}", folded(run), folded(rest.len()));
+        assert!(shows_paste_placeholder(codex, &two, &text));
+        // A run one character short of the emoji leaves more than the selector out, and no glyph
+        // after the selector may be missing.
+        for wrong in [
+            format!("{}\n\n{rest}", folded(run - 1)),
+            format!("{}\n\n{}", folded(run), &rest[1..]),
+        ] {
+            assert!(!shows_paste_placeholder(codex, &wrong, &text), "{wrong:?}");
+        }
+        // Scrolled, the draft starts inside the message and reads backwards to the same selector.
+        let long = format!("start of the message.{text}");
+        let scrolled = format!("message.{typed}");
+        assert!(shows_folded_end(codex, &scrolled, long.as_str(), above));
+        let short = format!("message.{}\n\n{rest}", folded(run - 1));
+        assert!(!shows_folded_end(codex, &short, long.as_str(), above));
+    }
+
+    /// MSG-34: a message can end in an emoji and its U+FE0F, and the fold of its last run can stop
+    /// at the emoji. The selector then shows nowhere, with nothing after it.
+    #[test]
+    fn msg_34_a_selector_split_off_at_the_very_end_still_ends_the_paste() {
+        let codex = &crate::find("codex").unwrap().unwrap().paste;
+        let above = Some(HiddenRows { above: 1, below: 0 });
+        let run = "alpha beta \u{2601}";
+        let folded = format!("message.[Pasted Content {} chars]", run.chars().count());
+        for end in ["\u{fe0f}", "\u{fe0f} "] {
+            let text = format!("start of the message.{run}{end}");
+            assert!(
+                shows_folded_end(codex, &folded, text.as_str(), above),
+                "{end:?}"
+            );
+        }
+        // More after the selector is not shown, so the draft does not end the message.
+        let more = format!("start of the message.{run}\u{fe0f} and more");
+        assert!(!shows_folded_end(codex, &folded, more.as_str(), above));
+    }
+
+    /// MSG-55: the input's top edge can cut the marker a long draft begins with, also where the
+    /// glyphs read from its end start inside what is left of that marker.
+    #[test]
+    fn msg_55_a_cut_marker_hides_no_progress_where_the_read_tail_starts_inside_it() {
+        let codex = &crate::find("codex").unwrap().unwrap().paste;
+        let text = format!("{}bravo charlie delta echo", "a".repeat(3633));
+        for typed in [
+            "bravo charlie",
+            "bravo charlie delta",
+            "bravo charlie delta echo",
+        ] {
+            let draft = format!("Content 3633 chars]{typed}");
+            let through = text.find(typed).unwrap() + typed.len();
+            assert_eq!(
+                shown_through(codex, &draft, &text, true),
+                Some(through),
+                "{typed}"
+            );
+        }
+    }
+
     /// MSG-34. Codex folds each run of keys it takes at once into `[Pasted Content N chars]` and
     /// shows the rest as typed, so a message typed with pauses shows its start, a placeholder, and
     /// perhaps typed text and another placeholder. Each number must count its run exactly.
@@ -1441,5 +1650,33 @@ mod tests {
             &format!("📨{}", marker(rest.len())),
             &tabbed
         ));
+    }
+
+    /// MSG-34: a scrolled draft ignores whitespace, so the fold after a blank line draws as a fold
+    /// two characters earlier would. On a Windows console the blank row tells them apart.
+    #[test]
+    fn msg_34_a_blank_row_above_a_placeholder_tells_the_end_from_an_earlier_point() {
+        let codex = rule("codex");
+        let run = "x".repeat(20);
+        let marker = "[Pasted Content 20 chars]";
+        let above = Some(HiddenRows { above: 1, below: 0 });
+        let text = format!("start of it, the last line.\n\n{run}");
+        let draft = format!("the last line.\n\n{marker}");
+        assert!(shows_folded_end(codex, &draft, console(&text), above));
+        assert!(!shows_folded_end(codex, &draft, &text, above));
+        // Without a blank row, with more of them than the text has, or with one line break only.
+        for rows in ["\n", "\n\n\n"] {
+            let draft = format!("the last line.{rows}{marker}");
+            assert!(
+                !shows_folded_end(codex, &draft, console(&text), above),
+                "{rows:?}"
+            );
+        }
+        let text = format!("start of it, the last line.\n{run}");
+        assert!(!shows_folded_end(codex, &draft, console(&text), above));
+        // The blank row stands above the first placeholder as well, and typed text follows.
+        let text = format!("start of it, the last line.\n\n{run}and the end");
+        let draft = format!("the last line.\n\n{marker}and the end");
+        assert!(shows_folded_end(codex, &draft, console(&text), above));
     }
 }

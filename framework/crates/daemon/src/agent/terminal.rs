@@ -58,8 +58,6 @@ pub(super) struct DeliveryInput<'a> {
     pub deadline: Instant,
     pub pastes: bool,
     pub protects_draft: bool,
-    /// Whether the rest of this input belongs to the same terminal frame.
-    pub framed: bool,
 }
 
 pub(super) enum CheckedInput<'a> {
@@ -69,42 +67,6 @@ pub(super) enum CheckedInput<'a> {
         deadline: Instant,
         read_through: &'a mut Option<u64>,
     },
-}
-
-pub(super) enum WriteFenceAction {
-    Prepare {
-        offset: u64,
-        count: usize,
-        erase: bool,
-    },
-    CancelUnissuedErase,
-}
-
-/// A candidate erase can be refused by the final write check, or lose a select to terminal output
-/// before the system takes anything. Only a fence actually recorded by this attempt is revocable.
-struct EraseFence<'a, F: FnMut(WriteFenceAction) -> io::Result<bool>> {
-    update: F,
-    issued: &'a OnceLock<Option<usize>>,
-    recorded: bool,
-}
-
-impl<F: FnMut(WriteFenceAction) -> io::Result<bool>> EraseFence<'_, F> {
-    fn prepare(&mut self, offset: u64, count: usize, erase: bool) -> io::Result<()> {
-        self.recorded = (self.update)(WriteFenceAction::Prepare {
-            offset,
-            count,
-            erase,
-        })?;
-        Ok(())
-    }
-}
-
-impl<F: FnMut(WriteFenceAction) -> io::Result<bool>> Drop for EraseFence<'_, F> {
-    fn drop(&mut self) {
-        if self.recorded && self.issued.get().is_none() {
-            let _ = (self.update)(WriteFenceAction::CancelUnissuedErase);
-        }
-    }
 }
 
 enum DeliveryEvent {
@@ -180,7 +142,6 @@ pub(crate) struct Terminal {
     /// The bytes at the head of `input` that a write under way was given: the terminal may still
     /// take them, so they stay at the head until a write returns.
     writing: usize,
-    writing_erase: bool,
     /// Position in the input queue, including a probe key retired without a write.
     sent: u64,
     #[cfg(test)]
@@ -195,7 +156,6 @@ pub(crate) struct Terminal {
     paste_end: Option<u64>,
     probe: Option<ProbeWrite>,
     probe_erase: Option<ProbeErase>,
-    cleanup: Option<OutputBoundary>,
     draft_edit: Option<OutputBoundary>,
     partial_draft_edit: Option<OutputBoundary>,
     composer_edit: Option<OutputBoundary>,
@@ -213,7 +173,6 @@ impl Terminal {
             master: None,
             input: VecDeque::new(),
             writing: 0,
-            writing_erase: false,
             sent: 0,
             #[cfg(test)]
             written: 0,
@@ -226,7 +185,6 @@ impl Terminal {
             paste_end: None,
             probe: None,
             probe_erase: None,
-            cleanup: None,
             draft_edit: None,
             partial_draft_edit: None,
             composer_edit: None,
@@ -251,7 +209,6 @@ impl Terminal {
         self.paste_end = None;
         self.probe = None;
         self.probe_erase = None;
-        self.cleanup = None;
         self.delivery_write = None;
         self.clear_draft_edits();
         self.composer_edit = None;
@@ -272,7 +229,6 @@ impl Terminal {
     fn close_io(&mut self) {
         self.master = None;
         self.writing = 0;
-        self.writing_erase = false;
         self.input = VecDeque::new();
         self.buffer = Vec::new();
         self.received = 0;
@@ -286,9 +242,8 @@ impl Terminal {
         &mut self,
         wait: TerminalWait,
         delivery: Option<DeliveryInput<'_>>,
-        fence: impl FnMut(WriteFenceAction) -> io::Result<bool>,
     ) -> TerminalEvent {
-        self.ready_with_input(wait, delivery.map(CheckedInput::Delivery), fence)
+        self.ready_with_input(wait, delivery.map(CheckedInput::Delivery))
             .await
     }
 
@@ -297,30 +252,17 @@ impl Terminal {
         &mut self,
         wait: TerminalWait,
         input: Option<CheckedInput<'_>>,
-        mut fence: impl FnMut(WriteFenceAction) -> io::Result<bool>,
     ) -> TerminalEvent {
         if let Some(input) = input
             && matches!(wait, TerminalWait::ReadAndWrite)
             && self.input.is_empty()
         {
-            return self.ready_checked_input(input, fence).await;
+            return self.ready_checked_input(input).await;
         }
-        self.ready(wait, |offset, count| {
-            fence(WriteFenceAction::Prepare {
-                offset,
-                count,
-                erase: false,
-            })
-            .is_ok()
-        })
-        .await
+        self.ready(wait).await
     }
 
-    async fn ready_checked_input(
-        &mut self,
-        input: CheckedInput<'_>,
-        fence: impl FnMut(WriteFenceAction) -> io::Result<bool>,
-    ) -> TerminalEvent {
+    async fn ready_checked_input(&mut self, input: CheckedInput<'_>) -> TerminalEvent {
         let (delivery, tool_start) = match input {
             CheckedInput::Delivery(delivery) => (delivery, false),
             CheckedInput::ToolStart {
@@ -338,7 +280,6 @@ impl Terminal {
                         deadline,
                         pastes: false,
                         protects_draft: false,
-                        framed: true,
                     },
                     true,
                 )
@@ -360,19 +301,11 @@ impl Terminal {
         let check = WriteCheck {
             defer_for_output: tool_start
                 || delivery.read_through.is_none()
-                || (delivery.protects_draft && !delivery.pastes && delivery.framed),
+                || (delivery.protects_draft && !delivery.pastes),
             deadline: Some(delivery.deadline.into_std()),
             issued: &issued,
         };
-        let mut fence = EraseFence {
-            update: fence,
-            issued: &issued,
-            recorded: false,
-        };
         let write = async {
-            if let Err(error) = fence.prepare(self.sent, head.len(), !delivery.framed) {
-                return DeliveryEvent::Written(Err(error));
-            }
             let mut write = std::pin::pin!(master.write_checked(head, check));
             poll_fn(|cx| match write.as_mut().poll(cx) {
                 Poll::Ready(result) => Poll::Ready(DeliveryEvent::Written(result)),
@@ -386,7 +319,6 @@ impl Terminal {
             event = write => event,
             event = master.read(&mut self.buffer) => DeliveryEvent::Read(event),
         };
-        drop(fence);
         match event {
             DeliveryEvent::Issued => {
                 if !tool_start {
@@ -396,13 +328,8 @@ impl Terminal {
                         issued.get().copied().flatten(),
                     );
                 }
-                self.input.extend(if delivery.framed {
-                    delivery.bytes
-                } else {
-                    head
-                });
+                self.input.extend(delivery.bytes);
                 self.writing = head.len();
-                self.writing_erase = !delivery.framed;
                 if tool_start {
                     TerminalEvent::ToolWriteIssued {
                         offset: self.sent,
@@ -420,9 +347,7 @@ impl Terminal {
                     self.mark_delivery_write(&delivery, n, issued.get().copied().flatten());
                 }
                 let offset = self.sent;
-                if delivery.framed {
-                    self.input.extend(&delivery.bytes[n..]);
-                }
+                self.input.extend(&delivery.bytes[n..]);
                 self.sent += n as u64;
                 #[cfg(test)]
                 {
@@ -488,24 +413,14 @@ impl Terminal {
         } else {
             self.observe_delivery_write(first);
         }
-        if delivery.framed {
-            // The paste, reveal or submission can gain a guard after its write has started.
-            self.watch_original_draft(self.sent + delivery.bytes.len() as u64);
-        } else {
-            self.clear_original_draft();
-            self.observe_cleanup_through(first);
-        }
+        // The paste, reveal or submission can gain a guard after its write has started.
+        self.watch_original_draft(self.sent + delivery.bytes.len() as u64);
         self.mark_output(self.sent + written as u64, before);
     }
 
     /// Waits until output can be read (only with `ReadAndWrite`) or queued input can be written, and does one of them.
-    /// Pending forever with nothing to do. Safe to cancel in `select!`. The write fence can
-    /// persist cleanup progress before the terminal issues any bytes.
-    pub(crate) async fn ready(
-        &mut self,
-        wait: TerminalWait,
-        mut before_write: impl FnMut(u64, usize) -> bool,
-    ) -> TerminalEvent {
+    /// Pending forever with nothing to do. Safe to cancel in `select!`.
+    pub(crate) async fn ready(&mut self, wait: TerminalWait) -> TerminalEvent {
         let read = matches!(wait, TerminalWait::ReadAndWrite);
         loop {
             let read_size = self.read_limit();
@@ -537,16 +452,7 @@ impl Terminal {
                 .output_boundaries()
                 .any(|boundary| boundary.in_write(self.sent, end));
             let started = OnceLock::new();
-            let offset = self.sent;
             let write = async {
-                if !guarded && !before_write(offset, head.len()) {
-                    return IoReady::Written(
-                        Err(io::Error::other(
-                            "could not save paste cleanup before writing",
-                        )),
-                        None,
-                    );
-                }
                 let mut writing = std::pin::pin!(async {
                     if guarded {
                         master
@@ -591,12 +497,8 @@ impl Terminal {
                     self.mark_output(end, prefix);
                 }
                 IoReady::Written(result, prefix) => {
-                    let offered = std::mem::take(&mut self.writing);
-                    let writing_erase = std::mem::take(&mut self.writing_erase);
+                    self.writing = 0;
                     let n = match result {
-                        Ok(Some(0)) if writing_erase => {
-                            return TerminalEvent::WriteFailed(io::ErrorKind::WriteZero.into());
-                        }
                         Ok(Some(n)) => n,
                         Ok(None) => {
                             return self.probe_needs_check(probe_key.expect("a guarded probe key"));
@@ -620,7 +522,6 @@ impl Terminal {
                     for boundary in self
                         .paste
                         .iter_mut()
-                        .chain(&mut self.cleanup)
                         .chain(&mut self.draft_edit)
                         .chain(&mut self.partial_draft_edit)
                         .chain(&mut self.composer_edit)
@@ -643,8 +544,7 @@ impl Terminal {
                             boundary.before = None;
                         }
                     }
-                    // The unaccepted tail of an independent erase remains with Typist.
-                    self.input.drain(..if writing_erase { offered } else { n });
+                    self.input.drain(..n);
                     self.sent = written;
                     if erasing && n > 0 {
                         self.probe_erase = None;
@@ -780,7 +680,6 @@ impl Terminal {
         self.paste
             .iter()
             .chain(self.probe.iter().map(|probe| &probe.boundary))
-            .chain(&self.cleanup)
             .chain(self.draft_edit.iter())
             .chain(self.partial_draft_edit.iter())
             .chain(&self.composer_edit)
@@ -798,10 +697,10 @@ impl Terminal {
 
     fn mark_output(&mut self, end: u64, prefix: Option<usize>) {
         let before = prefix.map(|n| self.output_read + n as u64);
-        for boundary in self.paste.iter_mut().chain(&mut self.cleanup) {
-            if boundary.in_write(self.sent, end) {
-                boundary.before = before;
-            }
+        if let Some(boundary) = &mut self.paste
+            && boundary.in_write(self.sent, end)
+        {
+            boundary.before = before;
         }
         if let Some(probe) = &mut self.probe
             && probe.boundary.in_write(self.sent, end)
@@ -1002,7 +901,6 @@ impl Terminal {
         self.paste_end = None;
         self.probe = None;
         self.probe_erase = None;
-        self.cleanup = None;
         self.delivery_write = None;
         self.clear_draft_edits();
         self.composer_edit = None;
@@ -1013,18 +911,6 @@ impl Terminal {
     /// Bytes queued and not yet written.
     pub(crate) fn queued(&self) -> usize {
         self.input.len()
-    }
-
-    pub(super) fn erasure_under_way(&self) -> bool {
-        self.writing_erase
-    }
-
-    pub(super) fn issued_length(&self, offset: u64, wrote: bool) -> usize {
-        if wrote {
-            (self.sent - offset) as usize
-        } else {
-            self.writing
-        }
     }
 
     /// Whether this read belongs to bytes already waiting when the last automatic write began.
@@ -1116,35 +1002,6 @@ impl Terminal {
     pub(super) fn read_starts_at_probe(&self) -> bool {
         self.probe.as_ref().and_then(|probe| probe.boundary.before)
             == Some(self.output_read_start())
-    }
-
-    /// Watches the output boundary of the write that finishes a batch of Backspaces.
-    pub(crate) fn observe_cleanup_through(&mut self, through: u64) {
-        debug_assert!(through > self.sent);
-        self.cleanup = Some(OutputBoundary {
-            input: through,
-            before: None,
-        });
-    }
-
-    pub(crate) fn stop_observing_cleanup(&mut self) {
-        self.cleanup = None;
-    }
-
-    /// Whether an issued cleanup has actually been followed by readable output.
-    pub(crate) fn cleanup_output_seen(&self) -> bool {
-        self.cleanup.as_ref().is_none_or(|boundary| {
-            boundary
-                .before
-                .is_some_and(|before| self.output_read > before)
-        })
-    }
-
-    /// The screen can begin collecting fresh paint with this part of the stream.
-    pub(crate) fn read_starts_at_cleanup(&self) -> bool {
-        self.cleanup
-            .as_ref()
-            .is_some_and(|boundary| boundary.before == Some(self.output_read_start()))
     }
 
     /// Establish an output boundary when the write that includes the pending Enter is issued.
@@ -1536,7 +1393,7 @@ mod tests {
 
     /// The terminal's next event, or a failure after 10 seconds.
     async fn next(terminal: &mut Terminal) -> TerminalEvent {
-        let event = terminal.ready(TerminalWait::ReadAndWrite, |_, _| true);
+        let event = terminal.ready(TerminalWait::ReadAndWrite);
         tokio::time::timeout(Duration::from_secs(10), event)
             .await
             .expect("an event")
@@ -1587,56 +1444,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unissued_erase_tail_is_absent_when_the_actor_withdraws_its_intent() {
-        let (mut terminal, mut cli) = opened();
-        let bytes = vec![b'\x7f'; MAX_WRITE_BYTES + 1];
-        let mut read_through = None;
-        let event = tokio::time::timeout(
-            Duration::from_secs(5),
-            terminal.ready_with_delivery(
-                TerminalWait::ReadAndWrite,
-                Some(DeliveryInput {
-                    bytes: &bytes,
-                    read_through: &mut read_through,
-                    deadline: Instant::now() + Duration::from_secs(5),
-                    pastes: false,
-                    protects_draft: false,
-                    framed: false,
-                }),
-                |_| Ok(false),
-            ),
-        )
-        .await
-        .expect("the first chunk reached the system");
-        let TerminalEvent::DeliveryIssued { offset: 0, wrote } = event else {
-            panic!("the terminal only starts the first chunk");
-        };
-        assert_eq!(terminal.queued(), if wrote { 0 } else { MAX_WRITE_BYTES });
-        let accepted = if wrote {
-            terminal.written() as usize
-        } else {
-            MAX_WRITE_BYTES
-        };
-        let mut read = vec![0; accepted];
-        let mut filled = 0;
-        while filled < read.len() {
-            filled += cli.read_input(&mut read[filled..]).unwrap();
-        }
-        assert_eq!(&read, &bytes[..accepted]);
-        if !wrote {
-            assert!(matches!(next(&mut terminal).await, TerminalEvent::Wrote));
-        }
-        cli.write_output(b"blocked").unwrap();
-        assert!(matches!(
-            terminal
-                .ready_with_delivery(TerminalWait::ReadAndWrite, None, |_| Ok(false))
-                .await,
-            TerminalEvent::Read
-        ));
-        assert_eq!(terminal.written(), accepted as u64);
-    }
-
-    #[tokio::test]
     async fn a_delivery_reads_the_whole_ready_prefix_before_admitting_a_write() {
         let (mut terminal, mut cli) = opened();
         let ready = b"frame\x1b]7501;state=blocked:kind=question\x07";
@@ -1653,7 +1460,6 @@ mod tests {
             deadline: Instant::now() + Duration::from_secs(5),
             pastes: false,
             protects_draft: false,
-            framed: true,
         };
         assert!(matches!(
             terminal
@@ -1662,8 +1468,7 @@ mod tests {
                     Some(DeliveryInput {
                         read_through: &mut *delivery.read_through,
                         ..delivery
-                    }),
-                    |_| Ok(false)
+                    })
                 )
                 .await,
             TerminalEvent::Read
@@ -1674,7 +1479,7 @@ mod tests {
         cli.write_output(b"later frames").unwrap();
         assert!(matches!(
             terminal
-                .ready_with_delivery(TerminalWait::ReadAndWrite, Some(delivery), |_| Ok(false))
+                .ready_with_delivery(TerminalWait::ReadAndWrite, Some(delivery))
                 .await,
             TerminalEvent::Read
         ));
@@ -1692,7 +1497,6 @@ mod tests {
             deadline: Instant::now() + Duration::from_secs(5),
             pastes: true,
             protects_draft: true,
-            framed: true,
         };
         terminal.mark_delivery_write(&delivery, 1, Some(2));
         terminal.sent = 1;
@@ -1743,7 +1547,7 @@ mod tests {
         let (mut terminal, mut cli) = opened();
         let waits = tokio::time::timeout(
             Duration::from_millis(10),
-            terminal.ready(TerminalWait::ReadAndWrite, |_, _| true),
+            terminal.ready(TerminalWait::ReadAndWrite),
         );
         assert!(waits.await.is_err(), "arm a read before the earlier output");
         let earlier = b"earlier output";
@@ -1768,55 +1572,6 @@ mod tests {
         assert!(!terminal.output_precedes_submission());
     }
 
-    #[tokio::test]
-    async fn an_earlier_queued_redraw_does_not_follow_the_cleanup_write() {
-        let (mut terminal, mut cli) = opened();
-        terminal.push_probe_erase(b'\x7f');
-        terminal.cancel_probe_key(ProbeKey::Backspace);
-        assert_eq!(terminal.input_through(), 1);
-        assert_eq!(terminal.written(), 0);
-        let armed = tokio::time::timeout(
-            Duration::from_millis(10),
-            terminal.ready(TerminalWait::ReadAndWrite, |_, _| true),
-        );
-        assert!(armed.await.is_err());
-        let earlier = b"earlier redraw";
-        let newer = b"new redraw";
-        cli.write_output(earlier).unwrap();
-        terminal.wait_for_queued_output(earlier.len()).await;
-        terminal.push(b"\x7f");
-        terminal.observe_cleanup_through(2);
-        let mut fence = None;
-        let event = tokio::time::timeout(
-            Duration::from_secs(5),
-            terminal.ready(TerminalWait::WriteOnly, |offset, count| {
-                fence = Some((offset, count));
-                true
-            }),
-        )
-        .await
-        .expect("the cleanup key reaches the terminal");
-        assert!(matches!(event, TerminalEvent::Wrote));
-        assert_eq!(fence, Some((1, 1)));
-        assert_eq!(terminal.input_through(), 2);
-        assert_eq!(terminal.written(), 1);
-        assert!(!terminal.cleanup_output_seen());
-
-        cli.write_output(newer).unwrap();
-        terminal
-            .wait_for_queued_output(earlier.len() + newer.len())
-            .await;
-        assert!(matches!(next(&mut terminal).await, TerminalEvent::Read));
-        assert_eq!(terminal.output(), earlier);
-        assert!(!terminal.cleanup_output_seen());
-        assert!(!terminal.read_starts_at_cleanup());
-
-        assert!(matches!(next(&mut terminal).await, TerminalEvent::Read));
-        assert_eq!(terminal.output(), newer);
-        assert!(terminal.cleanup_output_seen());
-        assert!(terminal.read_starts_at_cleanup());
-    }
-
     /// Issues a tracked Enter in a full pipe, drains it, and leaves the CLI's reply waiting.
     #[cfg(windows)]
     async fn pending_enter() -> (Terminal, TestCli) {
@@ -1829,7 +1584,7 @@ mod tests {
         terminal.observe_output_after(input.len() as u64);
         let waiting = tokio::time::timeout(
             Duration::from_millis(20),
-            terminal.ready(TerminalWait::WriteOnly, |_, _| true),
+            terminal.ready(TerminalWait::WriteOnly),
         );
         assert!(waiting.await.is_err(), "the marked write is pending");
 
@@ -1852,7 +1607,7 @@ mod tests {
         let (mut terminal, _cli) = pending_enter().await;
         let completion = tokio::time::timeout(
             Duration::from_secs(5),
-            terminal.ready(TerminalWait::WriteOnly, |_, _| true),
+            terminal.ready(TerminalWait::WriteOnly),
         )
         .await
         .expect("the CLI took the tracked Enter");
@@ -1893,7 +1648,7 @@ mod tests {
             assert!(matches!(next(&mut terminal).await, TerminalEvent::Wrote));
             let waits = tokio::time::timeout(
                 Duration::from_millis(20),
-                terminal.ready(TerminalWait::ReadAndWrite, |_, _| true),
+                terminal.ready(TerminalWait::ReadAndWrite),
             );
             assert!(waits.await.is_err(), "the second write waits");
             let mut left = 2 * MAX_WRITE_BYTES;

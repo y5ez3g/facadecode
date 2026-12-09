@@ -350,13 +350,17 @@ cleanup and key-rollback facts before one final trust-check Tip (SEC-34). It rec
 current or previous context templates. Other return diagnostics retain their original rendering;
 an older caller still uses its original first-line display.
 
-`remove` deletes the local saved connection and revokes Facade Framework-marked local authorization for the other machine
-with zero SSH. If revocation fails, the local daemon error carries the
-completed route receipt and the Shell retries revocation in its own process using that machine ID
-(SEC-33, SEC-36, DAPI-38). `remove --bidirectional` first uses the saved SSH login to confirm the remote machine ID and
-request reciprocal cleanup. The remote side checks authorization even when a saved return connection is absent.
-Shell performs local cleanup after the remote attempt, reports each side's outcome and returns 1 when it cannot
-confirm both sides. Removal matches authorization to a machine ID so a machine rename does not interfere.
+`remove` hands the person's words to `machine.remove` with the `plain` scope, so the daemon says which machine they
+name, and prints what became of the key on the other
+machine and of the saved connection; it leaves the local key files alone (SEC-36, DAPI-38). The daemon asks the other
+machine through `OverSsh`, which this program hands it when it runs as the daemon: over the saved SSH login it confirms
+the remote machine ID and requests the removal. `remove --bidirectional` uses the `bidirectional` scope, which requests
+reciprocal cleanup there and revokes the other machine's lines here; without a saved login, or for a full ID that no
+machine here has, the daemon cleans up this machine alone (SEC-37). The remote side checks authorization even when a saved return connection is
+absent. Shell reports each side's outcome and returns 1 when it cannot confirm both sides. Removal matches
+authorization to a machine ID so a machine rename does not interfere. Where a two-way add or removal has to edit the
+Windows Administrators file without the rights, Shell runs its hidden `machine authorized-keys` edit through Windows'
+permission prompt (SEC-33, SEC-47).
 
 The hidden `machine serve` validates the first machine hello and its daemon API offer before opening the
 daemon socket. Invalid and incompatible offers receive a structured reply on the original request ID.

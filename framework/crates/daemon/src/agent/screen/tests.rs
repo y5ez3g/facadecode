@@ -204,7 +204,7 @@ mod tests {
     }
 
     fn recover_quietly(dir: &Path, live_size: Option<(u16, u16)>) -> RecoveredScreen {
-        recover(dir, "a1", live_size, &|| {})
+        recover(dir, "a1", live_size, &|| {}, false)
     }
 
     /// The generation numbers left in a folder.
@@ -261,7 +261,7 @@ mod tests {
         // Older checkpoints kept the title in metadata alone.
         let checkpoint = Checkpoint::capture_with_title(&recorder.screen, Some("checkpoint title"));
         write_checkpoint(&dir, 1, &checkpoint).unwrap();
-        let (screen, title) = load(&dir, "a1").unwrap();
+        let (screen, title) = load(&dir, "a1", false).unwrap();
         assert_eq!(title.as_deref(), Some("checkpoint title"));
         let mut viewer = Screen::new(40, 6, SCROLLBACK_ROWS);
         let drawn = viewer.feed(&screen.redraw(false, false));
@@ -297,7 +297,7 @@ mod tests {
             recovered.log.unwrap().recovered_title.as_deref(),
             Some("a title")
         );
-        let (screen, title) = load(&copy, "a1").unwrap();
+        let (screen, title) = load(&copy, "a1", false).unwrap();
         assert_eq!(title.as_deref(), Some("a title"));
         let mut viewer = Screen::new(30, 6, SCROLLBACK_ROWS);
         let drawn = viewer.feed(&screen.redraw(false, false));
@@ -320,7 +320,7 @@ mod tests {
         let Recorder { screen, log } = recorder;
         drop(log);
         let (files, length) = (generations(&dir), log_length(&dir, 1));
-        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {});
+        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {}, false);
         assert_eq!(state(&recovered.screen), state(&screen));
         assert_eq!(
             (generations(&dir), log_length(&dir, 1)),
@@ -381,7 +381,7 @@ mod tests {
             .unwrap()
             .set_len(whole + 3)
             .unwrap();
-        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {});
+        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {}, false);
         assert_eq!(state(&recovered.screen), complete);
         assert_eq!(
             recovered.log.as_ref().map(|log| log.generation),
@@ -393,7 +393,7 @@ mod tests {
         // deletes it, so the published log is not appended to with that log after it.
         copy_dir(&dir, &copy);
         create_log(&copy, 2, true).unwrap();
-        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {});
+        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {}, false);
         assert_eq!(
             recovered.log.as_ref().map(|log| log.generation),
             Some(3),
@@ -405,7 +405,7 @@ mod tests {
         // and the two are folded.
         let _job = recorder.capture();
         recorder.output(b"in the next generation\r\n");
-        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {});
+        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {}, false);
         assert_eq!(state(&recovered.screen), state(&recorder.screen));
         assert_eq!(
             recovered.log.as_ref().map(|log| log.generation),
@@ -1057,7 +1057,7 @@ mod tests {
             }
         }
         let reports = std::cell::Cell::new(0);
-        recover(&dir, "a1", None, &|| reports.set(reports.get() + 1));
+        recover(&dir, "a1", None, &|| reports.set(reports.get() + 1), false);
         assert!(
             reports.get() >= 1,
             "no progress over {logged} bytes of resizes"
@@ -1145,17 +1145,24 @@ mod tests {
         // Generation 2's log fails after its first 8192 bytes, inside the body of its second
         // record.
         let failing = log_path(&dir, 2);
-        let recovered = recover_with(&dir, "a1", None, &|| {}, &|path| {
-            let file = File::open(path)?;
-            Ok(if path == failing {
-                Box::new(FailingAfter {
-                    inner: file,
-                    left: 8192,
-                }) as Box<dyn Read>
-            } else {
-                Box::new(file)
-            })
-        });
+        let recovered = recover_with(
+            &dir,
+            "a1",
+            None,
+            &|| {},
+            &|path| {
+                let file = File::open(path)?;
+                Ok(if path == failing {
+                    Box::new(FailingAfter {
+                        inner: file,
+                        left: 8192,
+                    }) as Box<dyn Read>
+                } else {
+                    Box::new(file)
+                })
+            },
+            false,
+        );
         assert!(
             recovered.screen.text(10).is_empty() && recovered.log.is_none(),
             "a read error is not a damaged record"
@@ -1218,7 +1225,7 @@ mod tests {
         assert!(!log_path(&dir, 2).exists(), "TERM-48: journal setup waits");
         logged.feed(b"SECOND\r\n");
         assert_eq!(
-            load(&dir, "a1").unwrap().0.text(10),
+            load(&dir, "a1", false).unwrap().0.text(10),
             ["FIRST", "SECOND"],
             "TERM-47: the current journal already contains both writes"
         );
@@ -1262,7 +1269,10 @@ mod tests {
             .expect("TERM-48: releasing a slot wakes the quiet screen")
             .unwrap();
         assert_eq!(published_generation(&dir).unwrap(), Some(2));
-        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST", "SECOND"]);
+        assert_eq!(
+            load(&dir, "a1", false).unwrap().0.text(10),
+            ["FIRST", "SECOND"]
+        );
 
         let writing = noisy.checkpoint_waits().0.await;
         noisy.admit_checkpoint(writing);
@@ -1315,7 +1325,10 @@ mod tests {
         let written = logged.checkpoint_written().await;
         logged.finish_checkpoint(written);
         assert_eq!(published_generation(&dir).unwrap(), Some(3));
-        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST", "SECOND"]);
+        assert_eq!(
+            load(&dir, "a1", false).unwrap().0.text(10),
+            ["FIRST", "SECOND"]
+        );
     }
 
     #[tokio::test]
@@ -1340,7 +1353,50 @@ mod tests {
         logged.finish_checkpoint(written);
         assert_eq!(WRITERS.active(), 2);
         assert_eq!(published_generation(&dir).unwrap(), Some(2));
-        assert_eq!(load(&dir, "a1").unwrap().0.text(10), ["FIRST"]);
+        assert_eq!(load(&dir, "a1", false).unwrap().0.text(10), ["FIRST"]);
+    }
+
+    /// TERM-45: a screen for a CLI that draws an emoji with U+FE0F one column wide stays so when it
+    /// is read again from its checkpoint and log, loaded, held with its log or recovered.
+    #[tokio::test]
+    async fn term_45_a_screen_read_from_its_files_keeps_a_selected_emoji_narrow() {
+        static WRITERS: Writers = Writers::new();
+        let (_folder, dir) = temp_dir("narrow-selector");
+        // Where the letter after the emoji stands on each of the first two rows.
+        let columns = |screen: &Screen| {
+            let view = screen.view();
+            [0, 1].map(|row| {
+                let letter = view.rows[row].iter().find(|cell| cell.text() == "x");
+                letter.map(|cell| cell.column)
+            })
+        };
+        let mut logged = LoggedScreen::create(dir.clone(), "a1", 40, 6).await;
+        logged.set_narrow_selector(true);
+        logged.feed("\u{2708}\u{fe0f}x\r\n".as_bytes());
+        logged.log.as_mut().unwrap().output_since_capture = CHECKPOINT_AFTER_BYTES;
+        logged.log.as_mut().unwrap().log_bytes = MAX_LOG_BYTES;
+        logged.checkpoint_with_writers(&WRITERS);
+        let written = logged.checkpoint_written().await;
+        logged.finish_checkpoint(written);
+        // The first row now comes from the checkpoint, and the second from the log after it.
+        logged.feed("\u{2708}\u{fe0f}x".as_bytes());
+        assert_eq!(columns(logged.screen()), [Some(1), Some(1)]);
+
+        for with_log in [false, true] {
+            logged.let_go().await;
+            let held = if with_log {
+                logged.hold_with_log().await
+            } else {
+                logged.hold().await
+            };
+            assert!(held);
+            assert_eq!(columns(logged.screen()), [Some(1), Some(1)], "{with_log}");
+        }
+        logged.let_go().await;
+        let wide = load(&dir, "a1", false).unwrap().0;
+        assert_eq!(columns(&wide), [Some(2), Some(2)]);
+        let recovered = recover(&dir, "a1", None, &|| {}, true);
+        assert_eq!(columns(&recovered.screen), [Some(1), Some(1)]);
     }
 
     #[tokio::test]

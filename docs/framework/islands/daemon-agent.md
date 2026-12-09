@@ -54,18 +54,18 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     Enter can hold later input until the terminal shows where it went.
   - An ordered input sequence enters the typist once. Earlier accepted input runs first. Later calls and raw Attach input wait until the sequence's last write.
   - The person's keys wait for a message from its paste until a complete reading shows the paste has
-    left, and while it is erased. A menu or question of the CLI's own takes the keys immediately.
+    left. A menu or question of the CLI's own takes the keys immediately.
     Before the submission key reaches the terminal, the hold budget is the time to read the paste,
     the settle time and `SLOWEST_DRAW`. Once the submission key reaches the terminal, a hold still
     in effect lasts up to the CLI's `submit_clear_ms`. A rule without this value uses `SLOWEST_DRAW`.
     Held keys go on as far apart as they came, for at most `ESCAPE_DELAY`. Mouse events, focus
     changes, key releases and standalone modifiers do not wait for a message.
   - A current-run `Blocked` report or a completed interaction frame releases the delivery hold
-    on the person's keys and suspends automatic paste, submission, retry and erasure. An active
+    on the person's keys and suspends automatic paste, submission and retry. An active
     report must be withdrawn before a completed ordinary input frame can reopen delivery. The
     frame shows an empty box or the same owned draft. The actor observes reports and frames in
     output order, even when one read contains several of them.
-  - A message's paste, probe, submission key and erasing wait for the person's queued keys, the rest of a paste or escape sequence they started, and what the input has yet to show of their keys in order. Text leaves a draft. Enter or another key that can clear it leaves an empty input. A slow CLI that still shows an earlier line has yet to show the next one. What never shows is waited for until neither a key went in nor the input changed for `SLOWEST_DRAW`.
+  - A message's paste, probe and submission key wait for the person's queued keys, the rest of a paste or escape sequence they started, and what the input has yet to show of their keys in order. Text leaves a draft. Enter or another key that can clear it leaves an empty input. A slow CLI that still shows an earlier line has yet to show the next one. What never shows is waited for until neither a key went in nor the input changed for `SLOWEST_DRAW`.
   - The line last said to the agent takes the draft a person's Enter went over once a complete frame
     after it reads the input empty. Where the rule has a `submission_hint`, that hint in the input
     counts too, except after an Enter sent while a message's paste is or may be in the input: there
@@ -85,7 +85,7 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     as later Enters wait or go on. An incomplete control sequence has a provisional boundary
     until it is classified. A completed terminal report removes that boundary, and any editing
     key that follows it has its own byte position. An unclassified escape sequence in the input box
-    defers probes, automatic submission and cleanup. The actor preserves the sequence's original
+    defers probes and automatic submission. The actor preserves the sequence's original
     input context through later frames, including menus. An active probe keeps arriving keys and
     calls in their original order until it settles. The actor then gives the released keys to
     Person for classification. A confirmed editing key disowns the paste. A completed terminal
@@ -197,8 +197,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   registers the system's delivery range. `ToolWriteIssued` gives the actual offset of a startup
   stroke at system handoff, and `ToolWriteExpired` identifies an unissued stroke that reached
   its deadline. `Wrote` confirms
-  pending writes. Framed input keeps its ordered suffix. Independent
-  erase keys beyond the range accepted by the system return to the typist for admission again.
+  pending writes. A write the system takes in part keeps the rest in order.
 - **Never does:** parse output, decide what input may wait, or select a submission key.
 - **Interface**
   - Lifecycle — `new(Option<PtyMaster>)`, `install(PtyMaster)`, `detach()`,
@@ -216,7 +215,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 - **Owns:** the `Screen`, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
 - **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean screen requests a checkpoint slot in arrival order. It keeps logging while it waits. The released slot wakes the oldest eligible request, and that checkpoint holds the slot from capture through publication. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A retry that confirms a published generation still rotates a full log before taking more output. A quiet agent cancels its queued optional request. The exit barrier closes optional admission before counting the writers already active. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
 - **Never does:** touch the terminal; read CLI rules; know viewers; delete the agent's folder.
-- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` (for the screen it holds and every screen it holds later); reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`. The daemon's lifecycle waits for `screen_writes()` to reach 0 before it exits or a newer build takes over.
+- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` and `set_narrow_selector(bool)` (TERM-45), each for the screen it holds and every screen it holds later; reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`; the first two take how the screen counts columns (TERM-45) from `narrows_selector(rule)` before they replay. The daemon's lifecycle waits for `screen_writes()` to reach 0 before it exits or a newer build takes over.
 - `set_named_colors(&mut self, colors: TerminalColors)` replaces the three named slots, including
   any absent slot, and retains all indexed ANSI slots. Like `set_colors`, it updates the held Screen
   and the sample used when the same Logged Screen opens a Screen again.
@@ -326,8 +325,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   - `DeliveryHandle::begin_paste` records the paste before the typist writes the complete message in one paste.
     Automatic delivery takes its paste brackets from the CLI rule, including after a daemon restart.
     A direct text call follows the screen's bracketed paste mode.
-  - The actor holds a revocable intent for each automatic paste, Kiro's expansion Tab, submission
-    and erase. A native wait or complete interaction frame pauses those writes and releases the
+  - The actor holds a revocable intent for each automatic paste, Kiro's expansion Tab and
+    submission. A native wait or complete interaction frame pauses those writes and releases the
     delivery hold on human keys. A later ordinary composer frame reopens the input after the native
     wait clears.
     Under `answers_ask`, a fresh complete ordinary frame can settle the native question itself.
@@ -390,12 +389,11 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     that scrolls above the viewport can be read from the disclosure's original row. The frame
     must still draw the live input after Tab. An unconfirmed reveal leaves the draft to the
     person. Recovered collapsed pastes retain the existing refusal.
-  - What the typist put into the input box is its own from the paste through submission or cleanup.
+  - What the typist put into the input box is its own from the paste through submission, or until it leaves after a failure.
     No other paste or probe begins meanwhile. After the submission key goes in, the typist keeps
     that ownership until a complete frame reads as an empty input. A menu, question, unread frame
     or cropped draft keeps the paste under the typist's care.
-    Cleanup keeps the last paste number it observed through a menu or an ambiguous row.
-  - Automatic Enter, Tab and erase keys use the terminal's output boundary at write issue. A complete
+  - Automatic Enter and Tab keys use the terminal's output boundary at write issue. A complete
     empty frame after the submission boundary and before any external editing key can confirm
     delivery. Before settling, the actor drains the finite PTY prefix sampled when the empty frame
     is considered. A disconnected peer is read through EOF, with write boundaries retained until
@@ -411,29 +409,16 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   - Repeating the submission key requires the current draft to have been drawn after that key's
     write boundary and still belong to the typist. Where the rule sets `retry_undrawn`, an input the
     CLI has not drawn since that key was issued counts as still showing the same draft. A configured
-    retry interval permits up to three submission keys per live delivery. The deadline can use the
-    same proof to erase an undrawn draft even when the rule has no retry interval (MSG-37).
-    A fully readable changed draft with an established erase range, which still begins as the paste does (MSG-57), can
-    be erased once and pasted
-    again after a complete frame drawn empty after the erase write boundary. Both actions use the
-    original deadline and hold limit.
+    retry interval permits up to three submission keys per live delivery. A draft that changed
+    after the key is left as it is (MSG-57).
   - A native Question report that begins after the paste or submission key reached the terminal,
     or a complete question or menu frame after that write, records `interaction_after_write`
     when it precedes proof of delivery. The receipt says the paste or key may have answered the
     CLI's question and tells the sender to check the terminal.
-  - After its deadline the typist can erase only a draft whose ownership and erase range it can
-    establish. It follows the erase until a complete reading shows that the paste left the input.
-    Short writes leave their unsent keys under the same gate. A key that may edit the draft
-    suspends the tail until a report or fully redrawn menu accounts for it. After withdrawal, a
-    fresh composer frame must show the owned remainder before the tail can pass the gate.
-    Before passing a possible edit, the actor revokes persisted recovery evidence. The next
-    paste's grant commits the revocation and the new paste record together (MSG-10). When the
-    CLI is waiting, the live cleanup stays available for revalidation by later output.
-    A deadline in an unread frame can wait for a complete frame within the existing grace.
-    A receipt is given once, by two `RESPONSE_GRACE` after the deadline, and says what is known then.
-    A later confirmed erase, including one confirmed after a daemon replacement, withdraws
-    ordinary messages whose receipts already reported the full paste and no submission key.
-    The recorded delivery outcome stays available for replay.
+  - At its deadline the delivery is reported and the typist erases nothing; what it typed keeps the
+    input until it leaves (MSG-37). A write with no receipt by then does not keep the sender
+    waiting. Before passing a possible edit, the actor revokes persisted recovery evidence. The next paste's grant commits the
+    revocation and the new paste record together (MSG-10).
   - The start prompt is pasted alone; a paste an earlier daemon began is never typed again.
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
   - With key-records typing, which a CLI without console typing gets on Windows where its rule asks, the whole paste, its brackets and line breaks too, goes as key-down records; keys, Enter among them, go as before (MSG-33).
@@ -451,7 +436,8 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     match at each redraw, and the whole line too unless both rows show a hint the rule names (its
     placeholder or submission hint), as Kiro's working hint counts its seconds. A complete frame where
     the input disappears, changes or becomes an interaction ends that evidence. The Space echo
-    and Backspace restoration still need their own evidence.
+    and Backspace restoration still need their own evidence. After Backspace, a complete redraw
+    of the same input on another row moves the probe's input there the same way.
     When a person dismisses a menu during the run, a fresh complete redraw of an ambiguous
     input row lets the typist use a previous hint verdict or apply the same reversible probe.
     A confirmed hint provides the empty reading. A later complete frame with a draft gives the

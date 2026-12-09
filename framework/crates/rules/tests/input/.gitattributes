@@ -2,3 +2,6 @@
 *.log -text
 omp-19.2.1-*.vt binary
 *-wrapped-message.vt binary
+*-trust-40.vt binary
+codex-windows-folded-end.* binary
+omp-19.1.1-full-last-row-40.* binary

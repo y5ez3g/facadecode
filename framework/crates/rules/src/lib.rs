@@ -37,13 +37,14 @@ pub use compose::{
 };
 pub use formats::shell_word;
 pub use input::{
-    BoxReading, CaretBelow, InputLine, LineCell, PasteDisclosure, PasteDrawing, ProbeVerdict,
-    UnknownCause, canonical_text, could_be_paste_prefix, draft_backspace_count, is_full_draft,
-    is_legacy_split_paste, is_own_draft, is_own_paste_tail, is_own_recovered_draft,
-    is_paste_placeholder, is_same_draft, moved_input, read_box, read_box_after_paint,
+    BoxReading, CaretBelow, InputLine, LineCell, PasteDisclosure, PasteDrawing, Pasted,
+    ProbeVerdict, UnknownCause, canonical_text, could_be_paste_prefix, is_full_draft,
+    is_legacy_split_paste, is_only_paste_end, is_own_draft, is_own_paste_tail,
+    is_own_recovered_draft, is_paste_placeholder, is_same_draft, moved_input, read_box,
     read_box_for_screen, read_box_for_typing, read_box_with_redraw, read_draft, read_input,
-    restored, settle_time, settle_time_with, shape_of, shows_original_text, shows_paste_end,
-    shows_paste_placeholder, shows_whole, space_taken, verdict_of, with_paste_text,
+    restored, settle_time, settle_time_with, shape_of, shows_folded_end, shows_original_text,
+    shows_paste_end, shows_paste_placeholder, shows_whole, space_taken, verdict_of,
+    with_paste_text,
 };
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
@@ -215,6 +216,11 @@ pub struct ConsoleRule {
     /// burst as a line break.
     #[serde(default)]
     burst_end_key: Option<BurstEndKey>,
+    /// The CLI draws an emoji that U+FE0F makes a color emoji as one column wide: it writes the
+    /// emoji and then its second column without moving the cursor. Its screen then also clears a
+    /// character left after such an emoji and keeps a flag's two letters in one cell (TERM-45).
+    #[serde(default)]
+    narrow_selector: bool,
 }
 
 /// A key that types no character, which ends a CLI's paste burst.
@@ -311,6 +317,27 @@ pub fn console_typing(rule: &Rule) -> Option<ConsoleTyping> {
     console_typing_on(rule, SYSTEM == System::Windows)
 }
 
+/// Whether CLIs draw through a Windows console here, which the readings that depend on it take as
+/// an argument, so that a test can give either answer.
+pub fn on_windows() -> bool {
+    SYSTEM == System::Windows
+}
+
+/// Whether the screen of `rule`'s CLI on this system counts columns as the CLI does: U+FE0F
+/// narrow, the cell after such an emoji cleared and a flag in one cell (TERM-45).
+pub fn narrows_selector(rule: &Rule) -> bool {
+    narrows_selector_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`narrows_selector`] as on Windows when `windows`, else as on other systems.
+pub fn narrows_selector_on(rule: &Rule, windows: bool) -> bool {
+    windows
+        && rule
+            .console
+            .as_ref()
+            .is_some_and(|console| console.narrow_selector)
+}
+
 /// [`console_typing`] as on Windows when `windows`, else as on other systems.
 pub fn console_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
     let console = rule.console.as_ref().filter(|_| windows)?;
@@ -388,7 +415,7 @@ pub struct PasteRule {
     #[serde(default)]
     retry_submit_ms: Option<u64>,
     /// The CLI was seen to swallow a submission key without drawing anything: an input it never
-    /// redrew after the key still shows the draft from before it (MSG-36, MSG-37).
+    /// redrew after the key still shows the draft from before it (MSG-36).
     #[serde(default)]
     retry_undrawn: bool,
     /// The CLI can draw the paste in pieces on Windows even without console input settings.

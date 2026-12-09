@@ -68,6 +68,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		facade: deps.pickers.facade,
 		renameMachine: deps.pickers.renameMachine,
 		removeMachine: deps.pickers.removeMachine,
+		notifyWarning: deps.pickers.notifyWarning,
 		hostMachineId,
 		machines: deps.pickers.machines,
 		locations,
