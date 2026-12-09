@@ -14,6 +14,8 @@
 
 ### Changed
 
+- Call the extension **Facade Code: Your Modern Agent Panel** in the editor and the Marketplace.
+  ([#139](https://github.com/y5ez3g/facadecode/pull/139))
 - Explain each `facade.json` setting more clearly when you hover over it.
   ([#137](https://github.com/y5ez3g/facadecode/pull/137))
 - Show what went wrong and what to do next in error messages. ([#134](https://github.com/y5ez3g/facadecode/pull/134))

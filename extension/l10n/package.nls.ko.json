@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code: 최신 멀티 에이전트 패널",
+	"displayName": "Facade Code: 최신 에이전트 패널",
 	"description": "Claude Code, Codex 등의 코딩 에이전트를 파일 옆 터미널에서 실행하세요.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",

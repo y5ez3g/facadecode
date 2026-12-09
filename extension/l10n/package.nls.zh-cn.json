@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code：你的现代化多 Agent 面板",
+	"displayName": "Facade Code：你的现代化 Agent 面板",
 	"description": "在终端中运行 Claude Code、Codex 及其他编程 Agent，与你的文件并排查看。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
