@@ -58,8 +58,6 @@
 	"The \"facade.home\" setting has an invalid path: \"{0}\". Open Settings and enter an absolute path or a path starting with ~/.": "The \"facade.home\" setting has an invalid path: \"{0}\". Open Settings and enter an absolute path or a path starting with ~/.",
 	"Learn More": "Learn More",
 	"Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.": "Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.",
-	"After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.": "After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.",
-	"After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.": "After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.",
 	"the saved workspace information changed while Facade Code was opening this workspace": "the saved workspace information changed while Facade Code was opening this workspace",
 	"the saved workspace information is invalid": "the saved workspace information is invalid",
 	"Facade Code could not start: {0}. Open the Facade Code log for details.": "Facade Code could not start: {0}. Open the Facade Code log for details.",

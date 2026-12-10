@@ -167,7 +167,6 @@ These are all the notifications the extension shows:
 | Agent updates stopped: `Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.` | Error | - | [WIN-20](window.md) |
 | The Facade home changed: `The "facade.home" setting has changed. Select Reload Window to apply it.` | Information | `Reload Window` | [WIN-8](window.md) |
 | The first incompatible upgrade from 0.1.5 introduces the Rust engine once per Facade home. | Information | `Learn More` | [WIN-29](window.md) |
-| A workspace could not restore all its agents during the upgrade. The notification reports the resumed and failed counts. | Information | - | [WIN-29](window.md) |
 | Install 'facade' Command in PATH failed | Error | - | [TAB-42](terminals.md) |
 
 ### Notifications

@@ -95,8 +95,9 @@ accepted against real earlier builds:
   candidate's. `cutover-exited`: the legacy agents ended before the update; the saved Pin comes back once by its exact
   session, the unpinned session is not resumed and nothing is said. `cutover-live`: with the supervisor's registry entry
   removed and a third agent that never named its session, the reload finds the listener, stops all three, confirms
-  their exits, resumes both sessions with the Pin kept and says that one failed. `cutover-uncertain`: the supervisor
-  cannot answer; Facade Framework serves the window, nothing is stopped and the Pin waits. `cutover-two-windows`: two
+  their exits, resumes both sessions with the Pin kept, starts the third again in its folder with its name and shows
+  the introduction once. `cutover-uncertain`: the supervisor cannot answer; Facade Framework serves the window,
+  nothing is stopped and the Pin waits. `cutover-two-windows`: two
   candidate windows of one workspace recover once. `cutover-prior-owner`: a candidate window opens while the 0.1.5
   window still shows the agents, and takes them over. `cutover-separate-workspaces`: two workspaces on one Facade home
   upgrade in turn, the second keeping its processes and their input until it reloads. On a pull request, CI runs the

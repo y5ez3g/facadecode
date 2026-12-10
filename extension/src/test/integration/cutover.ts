@@ -10,7 +10,7 @@
 //                the unpinned session is not resumed, and nothing is said
 //   live         with the supervisor's registry entry removed and a third agent whose CLI never named its session, the reload finds
 //                the released listener, stops all three, confirms their exits, resumes both sessions with the Pin kept, starts the
-//                third again in its folder with its name and says once that all three resumed
+//                third again in its folder with its name and shows the introduction once
 //   uncertain    the legacy supervisor cannot answer: Facade Framework serves the window, nothing is stopped and the Pin stays pending
 //   two-windows  as `live`, with a second candidate window of the same workspace in its own profile: still exactly one recovery
 //   prior-owner  a candidate window of the same workspace opens while the released window still shows its agents: it stops them and
@@ -334,7 +334,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const shown = await Promise.all(wins.map(async win => {
 			const seen = await notices(win).catch((): Notice[] => []);
 			evidence[`notices-${win.role}`] = seen;
-			const updated = seen.filter(notice => notice.message === UPDATED || notice.message.startsWith('After the update, '));
+			const updated = seen.filter(notice => notice.message === UPDATED);
 			return updated.filter((notice, i) => updated.findIndex(each => JSON.stringify(each) === JSON.stringify(notice)) === i);
 		}));
 		return shown.flat();
@@ -344,7 +344,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		await until('the upgrade notification', async () => (await upgradeNotices(wins)).length ? true : undefined, 90_000);
 		await pause(2_000);
 		assert.deepStrictEqual(await upgradeNotices(wins), [{ message: UPDATED, buttons: ['Learn More'] }],
-			'one window says once what the upgrade did, with Learn More');
+			'one window shows the introduction once, with Learn More');
 	};
 	const saidNothing = async (wins: readonly TestWindow[]) => {
 		for (const win of wins) { request(win, 'showlist'); }
@@ -434,7 +434,7 @@ export async function legacyCutover(context: CutoverContext): Promise<void> {
 		const snapshot = journal(facade);
 		assertStoppedRows(workspace, scoped(workspace, snapshot));
 		assertSnapshot(workspace, snapshot);
-		// The agent without a session starts again and counts as resumed (WIN-28)
+		// The home's first upgrade shows the introduction once; the next workspace's shows nothing (WIN-29)
 		if (workspace.role === 'primary') { await said(shown); } else { await saidNothing(shown); }
 		await verifySettings(win);
 		return recovered;

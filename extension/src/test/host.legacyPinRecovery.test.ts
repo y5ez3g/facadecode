@@ -133,7 +133,7 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 		}
 	});
 
-	test('the upgrade starts again each stopped agent without a saved session, with its CLI, folder and name, as resumed, and its introduction\'s Learn More opens facadecode.com\'s upgrade guide (WIN-28, WIN-29)', async () => {
+	test('the upgrade starts again each stopped agent without a saved session, with its CLI, folder and name, logs the one it could not start, and shows its introduction alone, whose Learn More opens facadecode.com\'s upgrade guide (WIN-28, WIN-29)', async () => {
 		const run = (letter: string) => `run-${letter.repeat(32)}`;
 		const f = await supervisor(['a', 'b', 'c', 'd', 'e', 'f'].map(run), undefined, undefined, undefined, {
 			[run('a')]: { sessionId: 'gone-session', name: 'Vapor' },
@@ -182,9 +182,8 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 			assert.deepStrictEqual(started, ['Vapor', 'Magneto', 'Broken'].map(name => ({ cli: 'codex', folder: SESSIONLESS.cwd, name })),
 				'each agent without a saved session starts again with its CLI, in its folder, with its name; the pinned ones restore with their Pin');
 			assert.deepStrictEqual(renamed, ['a8: Drone'], 'the unpinned session gets its saved name after resuming');
-			assert.deepStrictEqual(said, ['Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.',
-				'After the update, 4 agents were resumed and 1 could not be resumed. Open Output and select Facade Code for details.'],
-				'the agents started again count as resumed, and the Pin that held two agents once');
+			assert.deepStrictEqual(said, ['Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.'],
+				'the introduction is the one notification: the agent that could not start again is in the log alone');
 			assert.deepStrictEqual(opened, ['https://facadecode.com/docs/extension/upgrade/'], 'Learn More opens the upgrade guide of facadecode.com');
 			assert.deepStrictEqual(log.filter(line => /^(Started|Could not start|Resumed|Could not resume) legacy/u.test(line)), [
 				`Started legacy agent ${run('a')} again as a1@machine: it had no saved session.`,

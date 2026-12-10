@@ -58,8 +58,6 @@
 	"The \"facade.home\" setting has an invalid path: \"{0}\". Open Settings and enter an absolute path or a path starting with ~/.": "“facade.home” ayarının yolu geçersiz: “{0}”. Ayarları açın ve mutlak bir yol ya da ~/ ile başlayan bir yol girin.",
 	"Learn More": "Daha Fazla Bilgi",
 	"Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.": "Facade Code'un motoru, yüksek performans için Rust ile Facade Framework olarak yeniden yazıldı. 0.1.6'daki yenilikleri görmek için “Daha Fazla Bilgi”yi seçin.",
-	"After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.": "Güncellemeden sonra 1 aracı için Resume yapıldı, {0} aracı için Resume başarısız oldu. Ayrıntılar için Çıktı'yı açıp Facade Code'u seçin.",
-	"After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.": "Güncellemeden sonra {0} aracı için Resume yapıldı, {1} aracı için Resume başarısız oldu. Ayrıntılar için Çıktı'yı açıp Facade Code'u seçin.",
 	"the saved workspace information changed while Facade Code was opening this workspace": "Facade Code bu çalışma alanını açarken kayıtlı çalışma alanı bilgileri değişti",
 	"the saved workspace information is invalid": "kayıtlı çalışma alanı bilgileri geçersiz",
 	"Facade Code could not start: {0}. Open the Facade Code log for details.": "Facade Code başlatılamadı: {0}. Ayrıntılar için Facade Code günlüğünü açın.",

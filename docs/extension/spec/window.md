@@ -193,19 +193,21 @@ stateDiagram-v2
     workspace does, and asks it to end each agent, which hangs up and is killed 2 seconds later. It stops nothing at a
     supervisor of an earlier protocol, and says so in the log.
 27. **WIN-27** A legacy agent's exit counts only on evidence: its supervisor lists it as exited, or its process is gone
-    or another process now holds its ID. An unconfirmed stop counts as a failed resume and its Pin waits (WIN-30).
+    or another process now holds its ID. The log names an unconfirmed stop, and its Pin waits (WIN-30).
 28. **WIN-28** Once Pin restoration has run ([AGENT-23](workspace-agents.md)), the upgrade tries to resume the
     exact saved session of each stopped agent in the workspace, including unpinned agents. Pin restoration handles
-    the agents that carried Pins hold, and each Pin counts once. Each other resume starts a Facade Framework agent in
+    the agents that carried Pins hold, once per Pin. Each other resume starts a Facade Framework agent in
     the saved session on this machine ([LIFE-27](../../framework/spec/lifecycle.md)). A stopped agent without a
     saved session, or whose session Facade Framework answers is gone, starts again on this machine with its CLI, in its
-    folder, with the name it had in 0.1.5, and counts as resumed. A resumed session also gets its saved name back.
-    If restoring the name fails, the agent counts as resumed and the log records the rename failure.
+    folder, with the name it had in 0.1.5. A resumed session also gets its saved name back; if that fails, the log
+    records the failure.
 29. **WIN-29** The first window upgrading from the legacy engine announces the Rust engine once per Facade home,
     even with no running legacy agents. Learn More opens facadecode.com's
     [upgrade guide](https://facadecode.com/docs/extension/upgrade/), in the language of the extension's words (EXT-21).
-    A workspace with failed recoveries separately reports its success and failure counts. Compatible updates keep existing
-    sessions running and skip this announcement. The log records each stop, resume, start and failure.
+    Compatible updates keep existing sessions running and skip this announcement. The log records each stop, resume,
+    start and failure, and no notification sums them up. A carried Pin that fails is reported as
+    [AGENT-33](workspace-agents.md) says; any other agent the upgrade could not recover is in the log, and once it has
+    stopped, any session it saved is in Resume Agent.
 30. **WIN-30** Pin restoration resumes a Pin carried from 0.1.5, or starts it again, only once every legacy agent that
     may hold it or its session has a confirmed exit and every supervisor could be read; until then the Pin waits, and
     is tried again every 4 seconds. The Pins of one legacy session share one recovery, kept in `legacy-cutover.json`,
@@ -342,18 +344,17 @@ own workspace's legacy agents there as it activates 0.1.6:
 4. Pin restoration runs for the workspace, the carried Pins included
    ([AGENT-23](workspace-agents.md), [AGENT-31](workspace-agents.md), WIN-30).
 5. It resumes each other stopped agent's saved session, or starts the agent again where it has none (WIN-28), and
-   reports the result (WIN-29).
+   logs what became of each (WIN-29).
 
 Recovering both pinned and unpinned sessions lets people return to the conversations that were open before the
-upgrade. When two windows share a workspace, the migration applies to that workspace once. The first window of a home migrating from 0.1.5 introduces the Rust engine, even with no running agents. A workspace with failed recoveries also reports its results.
+upgrade. When two windows share a workspace, the migration applies to that workspace once. The first window of a home migrating from 0.1.5 introduces the Rust engine, even with no running agents.
 
 | Outcome | Words |
 | --- | --- |
 | Introduction | `Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.` |
-| One resumed, `{0}` failed | `After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.` |
-| `{0}` resumed, `{1}` failed | `After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.` |
 
-Failed recoveries include an unconfirmed exit, a Pin that could not be restored and a refused resume or restart. The log distinguishes the causes.
+The log names each agent the upgrade could not recover and why: an unconfirmed exit, a Pin that could not be restored,
+or a refused resume or restart.
 
 ### The Window Component
 
@@ -445,6 +446,9 @@ sees `Could not start Facade Code: The terminals did not start.`
   a conversation never runs twice. It resumes every agent, not only the pinned ones, because 0.1.5 never lost one on a
   reload; for the same reason an agent without a saved session starts again in its folder rather than being lost
   (owner, 2026-12-02).
+- The upgrade shows no counts of the agents it could not recover. Such a notification sent the person to Output and a
+  log's name, with no button to get there, and said less than the log; an agent that did not come back is in the log,
+  and once it has stopped, any session it saved is in Resume Agent (owner, 2026-12-09).
 - Stale tab cleanup closes a tab only when its whole title group came back and its tab has no process: a tab it cannot
   prove dead stays, as a dead tab costs a click and a closed live one costs work.
 - An update by Restart Extensions reloads the window because nothing else shows the new version's icons. VS Code takes
@@ -499,9 +503,9 @@ sees `Could not start Facade Code: The terminals did not start.`
 | WIN-24 | WHEN Facade Framework is connected and before the workspace reads its Pins, THE extension MUST list the legacy agents of the workspace at each supervisor of the home it finds - in the registry, at 0.1.5's socket names for the home, and as released listeners without a registry entry - and IF none runs, THEN skip the stop and recovery of running agents. | `extension/src/host/legacyCutover.ts` `stopLegacyRuns`, `inventory`, `open`; `extension/src/host/migration/supervisor.ts` `releasedPtydSockets`, `PtydClient` | `extension/src/test/host.legacyCutover.test.ts` `stops this workspace’s agents at the released home-suffixed supervisor without any registry…`, `stops nothing while the supervisor cannot list the workspace’s runs…`; `extension/src/test/legacySupervisor.test.ts` `observes the released supervisor with read-only requests` | implemented |
 | WIN-25 | WHEN legacy agents of the workspace run, THE extension MUST copy the workspace's saved 0.1.5 Pins, unrecognized entries kept, into `legacy-cutover.json` before it stops any of them, and MUST give a Pin without a session the session of the agent it holds WHERE exactly one session is held by it with its CLI and folder. | `extension/src/host/legacyCutover.ts` `stopLegacyRuns`, `frozenPins`, `withHeldSession`; `extension/src/host/legacyPins.ts` `readLegacyPins` | `extension/src/test/host.legacyCutover.test.ts` `freezes the saved Pins before it stops the workspace’s agents…`, `stops a run another released window shows…`; `extension/src/test/host.legacyPinRecovery.test.ts` `a Pin saved before its CLI named the session takes the session of the agent it holds…` | implemented |
 | WIN-26 | WHEN it stops the workspace's legacy agents, THE extension MUST stop only at a supervisor of protocol 17 whose listener it verified, MUST claim the workspace there, MUST record each stop before asking for it, and MUST ask for each with a 2-second grace; IF a supervisor speaks an earlier protocol, THEN it MUST stop nothing there and log that. | `extension/src/host/legacyCutover.ts` `stopAt`, `TERMINATE_GRACE_MS`; `extension/src/record/ownership.ts` `nextOwnerClaim` | `extension/src/test/host.legacyCutover.test.ts` `stops this workspace’s agents at the released home-suffixed supervisor…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-live`) | implemented |
-| WIN-27 | THE extension MUST count a legacy agent's exit only where its supervisor lists it exited, its process is gone or another process holds its ID, and IF an exit is not confirmed, THEN it MUST NOT resume that session and MUST count it as failed. | `extension/src/host/legacyCutover.ts` `reconcile`, `processGone`; `extension/src/host/implementation.ts` `resumeStopped` | `extension/src/test/host.legacyCutover.test.ts` `settles a missing queued run only on its exact supervisor’s verified list…`, `opens Facade Framework while an unconfirmed stop keeps its Pin pending…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-uncertain`) | implemented |
-| WIN-28 | WHEN Pin restoration has run, THE extension MUST resume each stopped legacy agent's exact saved session where a Pin does not hold it, and MUST count the agents a Pin holds once, as resumed only where the Pin holds an agent; WHERE a stopped agent that no Pin holds has no saved session, or Facade Framework answers its resume with `session_not_found`, THE extension MUST start its CLI again on this machine, in its folder, with its 0.1.5 name, and count it as resumed IF the start succeeds, ELSE as failed. A resumed session MUST get its saved name back when possible. A rename failure MUST be logged and the agent MUST count as resumed. | `extension/src/host/implementation.ts` `resumeStopped`; `extension/src/host/legacyCutover.ts` `observed`, `pinOf`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-live`, `cutover-exited`); `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…`, `the upgrade keeps the name 0.1.5 gave each agent it stops…` | implemented |
-| WIN-29 | WHEN this home first upgrades a workspace from the legacy engine, THE extension MUST show the introduction once with Learn More opening facadecode.com's upgrade guide in the language of the extension's words, including when no agents run. IF any recovery fails, THEN it MUST also show the workspace counts without buttons. It MUST log each stop, resume, start and failure. A compatible update MUST NOT show the introduction. | `extension/src/host/implementation.ts` `stopLegacyAgents`, `resumeStopped`, `UPGRADE_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/integration/cutover.ts` `legacyCutover`; `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…` | implemented |
+| WIN-27 | THE extension MUST count a legacy agent's exit only where its supervisor lists it exited, its process is gone or another process holds its ID, and IF an exit is not confirmed, THEN it MUST NOT resume that session and MUST log it. | `extension/src/host/legacyCutover.ts` `reconcile`, `processGone`; `extension/src/host/implementation.ts` `stopLegacyAgents`, `resumeStopped` | `extension/src/test/host.legacyCutover.test.ts` `settles a missing queued run only on its exact supervisor’s verified list…`, `opens Facade Framework while an unconfirmed stop keeps its Pin pending…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-uncertain`) | implemented |
+| WIN-28 | WHEN Pin restoration has run, THE extension MUST resume each stopped legacy agent's exact saved session where a Pin does not hold it, and MUST leave the agents a Pin holds to Pin restoration, once per Pin, logging a Pin that holds no agent; WHERE a stopped agent that no Pin holds has no saved session, or Facade Framework answers its resume with `session_not_found`, THE extension MUST start its CLI again on this machine, in its folder, with its 0.1.5 name, and log the start or its failure. A resumed session MUST get its saved name back when possible, AND a rename failure MUST be logged. | `extension/src/host/implementation.ts` `resumeStopped`; `extension/src/host/legacyCutover.ts` `observed`, `pinOf`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-live`, `cutover-exited`); `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…`, `the upgrade keeps the name 0.1.5 gave each agent it stops…` | implemented |
+| WIN-29 | WHEN this home first upgrades a workspace from the legacy engine, THE extension MUST show the introduction once with Learn More opening facadecode.com's upgrade guide in the language of the extension's words, including when no agents run. It MUST log each stop, resume, start and failure, AND MUST NOT show a notification that sums up the recovery; a carried Pin's failure is reported as AGENT-33 says. A compatible update MUST NOT show the introduction. | `extension/src/host/implementation.ts` `stopLegacyAgents`, `resumeStopped`, `UPGRADE_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/integration/cutover.ts` `legacyCutover`; `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…` | implemented |
 | WIN-30 | WHEN Pin restoration asks for a 0.1.5 Pin, THE extension MUST defer it while a legacy agent that may hold it or its session has no confirmed exit or a supervisor cannot be read, and MUST share one recovery per legacy session across windows and Pins in `legacy-cutover.json`. | `extension/src/host/legacyCutover.ts` `legacyPinMigration`, `heldAfterScan`; `extension/src/host/framework/agents.ts` `FrameworkAgents.recheckLegacyPins`, `LEGACY_RECHECK_MS` | `extension/src/test/host.legacyCutover.test.ts` `defers a new Pin recovery when released supervisor enumeration fails…`, `holds only the matching session across directories and shares one result across Pin IDs…`, `two workspace Pins for an exact legacy run share a durable recovery after exit…`; `extension/src/test/host.legacyPinRecovery.test.ts` `a carried Pin without a saved session waits for the legacy agents it holds…` | implemented |
 | WIN-31 | THE Window Component MUST name Facade Extension in its extension pack and Facade Extension the component, MUST run as a UI extension activated once the editor has started, MUST contribute no command, view or setting, and MUST answer its commands only for the current editor session. | `extension/window/package.json`; `extension/package.json` `extensionPack`; `extension/scripts/build.mjs`; `extension/src/host/window.ts` `activate` | `extension/scripts/package.test.mjs` `the packaged window dependency runs locally, exports no API and contains no native backend or test driver`, `the window matches the Extension version…` | implemented |
 | WIN-32 | WHEN the component is first asked for the window's identity, IT MUST read the token from `handover.json` in its log folder, or make a random one where the file is missing, MUST report a record without a valid token as damaged and one it cannot read as unreadable without making another, and MUST add its own version and a remote window's authority. | `extension/src/host/window.ts` `activate`; `extension/src/record/windowIdentity.ts` `windowToken`, `DamagedWindowRecord`; `extension/src/base/windowIdentity.ts` `isWindowIdentity` | `extension/src/test/host.activation.test.ts` `the identity command answers the current session with the persisted window token…`, `a damaged handover record: the window component reports the damage without inventing an identity`, `a handover record that cannot be read is reported as unreadable by the window component`; `extension/src/test/record.windowIdentity.test.ts` `a corrupt existing window record fails without inventing a different owner identity` | implemented |
@@ -586,9 +590,8 @@ Run the commands from `extension/`. A change to a rule's behavior renames the te
    some reasons, such as a lost connection or an unusable home, in the editor's language (WIN-36), while its other
    lines are English. Options: log their English words, as the other lines do; keep.
 6. **Rules without a test:** WIN-13 and WIN-37. Parts without a test: the two workspace record read failures of
-   WIN-16 at activation, WIN-29's notification outside the integration journey, WIN-33's start without a window
-   identity, WIN-36's lines other than a failed start's, and WIN-38 in a real editor, whose tests give the window's
-   defaults.
+   WIN-16 at activation, WIN-33's start without a window identity, WIN-36's lines other than a failed start's, and
+   WIN-38 in a real editor, whose tests give the window's defaults.
 7. **An update that changes no setting's default does not reload (for the owner).** WIN-38 reads only the settings'
    defaults, so after Restart Extensions an update that adds icons and keeps every default leaves them blank until the
    person reloads. 0.1.6 adds `facade.stopAgentsOnWindowClose`, so the update from 0.1.5 reloads. Options: keep, and
