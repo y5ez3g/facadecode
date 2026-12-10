@@ -95,5 +95,6 @@ For packaged cutover, set `FACADE_IT_RELEASED` to the digest-verified published 
 
 ## 6 Other files
 
-`README.md` introduces the extension and honestly states development status. It follows the specification and is not a
-second specification. Specifications are English; conversation with the owner is Chinese.
+`README.md` introduces the extension, and `GUIDE.md` explains how to use it and honestly states its status. Both
+follow the specification and are not a second specification. Specifications are English; conversation with the
+owner is Chinese.

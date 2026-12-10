@@ -493,8 +493,8 @@ Run the commands from `extension/`.
    Antigravity, Devin, Grok Build, Kiro and Qoder by hand for 0.1.6, their chats included, and no record keeps the
    versions checked. Options: keep; record each check by hand with the editor's version and platform.
 4. **Using another API is about `facade.json`, Facade Framework's file.** No Framework page holds these examples yet;
-   two of them are in its template. Options: keep them here, where the extension's README links them; move them to
-   Facade Framework's [settings](../../framework/spec/interfaces/settings.md).
+   two of them are in its template. Options: keep them here, where the guide links them; move them to Facade
+   Framework's [settings](../../framework/spec/interfaces/settings.md).
 5. **A failure inside a failure.** A Pin or Unpin made while the workspace's roster has become unreadable says
    `Facade Code could not pin {0}: Facade Code could not read workspace agent records …`, a reason that is no clause (EXT-13):
    `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.edit` throws the roster's own sentence, and the
