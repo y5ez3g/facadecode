@@ -1,94 +1,85 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="80">
 
 # Facade Code
 
-**O orquestrador multiagente para o VS Code.**
+**Um framework de colaboração entre agentes de alto desempenho com um painel moderno de agentes para IDEs.**
 
-Execute a CLI de cada agente, edite o código e revise as alterações na mesma janela da IDE. Use suas próprias contas e planos de assinatura, e deixe os agentes colaborarem entre janelas e máquinas.
-
-[![Site: facadecode.com](https://img.shields.io/badge/Site-facadecode.com-335e78?style=flat)](https://facadecode.com)
-[![VS Code Marketplace: instalar](https://img.shields.io/badge/VS%20Code%20Marketplace-instalar-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX: instalar](https://img.shields.io/badge/Open%20VSX-instalar-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Issues: reportar um bug](https://img.shields.io/badge/Issues-reportar%20um%20bug-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
+[![Website](https://img.shields.io/badge/Website-%E2%86%97-0F766E?style=flat&labelColor=555555)](https://facadecode.com/pt-br/)
+[![VS Code Marketplace downloads](https://vsmarketplacebadges.dev/downloads-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Open VSX downloads](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · **Português (Brasil)** · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
-<p>
-  <a href="https://upstar.dev/t/editors/week/2026-11-09">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/y5ez3g/facadecode/award/editors-dark.svg">
-      <img alt="Upstar: #4 Riser Of The Week in Editors &amp; IDEs, November 9–15, 2026" src="https://upstar.dev/badge/y5ez3g/facadecode/award/editors.svg" width="250" height="55">
-    </picture>
-  </a>
-</p>
-
 </div>
 
-[![Assista à demonstração de 2 minutos em facadecode.com](../../assets/readme/demo-poster.jpg)](https://facadecode.com)
+![O painel de agentes do Facade Code à esquerda, com uma animação de agentes colaborando entre máquinas à direita.](../../../docs/assets/readme/facade-code-hero.gif)
 
-## Instalação
+## Facade Framework
 
-```sh
-code --install-extension facade.facadecode
-```
+**Um framework de colaboração entre agentes de alto desempenho, criado em Rust.** Otimizado para executar muitos agentes e manter as mensagens fluindo.
 
-Você também pode instalar o **Facade Code** pelo [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou pelo [Open VSX](https://open-vsx.org/extension/facade/facadecode). Use a versão para desktop do VS Code. Há pacotes x64 e arm64 para macOS, Linux e Windows.
+Uso diário: **44 MB** de pico de memória do Framework com 10 agentes. Teste de estresse: **100+ agentes em um único laptop**, estável sob carga sustentada de mensagens.
 
-A extensão inclui o Facade Framework. Instale a CLI na máquina em que o agente será executado e faça login nessa máquina, se a CLI exigir. Consulte os [tipos de CLI compatíveis](../../../extension/README.md#supported-agent-clis).
+Os agentes podem operar outros agentes exatamente como você (Agent Use). Iniciar agentes, enviar mensagens, ler telas, digitar em terminais e muito mais. Por baixo, CLIs como Claude Code e Codex rodam em seus próprios PTYs, com controles de agentes e terminais expostos via MCP.
 
-> **Por padrão, os agentes são executados sem solicitações de aprovação quando a CLI permite.** Desative `yolo` na máquina em que o agente é executado para usar os pedidos de aprovação e o ambiente isolado da própria CLI. A configuração em vigor é lida sempre que um agente é iniciado ou retomado. Consulte a [instalação da extensão](../../../extension/README.md#install).
+Conecte suas máquinas em um único cluster de agentes distribuído (Agent Mesh). Cada máquina executa seu próprio Facade Framework, então qualquer nó pode gerenciar agentes em todo o cluster. O roteamento multi-hop via SSH conecta tudo, sem controlador central.
 
-## Agent Panel
+👉 [Instalar e início rápido](https://facadecode.com/pt-br/docs/install/) · [Desempenho](https://facadecode.com/pt-br/docs/performance/)
 
-**Seu código e seus agentes na mesma janela.**
+## Facade Extension
 
-O Facade Code executa a CLI de cada agente em uma guia de terminal ao lado dos seus arquivos. O agente usa as ferramentas e a conta da própria CLI. O painel mostra os agentes em execução gerenciados pelo Facade Code que correspondem ao filtro atual.
+**Um painel moderno de agentes para a sua IDE.** A Facade Extension adiciona o Agent Panel, onde você pode lançar agentes e abrir seus terminais ao lado dos seus arquivos. Tudo com o Facade Framework, que é instalado automaticamente com a extensão.
 
-- **Abra o terminal pelo cartão.** Ao fechar a guia do terminal, o agente continua em execução. Fechar uma guia fixada também remove o Pin do agente no espaço de trabalho. Selecione o cartão para reabrir o terminal.
-- **Acompanhe o estado dos agentes.** Os cartões mostram atividade, pedidos de intervenção, erros ou a última entrada. Os detalhes mostram o nome da sessão ou o título do terminal, a referência do agente, a hora de início e a localização. Os agentes continuam em execução quando você recarrega a janela.
-- **Escolha uma pasta ou um worktree.** Execute o agente na pasta escolhida ou crie um worktree do Git para isolar as alterações. Use **Pin** para reabrir o terminal do agente ou tentar restaurar a sessão da próxima vez que abrir o espaço de trabalho. Um Pin sem sessão salva pode iniciar um novo agente com a entrada de CLI atual. Para continuar uma sessão salva, selecione **Resume Agent...**. Veja [como funcionam Pin e Resume](../../../extension/GUIDE.md#resume-and-pin).
+👉 Instale do [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou do [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
-## Agent Use
+## Integração com aplicativos
 
-**Delegue tarefas e permita a colaboração entre agentes.**
+**Criado para se integrar com os aplicativos que você já usa.** O Facade Framework tem cerca de **10 MB** para baixar e é fácil de integrar a qualquer aplicativo com suporte a MCP. Planeje no seu aplicativo desktop e execute o time localmente, mantenha-o em um servidor e direcione-o pelo celular, ou execute-o dentro do computador na nuvem do Grok Bot.
 
-Quando uma CLI compatível se conecta às ferramentas MCP do Facade, seu agente pode iniciar outros agentes. Dentro do seu alcance, também pode localizar e parar agentes, trocar mensagens, ler o conteúdo dos terminais, digitar texto e pressionar teclas.
+👉 [Guia de integração](https://facadecode.com/pt-br/docs/integrations/)
 
-- **Inicie agentes.** Peça a um agente que escolha uma CLI configurada, uma máquina acessível e uma pasta ou um novo worktree para outro agente. Ele também pode atribuir a primeira tarefa ao novo agente.
-- **Envie mensagens.** O Facade Code cola a mensagem toda de uma vez. Se houver texto ainda não enviado ou um prompt aguardando resposta, ele espera o campo de entrada ficar livre. Se não conseguir enviar a mensagem, informa a falha. Você pode usar `facade send` no terminal para enviar uma mensagem e, se quiser, aguardar a resposta correspondente.
-- **Ajude um agente que está aguardando.** Leia o terminal ou digite uma resposta. Quando um agente subordinado fica 30 segundos esperando um tipo de entrada reconhecido ou em estado de erro, o Facade Code avisa o agente que o iniciou.
+## Feedback e contribuições
 
-## Agent Mesh
+**Compartilhe feedback.** Reporte bugs e sugira funcionalidades no [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Faça agentes em janelas e máquinas diferentes trabalharem juntos.**
+**Contribua.** Ajude a melhorar o código, a documentação ou as integrações. Comece pelo [guia de contribuição](../../../CONTRIBUTING.md).
 
-As janelas que compartilham o mesmo diretório do Facade consultam os mesmos registros de agentes no Framework. Para trabalhar com agentes em outra máquina, conecte-a em **Gerenciar máquinas...**.
+## Compatibilidade
 
-- **Trabalhe em várias janelas.** O filtro padrão **Automático** mostra os agentes associados ao espaço de trabalho atual. **Todos** mostra os agentes gerenciados em execução nas máquinas acessíveis. Com `yolo` ativado, um agente pode atuar sobre os agentes que seu Framework consegue alcançar. Com `yolo` desativado, ele só tem acesso à própria árvore de criação de agentes.
-- **Use um espaço de trabalho remoto.** Em uma janela do [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh), a extensão de espaço de trabalho é executada no host SSH e usa os arquivos, as ferramentas e as contas desse host. Para acessar outra máquina, estabeleça a conexão do Facade a partir do host do espaço de trabalho. A máquina de destino pode executar o Facade Framework e a CLI escolhida sem o VS Code. Saiba [como conectar uma máquina](../../../extension/GUIDE.md#machines-and-remote-windows).
-- **Coordene pelo celular.** Conecte o aplicativo móvel do Claude a uma sessão do Claude Code em seu computador usando o [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Essa sessão pode coordenar outros agentes pelo Facade Code e relatar o progresso de volta ao seu telefone.
+<p>
+<strong>CLIs compatíveis:</strong>
+<a href="https://code.claude.com/docs/en/overview"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Code</a> ·
+<a href="https://github.com/openai/codex"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity&nbsp;CLI</a> ·
+<a href="https://dev.meta.ai/docs/muse-code"><img src="../../../extension/media/agents/muse.png" alt="" width="18" height="18">&nbsp;Muse&nbsp;Code</a> ·
+<a href="https://opencode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/opencode-dark.svg"><img src="../../../extension/media/agents/opencode-light.svg" alt="" width="18" height="18"></picture>&nbsp;OpenCode</a> ·
+<a href="https://pi.dev/"><img src="../../../extension/media/agents/pi.svg" alt="" width="18" height="18">&nbsp;Pi</a> ·
+<a href="https://github.com/can1357/oh-my-pi"><img src="../../../extension/media/agents/omp.png" alt="" width="18" height="18">&nbsp;Oh&nbsp;My&nbsp;Pi</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin&nbsp;CLI</a> ·
+<a href="https://kiro.dev/docs/cli/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro&nbsp;CLI</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder&nbsp;CLI</a> ·
+<a href="https://github.com/features/copilot/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/copilot-dark.svg"><img src="../../../extension/media/agents/copilot-light.svg" alt="" width="18" height="18"></picture>&nbsp;GitHub&nbsp;Copilot&nbsp;CLI</a>
+</p>
 
-<sub>O Remote Control requer uma versão compatível do Claude Code, um plano de assinatura elegível e login de escopo completo. Consulte seus [requisitos de configuração](https://code.claude.com/docs/en/remote-control#requirements).</sub>
+<p>
+<strong>IDEs testadas:</strong>
+<a href="https://code.visualstudio.com/"><img src="../../../docs/assets/readme/vscode.png" alt="" width="18" height="18">&nbsp;VS&nbsp;Code</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin</a> ·
+<a href="https://kiro.dev/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a>
+</p>
 
-## Facade Code IDE (Descontinuado)
-
-A IDE independente foi descontinuada. O código-fonte e a documentação estão no [arquivo da Facade IDE](https://github.com/y5ez3g/facade-ide). Os instaladores finais estão na [versão original 0.1.2](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2).
-
-## Compilando a partir do código-fonte
-
-- **Extensão:** Forneça [`extension/AGENTS.md`](../../../extension/AGENTS.md) ao seu agente de codificação para compilar o pacote.
-
-Para diretrizes de contribuição e disciplina de branches, consulte [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## Feedback
-
-- **Bugs e ideias**: [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
-- **Vulnerabilidades de segurança**: Relate de forma privada de acordo com o [`SECURITY.md`](SECURITY.md).
-
-## Licença
-
-Licença MIT. Consulte [`LICENSE.txt`](../../../LICENSE.txt).
+<p>
+<strong>Aplicativos MCP testados:</strong>
+<a href="https://claude.ai/download"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Desktop</a> ·
+<a href="https://openai.com/codex/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex&nbsp;Desktop</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a> ·
+<a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
+</p>
 
 <sub>O Facade Code é um produto independente e não é afiliado, endossado ou patrocinado pelos provedores das ferramentas de terceiros exibidas. Todas as marcas registradas e logotipos de terceiros pertencem aos seus respectivos proprietários.</sub>

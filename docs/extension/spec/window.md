@@ -9,8 +9,8 @@ of their own failures and of lost agent updates, which agents a window stops whe
 window upgrades its workspace from 0.1.5, what the Window Component does and what the `Facade Code` log holds.
 
 A window is a view of the agents, never their owner. The agents run in Facade Framework, whose records and terminals
-outlive every window ([LIFE-22](../../framework/spec/lifecycle.md)). So a window can start, reload, lose its
-connection without ending an agent. On close it applies the window setting.
+outlive every window ([LIFE-22](../../framework/spec/lifecycle.md)). So a window can start or lose its connection
+without ending an agent; as it closes or reloads, it applies the window setting (WIN-21).
 
 The agents a workspace remembers, its Pins and Pin restoration are in [agents](workspace-agents.md); agent tabs in
 [terminals](terminals.md); the panel in [panel](panel.md); commands and the setting `facade.home` in
@@ -26,6 +26,9 @@ sequenceDiagram
     participant C as Window Component
     participant F as Facade Framework
     participant L as 0.1.5 supervisor
+    break the window still holds an earlier version's settings (WIN-38)
+        W->>W: reload the window, start nothing
+    end
     W->>W: the Facade home - facade.home, else FACADE_HOME, else ~/.facade
     W->>C: facade.window.identity
     C-->>W: the window's identity, where the component runs
@@ -62,10 +65,11 @@ stateDiagram-v2
 **Activation and the bundled Facade Framework**
 
 1. **WIN-1** Facade Extension activates in each window's workspace extension host once the editor has started: on this
-   machine, or in a remote window on the remote machine ([EXT-6](overview.md)). It decides the window's Facade home
-   first, then finds the 0.1.5 workspace the window may continue, starts and connects Facade Framework, upgrades the
-   workspace from 0.1.5 where it ran agents there, and then opens the workspace's roster, the terminals and the panel.
-   Only then does the Command Palette offer every command ([CMD-6](interfaces/commands.md)).
+   machine, or in a remote window on the remote machine ([EXT-6](overview.md)). Unless it reloads the window for an
+   update (WIN-38), it decides the window's Facade home first, then finds the 0.1.5 workspace the window may continue,
+   starts and connects Facade Framework, upgrades the workspace from 0.1.5 where it ran agents there, and then opens
+   the workspace's roster, the terminals and the panel. Only then does the Command Palette offer every command
+   ([CMD-6](interfaces/commands.md)).
 2. **WIN-2** The extension's package carries Facade Framework's `facade` program for its platform from the release
    declared by the workspace manifest's `facadeFrameworkVersion` ([DEV-9](../islands/engineering.md)).
    At activation the window runs that program's `facade daemon --takeover` for its Facade home; what that installs and
@@ -143,7 +147,8 @@ stateDiagram-v2
 17. **WIN-17** On Windows, a start of the Facade Framework program that returns native error 225 or 226 uses the
     message `Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.` in the panel and
     the notification.
-    Learn More opens [the Facade Code Windows Security instructions](../../../extension/GUIDE.md#windows-security).
+    Learn More opens facadecode.com's [Windows Security page](https://facadecode.com/docs/extension/windows-security/),
+    in the language of the extension's words (EXT-21).
     A missing program or an ordinary access-denied error uses its own startup diagnosis (WIN-15, WIN-16).
 18. **WIN-18** After a failed start, each of the extension's commands shows the same notification again, never that the
     editor has no such command, and the Command Palette offers Open Settings alone
@@ -188,18 +193,21 @@ stateDiagram-v2
     workspace does, and asks it to end each agent, which hangs up and is killed 2 seconds later. It stops nothing at a
     supervisor of an earlier protocol, and says so in the log.
 27. **WIN-27** A legacy agent's exit counts only on evidence: its supervisor lists it as exited, or its process is gone
-    or another process now holds its ID. An unconfirmed stop counts as a failed resume and its Pin waits (WIN-30).
+    or another process now holds its ID. The log names an unconfirmed stop, and its Pin waits (WIN-30).
 28. **WIN-28** Once Pin restoration has run ([AGENT-23](workspace-agents.md)), the upgrade tries to resume the
     exact saved session of each stopped agent in the workspace, including unpinned agents. Pin restoration handles
-    the agents that carried Pins hold, and each Pin counts once. Each other resume starts a Facade Framework agent in
+    the agents that carried Pins hold, once per Pin. Each other resume starts a Facade Framework agent in
     the saved session on this machine ([LIFE-27](../../framework/spec/lifecycle.md)). A stopped agent without a
     saved session, or whose session Facade Framework answers is gone, starts again on this machine with its CLI, in its
-    folder, with the name it had in 0.1.5, and counts as resumed. A resumed session also gets its saved name back.
-    If restoring the name fails, the agent counts as resumed and the log records the rename failure.
+    folder, with the name it had in 0.1.5. A resumed session also gets its saved name back; if that fails, the log
+    records the failure.
 29. **WIN-29** The first window upgrading from the legacy engine announces the Rust engine once per Facade home,
-    even with no running legacy agents. Learn More opens the [workspace upgrade guide](https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#upgrading-your-workspace).
-    A workspace with failed recoveries separately reports its success and failure counts. Compatible updates keep existing
-    sessions running and skip this announcement. The log records each stop, resume, start and failure.
+    even with no running legacy agents. Learn More opens facadecode.com's
+    [upgrade guide](https://facadecode.com/docs/extension/upgrade/), in the language of the extension's words (EXT-21).
+    Compatible updates keep existing sessions running and skip this announcement. The log records each stop, resume,
+    start and failure, and no notification sums them up. A carried Pin that fails is reported as
+    [AGENT-33](workspace-agents.md) says; any other agent the upgrade could not recover is in the log, and once it has
+    stopped, any session it saved is in Resume Agent.
 30. **WIN-30** Pin restoration resumes a Pin carried from 0.1.5, or starts it again, only once every legacy agent that
     may hold it or its session has a confirmed exit and every supervisor could be read; until then the Pin waits, and
     is tried again every 4 seconds. The Pins of one legacy session share one recovery, kept in `legacy-cutover.json`,
@@ -246,12 +254,25 @@ stateDiagram-v2
     to 200 characters of it, whatever it holds: a line from Facade Framework that is not JSON, or a message that
     the panel or its webview refused.
 
+**An update the window has not loaded**
+
+38. **WIN-38** When the editor applies an update of Facade Extension by restarting extensions, as VS Code's Restart
+    Extensions does, the window runs the new version but keeps the icons, views and settings it registered for the
+    earlier one until it reloads: an icon that the new version added or renamed shows blank. Once the log is made, the
+    extension compares the default of each setting its manifest declares with the default the window holds; where
+    one differs or is missing, it reloads the window at once, with no notice, before it decides the Facade home or
+    starts anything else. As nothing has started, the reload stops no agent (WIN-21), and the upgrade from 0.1.5 runs
+    once, in the reloaded window, with its own notices (WIN-22 to WIN-30). A workspace reloads so once per version;
+    where the defaults still differ after that reload, the window starts as it is. A window that loaded this version
+    starts at once.
+
 ### Activation
 
 Each step of activation names itself in the log when it fails; the person sees only the innermost reason (WIN-15).
 
 | Step | What it does | Its failure in the log |
 | --- | --- | --- |
+| The update | Compares the window's defaults for the extension's settings with the manifest's; where they differ, reloads the window and starts nothing (WIN-38) | None: nothing it does can fail the start |
 | The Facade home | `facade.home`, else `FACADE_HOME`, else `~/.facade` (WIN-4) | The home's own words (WIN-16) |
 | The 0.1.5 workspace | Asks the Window Component for the window's identity, then the URI ledger (WIN-23) | None: a missing component leaves the ledger |
 | Facade Framework | Checks `facadeFrameworkVersion`, runs `facade daemon --takeover`, connects (WIN-2, WIN-3, WIN-11) | `Could not connect to Facade Framework.` |
@@ -323,18 +344,17 @@ own workspace's legacy agents there as it activates 0.1.6:
 4. Pin restoration runs for the workspace, the carried Pins included
    ([AGENT-23](workspace-agents.md), [AGENT-31](workspace-agents.md), WIN-30).
 5. It resumes each other stopped agent's saved session, or starts the agent again where it has none (WIN-28), and
-   reports the result (WIN-29).
+   logs what became of each (WIN-29).
 
 Recovering both pinned and unpinned sessions lets people return to the conversations that were open before the
-upgrade. When two windows share a workspace, the migration applies to that workspace once. The first window of a home migrating from 0.1.5 introduces the Rust engine, even with no running agents. A workspace with failed recoveries also reports its results.
+upgrade. When two windows share a workspace, the migration applies to that workspace once. The first window of a home migrating from 0.1.5 introduces the Rust engine, even with no running agents.
 
 | Outcome | Words |
 | --- | --- |
 | Introduction | `Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.` |
-| One resumed, `{0}` failed | `After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.` |
-| `{0}` resumed, `{1}` failed | `After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.` |
 
-Failed recoveries include an unconfirmed exit, a Pin that could not be restored and a refused resume or restart. The log distinguishes the causes.
+The log names each agent the upgrade could not recover and why: an unconfirmed exit, a Pin that could not be restored,
+or a refused resume or restart.
 
 ### The Window Component
 
@@ -390,20 +410,23 @@ sees `Could not start Facade Code: The terminals did not start.`
   the reload.
 - A Windows startup error with code `225` gives the message
   `Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.` in the panel and notification.
-  Learn More opens the Windows Security instructions in the Facade Code guide.
+  Learn More opens the Windows Security page of facadecode.com, in Chinese where VS Code shows Chinese.
 - Facade Framework's daemon crashes while a tab shows an agent. The card says `Reconnecting…` and the tab says it lost
   the connection; once Facade Framework is back ([LIFE-41](../../framework/spec/lifecycle.md)), the window connects
   again and the tab redraws.
 - You install a newer Facade Framework from the Shell while the window is open. The log says `A newer Facade Framework
   is taking over.`; the cards stay, and the window carries on with the new build.
-- You reload a window with three agents running. The panel shows the same three agents, and their pinned tabs open
-  again in their groups.
+- With Keep all agents running selected, you reload a window with three agents running. The panel shows the same
+  three agents, and their pinned tabs open again in their groups.
 - You update to 0.1.6 and reload a window whose workspace ran three agents in 0.1.5: two with a session, one of them
   pinned, and one without. Both sessions come back in Facade Framework, the Pin kept, the third starts again in its
   folder with its name, and you see the Rust engine introduction; a 0.1.5 window of another
   workspace keeps its agents until it reloads.
 - A remote window's extension host restarts. Its agent tabs come back, and the Window Component closes the dead tabs
   the earlier host left.
+- You update Facade Code from 0.1.5 to 0.1.6 while VS Code is open, and select Restart Extensions. The window reloads
+  by itself once; then the upgrade stops the workspace's 0.1.5 agents, you see the Rust engine introduction, the
+  agents resume in Facade Framework, and every icon of 0.1.6 shows.
 
 ### Why it works this way
 
@@ -415,17 +438,27 @@ sees `Could not start Facade Code: The terminals did not start.`
   the person did not mean, with other settings and other agents.
 - The extension carries Facade Framework so that a window works without a separate install, and runs it through the
   home's launcher so that every window, Shell and agent of that home use one build.
-- A window ends no agent, because no editor signal tells a close from a reload, and a reload must never cost a
-  conversation. The window ends a Facade Framework agent only through the person's Stop Agent
-  ([AGENT-12](workspace-agents.md)).
+- A window ends an agent only through the person's Stop Agent ([AGENT-12](workspace-agents.md)) and the setting it
+  applies as it closes or reloads (WIN-21): no editor signal tells a close from a reload, so one setting covers both.
 - Windows Security has its own words: a quarantined program fails as a missing file, which a reload cannot fix and a
   reinstall only repeats; the person has to allow it in their security settings.
 - The upgrade stops a legacy agent before resuming its session, and resumes only after the exit is confirmed, so that
   a conversation never runs twice. It resumes every agent, not only the pinned ones, because 0.1.5 never lost one on a
   reload; for the same reason an agent without a saved session starts again in its folder rather than being lost
   (owner, 2026-12-02).
+- The upgrade shows no counts of the agents it could not recover. Such a notification sent the person to Output and a
+  log's name, with no button to get there, and said less than the log; an agent that did not come back is in the log,
+  and once it has stopped, any session it saved is in Resume Agent (owner, 2026-12-09).
 - Stale tab cleanup closes a tab only when its whole title group came back and its tab has no process: a tab it cannot
   prove dead stays, as a dead tab costs a click and a closed live one costs work.
+- An update by Restart Extensions reloads the window because nothing else shows the new version's icons. VS Code takes
+  the new version for the extension it already registered, as both have one ID, so it registers neither the new
+  version's icons, views and settings nor removes the earlier one's; a reload registers them anew. No icon name
+  avoids that: a name the earlier version did not have is never registered. The settings' defaults are the one part
+  of that registration the extension can read, so they tell a window that has not loaded this version.
+- That reload comes before anything starts, and without a question: a reload after the start would stop the agents
+  the upgrade from 0.1.5 just resumed (WIN-21), and one during the upgrade would leave its stopped agents unresumed.
+  The person chose Restart Extensions to apply the update; the reload finishes it (owner, 2026-12-09).
 
 ### Not done
 
@@ -436,6 +469,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 - No redaction: the log hides or masks nothing (WIN-37).
 - No wait for a missing Window Component and no notice of it (WIN-33).
 - No support for untrusted or virtual workspaces ([EXT-16](overview.md)).
+- No notice of WIN-38's reload, and no second reload for one version in a workspace.
 
 ## Reference
 
@@ -443,7 +477,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| WIN-1 | WHEN the editor has started a window, THE extension MUST activate in its workspace extension host and MUST decide the Facade home, find the 0.1.5 workspace, start and connect Facade Framework, stop the workspace's legacy agents, then open the roster, the terminals and the panel, in that order; only after that MAY the Command Palette offer every command. | `extension/package.json` `activationEvents`, `extensionKind`; `extension/src/extension.ts` `activate`; `extension/src/host/service.ts` `activateFacade`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/host.activation.test.ts` `Facade Extension: Home that the person set is this window's Facade home before anything reads it…` | implemented |
+| WIN-1 | WHEN the editor has started a window, THE extension MUST activate in its workspace extension host and, unless WIN-38 reloads the window, MUST decide the Facade home, find the 0.1.5 workspace, start and connect Facade Framework, stop the workspace's legacy agents, then open the roster, the terminals and the panel, in that order; only after that MAY the Command Palette offer every command. | `extension/package.json` `activationEvents`, `extensionKind`; `extension/src/extension.ts` `activate`; `extension/src/host/service.ts` `activateFacade`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/host.activation.test.ts` `Facade Extension: Home that the person set is this window's Facade home before anything reads it…` | implemented |
 | WIN-2 | WHEN the window activates, THE extension MUST check that `facadeFrameworkVersion` is a version, MUST run its bundled program's `facade daemon --takeover` with `FACADE_HOME` set to the window's home, and MUST NOT download or build Facade Framework; IF the manifest has no valid version, THEN the start MUST fail. | `extension/src/host/framework/index.ts` `activateFramework`; `extension/src/host/framework/rpc.ts` `startDaemon`; `extension/src/host/framework/daemonTypes.ts` `FACADE_PROGRAM` | `extension/src/test/frameworkConnection.test.ts` `carries typed startup refusal and planned restart details through the editor adapter` | implemented |
 | WIN-3 | WHEN the window connects and no daemon listens, THE extension MUST run the home's launcher `facade daemon --detach`, follow the startup with the bundled program's `facade daemon --await-startup`, and accept only a hello whose `pid` is the daemon the startup reported, before the startup's deadline. | `extension/src/host/framework/connection.ts` `Link.reach`; `extension/src/host/framework/rpc.ts` `startDaemon`, `waitForStartup` | `extension/src/test/frameworkConnection.test.ts` `picks up the native startup window after detach returns at the lock…`, `uses the bundled observer when the installed launcher cannot return a ticket`, `reports the failed accepted startup from the native observer` | implemented |
 | WIN-4 | WHEN the window activates, THE extension MUST take as its Facade home the usable `facade.home` of the user's or the remote machine's settings, ELSE `FACADE_HOME`, ELSE `.facade` in the user's home folder; it MUST read a blank or `null` value as unset, MUST NOT read a workspace's value, and MUST keep the home until the window reloads. | `extension/src/host/home.ts` `useFacadeHome`, `homeSetting`; `extension/src/record/paths.ts` `facadeRoot` | `extension/src/test/host.activation.test.ts` `Facade Extension: Home that the person set is this window's Facade home before anything reads it…` | implemented |
@@ -459,7 +493,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 | WIN-14 | WHEN Facade Framework sends `closing`, THE extension MUST acknowledge it as CALL-10 says, log `A newer Facade Framework is taking over.` and reconnect as WIN-12 says, keeping its cards and tabs; a call refused as `upgrading` MUST be sent again on the new connection. | `extension/src/host/framework/connection.ts` `Link.closing`, `Link.call` | `extension/src/test/frameworkConnection.test.ts` `reconnects Attach when the new daemon reuses a watch ID`; `extension/src/test/integration/frameworkMultiWindow.ts` `sharedAttachJourney` (`shared-attach`) | implemented |
 | WIN-15 | IF the window cannot start, connect or set itself up, THEN THE extension MUST show in the panel and in an error notification `Facade Code could not start: {0}. Open the Facade Code log for details.` WHERE Facade Framework's program itself could not be run, ELSE `Facade Code could not start: {0}. Open the Facade Code log for details.`, with the innermost reason alone, MUST offer Show Log, and MUST offer Reload Window only where the innermost failure is a connection that closed or did not answer in time. | `extension/src/host/service.ts` `sayActivationFailed`, `wordsOf`, `failurePage`; `extension/src/host/framework/rpc.ts` `startupFailureOf` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…`; `extension/src/test/integration/frameworkMultiWindow.ts` `activationFailure` (`activation-failure`) | implemented |
 | WIN-16 | IF the start fails as a row of the failure table says, THEN THE extension MUST say that row's words instead, with that row's action alone. | `extension/src/host/service.ts` `wordsOf`; `extension/src/host/framework/rpc.ts` `startupFailureOf`; `extension/src/host/framework/connection.ts` `verifyHello`; `extension/src/host/framework/workspace.ts` `readRoster`, `readRound` | `extension/src/test/frameworkConnection.test.ts` `carries typed startup refusal and planned restart details through the editor adapter`; `extension/src/test/windowsSecurity.test.ts` `off Windows, a missing program is the missing program…`; `extension/src/test/integration/frameworkMultiWindow.ts` `incompatibleActivation` (`incompatible-activation`) | implemented |
-| WIN-17 | WHERE the window runs on Windows, IF starting Facade Framework returns native error 225 or 226, THEN THE extension MUST say `Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.` with Learn More as its sole action, opening Microsoft's Protection History guide. Otherwise it MUST use the applicable startup failure row. | `extension/src/host/framework/rpc.ts` `startupFailureOf`; `extension/src/host/service.ts` `wordsOf`, `WINDOWS_SECURITY_PAGE` | `extension/src/test/windowsSecurity.test.ts`; `extension/src/test/host.activation.test.ts` `a Windows block points Learn More to Microsoft's Protection History…`; `extension/src/test/integration/frameworkMultiWindow.ts` `activationFailure` | implemented |
+| WIN-17 | WHERE the window runs on Windows, IF starting Facade Framework returns native error 225 or 226, THEN THE extension MUST say `Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.` with Learn More as its sole action, opening facadecode.com's Windows Security page in the language of the extension's words. Otherwise it MUST use the applicable startup failure row. | `extension/src/host/framework/rpc.ts` `startupFailureOf`; `extension/src/host/service.ts` `wordsOf`, `WINDOWS_SECURITY_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/windowsSecurity.test.ts`; `extension/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…`; `extension/src/test/integration/frameworkMultiWindow.ts` `activationFailure` | implemented |
 | WIN-18 | WHILE the start has failed, each of THE extension's commands MUST show the failure's notification again. | `extension/src/host/service.ts` `sayActivationFailed`; `extension/package.json` `menus.commandPalette` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
 | WIN-19 | WHEN an operation the person started in a window fails, THE extension MUST tell it in that window alone as one error notification, offering Edit in facade.json only where this machine's settings file caused it (`configuration_invalid`), and MUST NOT notify the person of an agent's own failures. | `extension/src/host/framework/index.ts` `activateFramework` (`withSettingsError`, `notifyError`); `extension/src/host/human.ts` `WindowHuman.error` | `extension/src/test/host.human.test.ts` `…an error is one line with no Show, and Edit in facade.json only where the settings file caused it` | implemented |
 | WIN-20 | WHEN Facade Framework ends or refuses the agents watch, THE extension MUST show `Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.` with no action, log the reason in English, and MUST NOT ask for the watch again before the window reloads. | `extension/src/host/framework/index.ts` `activateFramework` (`updatesLost`); `extension/src/host/framework/agents.ts` `FrameworkAgents` (`ended`); `extension/src/host/framework/connection.ts` `Link.watchRefused`, `Link.watchEnded` | `extension/src/test/host.frameworkStart.test.ts` `…losing the agents watch before its first snapshot reports the failure once` | implemented |
@@ -469,9 +503,9 @@ sees `Could not start Facade Code: The terminals did not start.`
 | WIN-24 | WHEN Facade Framework is connected and before the workspace reads its Pins, THE extension MUST list the legacy agents of the workspace at each supervisor of the home it finds - in the registry, at 0.1.5's socket names for the home, and as released listeners without a registry entry - and IF none runs, THEN skip the stop and recovery of running agents. | `extension/src/host/legacyCutover.ts` `stopLegacyRuns`, `inventory`, `open`; `extension/src/host/migration/supervisor.ts` `releasedPtydSockets`, `PtydClient` | `extension/src/test/host.legacyCutover.test.ts` `stops this workspace’s agents at the released home-suffixed supervisor without any registry…`, `stops nothing while the supervisor cannot list the workspace’s runs…`; `extension/src/test/legacySupervisor.test.ts` `observes the released supervisor with read-only requests` | implemented |
 | WIN-25 | WHEN legacy agents of the workspace run, THE extension MUST copy the workspace's saved 0.1.5 Pins, unrecognized entries kept, into `legacy-cutover.json` before it stops any of them, and MUST give a Pin without a session the session of the agent it holds WHERE exactly one session is held by it with its CLI and folder. | `extension/src/host/legacyCutover.ts` `stopLegacyRuns`, `frozenPins`, `withHeldSession`; `extension/src/host/legacyPins.ts` `readLegacyPins` | `extension/src/test/host.legacyCutover.test.ts` `freezes the saved Pins before it stops the workspace’s agents…`, `stops a run another released window shows…`; `extension/src/test/host.legacyPinRecovery.test.ts` `a Pin saved before its CLI named the session takes the session of the agent it holds…` | implemented |
 | WIN-26 | WHEN it stops the workspace's legacy agents, THE extension MUST stop only at a supervisor of protocol 17 whose listener it verified, MUST claim the workspace there, MUST record each stop before asking for it, and MUST ask for each with a 2-second grace; IF a supervisor speaks an earlier protocol, THEN it MUST stop nothing there and log that. | `extension/src/host/legacyCutover.ts` `stopAt`, `TERMINATE_GRACE_MS`; `extension/src/record/ownership.ts` `nextOwnerClaim` | `extension/src/test/host.legacyCutover.test.ts` `stops this workspace’s agents at the released home-suffixed supervisor…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-live`) | implemented |
-| WIN-27 | THE extension MUST count a legacy agent's exit only where its supervisor lists it exited, its process is gone or another process holds its ID, and IF an exit is not confirmed, THEN it MUST NOT resume that session and MUST count it as failed. | `extension/src/host/legacyCutover.ts` `reconcile`, `processGone`; `extension/src/host/implementation.ts` `resumeStopped` | `extension/src/test/host.legacyCutover.test.ts` `settles a missing queued run only on its exact supervisor’s verified list…`, `opens Facade Framework while an unconfirmed stop keeps its Pin pending…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-uncertain`) | implemented |
-| WIN-28 | WHEN Pin restoration has run, THE extension MUST resume each stopped legacy agent's exact saved session where a Pin does not hold it, and MUST count the agents a Pin holds once, as resumed only where the Pin holds an agent; WHERE a stopped agent that no Pin holds has no saved session, or Facade Framework answers its resume with `session_not_found`, THE extension MUST start its CLI again on this machine, in its folder, with its 0.1.5 name, and count it as resumed IF the start succeeds, ELSE as failed. A resumed session MUST get its saved name back when possible. A rename failure MUST be logged and the agent MUST count as resumed. | `extension/src/host/implementation.ts` `resumeStopped`; `extension/src/host/legacyCutover.ts` `observed`, `pinOf`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-live`, `cutover-exited`); `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…`, `the upgrade keeps the name 0.1.5 gave each agent it stops…` | implemented |
-| WIN-29 | WHEN this home first upgrades a workspace from the legacy engine, THE extension MUST show the introduction once with Learn More opening the workspace upgrade guide, including when no agents run. IF any recovery fails, THEN it MUST also show the workspace counts without buttons. It MUST log each stop, resume, start and failure. A compatible update MUST NOT show the introduction. | `extension/src/host/implementation.ts` `stopLegacyAgents`, `resumeStopped`, `UPGRADE_PAGE` | `extension/src/test/integration/cutover.ts` `legacyCutover` | implemented |
+| WIN-27 | THE extension MUST count a legacy agent's exit only where its supervisor lists it exited, its process is gone or another process holds its ID, and IF an exit is not confirmed, THEN it MUST NOT resume that session and MUST log it. | `extension/src/host/legacyCutover.ts` `reconcile`, `processGone`; `extension/src/host/implementation.ts` `stopLegacyAgents`, `resumeStopped` | `extension/src/test/host.legacyCutover.test.ts` `settles a missing queued run only on its exact supervisor’s verified list…`, `opens Facade Framework while an unconfirmed stop keeps its Pin pending…`; `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-uncertain`) | implemented |
+| WIN-28 | WHEN Pin restoration has run, THE extension MUST resume each stopped legacy agent's exact saved session where a Pin does not hold it, and MUST leave the agents a Pin holds to Pin restoration, once per Pin, logging a Pin that holds no agent; WHERE a stopped agent that no Pin holds has no saved session, or Facade Framework answers its resume with `session_not_found`, THE extension MUST start its CLI again on this machine, in its folder, with its 0.1.5 name, and log the start or its failure. A resumed session MUST get its saved name back when possible, AND a rename failure MUST be logged. | `extension/src/host/implementation.ts` `resumeStopped`; `extension/src/host/legacyCutover.ts` `observed`, `pinOf`; `extension/src/host/framework/index.ts` `activateFramework` | `extension/src/test/integration/cutover.ts` `legacyCutover` (`cutover-live`, `cutover-exited`); `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…`, `the upgrade keeps the name 0.1.5 gave each agent it stops…` | implemented |
+| WIN-29 | WHEN this home first upgrades a workspace from the legacy engine, THE extension MUST show the introduction once with Learn More opening facadecode.com's upgrade guide in the language of the extension's words, including when no agents run. It MUST log each stop, resume, start and failure, AND MUST NOT show a notification that sums up the recovery; a carried Pin's failure is reported as AGENT-33 says. A compatible update MUST NOT show the introduction. | `extension/src/host/implementation.ts` `stopLegacyAgents`, `resumeStopped`, `UPGRADE_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/integration/cutover.ts` `legacyCutover`; `extension/src/test/host.legacyPinRecovery.test.ts` `the upgrade starts again each stopped agent without a saved session…` | implemented |
 | WIN-30 | WHEN Pin restoration asks for a 0.1.5 Pin, THE extension MUST defer it while a legacy agent that may hold it or its session has no confirmed exit or a supervisor cannot be read, and MUST share one recovery per legacy session across windows and Pins in `legacy-cutover.json`. | `extension/src/host/legacyCutover.ts` `legacyPinMigration`, `heldAfterScan`; `extension/src/host/framework/agents.ts` `FrameworkAgents.recheckLegacyPins`, `LEGACY_RECHECK_MS` | `extension/src/test/host.legacyCutover.test.ts` `defers a new Pin recovery when released supervisor enumeration fails…`, `holds only the matching session across directories and shares one result across Pin IDs…`, `two workspace Pins for an exact legacy run share a durable recovery after exit…`; `extension/src/test/host.legacyPinRecovery.test.ts` `a carried Pin without a saved session waits for the legacy agents it holds…` | implemented |
 | WIN-31 | THE Window Component MUST name Facade Extension in its extension pack and Facade Extension the component, MUST run as a UI extension activated once the editor has started, MUST contribute no command, view or setting, and MUST answer its commands only for the current editor session. | `extension/window/package.json`; `extension/package.json` `extensionPack`; `extension/scripts/build.mjs`; `extension/src/host/window.ts` `activate` | `extension/scripts/package.test.mjs` `the packaged window dependency runs locally, exports no API and contains no native backend or test driver`, `the window matches the Extension version…` | implemented |
 | WIN-32 | WHEN the component is first asked for the window's identity, IT MUST read the token from `handover.json` in its log folder, or make a random one where the file is missing, MUST report a record without a valid token as damaged and one it cannot read as unreadable without making another, and MUST add its own version and a remote window's authority. | `extension/src/host/window.ts` `activate`; `extension/src/record/windowIdentity.ts` `windowToken`, `DamagedWindowRecord`; `extension/src/base/windowIdentity.ts` `isWindowIdentity` | `extension/src/test/host.activation.test.ts` `the identity command answers the current session with the persisted window token…`, `a damaged handover record: the window component reports the damage without inventing an identity`, `a handover record that cannot be read is reported as unreadable by the window component`; `extension/src/test/record.windowIdentity.test.ts` `a corrupt existing window record fails without inventing a different owner identity` | implemented |
@@ -480,6 +514,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 | WIN-35 | WHEN the window activates with the component, THE extension MUST take the next numbered claim for the window, register it with the component and register each agent tab by its terminal object; THE component MUST refuse an older claim, and MUST write its registered tabs' titles to `terminals.json` as its host stops and read them once at its next start. | `extension/src/host/windowComponent.ts` `optionalTerminalOwner`; `extension/src/record/ownership.ts` `nextOwnerClaim`; `extension/src/host/windowTerminals.ts` `WindowTerminals.request`; `extension/src/record/windowTerminals.ts` `beginWindowTerminals`, `retireWindowTerminals`, `claimRetiredTerminals` | `extension/src/test/host.windowComponent.test.ts` `a component that answers for this window owns its terminal tabs; one that answers for another window is none`; `extension/src/test/windowTerminals.test.ts` `old activation, late finish and late cancel cannot replace or clear a newer capture`, `a native claim survives reloads without registration and is consumed by an exact successor…`; `extension/src/test/ownership.test.ts` `activation generations are durable, monotonic and workspace-qualified…` | implemented |
 | WIN-36 | THE extension MUST create the `Facade Code` log channel before anything else at activation, MUST write it in English, except the error notifications about agents it copies and the reasons it takes from words meant for the person, MUST write a failed start's whole chain there, outermost first, and MUST open it only from a failed start's Show Log. | `extension/src/extension.ts` `activate`; `extension/src/host/service.ts` `chainOf`, `sayActivationFailed`; `extension/src/host/framework/index.ts` `activateFramework` (`log`); `extension/src/host/framework/agents.ts` `FrameworkAgents.notifyError`, `reportPinFailure`, `reportCrash` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
 | WIN-37 | THE extension MUST NOT write into the log a prompt, a message's text, a terminal's input or output, a CLI's arguments or the environment it sends Facade Framework, other than inside Facade Framework's errors and the output of `facade daemon`, which it copies as given, and inside the first 200 characters it quotes of a line from Facade Framework that is not JSON or of a message the panel or its webview refused. | `extension/src/host/framework/index.ts` `activateFramework` (`log`); `extension/src/host/service.ts` `chainOf`; `extension/src/host/framework/rpc.ts` `startupCommand`, `Connection.line`; `extension/src/ui/panel.ts` `PanelView.received`, `describe`; `extension/src/webview/panel.ts` (the `message` listener) | none | implemented |
+| WIN-38 | WHEN the extension activates in a window whose default for a setting the manifest declares with a default differs from the manifest's or is missing, and the workspace has not reloaded for this version, THE extension MUST record this version in the workspace's `facade.reloadedForUpdate`, MUST reload the window with no notice, and MUST NOT decide the Facade home or start anything else first; WHERE every such default matches, or the workspace has reloaded for this version, it MUST start as WIN-1 says. | `extension/src/extension.ts` `activate`; `extension/src/host/service.ts` `reloadAfterUpdate` | `extension/src/test/host.activation.test.ts` `a window that an update by Restart Extensions left with the earlier version's settings reloads…`, `a window reloaded for an update starts nothing first…` | implemented |
 
 ### Invariants
 
@@ -506,6 +541,7 @@ sees `Could not start Facade Code: The terminals did not start.`
 | Reconnecting and takeover | `extension/src/host/framework/connection.ts` `Link` | `npm test` (`frameworkConnection.test.ts`); the `lifetime` and `shared-attach` journeys | This file; [Facade Framework interface](interfaces/framework.md) |
 | The upgrade from 0.1.5 | `extension/src/host/implementation.ts`; `extension/src/host/legacyCutover.ts`; `extension/src/host/migration/supervisor.ts` | `npm test` (`host.legacyCutover.test.ts`, `legacySupervisor.test.ts`, `host.legacyPinRecovery.test.ts`); the `cutover-*` journeys with `FACADE_IT_RELEASED` and `FACADE_IT_CURRENT` | This file; [migration](../islands/migration.md) |
 | The Window Component | `extension/src/host/window.ts`; `extension/src/host/windowComponent.ts`; `extension/src/host/windowTerminals.ts`; `extension/src/record/windowIdentity.ts`, `windowTerminals.ts`, `ownership.ts`; `extension/window/package.json` | `npm test` (`windowTerminals.test.ts`, `host.windowComponent.test.ts`, `record.windowIdentity.test.ts`, `ownership.test.ts`), `npm run test:package` | This file; [Window Component](../islands/window-component.md) |
+| The reload after an update | `extension/src/extension.ts` `activate`; `extension/src/host/service.ts` `reloadAfterUpdate` | `npm test` (`host.activation.test.ts`) | This file; [storage](interfaces/storage.md) for its key |
 
 Run the commands from `extension/`. A change to a rule's behavior renames the tests that cover it to cite its WIN-n.
 
@@ -528,6 +564,11 @@ Run the commands from `extension/`. A change to a rule's behavior renames the te
   (`FACADE_IT_CURRENT`); the unit tests drive fake supervisors.
 - Nothing redacts the log (WIN-37): a new line that writes an agent's record, a panel card, a message, a screen or the
   environment sent with a start puts all of it there.
+- After Restart Extensions an icon a version added or renamed stays blank until the window reloads, whatever its name
+  or font (WIN-38). WIN-38 sees an update only through a setting's default, so an update that changes icons or views
+  and no setting's default does not reload the window.
+- `activate` must call `reloadAfterUpdate` before `activateFacade`: once the window has started, a reload applies the
+  stop policy of WIN-21 to the workspace's agents.
 
 ### Inconsistencies and open questions
 
@@ -549,5 +590,13 @@ Run the commands from `extension/`. A change to a rule's behavior renames the te
    some reasons, such as a lost connection or an unusable home, in the editor's language (WIN-36), while its other
    lines are English. Options: log their English words, as the other lines do; keep.
 6. **Rules without a test:** WIN-13 and WIN-37. Parts without a test: the two workspace record read failures of
-   WIN-16 at activation, WIN-29's notification outside the integration journey, WIN-33's start without a window
-   identity, and WIN-36's lines other than a failed start's.
+   WIN-16 at activation, WIN-33's start without a window identity, WIN-36's lines other than a failed start's, and
+   WIN-38 in a real editor, whose tests give the window's defaults.
+7. **An update that changes no setting's default does not reload (for the owner).** WIN-38 reads only the settings'
+   defaults, so after Restart Extensions an update that adds icons and keeps every default leaves them blank until the
+   person reloads. 0.1.6 adds `facade.stopAgentsOnWindowClose`, so the update from 0.1.5 reloads. Options: keep, and
+   check at each release whether its icons or views changed; give the manifest a setting whose default each release
+   changes.
+8. **A canceled reload leaves the window unstarted (for the owner).** Where hot exit is off, VS Code asks to save
+   unsaved editors before WIN-38's reload, and Cancel leaves the window without Facade Code until the person reloads
+   it. Options: keep; start the window when the reload has not come within a few seconds.

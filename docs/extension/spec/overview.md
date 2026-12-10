@@ -167,7 +167,6 @@ These are all the notifications the extension shows:
 | Agent updates stopped: `Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.` | Error | - | [WIN-20](window.md) |
 | The Facade home changed: `The "facade.home" setting has changed. Select Reload Window to apply it.` | Information | `Reload Window` | [WIN-8](window.md) |
 | The first incompatible upgrade from 0.1.5 introduces the Rust engine once per Facade home. | Information | `Learn More` | [WIN-29](window.md) |
-| A workspace could not restore all its agents during the upgrade. The notification reports the resumed and failed counts. | Information | - | [WIN-29](window.md) |
 | Install 'facade' Command in PATH failed | Error | - | [TAB-42](terminals.md) |
 
 ### Notifications
@@ -242,7 +241,8 @@ Facade Extension declares VS Code 1.105 as its minimum, in both parts. Packages 
 Linux (x64 and ARM64) and Windows (x64 and ARM64), each carrying that platform's Facade Framework programs
 ([DEV-12](../islands/engineering.md)). Support is claimed only for the editors and platforms that
 [acceptance](../quality/acceptance.md) has verified, local, Remote-SSH, WSL and dev containers among them; an editor
-built on VS Code is supported once acceptance has run on it.
+built on VS Code is supported once acceptance has run on it. Besides VS Code, the owner checks Antigravity, Devin,
+Grok Build, Kiro and Qoder by hand, each with its chat working with the agents, and the READMEs list them as tested.
 
 The extension does not run in Restricted Mode or in a virtual workspace: agents work in real folders the person
 trusts. Nor does it run in a browser-only editor such as vscode.dev: neither part has a `browser` entry point, and the
@@ -442,7 +442,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-18 | THE extension MUST NOT delete a folder, worktree, branch or session, AND Stop Agent MUST delete nothing. | `extension/src/host/framework/agents.ts` `FrameworkAgents.stopReference` | `extension/src/test/catalog.test.ts` `every command has one catalog ID and its title in the Facade Code category…` (no `facade.deleteAgent`, no `deleteWorktree`) | implemented |
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/package.json` `contributes.configuration` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
-| EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page in the browser WHEN the person chooses it. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE` | none | implemented |
+| EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page of facadecode.com in the browser WHEN the person chooses it, in the language of the extension's words: the editor's where the extension carries a translation into it, and English otherwise. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…` | implemented |
 | EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires attention`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
 
 ### Invariants
@@ -476,24 +476,25 @@ Run the commands from `extension/`.
   shows every reachable machine's agents, Auto by default in a window with a folder (PICK-12).
 - The extension's `l10n` bundles keep `Unpin`, `Resume` and the Pin commands' titles in English on purpose (EXT-14);
   a translation tool may "fix" them.
-- The two Learn More pages (`WINDOWS_SECURITY_PAGE`, `UPGRADE_PAGE`) open in the browser only on the person's choice;
-  any other request or page leaving the machine is a change to EXT-21.
+- The two Learn More pages (`WINDOWS_SECURITY_PAGE`, `UPGRADE_PAGE`) are facadecode.com's, and `sitePage` gives each in the
+  language of the extension's words, so a new translation of the extension needs its pages on the site. They open in the
+  browser only on the person's choice; any other request or page leaving the machine is a change to EXT-21.
 
 ### Inconsistencies and open questions
 
-1. **Rules without a test.** EXT-4, EXT-15, EXT-16 and EXT-21 have none; EXT-6 only the remote integration runner.
+1. **Rules without a test.** EXT-4, EXT-15 and EXT-16 have none; EXT-6 only the remote integration runner.
    Parts without a test: EXT-14's grammar and outcome of a
    translation; EXT-22's words beyond a card's states and summaries, and its English form. Options: a unit test of
    `notificationText`; accept the gap for rules that state an absence or a style.
 2. **The words test covers fewer names than EXT-14.** `extension/src/test/l10n.test.ts` `NAMES` lists Facade
    Code, Facade Framework, Facade Extension, CLI, YOLO and six CLIs; MCP, Devin, Grok Build, Kiro, Qoder, Oh My Pi and
    GitHub Copilot CLI are not checked. Options: add them; keep the list.
-3. **Supported editors.** The minimum is declared, but no list of verified editors exists outside acceptance's
-   records; editors built on VS Code are not tested (only the official VS Code runs the integration suite, DEV-24).
-   Options: name the verified editors here once acceptance lists them; keep "verified by acceptance".
+3. **Supported editors.** Only the official VS Code runs the integration suite (DEV-24). The owner tested
+   Antigravity, Devin, Grok Build, Kiro and Qoder by hand for 0.1.6, their chats included, and no record keeps the
+   versions checked. Options: keep; record each check by hand with the editor's version and platform.
 4. **Using another API is about `facade.json`, Facade Framework's file.** No Framework page holds these examples yet;
-   two of them are in its template. Options: keep them here, where the extension's README links them; move them to
-   Facade Framework's [settings](../../framework/spec/interfaces/settings.md).
+   two of them are in its template. Options: keep them here, where the guide links them; move them to Facade
+   Framework's [settings](../../framework/spec/interfaces/settings.md).
 5. **A failure inside a failure.** A Pin or Unpin made while the workspace's roster has become unreadable says
    `Facade Code could not pin {0}: Facade Code could not read workspace agent records …`, a reason that is no clause (EXT-13):
    `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.edit` throws the roster's own sentence, and the

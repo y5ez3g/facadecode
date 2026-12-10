@@ -8,6 +8,15 @@ import * as vscode from 'vscode';
 export const NOTIFICATION_LIMIT = 300;
 
 /**
+ * A documentation page of facadecode.com, such as `extension/upgrade`, in the language of the extension's own words: the
+ * editor's where the extension carries a translation into it, as the site does for each of them, and English otherwise (EXT-21).
+ */
+export function sitePage(page: string): string {
+	const language = vscode.l10n.bundle ? `${vscode.env.language.toLowerCase()}/` : '';
+	return `https://facadecode.com/${language}docs/${page}/`;
+}
+
+/**
  * A notification's text: one line, at most 300 code points with an ellipsis, with Markdown links and command URIs neutralized
  * so user or CLI text cannot become an action (EXT-10).
  */

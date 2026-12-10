@@ -58,8 +58,6 @@
 	"The \"facade.home\" setting has an invalid path: \"{0}\". Open Settings and enter an absolute path or a path starting with ~/.": "“facade.home”设置的路径无效：“{0}”。请打开设置，输入绝对路径或以 ~/ 开头的路径。",
 	"Learn More": "了解详细信息",
 	"Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.": "Facade Code 的引擎已使用 Rust 重写为 Facade Framework，专为高性能打造。选择“了解详细信息”，查看 0.1.6 中的新增功能。",
-	"After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.": "更新后，已恢复 1 个 Agent，另有 {0} 个无法恢复。请打开“输出”并选择 Facade Code 了解详细信息。",
-	"After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.": "更新后，已恢复 {0} 个 Agent，另有 {1} 个无法恢复。请打开“输出”并选择 Facade Code 了解详细信息。",
 	"the saved workspace information changed while Facade Code was opening this workspace": "已保存的工作区信息在 Facade Code 打开此工作区时发生了更改",
 	"the saved workspace information is invalid": "已保存的工作区信息无效",
 	"Facade Code could not start: {0}. Open the Facade Code log for details.": "Facade Code 无法启动：{0}。请打开 Facade Code 日志了解详细信息。",

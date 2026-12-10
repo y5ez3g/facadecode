@@ -170,6 +170,7 @@ VS Code keeps these for the window's workspace in one editor profile; two profil
 | `facade.launch.start` | Left by earlier builds: the last accepted start's machine and folder. Nothing reads or writes it now | [PICK-23](../pickers.md) |
 | `facade.orchestrator.launchLocations.<machine ID>` | This machine's last folder, first of a list | [PICK-16](../pickers.md) |
 | `facade.tabPlaces` | Each running agent's tab place, by key: `{"column": n}` or `"hidden"`; a key leaves with its tab | TAB-36 |
+| `facade.reloadedForUpdate` | The version for which the window last asked to reload, so that it asks once per version | [WIN-38](../window.md) |
 | `facade.orchestratorEmptyWorkspaceKey` | A window without a folder's key; 0.1.5 wrote it too | DATA-2 |
 | `facade.workspaceKey` | 0.1.5's workspace key, read for a window without a folder | DATA-9 |
 

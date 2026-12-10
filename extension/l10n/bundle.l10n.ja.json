@@ -58,8 +58,6 @@
 	"The \"facade.home\" setting has an invalid path: \"{0}\". Open Settings and enter an absolute path or a path starting with ~/.": "「facade.home」設定のパスが無効です:「{0}」。設定を開いて、絶対パスか ~/ で始まるパスを入力してください。",
 	"Learn More": "詳細情報",
 	"Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.": "Facade Code のエンジンは、高性能を目指して Rust で Facade Framework として書き換えられました。[詳細情報] を選択して、0.1.6 の新機能をご覧ください。",
-	"After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.": "更新後、1 個のエージェントを Resume し、{0} 個の Resume に失敗しました。出力を開いて Facade Code を選択し、詳細を確認してください。",
-	"After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.": "更新後、{0} 個のエージェントを Resume し、{1} 個の Resume に失敗しました。出力を開いて Facade Code を選択し、詳細を確認してください。",
 	"the saved workspace information changed while Facade Code was opening this workspace": "Facade Code がこのワークスペースを開いている間に、保存済みのワークスペース情報が変更されました",
 	"the saved workspace information is invalid": "保存済みのワークスペース情報が無効です",
 	"Facade Code could not start: {0}. Open the Facade Code log for details.": "Facade Code を起動できませんでした: {0}。Facade Code のログを開いて詳細を確認してください。",

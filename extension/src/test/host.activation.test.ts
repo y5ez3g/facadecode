@@ -281,19 +281,35 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 
-	test("a Windows block points Learn More to the Facade Code Windows Security instructions (WIN-17)", async () => {
-		const editor = api();
-		const opened: string[] = [];
-		const vscode = { ...editor,
-			env: { ...editor.env, openExternal: async (url: string) => { opened.push(url); return true; } },
-			Uri: { ...editor.Uri, parse: (url: string) => url }
+	test("a Windows block points Learn More to facadecode.com's Windows Security page, in the language of the extension's words (WIN-17, VIEW-8, EXT-21)", async () => {
+		const opened = async (language: string, bundle?: Record<string, string>) => {
+			shown = [];
+			const editor = api();
+			const urls: string[] = [];
+			const panel = { webview: { html: '' } };
+			const vscode = { ...editor,
+				env: { ...editor.env, language, openExternal: async (url: string) => { urls.push(url); return true; } },
+				l10n: { ...editor.l10n, bundle },
+				Uri: { ...editor.Uri, parse: (url: string) => url },
+				window: { ...editor.window, registerWebviewViewProvider: (_id: string, provider: { resolveWebviewView(view: unknown): void }) => {
+					provider.resolveWebviewView(panel);
+					return none;
+				} }
+			};
+			const service = withModules({ vscode, './framework/rpc': { startupFailureOf: () => ({ kind: 'windowsSecurity' }) } })<typeof import('../host/service')>(require.resolve('../host/service'));
+			choose = 'Learn More';
+			service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.', items: ['Learn More'] }]);
+			// The panel's Learn More links the page the notification's Learn More opens (VIEW-8)
+			assert.deepStrictEqual([...panel.webview.html.matchAll(/href="([^"]*)"/g)].map(link => link[1]), urls);
+			return urls;
 		};
-		const service = withModules({ vscode, './framework/rpc': { startupFailureOf: () => ({ kind: 'windowsSecurity' }) } })<typeof import('../host/service')>(require.resolve('../host/service'));
-		choose = 'Learn More';
-		service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
-		await new Promise(resolve => setImmediate(resolve));
-		assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.', items: ['Learn More'] }]);
-		assert.deepStrictEqual(opened, ['https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#windows-security']);
+		assert.deepStrictEqual(await opened('en'), ['https://facadecode.com/docs/extension/windows-security/']);
+		// An editor whose language the extension speaks opens the page in it; one it does not speak, in English
+		assert.deepStrictEqual(await opened('zh-cn', {}), ['https://facadecode.com/zh-cn/docs/extension/windows-security/']);
+		assert.deepStrictEqual(await opened('pt-br', {}), ['https://facadecode.com/pt-br/docs/extension/windows-security/']);
+		assert.deepStrictEqual(await opened('id'), ['https://facadecode.com/docs/extension/windows-security/']);
 	});
 
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)', async () => {
@@ -451,5 +467,53 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		} finally {
 			if (before === undefined) { delete process.env.FACADE_HOME; } else { process.env.FACADE_HOME = before; }
 		}
+	});
+
+	test('a window that an update by Restart Extensions left with the earlier version\'s settings reloads, once per version of its workspace; a window that loaded this version\'s settings does not (WIN-38)', async () => {
+		const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'package.json'), 'utf8')) as { version: string; contributes: { configuration: unknown } };
+		const sections = [manifest.contributes.configuration].flat() as { properties?: Record<string, { default?: unknown }> }[];
+		// What a window that loaded this version holds: the default of each setting that declares one
+		const loaded = new Map(sections.flatMap(section => Object.entries(section.properties ?? {})).filter(([, setting]) => 'default' in setting).map(([key, setting]) => [key, setting.default]));
+		const workspace = new Map<string, unknown>();
+		commands.set('workbench.action.reloadWindow', () => undefined);
+		const reloads = async (defaults: ReadonlyMap<string, unknown>) => {
+			executed = [];
+			const editor = api();
+			const vscode = { ...editor, workspace: { ...editor.workspace, getConfiguration: () => ({ inspect: (key: string) => defaults.has(key) ? { key, defaultValue: defaults.get(key) } : undefined }) } };
+			const service = withModules({ vscode })<typeof import('../host/service')>(require.resolve('../host/service'));
+			const workspaceState = { get: (key: string) => workspace.get(key), update: async (key: string, value: unknown) => { workspace.set(key, value); } };
+			const reloaded = await service.reloadAfterUpdate({ subscriptions: [], extension: { packageJSON: manifest }, workspaceState } as never);
+			assert.strictEqual(executed.includes('workbench.action.reloadWindow'), reloaded);
+			return reloaded;
+		};
+		assert.strictEqual(await reloads(loaded), false);
+		// 0.1.5's window lacks facade.stopAgentsOnWindowClose
+		const earlier = new Map(loaded);
+		assert.ok(earlier.delete('facade.stopAgentsOnWindowClose'));
+		assert.strictEqual(await reloads(earlier), true);
+		assert.strictEqual(workspace.get('facade.reloadedForUpdate'), manifest.version);
+		// Defaults that the reload did not change start the window rather than reload it again
+		assert.strictEqual(await reloads(earlier), false);
+		// The next version's update reloads again, and another default for a setting counts as a missing one does
+		workspace.set('facade.reloadedForUpdate', '0.1.5');
+		assert.strictEqual(await reloads(new Map([...loaded, ['facade.stopAgentsOnWindowClose', 'none']])), true);
+	});
+
+	test('a window reloaded for an update starts nothing first, so its reload stops no agent; a window that loaded this version starts (WIN-38, WIN-21)', async () => {
+		const run = async (reload: boolean) => {
+			const started: string[] = [];
+			const service = {
+				reloadAfterUpdate: async () => reload,
+				activateFacade: async () => { started.push('activateFacade'); return async () => { started.push('stop policy'); }; },
+				sayActivationFailed: () => undefined
+			};
+			const vscode = { window: { createOutputChannel: () => ({ dispose: () => undefined }) } };
+			const extension = withModules({ vscode, './host/service': service })<typeof import('../extension')>(require.resolve('../extension'));
+			await extension.activate({ subscriptions: [] } as never);
+			await extension.deactivate();
+			return started;
+		};
+		assert.deepStrictEqual(await run(true), []);
+		assert.deepStrictEqual(await run(false), ['activateFacade', 'stop policy']);
 	});
 });

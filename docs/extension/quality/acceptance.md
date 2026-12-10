@@ -17,7 +17,7 @@ flowchart LR
     U --> J["editor journeys on six targets:<br/>isolated VS Code, Facade Framework, fake CLIs"]
     J --> X["the upgrade from the published 0.1.5,<br/>a newer Framework taking over"]
     X --> R["remote windows:<br/>SSH and containers"]
-    R --> H["by hand: WSL, the Marketplace,<br/>the look, real CLIs by the owner"]
+    R --> H["by hand: WSL, the Marketplace,<br/>the look, real CLIs and other editors by the owner"]
     H --> E["a result recorded with its build"]
 ```
 
@@ -36,8 +36,9 @@ flowchart LR
 4. **Fakes prove the extension's side.** A journey with a fake CLI proves what Facade Extension and Facade Framework do
    with it. A CLI's own behavior is Facade Framework's to prove, in its
    [acceptance](../../framework/quality/acceptance.md).
-5. **Isolated.** Every editor is the official VS Code with its own profile, a temporary Facade home and fake CLIs
-   ([DEV-24](../islands/engineering.md) to [DEV-30](../islands/engineering.md)). Real CLIs run only by the owner, in isolated state, never a real Qwen probe
+5. **Isolated.** Every editor a journey starts is the official VS Code with its own profile, a temporary Facade home
+   and fake CLIs ([DEV-24](../islands/engineering.md) to [DEV-30](../islands/engineering.md)); the owner checks other
+   editors built on VS Code by hand. Real CLIs run only by the owner, in isolated state, never a real Qwen probe
    ([ENG-24](../../framework/islands/engineering.md)); nobody uses the owner's windows or agents
    ([ENG-23](../../framework/islands/engineering.md)).
 
@@ -94,8 +95,9 @@ accepted against real earlier builds:
   candidate's. `cutover-exited`: the legacy agents ended before the update; the saved Pin comes back once by its exact
   session, the unpinned session is not resumed and nothing is said. `cutover-live`: with the supervisor's registry entry
   removed and a third agent that never named its session, the reload finds the listener, stops all three, confirms
-  their exits, resumes both sessions with the Pin kept and says that one failed. `cutover-uncertain`: the supervisor
-  cannot answer; Facade Framework serves the window, nothing is stopped and the Pin waits. `cutover-two-windows`: two
+  their exits, resumes both sessions with the Pin kept, starts the third again in its folder with its name and shows
+  the introduction once. `cutover-uncertain`: the supervisor cannot answer; Facade Framework serves the window,
+  nothing is stopped and the Pin waits. `cutover-two-windows`: two
   candidate windows of one workspace recover once. `cutover-prior-owner`: a candidate window opens while the 0.1.5
   window still shows the agents, and takes them over. `cutover-separate-workspaces`: two workspaces on one Facade home
   upgrade in turn, the second keeping its processes and their input until it reloads. On a pull request, CI runs the
@@ -128,7 +130,7 @@ A failure is accepted where it happens, on the platform and in the state that ma
 | CI acceptance, the shadow workflow | The bound cases of `ci/cases.json` for the products a change affects, on Linux x64, in VS Code 1.105.1, the oldest supported |
 | CI, `Extension Remote SSH` | `ssh-connect` on Linux x64 |
 | A developer's computer | Any part; `test:remote` from macOS or Linux to SSH hosts on Linux, macOS or Windows, and to a container |
-| By hand | A WSL window; installing from the Marketplace; the look (below); real CLIs, by the owner |
+| By hand | A WSL window; installing from the Marketplace; the look (below); real CLIs, and the editors Antigravity, Devin, Grok Build, Kiro and Qoder with their chats, by the owner |
 
 A combination nobody ran is recorded as not run, never as passed. Presentation combinations are sampled pairwise;
 each boundary a journey names runs directly.

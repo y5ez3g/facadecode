@@ -6,9 +6,9 @@ The migration island moves a workspace from Facade Extension 0.1.5 to 0.1.6. In 
 background supervisor of the legacy implementation, one per Facade home, which marked each agent with its workspace;
 0.1.6 runs agents in Facade Framework alone. As a window activates, this island finds the 0.1.5 workspace the window
 continues, stops that workspace's legacy agents and confirms each exit, keeps its Pins for Pin restoration, resumes
-the stopped sessions through Facade Framework, and says what it did. It talks to the released supervisor only in its
-published protocol and never starts it. It is an island of its own because it has its own code, its own record and a
-peer no other island talks to, and it retires with the last workspace of 0.1.5.
+the stopped sessions through Facade Framework, and logs each stop, resume, start and failure. It talks to the
+released supervisor only in its published protocol and never starts it. It is an island of its own because it has
+its own code, its own record and a peer no other island talks to, and it retires with the last workspace of 0.1.5.
 
 Its files: `extension/src/host/implementation.ts`, `extension/src/host/legacyCutover.ts`,
 `extension/src/host/legacyPins.ts`, `extension/src/host/migration/supervisor.ts`, `extension/src/host/pins.ts` and
@@ -31,10 +31,11 @@ sequenceDiagram
     M->>M: copy the workspace's Pins into legacy-cutover.json
     M->>S: claim, terminate each agent
     M->>S: hello, list again: confirm each exit
+    Note over M: the engine introduction, once per Facade home
     Note over A: the roster opens; Pin restoration asks legacyPinMigration for the carried Pins
     R->>M: resume
     M->>A: resume each stopped session
-    M-->>R: engine announcement and any recovery failures
+    Note over M: the log names each resume, start and failure
 ```
 
 ### What it owns
@@ -46,7 +47,7 @@ sequenceDiagram
 - The client of the legacy supervisor's protocol, versions 8 to 17 (`PtydClient`), and the discovery of its
   listeners (`releasedPtydSockets`, the registry under `ptyd/sockets/`).
 - The reading of 0.1.5's saved Pins, `facade.pins` in `workspaces/<key>/workspace-state.json` (`readLegacyPins`).
-- The home-wide engine announcement and each workspace's failed recovery counts.
+- The home-wide engine announcement, and the log lines of each stop, resume, start and failure.
 
 ### Boundaries
 
@@ -74,7 +75,7 @@ It never does these:
 
 | File | What it does |
 | --- | --- |
-| `host/implementation.ts` | `legacyPredecessor`, `folderlessOwner`; `stopLegacyAgents`; `resumeStopped` and the notification. |
+| `host/implementation.ts` | `legacyPredecessor`, `folderlessOwner`; `stopLegacyAgents` and the engine introduction; `resumeStopped`. |
 | `host/legacyCutover.ts` | `stopLegacyRuns`: the scan, the frozen Pins, the stops, the confirmations. `legacyPinMigration`: when a carried Pin may be restored. The record, `legacy-cutover.json`. |
 | `host/migration/supervisor.ts` | `PtydClient`: one connection to a supervisor, its hello and requests; the socket names; the listener lock. |
 | `host/legacyPins.ts` | `readLegacyPins`, `legacyStateFile`, the legacy Pin and migration types. |
@@ -106,10 +107,12 @@ its workspace key, process, folder and session.
 4. Scan and reconcile again. Each agent now confirmed is stopped, with its CLI, folder, session, Pin and name; each asked
    but not confirmed is unconfirmed, its session fenced.
 
-**The resume** (`resumeStopped`), once the workspace's Pins are restored: a pinned agent counts as resumed, once for
-its Pin, where its Pin now holds an agent; any other is resumed as a saved session of this machine; one without a
-session, or whose session Facade Framework answers is gone, starts again with its CLI, in its folder, with its name.
-A resumed session gets the name it had in 0.1.5. The first migrating window claims the Rust engine announcement in the cutover journal, even with no live agents. A workspace with failed recoveries also shows its counts.
+**The resume** (`resumeStopped`), once the workspace's Pins are restored: a pinned agent is left to its Pin, once per
+Pin, and the log names one whose Pin did not restore; any other is resumed as a saved session of this machine; one
+without a session, or whose session Facade Framework answers is gone, starts again with its CLI, in its folder, with
+its name. A resumed session gets the name it had in 0.1.5. The first migrating window claims the Rust engine
+announcement in the cutover journal, even with no live agents. The log names each resume, start and failure; no
+notification sums them up.
 
 **A carried Pin** (`legacyPinMigration`). Pin restoration asks `recover` for each 0.1.5 Pin with a saved session; for
 one without, it asks `held` and starts the Pin again itself once no legacy agent may hold it. The key includes the environment, CLI, built-in type, folder and session. Where the record already

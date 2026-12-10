@@ -13,9 +13,10 @@ import { isWindowIdentity, WINDOW_IDENTITY_COMMAND } from '../base/windowIdentit
 import { resolveWorkspaceRecord } from '../record/workspace';
 import { stopLegacyRuns, type LegacyStop } from './legacyCutover';
 import { isLegacyWorkspaceKey, type LegacyPredecessor } from './legacyPins';
-import { showNotification } from './notify';
+import { showNotification, sitePage } from './notify';
 
-const UPGRADE_PAGE = 'https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#upgrading-your-workspace';
+/** The site's guide to the upgrade from 0.1.5: what changed and what happens to the workspace's agents (WIN-29). */
+const UPGRADE_PAGE = 'extension/upgrade';
 /** The workspace keys VS Code's storage keeps for a window: the released build's, and the one a window without a folder records. */
 const WORKSPACE_KEY = 'facade.workspaceKey';
 const EMPTY_WORKSPACE_KEY = 'facade.orchestratorEmptyWorkspaceKey';
@@ -74,12 +75,12 @@ export interface LegacyResume {
 }
 
 export interface LegacyUpgrade {
-	/** Resumes the stopped agents that are not pinned and says what the upgrade did. Call it after the Pins were restored. */
+	/** Resumes the stopped agents that are not pinned and logs what became of each. Call it after the Pins were restored. */
 	resume(deps: LegacyResume): Promise<void>;
 }
 
 /**
- * WIN-26, steps 1 and 2: once Facade Framework is connected, stops this workspace's legacy agents and confirms
+ * WIN-26, WIN-27: once Facade Framework is connected, stops this workspace's legacy agents and confirms
  * their exits, before the workspace reads its Pins. Answers nothing where no legacy agent of this workspace ran.
  */
 export async function stopLegacyAgents(home: string, predecessor: LegacyPredecessor | undefined,
@@ -98,7 +99,7 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 	if (result.announce) {
 		const learnMore = vscode.l10n.t('Learn More');
 		void showNotification('information', vscode.l10n.t('Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.'), learnMore).then(chosen => {
-			if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(UPGRADE_PAGE)); }
+			if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(sitePage(UPGRADE_PAGE))); }
 		});
 	}
 	if (!result.stopped.length && !result.unconfirmed.length) { return undefined; }
@@ -109,10 +110,11 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 	return { resume: deps => resumeStopped(result, deps, log) };
 }
 
-/** WIN-28, WIN-29, steps 3 and 4, and the one notification. */
+/**
+ * Resumes or starts again each stopped agent that no Pin holds, and logs how each went; of the pinned ones, it logs
+ * only a Pin that did not restore (WIN-28, WIN-29).
+ */
 async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: string) => void): Promise<void> {
-	let resumed = 0;
-	let failed = stop.unconfirmed.length;
 	const pins = new Set<string>();
 	for (const run of stop.stopped) {
 		const { cli, cwd, sessionId } = run;
@@ -120,11 +122,7 @@ async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: s
 			// Workspace agents resume a pinned one, or start it again, as they restore the Pins (WIN-28, AGENT-31): once per Pin.
 			if (pins.has(run.pin)) { continue; }
 			pins.add(run.pin);
-			if (deps.pinned(run.pin)) { resumed++; }
-			else {
-				failed++;
-				log(`Could not resume legacy agent ${run.run}: its Pin did not restore.`);
-			}
+			if (!deps.pinned(run.pin)) { log(`Could not resume legacy agent ${run.run}: its Pin did not restore.`); }
 			continue;
 		}
 		if (sessionId) {
@@ -132,32 +130,22 @@ async function resumeStopped(stop: LegacyStop, deps: LegacyResume, log: (text: s
 				const agent = await deps.resume({ target: { kind: 'session', machine_id: deps.machineId, cli, session: sessionId, folder: cwd },
 					machine_id: deps.machineId, cli, folder: cwd, session: sessionId });
 				if (run.name) { await deps.restoreName(agent, run.name); }
-				resumed++;
 				log(`Resumed legacy session ${sessionId} of ${cli} in ${cwd}.`);
 				continue;
 			} catch (error) {
 				if (!deps.isMissingSession(error)) {
-					failed++;
 					log(`Could not resume legacy session ${sessionId} of ${cli} in ${cwd}: ${messageOf(error)}`);
 					continue;
 				}
 			}
 		}
-		// WIN-28: without a saved session it starts again, with its CLI, in its folder, with its name, and counts as resumed
+		// WIN-28: without a saved session it starts again, with its CLI, in its folder, with its name
 		try {
 			if (!cli || !cwd) { throw new Error('its CLI or folder is unknown'); }
 			const reference = await deps.start({ cli, folder: cwd, ...run.name ? { name: run.name } : {} });
-			resumed++;
 			log(`Started legacy agent ${run.run} again as ${reference}: it had no saved session.`);
 		} catch (error) {
-			failed++;
 			log(`Could not start legacy agent ${run.run} again: ${messageOf(error)}`);
 		}
-	}
-	if (failed) {
-		const text = resumed === 1
-			? vscode.l10n.t('After the update, 1 agent was resumed and {0} could not be resumed. Open Output and select Facade Code for details.', failed)
-			: vscode.l10n.t('After the update, {0} agents were resumed and {1} could not be resumed. Open Output and select Facade Code for details.', resumed, failed);
-		void showNotification('information', text);
 	}
 }
