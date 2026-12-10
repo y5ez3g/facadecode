@@ -10,7 +10,8 @@ Window Component with it. To install a release by hand, take the platform VSIX a
 release, and use
 [Extensions: Install from VSIX](https://code.visualstudio.com/docs/configure/extensions/extension-marketplace#_install-from-a-vsix)
 in the workspace's window. Then run **Reload Window** from the Command Palette. Until the window reloads, it keeps
-the version it started with, and the new version's icons and settings do not appear.
+the version it started with, and the new version's icons and settings do not appear. If you select
+**Restart Extensions** instead, the window may reload once by itself to show them.
 
 The extension runs on the workspace host. That's your computer for a local folder, the remote machine for
 Remote-SSH, the distribution for WSL, or the container for Dev Containers. The extension includes Facade Framework.

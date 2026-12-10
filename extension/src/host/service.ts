@@ -3,6 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
+import { isDeepStrictEqual } from 'util';
 import * as vscode from 'vscode';
 import { messageOf } from '../base/errors';
 import { facadeRoot, RelativeFacadeHome } from '../record/paths';
@@ -149,6 +150,36 @@ export function sayActivationFailed(context: vscode.ExtensionContext, err: unkno
 			// Registered by the part that did start
 		}
 	}
+}
+
+/** The settings one section of the manifest's `configuration` declares, by key, each with the default it declares, if any. */
+interface DeclaredSettings {
+	readonly properties?: Readonly<Record<string, { readonly default?: unknown }>>;
+}
+
+/** The workspace's record of the version whose update last reloaded its window (WIN-38). */
+const RELOADED_FOR_UPDATE = 'facade.reloadedForUpdate';
+
+/**
+ * Reloads the window where it holds other defaults for the extension's settings than its manifest declares, and says whether it
+ * does (WIN-38). Restart Extensions runs the new version, but the window keeps the icons, views and settings it registered for the
+ * earlier one until it reloads; the settings' defaults are the part of that registration the extension can read. The caller starts
+ * nothing before, so the reload stops no agent (WIN-21), and the upgrade from 0.1.5 runs once, in the reloaded window. A workspace
+ * reloads so once per version: defaults that a reload does not change cannot reload it again and again.
+ */
+export async function reloadAfterUpdate(context: vscode.ExtensionContext): Promise<boolean> {
+	const configuration = vscode.workspace.getConfiguration();
+	const manifest = context.extension.packageJSON;
+	const sections: readonly DeclaredSettings[] = [manifest.contributes?.configuration ?? []].flat();
+	const loaded = sections.every(section => Object.entries(section.properties ?? {}).every(([key, setting]) =>
+		!('default' in setting) || isDeepStrictEqual(configuration.inspect(key)?.defaultValue, setting.default)));
+	const version = String(manifest.version);
+	if (loaded || context.workspaceState.get(RELOADED_FOR_UPDATE) === version) {
+		return false;
+	}
+	await context.workspaceState.update(RELOADED_FOR_UPDATE, version);
+	await vscode.commands.executeCommand('workbench.action.reloadWindow');
+	return true;
 }
 
 /** Resolve the execution home before checking for a prior implementation (WIN-1). */

@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import { activateFacade, sayActivationFailed } from './host/service';
+import { activateFacade, reloadAfterUpdate, sayActivationFailed } from './host/service';
 
 let deactivating: (() => Promise<void>) | undefined;
 
@@ -12,6 +12,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	// The log outlives a failed start, for its Show Log (WIN-36)
 	const output = vscode.window.createOutputChannel('Facade Code', { log: true });
 	context.subscriptions.push(output);
+	// Restart Extensions leaves the earlier version's icons and settings in the window: reload it before anything starts (WIN-38)
+	if (await reloadAfterUpdate(context)) {
+		return;
+	}
 	try {
 		deactivating = await activateFacade(context, output);
 	} catch (err) {

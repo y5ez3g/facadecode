@@ -40,8 +40,9 @@ no part of the editor:
 | The panel's page | `dist/webview/webview.js` in a webview | The editor's renderer | While the panel shows; each new showing loads a new page | What the host last sent it: the cards, their details, the scroll position |
 | Facade Framework | `facade keeper` and `facade daemon` of the Facade home | The workspace's machine | Apart from any window ([LIFE-37](../../framework/spec/lifecycle.md) to LIFE-40) | The agents, their terminals and their messages |
 
-**Starting.** VS Code activates the workspace extension once the window has started. It finds the window's Facade
-home ([WIN-4](../spec/window.md)), runs the program it carries as `bin/facade daemon --takeover` ([WIN-2](../spec/window.md)), and connects
+**Starting.** VS Code activates the workspace extension once the window has started. Unless an update by Restart
+Extensions makes it reload the window ([WIN-38](../spec/window.md)), it finds the window's Facade home
+([WIN-4](../spec/window.md)), runs the program it carries as `bin/facade daemon --takeover` ([WIN-2](../spec/window.md)), and connects
 through the home's launcher, `framework/bin/facade` ([WIN-3](../spec/window.md)). What `--takeover` does is Facade
 Framework's [install and upgrade](../../framework/spec/network.md#install-and-upgrade). The workspace extension
 declares the bundled release in its `facadeFrameworkVersion` field ([DEV-9](engineering.md)). The connection is Facade
@@ -170,17 +171,19 @@ The root calls the islands in a fixed order, so that each finds what it needs re
 depends on it.
 
 16. **ISL-16** Activation runs in this order, each step after the one before has succeeded:
-    1. the root finds the window's Facade home ([WIN-4](../spec/window.md));
-    2. the migration adapter reads whether this window continues a 0.1.5 workspace, asking the Window Component for the
+    1. where the window still holds an earlier version's settings, the root reloads it once and starts nothing
+       ([WIN-38](../spec/window.md));
+    2. the root finds the window's Facade home ([WIN-4](../spec/window.md));
+    3. the migration adapter reads whether this window continues a 0.1.5 workspace, asking the Window Component for the
        window's identity;
-    3. the connection starts Facade Framework and connects ([WIN-2](../spec/window.md), [WIN-11](../spec/window.md));
-    4. the migration adapter stops this workspace's 0.1.5 agents ([WIN-26](../spec/window.md));
-    5. Roster and Pins opens the workspace's roster;
-    6. the terminal view starts, holding the Window Component's terminal owner where the component answers ([WIN-35](../spec/window.md));
-    7. Launch and locations starts reading the locations, the root watches the machines, Agent operations starts the
+    4. the connection starts Facade Framework and connects ([WIN-2](../spec/window.md), [WIN-11](../spec/window.md));
+    5. the migration adapter stops this workspace's 0.1.5 agents ([WIN-26](../spec/window.md));
+    6. Roster and Pins opens the workspace's roster;
+    7. the terminal view starts, holding the Window Component's terminal owner where the component answers ([WIN-35](../spec/window.md));
+    8. Launch and locations starts reading the locations, the root watches the machines, Agent operations starts the
        agents watch, Panel and pickers registers the panel and its commands, and Launch and locations sets the
        terminals' environment and Install 'facade' Command in PATH;
-    8. last, the root sets the context key `facade.implementation` to `framework`, which brings every other command to
+    9. last, the root sets the context key `facade.implementation` to `framework`, which brings every other command to
        the Command Palette ([CMD-6](../spec/interfaces/commands.md)).
 17. **ISL-17** Once the agents watch has loaded the workspace's agents, Agent operations restores the workspace's Pins
     ([AGENT-23](../spec/workspace-agents.md)), then the migration adapter resumes the 0.1.5 agents it stopped ([WIN-28](../spec/window.md)), and then, once the pinned agents'
@@ -244,7 +247,7 @@ close changes only the view, never the roster or the agent ([TAB-1](../spec/term
 | ISL-13 | THE Window Component MUST declare `extensionKind` `["ui"]`, `api` `none` and no `contributes`, MUST carry no native program, AND MUST answer only its four window commands, each only WHEN the session it is given is the window's `vscode.env.sessionId`. | `extension/window/package.json`; `extension/src/host/window.ts` `activate`; `extension/src/base/windowIdentity.ts` | `extension/scripts/package.test.mjs` `the packaged window dependency runs locally, exports no API and contains no native backend or test driver`; `extension/src/test/host.activation.test.ts` `the identity command answers the current session with the persisted window token…` | implemented |
 | ISL-14 | THE build MUST make exactly three bundles: `dist/extension.js` and `dist/window.js` for Node and `dist/webview/webview.js` for the browser, the only file of `dist/webview/`; EACH MUST hold every module it runs but `vscode`. | `extension/scripts/build.mjs` `builds` | `extension/scripts/package.test.mjs` `the bundled extension loads with every module it needs inside it…`, `production manifest and executable bundles include Stop and exclude integration commands and the CLI fixture…`, `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | ISL-15 | THE bundles MUST NOT hold a module of 0.1.5's execution engine or `node-pty`. | `extension/scripts/build.mjs` (`bundle-graphs.json`) | `extension/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
-| ISL-16 | WHEN the workspace extension activates, THE root MUST find the Facade home, then read the 0.1.5 predecessor, then start and connect to Facade Framework, then stop the workspace's 0.1.5 agents, then open the roster, then start the terminal view, then the locations, the machines and agents watches, the panel and the terminals' environment, AND MUST set `facade.implementation` to `framework` only after all of them succeeded. | `extension/src/host/service.ts` `activateFacade`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
+| ISL-16 | WHEN the workspace extension activates, THE root MUST first apply WIN-38 and, where WIN-38 reloads the window, start nothing else; otherwise it MUST find the Facade home, then read the 0.1.5 predecessor, then start and connect to Facade Framework, then stop the workspace's 0.1.5 agents, then open the roster, then start the terminal view, then the locations, the machines and agents watches, the panel and the terminals' environment, AND MUST set `facade.implementation` to `framework` only after all of them succeeded. | `extension/src/extension.ts` `activate`; `extension/src/host/service.ts` `reloadAfterUpdate`, `activateFacade`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
 | ISL-17 | WHEN the agents watch has loaded the workspace, THE extension MUST restore the workspace's Pins, then resume the 0.1.5 agents it stopped, then retire the earlier extension host's tabs once the pinned tabs have opened. | `extension/src/host/framework/index.ts` `activateFramework`; `extension/src/host/framework/terminals.ts` `FrameworkTerminals.pinnedSequenceOver` | `extension/src/test/windowTerminals.test.ts` `after pinned tabs open, retirement includes hidden and confirmed unrecreated runs` | implemented |
 | ISL-18 | IF a step of activation fails, THEN THE root MUST dispose every part already made in reverse order AND MUST log the step that failed. | `extension/src/host/framework/index.ts` `activateFramework`; `extension/src/host/service.ts` `sayActivationFailed` | none | implemented |
 | ISL-19 | WHEN the workspace extension deactivates, THE root MUST use one deadline for Pin restoration and the configured stop. IF recovery finishes with time remaining and the selection has targets, THE root MUST dispatch the selection once and await its receipt within that deadline. THE root MUST then dispose every part in reverse order. | `extension/src/extension.ts` `deactivate`; `extension/src/host/framework/index.ts` `activateFramework` | none | implemented |
