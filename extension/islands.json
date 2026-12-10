@@ -229,9 +229,9 @@
 		"host/notify.ts": {
 			"Agent operations": ["showNotification"],
 			"Agent pickers": ["showNotification"],
-			"Legacy migration": ["showNotification"],
+			"Legacy migration": ["showNotification", "sitePage"],
 			"New Agent flow": ["showNotification"],
-			"Root": ["showNotification"],
+			"Root": ["showNotification", "sitePage"],
 			"Window identity": ["showNotification"]
 		},
 		"host/terminal/agentPty.ts": {

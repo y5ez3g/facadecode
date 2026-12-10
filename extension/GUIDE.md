@@ -237,7 +237,9 @@ independently. Windows showing the same workspace share one migration.
 ## When something goes wrong
 
 - If Facade Code cannot start in a window, the panel and a notification give the startup error and available actions.
-  When Windows reports a protection block, **Learn More** opens the [Windows Security instructions](#windows-security).
+  When Windows reports a protection block, **Learn More** opens facadecode.com's
+  [Windows Security page](https://facadecode.com/docs/extension/windows-security/). [Windows Security](#windows-security)
+  below sums it up.
 - The `Facade Code` log in the Output panel records connections, the upgrade from 0.1.5 and failed starts.
 - If an action fails, the notification explains what failed and why. If your settings caused the failure, select
   **Edit in facade.json**.

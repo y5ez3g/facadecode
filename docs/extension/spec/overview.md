@@ -443,7 +443,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-18 | THE extension MUST NOT delete a folder, worktree, branch or session, AND Stop Agent MUST delete nothing. | `extension/src/host/framework/agents.ts` `FrameworkAgents.stopReference` | `extension/src/test/catalog.test.ts` `every command has one catalog ID and its title in the Facade Code category…` (no `facade.deleteAgent`, no `deleteWorktree`) | implemented |
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/package.json` `contributes.configuration` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
-| EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page in the browser WHEN the person chooses it. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE` | none | implemented |
+| EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page of facadecode.com in the browser WHEN the person chooses it, in the language of the extension's words: the editor's where the extension carries a translation into it, and English otherwise. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…` | implemented |
 | EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires attention`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
 
 ### Invariants
@@ -477,12 +477,13 @@ Run the commands from `extension/`.
   shows every reachable machine's agents, Auto by default in a window with a folder (PICK-12).
 - The extension's `l10n` bundles keep `Unpin`, `Resume` and the Pin commands' titles in English on purpose (EXT-14);
   a translation tool may "fix" them.
-- The two Learn More pages (`WINDOWS_SECURITY_PAGE`, `UPGRADE_PAGE`) open in the browser only on the person's choice;
-  any other request or page leaving the machine is a change to EXT-21.
+- The two Learn More pages (`WINDOWS_SECURITY_PAGE`, `UPGRADE_PAGE`) are facadecode.com's, and `sitePage` gives each in the
+  language of the extension's words, so a new translation of the extension needs its pages on the site. They open in the
+  browser only on the person's choice; any other request or page leaving the machine is a change to EXT-21.
 
 ### Inconsistencies and open questions
 
-1. **Rules without a test.** EXT-4, EXT-15, EXT-16 and EXT-21 have none; EXT-6 only the remote integration runner.
+1. **Rules without a test.** EXT-4, EXT-15 and EXT-16 have none; EXT-6 only the remote integration runner.
    Parts without a test: EXT-14's grammar and outcome of a
    translation; EXT-22's words beyond a card's states and summaries, and its English form. Options: a unit test of
    `notificationText`; accept the gap for rules that state an absence or a style.

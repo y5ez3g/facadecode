@@ -133,7 +133,7 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 		}
 	});
 
-	test('the upgrade starts again each stopped agent without a saved session, with its CLI, folder and name, as resumed (WIN-28, WIN-29)', async () => {
+	test('the upgrade starts again each stopped agent without a saved session, with its CLI, folder and name, as resumed, and its introduction\'s Learn More opens facadecode.com\'s upgrade guide (WIN-28, WIN-29)', async () => {
 		const run = (letter: string) => `run-${letter.repeat(32)}`;
 		const f = await supervisor(['a', 'b', 'c', 'd', 'e', 'f'].map(run), undefined, undefined, undefined, {
 			[run('a')]: { sessionId: 'gone-session', name: 'Vapor' },
@@ -146,9 +146,13 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 		try {
 			f.savePins([SESSIONLESS]);
 			const said: string[] = [];
+			const opened: string[] = [];
 			const vscode = {
 				l10n: { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, at: string) => String(args[Number(at)])) },
-				window: { showInformationMessage: async (text: string) => { said.push(text); return undefined; } },
+				// The person chooses Learn More where a notification offers it
+				window: { showInformationMessage: async (text: string, ...items: string[]) => { said.push(text); return items.includes('Learn More') ? 'Learn More' : undefined; } },
+				env: { language: 'en', openExternal: async (url: string) => { opened.push(url); return true; } },
+				Uri: { parse: (url: string) => url },
 			};
 			const { stopLegacyAgents } = withModules({ vscode })<typeof Implementation>(require.resolve('../host/implementation'));
 			const log: string[] = [];
@@ -181,6 +185,7 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 			assert.deepStrictEqual(said, ['Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.',
 				'After the update, 4 agents were resumed and 1 could not be resumed. Open Output and select Facade Code for details.'],
 				'the agents started again count as resumed, and the Pin that held two agents once');
+			assert.deepStrictEqual(opened, ['https://facadecode.com/docs/extension/upgrade/'], 'Learn More opens the upgrade guide of facadecode.com');
 			assert.deepStrictEqual(log.filter(line => /^(Started|Could not start|Resumed|Could not resume) legacy/u.test(line)), [
 				`Started legacy agent ${run('a')} again as a1@machine: it had no saved session.`,
 				`Started legacy agent ${run('b')} again as a2@machine: it had no saved session.`,

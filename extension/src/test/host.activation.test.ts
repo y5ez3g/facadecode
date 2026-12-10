@@ -281,19 +281,35 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 
-	test("a Windows block points Learn More to the Facade Code Windows Security instructions (WIN-17)", async () => {
-		const editor = api();
-		const opened: string[] = [];
-		const vscode = { ...editor,
-			env: { ...editor.env, openExternal: async (url: string) => { opened.push(url); return true; } },
-			Uri: { ...editor.Uri, parse: (url: string) => url }
+	test("a Windows block points Learn More to facadecode.com's Windows Security page, in the language of the extension's words (WIN-17, VIEW-8, EXT-21)", async () => {
+		const opened = async (language: string, bundle?: Record<string, string>) => {
+			shown = [];
+			const editor = api();
+			const urls: string[] = [];
+			const panel = { webview: { html: '' } };
+			const vscode = { ...editor,
+				env: { ...editor.env, language, openExternal: async (url: string) => { urls.push(url); return true; } },
+				l10n: { ...editor.l10n, bundle },
+				Uri: { ...editor.Uri, parse: (url: string) => url },
+				window: { ...editor.window, registerWebviewViewProvider: (_id: string, provider: { resolveWebviewView(view: unknown): void }) => {
+					provider.resolveWebviewView(panel);
+					return none;
+				} }
+			};
+			const service = withModules({ vscode, './framework/rpc': { startupFailureOf: () => ({ kind: 'windowsSecurity' }) } })<typeof import('../host/service')>(require.resolve('../host/service'));
+			choose = 'Learn More';
+			service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
+			await new Promise(resolve => setImmediate(resolve));
+			assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.', items: ['Learn More'] }]);
+			// The panel's Learn More links the page the notification's Learn More opens (VIEW-8)
+			assert.deepStrictEqual([...panel.webview.html.matchAll(/href="([^"]*)"/g)].map(link => link[1]), urls);
+			return urls;
 		};
-		const service = withModules({ vscode, './framework/rpc': { startupFailureOf: () => ({ kind: 'windowsSecurity' }) } })<typeof import('../host/service')>(require.resolve('../host/service'));
-		choose = 'Learn More';
-		service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
-		await new Promise(resolve => setImmediate(resolve));
-		assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.', items: ['Learn More'] }]);
-		assert.deepStrictEqual(opened, ['https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#windows-security']);
+		assert.deepStrictEqual(await opened('en'), ['https://facadecode.com/docs/extension/windows-security/']);
+		// An editor whose language the extension speaks opens the page in it; one it does not speak, in English
+		assert.deepStrictEqual(await opened('zh-cn', {}), ['https://facadecode.com/zh-cn/docs/extension/windows-security/']);
+		assert.deepStrictEqual(await opened('pt-br', {}), ['https://facadecode.com/pt-br/docs/extension/windows-security/']);
+		assert.deepStrictEqual(await opened('id'), ['https://facadecode.com/docs/extension/windows-security/']);
 	});
 
 	test('Facade Extension: Home that the person set is this window\'s Facade home before anything reads it: FACADE_HOME for what the window starts, and for its terminals; never set, FACADE_HOME is left as it is (WIN-4, WIN-7)', async () => {

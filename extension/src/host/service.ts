@@ -16,12 +16,12 @@ import { openFacadeSettings } from './framework/settings';
 import { homeReloadText, UnusableHome, unusableHomeText, useFacadeHome } from './home';
 import { legacyPredecessor } from './implementation';
 import { legacyPinMigration } from './legacyCutover';
-import { showNotification } from './notify';
+import { showNotification, sitePage } from './notify';
 
 export { ActivationError };
 
-/** The Facade Code troubleshooting guide explains the block and links to Protection History (WIN-17). */
-export const WINDOWS_SECURITY_PAGE = 'https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#windows-security';
+/** The site's page on the block, which explains it and how to let Facade Code run again (WIN-17). */
+export const WINDOWS_SECURITY_PAGE = 'extension/windows-security';
 
 /** The `Facade Extension` log: the whole chain of a failed start goes there, and Show Log opens it (WIN-36). */
 export interface StartupLog {
@@ -90,7 +90,7 @@ function escaped(text: string): string {
 /** The panel in place of its progress and cards: the words, and Learn More where Windows Security blocked the program (VIEW-8). */
 function failurePage(words: StartupWords): string {
 	const learnMore = words.actions.includes('learnMore')
-		? `<p><a class="button" href="${WINDOWS_SECURITY_PAGE}">${escaped(vscode.l10n.t("Learn More"))}</a></p>` : '';
+		? `<p><a class="button" href="${sitePage(WINDOWS_SECURITY_PAGE)}">${escaped(vscode.l10n.t("Learn More"))}</a></p>` : '';
 	return '<!DOCTYPE html><html><head><meta charset="UTF-8">'
 		+ `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>`
 		+ 'body { padding: 0 8px; } p { overflow-wrap: anywhere; }'
@@ -135,7 +135,7 @@ export function sayActivationFailed(context: vscode.ExtensionContext, err: unkno
 				log.show();
 				break;
 			case 'learnMore':
-				await vscode.env.openExternal(vscode.Uri.parse(WINDOWS_SECURITY_PAGE));
+				await vscode.env.openExternal(vscode.Uri.parse(sitePage(WINDOWS_SECURITY_PAGE)));
 				break;
 			case 'openSetting':
 				await openFacadeSettings(`@id:${words.setting}`);

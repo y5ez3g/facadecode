@@ -13,9 +13,10 @@ import { isWindowIdentity, WINDOW_IDENTITY_COMMAND } from '../base/windowIdentit
 import { resolveWorkspaceRecord } from '../record/workspace';
 import { stopLegacyRuns, type LegacyStop } from './legacyCutover';
 import { isLegacyWorkspaceKey, type LegacyPredecessor } from './legacyPins';
-import { showNotification } from './notify';
+import { showNotification, sitePage } from './notify';
 
-const UPGRADE_PAGE = 'https://github.com/y5ez3g/facadecode/blob/main/extension/GUIDE.md#upgrading-your-workspace';
+/** The site's guide to the upgrade from 0.1.5: what changed and what happens to the workspace's agents (WIN-29). */
+const UPGRADE_PAGE = 'extension/upgrade';
 /** The workspace keys VS Code's storage keeps for a window: the released build's, and the one a window without a folder records. */
 const WORKSPACE_KEY = 'facade.workspaceKey';
 const EMPTY_WORKSPACE_KEY = 'facade.orchestratorEmptyWorkspaceKey';
@@ -98,7 +99,7 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 	if (result.announce) {
 		const learnMore = vscode.l10n.t('Learn More');
 		void showNotification('information', vscode.l10n.t('Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.'), learnMore).then(chosen => {
-			if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(UPGRADE_PAGE)); }
+			if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(sitePage(UPGRADE_PAGE))); }
 		});
 	}
 	if (!result.stopped.length && !result.unconfirmed.length) { return undefined; }
