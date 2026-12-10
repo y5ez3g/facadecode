@@ -80,7 +80,7 @@ flowchart LR
 
 | Title | ID | Title bar | `…` menu | Card | Command Palette | Behavior |
 | --- | --- | --- | --- | --- | --- | --- |
-| New Agent... | `facade.newAgent` | Ready, icon `$(facade-new-agent)` | - | - | Ready | [PICK-15](../pickers.md) |
+| New Agent... | `facade.newAgent` | Ready, icon `$(facade-new-agent-2)` | - | - | Ready | [PICK-15](../pickers.md) |
 | Resume Agent... | `facade.resumeAgent` | Ready, icon `$(history)` | - | - | Ready | [PICK-30](../pickers.md) |
 | Filter Agents... | `facade.filter` | Ready, icon `$(list-filter)` | - | - | Ready | [PICK-1](../pickers.md) |
 | Go to Agent... | `facade.goToAgent` | - | - | - | Ready | [PICK-41](../pickers.md) |

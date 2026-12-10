@@ -8,7 +8,7 @@ drawn twice from the one drawing below:
 - media/agents/robot-<id>.svg, the image pickers show; a card shows the same face as
   robot-<id>-face.svg with media/agents/robot-eyes.svg over it, so that its eyes can
   look toward the pointer;
-- a glyph of media/robots.woff, the icon a terminal tab shows, as a tab takes only
+- a glyph of media/robots-2.woff, the icon a terminal tab shows, as a tab takes only
   font icons. COLR v1 keeps its gradient, shine and eyes; its outline - the face with
   its eyes cut out - is the monochrome fallback.
 
@@ -180,8 +180,8 @@ def main():
     font.font["head"].created = font.font["head"].modified = 3786912000
     font.font.recalcTimestamp = False
     font.font.flavor = "woff"
-    font.save(ROOT / "media" / "robots.woff")
-    print("wrote", len(ROBOTS), "robots: media/agents/robot-*.svg, their faces, robot-eyes.svg and media/robots.woff from", hex(FIRST))
+    font.save(ROOT / "media" / "robots-2.woff")
+    print("wrote", len(ROBOTS), "robots: media/agents/robot-*.svg, their faces, robot-eyes.svg and media/robots-2.woff from", hex(FIRST))
 
 
 if __name__ == "__main__":

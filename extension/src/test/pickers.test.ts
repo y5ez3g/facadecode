@@ -556,7 +556,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				const picker = ui.current!;
 				assert.deepStrictEqual(picker.labels(), ['Codex', 'Claude Code', 'Options', 'Location', 'Name']);
 				assert.strictEqual(picker.activeItems[0]?.label, 'Claude Code');
-				assert.strictEqual((picker.item('Location').iconPath as { id: string }).id, 'facade-worktree');
+				assert.strictEqual((picker.item('Location').iconPath as { id: string }).id, 'facade-worktree-2');
 				picker.hide();
 				await done;
 				assert.deepStrictEqual(asked.splice(0).sort(), [['clis', undefined, folder], ['locations', 'local-id', folder]]);
@@ -711,7 +711,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual(picker.labels(), ['This machine · Local', 'shop', 'docs', 'local', 'remote', 'api', 'notes', 'Options', 'New Location...']);
 			assert.strictEqual(picker.draws.length, 1);
 			assert.deepStrictEqual(peerReads, [['remote', api.path], ['remote', '/work/notes']]);
-			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'facade-folder');
+			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'facade-folder-2');
 			picker.activate(2);
 			const active = picker.activeItems[0];
 			workspaceRows = [
@@ -721,7 +721,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			pending.resolve();
 			await settle();
 			assert.deepStrictEqual(picker.labels(), ['This machine · Local', 'shop', 'fix', 'docs', 'local', 'remote', 'work', 'api', 'notes', 'Options', 'New Location...']);
-			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'facade-worktree');
+			assert.strictEqual((picker.item('api').iconPath as { id: string }).id, 'facade-worktree-2');
 			assert.strictEqual(picker.item('api').description, 'work');
 			assert.strictEqual(badgeOf(picker.item('api'))?.tooltip, '2 agents');
 			assert.strictEqual(picker.activeItems[0]?.label, active.label);
@@ -833,7 +833,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await done;
 			assert.deepStrictEqual(opened, [['Codex', false], ['Location', false], ['Name', false]]);
 			assert.deepStrictEqual(rows, [
-				['This machine · Local', undefined, undefined, 0], ['shop', '/ · 1 agent', 'facade-folder', 0],
+				['This machine · Local', undefined, undefined, 0], ['shop', '/ · 1 agent', 'facade-folder-2', 0],
 				['Options', undefined, undefined, 0], ['New Location...', undefined, 'add', 0]
 			]);
 			assert.deepStrictEqual(picker.updates, [{ hideCheckAll: true }]);
@@ -1324,7 +1324,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 				{ location: { ...HERE, path: '/alpha', kind: 'folder' } as MachineLocation, count: 0 }
 			];
 			const { input, set, done } = open({ kind: 'workspace' }, false, { workspace: 1, all: 1 }, rows, () => read.promise);
-			assert.strictEqual((input.item('shop').iconPath as { id: string }).id, 'facade-folder');
+			assert.strictEqual((input.item('shop').iconPath as { id: string }).id, 'facade-folder-2');
 			assert.ok(input.labels().indexOf('alpha') < input.labels().indexOf('shop'));
 			input.check('shop');
 			input.type('sho');
@@ -1335,7 +1335,7 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			await settle();
 			assert.ok(input.item('shop').description?.includes('1 agent'));
 			assert.ok(input.labels().indexOf('shop') < input.labels().indexOf('alpha'));
-			assert.deepStrictEqual([(input.item('shop').iconPath as { id: string }).id, checked(input), input.activeItems[0]?.label, input.value], ['facade-repo', ['shop'], 'shop', 'sho']);
+			assert.deepStrictEqual([(input.item('shop').iconPath as { id: string }).id, checked(input), input.activeItems[0]?.label, input.value], ['facade-repo-2', ['shop'], 'shop', 'sho']);
 			input.accept();
 			await done;
 			assert.deepStrictEqual(set, [{ kind: 'locations', places: [{ machine: 'here', folder: '/shop' }] }]);
@@ -1441,8 +1441,8 @@ suite('Pickers: New Agent, Change Working Location, Change Name, Filter, Stop Ag
 			assert.deepStrictEqual((input as NativeInput).updates, [{ hideCheckAll: true }]);
 			assert.deepStrictEqual(rows, [
 				['All', 'Agents on all reachable machines · 7 agents', undefined, undefined], ['Auto', 'Agents in this workspace or pinned here · 3 agents', undefined, undefined],
-				['m910q · Local', 'separator', undefined, undefined], ['shop', '/ · 2 agents', 'facade-repo', undefined],
-				['devbox', 'separator', undefined, undefined], ['api', '/work · 1 agent', 'facade-folder', undefined]
+				['m910q · Local', 'separator', undefined, undefined], ['shop', '/ · 2 agents', 'facade-repo-2', undefined],
+				['devbox', 'separator', undefined, undefined], ['api', '/work · 1 agent', 'facade-folder-2', undefined]
 			]);
 		});
 

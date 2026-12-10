@@ -13,7 +13,7 @@ import type { DaemonOperations, MachineInfo } from '../../base/frameworkProtocol
 import { normalizeName } from '../../core/names';
 import type { HumanPort, LaunchPreferences, LocationCatalog, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
-import { cliIcon, inDevin, plainText } from '../presentation';
+import { cliIcon, facadeIcon, inDevin, plainText } from '../presentation';
 import { chooseLocation, machineNameOf, type LaunchTarget } from './launchLocation';
 import { placeTextOf } from './location';
 import { BACK, Flow, pickLoaded, type LoadedRows } from './stepping';
@@ -153,7 +153,7 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, res
 	const icon = (iconPath: () => vscode.IconPath): Pick<CliRow, 'iconPath'> => devin ? {} : { iconPath: iconPath() };
 	const options: CliRow[] = [
 		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
-		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), ...icon(() => new vscode.ThemeIcon(`facade-${target.branch ? 'worktree' : placeTextOf(target.location, deps.hostMachineId()).icon}`)), alwaysShow: true, does: 'location' },
+		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), ...icon(() => facadeIcon(target.branch ? 'worktree' : placeTextOf(target.location, deps.hostMachineId()).icon)), alwaysShow: true, does: 'location' },
 		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Auto-assign"), ...icon(() => new vscode.ThemeIcon('edit')), alwaysShow: true, does: 'name' }
 	];
 	const local = target.location.machine === deps.hostMachineId();

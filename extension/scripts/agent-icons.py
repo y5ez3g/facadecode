@@ -137,4 +137,4 @@ font.font["CPAL"] = buildCPAL([PALETTE])
 font.font["head"].created = font.font["head"].modified = 3786912000
 font.font.recalcTimestamp = False
 font.font.flavor = "woff"
-font.save(ROOT / "media" / "agent-icons.woff")
+font.save(ROOT / "media" / "agent-icons-2.woff")

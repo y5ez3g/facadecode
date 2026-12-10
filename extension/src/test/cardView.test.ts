@@ -157,18 +157,18 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		const manifest = JSON.parse(fs.readFileSync(path.join(media, '..', 'package.json'), 'utf8'));
 		for (const cli of builtIns) {
 			const icon = cliTerminalIcon(cli);
-			assert.strictEqual(icon.id, `facade-cli-${cli}`);
+			assert.strictEqual(icon.id, `facade-cli-${cli}-2`);
 			assert.ok(manifest.contributes.icons[icon.id], `${cli}'s terminal icon is registered`);
 		}
-		const robots = ROBOTS.map((robot, index) => [`facade-robot-${robot}`,
-			{ description: '%icon.robot%', default: { fontPath: './media/robots.woff', fontCharacter: `\\${(0xE200 + index).toString(16).toUpperCase()}` } }]);
+		const robots = ROBOTS.map((robot, index) => [`facade-robot-${robot}-2`,
+			{ description: '%icon.robot%', default: { fontPath: './media/robots-2.woff', fontCharacter: `\\${(0xE200 + index).toString(16).toUpperCase()}` } }]);
 		assert.deepStrictEqual(Object.entries(manifest.contributes.icons).filter(([id]) => id.startsWith('facade-robot-')), robots);
 		assert.deepStrictEqual(Object.keys(manifest.contributes.icons).filter(id => id.startsWith('facade-letter-')), []);
-		assert.deepStrictEqual(ROBOT_ICONS.map(icon => cliTerminalIcon(icon).id), ROBOTS.map(robot => `facade-robot-${robot}`));
-		assert.strictEqual(cliTerminalIcon('qwen codex').id, 'facade-robot-pearl');
+		assert.deepStrictEqual(ROBOT_ICONS.map(icon => cliTerminalIcon(icon).id), ROBOTS.map(robot => `facade-robot-${robot}-2`));
+		assert.strictEqual(cliTerminalIcon('qwen codex').id, 'facade-robot-pearl-2');
 		const script = fs.readFileSync(path.join(media, '..', 'scripts', 'robot-icons.py'), 'utf8');
 		assert.deepStrictEqual([...script.matchAll(/\("(\w+)", "#[0-9A-F]{6}", "#[0-9A-F]{6}"\)/g)].map(match => match[1]), ROBOTS);
-		assert.ok(fs.statSync(path.join(media, 'robots.woff')).isFile());
+		assert.ok(fs.statSync(path.join(media, 'robots-2.woff')).isFile());
 		// A card: its entry's icon where the panel is told it, else its name's default
 		const cardFor = (more: Partial<RunFacts>, icon?: string) => cardOf(run(more), { ...input, ...icon ? { icon } : {} });
 		assert.deepStrictEqual([cardFor({}).avatar, cardFor({ cli: 'my-cli', displayName: 'my-cli' }).avatar, cardFor({ cli: 'my-cli', displayName: 'my-cli' }, 'facade-pearl').avatar, cardFor({}, 'facade-red').avatar],

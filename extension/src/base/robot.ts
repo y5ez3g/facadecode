@@ -4,9 +4,9 @@
 
 // Facade Extension's robots (VIEW-15): round faces in a gradient with two eyes. An entry shows one by `"icon": "facade-<robot>"`, and
 // a program without an icon shows facade-pearl. scripts/robot-icons.py draws each twice: `media/agents/robot-<robot>.svg`,
-// the image cards and pickers show, and a glyph of `media/robots.woff`, the icon `facade-robot-<robot>` a terminal tab shows.
+// the image cards and pickers show, and a glyph of `media/robots-2.woff`, the icon `facade-robot-<robot>-2` a terminal tab shows.
 
-/** The robots, in the order of their glyphs in `media/robots.woff` from U+E200: scripts/robot-icons.py's ROBOTS. */
+/** The robots, in the order of their glyphs in `media/robots-2.woff` from U+E200: scripts/robot-icons.py's ROBOTS. */
 export const ROBOTS: readonly string[] = [
 	'red', 'orange', 'amber', 'lime', 'green', 'teal', 'sky', 'blue', 'violet', 'pink', 'aurora', 'sunset', 'ocean', 'orchid', 'pearl', 'graphite'
 ];

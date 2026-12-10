@@ -62,11 +62,11 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 ---------------------------------------------------------
 
-@vscode/codicons: the new-session, folder, repo and worktree icons (media/codicons.woff)
+@vscode/codicons: the new-session, folder, repo and worktree icons (media/codicons-2.woff)
 
 Source: https://github.com/microsoft/vscode-codicons
 
-media/codicons.woff is the Codicons font as VS Code 1.149.0 ships it (out/media/codicon.ttf) with every glyph but
+media/codicons-2.woff is the Codicons font as VS Code 1.149.0 ships it (out/media/codicon.ttf) with every glyph but
 `new-session`, `folder`, `repo` and `worktree` removed, the metrics kept. Facade Code's view title draws New Agent
 with it, and its pickers the kind of each location.
 

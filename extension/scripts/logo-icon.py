@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild media/facade-logo.woff, the Facade Code logo the activity bar draws as a font icon (VIEW-1).
+"""Rebuild media/facade-logo-2.woff, the Facade Code logo the activity bar draws as a font icon (VIEW-1).
 
 Asset maintenance only; neither packaging nor runtime needs Python. In a temporary venv install
 fonttools==4.60.1 and skia-pathops==0.9.2, then run this file. The glyph is media/facade.svg's paths,
@@ -87,4 +87,4 @@ font.setupNameTable({"familyName": "Facade Logo", "styleName": "Regular", "uniqu
 font.setupOS2(sTypoAscender=EM, sTypoDescender=0, usWinAscent=EM, usWinDescent=0)
 font.setupPost()
 font.font.flavor = "woff"
-font.save(ROOT / "media" / "facade-logo.woff")
+font.save(ROOT / "media" / "facade-logo-2.woff")

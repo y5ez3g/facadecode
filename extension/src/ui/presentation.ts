@@ -72,8 +72,17 @@ export function cliIcon(media: vscode.Uri, icon: string): vscode.IconPath {
 export function cliTerminalIcon(icon: string): vscode.ThemeIcon {
 	const known = knownIcon(icon);
 	return Object.hasOwn(LOGOS, known)
-		? new vscode.ThemeIcon(`facade-cli-${known}`, new vscode.ThemeColor('foreground'))
-		: new vscode.ThemeIcon(`facade-robot-${robotOf(known)}`);
+		? facadeIcon(`cli-${known}`, new vscode.ThemeColor('foreground'))
+		: facadeIcon(`robot-${robotOf(known)}`);
+}
+
+/**
+ * The icon `facade-<name>-2` Facade Extension contributes (DEV-4). Its icons and their fonts have names 0.1.5's did not: an
+ * editor that updates the extension without reloading the window adds the new version's icons, then removes the old
+ * version's by name, and keeps the font a path had, so an icon with the old name would not show until the window reloads.
+ */
+export function facadeIcon(name: string, color?: vscode.ThemeColor): vscode.ThemeIcon {
+	return new vscode.ThemeIcon(`facade-${name}-2`, color);
 }
 
 /**

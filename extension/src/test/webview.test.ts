@@ -2198,7 +2198,7 @@ suite('The agent panel in Chromium', function () {
 
 	test('New Agent\'s own icon draws where codicons\' `new-session` does: at 300 px, ink from 38 to 281 px of a 300 px advance, as its outline is placed in VS Code\'s codicon.ttf (VIEW-2)', async () => {
 		const root = path.resolve(__dirname, '../../..');
-		const font = fs.readFileSync(path.join(root, 'media', 'codicons.woff')).toString('base64');
+		const font = fs.readFileSync(path.join(root, 'media', 'codicons-2.woff')).toString('base64');
 		const drawn = await evaluate(`(async () => {
 			const face = new FontFace('facade-new-agent-test', 'url(data:font/woff;base64,${font})');
 			document.fonts.add(await face.load());

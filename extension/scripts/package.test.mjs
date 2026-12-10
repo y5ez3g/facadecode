@@ -91,26 +91,26 @@ test('production manifest and executable bundles include Stop and exclude integr
 
 test('the staged product carries the font of its own Codicons, each icon a glyph of its own, and the notice they need (VIEW-2, PICK-5)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
-	const { fontPath } = manifest.contributes.icons['facade-new-agent'].default;
+	const { fontPath } = manifest.contributes.icons['facade-new-agent-2'].default;
 	// A WOFF of its own, beside the manifest
 	const bytes = fs.readFileSync(path.join(stage, fontPath));
 	assert.equal(bytes.subarray(0, 4).toString('latin1'), 'wOFF');
 	const glyphOf = glyphsOf(wOFFTables(bytes).get('cmap'));
-	const glyphs = ['facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree'].map(id => {
+	const glyphs = ['facade-new-agent-2', 'facade-folder-2', 'facade-repo-2', 'facade-worktree-2'].map(id => {
 		const icon = manifest.contributes.icons[id].default;
 		assert.equal(icon.fontPath, fontPath, `${id} is in the Codicons font`);
 		return glyphOf(parseInt(icon.fontCharacter.slice(1), 16));
 	});
 	assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === glyphs.length, `each icon has a glyph of its own: ${glyphs}`);
 	const notices = fs.readFileSync(path.join(stage, 'ThirdPartyNotices.txt'), 'utf8');
-	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo and worktree icons \(media\/codicons\.woff\)$/m);
+	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo and worktree icons \(media\/codicons-2\.woff\)$/m);
 	assert.match(notices, /Creative Commons Attribution 4\.0 International Public License/);
 });
 
 test('the staged product carries the font of the activity bar\'s logo, its glyph at the code point the manifest names (VIEW-1)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
-	assert.equal(manifest.contributes.viewsContainers.activitybar[0].icon, '$(facade-logo)');
-	const { fontPath, fontCharacter } = manifest.contributes.icons['facade-logo'].default;
+	assert.equal(manifest.contributes.viewsContainers.activitybar[0].icon, '$(facade-logo-2)');
+	const { fontPath, fontCharacter } = manifest.contributes.icons['facade-logo-2'].default;
 	const bytes = fs.readFileSync(path.join(stage, fontPath));
 	assert.equal(bytes.subarray(0, 4).toString('latin1'), 'wOFF');
 	assert.ok(glyphsOf(wOFFTables(bytes).get('cmap'))(parseInt(fontCharacter.slice(1), 16)), `${fontPath} has the logo`);
@@ -213,16 +213,16 @@ function assertColorIcons(manifest, ids) {
 
 test('all built-in terminal logos are packaged native icons with color layers and monochrome outlines (TAB-13)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
-	assertColorIcons(manifest, ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi'].map(cli => `facade-cli-${cli}`));
+	assertColorIcons(manifest, ['claude', 'codex', 'agy', 'muse', 'opencode', 'pi'].map(cli => `facade-cli-${cli}-2`));
 });
 
 test('the 16 robots an entry\'s icon can name are packaged: tab glyphs in a font of their own from U+E200 in their order, with color layers and monochrome outlines, and the images of pickers and cards (TAB-13)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const robots = ['red', 'orange', 'amber', 'lime', 'green', 'teal', 'sky', 'blue', 'violet', 'pink', 'aurora', 'sunset', 'ocean', 'orchid', 'pearl', 'graphite'];
-	const ids = robots.map(robot => `facade-robot-${robot}`);
+	const ids = robots.map(robot => `facade-robot-${robot}-2`);
 	assert.deepStrictEqual(Object.keys(manifest.contributes.icons).filter(id => id.startsWith('facade-robot-')), ids);
 	assert.deepStrictEqual(ids.map(id => manifest.contributes.icons[id].default),
-		robots.map((_, index) => ({ fontPath: './media/robots.woff', fontCharacter: `\\${(0xE200 + index).toString(16).toUpperCase()}` })));
+		robots.map((_, index) => ({ fontPath: './media/robots-2.woff', fontCharacter: `\\${(0xE200 + index).toString(16).toUpperCase()}` })));
 	assertColorIcons(manifest, ids);
 	const images = ['robot-eyes.svg', ...robots.flatMap(robot => [`robot-${robot}.svg`, `robot-${robot}-face.svg`])];
 	assert.deepStrictEqual(images.filter(image => !fs.existsSync(path.join(stage, 'media', 'agents', image))), []);

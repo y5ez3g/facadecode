@@ -20,7 +20,7 @@ const english = (value: string) => value.replace(/^%(.+)%$/, (_, key) => nls[key
 /** The catalog of CMD-1 (public, in its table's order) and CMD-4 (context only) of this build: ID, English title, icon. */
 const PUBLIC: readonly [string, string, string?][] = [
 	// Facade Extension's own copy of codicons' `new-session`, which VS Code before 1.111 has not (VIEW-2)
-	['facade.newAgent', 'New Agent...', '$(facade-new-agent)'],
+	['facade.newAgent', 'New Agent...', '$(facade-new-agent-2)'],
 	['facade.resumeAgent', 'Resume Agent...', '$(history)'],
 	// The same icon whether or not a filter is active (VIEW-1)
 	['facade.filter', 'Filter Agents...', '$(list-filter)'],
@@ -49,21 +49,27 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		assert.deepStrictEqual([Object.keys(contributes), manifest.activationEvents], [['viewsContainers', 'views', 'commands', 'menus', 'icons', 'configuration', 'jsonValidation'], ['onStartupFinished']]);
 		// Facade Extension's own copies of codicons' `new-session`, `folder`, `repo` and `worktree`, each at its codicon's code point in
 		// the font beside the manifest, which every editor then draws (VIEW-2, PICK-5)
-		const codicon = (description: string, fontCharacter: string) => ({ description, default: { fontPath: './media/codicons.woff', fontCharacter } });
-		assert.deepStrictEqual(['facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree'].map(id => contributes.icons[id]), [
+		const codicon = (description: string, fontCharacter: string) => ({ description, default: { fontPath: './media/codicons-2.woff', fontCharacter } });
+		assert.deepStrictEqual(['facade-new-agent-2', 'facade-folder-2', 'facade-repo-2', 'facade-worktree-2'].map(id => contributes.icons[id]), [
 			codicon('%icon.newAgent%', '\\EC84'), codicon('%icon.folder%', '\\EA83'), codicon('%icon.repo%', '\\EA62'), codicon('%icon.worktree%', '\\EC7E')
 		]);
 		// The activity bar's logo, drawn from media/facade.svg in one color as an editor colors its own icons (VIEW-1)
-		assert.deepStrictEqual(contributes.icons['facade-logo'], { description: '%icon.logo%', default: { fontPath: './media/facade-logo.woff', fontCharacter: '\\E100' } });
-		assert.ok(fs.statSync(path.join(ROOT, 'media', 'facade-logo.woff')).isFile());
+		assert.deepStrictEqual(contributes.icons['facade-logo-2'], { description: '%icon.logo%', default: { fontPath: './media/facade-logo-2.woff', fontCharacter: '\\E100' } });
+		assert.ok(fs.statSync(path.join(ROOT, 'media', 'facade-logo-2.woff')).isFile());
 		assert.strictEqual(english('%icon.logo%'), 'Facade Code logo');
 		// Besides those, each built-in's logo and each of Facade Extension's robots, for terminal tabs (TAB-13)
-		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-logo', 'facade-new-agent', 'facade-folder', 'facade-repo', 'facade-worktree', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'].map(cli => `facade-cli-${cli}`), ...ROBOTS.map(robot => `facade-robot-${robot}`)].sort());
-		assert.ok(fs.statSync(path.join(ROOT, 'media', 'codicons.woff')).isFile());
+		assert.deepStrictEqual(Object.keys(contributes.icons).sort(), ['facade-logo-2', 'facade-new-agent-2', 'facade-folder-2', 'facade-repo-2', 'facade-worktree-2', ...['claude', 'codex', 'agy', 'muse', 'opencode', 'pi', 'devin', 'grok', 'kiro-cli', 'qoder', 'omp', 'copilot'].map(cli => `facade-cli-${cli}-2`), ...ROBOTS.map(robot => `facade-robot-${robot}-2`)].sort());
+		assert.ok(fs.statSync(path.join(ROOT, 'media', 'codicons-2.woff')).isFile());
 		assert.deepStrictEqual(['%icon.newAgent%', '%icon.folder%', '%icon.repo%', '%icon.worktree%'].map(english), ['New Agent icon', 'Folder icon', 'Repository icon', 'Worktree icon']);
-		assert.deepStrictEqual(contributes.viewsContainers, { activitybar: [{ id: 'facade', title: '%view.container%', icon: '$(facade-logo)' }] });
+		assert.deepStrictEqual(contributes.viewsContainers, { activitybar: [{ id: 'facade', title: '%view.container%', icon: '$(facade-logo-2)' }] });
 		assert.deepStrictEqual(contributes.views, { facade: [{ type: 'webview', id: 'facade.agents', name: '%view.container%' }] });
 		assert.strictEqual(english('%view.container%'), 'Facade Code');
+	});
+
+	test('DEV-4: every icon and icon font Facade Extension contributes has a name 0.1.5\'s did not, so an update without a reload keeps them', () => {
+		const icons = Object.entries(contributes.icons as Record<string, { default: { fontPath: string } }>);
+		assert.deepStrictEqual(icons.filter(([id, { default: { fontPath } }]) => !id.endsWith('-2') || !fontPath.endsWith('-2.woff')).map(([id]) => id), []);
+		assert.ok(icons.length > 0);
 	});
 
 	test('every command has one catalog ID and its title in the Facade Code category (CMD-1)', () => {

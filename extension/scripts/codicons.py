@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild media/codicons.woff, the Codicons Facade Code draws from a font of its own (VIEW-2, PICK-5).
+"""Rebuild media/codicons-2.woff, the Codicons Facade Code draws from a font of its own (VIEW-2, PICK-5).
 
 Asset maintenance only; neither packaging nor runtime needs Python. In a temporary venv install
 fonttools==4.60.1, then run this file with the codicon.ttf a VS Code build ships, its
@@ -29,4 +29,4 @@ subsetter = subset.Subsetter(subset.Options())
 subsetter.populate(unicodes=ICONS.values())
 subsetter.subset(font)
 font.flavor = "woff"
-font.save(ROOT / "media" / "codicons.woff")
+font.save(ROOT / "media" / "codicons-2.woff")

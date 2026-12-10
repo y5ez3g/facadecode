@@ -54,7 +54,7 @@
 				{
 					"id": "facade",
 					"title": "%view.container%",
-					"icon": "$(facade-logo)"
+					"icon": "$(facade-logo-2)"
 				}
 			]
 		},
@@ -72,7 +72,7 @@
 				"command": "facade.newAgent",
 				"title": "%command.newAgent%",
 				"category": "%command.category%",
-				"icon": "$(facade-new-agent)"
+				"icon": "$(facade-new-agent-2)"
 			},
 			{
 				"command": "facade.resumeAgent",
@@ -262,234 +262,234 @@
 			]
 		},
 		"icons": {
-			"facade-logo": {
+			"facade-logo-2": {
 				"description": "%icon.logo%",
 				"default": {
-					"fontPath": "./media/facade-logo.woff",
+					"fontPath": "./media/facade-logo-2.woff",
 					"fontCharacter": "\\E100"
 				}
 			},
-			"facade-new-agent": {
+			"facade-new-agent-2": {
 				"description": "%icon.newAgent%",
 				"default": {
-					"fontPath": "./media/codicons.woff",
+					"fontPath": "./media/codicons-2.woff",
 					"fontCharacter": "\\EC84"
 				}
 			},
-			"facade-folder": {
+			"facade-folder-2": {
 				"description": "%icon.folder%",
 				"default": {
-					"fontPath": "./media/codicons.woff",
+					"fontPath": "./media/codicons-2.woff",
 					"fontCharacter": "\\EA83"
 				}
 			},
-			"facade-repo": {
+			"facade-repo-2": {
 				"description": "%icon.repo%",
 				"default": {
-					"fontPath": "./media/codicons.woff",
+					"fontPath": "./media/codicons-2.woff",
 					"fontCharacter": "\\EA62"
 				}
 			},
-			"facade-worktree": {
+			"facade-worktree-2": {
 				"description": "%icon.worktree%",
 				"default": {
-					"fontPath": "./media/codicons.woff",
+					"fontPath": "./media/codicons-2.woff",
 					"fontCharacter": "\\EC7E"
 				}
 			},
-			"facade-cli-claude": {
+			"facade-cli-claude-2": {
 				"description": "%config.claude.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E001"
 				}
 			},
-			"facade-cli-codex": {
+			"facade-cli-codex-2": {
 				"description": "%config.codex.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E002"
 				}
 			},
-			"facade-cli-agy": {
+			"facade-cli-agy-2": {
 				"description": "%config.antigravity.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E003"
 				}
 			},
-			"facade-cli-muse": {
+			"facade-cli-muse-2": {
 				"description": "%config.muse.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E004"
 				}
 			},
-			"facade-cli-opencode": {
+			"facade-cli-opencode-2": {
 				"description": "%config.opencode.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E005"
 				}
 			},
-			"facade-cli-pi": {
+			"facade-cli-pi-2": {
 				"description": "%config.pi.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E006"
 				}
 			},
-			"facade-cli-devin": {
+			"facade-cli-devin-2": {
 				"description": "%config.devin.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E007"
 				}
 			},
-			"facade-cli-grok": {
+			"facade-cli-grok-2": {
 				"description": "%config.grok.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E008"
 				}
 			},
-			"facade-cli-kiro-cli": {
+			"facade-cli-kiro-cli-2": {
 				"description": "%config.kiro.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E009"
 				}
 			},
-			"facade-cli-qoder": {
+			"facade-cli-qoder-2": {
 				"description": "%config.qoder.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E00A"
 				}
 			},
-			"facade-cli-omp": {
+			"facade-cli-omp-2": {
 				"description": "%config.omp.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E00B"
 				}
 			},
-			"facade-cli-copilot": {
+			"facade-cli-copilot-2": {
 				"description": "%config.copilot.title%",
 				"default": {
-					"fontPath": "./media/agent-icons.woff",
+					"fontPath": "./media/agent-icons-2.woff",
 					"fontCharacter": "\\E00C"
 				}
 			},
-			"facade-robot-red": {
+			"facade-robot-red-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E200"
 				}
 			},
-			"facade-robot-orange": {
+			"facade-robot-orange-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E201"
 				}
 			},
-			"facade-robot-amber": {
+			"facade-robot-amber-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E202"
 				}
 			},
-			"facade-robot-lime": {
+			"facade-robot-lime-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E203"
 				}
 			},
-			"facade-robot-green": {
+			"facade-robot-green-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E204"
 				}
 			},
-			"facade-robot-teal": {
+			"facade-robot-teal-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E205"
 				}
 			},
-			"facade-robot-sky": {
+			"facade-robot-sky-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E206"
 				}
 			},
-			"facade-robot-blue": {
+			"facade-robot-blue-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E207"
 				}
 			},
-			"facade-robot-violet": {
+			"facade-robot-violet-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E208"
 				}
 			},
-			"facade-robot-pink": {
+			"facade-robot-pink-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E209"
 				}
 			},
-			"facade-robot-aurora": {
+			"facade-robot-aurora-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E20A"
 				}
 			},
-			"facade-robot-sunset": {
+			"facade-robot-sunset-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E20B"
 				}
 			},
-			"facade-robot-ocean": {
+			"facade-robot-ocean-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E20C"
 				}
 			},
-			"facade-robot-orchid": {
+			"facade-robot-orchid-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E20D"
 				}
 			},
-			"facade-robot-pearl": {
+			"facade-robot-pearl-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E20E"
 				}
 			},
-			"facade-robot-graphite": {
+			"facade-robot-graphite-2": {
 				"description": "%icon.robot%",
 				"default": {
-					"fontPath": "./media/robots.woff",
+					"fontPath": "./media/robots-2.woff",
 					"fontCharacter": "\\E20F"
 				}
 			}

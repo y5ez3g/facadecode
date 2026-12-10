@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import { isEqualPath } from '../../base/files';
 import { placeText, type PlaceText } from '../../core/names';
 import type { MachineLocation } from '../../core/ports';
-import { agentCountText, plainText } from '../presentation';
+import { agentCountText, facadeIcon, plainText } from '../presentation';
 
 type Placed = MachineLocation;
 
@@ -28,7 +28,7 @@ export function locationItem(location: Placed, agents: number, hostMachineId: st
 	const { icon, name, context } = placeTextOf(location, hostMachineId);
 	const label = plainText(name);
 	// Facade Extension's own copy of the codicon, which every editor draws (PICK-5)
-	const iconPath = new vscode.ThemeIcon(`facade-${icon}`);
+	const iconPath = facadeIcon(icon);
 	if (agents === 0) {
 		return { label, description: plainText(context), iconPath };
 	}
