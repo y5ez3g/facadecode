@@ -242,7 +242,8 @@ Facade Extension declares VS Code 1.105 as its minimum, in both parts. Packages 
 Linux (x64 and ARM64) and Windows (x64 and ARM64), each carrying that platform's Facade Framework programs
 ([DEV-12](../islands/engineering.md)). Support is claimed only for the editors and platforms that
 [acceptance](../quality/acceptance.md) has verified, local, Remote-SSH, WSL and dev containers among them; an editor
-built on VS Code is supported once acceptance has run on it.
+built on VS Code is supported once acceptance has run on it. Besides VS Code, the owner checks Antigravity, Devin,
+Grok Build, Kiro and Qoder by hand, each with its chat working with the agents, and the READMEs list them as tested.
 
 The extension does not run in Restricted Mode or in a virtual workspace: agents work in real folders the person
 trusts. Nor does it run in a browser-only editor such as vscode.dev: neither part has a `browser` entry point, and the
@@ -488,9 +489,9 @@ Run the commands from `extension/`.
 2. **The words test covers fewer names than EXT-14.** `extension/src/test/l10n.test.ts` `NAMES` lists Facade
    Code, Facade Framework, Facade Extension, CLI, YOLO and six CLIs; MCP, Devin, Grok Build, Kiro, Qoder, Oh My Pi and
    GitHub Copilot CLI are not checked. Options: add them; keep the list.
-3. **Supported editors.** The minimum is declared, but no list of verified editors exists outside acceptance's
-   records; editors built on VS Code are not tested (only the official VS Code runs the integration suite, DEV-24).
-   Options: name the verified editors here once acceptance lists them; keep "verified by acceptance".
+3. **Supported editors.** Only the official VS Code runs the integration suite (DEV-24). The owner tested
+   Antigravity, Devin, Grok Build, Kiro and Qoder by hand for 0.1.6, their chats included, and no record keeps the
+   versions checked. Options: keep; record each check by hand with the editor's version and platform.
 4. **Using another API is about `facade.json`, Facade Framework's file.** No Framework page holds these examples yet;
    two of them are in its template. Options: keep them here, where the extension's README links them; move them to
    Facade Framework's [settings](../../framework/spec/interfaces/settings.md).
