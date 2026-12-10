@@ -3,8 +3,7 @@
 Facade Framework and Facade Extension follow the same rules. Readers should be able to see what changed, whether it
 affects them, and how to install it.
 
-The rules follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The layout of the release page is
-modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
+The layout of the release page is modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
 [GitHub CLI](https://github.com/cli/cli/releases) and [Bun](https://github.com/oven-sh/bun/releases).
 
 ## Where each text goes
@@ -12,7 +11,7 @@ modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
 | Place | What it holds |
 | --- | --- |
 | [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | Both products: a short summary of one version and how to install it. For Facade Framework it is the only place. |
-| [`extension/CHANGELOG.md`](../../extension/CHANGELOG.md) | Facade Extension only, for the stores: every version, newest first, with `## Unreleased` at the top |
+| [`extension/CHANGELOG.md`](../../extension/CHANGELOG.md) | Facade Extension only, for the stores: every version, newest first, at most five entries each |
 | Changelog tab on VS Code Marketplace | `extension/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
 
 ## Changelog
@@ -20,31 +19,26 @@ modeled on the releases of [uv](https://github.com/astral-sh/uv/releases),
 Only Facade Extension keeps a changelog.
 
 ```markdown
-## Unreleased
+# Changelog
 
 ## 0.0.2
 
-Released on 2026-12-15.
-
-### Added
-
-- Show the machine name beside each remote agent. ([#130](https://github.com/y5ez3g/facadecode/pull/130))
-
-### Fixed
-
-- **Kiro:** Submit long messages that stayed in the input box. ([#131](https://github.com/y5ez3g/facadecode/pull/131))
+- Each remote agent now shows its machine's name beside it.
+- Kiro now submits long messages that used to stay in its input box.
+- **Breaking:** **Copy Agent Reference** is removed. Run `facade list` to see each agent's reference.
 ```
 
 This example shows the format only. Its entries are not real changes.
 
 - **Heading.** Use the version alone, such as `## 0.0.2`. The [release script](../../extension/scripts/release.mjs)
-  looks for exactly this line in the Extension changelog of the tagged commit.
-- **Date.** On the next line, write the day the version became public as `Released on YYYY-MM-DD.` A prerelease or a
-  later copy to GitHub does not set this date.
-- **Groups.** Use only the groups you need, in this order: Security, Breaking changes, Added, Changed, Deprecated,
-  Removed, Fixed.
-- **Breaking changes.** Say what stops working and what to do instead.
-- **Links.** End each entry with its pull request when there is one.
+  looks for exactly this line in the Extension changelog of the tagged commit. A change goes straight into the section
+  of the version it will ship in, which the first change of a version adds. There is no `## Unreleased` section, no
+  date and no groups.
+- **At most five entries.** Pick the changes people will notice most, and combine related ones. A version with fewer
+  changes has fewer entries; don't pad it.
+- **Good news first.** Start with what is new, then what works better. Put a breaking change or a removal last, marked
+  `**Breaking:**`, and say what stops working and what to do instead.
+- **Links.** Leave out pull requests. The last entry may link to the documentation for the full list of changes.
 
 ## How to write an entry
 
@@ -52,11 +46,10 @@ For Facade Framework, the entries come from the version's records in the
 [change register](../framework/changes/README.md): each listed record gives one entry, `**Component:** Title`, under
 the section its type names ([REL-21](../framework/release/process.md#pre-release)).
 
-- Put one change in each entry, in one sentence where possible. Aim for 25 words or fewer.
-- Start with a verb: Add, Show, Fix, Remove. Describe what the person will notice, then stop. Leave the cause and
-  design to the pull request.
-- For a change to one CLI or platform, name it first: `**Copilot:**`, `**Windows:**`.
-- Give numbers only with how they were measured, such as the computer, the version and the number of agents.
+- Write plain sentences that read well aloud, one or two for each entry, as release notes rather than a log.
+- Say what changed for the person, then stop. Leave the cause and design to the pull request.
+- For a change to one CLI or platform, name it early: "Codex agents no longer...", "On Windows, ...".
+- Give numbers only from measurements the documentation publishes, such as the stress tests in Performance.
 - Leave out refactoring, tests, CI and internal tools unless they change what people use.
 - Avoid advertising words such as "blazing fast" or "maximum performance".
 - Never include usernames, local paths, machine names, IP addresses or internal test numbers.
@@ -64,7 +57,7 @@ the section its type names ([REL-21](../framework/release/process.md#pre-release
 | | Entry |
 | --- | --- |
 | Before | **Drag selection works in Claude Code's fullscreen layout.** A drag in an agent's terminal no longer selects nothing after a few seconds without typing. Claude Code writes its mouse settings again with the first input after five seconds, and … |
-| After | **Claude Code:** Fix selecting text by dragging in the fullscreen layout after a few seconds without typing. |
+| After | Selecting text by dragging in Claude Code's fullscreen layout works again after a few seconds without typing. |
 
 ## GitHub Release
 
@@ -75,7 +68,8 @@ the product owner approves the text, add it to the GitHub Release. A publish run
 the text is still empty, and it never changes the text.
 
 **Keep the page short.** Aim for 150 words outside code blocks, and never go over 200. For Facade Extension, the full
-list of changes belongs in its changelog. Use these parts, in this order, and leave out any that would be empty.
+list of changes belongs in the documentation, which its changelog's last entry may link. Use these parts, in this
+order, and leave out any that would be empty.
 
 1. **Opening.** One or two sentences on what matters most. Put security fixes first.
 2. **What's new.** Up to five points on what people will notice most. Combine related fixes into one point.
