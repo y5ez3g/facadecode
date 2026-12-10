@@ -195,9 +195,10 @@ Dismissing it changes no agent and no operation.
 
 The extension's activity-bar container, its view, its Output log, its command category and its settings section are
 all `Facade Code`. Its store listing is `Facade Code: Your Modern Agent Panel`, described as `Run Claude Code, Codex,
-and other coding agents in terminals alongside your files.` The Window Component is `Facade Code Window Component`,
-described as `Required by the Facade Code extension to manage agent terminals.` A command has the same title in the
-Command Palette, the menus, the buttons and the settings that name it ([CMD-1](interfaces/commands.md)).
+and other coding agents in a modern panel built for IDEs, powered by the high-performance Facade Framework.` The
+Window Component is `Facade Code Window Component`, described as `Required by the Facade Code extension to manage
+agent terminals.` A command has the same title in the Command Palette, the menus, the buttons and the settings that
+name it ([CMD-1](interfaces/commands.md)).
 
 Commands, titles and buttons are in Title Case; a command or row that asks for another choice ends with `...`.
 Sentences, states and placeholders are in sentence case. Sentences in notifications end with a period; placeholders

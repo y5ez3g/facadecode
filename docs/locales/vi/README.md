@@ -1,94 +1,85 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="80">
 
 # Facade Code
 
-**Bộ điều phối đa agent cho VS Code.**
+**Framework cộng tác đa agent hiệu năng cao với Agent Panel hiện đại cho IDE.**
 
-Chạy CLI của từng agent, chỉnh sửa code và xem lại các thay đổi trong cùng một cửa sổ IDE. Sử dụng các tài khoản và gói đăng ký của riêng bạn, đồng thời để các agent cộng tác giữa các cửa sổ và máy tính.
-
-[![Trang web: facadecode.com](https://img.shields.io/badge/Trang%20web-facadecode.com-335e78?style=flat)](https://facadecode.com)
-[![VS Code Marketplace: cài đặt](https://img.shields.io/badge/VS%20Code%20Marketplace-c%C3%A0i%20%C4%91%E1%BA%B7t-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX: cài đặt](https://img.shields.io/badge/Open%20VSX-c%C3%A0i%20%C4%91%E1%BA%B7t-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Vấn đề: báo lỗi](https://img.shields.io/badge/V%E1%BA%A5n%20%C4%91%E1%BB%81-b%C3%A1o%20l%E1%BB%97i-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
+[![Trang web](https://img.shields.io/badge/Website-%E2%86%97-0F766E?style=flat&labelColor=555555)](https://facadecode.com)
+[![Tải xuống trên VS Code Marketplace](https://vsmarketplacebadges.dev/downloads-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Tải xuống trên Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · **Tiếng Việt** · [Polski](../pl/README.md)
 
-<p>
-  <a href="https://upstar.dev/t/editors/week/2026-11-09">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/y5ez3g/facadecode/award/editors-dark.svg">
-      <img alt="Upstar: #4 Riser Of The Week in Editors &amp; IDEs, November 9–15, 2026" src="https://upstar.dev/badge/y5ez3g/facadecode/award/editors.svg" width="250" height="55">
-    </picture>
-  </a>
-</p>
-
 </div>
 
-[![Xem bản demo 2 phút trên facadecode.com](../../assets/readme/demo-poster.jpg)](https://facadecode.com)
+![Agent panel của Facade Code ở bên trái, kèm hoạt ảnh các agent cộng tác trên nhiều máy ở bên phải.](../../../docs/assets/readme/facade-code-hero.gif)
 
-## Cài đặt
+## Facade Framework
 
-```sh
-code --install-extension facade.facadecode
-```
+**Framework cộng tác đa agent hiệu năng cao, được xây dựng bằng Rust.** Được tối ưu để chạy nhiều agent và giữ tin nhắn lưu thông liên tục.
 
-Bạn cũng có thể cài đặt **Facade Code** từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode). Hãy dùng VS Code dành cho máy tính. macOS, Linux và Windows đều có gói cài đặt x64 và arm64.
+Sử dụng hằng ngày: bộ nhớ Framework đỉnh điểm **44 MB** với 10 agent. Kiểm thử áp lực: **100+ agent trên một laptop duy nhất**, ổn định khi chịu tải nhắn tin liên tục.
 
-Tiện ích mở rộng đi kèm Facade Framework. Hãy cài CLI trên máy sẽ chạy agent và đăng nhập trên máy đó nếu CLI yêu cầu. Xem [các loại CLI được hỗ trợ](../../../extension/README.md#supported-agent-clis).
+Agent có thể thao tác với agent khác hệt như bạn (Agent Use). Khởi chạy agent, gửi tin nhắn, đọc màn hình, nhập vào terminal, và hơn thế nữa. Bên dưới lớp vỏ, các CLI như Claude Code và Codex chạy trong PTY riêng của chúng, với các điều khiển agent và terminal được cung cấp qua MCP.
 
-> **Theo mặc định, nếu CLI cho phép, agent chạy mà không cần hỏi phê duyệt.** Tắt `yolo` trên máy chạy agent để dùng cơ chế phê duyệt và môi trường cách ly của CLI. Mỗi lần khởi chạy hoặc tiếp tục, agent dùng cấu hình hiện tại. Xem [hướng dẫn cài tiện ích mở rộng](../../../extension/README.md#install).
+Kết nối các máy của bạn thành một cụm agent phân tán duy nhất (Agent Mesh). Mỗi máy chạy Facade Framework riêng, nên mọi nút đều có thể quản lý agent trên toàn cụm. Định tuyến nhiều chặng qua SSH kết nối chúng, không có bộ điều khiển trung tâm.
 
-## Agent Panel
+👉 [Cài đặt & Hướng dẫn nhanh](https://facadecode.com/vi/docs/install/) · [Hiệu năng](https://facadecode.com/vi/docs/performance/)
 
-**Viết mã và làm việc với agent trong cùng một cửa sổ.**
+## Facade Extension
 
-Facade Code chạy CLI của từng agent trong một tab terminal ở vùng soạn thảo, ngay cạnh các tệp của bạn. Agent dùng công cụ và tài khoản của chính CLI đó. Bảng điều khiển hiển thị các agent đang chạy do Facade Code quản lý và phù hợp với bộ lọc hiện tại.
+**Agent Panel hiện đại cho IDE của bạn.** Facade Extension thêm Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của chúng ngay bên cạnh các tệp của mình. Nó được phát triển trên Facade Framework, được cài đặt tự động cùng tiện ích mở rộng.
 
-- **Mở terminal từ thẻ agent.** Agent tiếp tục chạy khi bạn đóng tab terminal. Khi đóng một tab đang được ghim, Pin của agent trong không gian làm việc đó cũng bị xóa. Chọn thẻ agent để mở lại terminal.
-- **Theo dõi trạng thái agent.** Thẻ agent hiển thị hoạt động, yêu cầu cần xử lý, lỗi hoặc nội dung nhập gần nhất. Phần chi tiết cho biết tên phiên hoặc tiêu đề terminal, mã tham chiếu agent, thời điểm khởi chạy và vị trí làm việc. Agent tiếp tục chạy khi bạn tải lại cửa sổ.
-- **Chọn thư mục hoặc worktree.** Chạy agent trong thư mục bạn chọn hoặc tạo một Git worktree để tách riêng các thay đổi. Dùng **Pin** để mở lại terminal hoặc thử khôi phục phiên khi mở lại không gian làm việc. Pin không có phiên đã lưu có thể khởi chạy agent mới theo mục CLI hiện tại. Để tiếp tục một phiên đã lưu, hãy chọn **Resume Agent...**. Xem [cách hoạt động của Pin và Resume](../../../extension/GUIDE.md#resume-and-pin).
+👉 Cài đặt từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
-## Agent Use
+## Tích hợp ứng dụng
 
-**Giao việc và cho các agent phối hợp với nhau.**
+**Được xây dựng để tích hợp với các ứng dụng bạn đã dùng.** Facade Framework có dung lượng khoảng **10 MB** để tải xuống và dễ tích hợp với mọi ứng dụng hỗ trợ MCP. Hãy lập kế hoạch trong ứng dụng máy tính để bàn của bạn và chạy đội ngũ cục bộ, giữ nó trên máy chủ và chỉ đạo nó từ điện thoại, hoặc chạy nó bên trong máy tính đám mây của Grok Bot.
 
-Khi một CLI được hỗ trợ kết nối với công cụ MCP của Facade, agent có thể khởi chạy các agent khác. Trong phạm vi truy cập của mình, agent cũng có thể tìm và dừng agent, trao đổi tin nhắn, đọc nội dung terminal, nhập văn bản hoặc nhấn phím.
+👉 [Hướng dẫn tích hợp](https://facadecode.com/vi/docs/integrations/)
 
-- **Khởi chạy agent.** Yêu cầu một agent chọn CLI đã cấu hình, máy có thể kết nối, cùng thư mục hoặc worktree mới cho agent khác, rồi giao nhiệm vụ đầu tiên.
-- **Gửi tin nhắn.** Facade Code dán toàn bộ tin nhắn trong một lần. Nếu có nội dung chưa gửi hoặc lời nhắc đang chờ trả lời, Facade Code đợi ô nhập trống. Nếu không gửi được, Facade Code báo lỗi. Trong terminal, bạn có thể dùng `facade send` để gửi tin nhắn và chờ câu trả lời cho tin đó nếu cần.
-- **Hỗ trợ agent đang chờ.** Bạn có thể đọc nội dung terminal hoặc nhập câu trả lời. Nếu một agent con chờ loại dữ liệu đầu vào mà Facade nhận biết hoặc ở trạng thái lỗi trong 30 giây, Facade Code sẽ báo cho agent đã khởi chạy nó.
+## Phản hồi & đóng góp
 
-## Agent Mesh
+**Chia sẻ phản hồi.** Hãy báo cáo lỗi và đề xuất tính năng trong [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Phối hợp các agent trên nhiều cửa sổ và máy.**
+**Đóng góp.** Hãy giúp cải thiện mã nguồn, tài liệu hoặc tích hợp. Hãy bắt đầu với [hướng dẫn đóng góp](../../../CONTRIBUTING.md).
 
-Các cửa sổ dùng chung thư mục Facade đọc cùng dữ liệu agent từ Framework. Để làm việc với agent trên máy khác, kết nối máy đó qua **Manage Machines...**.
+## Tương thích
 
-- **Làm việc giữa các cửa sổ.** Bộ lọc mặc định **Auto** hiển thị các agent liên quan đến không gian làm việc hiện tại. **All** hiển thị các agent đang chạy do Facade Code quản lý trên những máy có thể kết nối. Khi bật `yolo`, agent có thể thao tác với các agent mà Framework của nó truy cập được. Khi tắt, phạm vi chỉ gồm các agent trong cùng cây khởi chạy.
-- **Dùng không gian làm việc từ xa.** Trong cửa sổ [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh), tiện ích mở rộng chạy trên máy chủ SSH và sử dụng tệp, công cụ và tài khoản ở đó. Để truy cập một máy khác, hãy thiết lập kết nối Facade từ máy chủ của không gian làm việc. Máy đích có thể chạy Facade Framework và CLI đã chọn mà không cần VS Code. Xem [cách kết nối với máy khác](../../../extension/GUIDE.md#machines-and-remote-windows).
-- **Điều phối từ điện thoại.** Kết nối ứng dụng di động Claude với một phiên Claude Code trên máy tính của bạn bằng [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control). Phiên đó có thể điều phối các agent khác qua Facade Code và báo cáo tiến độ trở lại điện thoại của bạn.
+<p>
+<strong>CLI được hỗ trợ:</strong>
+<a href="https://code.claude.com/docs/en/overview"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Code</a> ·
+<a href="https://github.com/openai/codex"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity&nbsp;CLI</a> ·
+<a href="https://dev.meta.ai/docs/muse-code"><img src="../../../extension/media/agents/muse.png" alt="" width="18" height="18">&nbsp;Muse&nbsp;Code</a> ·
+<a href="https://opencode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/opencode-dark.svg"><img src="../../../extension/media/agents/opencode-light.svg" alt="" width="18" height="18"></picture>&nbsp;OpenCode</a> ·
+<a href="https://pi.dev/"><img src="../../../extension/media/agents/pi.svg" alt="" width="18" height="18">&nbsp;Pi</a> ·
+<a href="https://github.com/can1357/oh-my-pi"><img src="../../../extension/media/agents/omp.png" alt="" width="18" height="18">&nbsp;Oh&nbsp;My&nbsp;Pi</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin&nbsp;CLI</a> ·
+<a href="https://kiro.dev/docs/cli/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro&nbsp;CLI</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder&nbsp;CLI</a> ·
+<a href="https://github.com/features/copilot/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/copilot-dark.svg"><img src="../../../extension/media/agents/copilot-light.svg" alt="" width="18" height="18"></picture>&nbsp;GitHub&nbsp;Copilot&nbsp;CLI</a>
+</p>
 
-<sub>Remote Control yêu cầu phiên bản Claude Code được hỗ trợ, gói đăng ký đủ điều kiện và đăng nhập với đầy đủ quyền hạn. Xem [các yêu cầu thiết lập](https://code.claude.com/docs/en/remote-control#requirements).</sub>
+<p>
+<strong>IDE đã kiểm tra:</strong>
+<a href="https://code.visualstudio.com/"><img src="../../../docs/assets/readme/vscode.png" alt="" width="18" height="18">&nbsp;VS&nbsp;Code</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin</a> ·
+<a href="https://kiro.dev/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a>
+</p>
 
-## Facade Code IDE (Đã ngừng bảo trì)
-
-Bản IDE độc lập đã ngừng được bảo trì. Mã nguồn và tài liệu nằm trong [kho lưu trữ Facade IDE](https://github.com/y5ez3g/facade-ide). Các bộ cài đặt cuối cùng có trong [bản phát hành gốc 0.1.2](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2).
-
-## Xây dựng từ mã nguồn
-
-- **Tiện ích mở rộng:** Cung cấp [`extension/AGENTS.md`](../../../extension/AGENTS.md) cho agent lập trình của bạn để xây dựng gói tiện ích.
-
-Để biết các nguyên tắc đóng góp và quy tắc phân nhánh, hãy xem [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## Phản hồi
-
-- **Lỗi & ý tưởng:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
-- **Lỗ hổng bảo mật:** Vui lòng báo cáo riêng tư theo hướng dẫn trong [`SECURITY.md`](SECURITY.md).
-
-## Giấy phép
-
-Giấy phép MIT. Xem [`LICENSE.txt`](../../../LICENSE.txt).
+<p>
+<strong>Ứng dụng MCP đã kiểm tra:</strong>
+<a href="https://claude.ai/download"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Desktop</a> ·
+<a href="https://openai.com/codex/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex&nbsp;Desktop</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a> ·
+<a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
+</p>
 
 <sub>Facade Code là một sản phẩm độc lập và không liên kết với, được xác nhận bởi, hoặc được tài trợ bởi các nhà cung cấp công cụ bên thứ ba được hiển thị. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>

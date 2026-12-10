@@ -1,6 +1,6 @@
 {
 	"displayName": "Facade Code：你的現代化 Agent 面板",
-	"description": "在終端機中執行 Claude Code、Codex 及其他程式設計 Agent，與你的檔案並排檢視。",
+	"description": "在專為 IDE 設計的現代化面板中執行 Claude Code、Codex 及其他程式設計 Agent，由高效能 Facade Framework 提供支援。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "新增 Agent…",

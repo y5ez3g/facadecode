@@ -14,6 +14,9 @@
 
 ### Changed
 
+- Rewrite the README around the Agent Panel, Agent Use and Agent Mesh, and describe Facade Code in the store as
+  running coding agents in a modern panel built for IDEs. The settings move to the guide.
+  ([#141](https://github.com/y5ez3g/facadecode/pull/141))
 - Call the extension **Facade Code: Your Modern Agent Panel** in the editor and the Marketplace.
   ([#140](https://github.com/y5ez3g/facadecode/pull/140))
 - Show **All** by default in a window without a folder and **Auto** in one with a folder, also when you uncheck

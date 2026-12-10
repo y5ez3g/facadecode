@@ -1,6 +1,6 @@
 {
 	"displayName": "Facade Code: Ihr modernes Agenten-Panel",
-	"description": "Führen Sie Claude Code, Codex und andere Coding-Agenten in Terminals neben Ihren Dateien aus.",
+	"description": "Führe Claude Code, Codex und andere Coding-Agenten in einem modernen Panel für IDEs aus, unterstützt vom leistungsstarken Facade Framework.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "Neuer Agent...",

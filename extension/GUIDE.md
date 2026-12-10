@@ -159,18 +159,66 @@ container over SSH, configure SSH inside it first, then add it in **Manage Machi
 
 ## Settings and CLI behavior
 
-Choose **Open Settings** to open Facade Code's settings, then **Edit in facade.json** to open the settings file
-of the window's machine. See the [settings in the README](README.md#settings) for its fields and examples, and
-[Using another API](../docs/extension/spec/overview.md#using-another-api) to run a CLI against another provider.
+Facade Code's settings are in `facade.json` in the Facade home, by default `~/.facade/facade.json`. Choose **Open Settings** in the panel's `...` menu or the Command Palette, then **Edit in facade.json** under **Facade Code: Home**. In a remote window whose Settings open as JSON, **Open Settings** opens `facade.json` directly. A remote window opens the remote machine's file. **Facade Code: Home** (`facade.home`) overrides `FACADE_HOME`, which overrides `~/.facade`; a change applies after the window reloads. Windows that use the same Facade home share its agents.
 
-- Each start and resume reads the settings file of the machine it runs on; a running agent keeps what it read.
-- `yolo`, on by default, runs agents without approval prompts where the CLI allows it, and lets agents reach every
-  agent. With it off, an agent uses its CLI's own approvals and sandbox and reaches only its own creation tree.
-  Run `facade status <reference>` to see the YOLO setting the running agent uses.
-- An entry of your own, such as Codex with a separate profile, or a `custom` program, appears in New Agent after the
-  built-in CLIs.
-- A start from your window on this machine takes the environment the editor's terminals have, including
-  `terminal.integrated.env` and the default profile's `env`.
+Each start and resume reads the settings of the machine that runs the agent. Running agents keep the settings they started with. The file is JSON with comments, and every top-level field is optional.
+
+```jsonc
+{
+  // Ask for each CLI's own approvals
+  "yolo": false,
+  "clis": {
+    // A built-in, changed by its name
+    "codex": { "program": "/opt/homebrew/bin/codex", "model": "my-model" },
+    "pi": { "enabled": false },
+    // CLIs of your own, by names of your own
+    "Codex · work": { "type": "codex", "args": ["--profile", "work"] },
+    "aider": { "type": "custom", "program": "aider", "args": ["--model", "sonnet"] }
+  }
+}
+```
+
+| Setting | Default | What it does |
+|---|---|---|
+| `yolo` | `true` | Runs agents without approval prompts where the CLI allows it, and lets them reach all agents their Framework can reach. Turn it off to use the CLI's own approvals and sandbox and limit each agent to its creation tree. Each start and resume reads this setting. |
+| `names` | 140 built-in names | Names for agents started without one. An agent gets a name no running agent uses, while one is left. |
+| `clis.<name>.type` | The built-in's own | A built-in CLI's ID (`claude`, `codex`, `agy`, `muse`, `opencode`, `pi`, `devin`, `grok`, `kiro-cli`, `qoder`, `omp`, or `copilot`) to run that CLI under settings of its own, or `custom` for any other program. Required for a name of your own. |
+| `clis.<name>.icon` | The type's icon; `facade-pearl` for `custom` | A built-in CLI's ID for its logo, or one of the 16 `facade-` robots listed in the file. Cards, tabs, and pickers show it. |
+| `clis.<name>.program` | The CLI's program on PATH | The program to start: a name found on PATH, or a path. Required for `custom`. |
+| `clis.<name>.args` | `[]` | Arguments added to the command line, exactly as written. Options Facade Code sets itself, such as approvals, the model, and the session, are refused. |
+| `clis.<name>.env` | `{}` | Environment variables: a string sets one, `null` removes one, and `${env:NAME}` reads one from the environment the agent starts with. |
+| `clis.<name>.model`, `clis.<name>.effort` | The CLI's own | The model and reasoning effort new agents start with, for the CLIs that take them; a start that chooses its own wins. |
+| `clis.<name>.enabled` | `true` | Whether **New Agent** offers it. Turning it off stops no agent that runs. |
+
+Leaving a built-in out keeps its defaults. A name of your own adds a CLI that takes nothing from the built-in of its type, and **New Agent** lists it after the built-in CLIs. A `custom` program starts exactly as written: it gets no approval settings, tools, or messages, and it cannot be resumed. A mistake in the file is reported with where it is. When there is no file, Facade Code writes one with comments, all twelve built-in CLIs, and examples for another provider or a custom program. To see what an agent started with, run `facade status` with its reference in a terminal; **Install 'facade' Command in PATH**, in the panel's `...` menu while `facade` is missing, puts the command on your PATH.
+
+To run Claude Code on another Anthropic-compatible API, give an entry the variables Claude Code reads, its key read from your environment rather than written in the file:
+
+```jsonc
+"Claude · work": {
+  "type": "claude",
+  "model": "my-large-model",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://api.example.com/anthropic",
+    "ANTHROPIC_AUTH_TOKEN": "${env:WORK_API_KEY}",
+    "ANTHROPIC_API_KEY": null,
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "my-large-model",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "my-large-model",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "my-small-model"
+  }
+}
+```
+
+The generated file includes three commented examples: **Claude · Other**, **Codex · Other**, and **Aider**. Uncomment any that you want. For the provider examples, replace `YOUR_PROVIDER_URL` and `YOUR_API_KEY` with your provider's address and key, and check its model names. Their comments give OpenRouter and Qwen Cloud addresses as samples; the sample model is DeepSeek V4.1 Flash. A key pasted into the file is stored in plain text. Use `${env:NAME}` to read it from the environment the agent starts with and keep it out of this file.
+
+For Codex, the **Codex · Other** example defines its provider through `-c` options in `args` and supplies the key through `env`; no other configuration file is needed. The key then travels in the process environment, which Codex's shell snapshots may copy. You can instead keep a native profile such as `~/.codex/work.config.toml`, select it with `"args": ["--profile", "work"]`, and use its `auth` command to obtain the key without putting it in the environment. [Using another API](https://github.com/y5ez3g/facadecode/blob/main/docs/extension/spec/overview.md#using-another-api) shows both Codex setups and the other CLIs.
+
+A start from VS Code uses the environment of the editor's terminals, including
+`terminal.integrated.env` and the default profile's `env`.
+
+## Keyboard shortcuts
+
+Every command can be bound in **Keyboard Shortcuts**. If your `keybindings.json` names commands of earlier versions, use `facade.stopAgent` for `facade.closeAgent`, `facade.resumeAgent` for `facade.history` and `facade.continueSession`, and `facade.goToAgent` for `facade.showActiveAgents`.
 
 ## Upgrading your workspace
 

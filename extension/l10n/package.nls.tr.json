@@ -1,6 +1,6 @@
 {
 	"displayName": "Facade Code: Modern Aracı Paneliniz",
-	"description": "Claude Code, Codex ve diğer kodlama aracılarını dosyalarınızın yanındaki terminallerde çalıştırın.",
+	"description": "Claude Code, Codex ve diğer kodlama aracılarını yüksek performanslı Facade Framework ile desteklenen, IDE’ler için tasarlanmış modern bir panelde çalıştırın.",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",
 	"command.newAgent": "Yeni Aracı...",

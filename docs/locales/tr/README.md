@@ -1,94 +1,85 @@
 <div align="center">
 
-<img src="../../../extension/media/icon.png" alt="Facade Code" width="112">
+<img src="../../../extension/media/icon.png" alt="Facade Code" width="80">
 
 # Facade Code
 
-**VS Code için çoklu aracı orkestratörü.**
+**IDE'ler için modern bir aracı paneline sahip, yüksek performanslı bir aracı iş birliği çerçevesi.**
 
-Aracıların kendi CLI'larını çalıştırın, kod düzenleyin ve değişiklikleri aynı IDE penceresinde inceleyin. Kendi hesaplarınızı ve aboneliklerinizi kullanın, aracıların pencereler ve makineler arasında iş birliği yapmasını sağlayın.
-
-[![Web Sitesi: facadecode.com](https://img.shields.io/badge/Web%20Sitesi-facadecode.com-335e78?style=flat)](https://facadecode.com)
-[![VS Code Marketplace: yükle](https://img.shields.io/badge/VS%20Code%20Marketplace-y%C3%BCkle-335e78?style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX: yükle](https://img.shields.io/badge/Open%20VSX-y%C3%BCkle-335e78?style=flat)](https://open-vsx.org/extension/facade/facadecode)
-[![Sorunlar: hata bildir](https://img.shields.io/badge/Sorunlar-hata%20bildir-335e78?style=flat)](https://github.com/y5ez3g/facadecode/issues)
+[![Web Sitesi](https://img.shields.io/badge/Website-%E2%86%97-0F766E?style=flat&labelColor=555555)](https://facadecode.com)
+[![VS Code Marketplace indirmeleri](https://vsmarketplacebadges.dev/downloads-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Open VSX indirmeleri](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · **Türkçe** · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
-<p>
-  <a href="https://upstar.dev/t/editors/week/2026-11-09">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/y5ez3g/facadecode/award/editors-dark.svg">
-      <img alt="Upstar: #4 Riser Of The Week in Editors &amp; IDEs, November 9–15, 2026" src="https://upstar.dev/badge/y5ez3g/facadecode/award/editors.svg" width="250" height="55">
-    </picture>
-  </a>
-</p>
-
 </div>
 
-[![facadecode.com adresinde 2 dakikalık demoyu izleyin](../../assets/readme/demo-poster.jpg)](https://facadecode.com)
+![Sol tarafta Facade Code'un aracı paneli, sağ tarafta makineler arasında iş birliği yapan aracıların animasyonu.](../../../docs/assets/readme/facade-code-hero.gif)
 
-## Kurulum
+## Facade Framework
 
-```sh
-code --install-extension facade.facadecode
-```
+**Rust ile üretilmiş, yüksek performanslı bir aracı iş birliği çerçevesi.** Çok sayıda aracı çalıştırmak ve mesaj akışını sürdürmek için optimize edilmiştir.
 
-**Facade Code**'u [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) veya [Open VSX](https://open-vsx.org/extension/facade/facadecode) üzerinden de yükleyebilirsiniz. VS Code'un masaüstü sürümünü kullanın. macOS, Linux ve Windows için x64 ve arm64 paketleri sunulur.
+Günlük kullanım: 10 aracıyla **44 MB** tepe Framework belleği. Stres testi: **tek bir dizüstü bilgisayarda 100+ aracı**, sürekli mesajlaşma yükü altında kararlı.
 
-Uzantı Facade Framework'ü içerir. Kullanacağınız CLI'yı aracının çalışacağı makineye yükleyin ve gerekiyorsa o makinede oturum açın. [Desteklenen CLI türlerine](../../../extension/README.md#supported-agent-clis) bakın.
+Aracılar diğer aracıları tıpkı sizin gibi çalıştırabilir (Agent Use). Aracıları başlatın, mesajlar gönderin, ekranları okuyun, terminallere metin yazın ve daha fazlasını yapın. Arka planda Claude Code ve Codex gibi CLI'lar kendi PTY'lerinde çalışır; aracı ve terminal denetimleri MCP aracılığıyla açılır.
 
-> **CLI izin verdiğinde aracılar varsayılan olarak onay istemi olmadan çalışır.** CLI'nın kendi onay istemlerini ve korumalı alanını kullanmak için aracının çalıştığı makinede `yolo` ayarını kapatın. Her başlatma ve devam ettirme işlemi geçerli ayarı okur. [Uzantıyı yükleme](../../../extension/README.md#install) bölümüne bakın.
+Makinelerinizi tek bir dağıtık aracı kümesinde birleştirin (Agent Mesh). Her makine kendi Facade Framework'ünü çalıştırır; böylece her düğüm küme genelinde aracıları yönetebilir. SSH üzerinden çok atlamalı yönlendirme onları bağlar; merkezi denetleyici yoktur.
 
-## Agent Panel
+👉 [Yükleme ve Hızlı Başlangıç](https://facadecode.com/tr/docs/install/) · [Performans](https://facadecode.com/tr/docs/performance/)
 
-**Kodunuz ve aracılarınız aynı pencerede.**
+## Facade Extension
 
-Facade Code her aracının CLI'sını dosyalarınızın yanında bir terminal sekmesinde çalıştırır. Aracı CLI'nın kendi araçlarını ve hesabını kullanır. Panel, Facade Code'un yönettiği ve geçerli filtreye uyan çalışan aracıları gösterir.
+**IDE'niz için modern bir aracı paneli.** Facade Extension, Agent Panel'i ekler; burada aracıları başlatabilir ve terminallerini dosyalarınızın yanında açabilirsiniz. Uzantıyla birlikte otomatik olarak yüklenen Facade Framework tarafından desteklenir.
 
-- **Terminali aracı kartından açın.** Terminal sekmesini kapattığınızda aracı çalışmaya devam eder. Pin uygulanmış bir sekmeyi kapatmak aracının o çalışma alanındaki Pin'ini de kaldırır. Terminali yeniden açmak için kartı seçin.
-- **Aracı durumunu izleyin.** Kartlar etkinliği, müdahale gerektiren durumları, hataları veya son girdiyi gösterir. Ayrıntılarda oturum adı veya terminal başlığı, aracı başvurusu, başlangıç zamanı ve konum yer alır. Pencere yeniden yüklendiğinde aracılar çalışmaya devam eder.
-- **Klasör veya çalışma ağacı seçin.** Aracıyı seçtiğiniz klasörde çalıştırın veya değişiklikleri ayrı tutmak için bir Git çalışma ağacı oluşturun. Çalışma alanını yeniden açtığınızda terminali yeniden açmak veya oturumu geri yüklemeyi denemek için **Pin** kullanın. Kayıtlı oturumu olmayan bir Pin, geçerli CLI girdisiyle yeni bir aracı başlatabilir. Kayıtlı bir oturuma devam etmek için **Resume Agent...** komutunu seçin. [Pin ve Resume davranışına](../../../extension/GUIDE.md#resume-and-pin) bakın.
+👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) veya [Open VSX](https://open-vsx.org/extension/facade/facadecode) üzerinden yükleyin.
 
-## Agent Use
+## Uygulama Entegrasyonu
 
-**Görevleri devredin ve aracıların birlikte çalışmasını sağlayın.**
+**Zaten kullandığınız uygulamalarla entegre olacak şekilde üretildi.** Facade Framework'ün indirilmesi yaklaşık **10 MB**'tır ve MCP'yi destekleyen her uygulamayla entegrasyonu kolaydır. Planınızı masaüstü uygulamanızda yapın ve ekibi yerelde çalıştırın, sunucuda tutun ve telefonunuzdan yönetin veya Grok Bot'un bulut bilgisayarında çalıştırın.
 
-Desteklenen bir CLI Facade'ın MCP araçlarına bağlandığında, aracı yeni aracılar başlatabilir. Erişim sınırları içinde diğer aracıları bulabilir, durdurabilir, onlarla mesaj alışverişi yapabilir, terminali okuyabilir, metin yazabilir ve tuşlara basabilir.
+👉 [Entegrasyon Kılavuzu](https://facadecode.com/tr/docs/integrations/)
 
-- **Aracı başlatın.** Bir aracıdan başka bir aracı için yapılandırılmış bir CLI, erişilebilir bir makine ve bir klasör veya yeni çalışma ağacı seçmesini ve ilk görevi vermesini isteyin.
-- **Mesaj gönderin.** Facade Code mesajın tamamını tek seferde yapıştırır. Gönderilmemiş metin veya yanıt bekleyen bir istem varsa giriş alanının boşalmasını bekler. Mesajı gönderemezse hatayı bildirir. Terminalde `facade send` ile mesaj gönderebilir ve gerekirse o mesaja verilen yanıtı bekleyebilirsiniz.
-- **Bekleyen aracıya yardımcı olun.** Terminali okuyabilir veya bir yanıt yazabilirsiniz. Alt aracı tanınan bir girdi türünü 30 saniye beklerse ya da 30 saniye hata durumunda kalırsa, Facade Code onu başlatan aracıya bildirim gönderir.
+## Geri Bildirim ve Katkılar
 
-## Agent Mesh
+**Geri bildiriminizi paylaşın.** Hataları bildirin ve özellikler önerin: [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Pencereler ve makineler arasında iş birliği yapın.**
+**Katkıda bulunun.** Kodu, belgeleri veya entegrasyonları iyileştirmeye yardım edin. [Katkıda bulunma kılavuzu](../../../CONTRIBUTING.md) ile başlayın.
 
-Aynı Facade dizinini kullanan pencereler, Framework'teki aynı aracı kayıtlarını okur. Başka bir makinedeki aracılarla çalışmak için **Makineleri Yönet...** ile o makineye bağlanın.
+## Uyumluluk
 
-- **Birden çok pencerede çalışın.** Varsayılan **Otomatik** filtresi geçerli çalışma alanıyla ilişkili aracıları gösterir. **Tümü**, erişilebilen makinelerde Facade Code'un yönettiği çalışan aracıları gösterir. `yolo` açıkken aracı, Framework'ünün erişebildiği tüm aracılar üzerinde işlem yapabilir. Kapalıyken yalnızca kendi oluşturma ağacındaki aracılara erişebilir.
-- **Uzak çalışma alanı kullanın.** [VS Code Remote - SSH](https://code.visualstudio.com/docs/remote/ssh) penceresinde çalışma alanı uzantısı SSH ana bilgisayarında çalışır ve onun dosyalarını, araçlarını ve hesaplarını kullanır. Başka bir makineye erişmek için çalışma alanının ana bilgisayarından Facade bağlantısı kurun. Hedef makine, Facade Framework'ü ve seçilen CLI'yı VS Code olmadan çalıştırabilir. [Makineye bağlanma](../../../extension/GUIDE.md#machines-and-remote-windows) adımlarına bakın.
-- **Telefonunuzdan koordine edin.** [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) kullanarak Claude mobil uygulamasını bilgisayarınızdaki bir Claude Code oturumuna bağlayın. Bu oturum diğer aracıları Facade Code üzerinden koordine edebilir ve ilerlemeyi telefonunuza bildirebilir.
+<p>
+<strong>Desteklenen CLI'lar:</strong>
+<a href="https://code.claude.com/docs/en/overview"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Code</a> ·
+<a href="https://github.com/openai/codex"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity&nbsp;CLI</a> ·
+<a href="https://dev.meta.ai/docs/muse-code"><img src="../../../extension/media/agents/muse.png" alt="" width="18" height="18">&nbsp;Muse&nbsp;Code</a> ·
+<a href="https://opencode.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/opencode-dark.svg"><img src="../../../extension/media/agents/opencode-light.svg" alt="" width="18" height="18"></picture>&nbsp;OpenCode</a> ·
+<a href="https://pi.dev/"><img src="../../../extension/media/agents/pi.svg" alt="" width="18" height="18">&nbsp;Pi</a> ·
+<a href="https://github.com/can1357/oh-my-pi"><img src="../../../extension/media/agents/omp.png" alt="" width="18" height="18">&nbsp;Oh&nbsp;My&nbsp;Pi</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin&nbsp;CLI</a> ·
+<a href="https://kiro.dev/docs/cli/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro&nbsp;CLI</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder&nbsp;CLI</a> ·
+<a href="https://github.com/features/copilot/cli"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/copilot-dark.svg"><img src="../../../extension/media/agents/copilot-light.svg" alt="" width="18" height="18"></picture>&nbsp;GitHub&nbsp;Copilot&nbsp;CLI</a>
+</p>
 
-<sub>Remote Control desteklenen bir Claude Code sürümü, uygun bir abonelik ve tam kapsamlı oturum açma gerektirir. [Kurulum gereksinimlerine](https://code.claude.com/docs/en/remote-control#requirements) bakın.</sub>
+<p>
+<strong>Test Edilen IDE'ler:</strong>
+<a href="https://code.visualstudio.com/"><img src="../../../docs/assets/readme/vscode.png" alt="" width="18" height="18">&nbsp;VS&nbsp;Code</a> ·
+<a href="https://grok.com/build"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Build</a> ·
+<a href="https://devin.ai/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/devin-dark.svg"><img src="../../../extension/media/agents/devin-light.svg" alt="" width="18" height="18"></picture>&nbsp;Devin</a> ·
+<a href="https://kiro.dev/"><img src="../../../extension/media/agents/kiro.svg" alt="" width="15" height="18">&nbsp;Kiro</a> ·
+<a href="https://qoder.com/"><img src="../../../extension/media/agents/qoder.svg" alt="" width="18" height="18">&nbsp;Qoder</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a>
+</p>
 
-## Facade Code IDE (Bakım sona erdi)
+<p>
+<strong>Test Edilen MCP uygulamaları:</strong>
+<a href="https://claude.ai/download"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Desktop</a> ·
+<a href="https://openai.com/codex/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex&nbsp;Desktop</a> ·
+<a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a> ·
+<a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
+</p>
 
-Bağımsız IDE’nin bakımı sona erdi. Kaynak kodu ve belgeler [Facade IDE arşivinde](https://github.com/y5ez3g/facade-ide) bulunuyor. Son kurulum paketleri [orijinal 0.1.2 sürümünde](https://github.com/y5ez3g/facadecode/releases/tag/facade/0.1.2) yer alıyor.
-
-## Kaynaktan Derleme
-
-- **Uzantı:** Paketi derlemesi için kodlama aracınıza [`extension/AGENTS.md`](../../../extension/AGENTS.md) dosyasını verin.
-
-Katkıda bulunma yönergeleri ve dal disiplini için [`CONTRIBUTING.md`](CONTRIBUTING.md).
-
-## Geri Bildirim
-
-- **Hatalar ve fikirler:** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
-- **Güvenlik açıkları:** Lütfen [`SECURITY.md`](SECURITY.md) dosyasına göre gizli olarak bildirin.
-
-## Lisans
-
-MIT lisansı. [`LICENSE.txt`](../../../LICENSE.txt).
-
-<sub>Facade Code bağımsız bir üründür ve gösterilen üçüncü taraf araçların sağlayıcılarına bağlı değildir, onlar tarafından onaylanmamıştır veya desteklenmemektedir. Tüm üçüncü taraf ticari markaları ve logoları ilgili sahiplerine aittir.</sub>
+<sub>Facade Code bağımsız bir üründür; gösterilen üçüncü taraf araçların sağlayıcılarıyla bağlantılı değildir, onlar tarafından onaylanmamıştır, sponsor olunmamıştır veya desteklenmemektedir. Tüm üçüncü taraf ticari markaları ve logoları ilgili sahiplerine aittir.</sub>
