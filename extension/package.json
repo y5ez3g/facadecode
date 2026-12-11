@@ -576,6 +576,10 @@
 		"pi",
 		"claude",
 		"muse",
+		"qoder",
+		"devin",
+		"kiro",
+		"grok",
 		"ai agents",
 		"coding agent",
 		"multi-agent",
@@ -590,10 +594,8 @@
 		"terminal",
 		"agent mesh",
 		"agent panel",
-		"remote control",
 		"subagents",
 		"autonomous agents",
-		"ai pair programming",
 		"cli"
 	],
 	"galleryBanner": {
