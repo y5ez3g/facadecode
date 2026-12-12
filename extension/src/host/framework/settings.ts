@@ -24,20 +24,30 @@ export function shownFile(file: string, home: string = os.homedir()): string {
  * as they do `custom`.
  */
 export function entryIcon(file: string, cli: string): string {
+	return entryIcons(file)(cli);
+}
+
+/**
+ * The icon each CLI shows, as `entryIcon` says it, from one reading of the settings file `file` now: the panel's cards are drawn
+ * from one reading each time, however many there are (VIEW-16).
+ */
+export function entryIcons(file: string): (cli: string) => string {
 	let text: string;
 	try {
 		text = fs.readFileSync(file, 'utf8');
 	} catch {
-		return cli;
+		return cli => cli;
 	}
 	const settings: unknown = parse(text);
 	const clis: unknown = typeof settings === 'object' && settings !== null ? Reflect.get(settings, 'clis') : undefined;
-	const entry: unknown = typeof clis === 'object' && clis !== null && Object.hasOwn(clis, cli) ? Reflect.get(clis, cli) : undefined;
-	if (typeof entry !== 'object' || entry === null) {
-		return cli;
-	}
-	const { icon, type } = entry as Record<string, unknown>;
-	return typeof icon === 'string' ? icon : typeof type === 'string' ? type : cli;
+	return cli => {
+		const entry: unknown = typeof clis === 'object' && clis !== null && Object.hasOwn(clis, cli) ? Reflect.get(clis, cli) : undefined;
+		if (typeof entry !== 'object' || entry === null) {
+			return cli;
+		}
+		const { icon, type } = entry as Record<string, unknown>;
+		return typeof icon === 'string' ? icon : typeof type === 'string' ? type : cli;
+	};
 }
 
 /** Open VS Code's Facade Framework section or the configured setting itself (CMD-10). */

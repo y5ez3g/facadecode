@@ -39,6 +39,21 @@ suite('Entry icons (VIEW-16)', () => {
 		}
 	});
 
+	test('the cards\' icons come from one reading of facade.json, however many CLIs they ask for', () => {
+		let reads = 0;
+		const { entryIcons } = withModules({ vscode: {}, fs: { ...fs, readFileSync: (...args: Parameters<typeof fs.readFileSync>) => { reads++; return fs.readFileSync(...args); } } })<typeof import('../host/framework/settings')>(require.resolve('../host/framework/settings'));
+		const home = tempDir('facade-icons-');
+		try {
+			const file = path.join(home.dir, 'facade.json');
+			fs.writeFileSync(file, '{ "clis": { "codex": { "icon": "facade-sky" }, "Codex · home": { "type": "codex" } } }');
+			const icon = entryIcons(file);
+			const icons = Array.from({ length: 300 }, (_, at) => icon(['codex', 'Codex · home', 'pi'][at % 3]));
+			assert.deepStrictEqual([reads, icons.slice(0, 3), new Set(icons).size], [1, ['facade-sky', 'codex', 'pi'], 3]);
+		} finally {
+			home.remove();
+		}
+	});
+
 	test('saving, creating or removing facade.json draws the cards again with the icons it names now', async () => {
 		const handlers = new Map<string, (...args: unknown[]) => unknown>();
 		const none = { dispose: () => undefined };
@@ -74,6 +89,7 @@ suite('Entry icons (VIEW-16)', () => {
 					workspaceLocations: () => [{ machine: 'here', path: '/shop', kind: 'folder', label: 'shop' }], placeOf: (machine, path) => ({ machine, path, kind: 'folder', label: 'shop' }),
 					locationAt: () => undefined, readFolder: () => assert.fail() },
 				pickers: { hostMachineId: () => 'here', machines: () => [], icons: () => icon } as never,
+				icons: () => () => icon,
 				onDidActivate: emitter.event, onDidChangeSettings: settings.event, openSettings: async () => undefined,
 				workspaceState: { get: () => undefined, update: async () => undefined },
 				extensionUri: { path: '/extension' } as never, log: { event: () => undefined },

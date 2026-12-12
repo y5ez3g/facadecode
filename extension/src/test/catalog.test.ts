@@ -213,6 +213,7 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 						refresh: async () => undefined, onDidChange: emitter.event,
 						workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },
 					pickers: { hostMachineId: () => 'local-id' } as never,
+					icons: () => cli => cli,
 					onDidActivate: emitter.event, onDidChangeSettings: settings.event, openSettings: async () => undefined,
 					workspaceState: {
 						get: key => key === 'facade.panel.filter' && launches ? ({

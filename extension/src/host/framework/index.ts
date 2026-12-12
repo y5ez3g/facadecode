@@ -17,7 +17,7 @@ import { stopLegacyAgents } from '../implementation';
 import type { LegacyMigrationSource } from '../legacyPins';
 import { FacadeCommand, facadeInTerminals, startEnvironment } from './environment';
 import { responseTimeout, startDaemon } from './rpc';
-import { entryIcon, frameworkSettings, openSettingsOf } from './settings';
+import { entryIcon, entryIcons, frameworkSettings, openSettingsOf } from './settings';
 import { FACADE_PROGRAM } from './daemonTypes';
 import { optionalTerminalOwner } from '../windowComponent';
 import { agentKey } from './agentFacts';
@@ -283,6 +283,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				icons: icon
 			},
 			onDidActivate: terminals.onDidActivate,
+			icons: () => entryIcons(settingsFile),
 			onDidChangeSettings: listener => vscode.Disposable.from(
 				settingsWatcher.onDidChange(() => listener()), settingsWatcher.onDidCreate(() => listener()), settingsWatcher.onDidDelete(() => listener())),
 			openSettings: () => openSettingsOf(context.extension.id).catch(notifyError),

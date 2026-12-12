@@ -6,6 +6,7 @@ import * as assert from 'assert';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
+import { isDeepStrictEqual } from 'util';
 import { randomUUID } from 'crypto';
 import type { AgentInfo, AgentRef } from '../base/frameworkProtocol';
 import { withLongFileLock } from '../base/lock';
@@ -415,6 +416,48 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 		}
 	});
 
+	test('an agent\'s report that changes no Pin and drops no agent takes no lock and reads no roster; one that renames a Pin saves it under the lock (AGENT-1, AGENT-19)', () => {
+		const temp = tempDir('fd-framework-report-');
+		const file = path.join(temp.dir, 'orchestrator-workspace.json');
+		// What reaches the disk: each lock taken and each read of the roster
+		const touched: string[] = [];
+		const { FrameworkWorkspace } = withModules({
+			vscode: { EventEmitter: TestEmitter, l10n },
+			fs: {
+				...fs,
+				openSync: (target: fs.PathLike, ...rest: unknown[]) => {
+					if (String(target) === `${file}.lock`) { touched.push('lock'); }
+					return (fs.openSync as (...args: unknown[]) => number)(target, ...rest);
+				},
+				readFileSync: (target: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+					if (target === file) { touched.push('read'); }
+					return (fs.readFileSync as (...args: unknown[]) => unknown)(target, ...rest);
+				},
+			}
+		})<typeof import('../host/framework/workspace')>(require.resolve('../host/framework/workspace'));
+		const workspace = new FrameworkWorkspace(temp.dir, {}, { event: assert.fail });
+		try {
+			const agent: AgentRef = { machine_id: local, agent_id: 'a7' };
+			workspace.savePin({
+				id: 'pin-a7', machine_id: local, agent: 'a7', location: 'folder', cwd: '/work', name: 'Fixture',
+				conversation: { environment: `machine:${local}`, cli: 'codex', sessionId: 'session-7' },
+			});
+			const report = (more: Partial<AgentInfo>): AgentInfo => ({
+				reference: agent, type: 'managed', address: 'a7@here', args: [], name: 'Fixture', cli: 'codex', cwd: '/work', process: 'running',
+				created_at: at, started_at: at, root: agent, yolo: true, state: 'working', tools_state: 'available', session: 'session-7', ...more,
+			});
+			touched.length = 0;
+			workspace.reconcile([report({ state: 'idle' })], []);
+			workspace.reconcile([report({ state: 'working', title: 'Step 2' }), report({ reference: { machine_id: gpu, agent_id: 'a7' } })], []);
+			const quiet = touched.splice(0);
+			workspace.reconcile([report({ name: 'Reviewer' })], []);
+			assert.deepStrictEqual([quiet, touched, workspace.snapshot().pins.map(pin => pin.name), JSON.parse(fs.readFileSync(file, 'utf8')).pins.map((pin: { name: string }) => pin.name)],
+				[[], ['lock', 'read'], ['Reviewer'], ['Reviewer']]);
+		} finally {
+			workspace.dispose();
+		}
+	});
+
 	test('keeps equal numbers distinct and removes records only from an authoritative machine view', async () => {
 		const temp = tempDir('fd-framework-roster-');
 		const uri = 'file:///workspace';
@@ -450,6 +493,13 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 			other.show(remote);
 			first.show(peer);
 			assert.deepStrictEqual(first.snapshot().members, [localAgent, remote, peer]);
+			// A window takes another's save as its watch reports it (AGENT-1): an agent's report reads no roster
+			const sees = (window: typeof other, members: readonly AgentRef[]) => new Promise<void>(resolve => {
+				const check = () => { if (isDeepStrictEqual(window.snapshot().members, members)) { watching.dispose(); resolve(); } };
+				const watching = window.onDidChange(check);
+				check();
+			});
+			await sees(other, [localAgent, remote, peer]);
 
 			// The agents a member started, and theirs, join no roster (AGENT-2)
 			const known = [info(localAgent), info(peer), info(grandchild, child), info(child, remote)];
@@ -460,12 +510,15 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 			first.forget(peer);
 			assert.deepStrictEqual(first.snapshot().members, [localAgent]);
 
+			// Another window's start reaches this one as it is saved; a report without it then keeps it, the saved roster too
 			const startedElsewhere = ref(gpu, 'a11');
 			first.show(startedElsewhere);
+			await sees(other, [localAgent, startedElsewhere]);
 			other.reconcile(known, []);
 			assert.deepStrictEqual(other.snapshot().members, [localAgent, startedElsewhere]);
 			other.reconcile([...known, info(startedElsewhere)], []);
 			assert.deepStrictEqual(other.snapshot().members, [localAgent, startedElsewhere]);
+			assert.deepStrictEqual(first.snapshot().members, [localAgent, startedElsewhere]);
 
 			const pin = (target: AgentRef, id: string) => other.savePin({
 				id, machine_id: target.machine_id, agent: target.agent_id, location: 'folder', cwd: '/work', name: id,

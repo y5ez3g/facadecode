@@ -26,6 +26,8 @@ export interface FrameworkUiDeps {
 	readonly onDidActivate: Event<RunId | undefined>;
 	/** facade.json was saved, created or removed: the cards' icons and New Agent's kept CLI lists may have changed (VIEW-16, PICK-18). */
 	readonly onDidChangeSettings: Event<void>;
+	/** The icon each CLI shows, from one reading of facade.json now: the cards are drawn from one reading each time (VIEW-16). */
+	readonly icons: () => (cli: string) => string;
 	readonly openSettings: () => Promise<void>;
 	readonly extensionUri: vscode.Uri;
 	readonly log: LogPort;
@@ -57,7 +59,7 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		place: run => placeOfRun(deps, run),
 		details: run => detailsOf(deps, run),
 		focused: () => vscode.window.state.focused,
-		icons: () => deps.pickers.icons
+		icons: deps.icons
 	});
 	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
 	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (VIEW-44)

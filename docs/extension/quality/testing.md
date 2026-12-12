@@ -29,6 +29,7 @@ flowchart LR
 | Integration suite | The extension in an isolated official VS Code, with the real Facade Framework programs and fake CLIs, through the editor's own commands and the panel | `src/test/integration/` | `npm run test:integration`; CI on every target |
 | Remote suite | The same in Remote-SSH and container windows | `src/test/integration/remote.ts` | `npm run test:remote`, from macOS or Linux; the workflow `Extension Remote SSH` |
 | Icons, by eye | Each logo and robot on a terminal tab of an isolated VS Code | `scripts/test-agent-icons.mjs` | By hand, after `npm run package` |
+| The panel at scale | What one report costs the extension host and one state the page, from 50 to 300 cards ([performance](performance.md)) | `scripts/panel-scale.mjs` | By hand, after `npm run compile`, when the agents watch's path, the panel model or the page changes |
 | Acceptance catalog | Which check binds which acceptance case | `ci/cases.json` | Every pull request; see [acceptance](acceptance.md) |
 
 ### Standards
@@ -135,7 +136,7 @@ Remote-SSH packages and binds the run to its inputs.
 | --- | --- |
 | Root | `host.activation.test.ts` (a failed start, the Facade home), `windowsSecurity.test.ts`, `host.frameworkStart.test.ts` |
 | Facade Framework connection | `frameworkConnection.test.ts` |
-| Workspace agents | `host.frameworkWorkspace.test.ts`, `host.frameworkAgentPins.test.ts`, `host.legacyPinRecovery.test.ts`, `record.workspace.test.ts` |
+| Workspace agents | `host.frameworkWorkspace.test.ts`, `host.frameworkAgentPins.test.ts`, `host.frameworkAgentReports.test.ts`, `host.legacyPinRecovery.test.ts`, `record.workspace.test.ts` |
 | Terminal view | `frameworkTerminals.test.ts`, `agentPty.test.ts`, `mouseModes.test.ts`, `displayErases.test.ts`, `mouseReports.test.ts` |
 | Launch and locations | `locations.test.ts`, `terminalEnvironment.test.ts`, `installCommand.test.ts`, New Agent in `pickers.test.ts` |
 | Panel and pickers | `model.test.ts`, `order.test.ts`, `cardView.test.ts`, `panel.view.test.ts`, `webview.test.ts`, `pickers.test.ts`, `commands.test.ts`, `catalog.test.ts`, `configuration.test.ts`, `entryIcons.test.ts`, `host.human.test.ts` |
@@ -147,6 +148,7 @@ Remote-SSH packages and binds the run to its inputs.
 | Test helpers | `setup.ts` (the temporary Facade home), `withModules.ts`, `util.ts`, `clock.ts`, `sourceGraph.ts` |
 | Integration suite | `integration/`: `run.ts` and `remote.ts`, the runners; `*.it.ts`, in-editor tests; `*Driver.ts`, drivers beside the extension; `fakeCli.ts`, the fake CLI; `editors.ts`, `probeState.ts`, the isolation |
 | Packaging and release | `extension/scripts/package.test.mjs`, `extension/scripts/release.test.mjs`, `extension/scripts/test-agent-icons.mjs` |
+| Measurement | `extension/scripts/panel-scale.mjs` ([performance](performance.md)) |
 | CI policy and catalog | `ci/test_*.py`, `ci/cases.json` |
 
 ### How to add a test

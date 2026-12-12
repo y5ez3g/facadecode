@@ -7,7 +7,7 @@ import { isEqualPath, isInsideFolder } from '../base/files';
 import type { AgentState } from '../base/frameworkProtocol';
 import { leadingRepository, repeatedNames } from '../core/names';
 import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, RunChange, RunFacts, RunId } from '../core/ports';
-import type { DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
+import type { Card, DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
 import { cardOf, CardWords } from './cardView';
 import { arranged, atEnd, atStart, FilterPlace, moved, PanelFilterSetting, PanelPrefs, withNew } from './order';
 
@@ -36,6 +36,13 @@ export interface SelectedAgent {
 	readonly pinnable?: boolean;
 	readonly canMoveUp?: boolean;
 	readonly canMoveDown?: boolean;
+}
+
+/** Where a card stands among the others: selected, its name repeated, and which way it can move (VIEW-43, VIEW-13, VIEW-42). */
+interface CardPlace {
+	readonly selected: boolean;
+	readonly repeated: boolean;
+	readonly menu: Card['menu'];
 }
 
 /** A location of Filter Agents (PICK-2): where agents run now, or one the filter checks, and how many agents run there. */
@@ -72,6 +79,9 @@ export class PanelModel implements Disposable {
 	private selection: SelectedAgent | undefined;
 	/** The cards the last state showed: a reported change to any other draws nothing (VIEW-57). */
 	private shown = new Set<RunId>();
+	/** The cards the last state was made of, by run, and the icons they were drawn with: one reading of the settings file (VIEW-16). */
+	private drawn = new Map<RunId, Card>();
+	private icon: ((cli: string) => string) | undefined;
 	/** What the last state was made of, its revision and the description's titles aside: an equal one is not sent again. */
 	private said = '';
 	private queued = false;
@@ -326,7 +336,8 @@ export class PanelModel implements Disposable {
 		if (change.kind === 'added') {
 			this.setOrder(withNew(this.order, key));
 		}
-		if (change.kind !== 'reported' || this.shown.has(change.run)) {
+		// A report of a hidden card, or one that leaves its card as drawn, sends nothing (VIEW-57); one already queued goes as it is
+		if (change.kind !== 'reported' || this.queued || (this.shown.has(change.run) && !this.sameCard(change.run, facts))) {
 			this.schedule();
 		}
 	}
@@ -388,34 +399,20 @@ export class PanelModel implements Disposable {
 		const shownSet = new Set(shown);
 		// Counted among all of this window's cards, those the filter hides too (VIEW-13)
 		const repeated = repeatedNames(runs);
+		const menus = menusOf(shown, id => !!byId.get(id)?.pin);
 		const icon = this.deps.icons?.();
-		const menuOf = (id: string) => {
-			const pinned = !!byId.get(id)?.pin;
-			const withinArea = (other: string) => shownSet.has(other) && !!byId.get(other)?.pin === pinned;
-			return { moveUp: moved(ids, id, -1, withinArea) !== undefined, moveDown: moved(ids, id, 1, withinArea) !== undefined };
-		};
 		const cards = shown.map(id => {
 			const facts = byId.get(id)!;
-			// What the details name its session by: its CLI's name for it alone, never its terminal title, which names no session (VIEW-33)
-			const session = facts.sessionName?.trim() || undefined;
-			const place = this.deps.place(id);
-			return cardOf(facts, {
-				selected: id === this.selectedRun,
-				repeated: repeated.has(facts.name.trim()),
-				menu: menuOf(id),
-				words: this.deps.words,
-				editorDone: this.done.has(id),
-				...session !== undefined ? { session } : {},
-				...place ? { place } : {},
-				...icon ? { icon: icon(facts.cli) } : {}
-			});
+			return this.cardFor(facts, { selected: id === this.selectedRun, repeated: repeated.has(facts.name.trim()), menu: menus.get(id)! }, icon);
 		});
 		this.shown = shownSet;
+		this.drawn = new Map(cards.map(card => [card.runId, card]));
+		this.icon = icon;
 		const exited = [...this.exited];
 		this.exited.clear();
 		const empty: PanelState['empty'] = this.loading || cards.length ? undefined : runs.length ? 'noMatch' : 'noAgents';
 		const selected = this.selectedRun === undefined ? undefined : byId.get(this.selectedRun);
-		const selectedMenu = selected && shownSet.has(selected.id) ? menuOf(selected.id) : undefined;
+		const selectedMenu = selected ? menus.get(selected.id) : undefined;
 		return {
 			state: {
 				revision,
@@ -437,6 +434,33 @@ export class PanelModel implements Disposable {
 				}
 			} : {})
 		};
+	}
+
+	/** A shown card of `facts`, where it stands among the others as `place` says. */
+	private cardFor(facts: RunFacts, place: CardPlace, icon: ((cli: string) => string) | undefined): Card {
+		// What the details name its session by: its CLI's name for it alone, never its terminal title, which names no session (VIEW-33)
+		const session = facts.sessionName?.trim() || undefined;
+		const where = this.deps.place(facts.id);
+		return cardOf(facts, {
+			selected: place.selected,
+			repeated: place.repeated,
+			menu: place.menu,
+			words: this.deps.words,
+			editorDone: this.done.has(facts.id),
+			...session !== undefined ? { session } : {},
+			...where ? { place: where } : {},
+			...icon ? { icon: icon(facts.cli) } : {}
+		});
+	}
+
+	/**
+	 * Whether a report of `run` leaves its card as the last state drew it: its place among the others and its icon stay (VIEW-57,
+	 * VIEW-16), so the card is made again alone and compared, its session's title aside.
+	 */
+	private sameCard(run: RunId, facts: RunFacts): boolean {
+		const before = this.drawn.get(run);
+		return before !== undefined
+			&& said(this.cardFor(facts, { selected: before.selected, repeated: before.repeated === true, menu: before.menu }, this.icon)) === said(before);
 	}
 
 	/** The run IDs of `runs` as the panel lists them: Pins first in their kept order, then the stack, any it does not know yet last (VIEW-41). */
@@ -514,4 +538,28 @@ function filterKey(filter: PanelFilterSetting): string {
 
 function same(a: readonly string[], b: readonly string[]): boolean {
 	return a.length === b.length && a.every((each, at) => each === b[at]);
+}
+
+/**
+ * Which way each shown card can move within its area, Pins or the others (VIEW-42), in one pass: up where a shown card of its area
+ * is above it, down where one is below - as `moved` would find, for every card at once.
+ */
+function menusOf(shown: readonly string[], pinned: (id: string) => boolean): Map<string, { moveUp: boolean; moveDown: boolean }> {
+	const menus = new Map<string, { moveUp: boolean; moveDown: boolean }>();
+	const above = new Set<boolean>();
+	for (const id of shown) {
+		menus.set(id, { moveUp: above.has(pinned(id)), moveDown: false });
+		above.add(pinned(id));
+	}
+	const below = new Set<boolean>();
+	for (const id of [...shown].reverse()) {
+		menus.get(id)!.moveDown = below.has(pinned(id));
+		below.add(pinned(id));
+	}
+	return menus;
+}
+
+/** What a card says, its session's title aside: a title alone draws nothing (VIEW-57). */
+function said(card: Card): string {
+	return JSON.stringify({ ...card, session: undefined });
 }

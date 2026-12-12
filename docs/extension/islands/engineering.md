@@ -60,7 +60,7 @@ keeps what is the extension's own. Its code's design is in [architecture](archit
    | `src/` | The code by layer ([ISL-7](architecture.md)), its unit tests in `src/test/`, the integration suite in `src/test/integration/` |
    | `l10n/` | Every translation (DEV-18) |
    | `media/` | What ships besides code: icons and fonts, the panel's CSS, the settings file's schema |
-   | `scripts/` | Build, package, release and translation tools, and their tests |
+   | `scripts/` | Build, package, release and translation tools, and their tests; the panel's measurement |
    | `window/` | The Window Component's manifest and README |
    | `archive/` | The catalog of the versions first published to the stores (DEV-17) |
    | `build/` | `out/` (compiled code and tests), `extension/` and `window/` (the shipped stages), `extension-it/` (the integration suite's), `vsix/`, `framework/` (standalone archives) |

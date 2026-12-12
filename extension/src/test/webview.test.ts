@@ -174,6 +174,73 @@ suite('The agent panel in Chromium', function () {
 		})()`), ['<Action required: check terminal>', 'Agent 1, a1@devbox, Claude Code, Attention required, <Action required: check terminal>', 'dot attention', '#deb921', 'none', [], []]);
 	});
 
+	test('VIEW-58, VIEW-14: a state that changes one card of thirty writes to that card alone, the same state again writes nothing, and only a changed name is measured again', async () => {
+		assert.deepStrictEqual(await evaluate(`(() => {
+			const observer = new MutationObserver(() => undefined);
+			observer.observe(document.querySelector('#list'), { subtree: true, childList: true, attributes: true, characterData: true });
+			const written = () => [...new Set(observer.takeRecords().map(record => (record.target.nodeType === Node.ELEMENT_NODE ? record.target : record.target.parentElement).closest('.agent')?.dataset.run))];
+			// Which cards' first lines are measured: fitting one reads its line's style
+			const measuredLines = [];
+			const style = window.getComputedStyle;
+			window.getComputedStyle = function (element, pseudo) {
+				if (element instanceof Element && element.matches('.agent .line.top')) { measuredLines.push(element.closest('.agent').dataset.run); }
+				return style.call(this, element, pseudo);
+			};
+			const measured = () => [...new Set(measuredLines.splice(0))];
+			try {
+				agents[4] = newCard(5, { dot: 'none', stateText: 'Idle', line: 'Done for now', label: 'Agent 5, a5@devbox, Claude Code, Idle, Done for now' });
+				redraw({ revision: 2 });
+				const changed = [written(), measured()];
+				// The same cards again: nothing is written or measured
+				redraw({ revision: 3 });
+				const same = [written(), measured()];
+				// A new name is fitted on its card alone
+				agents[6] = newCard(7, { name: 'Agent seven with a longer name', label: 'Agent seven with a longer name, a7@devbox, Claude Code, Working, Step one' });
+				redraw({ revision: 4 });
+				return [changed, same, [written(), measured()]];
+			} finally {
+				window.getComputedStyle = style;
+				observer.disconnect();
+			}
+		})()`), [[['run-5'], []], [[], []], [['run-7'], ['run-7']]]);
+	});
+
+	test('VIEW-58, VIEW-43: a clicked card is highlighted at once, and the next state shows the extension\'s selection whichever card it changed: never two cards selected, never none', async () => {
+		assert.deepStrictEqual(await evaluate(`(() => {
+			// The cards highlighted, and those a screen reader hears as selected: the same cards
+			const selected = () => {
+				const shown = [...document.querySelectorAll('.agent.selected')].map(card => card.dataset.run);
+				const heard = [...document.querySelectorAll('.agent[aria-selected="true"]')].map(card => card.dataset.run);
+				return JSON.stringify(shown) === JSON.stringify(heard) ? shown : { shown, heard };
+			};
+			const idle = i => ({ dot: 'none', stateText: 'Idle', line: 'Done', label: 'Agent ' + i + ', a' + i + '@devbox, Claude Code, Idle, Done' });
+			agents[0] = newCard(1, { selected: true });
+			redraw({ revision: 2 });
+			document.querySelectorAll('.agent')[1].click();
+			const clicked = selected();
+			// A report of the selected card, sent before the extension has the click
+			agents[0] = newCard(1, { selected: true, ...idle(1) });
+			redraw({ revision: 3 });
+			const reportedSelected = selected();
+			agents[0] = newCard(1, idle(1));
+			agents[1] = newCard(2, { selected: true });
+			redraw({ revision: 4 });
+			const confirmed = selected();
+			// A report of the clicked card, sent before the extension has the click
+			document.querySelectorAll('.agent')[2].click();
+			agents[2] = newCard(3, idle(3));
+			redraw({ revision: 5 });
+			return [clicked, reportedSelected, confirmed, selected()];
+		})()`), [['run-2'], ['run-1'], ['run-2'], ['run-2']]);
+	});
+
+	test('VIEW-23: a working card out of view keeps its dot still, and breathes again as it comes into view', async () => {
+		const breathing = (at: number) => `document.querySelectorAll('.agent')[${at}].querySelector('.dot').getAnimations({ subtree: true }).some(animation => animation.playState === 'running')`;
+		assert.ok(await becomes(`${breathing(0)} && !${breathing(29)}`), 'the first card, in view, breathes and the last, out of view, does not');
+		await evaluate(`document.querySelectorAll('.agent')[29].scrollIntoView()`);
+		assert.ok(await becomes(`${breathing(29)} && !${breathing(0)}`), 'scrolled to the last card, it breathes and the first keeps still');
+	});
+
 	test('VIEW-33: a card\'s details are four lines drawn at once from the card, each an icon and one fact: its session, `-` without one; its full reference; when it started; where it works, its icon its kind\'s and its context quieter; a card without a place asks for it and shows nothing until all four can; a screen reader hears each after its label', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf([
 			newCard(1, { startedAt: Date.now() - 5 * 60_000, session: 'Fix the login', place: { icon: 'worktree', name: 'rrr', context: 'shop' } }),

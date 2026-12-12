@@ -8,8 +8,8 @@ the code; acceptance proves that the everyday paths work in the editor on the pa
 these journeys are fakes that record what they were given; real CLIs, real accounts and real machines are Facade
 Framework's [acceptance](../../framework/quality/acceptance.md).
 
-Nothing of 0.1.6 is measured: no time to start, open or reload, no resource use, no panel with many agents. Facade
-Extension has no performance page; one comes with the first measurement.
+What the panel costs with hundreds of agents is measured in [performance](performance.md); no time to start, open or
+reload and no other resource use is measured yet.
 
 ```mermaid
 flowchart LR

@@ -58,6 +58,7 @@ Framework's rather than repeat it. How to build, test and package the extension:
 | --- | --- |
 | [Testing](quality/testing.md) | Test layers, commands, where tests live and how to add one |
 | [Acceptance](quality/acceptance.md) | Real-editor journeys, the acceptance cases, platforms, the previous build, failure surfaces |
+| [Performance](quality/performance.md) | What the panel costs as the agents grow: the extension host's work for each report, the page's for each state |
 
 ## Rule IDs
 

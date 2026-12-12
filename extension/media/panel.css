@@ -334,6 +334,11 @@ body.vscode-reduce-motion .dot.working::after {
 	animation: none;
 }
 
+/* Out of view, a dot keeps still: each breathing dot is a layer the page lays out again as anything on it changes (VIEW-23) */
+.item.out-of-view .dot.working::after {
+	animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.dot.working::after {
 		animation: none;
