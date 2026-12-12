@@ -172,7 +172,7 @@ suite('Facade Framework terminals', () => {
 			assert.ok(text.startsWith('\x1b7\x1b[999;1H\x1b[1A') && text.endsWith('\x1b8'), 'the notice spans the bottom two rows and restores the cursor');
 			return text.slice(2, -2).replace(/\x1b\[[0-9;]*[ABHKm]|\r/g, '');
 		};
-		const lost = 'The connection was lost, and Facade Code is reconnecting. Wait until it reconnects before typing, as anything typed while disconnected will not be sent.';
+		const lost = 'Reconnecting… Anything you type while disconnected will not be sent. Wait until the connection is restored.';
 		assert.deepStrictEqual(writes.map(contents), [lost, 'first screen']);
 		assert.deepStrictEqual(renderer.slice(-2), [{ columns: 80, rows: 24 }, 'first screen']);
 		assert.deepStrictEqual(attachResize, [{ size: { cols: 87, rows: 31 }, colors: { foreground: '#cccccc', background: '#1f1f1f', cursor: '#cccccc' } }]);
