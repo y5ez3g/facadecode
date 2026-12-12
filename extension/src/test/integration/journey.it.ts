@@ -534,7 +534,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('VIEW-11, VIEW-21, VIEW-41: a two-line card pins and unpins its own agent across grouping changes', async function () {
+	test('VIEW-11, VIEW-21, VIEW-41, VIEW-44: switching layout and grouping preserves Pins, folder Stop excludes Pins and Pinned Stop removes the saved Pin', async function () {
 		// Once, with the first built-in: the menu is the panel's, whatever the CLI
 		if (CLI !== 'claude') {
 			this.skip();
