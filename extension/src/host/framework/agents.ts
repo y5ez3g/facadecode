@@ -113,6 +113,8 @@ export class FrameworkAgents implements vscode.Disposable {
 	private readonly subscriptions: vscode.Disposable[];
 	private readonly attached = new Map<RunId, string>();
 	private cards = new Map<RunId, RunFacts>();
+	/** Each card's facts with what they were made of, as `render` made them last. */
+	private made = new Map<RunId, CardSource>();
 	private pinPositions = new Map<string, number>();
 	private pinRecovery?: Promise<unknown>;
 	private recoveringHere = false;
@@ -1051,19 +1053,26 @@ export class FrameworkAgents implements vscode.Disposable {
 		const { pins } = this.deps.workspace.snapshot();
 		const byRef = new Map(pins.map(pin => [agentKey(referenceOfPin(pin)), pin]));
 		const next = new Map<RunId, RunFacts>();
+		const made = new Map<RunId, CardSource>();
 		for (const [run, record] of this.watchedRecords) {
 			if (record.type !== 'managed' || record.process === 'ended') { continue; }
-			const machine = record.reference.machine_id;
-			next.set(run, agentFacts(record, {
-				local: machine === this.deps.link.machineId,
-				machine: this.deps.machineName(machine),
-				disconnected: this.unreachable(record),
-				pin: byRef.get(run)
-			}));
+			const local = record.reference.machine_id === this.deps.link.machineId;
+			const machine = this.deps.machineName(record.reference.machine_id);
+			const disconnected = this.unreachable(record);
+			const pin = byRef.get(run);
+			// One agent's report rebuilds its card alone: a card made of the same record, machine, reach and Pin is kept (VIEW-57)
+			const before = this.made.get(run);
+			const source = before && before.record === record && before.local === local && before.machine === machine
+				&& before.disconnected === disconnected && before.pin === pin?.id ? before : {
+					record, local, machine, disconnected, pin: pin?.id, facts: agentFacts(record, { local, machine, disconnected, pin })
+				};
+			made.set(run, source);
+			next.set(run, source.facts);
 		}
 		const previous = this.cards;
 		const previousPinPositions = this.pinPositions;
 		this.cards = next;
+		this.made = made;
 		this.pinPositions = new Map(pins.map((pin, index) => [pin.id, index]));
 		for (const [run, startedAt] of this.attached) {
 			const record = this.records.get(run);
@@ -1079,7 +1088,11 @@ export class FrameworkAgents implements vscode.Disposable {
 				this.deps.terminals.spin(run, busy(next.get(run)));
 			}
 		}
-		this.deps.terminals.setLabels([...next].map(([run, card]) => ({ run, name: card.name, reference: card.address! })));
+		// The tabs' titles change only with the cards, their names or their references (TAB-11)
+		const labelled = (before: RunFacts | undefined, card: RunFacts) => before?.name === card.name && before.address === card.address;
+		if (previous.size !== next.size || [...next].some(([run, card]) => !labelled(previous.get(run), card))) {
+			this.deps.terminals.setLabels([...next].map(([run, card]) => ({ run, name: card.name, reference: card.address! })));
+		}
 		for (const run of previous.keys()) {
 			if (!next.has(run)) {
 				// VIEW-51: only a reported normal end closes up its row.
@@ -1093,8 +1106,19 @@ export class FrameworkAgents implements vscode.Disposable {
 			const pinMoved = card.pin !== undefined && previousPinPositions.get(card.pin) !== this.pinPositions.get(card.pin);
 			if (!before) { this.changed.fire({ run, kind: 'added' }); }
 			else if (before.pin !== card.pin || pinMoved) { this.changed.fire({ run, kind: 'lifecycle' }); }
+			else if (before === card) { continue; }
 			else if (before.name !== card.name) { this.changed.fire({ run, kind: 'renamed' }); }
 			else if (JSON.stringify(before) !== JSON.stringify(card)) { this.changed.fire({ run, kind: 'reported' }); }
 		}
 	}
+}
+
+/** What a card's facts were made of: the same again makes the same facts. */
+interface CardSource {
+	readonly record: AgentInfo;
+	readonly local: boolean;
+	readonly machine: string | undefined;
+	readonly disconnected: boolean;
+	readonly pin: string | undefined;
+	readonly facts: RunFacts;
 }

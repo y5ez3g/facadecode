@@ -444,4 +444,42 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		await tick();
 		assert.deepStrictEqual([model.state().cards.length, model.state().cardCount, model.state().cards[99].name], [100, 100, 'Agent 100']);
 	});
+
+	test('VIEW-16, VIEW-57: 100 cards are drawn from one reading of the settings file, and a report that leaves its card as drawn reads it not at all', async () => {
+		let readings = 0;
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), words: WORDS, ready: Promise.resolve(),
+			place: run => places.get(run), details: run => details(run), focused: () => focused,
+			icons: () => { readings++; return cli => cli === 'claude' ? 'facade-blue' : cli; } });
+		models.push(model);
+		for (let n = 1; n <= 100; n++) {
+			agents.add(run(n));
+		}
+		await tick();
+		readings = 0;
+		agents.update(key(7), { title: 'OC | Step 2' }, 'reported');
+		await tick();
+		const quiet = readings;
+		agents.update(key(7), state(7, 'idle'), 'reported');
+		await tick();
+		assert.deepStrictEqual([quiet, readings, new Set(model.state().cards.map(card => card.avatar?.file)).size, model.state().cards[6].dot], [0, 1, 1, 'none']);
+	});
+
+	test('VIEW-57: of 100 cards, a report that leaves its card as drawn makes that card alone again and sends nothing; one that changes it sends the whole state', async () => {
+		const model = make();
+		for (let n = 1; n <= 100; n++) {
+			agents.add(run(n));
+		}
+		await tick();
+		// Each card made asks where its agent works: what that asks counts the cards made
+		let made = 0;
+		places = new class extends Map<string, DetailPlace> { override get(run: string) { made++; return super.get(run); } }();
+		const sent = states.length;
+		agents.update(key(50), { title: 'OC | Step 2' }, 'reported');
+		agents.update(key(51), { sessionName: 'Fix login' }, 'reported');
+		await tick();
+		const quiet = [made, states.length - sent];
+		agents.update(key(50), state(50, 'idle'), 'reported');
+		await tick();
+		assert.deepStrictEqual([quiet, states.length - sent, model.state().cards.length, model.state().cards[49].dot], [[2, 0], 1, 100, 'none']);
+	});
 });

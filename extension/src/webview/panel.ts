@@ -171,7 +171,7 @@ window.addEventListener('error', event => post({ type: 'error', message: `${even
 function render(): void {
 	try {
 		renderList();
-		fitPlaces();
+		fitChanged();
 		checkQuietText();
 		// Open details say their card as it is now (VIEW-35)
 		fillDetails();
@@ -187,8 +187,10 @@ function renderList(): void {
 		return;
 	}
 	renderEmpty();
-	draw(state.cards);
-	lookSoon();
+	// The eyes look again where a card came, went, moved or has a new face: a card's words alone move none (VIEW-17)
+	if (draw(state.cards)) {
+		lookSoon();
+	}
 	if (restoring) {
 		restoreBrowsing(restoring);
 		restoring = undefined;
@@ -440,11 +442,26 @@ interface Drawn {
 	readonly pinButton: HTMLButtonElement;
 	look: string;
 	place: string;
+	/** The name or reference its first line shows, as last written. */
+	named: string;
+	/** The card it was drawn of last, as the host sent it: the same again writes nothing (VIEW-58). */
+	drawnOf: string;
 	card: Card;
 }
 
 /** The cards on the list by run ID, as drawn last; none before the first draw. */
 let drawn: Map<string, Drawn> | undefined;
+
+/**
+ * Which cards are out of view: their dot keeps still, as no one sees it breathe. Each breathing dot is a layer of its own, which
+ * the page lays out again whenever anything on it changes - with hundreds of cards, most out of view, far more than one frame
+ * holds (VIEW-23).
+ */
+const outOfView = new IntersectionObserver(seen => {
+	for (const each of seen) {
+		each.target.classList.toggle('out-of-view', !each.isIntersecting);
+	}
+});
 /** The cards drawn after the first draw, by when they came: one the person started scrolls into view as it is selected (VIEW-43). */
 const arrived = new Map<string, number>();
 /** How long a new card waits to be selected to scroll into view: a person's start selects it within a state or two. */
@@ -456,16 +473,18 @@ let drawnFilter: string | undefined;
  * Draws `cards` in their order. A card keeps its element, face and dot through every change of what it says (VIEW-58); a new card
  * opens in 200 ms, except on the first draw, a change of filter or with reduced motion (VIEW-50, VIEW-51); a card whose process ended
  * normally, in view, fades out in 150 ms, and any other card gone - one the filter hides, one that ends while the list glides - goes
- * at once.
+ * at once. Answers whether a card came, went, moved or has a new face.
  */
-function draw(cards: readonly Card[]): void {
+function draw(cards: readonly Card[]): boolean {
 	const moving = drawn !== undefined && drawnFilter === state.filter && !reducedMotion();
+	let rearranged = false;
 	drawnFilter = state.filter;
 	const next = new Map<string, Drawn>();
 	const said: string[] = [];
 	for (const card of cards) {
 		let entry = drawn?.get(card.runId);
 		if (!entry) {
+			rearranged = true;
 			entry = make(card);
 			if (drawn !== undefined) {
 				arrived.set(card.runId, performance.now());
@@ -477,7 +496,9 @@ function draw(cards: readonly Card[]): void {
 			// An agent without a name said by its reference, as its card shows it (VIEW-40)
 			said.push(`${card.name || card.reference}: ${card.stateText}`);
 		}
+		const look = entry.look;
 		update(entry, card);
+		rearranged ||= entry.look !== look;
 		next.set(card.runId, entry);
 	}
 	const exited = new Set(state.exited ?? []);
@@ -486,6 +507,8 @@ function draw(cards: readonly Card[]): void {
 	const order = [...drawn?.keys() ?? []];
 	for (const [runId, entry] of drawn ?? []) {
 		if (!next.has(runId)) {
+			rearranged = true;
+			outOfView.unobserve(entry.element);
 			if (moving && exited.has(runId) && inView(entry.element) && !gliding()) {
 				collapse(entry.element);
 			} else {
@@ -502,6 +525,7 @@ function draw(cards: readonly Card[]): void {
 		if (at === entry.element) {
 			at = at.nextElementSibling;
 		} else {
+			rearranged = true;
 			list.insertBefore(entry.element, at);
 		}
 	}
@@ -544,6 +568,7 @@ function draw(cards: readonly Card[]): void {
 	if (announcement && status.textContent !== announcement) {
 		status.textContent = announcement;
 	}
+	return rearranged;
 }
 
 /** A card's element and its parts, as a chat app draws a contact: avatar with its dot, then two lines (VIEW-11). */
@@ -575,7 +600,8 @@ function make(card: Card): Drawn {
 	const pinButton = action('pin-button', pinIcon(false));
 	actions.append(info, gear, pinButton);
 	top.append(actions);
-	const entry: Drawn = { element, avatar, dot, name, top, line, actions, info, gear, pinButton, look: lookOf(card.avatar), place: '', card };
+	const entry: Drawn = { element, avatar, dot, name, top, line, actions, info, gear, pinButton, look: lookOf(card.avatar), place: '', named: '', drawnOf: '', card };
+	outOfView.observe(element);
 	// The pointer on the card shows its buttons: the name gives the line's end up to them, and takes it back as the pointer goes
 	element.addEventListener('pointerenter', () => setHovered(entry, true));
 	element.addEventListener('pointerleave', () => pointerLeft(entry));
@@ -726,6 +752,12 @@ function refit(entry: Drawn): void {
 /** Says on a card what its state says now, in place: no node replaced but a face whose avatar changed (VIEW-58). */
 function update(entry: Drawn, card: Card): void {
 	entry.card = card;
+	// A card the state leaves as it was is not written at all: of 300 cards, a report changes one (VIEW-58)
+	const drawnOf = JSON.stringify(card);
+	if (drawnOf === entry.drawnOf) {
+		return;
+	}
+	entry.drawnOf = drawnOf;
 	const { element } = entry;
 	const look = lookOf(card.avatar);
 	if (look !== entry.look) {
@@ -741,6 +773,11 @@ function update(entry: Drawn, card: Card): void {
 	if (place !== entry.place) {
 		entry.place = place;
 		entry.top.replaceChildren(entry.name, ...card.repeated ? [el('span', 'short-id', card.reference)] : [], ...card.pinned ? [pin()] : [], entry.actions);
+		unfitted.add(entry);
+	}
+	if ((card.name || card.reference) !== entry.named) {
+		entry.named = card.name || card.reference;
+		unfitted.add(entry);
 	}
 	// The Pin button where the card can be pinned or unpinned, filled where it is pinned as its passive Pin is (VIEW-21)
 	const pinnable = card.pinned === true || card.pinnable === true;
@@ -1298,13 +1335,33 @@ document.addEventListener('contextmenu', event => {
 
 /** A short name stays whole; a long one ellipsizes at its end, its short ID and Pin kept whole (VIEW-14). */
 function fitPlaces(): void {
+	unfitted.clear();
 	for (const entry of drawn?.values() ?? []) {
 		fitCardTop(entry.top, entry.name, entry.card.name || entry.card.reference);
 	}
 }
+
+/** The cards whose first line changed since it was fitted: a new card, its name, its reference or its Pin (VIEW-14). */
+const unfitted = new Set<Drawn>();
+
+/** Fits the first lines that changed, the others keeping theirs: a state that changes one card measures one (VIEW-14). */
+function fitChanged(): void {
+	for (const entry of unfitted) {
+		if (drawn?.get(entry.card.runId) === entry) {
+			refit(entry);
+		}
+	}
+	unfitted.clear();
+}
+
+/** The list's width as last fitted for: only a new width changes the room of the cards' first lines (VIEW-14). */
+let fittedWidth = -1;
 // The list's height changing - a card above open details closing up or arriving - moves their card: they follow it (VIEW-34)
 new ResizeObserver(() => {
-	fitPlaces();
+	if (list.clientWidth !== fittedWidth) {
+		fittedWidth = list.clientWidth;
+		fitPlaces();
+	}
 	if (detailed) {
 		placeDetails(detailed);
 	}
@@ -1523,11 +1580,18 @@ function open(run: string): void {
 	opening.add(act('open', run));
 }
 
-/** Highlights the card of run `runId` at once, as its terminal comes forward: the extension's state says so too, a moment later. */
+/**
+ * Highlights the card of run `runId` at once, as its terminal comes forward: the extension's state says so too, a moment later. A card
+ * this changes is written again by the next state, which may come before the extension has the click: the page shows the
+ * extension's selection, one card (VIEW-58).
+ */
 function highlight(runId: string | undefined): void {
 	for (const [id, entry] of drawn ?? []) {
 		entry.element.classList.toggle('selected', id === runId);
 		entry.element.setAttribute('aria-selected', String(id === runId));
+		if ((id === runId) !== entry.card.selected) {
+			entry.drawnOf = '';
+		}
 	}
 }
 

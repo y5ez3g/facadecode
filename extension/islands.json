@@ -191,7 +191,7 @@
 			"Root": ["responseTimeout", "startDaemon", "startupFailureOf"]
 		},
 		"host/framework/settings.ts": {
-			"Root": ["entryIcon", "frameworkSettings", "openFacadeSettings", "openSettingsOf"]
+			"Root": ["entryIcon", "entryIcons", "frameworkSettings", "openFacadeSettings", "openSettingsOf"]
 		},
 		"host/framework/terminals.ts": {
 			"Agent operations": ["FrameworkTerminals", "TerminalAgentError"],

@@ -97,8 +97,11 @@ then opens its running pinned agents' tabs, and reports the failures where it pe
 
 **A record changes.** Each snapshot and change of the agents watch updates the records by machine. `reconcile`
 drops members whose machine's complete list lost them, and saves a
-pinned agent's name and session in its Pin; `render` makes the cards from the running managed records, closes the
-tabs of agents that ended or ran again, keeps each tab's mark in step with its Pin, and fires one change per card. A
+pinned agent's name and session in its Pin; a change that does neither, as most do, takes no lock and reads no file
+([AGENT-1](../spec/workspace-agents.md)). `render` makes the cards from the running managed records, keeping each
+card whose record, machine, reach and Pin are the same (`CardSource`), closes the
+tabs of agents that ended or ran again, keeps each tab's mark in step with its Pin, titles the tabs again only as a
+name, a reference or the cards change, and fires one change per card that changed. A
 `crashed` end of an agent that Auto shows becomes the crash notification.
 
 **A person acts.** A start or resume goes to Facade Framework, then `show` adds the agent to the roster and opens
@@ -152,7 +155,7 @@ Between the island's own parts: `FrameworkWorkspace` and `WorkspacePinFailure` (
   [storage](../spec/interfaces/storage.md). A stored field changes with the compatibility review in
   [engineering](engineering.md).
 - **Tests.** `npm test` from `extension/` runs `host.frameworkWorkspace.test.ts`, `host.frameworkAgentPins.test.ts`,
-  `frameworkTerminals.test.ts` (Pin recovery), `record.workspace.test.ts`, `host.legacyPinRecovery.test.ts` and
+  `host.frameworkAgentReports.test.ts`, `frameworkTerminals.test.ts` (Pin recovery), `record.workspace.test.ts`, `host.legacyPinRecovery.test.ts` and
   `host.legacyCutover.test.ts`; the editor journeys are `src/test/integration/framework.it.ts`, `journey.it.ts` and
   `frameworkMultiWindow.ts`.
 - **Docs.** The two pages above, and [terminals](../spec/terminals.md) where a change reaches a tab.

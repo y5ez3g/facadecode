@@ -531,6 +531,8 @@ export async function shellHandoff(open: OpenWindow, folder: string, facade: str
 	assert.strictEqual(restored.process, 'running');
 	assert.strictEqual(restored.session, session);
 	assert.notStrictEqual(restored.pid, before.pid);
+	// The fake CLI records its start once it runs, a moment after Facade Framework reports its process
+	await until('the restored fake CLI to record its start', () => starts().includes(restored.pid!) || undefined);
 	assert.deepStrictEqual(starts().slice(priorStarts), [restored.pid], 'reopening started the saved Pin once');
 	await restoredPeer.act({ kind: 'close-shell-view', name });
 	// TAB-28: closing a tab that shows its Pin mark Unpins the agent; the card stays while the agent runs.

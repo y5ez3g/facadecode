@@ -702,7 +702,7 @@ export class FrameworkWorkspace implements Disposable {
 			}
 		}
 		// An agent another agent started joins no roster: only the workspace's own starts, resumes and Pins do (AGENT-2)
-		this.edit(latest => {
+		const change = (latest: SavedRoster): SavedRoster => {
 			const members = latest.members;
 			const pinned = new Set(latest.pins.map(pin => refKey(refOf(pin))));
 			const exists = (ref: AgentRef) => !latest.imported || !missing.has(refKey(ref));
@@ -714,7 +714,11 @@ export class FrameworkWorkspace implements Disposable {
 				return { ...pin, name: record.name, conversation: { ...pin.conversation, sessionId } };
 			});
 			return { ...latest, pins, members: members.filter(ref => pinned.has(refKey(ref)) || exists(ref)), hidden: latest.hidden.filter(exists) };
-		});
+		};
+		// A report that drops no agent and changes nothing of the roster this window follows takes no lock and reads no file (AGENT-1);
+		// an agent gone is dropped from the saved roster itself, which another window may have changed a moment ago (AGENT-3)
+		if (!missing.size && JSON.stringify(change(this.current)) === JSON.stringify(this.current)) { return; }
+		this.edit(change);
 	}
 
 	savePin(pin: FrameworkPin): FrameworkPin {

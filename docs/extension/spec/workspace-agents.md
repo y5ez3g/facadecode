@@ -46,7 +46,8 @@ flowchart TD
 
 1. **AGENT-1** Each workspace keeps one roster: its list of agents and its Pins. Every window of the workspace reads
    and saves the same roster, each change under its lock, and each window follows the others' changes as they are
-   saved.
+   saved. A report of the agents watch that changes nothing of the roster the window follows takes no lock and reads
+   no file; one that drops an agent reads the saved roster.
 2. **AGENT-2** An agent joins the roster when the workspace starts or resumes it: a person's start or resume in one of
    its windows, a Resume from a crash notification, and Pin restoration; so does every agent pinned there. An agent
    another agent starts does not join for its creator, at any depth. Opening an agent, from its card or Go to Agent,
@@ -386,6 +387,11 @@ restoration's and a tab's failed Pin or Unpin are written to the log too.
 - No automatic restart of an agent that crashed or was stopped while a window is open: a crash notification offers
   Resume, and Pins are restored only when a window opens.
 - No retry of a failed Pin until the next opening.
+- No new read of the saved roster after a read of another window's save fails while the folder is watched: the
+  failure is logged, and the window keeps the roster it had until the next save, a change of its own or a reload
+  (polling, where the watch failed, reads again at its next tick). A report reads the roster only where it changes a
+  Pin's name or session or drops an agent (AGENT-1); saves replace the file in one step, so a reader sees the old
+  roster or the new one.
 - No Pin of an ended agent: only a running agent's card can be pinned. Resume Agent pins nothing, and a resumed
   agent keeps the Pin it had.
 - No question before Stop Agent, and no stop of every agent at once.
@@ -400,7 +406,7 @@ restoration's and a tab's failed Pin or Unpin are written to the log too.
 
 | ID | Rule (EARS, RFC 2119) | Implementation | Test | Status |
 | --- | --- | --- | --- | --- |
-| AGENT-1 | THE extension MUST keep one roster for each workspace, shared by every window of it, MUST read and save it under its lock, and WHEN another window saves it, MUST take the saved roster, watching its folder and, IF the watch fails, polling it every second. | `extension/src/host/framework/workspace.ts` `openFrameworkWorkspace`, `FrameworkWorkspace.edit`, `FrameworkWorkspace.watchRoster`, `FrameworkWorkspace.refresh` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view`, `…falls back and retries a transient roster read…`; `extension/src/test/integration/frameworkMultiWindow.ts` `sameWorkspace` | implemented |
+| AGENT-1 | THE extension MUST keep one roster for each workspace, shared by every window of it, MUST read and save it under its lock, and WHEN another window saves it, MUST take the saved roster, watching its folder and, IF the watch fails, polling it every second; WHEN the agents watch reports a change that leaves the roster the window follows as it is and drops no agent, THE extension MUST NOT take the lock or read the roster. | `extension/src/host/framework/workspace.ts` `openFrameworkWorkspace`, `FrameworkWorkspace.edit`, `FrameworkWorkspace.reconcile`, `FrameworkWorkspace.watchRoster`, `FrameworkWorkspace.refresh` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view`, `…falls back and retries a transient roster read…`, `an agent's report that changes no Pin and drops no agent takes no lock and reads no roster…`; `extension/src/test/integration/frameworkMultiWindow.ts` `sameWorkspace` | implemented |
 | AGENT-2 | WHEN Facade Framework accepts a start or resume of a window of the workspace, or restores one of its Pins, THE extension MUST add the agent to the roster; WHEN an agent is pinned, it MUST add it; WHEN the person opens an agent, or the watch reports one, its creator on the roster included, it MUST NOT add it. | `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.show`, `FrameworkWorkspace.reconcile`, `FrameworkWorkspace.savePin`, `FrameworkWorkspace.replacePin`; `extension/src/host/framework/agents.ts` `FrameworkAgents.show`, `FrameworkAgents.open` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view`; `extension/src/test/integration/journey.it.ts` `…Auto shows an agent in a workspace subfolder and not one elsewhere, Go to Agent opening it changing nothing…`; `extension/src/test/integration/frameworkMultiWindow.ts` `frameworkMultiWindow` | implemented |
 | AGENT-3 | WHEN a machine's complete agents list no longer holds an agent of the roster, or the agents watch reports its record removed or expired, THE extension MUST drop it from the roster unless it is pinned; WHILE its machine cannot be reached, THE extension MUST keep it. | `extension/src/host/framework/workspace.ts` `FrameworkWorkspace.reconcile`, `FrameworkWorkspace.forget`; `extension/src/host/framework/agents.ts` `FrameworkAgents.replaceRecords`, `FrameworkAgents.change`, `FrameworkAgents.reconcile` | `extension/src/test/host.frameworkWorkspace.test.ts` `keeps equal numbers distinct and removes records only from an authoritative machine view` | implemented |
 | AGENT-4 | WHEN Facade Framework accepts a person's New Agent start, THE extension MUST add the agent to the roster, select its card and open its tab in front with the focus; each start MUST carry a new `request_id`. | `extension/src/host/framework/agents.ts` `FrameworkAgents.start`, `FrameworkAgents.startRecord`, `FrameworkAgents.show`, `FrameworkAgents.attach`; `extension/src/ui/pickers/newAgent.ts` `newAgent` | `extension/src/test/integration/journey.it.ts` `New Agent with the preselected CLI creates the card and terminal at once, and its CLI runs in the folder`; `extension/src/test/host.frameworkStart.test.ts` `…only an accepted start updates the last CLI and, for a local start, the last folder` | implemented |

@@ -48,7 +48,7 @@ flowchart LR
 - The page's own state: its scroll position and keyboard's card in the webview's saved state, the characters typed, the
   open details and menu.
 - The pickers Filter Agents, Resume Agent, Go to Agent and Manage Machines, and Rename Agent's Input Box.
-- An entry's icon read from `facade.json` (`entryIcon`), the opening of `facade.json` and of the editor's Settings
+- An entry's icon read from `facade.json` (`entryIcon`; `entryIcons` for every card of a state at once), the opening of `facade.json` and of the editor's Settings
   (`frameworkSettings`, `openFacadeSettings`, `openSettingsOf`), the person's error and warning notifications
   (`WindowHuman`)
   and the terminal that runs Shell's `facade machine add` (`facadeShell`).
@@ -75,7 +75,7 @@ It never does these:
 
 | Who | How | Where it is defined |
 | --- | --- | --- |
-| Root | `activateFramework` calls `registerFrameworkUi` with `FrameworkUiDeps`, and uses `entryIcon`, `frameworkSettings`, `openSettingsOf`, `openFacadeSettings`, `facadeShell` and `WindowHuman` | [Interface](#interface) |
+| Root | `activateFramework` calls `registerFrameworkUi` with `FrameworkUiDeps`, and uses `entryIcon`, `entryIcons`, `frameworkSettings`, `openSettingsOf`, `openFacadeSettings`, `facadeShell` and `WindowHuman` | [Interface](#interface) |
 | Workspace agents | The `Agents` port: the running agents' facts and changes, the Pins and their order, open, stop, rename, pin | [Workspace agents](workspace-agents.md) |
 | Launch and locations | The `LocationCatalog` port, New Agent's flow (`newAgent`) with its kept CLI lists (`CliLists`, `prefetchClis`) and the location rows (`locationItem`, `byMachine`, `nativeLook`, `badgeButton`, `placeTextOf`) | [Launch and locations](launch-and-locations.md) |
 | Facade Framework connection | Nothing directly: root passes the calls it needs as functions | [Facade Framework connection](framework-connection.md) |
@@ -104,9 +104,11 @@ It never does these:
 
 Workspace agents fires a `RunChange` for each card that arrives, leaves, is pinned, renamed or reports.
 `PanelModel.changed` keeps Done's layer and the order, then `schedule` sends a state at the end of the microtask, for
-every change but a report of a card the filter hides; it waits for nothing else, since Facade Framework coalesces
-([MSG-50](../../framework/spec/messaging.md)). `send` computes the state with `compute` and tells its listeners only
-where it differs from the last, by `fingerprint`.
+every change but a report of a card the filter hides or one that leaves its card as drawn, which `sameCard` tells by
+making that card alone again ([VIEW-57](../spec/panel.md)); it waits for nothing else, since Facade Framework coalesces
+([MSG-50](../../framework/spec/messaging.md)). `send` computes the state with `compute`, every card's icon from one
+reading of facade.json ([VIEW-16](../spec/panel.md)), and tells its listeners only where it differs from the last, by
+`fingerprint`.
 
 **Webview**
 
@@ -120,6 +122,11 @@ where it differs from the last, by `fingerprint`.
 | `webview/cardLayout.ts` | `fitCardTop`: the first line's name, fitted |
 | `webview/wheel.ts`, `webview/scrollbar.ts`, `webview/viewport.ts` | VS Code's wheel, smooth scroll and list scrollbar, ported; the correction for the editor's clip |
 
+`draw` writes only the cards a state changed and `fitChanged` fits only the first lines that changed
+([VIEW-58](../spec/panel.md), [VIEW-14](../spec/panel.md)); `outOfView` keeps the dots of cards out of view still
+([VIEW-23](../spec/panel.md)), as each breathing dot is a layer the page lays out again whenever anything on it
+changes. What a panel of hundreds costs is in [performance](../quality/performance.md).
+
 `extension/media/panel.css` is the page's style sheet. The page sends `ready` with its generation as it loads;
 `PanelView` makes that generation the one it answers and sends it `scrolling` and the state. An `act` is checked,
 selects its card where it opens one, goes to `registerPanelUi`'s `act`, and its outcome goes back to the page that
@@ -132,7 +139,7 @@ asked.
 | `ui/pickers/framework.ts` | `createAgentPickers`: Resume Agent, Go to Agent, Manage Machines and the commands on one agent; `createFrameworkPickers`: New Agent's flow as the panel opens it |
 | `ui/commands/agent.ts` | `targetOf`: the agent a command is about; `agentActions`: Rename Agent's Input Box, Stop Agent, Pin and Unpin, each failure said in one sentence |
 | `host/framework/machines.ts` | `facadeShell`: an editor terminal running Shell's `facade machine add` with the window's Facade home, for Add Machine and Sign In |
-| `host/framework/settings.ts` | `entryIcon`; `frameworkSettings`: Edit in facade.json, reading this machine's `cli.list` first where the file is missing; `openFacadeSettings` and `openSettingsOf`: the editor's Settings at the extension's section; `shownFile` |
+| `host/framework/settings.ts` | `entryIcon`, and `entryIcons` from one reading; `frameworkSettings`: Edit in facade.json, reading this machine's `cli.list` first where the file is missing; `openFacadeSettings` and `openSettingsOf`: the editor's Settings at the extension's section; `shownFile` |
 | `host/human.ts` | `WindowHuman`: one error or warning notification, offering Edit in facade.json where the settings file caused it |
 
 ## Reference
@@ -144,7 +151,7 @@ The names other islands use, from `extension/islands.json` `interfaces`:
 | File | Names | Used by |
 | --- | --- | --- |
 | `ui/commands/panel.ts` | `FrameworkUiDeps`, `PanelUi`, `registerPanelUi` | Root |
-| `host/framework/settings.ts` | `entryIcon`, `frameworkSettings`, `openFacadeSettings`, `openSettingsOf` | Root |
+| `host/framework/settings.ts` | `entryIcon`, `entryIcons`, `frameworkSettings`, `openFacadeSettings`, `openSettingsOf` | Root |
 | `host/framework/machines.ts` | `facadeShell` | Root |
 | `host/human.ts` | `WindowHuman` | Root |
 
@@ -219,8 +226,6 @@ Read the code in this order:
 - `host/framework/settings.ts` is this island's, yet root uses it to open `facade.json`. Where the file is missing,
   `frameworkSettings` reads this machine's `cli.list` only so that Facade Framework writes its template there
   ([SET-2](../../framework/spec/interfaces/settings.md)): without that read there is no file to open.
-- `entryIcon` reads `facade.json` from disk for each card at every state, though `PanelModelDeps.icons` speaks of one
-  reading of the settings file.
 - New Agent's flow is Launch and locations' (`newAgent`), but `createFrameworkPickers` here opens it: a change of how
   the panel opens New Agent touches both islands.
 - The page and `PanelView` each check every message whole: a field added on one side only makes the other refuse the
