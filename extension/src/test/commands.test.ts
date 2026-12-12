@@ -15,6 +15,21 @@ const FACTS: RunFacts = {
 };
 
 suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {
+	test('VIEW-44: Stop All immediately stops just the chosen group, including Pinned, without a dialog', async () => {
+		const stopped: string[] = [];
+		const groups = new Map([['pc/shop', ['one', 'two']], ['pinned', ['gpu/three', 'pc/four']]]);
+		const model = { projectMembers: (key: string) => groups.get(key) ?? [] };
+		const vscode = { window: { showWarningMessage: () => assert.fail('Stop All must not prompt') } };
+		const { stopProjectAgents } = withModules({ vscode })<typeof import('../ui/commands/panel')>(require.resolve('../ui/commands/panel'));
+		const stop = async (run: string) => { stopped.push(run); };
+		await stopProjectAgents(model, 'other/shop', stop);
+		assert.deepStrictEqual(stopped, []);
+		await stopProjectAgents(model, 'pc/shop', stop);
+		assert.deepStrictEqual(stopped, ['one', 'two']);
+		await stopProjectAgents(model, 'pinned', stop);
+		assert.deepStrictEqual(stopped, ['one', 'two', 'gpu/three', 'pc/four']);
+	});
+
 	test('VIEW-44: a card\'s menu names its exact run, including same-numbered agents on two machines; the palette acts on the selected card', async () => {
 		const done: unknown[][] = [];
 		const renames: unknown[] = [];
@@ -54,8 +69,8 @@ suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {
 			['stop', local.id], ['pin', local.id, true], ['pin', remote.id, false], ['rename', remote.id, 'New name'], ['rename', remote.id, 'New name']
 		]);
 		assert.deepStrictEqual(renames, [
-			{ title: 'Rename Agent · a3@0f12abcd', value: remote.name, placeholder: 'Enter a new name, or leave blank to auto-assign' },
-			{ title: 'Rename Agent', value: '', placeholder: 'Enter a new name, or leave blank to auto-assign' }
+			{ title: 'Rename Agent · a3@0f12abcd', value: remote.name, placeholder: 'Enter a new name or leave blank to use a random name' },
+			{ title: 'Rename Agent', value: '', placeholder: 'Enter a new name or leave blank to use a random name' }
 		]);
 	});
 
@@ -78,6 +93,6 @@ suite('Facade Framework agent command targets (CMD-7, VIEW-44)', () => {
 		});
 		await actions.setPinned(unpinned.id, true);
 		await actions.setPinned(pinned.id, false);
-		assert.deepStrictEqual(said, ['Facade Code could not pin Ada Lovelace: the disk is full. Please resolve the issue and try again.', 'Facade Code could not unpin Ada Lovelace: the disk is full. Please resolve the issue and try again.']);
+		assert.deepStrictEqual(said, ['Facade Code could not pin Ada Lovelace: the disk is full. Fix the reported problem and try again.', 'Facade Code could not unpin Ada Lovelace: the disk is full. Fix the reported problem and try again.']);
 	});
 });

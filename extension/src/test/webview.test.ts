@@ -56,7 +56,7 @@ suite('The agent panel in Chromium', function () {
 	let tested: string;
 	let css: string;
 	/** The page's words: each its own key, the templates as the extension gives them. */
-	const words = { noRunningAgents: 'No agents are running. Start a new agent or resume a previous session.', otherAgents: 'Your current filter hides all {0} running agents. Select Show All Agents to see them.', otherAgent: 'Your current filter hides the only running agent. Select Show All Agents to see it.', started: 'Started {0}',
+	const words = { noRunningAgents: 'No agents are running. Start a new agent or resume a previous session.', otherAgents: 'The current filter hides all {0} running agents.', otherAgent: 'The current filter hides the only running agent.', started: 'Started {0}',
 		session: 'Session: {0}', reference: 'Agent reference: {0}', startTime: 'Start time: {0}', location: 'Location: {0}', path: 'Path: {0}',
 		ago: { now: 'just now', secs: '{0} seconds ago', min: '{0} minute ago', mins: '{0} minutes ago', hr: '{0} hour ago', hrs: '{0} hours ago', day: '{0} day ago', days: '{0} days ago', wk: '{0} week ago', wks: '{0} weeks ago', mo: '{0} month ago', mos: '{0} months ago', yr: '{0} year ago', yrs: '{0} years ago' } };
 	/** Loads a new page of the panel, as the view does each time it shows. */
@@ -162,8 +162,8 @@ suite('The agent panel in Chromium', function () {
 		})()`), [true, true, true, 'dot none', '🧑‍💻 Fix the login', 'Agent 1, a1@devbox, Claude Code, Idle, Last input: Fix the login',
 			['Fix the login', 'a1@devbox', 'Started just now', 'main shop'],
 			'Session: Fix the login, Agent reference: a1@devbox, Started just now, Path: /project']);
-		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: 'Attention required',
-			line: '<Action required: check terminal>', label: 'Agent 1, a1@devbox, Claude Code, Attention required, <Action required: check terminal>' })], { revision: 3 })`) });
+		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { dot: 'attention', stateText: 'Action required',
+			line: '<Action required: Check the terminal>', label: 'Agent 1, a1@devbox, Claude Code, Action required, <Action required: Check the terminal>' })], { revision: 3 })`) });
 		assert.deepStrictEqual(await evaluate(`(() => {
 			const card = document.querySelector('.agent');
 			document.documentElement.style.setProperty('--vscode-charts-yellow', '#deb921');
@@ -171,7 +171,7 @@ suite('The agent panel in Chromium', function () {
 			return [card.querySelector('.line.bottom').textContent, card.getAttribute('aria-label'), dot.className,
 				getComputedStyle(dot).getPropertyValue('--facade-dot-color').trim(), getComputedStyle(dot, '::after').animationName,
 				window.posted.filter(message => message.type === 'act').map(({ what, target }) => [what, target]), window.errors];
-		})()`), ['<Action required: check terminal>', 'Agent 1, a1@devbox, Claude Code, Attention required, <Action required: check terminal>', 'dot attention', '#deb921', 'none', [], []]);
+		})()`), ['<Action required: Check the terminal>', 'Agent 1, a1@devbox, Claude Code, Action required, <Action required: Check the terminal>', 'dot attention', '#deb921', 'none', [], []]);
 	});
 
 	test('VIEW-58, VIEW-14: a state that changes one card of thirty writes to that card alone, the same state again writes nothing, and only a changed name is measured again', async () => {
@@ -278,7 +278,7 @@ suite('The agent panel in Chromium', function () {
 		]);
 		const posted = await evaluate(`window.posted.filter(message => message.type === 'inspect').map(message => message.run)`);
 		assert.deepStrictEqual([posted, seen[0].heard, seen.every((each: { named: boolean }) => each.named)],
-			[['run-1', 'run-2', 'run-3'], ['Session: ', 'Agent reference: ', 'Start time: ', 'Location: '], true]);
+			[['run-1', 'run-2', 'run-3'], ['Session: ', 'Agent reference: ', '', 'Location: '], true]);
 		const [placeText, context, placeIcon] = seen[0].colors;
 		assert.deepStrictEqual([placeText !== context, context === placeIcon], [true, true]);
 		// The title's, who's, the start's and where's icons: four; a worktree's, a main checkout's and a folder's are three
@@ -488,6 +488,40 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
+	test('VIEW-34, VIEW-37: focused details have one border and four rows aligned with the card icon and name', async () => {
+		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+		await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+		try {
+			for (const style of ['session', 'contact']) {
+				await evaluate(`agents = [newCard(1, { selected: true })]; redraw({ revision: ${style === 'session' ? 2 : 3}, style: '${style}' });`);
+				await deliver({ type: 'details', run: 'run-1' });
+				await frames();
+				await frames();
+				const seen = await evaluate(`(() => {
+					const box = selector => document.querySelector(selector).getBoundingClientRect();
+					const card = box('.agent'), face = box('.avatar'), name = box('.agent .name'), popover = box('.details');
+					const scroll = document.querySelector('.details-scroll');
+					const same = (a, b) => Math.abs(a - b) < 0.5;
+					const cx = r => r.left + r.width / 2;
+					const button = box('.agent .actions button:not([hidden])');
+					return [document.activeElement === scroll, getComputedStyle(scroll).outlineStyle, same(card.left, popover.left),
+						same(card.width, popover.width), same(cx(button), cx(box('.details-arrow'))),
+						[...document.querySelectorAll('.details-fact')].map(row => {
+							const icon = row.querySelector('svg').getBoundingClientRect();
+							const value = row.querySelector('.details-value').getBoundingClientRect();
+							return [row.offsetHeight, same(cx(face), cx(icon)), same(name.left, value.left),
+								same(icon.top + icon.height / 2, value.top + value.height / 2)];
+						})];
+				})()`);
+				assert.deepStrictEqual(seen, [true, 'none', true, true, true, Array(4).fill([26, true, true, true])], style);
+				await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+			}
+		} finally {
+			await call('Emulation.setEmulatedMedia', { features: [] });
+			await call('Emulation.setFocusEmulationEnabled', { enabled: false });
+		}
+	});
+
 	test('VIEW-34: open details follow their card when a card above it closes up and goes', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf(agents)`) });
 		await evaluate(`document.querySelectorAll('.agent')[1].querySelector('.details-button').click()`);
@@ -612,14 +646,17 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([alone, shifted, closed, !cleared], [false, true, true, false]);
 	});
 
-	test('VIEW-18, VIEW-19, VIEW-20: the pointer leaving the view hides a card\'s buttons; they have no Tab stop and the passive Pin is hidden from a screen reader; a pinned card\'s Pin button is filled', async () => {
+	test('VIEW-18, VIEW-19, VIEW-20: pointer leaving restores only the passive Pin without an extra Tab stop', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { pinned: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { pinnable: true, menu: { moveUp: true, moveDown: false } })])`) });
 		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await middleOf('.agent .title') });
 		await wait(30);
 		const hovered = await evaluate(`document.querySelector('.agent').classList.contains('hovered')`);
 		await evaluate(`document.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }))`);
-		const facts = await evaluate(`(() => { const [one, two] = document.querySelectorAll('.agent'); return [one.classList.contains('hovered'), [...one.querySelectorAll('.action')].every(button => button.tabIndex === -1), one.querySelector('.pin')?.getAttribute('aria-hidden'), one.querySelector('.pin-button path').getAttribute('d') !== two.querySelector('.pin-button path').getAttribute('d'), one.querySelector('.pin-button path').getAttribute('d').split('Z').length - 1]; })()`);
-		assert.deepStrictEqual([hovered, ...facts], [true, false, true, 'true', true, 1]);
+		const facts = await evaluate(`[document.querySelector('.agent').classList.contains('hovered'),
+			[...document.querySelectorAll('.agent .action')].every(button => button.tabIndex === -1),
+			document.querySelectorAll('.pin').length, document.querySelectorAll('.pin-button').length,
+			getComputedStyle(document.querySelector('.agent .pin')).display !== 'none']`);
+		assert.deepStrictEqual([hovered, ...facts], [true, false, true, 1, 2, true]);
 	});
 
 	test('VIEW-51, VIEW-52: a closing card where its animation does not run goes all the same; with reduced motion details only appear', async () => {
@@ -662,7 +699,7 @@ suite('The agent panel in Chromium', function () {
 			[[true, false], [['run-2'], false]]);
 	});
 
-	test('VIEW-48, VIEW-49, D7, VIEW-19: the stylesheet - a card\'s close is 150 ms; its line keeps room for two buttons, three where it can be pinned; a selected card\'s buttons at 80%, whole where 80% reads below 4.5:1 and in high contrast, edged there under the pointer', async () => {
+	test('VIEW-48, VIEW-49, D7, VIEW-19: the stylesheet - a card\'s close is 150 ms; its line keeps room for a third button where it can be pinned; a selected card\'s buttons at 80%, whole where 80% reads below 4.5:1 and in high contrast, edged there under the pointer', async () => {
 		await deliver({ type: 'state', state: await evaluate(`stateOf([newCard(1, { selected: true, pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2)])`) });
 		const close = await evaluate(`(() => { const probe = document.createElement('div'); probe.className = 'item agent closing'; document.querySelector('#list').append(probe); const duration = getComputedStyle(probe).animationDuration; probe.remove(); return duration; })()`);
 		const room = await evaluate(`[...document.querySelectorAll('.agent')].map(card => { card.classList.add('hovered'); const padding = getComputedStyle(card.querySelector('.line.top')).paddingRight; card.classList.remove('hovered'); return padding; })`);
@@ -898,30 +935,29 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(said, ['polite', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2', 'Agent 1: Idle. Agent 2: Error · Process exited · code 2']);
 	});
 
-	test('VIEW-12, VIEW-14: no card shows a location; a name keeps its room and its reference has what is left, cut at its end or not shown, the Pin at the line\'s right; a name too long for the line ends between whole graphemes, and comes back whole as the panel widens', async () => {
+	test('VIEW-12, VIEW-14: a repeated name yields to its full marker and comes back whole as the panel widens', async () => {
 		const seen = await evaluate(`(async () => {
 			const long = 'Refactor the authentication middleware 👩🏽‍💻👩🏽‍💻👩🏽‍💻 Cafe\u0301 and everything around it';
 			agents = [
-				newCard(1, { name: long, repeated: true }),
-				newCard(2, { name: 'Ada', repeated: true, pinned: true }),
-				newCard(3, { name: long, repeated: true, pinned: true }),
+				newCard(1, { name: long, nameTag: 'a1' }),
+				newCard(2, { name: 'Ada', nameTag: 'a2', pinned: true }),
+				newCard(3, { name: long, nameTag: 'a3', pinned: true }),
 				newCard(4, { name: '' }),
 				newCard(5, { name: 'Ada', pinned: true }),
 				newCard(6, { name: 'Ada' }),
-				newCard(7, { name: 'Ada Lovelace', repeated: true, reference: 'a7@a-machine-whose-name-is-longer-than-the-line' })
+				newCard(7, { name: 'Ada Lovelace with a long display name', pinned: true, nameTag: 'a7@office', reference: 'a7@office' })
 			];
 			document.body.style.width = '260px';
 			redraw({ revision: 3 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			const read = () => [...document.querySelectorAll('.agent')].map(card => {
-				const top = card.querySelector('.top').getBoundingClientRect(), name = card.querySelector('.name'), id = card.querySelector('.short-id:not([hidden])'), pin = card.querySelector('.pin');
-				const nameBox = name.getBoundingClientRect(), idBox = id?.getBoundingClientRect(), pinBox = pin?.getBoundingClientRect();
-				// The Pin's place: 7 px in from the card's right, as from its top. A reference the line cuts shows its ellipsis
-				return { name: name.textContent, id: id?.textContent, idCut: !!id && id.scrollWidth > id.clientWidth, idGap: idBox && idBox.left - nameBox.right, pinGap: pinBox && pinBox.left - (idBox ?? nameBox).right, pinEnd: pinBox && card.getBoundingClientRect().right - 7 - pinBox.right, end: top.right - (idBox ?? nameBox).right, text: card.textContent };
+				const top = card.querySelector('.top').getBoundingClientRect(), name = card.querySelector('.name'), id = card.querySelector('.short-id:not([hidden])'), pin = card.querySelector('.pin, .pin-button');
+				const nameBox = name.getBoundingClientRect(), idBox = id?.getBoundingClientRect();
+				return { name: name.textContent, id: id?.textContent, idCut: !!id && id.scrollWidth > id.clientWidth, idGap: idBox && idBox.left - nameBox.right, hasPin: !!pin, end: top.right - (idBox ?? nameBox).right, text: card.textContent };
 			});
 			const narrow = read();
 			const segment = text => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)].map(each => each.segment);
-			const whole = narrow.filter(row => row.name.endsWith('…')).every(row => segment(row.name.slice(0, -1)).every(part => segment(long).includes(part)));
+			const whole = [narrow[0], narrow[2]].every(row => segment(row.name.slice(0, -1)).every(part => segment(long).includes(part)));
 			const hover = detailsOf(document.querySelector('.agent')).join('\\n'), label = document.querySelector('.agent').getAttribute('aria-label');
 			document.body.style.width = '900px';
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -933,41 +969,236 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual([seen.errors, seen.whole], [[], true]);
 		assert.ok(seen.narrow.every((row: { text: string }) => !row.text.includes('project') && !row.text.includes('main')), 'no card says where it works');
 		assert.ok(seen.hover.split('\n').includes('a1@devbox'), 'its details say who it is');
-		// A name too long for the line has all of it, to within a grapheme: its reference has no room and does not show
-		assert.ok(cut.name.endsWith('…') && cut.id === undefined && cut.end >= -1 && cut.end < 40, JSON.stringify(cut));
-		assert.ok(short.name === 'Ada' && short.id === 'a2@devbox' && !short.idCut && Math.abs(short.idGap - 4) <= 1 && short.pinGap > 40 && Math.abs(short.pinEnd) <= 1, JSON.stringify(short));
-		assert.ok(cutPinned.name.endsWith('…') && cutPinned.id === undefined && cutPinned.pinGap >= 3.5 && Math.abs(cutPinned.pinEnd) <= 1, JSON.stringify(cutPinned));
+		// Reserve the complete ID, including the separator, before shortening the name (VIEW-14).
+		assert.ok(cut.name.endsWith('…') && cut.id === '· a1' && !cut.idCut && cut.end >= -1 && cut.end < 40, JSON.stringify(cut));
+		assert.ok(short.name === 'Ada' && short.id === '· a2' && !short.idCut && Math.abs(short.idGap - 4) <= 1 && short.end > 40 && short.hasPin, JSON.stringify(short));
+		assert.ok(cutPinned.name.endsWith('…') && cutPinned.id === '· a3' && !cutPinned.idCut && cutPinned.hasPin && cutPinned.end >= 15, JSON.stringify(cutPinned));
 		assert.deepStrictEqual([empty.name, empty.id], ['a4@devbox', undefined], 'an agent without a name shows its full reference alone, as a name');
-		assert.ok(pinned.id === undefined && Math.abs(pinned.pinEnd) <= 1, JSON.stringify(pinned));
+		assert.ok(pinned.id === undefined && pinned.hasPin && pinned.end === plain.end, JSON.stringify(pinned));
 		assert.ok(plain.id === undefined && plain.end > 40, 'an unpinned card reserves no Pin box');
-		// A name that fits stays whole; the reference after it is what the line cuts, at its end
-		assert.ok(longReference.name === 'Ada Lovelace' && longReference.idCut && Math.abs(longReference.idGap - 4) <= 1 && Math.abs(longReference.end) <= 1, JSON.stringify(longReference));
+		assert.ok(longReference.name.endsWith('…') && longReference.id === '· a7@office' && !longReference.idCut, JSON.stringify(longReference));
 		assert.strictEqual(seen.wide[0].name, seen.long.replace(/\s+/g, ' '), 'widened, the original name comes back');
-		assert.deepStrictEqual([seen.wide[0].id, seen.wide[6].idCut], ['a1@devbox', false], 'widened, the reference comes back whole');
+		assert.deepStrictEqual([seen.wide[0].id, seen.wide[6].idCut], ['· a1', false], 'the ID remains whole at both widths');
 	});
 
-	test('VIEW-58: a state the extension sends is drawn whichever of a card\'s fields it has - two cards of one name with their full references among them; none is refused', async () => {
+	test('VIEW-58: a state the extension sends is drawn whichever of a card\'s fields it has - two cards of one name with distinct IDs among them; none is refused', async () => {
 		// Every field a card can have: a field the host's cards gain that the page's check does not know fails here, as `repeated` did
 		const every: { readonly [K in keyof Required<Card>]: Card[K] } = {
-			pinned: true, pinnable: true, runId: 'run-1', selected: true, name: 'Ada', reference: 'a1@devbox', avatar: { file: 'avatar-claude.png' }, repeated: true,
-			dot: 'attention', stateText: 'Attention required', line: 'Action required: check terminal', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
-			label: 'Ada, a1@devbox, Pinned, Claude Code, Attention required, Action required: check terminal', startedAt: Date.now(),
+			project: { key: 'pinned', name: 'Pinned' }, tabIcon: undefined,
+			pinned: true, pinnable: true, runId: 'run-1', selected: true, name: 'Ada', reference: 'a1@devbox', avatar: { file: 'avatar-claude.png' }, nameTag: 'a1',
+			dot: 'attention', stateText: 'Action required', line: 'Action required: Check the terminal', session: 'Check the build', place: { icon: 'worktree', name: 'login-fix', context: 'shop' }, path: '/project',
+			label: 'Ada, a1@devbox, Pinned, Claude Code, Action required, Action required: Check the terminal', startedAt: Date.now(),
 			menu: { moveUp: false, moveDown: true } satisfies Required<Card['menu']>
 		};
-		const twin: Card = { ...every, pinned: undefined, selected: false, runId: 'run-2', reference: 'a2@devbox', avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' }, menu: { moveUp: true, moveDown: false } };
-		const other: Card = { ...twin, repeated: undefined, pinnable: undefined, session: undefined, runId: 'run-3', name: '', reference: 'a3@gpu', dot: 'error' };
+		const twin: Card = { ...every, project: { key: 'shop', name: 'shop' }, pinned: undefined, selected: false, runId: 'run-2', reference: 'a2@devbox', nameTag: 'a2', avatar: { file: 'robot-sky-face.svg', eyes: 'robot-eyes.svg' }, menu: { moveUp: true, moveDown: false } };
+		const other: Card = { ...twin, project: { key: 'api', name: 'api' }, nameTag: undefined, pinnable: undefined, session: undefined, runId: 'run-3', name: '', reference: 'a3@gpu', dot: 'error' };
 		await deliver({ type: 'state', state: { revision: 7, loading: false, cards: [every, twin, other], cardCount: 3, filter: 'workspace', hidden: 0, clockAt: Date.now() } });
 		await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-		assert.deepStrictEqual(await evaluate(`[window.errors, [...document.querySelectorAll('.agent')].map(card => [card.querySelector('.name').textContent, card.querySelector('.short-id')?.textContent ?? null, card.querySelector('.pin-button').hidden, card.querySelector('.dot').className])]`),
-			[[], [['Ada', 'a1@devbox', false, 'dot attention'], ['Ada', 'a2@devbox', false, 'dot attention'], ['a3@gpu', null, true, 'dot error']]]);
+		assert.deepStrictEqual(await evaluate(`[window.errors, [...document.querySelectorAll('.agent')].map(card => [card.querySelector('.name').textContent, card.querySelector('.short-id')?.textContent ?? null, !!card.querySelector('.pin-button'), card.querySelector('.dot').className])]`),
+			[[], [['Ada', '· a1', true, 'dot attention'], ['Ada', '· a2', true, 'dot attention'], ['a3@gpu', null, false, 'dot error']]]);
 		assert.deepStrictEqual(await evaluate(`[...document.querySelectorAll('.agent')].map(card => JSON.parse(card.dataset.vscodeContext))`), [
-			{ webviewSection: 'agent', run_id: 'run-1', webviewMoveDown: true, preventDefaultContextMenuItems: true },
-			{ webviewSection: 'agent', run_id: 'run-2', webviewMoveUp: true, preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-1', webviewUnpin: true, webviewMoveDown: true, preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-2', webviewPin: true, webviewMoveUp: true, preventDefaultContextMenuItems: true },
 			{ webviewSection: 'agent', run_id: 'run-3', webviewMoveUp: true, preventDefaultContextMenuItems: true }
 		]);
+		// VIEW-11, VIEW-41, VIEW-44: the same cards switch style and keep their projects and exact menu targets.
+		await deliver({ type: 'state', state: { revision: 8, style: 'session', loading: false, cards: [
+			{ ...every, avatar: undefined, tabIcon: '\uE002', name: 'iiiiiiiiiiiiiiiiiiii', nameTag: undefined }, twin, other
+		], cardCount: 3, filter: 'workspace', hidden: 0 } });
+		assert.deepStrictEqual(await evaluate(`(() => {
+			const items = [...document.querySelectorAll('.agent')];
+			const first = items[0];
+			const heads = [...document.querySelectorAll('.project-heading')];
+			const contexts = items.map(item => JSON.parse(item.dataset.vscodeContext));
+			const shape = [first.offsetHeight, first.querySelector('.avatar').offsetWidth, first.offsetLeft,
+				document.querySelectorAll('#list [tabindex="0"]').length, first.querySelector('.name').textContent,
+				getComputedStyle(first.querySelector('.menu-button')).visibility, first.querySelector('.details-button').hidden,
+				!first.querySelector('.pin, .pin-button'), first.querySelector('.tab-icon').textContent,
+				first.querySelector('.more-icon').textContent, getComputedStyle(first.querySelector('.more-icon')).fontSize];
+			heads[0].click();
+			const collapsed = items.map(item => item.hidden);
+			heads[0].click();
+			return [shape, heads.map(h => h.textContent), collapsed, items.map(item => item.hidden),
+				contexts.map(c => [c.run_id, !!c.webviewSession, !!c.webviewPin, !!c.webviewUnpin])];
+		})()`), [[26, 16, 5, 1, 'iiiiiiiiiiiiiiiiiiii', 'hidden', true, true, '\uE002', '\uEA7C', '16px'], ['Pinned', 'shop', 'api'], [true, false, false], [false, false, false],
+			[['run-1', true, false, true], ['run-2', true, true, false], ['run-3', true, false, false]]]);
 	});
 
-	test('VIEW-13, VIEW-14: Pin and Unpin refit the same card, and a repeated name\'s reference comes and goes without changing its name', async () => {
+	test('VIEW-41, VIEW-44, VIEW-56: project headings use the row height, no margins and their own exact menu without toggling', async () => {
+		const result = await evaluate(`(() => {
+			agents = ['one', 'two', 'three'].map((key, i) => newCard(i + 1, { project: { key, name: key }, selected: i === 0 }));
+			redraw({ revision: 2, style: 'session' });
+			const headings = [...document.querySelectorAll('.project-heading')];
+			const row = document.querySelector('.agent');
+			row.focus();
+			const geometry = [headings[0].offsetHeight, row.offsetHeight, row.offsetTop - headings[0].offsetTop,
+				headings[1].offsetTop - row.offsetTop, getComputedStyle(row).outlineStyle];
+			const heading = headings[0].getBoundingClientRect();
+			const label = headings[0].querySelector('.project-name').getBoundingClientRect();
+			const menu = headings[0].querySelector('.project-menu').getBoundingClientRect();
+			const chevron = headings[0].querySelector('.project-chevron').getBoundingClientRect();
+			const cardMenu = row.querySelector('.menu-button').getBoundingClientRect(), card = row.getBoundingClientRect();
+			geometry.push(label.left - heading.left, heading.right - menu.right, menu.top - heading.top, heading.bottom - menu.bottom,
+				chevron.width, chevron.left - label.right, chevron.top + chevron.height / 2 - heading.top,
+				card.right - cardMenu.right, cardMenu.top - card.top, card.bottom - cardMenu.bottom);
+			const opened = [];
+			document.addEventListener('contextmenu', e => opened.push(JSON.parse(e.target.dataset.vscodeContext)));
+			headings[0].querySelector('.project-menu').click();
+			headings[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }));
+			headings[2].querySelector('.project-menu').click();
+			return [geometry, headings.map(h => h.getAttribute('aria-expanded')),
+				opened.map(c => [c.webviewSection, c.projectKey, c.webviewMoveUp, c.webviewMoveDown, !!c.run_id])];
+		})()`);
+		assert.deepStrictEqual(result, [[26, 26, 26, 26, 'none', 8, 3, 3, 3, 12, 4, 13.5, 3, 3, 3], ['true', 'true', 'true'], [
+			['project', 'one', false, true, false], ['project', 'two', true, true, false], ['project', 'three', true, false, false]
+		]]);
+	});
+
+	test('VIEW-33, VIEW-40, VIEW-41, VIEW-54: Pinned and projects share the same disclosure, with right arrows at rest only when folded', async () => {
+		await evaluate(`agents = [
+			newCard(1, { pinned: true, project: { key: 'pinned', name: 'Pinned' } }),
+			newCard(2, { project: { key: 'shop', name: 'shop · devbox', path: '/home/shop' } })
+		]; redraw({ revision: 2, style: 'session' });`);
+		const move = async (x: number, y: number) => call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+		await move(1, 1);
+		const offsets = () => evaluate(`[...document.querySelectorAll('.project-heading')].map(h => {
+			const arrow = h.querySelector('.project-chevron').getBoundingClientRect(), row = h.getBoundingClientRect();
+			return (arrow.top + arrow.bottom - row.top - row.bottom) / 2;
+		})`);
+		const read = () => evaluate(`[...document.querySelectorAll('.project-heading')].map(h => {
+			const arrow = h.querySelector('.project-chevron'), label = h.querySelector('.project-name');
+			return [getComputedStyle(h).fontWeight, label.title, h.getAttribute('aria-expanded'), getComputedStyle(arrow).visibility,
+				getComputedStyle(arrow).transform !== 'none', h.nextElementSibling.hidden, h.nextElementSibling.getAttribute('aria-level')];
+		})`);
+		const open = ['600', '', 'true', 'hidden', false, false, '2'];
+		const shop = ['600', '/home/shop', 'true', 'hidden', false, false, '2'];
+		assert.deepStrictEqual(await read(), [open, shop]);
+		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await middleOf('.pinned-heading') });
+		assert.deepStrictEqual(await read(), [[...open.slice(0, 3), 'visible', false, false, '2'], shop]);
+		await evaluate("document.querySelector('.pinned-heading').click()");
+		await move(1, 1);
+		assert.deepStrictEqual(await read(), [['600', '', 'false', 'visible', true, true, '2'], shop]);
+		assert.deepStrictEqual(await offsets(), [0.5, 0.5]);
+		// VIEW-41: a real key switches Chromium from pointer to keyboard focus (:focus-visible).
+		await evaluate("document.querySelector('.pinned-heading').focus()");
+		assert.strictEqual(await evaluate("document.activeElement === document.querySelector('.pinned-heading')"), true);
+		for (const type of ['keyDown', 'keyUp']) {
+			await call('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+		}
+		assert.deepStrictEqual(await read(), [[...open.slice(0, 3), 'visible', false, false, '2'], shop]);
+		assert.deepStrictEqual(await evaluate(`(() => {
+			const heading = document.activeElement;
+			const css = getComputedStyle(heading);
+			const normal = css.outlineStyle;
+			document.body.classList.add('vscode-high-contrast');
+			document.body.style.setProperty('--vscode-contrastActiveBorder', '#ff00aa');
+			return [normal, css.outlineColor, css.outlineOffset];
+		})()`), ['solid', 'rgb(255, 0, 170)', '-1px']);
+	});
+
+	test('VIEW-11, VIEW-13, VIEW-14: Session fits 60% by width, preserves IDs on hover and restores names longer than 16 characters', async () => {
+		const seen = await evaluate(`(async () => {
+			const setWidth = async width => {
+				document.body.style.width = width + 'px';
+				await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			};
+			const original = 'authentication-middleware';
+			agents = [
+				newCard(1, { name: original, nameTag: 'a55' }),
+				newCard(2, { name: 'Ada', nameTag: 'a2' }),
+				newCard(3, { name: original, nameTag: 'a2@devbox', pinned: true }),
+				newCard(4, { name: 'iiiiiiiiiiiiiiiiiiii' })
+			];
+			await setWidth(244);
+			redraw({ revision: 3, style: 'session' });
+			const read = () => [...document.querySelectorAll('.agent')].map(row => {
+				const top = row.querySelector('.top'), id = row.querySelector('.short-id'), full = row.querySelector('.body');
+				return [row.querySelector('.name').textContent, id?.textContent ?? '', !id || id.scrollWidth <= id.clientWidth,
+					top.getBoundingClientRect().width / full.getBoundingClientRect().width];
+			});
+			const narrow = read();
+			document.querySelector('.agent').dispatchEvent(new PointerEvent('pointerenter'));
+			const hovered = read();
+			await setWidth(720);
+			const wide = read();
+			document.body.style.width = '';
+			return { narrow, hovered, wide, original };
+		})()`);
+		const { narrow, hovered, wide, original } = seen;
+		assert.deepStrictEqual(narrow, hovered);
+		assert.ok(narrow.every((r: [string, string, boolean, number]) => r[2] && r[3] <= 0.6), JSON.stringify(narrow));
+		assert.ok(narrow[0][3] > 0.53 && narrow[0][0].endsWith('…') && narrow[2][0].endsWith('…'), JSON.stringify(narrow));
+		assert.deepStrictEqual(narrow.map((r: string[]) => r[1]), ['· a55', '· a2', '· a2@devbox', '']);
+		assert.strictEqual(narrow[1][0], 'Ada');
+		assert.strictEqual(narrow[3][0], 'iiiiiiiiiiiiiiiiiiii');
+		assert.deepStrictEqual([wide[0][0], wide[2][0]], [original, original]);
+	});
+
+	test('VIEW-14, VIEW-65: a qualified ID wider than the name area stays intact and scrolls horizontally within that card only', async () => {
+		const marker = 'a2@a-machine-whose-name-is-longer-than-the-line';
+		await evaluate(`document.body.style.width = '220px';
+			agents = [newCard(1, { name: 'Stylus', pinned: true, nameTag: '${marker}' })];
+			redraw({ revision: 3, style: 'session' });`);
+		await frames();
+		const point = await middleOf('.agent .short-id');
+		await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 350, deltaY: 0 });
+		await until(() => evaluate("document.querySelector('.agent .short-id').scrollLeft > 0"));
+		assert.deepStrictEqual(await evaluate(`(() => {
+			const ref = document.querySelector('.agent .short-id');
+			return [ref.textContent, ref.scrollWidth > ref.clientWidth, document.scrollingElement.scrollLeft, document.scrollingElement.scrollTop];
+		})()`), ['· ' + marker, true, 0, 0]);
+		await evaluate("document.body.style.width = '850px'");
+		await frames();
+		assert.deepStrictEqual(await evaluate(`(() => {
+			const ref = document.querySelector('.agent .short-id');
+			return [document.querySelector('.agent .name').textContent, ref.scrollLeft, ref.scrollWidth <= ref.clientWidth];
+		})()`), ['Stylus', 0, true]);
+	});
+
+	test('VIEW-13, VIEW-25: Session keeps the name and reference together in body type, while Contact retains its quieter reference', async () => {
+		await evaluate(`document.documentElement.style.cssText = '--vscode-foreground:#cccccc;--vscode-descriptionForeground:#999999;--vscode-list-activeSelectionForeground:white';
+			agents = [newCard(1, { name: 'Stylus', nameTag: 'a1' }), newCard(2, { name: 'Stylus', nameTag: 'a2', selected: true })];
+			redraw({ revision: 2, style: 'session' });`);
+		const read = () => evaluate(`[...document.querySelectorAll('.agent')].map(row => {
+			const style = selector => getComputedStyle(row.querySelector(selector));
+			const name = style('.name'), ref = style('.short-id');
+			return [name.fontSize, ref.fontSize, name.fontWeight === ref.fontWeight, name.color === ref.color,
+				ref.opacity, style('.title').fontSize, row.querySelector('.short-id').hidden];
+		})`);
+		assert.deepStrictEqual(await read(), Array(2).fill(['13px', '13px', true, true, '1', '12px', false]));
+		await evaluate("redraw({ revision: 3, style: 'contact' })");
+		assert.deepStrictEqual((await read())[0], ['13px', '12px', true, false, '1', '12px', false]);
+	});
+
+	test('VIEW-11, VIEW-44: a flat pinned row shares the menu slot without moving its summary', async () => {
+		await evaluate(`agents = [newCard(1, { selected: true, pinned: true }), newCard(2)];
+			redraw({ revision: 2, style: 'session' });`);
+		const move = async (selector: string) => call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await middleOf(selector) });
+		const layout = () => evaluate(`[...document.querySelectorAll('.agent')].map(row => {
+			const rect = selector => row.querySelector(selector).getBoundingClientRect();
+			return [rect('.title').width, rect('.title').left, rect('.name').left, rect('.name').width,
+				rect('.avatar').left, getComputedStyle(row.querySelector('.menu-button')).visibility];
+		})`) as Promise<[number, number, number, number, number, string][]>;
+		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+		const before = await layout();
+		assert.deepStrictEqual(before.map(row => row[5]), ['hidden', 'hidden']);
+		for (const i of [0, 1]) {
+			await move('[data-run="run-' + (i + 1) + '"] .name');
+			const expected = before.map(row => [...row]);
+			expected[i][0] = before[i][0] - (i === 0 ? 0 : 23);
+			assert.deepStrictEqual(await evaluate(`(() => {
+				const first = document.querySelector('.agent'), mark = first.querySelector('.pin');
+				return [!!first.querySelector('.pin-button'), getComputedStyle(mark).display !== 'none',
+					document.querySelectorAll('.project-heading, .agent:not(.pinned) .pin').length];
+			})()`), [false, i !== 0, 0]);
+			expected[i][5] = 'visible';
+			assert.deepStrictEqual(await layout(), expected);
+		}
+		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+		assert.deepStrictEqual(await layout(), before);
+	});
+
+	test('VIEW-13, VIEW-14: Pin and Unpin refit the same card, and adding or removing its ID refits the original name', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '220px';
 			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card' }), newCard(2, { name: 'Ada' })];
@@ -978,18 +1209,18 @@ suite('The agent panel in Chromium', function () {
 			const before = read();
 			agents = agents.map(card => ({ ...card, pinned: true })); redraw({ revision: 3 }); await settle();
 			const pinned = read();
-			agents = agents.map(card => ({ ...card, repeated: true })); redraw({ revision: 4 }); await settle();
+			agents = agents.map((card, i) => ({ ...card, nameTag: 'a' + (i + 1) })); redraw({ revision: 4 }); await settle();
 			const both = read();
-			agents = agents.map(card => ({ ...card, pinned: false, repeated: undefined })); redraw({ revision: 5 }); await settle();
+			agents = agents.map(card => ({ ...card, pinned: false, nameTag: undefined })); redraw({ revision: 5 }); await settle();
 			document.body.style.width = '';
 			return [before, pinned, both, read()];
 		})()`);
 		const [before, pinned, both, after] = seen as { name: string; pin: boolean; id?: string }[][];
-		// The long name leaves its reference no room; the short one leaves it its whole width
+		// Both IDs stay whole. Only a long name needs to shrink.
 		assert.deepStrictEqual([before, pinned, both, after].map(cards => cards.map(card => [card.pin, card.id ?? null])),
-			[[[false, null], [false, null]], [[true, null], [true, null]], [[true, null], [true, 'a2@devbox']], [[false, null], [false, null]]]);
+			[[[false, null], [false, null]], [[true, null], [true, null]], [[true, '· a1'], [true, '· a2']], [[false, null], [false, null]]]);
 		assert.ok(pinned[0].name.length < before[0].name.length && pinned[1].name === 'Ada', JSON.stringify(seen));
-		assert.deepStrictEqual(both.map(card => card.name), pinned.map(card => card.name), 'a reference that comes takes no room from a name');
+		assert.ok(both[0].name.endsWith('…') && both[0].name.length < pinned[0].name.length && both[1].name === 'Ada');
 		assert.deepStrictEqual(after, before, 'Unpin returns all of the space to the name');
 	});
 
@@ -1014,11 +1245,11 @@ suite('The agent panel in Chromium', function () {
 				for (const [key, value] of Object.entries(vars)) document.documentElement.style.setProperty(key, value);
 				document.body.style.backgroundColor = ${JSON.stringify(theme.background)};
 				agents = [
-					newCard(1, { name: 'Ada', repeated: true, line: '✳ Improving the panel layout' }),
+					newCard(1, { name: 'Ada', nameTag: 'a1', line: '✳ Improving the panel layout' }),
 					newCard(2, { name: 'Moss', dot: 'none', stateText: 'Idle', line: 'Ready for input' }),
 					newCard(3, { name: 'Luna', dot: 'none', stateText: 'Permission needed', line: 'Permission needed · Run tests?' }),
 					newCard(4, { name: 'Nova', dot: 'error', stateText: 'Error · Connection lost', line: 'Connection lost' }),
-					newCard(5, { name: 'Authentication middleware helper with a long name', repeated: true, pinned: true, line: 'OC | Update the login flow' }),
+					newCard(5, { name: 'Authentication middleware helper with a long name', nameTag: 'a5', pinned: true, line: 'OC | Update the login flow' }),
 					newCard(6, { name: '小林 👩🏽‍💻', pinned: true, line: '正在调整工作区显示' })
 				]; redraw({ revision: 3 });
 				for (const img of document.querySelectorAll('.face img')) img.src = ${JSON.stringify(logo)};
@@ -1030,15 +1261,15 @@ suite('The agent panel in Chromium', function () {
 					await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 					const result = await evaluate(`(() => {
 						const rows = [...document.querySelectorAll('.agent')].map(card => {
-							const top = card.querySelector('.top').getBoundingClientRect(), pin = card.querySelector('.pin')?.getBoundingClientRect();
-							const flow = [card.querySelector('.name'), card.querySelector('.short-id:not([hidden])')].filter(Boolean).map(part => part.getBoundingClientRect()), parts = pin ? [...flow, pin] : flow;
-							// The Pin in its place 7 px in from the card's right; the name and ID within the line
-							return { gaps: parts.slice(1).map((part, i) => part.left - parts[i].right), over: flow[flow.length - 1].right - top.right, pinned: !!pin, pinAtEnd: pin ? Math.abs(card.getBoundingClientRect().right - 7 - pin.right) : 0 };
+							const top = card.querySelector('.top').getBoundingClientRect();
+							const parts = [card.querySelector('.name'), card.querySelector('.short-id:not([hidden])'), card.querySelector('.pin')].filter(Boolean).map(part => part.getBoundingClientRect());
+							return { gaps: parts.slice(1).map((part, i) => part.left - parts[i].right), over: parts[parts.length - 1].right - top.right, hasPin: !!card.querySelector('.pin, .pin-button, .pin-icon') };
 						});
 						return { rows, overflow: document.documentElement.scrollWidth > window.innerWidth, errors: window.errors, colours: [...document.querySelectorAll('.dot')].slice(0, 4).map(dot => getComputedStyle(dot).display === 'none' ? 'none' : getComputedStyle(dot).backgroundImage.match(/rgba?\\([^)]+\\)/)[0]) };
 					})()`);
 					const context = `${theme.name}, ${width}px, zoom ${zoom}: ${JSON.stringify(result)}`;
-					assert.ok(result.rows.every((row: { gaps: number[]; over: number; pinned: boolean; pinAtEnd: number }) => row.gaps.every(gap => gap >= 3.5) && row.over <= 1 && (!row.pinned || row.pinAtEnd <= 1)), context);
+					assert.ok(result.rows.every((row: { gaps: number[]; over: number; hasPin: boolean }) => row.gaps.every(gap => gap >= 3.5) && row.over <= (row.hasPin ? 3 : 1)), context);
+					assert.deepStrictEqual(result.rows.map((row: { hasPin: boolean }) => row.hasPin), [false, false, false, false, true, true], context);
 					assert.strictEqual(result.overflow, false, context);
 					assert.deepStrictEqual(result.errors, [], context);
 					// Work green and an error red, apart; idle and a blocker without a dot (VIEW-23)
@@ -1055,12 +1286,12 @@ suite('The agent panel in Chromium', function () {
 		}
 	});
 
-	test('VIEW-33: nothing in the panel has a native tooltip, and with its buttons hidden a card is the card itself under the pointer, its dot and Pin included', async () => {
+	test('VIEW-33: cards have no native tooltip, and with its buttons hidden a card is the card itself under the pointer, including its status dot', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '300px';
 			agents = [
 				newCard(1, { selected: true }),
-				newCard(2, { name: 'Refactor the authentication middleware', repeated: true, pinned: true, menu: { moveUp: false, moveDown: true } }),
+				newCard(2, { name: 'Refactor the authentication middleware', nameTag: 'a2', pinned: true, menu: { moveUp: false, moveDown: true } }),
 				newCard(3, { pinnable: true, menu: { moveUp: true, moveDown: false } })
 			];
 			redraw({ revision: 3 });
@@ -1079,6 +1310,60 @@ suite('The agent panel in Chromium', function () {
 			return [[...under].sort(), document.querySelectorAll('[title]').length];
 		})()`);
 		assert.deepStrictEqual(seen, [['card'], 0]);
+	});
+
+	test('VIEW-40, VIEW-41: in both layouts a flat list reveals folded cards and switching back restores the tree and its folds', async () => {
+		for (const style of ['session', 'contact']) {
+			const result = await evaluate(`(() => {
+				const group = { key: 'repo-' + '${style}', name: 'repo' };
+				const pin = { key: 'pinned', name: 'Pinned' };
+				const render = grouped => {
+					agents = [newCard(1, { pinned: true, project: grouped ? pin : undefined }),
+						newCard(2, { selected: true, project: grouped ? group : undefined })];
+					redraw({ style: '${style}' });
+				};
+				render(true);
+				const row = document.querySelector('[data-run="run-2"]');
+				const read = () => [document.querySelector('#list').role, document.querySelectorAll('.project-heading').length,
+					row.getAttribute('role'), row.getAttribute('aria-level'), row.hidden, !!document.querySelector('.pinned .pin')];
+				document.querySelector('.project-heading:not(.pinned-heading)').click();
+				const before = read();
+				render(false);
+				const flat = read();
+				render(true);
+				return [before, flat, read(), row === document.querySelector('[data-run="run-2"]')];
+			})()`);
+			const tree = ['tree', 2, 'treeitem', '2', true, style === 'contact'];
+			assert.deepStrictEqual(result, [tree, ['listbox', 0, 'option', null, false, true], tree, true]);
+		}
+	});
+
+	test('VIEW-18, VIEW-21, VIEW-41, VIEW-44: Pinned stays first with only Stop All and vanishes after Unpin', async () => {
+		for (const style of ['session', 'contact']) {
+			const seen = await evaluate(`(() => {
+				const project = { key: 'shop', name: 'shop' };
+				const pinned = { key: 'pinned', name: 'Pinned' };
+				agents = [newCard(1, { selected: true, pinned: true, project: pinned }), newCard(2, { project })];
+				redraw({ style: '${style}', revision: 7 });
+				const first = document.querySelector('.agent');
+				first.dispatchEvent(new PointerEvent('pointerenter'));
+				const group = document.querySelector('.project-heading:not(.pinned-heading)');
+				const read = () => [...document.querySelectorAll('#list > :not(.closing)')].map(el => el.dataset.run ?? el.textContent);
+				const heading = document.querySelector('.pinned-heading');
+				let context;
+				heading.addEventListener('contextmenu', e => { context = JSON.parse(e.target.dataset.vscodeContext); });
+				heading.querySelector('.project-menu').click();
+				const before = [read(), !!first.querySelector('.pin, .pin-button, .pin-icon'), !!JSON.parse(first.dataset.vscodeContext).webviewUnpin,
+					!!JSON.parse(group.dataset.vscodeContext).webviewMoveUp, heading.getAttribute('aria-expanded'),
+					context.webviewSection, context.projectKey, context.webviewMoveUp, context.webviewMoveDown];
+				group.click();
+				const folded = group.getAttribute('aria-expanded') === 'false';
+				agents[0] = newCard(1, { selected: true, pinnable: true, project }); redraw({ style: '${style}', revision: 8 });
+				return [before, read(), first === document.querySelector('.agent'), !!JSON.parse(first.dataset.vscodeContext).webviewPin,
+					folded && !first.hidden && group.getAttribute('aria-expanded') === 'true', first.getAttribute('aria-level')];
+			})()`);
+			assert.deepStrictEqual(seen, [[['Pinned', 'run-1', 'shop', 'run-2'], style === 'contact', true, false, 'true', 'project', 'pinned', false, false], ['shop', 'run-1', 'run-2'], true, true, true, '2']);
+		}
 	});
 
 	test('VIEW-21: the pointer on a pinned card puts its Pin button where its Pin was, whose click Unpins without opening the card', async () => {
@@ -1103,7 +1388,32 @@ suite('The agent panel in Chromium', function () {
 		assert.ok(Math.abs(shown.x - seen.x) <= 1 && Math.abs(shown.y - seen.y) <= 1, JSON.stringify([seen, shown]));
 	});
 
-	test('VIEW-19: the pointer on a card shows its ⓘ, gear and - where it has one - Pin at the first line\'s end, its name giving them room, and they go with the pointer', async () => {
+
+	test('VIEW-21, VIEW-20: the Pin button Pins or Unpins its card, and shows only where it can; a button\'s press opens no card and never puts the focus on the button', async () => {
+		const seen = await evaluate(`(async () => {
+			agents = [newCard(1, { pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { pinned: true, menu: { moveUp: true, moveDown: true } }), newCard(3)];
+			redraw({ revision: 2 });
+			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			window.posted = [];
+			const cards = [...document.querySelectorAll('.agent')];
+			const shown = cards.map(card => !!card.querySelector('.pin-button')), looks = cards.map(card => card.querySelector('.pin-button')?.dataset.look ?? null);
+			cards[0].querySelector('.pin-button').click();
+			cards[1].querySelector('.pin-button').click();
+			const card = cards[2].getBoundingClientRect(), info = cards[2].querySelector('.details-button').getBoundingClientRect();
+			return { shown, looks, card: { x: card.left + 40, y: card.top + 10 }, info: { x: info.left + info.width / 2, y: info.top + info.height / 2 }, focused: document.activeElement === document.body };
+		})()`);
+		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: seen.card.x, y: seen.card.y });
+		await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: seen.info.x, y: seen.info.y });
+		for (const type of ['mousePressed', 'mouseReleased']) {
+			await call('Input.dispatchMouseEvent', { type, x: seen.info.x, y: seen.info.y, button: 'left', clickCount: 1 });
+		}
+		const after = await evaluate(`[!document.activeElement.closest('.action'), window.posted.filter(message => message.type === 'act').map(message => [message.what, message.target]), !document.querySelector('.details').hidden]`);
+		assert.deepStrictEqual([seen.shown, seen.looks, seen.focused], [[true, true, false], ['outline', 'filled', null], true]);
+		assert.deepStrictEqual(after, [true, [['pin', 'run-1'], ['unpin', 'run-2']], true]);
+	});
+
+
+	test('VIEW-19: the pointer on a card shows its ⓘ, gear at the first line\'s end, its name giving them room, and they go with the pointer', async () => {
 		const seen = await evaluate(`(async () => {
 			document.body.style.width = '260px';
 			agents = [newCard(1, { name: 'A name long enough to need most of the first line of its card', pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { name: 'Short' }), newCard(3)];
@@ -1443,16 +1753,15 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(seen, { opened: [true, 0, true, true], scrolled: [true, true, true], escaped: [true, 'true'], left: [true, 'true', true], errors: [] });
 	});
 
-	test('VIEW-21, VIEW-20: the Pin button Pins or Unpins its card, and shows only where it can; a button\'s press opens no card and never puts the focus on the button', async () => {
+	test('VIEW-21, VIEW-20: menus reflect exact Pin capabilities and a details press never opens a card or takes focus', async () => {
 		const seen = await evaluate(`(async () => {
 			agents = [newCard(1, { pinnable: true, menu: { moveUp: false, moveDown: true } }), newCard(2, { pinned: true, menu: { moveUp: true, moveDown: true } }), newCard(3)];
 			redraw({ revision: 2 });
 			await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			window.posted = [];
 			const cards = [...document.querySelectorAll('.agent')];
-			const shown = cards.map(card => !card.querySelector('.pin-button').hidden), looks = cards.map(card => card.querySelector('.pin-button').dataset.look);
-			cards[0].querySelector('.pin-button').click();
-			cards[1].querySelector('.pin-button').click();
+			const shown = cards.map(card => !!JSON.parse(card.dataset.vscodeContext).webviewPin);
+			const looks = cards.map(card => !!JSON.parse(card.dataset.vscodeContext).webviewUnpin);
 			const card = cards[2].getBoundingClientRect(), info = cards[2].querySelector('.details-button').getBoundingClientRect();
 			return { shown, looks, card: { x: card.left + 40, y: card.top + 10 }, info: { x: info.left + info.width / 2, y: info.top + info.height / 2 }, focused: document.activeElement === document.body };
 		})()`);
@@ -1462,8 +1771,8 @@ suite('The agent panel in Chromium', function () {
 			await call('Input.dispatchMouseEvent', { type, x: seen.info.x, y: seen.info.y, button: 'left', clickCount: 1 });
 		}
 		const after = await evaluate(`[!document.activeElement.closest('.action'), window.posted.filter(message => message.type === 'act').map(message => [message.what, message.target]), !document.querySelector('.details').hidden]`);
-		assert.deepStrictEqual([seen.shown, seen.looks, seen.focused], [[true, true, false], ['outline', 'filled', 'outline'], true]);
-		assert.deepStrictEqual(after, [true, [['pin', 'run-1'], ['unpin', 'run-2']], true]);
+		assert.deepStrictEqual([seen.shown, seen.looks, seen.focused], [[true, false, false], [false, true, false], true]);
+		assert.deepStrictEqual(after, [true, [], true]);
 	});
 
 	test('VIEW-45: outside a card there is no menu at all - the webview\'s default Cut/Copy/Paste included - below the last card too', async () => {
@@ -1477,8 +1786,8 @@ suite('The agent panel in Chromium', function () {
 	test('VIEW-44: a card\'s menu carries its exact run and the action context for its implementation', async () => {
 		assert.deepStrictEqual(await evaluate(`(() => { agents[0] = newCard(1, { menu: { moveUp: false, moveDown: true } }); agents[1] = newCard(2, { pinnable: true, menu: { moveUp: true, moveDown: false } }); agents[2] = newCard(3, { pinned: true, menu: { moveUp: false, moveDown: false } }); redraw({ revision: 7 }); return [...document.querySelectorAll('.agent')].slice(0, 4).map(card => JSON.parse(card.dataset.vscodeContext)); })()`), [
 			{ webviewSection: 'agent', run_id: 'run-1', webviewMoveDown: true, preventDefaultContextMenuItems: true },
-			{ webviewSection: 'agent', run_id: 'run-2', webviewMoveUp: true, preventDefaultContextMenuItems: true },
-			{ webviewSection: 'agent', run_id: 'run-3', preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-2', webviewPin: true, webviewMoveUp: true, preventDefaultContextMenuItems: true },
+			{ webviewSection: 'agent', run_id: 'run-3', webviewUnpin: true, preventDefaultContextMenuItems: true },
 			{ webviewSection: 'agent', run_id: 'run-4', preventDefaultContextMenuItems: true }
 		]);
 		assert.deepStrictEqual(await evaluate(`(() => {
@@ -1489,11 +1798,11 @@ suite('The agent panel in Chromium', function () {
 			];
 			redraw({ revision: 8 });
 			return [...document.querySelectorAll('.agent')].filter(card => !card.classList.contains('closing')).map(card =>
-				[JSON.parse(card.dataset.vscodeContext), card.querySelector('.pin-button').hidden, Boolean(card.querySelector('.pin'))]);
+				[JSON.parse(card.dataset.vscodeContext), !!card.querySelector('.pin-button'), Boolean(card.querySelector('.pin'))]);
 		})()`), [
-			[{ webviewSection: 'agent', run_id: 'local/a1', preventDefaultContextMenuItems: true }, false, false],
-			[{ webviewSection: 'agent', run_id: 'remote/a1', preventDefaultContextMenuItems: true }, false, true],
-			[{ webviewSection: 'agent', run_id: 'remote/a2', preventDefaultContextMenuItems: true }, true, false]
+			[{ webviewSection: 'agent', run_id: 'local/a1', webviewPin: true, preventDefaultContextMenuItems: true }, true, false],
+			[{ webviewSection: 'agent', run_id: 'remote/a1', webviewUnpin: true, preventDefaultContextMenuItems: true }, true, true],
+			[{ webviewSection: 'agent', run_id: 'remote/a2', preventDefaultContextMenuItems: true }, false, false]
 		]);
 	});
 
@@ -1580,6 +1889,28 @@ suite('The agent panel in Chromium', function () {
 		assert.deepStrictEqual(await evaluate('window.errors'), []);
 	});
 
+	test('VIEW-41, VIEW-62: folded headings survive a new page without hiding a different folder of the same name', async () => {
+		const groups = `agents = [
+			newCard(1, { pinned: true, project: { key: 'pinned', name: 'Pinned' } }),
+			newCard(2, { project: { key: 'one', name: 'shop' } }),
+			newCard(3, { project: { key: 'two', name: 'shop' } })
+		]; redraw({ revision: 2 });`;
+		// Finish the redraw's save first. Only the fold should save the state we restore (VIEW-62).
+		await evaluate('window.saved = null; ' + groups);
+		await until(() => evaluate('window.saved !== null'));
+		await evaluate(`window.saved = null; document.querySelectorAll('.project-heading')[1].click();`);
+		await until(() => evaluate("window.saved?.folded?.[0] === 'one'"));
+		const saved = await evaluate('window.saved');
+		await load(shipped, saved);
+		await evaluate(groups);
+		const hidden = () => evaluate("[...document.querySelectorAll('.agent')].map(card => card.hidden)");
+		assert.deepStrictEqual(await hidden(), [false, true, false]);
+		assert.strictEqual(await evaluate('document.activeElement === document.body'), true);
+		await load(shipped, { ...saved, folded: ['one', 7] });
+		await evaluate(groups);
+		assert.deepStrictEqual(await hidden(), [false, false, false]);
+	});
+
 	test('VIEW-62: a page made as the view shows again restores the still-valid scroll position and keyboard card from its saved state, without taking focus', async () => {
 		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
 		await evaluate(`document.querySelector('[data-run="run-12"]').focus(); (document.scrollingElement ?? document.documentElement).scrollTop = 400; document.activeElement.blur()`);
@@ -1624,8 +1955,8 @@ suite('The agent panel in Chromium', function () {
 		// No agent running anywhere: New Agent, no ellipsis (VIEW-6), with Resume Agent secondary
 		assert.deepStrictEqual(await empty({ empty: 'noAgents' }), [false, ['No agents are running. Start a new agent or resume a previous session.', 'button:newAgent', 'secondary:resumeAgent']]);
 		// The filter shows none: how many it hides, Show All Agents first and New Agent secondary
-		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, hidden: 3 }), [false, ['Your current filter hides all 3 running agents. Select Show All Agents to see them.', 'button:showAllAgents', 'secondary:newAgent']]);
-		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, hidden: 1 }))[1][0], 'Your current filter hides the only running agent. Select Show All Agents to see it.');
+		assert.deepStrictEqual(await empty({ empty: 'noMatch', cardCount: 3, hidden: 3 }), [false, ['The current filter hides all 3 running agents.', 'button:showAllAgents', 'secondary:newAgent']]);
+		assert.deepStrictEqual((await empty({ empty: 'noMatch', cardCount: 1, hidden: 1 }))[1][0], 'The current filter hides the only running agent.');
 		assert.deepStrictEqual((await empty({ loading: true }))[0], true);
 		const acted = await evaluate(`(() => { window.posted = []; const render = () => panel.render(stateOf([], { revision: 8, empty: 'noMatch', hidden: 2 })); render(); const buttons = [...document.querySelectorAll('#empty button')]; buttons[0].focus(); render(); const kept = document.activeElement === buttons[0]; buttons.forEach(button => button.click()); panel.render(stateOf([], { revision: 9, empty: 'noAgents' })); document.querySelector('#empty .secondary').click(); return [buttons.every(button => button.type === 'button' && button.tabIndex === 0), kept, window.posted.map(({ type, what, revision, target }) => ({ type, what, revision, target }))]; })()`);
 		assert.deepStrictEqual(acted, [true, true, [{ type: 'act', what: 'showAll' }, { type: 'act', what: 'new' }, { type: 'act', what: 'resume' }]]);
@@ -1650,6 +1981,9 @@ suite('The agent panel in Chromium', function () {
 		};
 		const on = () => evaluate(`document.activeElement?.closest('.agent')?.dataset.run ?? null`);
 		const stops = await evaluate(`[...document.querySelectorAll('.agent')].filter(card => card.tabIndex === 0).map(card => card.dataset.run)`);
+		// Start in a focused page before the tree, even when this test runs alone in headless Chromium.
+		await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+		await evaluate(`const beforeList = document.createElement('button'); document.body.prepend(beforeList); beforeList.style.position = 'fixed'; beforeList.focus();`);
 		await press('Tab', 9);
 		const tabbed = await on();
 		await press('ArrowDown', 40);

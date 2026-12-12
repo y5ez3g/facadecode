@@ -101,12 +101,12 @@ suite('Entry icons (VIEW-16)', () => {
 		try {
 			const avatar = async () => {
 				await new Promise(resolve => setImmediate(resolve));
-				return (handlers.get(TEST_COMMANDS.state)!() as PanelState).cards.map(card => card.avatar?.file);
+				return (handlers.get(TEST_COMMANDS.state)!() as PanelState).cards.map(card => card.tabIcon);
 			};
-			assert.deepStrictEqual(await avatar(), ['avatar-codex.png']);
+			assert.deepStrictEqual(await avatar(), ['\uE002']);
 			icon = 'facade-blue';
 			settings.fire();
-			assert.deepStrictEqual(await avatar(), ['robot-blue-face.svg']);
+			assert.deepStrictEqual(await avatar(), ['\uE207']);
 		} finally {
 			disposables.forEach(each => each.dispose());
 		}

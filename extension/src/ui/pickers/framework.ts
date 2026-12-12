@@ -4,12 +4,14 @@
 
 import * as vscode from 'vscode';
 import { failureText } from '../failures';
-import { clauseOf, messageOf } from '../../base/errors';
+import { clauseOf, GuidedError, messageOf } from '../../base/errors';
 import type { DaemonOperations, MachineInfo, MachineState } from '../../base/frameworkProtocol';
-import type { Agents, FacadeShell, HumanPort, LocationCatalog, RunFacts, RunId } from '../../core/ports';
+import { isEqualPath } from '../../base/files';
+import { repeatedNames } from '../../core/names';
+import type { Agents, FacadeShell, HumanPort, LocationCatalog, MenuLocation, RunFacts, RunId } from '../../core/ports';
 import { agentActions, type FrameworkCardActions } from '../commands/agent';
 import { agentTarget, ago, cliDisplayName, cliIcon, inDevin, plainText } from '../presentation';
-import { placeTextOf } from './location';
+import { machineIcon, placeTextOf } from './location';
 import { CliLists, newAgent, prefetchClis, type LaunchPickerDeps } from './newAgent';
 import { matchesCliSearch } from './search';
 import { BACK, Flow, pickLoaded } from './stepping';
@@ -49,7 +51,7 @@ export interface AgentPickerDeps {
 }
 
 export interface AgentPickers {
-	resumeAgent(): Promise<void>;
+	resumeAgent(here?: MenuLocation): Promise<void>;
 	goToAgent(): Promise<void>;
 	manageMachines(): Promise<void>;
 	renameAgent(run: RunId): Promise<void>;
@@ -70,7 +72,7 @@ export function createAgentPickers(deps: AgentPickerDeps): AgentPickers {
 		}
 	};
 	return {
-		resumeAgent: () => run(flow => resumeAgent(deps, flow)),
+		resumeAgent: here => run(flow => resumeAgent(deps, flow, here)),
 		goToAgent: () => run(flow => goToAgent(deps, flow)),
 		manageMachines: () => run(flow => manageMachines(deps, flow)),
 		...agentActions(deps)
@@ -88,7 +90,7 @@ export interface FrameworkPickerDeps extends LaunchPickerDeps {
 }
 
 export interface FrameworkPickers {
-	readonly newAgent: () => Promise<void>;
+	readonly newAgent: (here?: MenuLocation) => Promise<void>;
 	/** PICK-18: keep the CLI list New Agent would open with, once, at the window's start. */
 	readonly prefetch: () => Promise<void>;
 	/** PICK-18: this machine's facade.json was saved, created or removed: ask again for the CLI lists kept for this machine. */
@@ -99,10 +101,10 @@ export interface FrameworkPickers {
 export function createFrameworkPickers(deps: FrameworkPickerDeps): FrameworkPickers {
 	const lists = new CliLists(deps);
 	return {
-		newAgent: async () => {
+		newAgent: async here => {
 			const flow = new Flow();
 			try {
-				await newAgent(deps, flow, lists);
+				await newAgent(deps, flow, lists, here);
 			} catch (error) {
 				deps.notifyError(error);
 			} finally {
@@ -217,14 +219,52 @@ interface ResumeRow extends AgentRow {
 
 const SESSION_TITLE_LIMIT = 36;
 
-/** A session's name or title as a Resume row says it: its first 36 characters and `…` where it is longer (PICK-35). */
-function sessionText(text: string): string {
+/** Only a leading session name or title needs a limit. VS Code clips the description to fit (PICK-35, PICK-43). */
+function sessionLabel(text: string | undefined): string {
+	if (!text) { return '-'; }
 	const characters = [...text];
 	return characters.length > SESSION_TITLE_LIMIT ? `${characters.slice(0, SESSION_TITLE_LIMIT).join('')}…` : text;
 }
 
-/** PICK-30 to PICK-40: reveal the two ended-agent batches and the saved sessions as each is ready. */
-async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
+/** The picker already identifies the machine in its group heading (PICK-36, PICK-43). */
+function repeatedOnMachine(agents: readonly { machine: string; name: string }[]): (machine: string, name: string) => boolean {
+	const names = new Map<string, ReadonlySet<string>>();
+	for (const [machine, group] of Map.groupBy(agents, agent => agent.machine)) {
+		names.set(machine, repeatedNames(group));
+	}
+	return (machine, name) => names.get(machine)?.has(name) ?? false;
+}
+
+/** PICK-32, PICK-41: refreshing the same candidates only changes their location descriptions. */
+function descriptionsChanged(before: readonly vscode.QuickPickItem[], after: readonly vscode.QuickPickItem[]): boolean {
+	return before.length !== after.length || after.some((row, i) => row.description !== before[i].description || row.label !== before[i].label);
+}
+
+/** PICK-59: the clicked folder, or a project and its linked checkouts, on one machine only. */
+async function resumeHere(deps: AgentPickerDeps, here: MenuLocation): Promise<ResumeListResult> {
+	const { machine, path } = here.location;
+	const local = machine === deps.hostMachineId();
+	const folders = new Set([path]);
+	if (here.kind === 'project' && here.location.kind === 'main') {
+		const read = await deps.locations.readFolder(machine, path);
+		for (const place of read.checkouts ?? []) {
+			if (place.machine === machine && place.kind === 'worktree') { folders.add(place.path); }
+		}
+	}
+	const results = await eightAtATime([...folders], async folder => {
+		const result = await deps.listResumes({
+			scope: local ? { kind: 'local' } : { kind: 'machine', machine }, folder, folder_scope: 'cwd'
+		});
+		const items = result.items.filter(candidate => candidate.machine_id === machine &&
+			(local ? isEqualPath(candidate.folder, folder) : candidate.folder === folder));
+		return { ...result, items };
+	});
+	const batches = answered(results);
+	return { items: batches.flatMap(batch => batch.items), machines: batches.flatMap(batch => batch.machines) };
+}
+
+/** PICK-30 to PICK-40, PICK-59: the same rows and targets for the global picker and Here. */
+async function resumeAgent(deps: AgentPickerDeps, flow: Flow, here?: MenuLocation): Promise<void> {
 	const host = deps.hostMachineId();
 	const keyOf = (candidate: ResumeCandidate) => JSON.stringify([candidate.machine_id, candidate.cli, candidate.session]);
 	const timeOf = (candidate: ResumeCandidate) => candidate.at === undefined ? -Infinity : Date.parse(candidate.at);
@@ -232,15 +272,9 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 	const nameOf = (machine: string) => machineNames.get(machine) ?? machineNameOf(deps, machine);
 	const seen = new Set<string>();
 
-	const endedRows = async (args: ResumeListArgs): Promise<ResumeRow[]> => {
-		const { items, machines } = await deps.listResumes(args);
+	const endedRows = ({ items, machines }: ResumeListResult): ResumeRow[] => {
 		const ended = items.flatMap(candidate => candidate.target.kind === 'agent' ? [{ candidate, ref: candidate.target.reference }] : []);
-		const nameKey = (candidate: ResumeCandidate) => JSON.stringify([candidate.machine_id, candidate.name?.trim()]);
-		const names = new Map<string, number>();
-		for (const { candidate } of ended) {
-			const key = nameKey(candidate);
-			names.set(key, (names.get(key) ?? 0) + 1);
-		}
+		const isRepeated = repeatedOnMachine(ended.map(({ candidate }) => ({ machine: candidate.machine_id, name: candidate.name ?? '' })));
 		return ended.map(({ candidate, ref }) => {
 			const name = candidate.name?.trim() ?? '';
 			// PICK-35: the native session name, as the Shell's resume list shows it; a Framework that gives IDE callers
@@ -251,10 +285,10 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			if (!machineNames.has(machine)) { machineNames.set(machine, machineNameOf(deps, machine, info?.name)); }
 			const selector = info?.selector ?? deps.machines().find(each => each.machine_id === machine)?.selector ?? nameOf(machine);
 			const reference = `${ref.agent_id}@${selector}`;
-			const repeated = (names.get(nameKey(candidate)) ?? 0) > 1;
+			const repeated = isRepeated(machine, name);
 			return {
-				label: rowText(name ? (repeated ? `${name} · ${ref.agent_id}` : name) : session ? sessionText(session) : '-'),
-				get description() { return agentDescription(deps, candidate.cli, machine, candidate.folder, timeOf(candidate), session && sessionText(session)); },
+				label: rowText(name || sessionLabel(session), repeated ? ref.agent_id : undefined),
+				get description() { return agentDescription(deps, candidate.cli, machine, candidate.folder, timeOf(candidate), session); },
 				...cliIconOf(deps, candidate.cli),
 				cli: candidate.cli,
 				searchText: [candidate.folder, reference, candidate.session, candidate.session_name, candidate.title, nameOf(machine)].join(' '),
@@ -269,13 +303,15 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		// When no folder is open, the local daemon defaults to its login home.
 		const queries: ResumeListArgs[] = folders.length ? folders.map(({ path }) => ({ folder: path })) : [{}];
 		const results = await eightAtATime(queries, query => deps.listResumes({ ...query, scope: { kind: 'local' }, folder_scope: 'cwd' }));
-		const sessions = answered(results).flatMap(result => result.items)
-			.filter(candidate => candidate.target.kind === 'session');
+		return savedRowsOf(answered(results).flatMap(result => result.items));
+	};
+	const savedRowsOf = (items: readonly ResumeCandidate[]): ResumeRow[] => {
+		const sessions = items.filter(candidate => candidate.target.kind === 'session');
 		return sessions.sort((a, b) => timeOf(b) - timeOf(a)).map(candidate => {
 			// PICK-35: the native session name where Framework gives it; Framework 0.0.2 puts it in title for an IDE caller (DAPI-22).
 			const title = candidate.session_name?.trim() || candidate.title?.trim();
 			return {
-				label: rowText(title ? sessionText(title) : '-'),
+				label: rowText(sessionLabel(title)),
 				get description() { return agentDescription(deps, candidate.cli, candidate.machine_id, candidate.folder, timeOf(candidate)); },
 				...cliIconOf(deps, candidate.cli),
 				cli: candidate.cli,
@@ -286,8 +322,13 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		});
 	};
 
+	const title = [vscode.l10n.t("Resume Agent")];
+	if (here) {
+		title.push(plainText(placeTextOf(here.location, host).name));
+		if (here.location.machine !== host) { title.push(plainText(nameOf(here.location.machine))); }
+	}
 	const picked = await pickLoaded<ResumeRow | vscode.QuickPickItem>(flow, notifier(deps), {
-		title: vscode.l10n.t("Resume Agent"),
+		title: title.join(' · '),
 		placeholder: vscode.l10n.t("Select an agent or saved session to resume"),
 		key: row => 'candidate' in row ? keyOf(row.candidate as ResumeCandidate) : undefined,
 		accepts: row => 'candidate' in row,
@@ -295,10 +336,11 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 		load: async draw => {
 			const ended: ResumeRow[] = [];
 			const saved: ResumeRow[] = [];
-			const show = () => {
+			const items = () => {
 				const groups = byMachineNewest(ended.map(row => ({ machine: row.candidate.machine_id, at: timeOf(row.candidate), row: { ...row } })), host, nameOf);
-				draw({ items: [...groups, ...saved.length ? [{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved.map(row => ({ ...row }))] : []] });
+				return [...groups, ...saved.length ? [{ kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Saved CLI Sessions") }, ...saved.map(row => ({ ...row }))] : []];
 			};
+			let shown: readonly vscode.QuickPickItem[] = [];
 			const add = (group: ResumeRow[]) => (rows: ResumeRow[]) => {
 				const count = group.length;
 				for (const row of rows) {
@@ -308,29 +350,47 @@ async function resumeAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 						group.push(row);
 					}
 				}
-				if (group.length === count) { return; }
-				show();
+				if (!here && group.length !== count) {
+					const next = items();
+					shown = next;
+					draw({ items: next });
+				}
 			};
+			if (here) {
+				try {
+					const batch = await resumeHere(deps, here);
+					add(ended)(endedRows(batch));
+					add(saved)(savedRowsOf(batch.items));
+					return seen.size ? { items: items() } : { items: [], placeholder: vscode.l10n.t("No agents or saved sessions to resume here.") };
+				} catch (error) {
+					throw new Error(vscode.l10n.t("Facade Code could not load agents or saved sessions: {0}. Use Resume Agent Here to try again.", clauseOf(messageOf(error))));
+				}
+			}
 			// A named machine with no folder lists records alone, even when the selector is this machine's ID.
-			const records = (machine: string) => endedRows({ scope: { kind: 'machine', machine } });
+			const records = (machine: string) => deps.listResumes({ scope: { kind: 'machine', machine } }).then(endedRows);
 			const localRows = records(host).then(add(ended));
 			const peers = deps.machines().filter(machine => machine.machine_id !== host
 				&& machine.state !== 'unreachable' && machine.state !== 'ssh_interaction_required');
-			const peerRows = Promise.allSettled(peers.map(machine => records(machine.machine_id)))
-				.then(results => answered(results).flat()).then(add(ended));
+			// PICK-33: start requests together but never insert local history above an already visible peer.
+			const localSettled = localRows.catch(() => undefined);
+			const peerRows = Promise.allSettled(peers.map(async machine => {
+				const rows = await records(machine.machine_id);
+				await localSettled;
+				add(ended)(rows);
+			})).then(answered);
 			// Let this machine's ended records draw before its CLI history scan starts.
-			const savedRows = localRows.then(sessionRows, sessionRows).then(add(saved));
+			const savedRows = localSettled.then(sessionRows).then(add(saved));
 			const [local, reachable, sessions] = await Promise.allSettled([localRows, peerRows, savedRows]);
 			// PICK-38: a batch with no peer to ask supplied no successful answer.
 			if (local.status === 'rejected' && (!peers.length || reachable.status === 'rejected') && sessions.status === 'rejected') {
 				throw new Error(vscode.l10n.t("Facade Code could not load agents or saved sessions: {0}. Use Resume Agent to try again.", clauseOf(messageOf(local.reason))));
 			}
 			if (!seen.size) {
-				return { items: [], placeholder: vscode.l10n.t("No agents or saved sessions are available to resume. Start a new agent.") };
+				return { items: [], placeholder: vscode.l10n.t("No agents or saved sessions are available to resume. Use New Agent to start one.") };
 			}
 			await refreshPlaces(deps, [...ended, ...saved].map(({ candidate }) => ({ machine: candidate.machine_id, folder: candidate.folder })));
-			show();
-			return undefined;
+			const refreshed = items();
+			return descriptionsChanged(shown, refreshed) ? { items: refreshed } : undefined;
 		}
 	});
 	if (picked && picked !== BACK && 'candidate' in picked.item) {
@@ -369,13 +429,14 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 			const running = deps.agents.list().filter((facts): facts is RunFacts & Required<Pick<RunFacts, 'framework'>> =>
 				facts.framework !== undefined);
 			const nameOf = (machine: string) => machineNameOf(deps, machine);
+			const isRepeated = repeatedOnMachine(running.map(facts => ({ machine: facts.framework.reference.machine_id, name: facts.name })));
 			const rows = () => byMachineNewest(running.map(facts => {
 				const machine = facts.framework.reference.machine_id;
 				const name = facts.name.trim();
 				const title = facts.title?.trim();
 				const reference = facts.address ?? '';
 				const row: RunningRow = {
-					label: rowText(name ? (deps.repeated(facts.id) ? `${name} · ${facts.framework.reference.agent_id}` : name) : title || '-'),
+					label: rowText(name || sessionLabel(title), isRepeated(machine, name) ? facts.framework.reference.agent_id : undefined),
 					description: agentDescription(deps, facts.cli, machine, facts.cwd, facts.startedAt, title),
 					...cliIconOf(deps, facts.cli),
 					cli: facts.cli,
@@ -385,9 +446,11 @@ async function goToAgent(deps: AgentPickerDeps, flow: Flow): Promise<void> {
 				return { machine, at: facts.startedAt ?? -Infinity, row };
 			}), deps.hostMachineId(), nameOf);
 			if (!running.length) { return { items: [], placeholder: vscode.l10n.t("No agents are running. Start a new agent or resume a previous session.") }; }
-			draw({ items: rows() });
+			const shown = rows();
+			draw({ items: shown });
 			await refreshPlaces(deps, running.map(facts => ({ machine: facts.framework.reference.machine_id, folder: facts.cwd })));
-			return { items: rows() };
+			const refreshed = rows();
+			return descriptionsChanged(shown, refreshed) ? { items: refreshed } : undefined;
 		}
 	});
 	if (picked && picked !== BACK && 'run' in picked.item) {
@@ -438,9 +501,9 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 		const machines = [...deps.machines()].sort((a, b) =>
 			Number(b.machine_id === host) - Number(a.machine_id === host) || a.name.localeCompare(b.name));
 		const rows: MachineRow[] = machines.map(machine => machine.machine_id === host
-			? { label: vscode.l10n.t("{0} · Local", plainText(machineNameOf(deps, machine.machine_id))), machine }
-			: { label: plainText(machine.name), description: machineStateText(machine.state), machine });
-		const add: MachineRow = { label: vscode.l10n.t("Add Machine..."), add: true };
+			? { label: vscode.l10n.t("{0} · Local", plainText(machineNameOf(deps, machine.machine_id))), iconPath: machineIcon('local'), machine }
+			: { label: plainText(machine.name), description: machineStateText(machine.state), iconPath: machineIcon('remote'), machine });
+		const add: MachineRow = { label: vscode.l10n.t("Add Machine..."), iconPath: new vscode.ThemeIcon('add'), add: true };
 		const items: (MachineRow | vscode.QuickPickItem)[] = [...rows, { kind: vscode.QuickPickItemKind.Separator, label: vscode.l10n.t("Options") }, add];
 		const picked = await flow.pick<MachineRow | vscode.QuickPickItem>({
 			title, placeholder: vscode.l10n.t("Select a machine to manage"), items,
@@ -451,7 +514,7 @@ async function manageMachines(deps: AgentPickerDeps, flow: Flow): Promise<void> 
 		if ('add' in row) {
 			const typed = await flow.text({
 				title: vscode.l10n.t("Manage Machines · Add"), value: '', back: true,
-				placeholder: vscode.l10n.t("Enter an SSH destination, e.g. user@host. Add --bidirectional to let that machine connect back."),
+				placeholder: vscode.l10n.t("Enter an SSH destination (user@host). Use --bidirectional to let the host connect back."),
 				validate: value => value.trim() ? undefined : vscode.l10n.t("Enter an SSH destination")
 			});
 			if (typed === undefined) { return; }
@@ -480,10 +543,10 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 	const signIn = connection?.ssh_interaction?.command;
 	for (;;) {
 		const actions: MachineAction[] = [
-			...signIn ? [{ label: vscode.l10n.t("Sign In..."), does: 'signIn' as const }] : [],
-			...saved ? [{ label: vscode.l10n.t("Open SSH Terminal"), does: 'ssh' as const }] : [],
-			{ label: vscode.l10n.t("Rename..."), does: 'rename' as const },
-			...saved ? [{ label: vscode.l10n.t("Remove..."), does: 'remove' as const }] : []
+			...signIn ? [{ label: vscode.l10n.t("Sign In..."), iconPath: new vscode.ThemeIcon('sign-in'), does: 'signIn' as const }] : [],
+			...saved ? [{ label: vscode.l10n.t("Open SSH Terminal"), iconPath: new vscode.ThemeIcon('terminal'), does: 'ssh' as const }] : [],
+			{ label: vscode.l10n.t("Rename..."), iconPath: new vscode.ThemeIcon('edit'), does: 'rename' as const },
+			...saved ? [{ label: vscode.l10n.t("Remove..."), iconPath: new vscode.ThemeIcon('trash'), does: 'remove' as const }] : []
 		];
 		const picked = await flow.pick({
 			title: local
@@ -511,7 +574,7 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 			case 'rename': {
 				const typed = await flow.text({
 					title: vscode.l10n.t("Manage Machines · Rename"), value: name, back: true,
-					placeholder: vscode.l10n.t("Enter a new machine name, used after @ in agent addresses")
+					placeholder: vscode.l10n.t("Enter a new machine name. It appears after @ in agent addresses.")
 				});
 				if (typed === undefined) { return true; }
 				if (typed === BACK) { continue; }
@@ -523,11 +586,11 @@ async function manageMachine(deps: AgentPickerDeps, flow: Flow, machine: Machine
 				return false;
 			}
 			case 'remove': {
-				const remove = vscode.l10n.t("Remove");
-				const both = vscode.l10n.t("Remove Both Sides");
+				const remove = vscode.l10n.t("Remove Connection");
+				const both = vscode.l10n.t("Remove Both Connections");
 				const chosen = await flow.aside(() => vscode.window.showWarningMessage(vscode.l10n.t("Remove the connection to {0}?", name), {
 					modal: true,
-					detail: vscode.l10n.t("Remove deletes the saved connection to {0} and takes this machine's SSH key back from it. Any access {0} has to this machine stays. Remove Both Sides also removes that access and the connection {0} saved back to this machine. Agents on {0} will continue running.", name)
+					detail: vscode.l10n.t("Remove Connection deletes the saved connection to {0} and tries to remove this machine’s SSH key from {0}. Access from {0} to this machine stays unchanged.\n\nRemove Both Connections also tries to remove the reverse connection and revoke SSH access from {0} to this machine.\n\nAgents on {0} keep running.", name)
 				}, remove, both));
 				if (chosen === remove || chosen === both) {
 					await removeMachine(deps, flow, machine.selector, name, chosen === both ? 'bidirectional' : 'plain');
@@ -554,22 +617,26 @@ async function removeMachine(deps: AgentPickerDeps, flow: Flow, selector: string
 	}
 	const there = removed.there;
 	if (there?.status === 'refused') {
-		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}. {0} no longer accepts this machine's SSH key, so its side could not be checked.", name));
+		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}. The remote machine rejected this machine’s SSH key, so Facade Code could not verify the remote settings.", name));
 	} else if (there && (there.status !== 'answered' || there.key?.status === 'failed')) {
-		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}, but this machine's SSH key could not be removed from it: {1}. {0} may still accept it.",
+		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}. Facade Code could not remove this machine’s SSH key from {0}: {1}. The key may still work.",
 			name, clauseOf(there.reason ?? there.key?.reason ?? '')));
 	}
 	// A machine that did not answer removed nothing, its connection back to this machine included.
 	const unanswered = scope === 'bidirectional' && there && there.status !== 'answered' && there.status !== 'refused';
 	if (unanswered || there?.return_connection?.status === 'failed') {
-		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}, but the connection {0} saved back to this machine could not be removed: {1}.",
+		deps.notifyWarning(vscode.l10n.t("Removed the connection to {0}. Facade Code could not remove the connection from {0} to this machine: {1}.",
 			name, clauseOf((unanswered ? there?.reason : there?.return_connection?.reason) ?? '')));
 	}
+	const retry = `facade machine remove --bidirectional ${removed.machine_id}`;
 	if (keyStays) {
-		deps.notifyWarning(vscode.l10n.t('{0} can still sign in to this machine: removing its SSH key needs administrator permission. Run "{1}" in an Administrator terminal.',
-			name, `facade machine remove --bidirectional ${removed.machine_id}`));
+		deps.notifyWarning(vscode.l10n.t('{0} can still sign in to this machine. To remove its SSH key, open a terminal as an administrator and run "{1}".',
+			name, retry));
 	} else if (removed.authorization?.status === 'failed') {
-		deps.notifyError(failureText('removeMachine', name, new Error(removed.authorization.reason)));
+		// PICK-52: the saved connection is gone, so the picker can no longer offer Remove.
+		const next = vscode.l10n.t("Run '{0}' in a terminal.", retry);
+		const reason = removed.authorization.reason?.trim() || vscode.l10n.t("Unknown");
+		deps.notifyError(failureText('revokeAccess', name, new GuidedError(reason, next)));
 	}
 }
 

@@ -7,6 +7,22 @@
  * contacts. The title bar's actions ask in VS Code's own pickers.
  */
 
+/* The same font files used by terminal tabs and the workbench ellipsis (VIEW-11, VIEW-15). */
+@font-face {
+	font-family: facade-icons;
+	src: url("agent-icons.woff") format("woff");
+}
+
+@font-face {
+	font-family: facade-robots;
+	src: url("robots.woff") format("woff");
+}
+
+@font-face {
+	font-family: facade-codicons;
+	src: url("codicons.woff") format("woff");
+}
+
 :root {
 	--facade-control-radius: var(--vscode-cornerRadius-small, 4px);
 	--facade-card-radius: var(--vscode-cornerRadius-small, 4px);
@@ -19,6 +35,9 @@
 	--facade-base-background: var(--vscode-sideBar-background, var(--vscode-editor-background));
 	--facade-row-background: var(--facade-base-background);
 	--facade-avatar: 28px;
+	--facade-compact-height: 26px;
+	--facade-content-inset: 8px;
+	--facade-icon-gap: 8px;
 }
 
 *,
@@ -196,12 +215,16 @@ body.facade-modern {
 
 /* ---- The agents ---- */
 
-/* The cards keep their 4px sides; existing right padding absorbs the raster guard instead of doubling it. */
+/* The row background stays inset on both sides. The existing padding absorbs the raster guard. */
 #list {
 	display: flex;
 	flex-direction: column;
-	padding: 0 var(--vscode-spacing-size40, 4px);
-	padding-right: max(0px, calc(var(--vscode-spacing-size40, 4px) - var(--facade-clip-guard, 0px)));
+	--facade-menu-size: 20px;
+	/* VIEW-44: equal top, bottom and outer insets for the centred menu button. */
+	--facade-menu-inset: calc((var(--facade-compact-height) - var(--facade-menu-size)) / 2);
+	--facade-inset: var(--vscode-spacing-size40, 4px);
+	padding: 0 var(--facade-inset);
+	padding-right: max(0px, calc(var(--facade-inset) - var(--facade-clip-guard, 0px)));
 }
 
 /*
@@ -212,9 +235,9 @@ body.facade-modern {
 	position: relative;
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: var(--facade-icon-gap);
 	min-height: 44px;
-	padding: 8px 9px 8px 8px;
+	padding: 8px 9px 8px var(--facade-content-inset);
 	border-radius: var(--facade-card-radius);
 	cursor: pointer;
 }
@@ -363,16 +386,13 @@ body.vscode-reduce-motion .dot.working::after {
 	min-width: 0;
 }
 
-/* The name, and its short ID where it repeats, on one baseline; its Pin at the line's end */
+/* A name and its disambiguating reference share a baseline. */
 .line.top {
 	align-items: baseline;
 	gap: 4px;
 }
 
-/*
- * The first line's end is a pinned card's Pin's, and while the pointer is on a card, or its menu or details are open, its buttons':
- * each over the line at the card's corner, the line's padding keeping their room and 4 px before it (VIEW-19)
- */
+/* VIEW-18, VIEW-19: the first line reserves the Pin at rest or the visible set of controls. */
 .item.agent.pinned .line.top {
 	padding-right: 16px;
 }
@@ -385,7 +405,7 @@ body.vscode-reduce-motion .dot.working::after {
 	padding-right: 58px;
 }
 
-.item.agent.pinnable:is(.hovered, .menu-open, .details-open) .pin {
+.item.agent:is(.hovered, .menu-open, .details-open) .pin {
 	display: none;
 }
 
@@ -417,13 +437,10 @@ body.vscode-reduce-motion .dot.working::after {
 	text-overflow: ellipsis;
 }
 
-/*
- * The passive Pin centered on the first line, as far from the card's right as from its top - where the Pin button's icon is, which
- * takes its place under the pointer (VIEW-18). A status at the line's right: its visible glyph stays smaller than the letters
- * without thinning to a tiny mark.
- */
+/* VIEW-18: the passive mark and the last button share a centre. */
 .pin {
 	position: absolute;
+	pointer-events: none;
 	top: 7px;
 	right: 7px;
 	width: 14px;
@@ -431,19 +448,6 @@ body.vscode-reduce-motion .dot.working::after {
 	color: var(--facade-dim);
 }
 
-.pin svg {
-	width: 14px;
-	height: 14px;
-	fill: currentColor;
-	display: block;
-}
-
-/*
- * The card's buttons - details, menu, Pin - as VS Code's list rows show their actions: an icon with 2 px round it, the toolbar's
- * hover and pressed colours. 5 px from the card's top and right alike, so that their icons are centered on the first line, the
- * Pin's where the passive Pin is, and clear of the overlay scrollbar, which may cover the last one's hover colour. Hidden until the
- * pointer is on the card or what they opened is open (VIEW-19).
- */
 .actions {
 	position: absolute;
 	top: 5px;
@@ -470,7 +474,7 @@ body.vscode-reduce-motion .dot.working::after {
 	cursor: pointer;
 }
 
-/* Quiet as the Pin is, on a selected card too; the one under the pointer or pressed in the icon colour on the toolbar's */
+/* Selected cards keep their actions quiet until hover or press. */
 .item.selected .action {
 	color: inherit;
 	opacity: 0.8;
@@ -492,7 +496,8 @@ body.vscode-reduce-motion .dot.working::after {
 	opacity: 1;
 }
 
-/* Every button's icon VS Code's own, at the passive Pin's 14 px, so that none is larger than the Pin whose place they take */
+/* Info, menu and Pin use the original 14 px glyphs. */
+.pin svg,
 .action svg {
 	display: block;
 	width: 14px;
@@ -503,16 +508,17 @@ body.vscode-reduce-motion .dot.working::after {
 /*
  * A card's details (VIEW-34): what the card does not show, under it and as wide as it, their arrow at the ⓘ as Fluent's info button
  * points its popover, in the editor's hover colours, border and corners, with Fluent's popover shadow - close and soft, then deep, the
- * arrow among what casts it (VIEW-34). 12 px in, each fact after its icon, as a name card lists its facts. They enter as Fluent's popover
+ * arrow among what casts it (VIEW-34). Each fact shares the card's columns. They enter as Fluent's popover
  * does - fading in as they slide 10 px in from the ⓘ's side, 400 ms slowing to a stop - and leave at once; with less motion they only
  * appear (VIEW-32). Their text can be selected.
  */
 .details {
+	--facade-details-border: 1px;
 	position: fixed;
 	z-index: 30;
 	display: flex;
 	flex-direction: column;
-	border: 1px solid var(--vscode-editorHoverWidget-border);
+	border: var(--facade-details-border) solid var(--vscode-editorHoverWidget-border, transparent);
 	border-radius: var(--facade-card-radius);
 	background: var(--vscode-editorHoverWidget-background);
 	color: var(--vscode-editorHoverWidget-foreground);
@@ -552,20 +558,17 @@ body.vscode-reduce-motion .details.open {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-	padding: 12px;
+	padding: calc(var(--facade-content-inset) - var(--facade-details-border));
 	overflow: auto;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
 	scrollbar-color: var(--vscode-scrollbarSlider-background) transparent;
 }
 
-.details-scroll:focus {
-	outline: none;
-}
-
+/* VIEW-34, VIEW-37: keep keyboard focus on the scroll area with a single outer popover border. */
+.details-scroll:focus,
 .details-scroll:focus-visible {
-	outline: 1px solid var(--vscode-focusBorder);
-	outline-offset: -1px;
+	outline: none;
 }
 
 /* Where it works: its name in the text colour, then - quieter, as a picker's description - its context */
@@ -573,23 +576,20 @@ body.vscode-reduce-motion .details.open {
 	color: var(--facade-dim);
 }
 
-/* Its facts, 4 px apart: each after its 16 px icon in the quieter colour, the words in the text colour on one line */
-.details-facts {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-
+/* VIEW-34: the icon sits on the avatar's axis and the text starts at the agent's name. */
 .details-fact {
 	display: grid;
-	grid-template-columns: 16px minmax(0, 1fr);
-	column-gap: 8px;
-	align-items: start;
+	grid-template-columns: var(--facade-avatar) minmax(0, 1fr);
+	column-gap: var(--facade-icon-gap);
+	align-items: center;
+	min-height: var(--facade-compact-height);
 }
 
 /* A fact longer than its line is cut at its end with an ellipsis, never wrapped: the view is widened to see more (VIEW-33). Where it
  * works, its name and its quieter context are cut together */
 .details-value {
+	text-box: trim-both cap alphabetic;
+	padding-block: 4px;
 	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
@@ -599,7 +599,7 @@ body.vscode-reduce-motion .details.open {
 .details-fact svg {
 	width: 16px;
 	height: 16px;
-	margin-block: 2px;
+	justify-self: center;
 	fill: currentColor;
 	color: var(--facade-dim);
 }
@@ -630,15 +630,13 @@ body.vscode-reduce-motion .details.open {
 	border-left: 0;
 }
 
-/*
- * The full reference after a repeated name has what the name leaves of the line, cut at its end; where that cannot hold its first
- * character and an ellipsis, the page does not show it (VIEW-14)
- */
+/* VIEW-14: the ID is reserved before fitting the name. Keep even an oversized address intact. */
 .short-id {
 	flex: 0 1 auto;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
 	white-space: nowrap;
 	font-size: var(--facade-label);
 	color: var(--facade-dim);
@@ -667,6 +665,188 @@ body.vscode-reduce-motion .details.open {
 /* Whole where 80% of the theme's selected text would read below 4.5:1 on its selection (VIEW-48) */
 body.whole-quiet-text .item.selected :is(.short-id, .title, .pin, .action) {
 	opacity: 1;
+}
+
+/* VIEW-41: the same disclosure and font for Pinned and projects. */
+.project-heading {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40, 4px);
+	height: var(--facade-compact-height);
+	flex: none;
+	margin: 0;
+	padding: 0 var(--facade-menu-inset) 0 var(--facade-content-inset);
+	border-radius: var(--facade-card-radius);
+	color: var(--facade-dim);
+	font-size: var(--facade-label);
+	font-weight: var(--facade-semibold);
+	cursor: pointer;
+}
+
+.project-heading:focus {
+	outline: none;
+}
+
+/* VIEW-41: only keyboard focus on a heading, independent of card selection. */
+.project-heading:focus-visible {
+	outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder, currentColor));
+	outline-offset: -1px;
+}
+
+.project-heading .project-name {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-box: trim-both cap alphabetic;
+	padding-block: 4px;
+	margin-block: -4px;
+}
+
+/* VIEW-41: translate the whole slot independently of rotation so both directions share the optical centre. */
+.project-chevron {
+	flex: none;
+	width: 1em;
+	height: 1em;
+	translate: 0 0.5px;
+	fill: none;
+	stroke: currentColor;
+	stroke-linejoin: round;
+	stroke-linecap: round;
+}
+
+.project-heading[aria-expanded=true]:not(:hover, .menu-open, :focus-visible) .project-chevron {
+	visibility: hidden;
+}
+
+.project-heading[aria-expanded=false] .project-chevron {
+	transform: rotate(-90deg);
+}
+
+.project-heading:is(:hover, .menu-open, :focus-visible) {
+	color: var(--vscode-list-hoverForeground, var(--vscode-foreground));
+	background: var(--vscode-list-hoverBackground);
+}
+
+.project-menu::before {
+	content: '\ea7c';
+	font: normal 16px/16px facade-codicons;
+	-webkit-font-smoothing: antialiased;
+}
+
+.project-menu {
+	margin-inline-start: auto;
+	visibility: hidden;
+	flex: none;
+}
+
+.project-menu,
+#list.session .menu-button {
+	width: var(--facade-menu-size);
+	height: var(--facade-menu-size);
+	color: var(--vscode-icon-foreground, var(--vscode-foreground));
+}
+
+.project-heading:is(:hover, .menu-open) .project-menu {
+	visibility: visible;
+}
+
+/* Session gives only the end of the summary to the menu on hover (VIEW-11, VIEW-44). */
+#list.session,
+#list.session ~ .details {
+	--facade-avatar: 16px;
+	--facade-icon-gap: 6px;
+}
+
+#list.session {
+	--facade-row-height: var(--facade-compact-height);
+	--facade-inset: 5px;
+}
+
+#list.session .item {
+	min-height: var(--facade-row-height);
+	padding: 5px 9px 5px var(--facade-content-inset);
+	--facade-menu-space: 0px;
+}
+
+#list.session[role="listbox"] .item.pinned,
+#list.session .item:is(.hovered, .menu-open, .details-open) {
+	--facade-menu-space: calc(var(--facade-menu-size) + var(--facade-menu-inset));
+}
+
+#list.session .dot {
+	width: 9px;
+	height: 9px;
+	border-width: 1.5px;
+	right: -2px;
+	bottom: -2px;
+}
+
+#list.session .body {
+	flex-direction: row;
+	gap: 6px;
+	align-items: center;
+}
+
+#list.session .line.top {
+	/* Shared with fitCardTop so the measured and painted limits agree (VIEW-14). */
+	--facade-name-share: 0.6;
+	flex: 0 0 auto;
+	max-width: calc(100% * var(--facade-name-share));
+	padding-right: 0;
+}
+
+/* VIEW-13: the name, separator and reference read as a single label. */
+#list.session .short-id {
+	font: inherit;
+	color: inherit;
+}
+
+#list.session .line.bottom {
+	flex: 1 1 auto;
+	margin-right: var(--facade-menu-space);
+}
+
+#list.session .item.selected :is(.title, .short-id) {
+	opacity: 1;
+}
+
+#list.session .pin {
+	width: var(--facade-menu-size);
+}
+
+#list.session .pin svg {
+	margin-inline: auto;
+}
+
+#list.session .pin,
+#list.session .actions {
+	top: 50%;
+	transform: translateY(-50%);
+	right: var(--facade-menu-inset);
+}
+
+#list.session .tab-icon,
+#list.session .more-icon {
+	display: block;
+	width: 16px;
+	height: 16px;
+	/* Tab glyphs render at 13 px in a 16 px slot (scripts/agent-icons.py). */
+	font: normal 13px/16px facade-icons, facade-robots;
+	text-align: center;
+	-webkit-font-smoothing: antialiased;
+}
+
+#list.session .more-icon {
+	font: normal 16px/16px facade-codicons;
+}
+
+#list.session .menu-button {
+	opacity: 1;
+}
+
+#list.session .item.selected .menu-button {
+	color: inherit;
 }
 
 /*
@@ -707,8 +887,8 @@ body.whole-quiet-text .item.selected :is(.short-id, .title, .pin, .action) {
 		opacity: 0;
 	}
 	to {
-		min-height: 44px;
-		height: 44px;
+		min-height: var(--facade-row-height, 44px);
+		height: var(--facade-row-height, 44px);
 		opacity: 1;
 	}
 }
@@ -776,11 +956,13 @@ body.vscode-reduce-motion .item.closing {
 
 /* ---- High contrast: edges, not fills ---- */
 
-/* The agent chosen, edged in dots as VS Code's lists edge their selection: a solid frame is the keyboard's */
-body.vscode-high-contrast .item.selected,
-body.vscode-high-contrast-light .item.selected {
-	outline: 1px dotted var(--vscode-contrastActiveBorder);
-	outline-offset: -1px;
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .project-heading:focus-visible {
+	outline-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder, currentColor));
+}
+
+/* Keep the selection legible on themes without a selection fill, without a frame (VIEW-49). */
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .item.selected .name {
+	text-decoration: underline;
 }
 
 /* Not while a menu is open: the card it was opened on stays unframed (VIEW-49) */

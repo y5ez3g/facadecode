@@ -126,7 +126,7 @@ async function frameworkAgents(facade: string): Promise<AgentInfo[]> {
 }
 
 /** The upgrade's one notification (WIN-29), as the candidate words it in English. */
-const UPDATED = 'Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.';
+const UPDATED = 'Facade Code now uses Facade Framework, an engine written in Rust. Select Learn More to see what is new in version 0.1.6.';
 
 type Notice = { readonly message: string; readonly buttons: readonly string[] };
 

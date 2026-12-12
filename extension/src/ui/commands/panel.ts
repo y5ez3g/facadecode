@@ -20,7 +20,7 @@ declare const FACADE_TEST_MODE: boolean;
 
 export interface FrameworkUiDeps {
 	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange' | 'pins' | 'reorderPins'> & FrameworkCardActions;
-	readonly pickers: Omit<FrameworkPickerDeps, 'select' | 'locations' | 'media' | 'log'>;
+	readonly pickers: Omit<FrameworkPickerDeps, 'select' | 'locations' | 'media' | 'log' | 'projectRanks'>;
 	readonly locations: LocationCatalog;
 	readonly workspaceState: ConstructorParameters<typeof PanelPrefs>[0];
 	readonly onDidActivate: Event<RunId | undefined>;
@@ -52,6 +52,10 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 	const machineName = (machine: string) => deps.pickers.machines().find(row => row.machine_id === machine)?.name;
 	const model = new PanelModel({
 		agents, locations, hostMachineId,
+		style: () => vscode.workspace.getConfiguration().get('facade.agentListStyle') === 'contact' ? 'contact' : 'session',
+		groupByFolder: () => vscode.workspace.getConfiguration().get('facade.groupAgentsByFolder', true),
+		projectName: location => placeTextOf(location, hostMachineId()).name,
+		machineName,
 		// PICK-12: until the person chooses a filter, Auto in a window with a folder and All in one without
 		prefs: new PanelPrefs(deps.workspaceState, deps.log, () => !vscode.workspace.workspaceFolders?.length),
 		words: cardWords(),
@@ -63,7 +67,10 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 	});
 	const media = vscode.Uri.joinPath(deps.extensionUri, 'media');
 	// New Agent stays Launch's flow; the agent pickers and the commands on one agent are createAgentPickers' (VIEW-44)
-	const launch = createFrameworkPickers({ ...deps.pickers, locations, media, log: line => deps.log.event(line), select: run => model.select(run) });
+	const launch = createFrameworkPickers({
+		...deps.pickers, locations, media, projectRanks: () => model.projectRanks(),
+		log: line => deps.log.event(line), select: run => model.select(run)
+	});
 	// PICK-18: once the workspace is loaded, keep the CLI list the first New Agent opens with.
 	void deps.ready.then(() => launch.prefetch(), () => undefined);
 	const pickers = createAgentPickers({
@@ -90,6 +97,13 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 		const run = targetOf(arg, model, agents, true);
 		return run === undefined ? undefined : does(run);
 	});
+	// A project menu is never a command on the selected card, even if the heading is gone (CMD-4).
+	const onProject = (does: (key: string) => unknown) => (arg?: unknown) => {
+		if (arg && typeof arg === 'object' && 'projectKey' in arg && typeof arg.projectKey === 'string') {
+			return does(arg.projectKey);
+		}
+		return undefined;
+	};
 	const act = async (what: Act, run: string | undefined): Promise<Outcome['reason'] | undefined> => {
 		try {
 			switch (what) {
@@ -128,6 +142,9 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 	return {
 		disposables: [
 			model, view,
+			vscode.workspace.onDidChangeConfiguration(change => {
+				if (change.affectsConfiguration('facade.agentListStyle') || change.affectsConfiguration('facade.groupAgentsByFolder')) { model.refresh(); }
+			}),
 			vscode.window.registerWebviewViewProvider(PANEL_VIEW, view),
 			deps.onDidActivate(run => model.activated(run)),
 			deps.onDidChangeSettings(() => { model.refresh(); launch.settingsChanged(); }),
@@ -136,6 +153,14 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			vscode.workspace.onDidChangeWorkspaceFolders(() => model.foldersChanged()),
 			vscode.commands.registerCommand(COMMANDS.newAgent, () => launch.newAgent()),
 			vscode.commands.registerCommand(COMMANDS.resumeAgent, () => pickers.resumeAgent()),
+			vscode.commands.registerCommand(COMMANDS.newAgentHere, (arg: unknown) => {
+				const here = model.menuLocation(arg);
+				return here && launch.newAgent(here);
+			}),
+			vscode.commands.registerCommand(COMMANDS.resumeAgentHere, (arg: unknown) => {
+				const here = model.menuLocation(arg);
+				return here && pickers.resumeAgent(here);
+			}),
 			vscode.commands.registerCommand(COMMANDS.goToAgent, () => pickers.goToAgent()),
 			vscode.commands.registerCommand(COMMANDS.manageMachines, () => pickers.manageMachines()),
 			vscode.commands.registerCommand(COMMANDS.filter, () => pickFilter(model, { hostMachineId, machineName, refresh: places => locations.refresh(places).catch(error => deps.log.event(`Could not refresh filter locations: ${String(error)}`)) })),
@@ -146,10 +171,19 @@ export function registerPanelUi(deps: FrameworkUiDeps): PanelUi {
 			onAgent(COMMANDS.unpinAgent, run => pickers.setPinned(run, false)),
 			onAgent(COMMANDS.moveUp, run => model.move(run, -1)),
 			onAgent(COMMANDS.moveDown, run => model.move(run, 1)),
+			vscode.commands.registerCommand(COMMANDS.moveProjectUp, onProject(key => model.moveProject(key, -1))),
+			vscode.commands.registerCommand(COMMANDS.moveProjectDown, onProject(key => model.moveProject(key, 1))),
+			vscode.commands.registerCommand(COMMANDS.stopProjectAgents, onProject(key => key === 'pinned' ? undefined : stopProjectAgents(model, key, run => pickers.stopAgent(run)))),
+			vscode.commands.registerCommand(COMMANDS.stopPinnedAgents, onProject(key => key === 'pinned' ? stopProjectAgents(model, key, run => pickers.stopAgent(run)) : undefined)),
 			...registerTestUi(model, view, agents)
 		],
 		shownInThisWorkspace: facts => model.shownInThisWorkspace(facts)
 	};
+}
+
+/** VIEW-44: the group is resolved once at invocation, before any stop changes the list. */
+export async function stopProjectAgents(model: Pick<PanelModel, 'projectMembers'>, key: string, stop: (run: RunId) => Promise<void>): Promise<void> {
+	await Promise.all(model.projectMembers(key).map(stop));
 }
 
 /**

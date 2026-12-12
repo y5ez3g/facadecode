@@ -28,13 +28,15 @@ const textOf = (value: unknown): string => typeof value === 'string' ? value : S
 
 interface Text { readonly id: string; readonly english: string; readonly text: string; readonly file: string }
 
-/** A language's texts, each beside its English: the runtime bundle's (by key) and the manifest's (by package.nls key). */
+/** All text a person reads, including the editor's completion and validation help for facade.json. */
 function textsOf(locale: string): Text[] {
 	const english = readJson(path.join(ROOT, 'l10n', 'bundle.l10n.json'));
 	const englishNls = readJson(path.join(ROOT, 'l10n', 'package.nls.json'));
 	const bundle = readJson(path.join(ROOT, 'l10n', `bundle.l10n.${locale}.json`));
 	const nls = readJson(path.join(ROOT, 'l10n', `package.nls.${locale}.json`));
+	const settings = readJson(path.join(ROOT, 'l10n', `settings.${locale}.json`));
 	return [
+		...Object.entries(settings).map(([key, text]) => ({ id: key, english: key, text: textOf(text), file: `settings.${locale}.json` })),
 		...Object.entries(bundle).map(([key, text]) => ({ id: key, english: textOf(english[key] ?? key), text: textOf(text), file: `bundle.l10n.${locale}.json` })),
 		...Object.entries(nls).map(([key, text]) => ({ id: key, english: textOf(englishNls[key] ?? key), text: textOf(text), file: `package.nls.${locale}.json` }))
 	];
@@ -65,20 +67,20 @@ suite('Localization: every text in every language (DEV-18)', () => {
 
 	test('VIEW-25: the card\'s renamed words are in every bundle under their new English texts, and no bundle keeps an old one', () => {
 		const renamed: readonly (readonly [old: string, now: string])[] = [
-			['Needs permission', 'Action required: check terminal'],
-			['Permission needed', 'Action required: check terminal'],
-			['Approval required', 'Action required: check terminal'],
+			['Needs permission', 'Action required: Check the terminal'],
+			['Permission needed', 'Action required: Check the terminal'],
+			['Approval required', 'Action required: Check the terminal'],
 			['Approval required: {0}', 'Action required: {0}'],
-			['Needs sign-in', 'Action required: check terminal'],
-			['Sign-in needed', 'Action required: check terminal'],
-			['Needs an answer', 'Action required: check terminal'],
-			['Answer needed', 'Action required: check terminal'],
-			['Input required', 'Action required: check terminal'],
+			['Needs sign-in', 'Action required: Check the terminal'],
+			['Sign-in needed', 'Action required: Check the terminal'],
+			['Needs an answer', 'Action required: Check the terminal'],
+			['Answer needed', 'Action required: Check the terminal'],
+			['Input required', 'Action required: Check the terminal'],
 			['Input required: {0}', 'Action required: {0}'],
-			['Action required', 'Action required: check terminal'],
-			['Needs attention', 'Attention required'],
-			['Attention needed', 'Attention required'],
-			['Waiting for you', 'Attention required'],
+			['Action required: check terminal', 'Action required: Check the terminal'],
+			['Needs attention', 'Action required'],
+			['Attention needed', 'Action required'],
+			['Waiting for you', 'Action required'],
 			['Waiting for you: {0}', 'Action required: {0}'],
 			['{0} requires approval', '{0} requires attention'],
 			['{0} requires input', '{0} requires attention'],
@@ -86,8 +88,8 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			['{0}: Facade tools unavailable', '{0} encountered an error'],
 			['Exited with code {0}', 'exit code {0}'],
 			['Process exited · code {0}', 'exit code {0}'],
-			['Terminated by signal {0}', 'stopped by {0}'],
-			['Process terminated · {0}', 'stopped by {0}'],
+			['Terminated by signal {0}', 'stopped by signal {0}'],
+			['Process terminated · {0}', 'stopped by signal {0}'],
 			['Could not confirm that it stopped', 'Facade Code could not confirm whether {0} stopped. Check whether the agent is still running before trying again.'],
 			['Stop unconfirmed · check process', 'Facade Code could not confirm whether {0} stopped. Check whether the agent is still running before trying again.'],
 			['Collaboration off · replace .cmd with CLI in facade.json', 'Error: Facade tools unavailable'],
@@ -103,11 +105,11 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			['Facade Framework tools unavailable · file creation failed', 'Error: Facade tools unavailable'],
 			['Facade tools unavailable', 'Error: Facade tools unavailable'],
 			['Your last input: {0}', 'Last input: {0}'],
-			['Status unavailable · check terminal', 'Status unavailable: check terminal'],
-			['State unavailable · check terminal', 'Status unavailable: check terminal'],
-			['No initial status · check terminal', 'Error: startup timed out'],
-			['No initial state · check terminal', 'Error: startup timed out'],
-			['Startup timed out: check terminal', 'Error: startup timed out'],
+			['Status unavailable · check terminal', 'Status unavailable: Check the terminal'],
+			['State unavailable · check terminal', 'Status unavailable: Check the terminal'],
+			['No initial status · check terminal', 'Error: Startup timed out'],
+			['No initial state · check terminal', 'Error: Startup timed out'],
+			['Startup timed out: check terminal', 'Error: Startup timed out'],
 			['Error · {0}', 'Error: {0}']
 		];
 		const wrong: string[] = [];
@@ -129,11 +131,11 @@ suite('Localization: every text in every language (DEV-18)', () => {
 	test('Resume and Pin use the same session terminology in each language', () => {
 		const sessionWords = {
 			'zh-cn': /会话/, 'zh-tw': /工作階段/, 'pt-br': /sess(?:ão|ões)/i, es: /sesi(?:ó|o)n(?:es)?/i,
-			ru: /бесед/i, de: /Sitzung/, ja: /セッション/, fr: /session/i, ko: /세션/, tr: /oturum/i, pl: /sesj/i,
+			ru: /сеанс/i, de: /Sitzung/, ja: /セッション/, fr: /session/i, ko: /세션/, tr: /oturum/i, pl: /sesj/i,
 		};
 		const ids = new Set([
 			'Saved CLI Sessions',
-			'No agents or saved sessions are available to resume. Start a new agent.',
+			'No agents or saved sessions are available to resume. Use New Agent to start one.',
 			'no saved session was found',
 			'Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.',
 		]);
@@ -158,16 +160,23 @@ suite('Localization: every text in every language (DEV-18)', () => {
 			root = fs.mkdtempSync(path.join(os.tmpdir(), 'facade-l10n-'));
 			write('src/a.ts', CODE);
 			write('src/test/b.ts', 'import * as vscode from \'vscode\';\nvscode.l10n.t("Only a test says this");\n');
-			write('package.json', { displayName: '%displayName%', contributes: { commands: [{ command: 'x', title: '%command.x%' }] } });
+			write('package.json', { displayName: '%displayName%', contributes: { commands: [{ command: 'x', title: '%command.x%' }], jsonValidation: [{ url: './media/settings.schema.json' }] } });
+			write('media/settings.schema.json', { title: 'Settings', markdownEnumDescriptions: ['Use `foo`'], defaultSnippets: [{ label: 'Example', body: { title: 'Keep' } }] });
 			write('l10n/bundle.l10n.json', { 'Hello {0}': 'Hello {0}', 'Bye/a farewell': { message: 'Bye', comment: ['a farewell'] } });
 			write('l10n/package.nls.json', { displayName: 'Facade Extension', 'command.x': 'Do X' });
 			for (const locale of LOCALES) {
 				write(`l10n/bundle.l10n.${locale}.json`, { 'Hello {0}': `[${locale}] {0}`, 'Bye/a farewell': `[${locale}] bye` });
 				write(`l10n/package.nls.${locale}.json`, { displayName: 'Facade Extension', 'command.x': `[${locale}] X` });
+				write(`l10n/settings.${locale}.json`, { Settings: 'Options', 'Use `foo`': 'Use this `foo`', Example: 'Demo' });
 			}
 		});
 
 		teardown(() => fs.rmSync(root, { recursive: true, force: true }));
+
+		test('CMD-14: settings help covers enum text and snippet labels while preserving code and ignoring snippet bodies', () => {
+			fails('l10n/settings.fr.json', json => { json['Use `foo`'] = 'Utiliser `bar`'; }, 'changes the code spans');
+			fails('l10n/settings.de.json', json => { delete json.Example; }, 'missing settings text "Example"');
+		});
 
 		/** Applies one change to the clean fixture and expects the check to fail naming `expected`. */
 		function fails(file: string, change: (json: Json) => void, expected: string): void {
@@ -283,6 +292,12 @@ suite('Localization: the words each language has for Facade Extension\'s things 
 		assert.deepStrictEqual(wrong, []);
 	});
 
+	test('CMD-13, PICK-11: agent list settings and the Auto label retain their translated characters', () => {
+		const wrong = LOCALES.flatMap(locale => textsOf(locale).filter(({ id, text }) =>
+			(id.startsWith('config.agentListStyle') || id === 'Agents in this workspace’s folders and worktrees') && /[?\uFFFD]/u.test(text))).map(shown);
+		assert.deepStrictEqual(wrong, []);
+	});
+
 	test('the product names, CLI, YOLO and the CLIs\' names stay as they are in every language', () => {
 		const wrong = LOCALES.flatMap(locale => textsOf(locale).filter(text => NAMES.some(name => says(text.english, name) && !says(text.text, name)))).map(shown);
 		assert.deepStrictEqual(wrong, []);
@@ -347,14 +362,31 @@ suite('Localization: the words each language has for Facade Extension\'s things 
 		assert.deepStrictEqual(wrong, []);
 	});
 
-	test('the machine label names a Facade home and the sign-in state is each Chinese\'s word for signing in', () => {
-		const namesFacade = new Set(['de', 'ja', 'ko', 'pt-br', 'ru', 'zh-cn', 'zh-tw']);
+	test('PICK-47, PICK-48: machine actions name their buttons, preserve the SSH option and identify the machine', () => {
 		const bundleOf = (locale: string) => readJson(path.join(ROOT, 'l10n', `bundle.l10n.${locale}.json`));
 		for (const locale of LOCALES) {
-			assert.strictEqual(textOf(bundleOf(locale)['This machine']).includes('Facade Code'), namesFacade.has(locale), locale);
+			const bundle = bundleOf(locale);
+			assert.ok(Object.hasOwn(bundle, 'This machine'), locale);
+			assert.doesNotMatch(textOf(bundle['This machine']), /Facade|This machine/i, locale);
+			const prompt = textOf(bundle['Enter an SSH destination (user@host). Use --bidirectional to let the host connect back.']);
+			assert.match(prompt, /user@host/, locale);
+			assert.match(prompt, /--bidirectional/, locale);
+			const key = Object.keys(bundle).find(text => text.startsWith('Remove Connection deletes'));
+			assert.ok(key, locale);
+			const detail = textOf(bundle[key]);
+			const paragraphs = detail.split('\n\n');
+			assert.strictEqual(paragraphs.length, 3, locale);
+			for (const [index, action] of ['Remove Connection', 'Remove Both Connections'].entries()) {
+				assert.ok(paragraphs[index].includes(textOf(bundle[action])), `${locale}: ${detail}`);
+			}
 		}
 		assert.strictEqual(bundleOf('zh-cn')['Sign-in required'], '需要登录');
 		assert.strictEqual(bundleOf('zh-tw')['Sign-in required'], '需要登入');
 		assert.strictEqual(bundleOf('ru')['Unavailable'], 'Недоступно');
+	});
+
+	test('DEV-20: translate Pin, Unpin and Resume in actions and in the help that refers to them', () => {
+		const wrong = LOCALES.flatMap(locale => textsOf(locale).filter(text => /\b(?:Pin|Unpin|Resume)\b/u.test(words(text.text)))).map(shown);
+		assert.deepStrictEqual(wrong, []);
 	});
 });

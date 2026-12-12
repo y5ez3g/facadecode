@@ -8,7 +8,7 @@ import type { MachineLocation } from '../../core/ports';
 import type { FilterRow, PanelModel } from '../model';
 import type { FilterPlace, PanelFilterSetting } from '../order';
 import { agentCountText, inDevin } from '../presentation';
-import { badgeButton, byMachine, locationItem, nativeLook } from './location';
+import { badgeButton, byMachine, locationItem, nativeLook, projectRows } from './location';
 
 type Model = Pick<PanelModel, 'count' | 'currentFilter' | 'defaultFilter' | 'filterRows' | 'setFilter' | 'state' | 'onDidChange'>;
 
@@ -36,7 +36,7 @@ function counted(words: string, count: number, badges: boolean): Pick<Item, 'des
 function countItems(model: Model, badges: boolean): Item[] {
 	return [
 		{ label: vscode.l10n.t("All"), ...counted(vscode.l10n.t("Agents on all reachable machines"), model.count({ kind: 'all' }), badges), does: 'all' },
-		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("Agents in this workspace or pinned here"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
+		{ label: vscode.l10n.t("Auto"), ...counted(vscode.l10n.t("Agents in this workspace’s folders and worktrees"), model.count({ kind: 'workspace' }), badges), does: 'workspace' }
 	];
 }
 
@@ -84,7 +84,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 	// PICK-57: in Devin a row's buttons show only under the pointer, so its counts are words
 	const badges = nativeLook(picker) && !inDevin();
 	picker.title = vscode.l10n.t("Filter Agents");
-	picker.placeholder = vscode.l10n.t("Select which agents to show in the panel");
+	picker.placeholder = vscode.l10n.t("Select All, Auto, or specific folders");
 	picker.canSelectMany = true;
 	picker.matchOnDescription = true;
 	let items: Item[] = [];
@@ -96,8 +96,7 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 		picker.selectedItems = next;
 		setting = false;
 	};
-	const fill = (next: Item[], selectedFilter: PanelFilterSetting) => {
-		const active = picker.activeItems[0]?.does;
+	const fill = (next: Item[], selectedFilter: PanelFilterSetting, active: Item['does']) => {
 		items = next;
 		picker.items = items;
 		select(checkedOf(items, selectedFilter, deps.hostMachineId()));
@@ -140,28 +139,34 @@ export async function pickFilter(model: Model, deps: FilterDeps): Promise<void> 
 		const opening = model.filterRows().map(row => ({ ...row }));
 		const names = new Map(opening.map(({ location }) => [location.machine, deps.machineName(location.machine)]));
 		const counts = countItems(model, badges);
-		const show = (rows: readonly FilterRow[], filter: PanelFilterSetting) => fill([...counts, ...locationItems(rows, host, machine => names.get(machine), badges)], filter);
+		// PICK-6, PICK-13: retain the per-folder snapshot for refresh, but show one check and count per project.
+		const show = (rows: readonly FilterRow[], filter: PanelFilterSetting) => {
+			const same = (location: MachineLocation, place: FilterPlace) => location.machine === place.machine
+				&& (place.machine === host ? isEqualPath(location.path, place.folder) : location.path === place.folder);
+			const project = (place: FilterPlace): FilterPlace => {
+				const main = rows.find(row => same(row.location, place))?.location.mainPath;
+				return main ? { machine: place.machine, folder: main } : place;
+			};
+			const projects = projectRows(rows, host);
+			const active = picker.activeItems[0]?.does;
+			fill([...counts, ...locationItems(projects, host, machine => names.get(machine), badges)],
+				filter.kind === 'locations' ? { ...filter, places: filter.places.map(project) } : filter,
+				isPlace(active) ? project(active) : active);
+		};
 		show(opening, model.currentFilter());
 		const places = opening.map(({ location }) => ({ machine: location.machine, folder: location.path }));
 		void deps.refresh(places).then(() => {
 			if (!open) { return; }
 			const key = (machine: string, path: string) => keyOf({ machine, folder: path });
-			const fresh = new Map(model.filterRows().map(({ location }) => [key(location.machine, location.path), location]));
+			const fresh = new Map(model.filterRows().map(row => [key(row.location.machine, row.location.path), row]));
 			const updated = opening.map(row => {
 				const old = row.location;
-				const next = fresh.get(key(old.machine, old.path));
+				const current = fresh.get(key(old.machine, old.path));
+				const next = current?.location;
 				return next && (next.kind !== old.kind || next.repository !== old.repository || next.mainPath !== old.mainPath)
-					? { ...row, location: next } : row;
+					? { ...row, location: next, rank: current?.rank } : row;
 			});
 			if (updated.every((row, index) => row === opening[index])) { return; }
-			const visible = new Set(updated.map(({ location }) => key(location.machine, location.path)));
-			for (const { location } of [...updated]) {
-				const main = location.kind === 'worktree' && location.mainPath && fresh.get(key(location.machine, location.mainPath));
-				if (main && !visible.has(key(main.machine, main.path))) {
-					updated.push({ location: main, count: 0 });
-					visible.add(key(main.machine, main.path));
-				}
-			}
 			show(updated, filterOf(checked, model.defaultFilter()));
 		});
 	};

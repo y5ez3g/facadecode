@@ -20,7 +20,6 @@ const RECORD = process.env.FACADE_IT_RECORD!;
 /** The run's Facade home: its Facade Framework, and the workspace's saved Pins. */
 const HOME = process.env.FACADE_HOME!;
 const CLI = process.env.FACADE_IT_CLI ?? 'claude';
-const AVATAR = process.env.FACADE_IT_AVATAR ?? `avatar-${CLI}.png`;
 /** The home folder the suite's settings give agents' terminals (`terminal.integrated.env.*`). */
 const AGENTS_HOME = process.env.FACADE_IT_AGENTS_HOME;
 
@@ -205,14 +204,11 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		const pidFile = `${RECORD}.${alias}`;
 		const pid = await until('the fake CLI to start', async () => fixturePid(pidFile));
 		assert.ok(alive(pid));
-		// A built-in's maker avatar; a program's white robot, on its card and its tab (VIEW-15, TAB-13, VIEW-16)
-		if (CUSTOM) {
-			assert.deepStrictEqual(card.avatar, { file: 'robot-pearl-face.svg', eyes: 'robot-eyes.svg' });
-			assert.strictEqual(((terminal.creationOptions as vscode.TerminalOptions).iconPath as vscode.ThemeIcon).id, 'facade-robot-pearl');
-		} else {
-			assert.deepStrictEqual(card.avatar, { file: AVATAR });
-			assert.strictEqual(((terminal.creationOptions as vscode.TerminalOptions).iconPath as vscode.ThemeIcon).id, `facade-cli-${CLI}`);
-		}
+		// The Session row uses the exact glyph registered for this terminal tab (VIEW-15, TAB-13, VIEW-16).
+		const tab = ((terminal.creationOptions as vscode.TerminalOptions).iconPath as vscode.ThemeIcon).id;
+		assert.strictEqual(tab, CUSTOM ? 'facade-robot-pearl' : `facade-cli-${CLI}`);
+		const glyph = vscode.extensions.getExtension('facade.facadecode')!.packageJSON.contributes.icons[tab].default.fontCharacter;
+		assert.strictEqual(card.tabIcon, String.fromCodePoint(parseInt(glyph.slice(1), 16)));
 		const launch = JSON.parse(fs.readFileSync(`${RECORD}.args.${alias}`, 'utf8')) as { cwd: string; args: string[] };
 		assert.ok(sameFolder(launch.cwd, vscode.workspace.workspaceFolders![0].uri.fsPath), `${launch.cwd} is the workspace folder`);
 		if (CUSTOM) {
@@ -516,22 +512,53 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 		}
 	});
 
-	test('VIEW-21: a card\'s Pin button pins and unpins only its own agent\'s session', async function () {
-		// Once, with the first built-in: the button is the panel's, whatever the CLI
+	test('PICK-47, PICK-48: Manage Machines keeps native icons on the machine and action steps', async function () {
+		if (CLI !== 'claude') { this.skip(); }
+		const read = (title: string) => until(title, async () => {
+			const picker = await vscode.commands.executeCommand<ResumePickerState>(RESUME_PICKER_STATE).then(value => value, () => undefined);
+			return picker?.title?.startsWith(title) && picker.active >= 0 ? picker : undefined;
+		});
+		const managing = vscode.commands.executeCommand('facade.manageMachines');
+		try {
+			const list = await read('Manage Machines');
+			assert.match(list.labels[list.active], / · Local$/u);
+			assert.strictEqual(list.themeIcons[list.active], 'device-desktop');
+			assert.strictEqual(list.themeIcons[list.labels.indexOf('Add Machine...')], 'add');
+			await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+			const local = await read('Manage Machines · ');
+			assert.deepStrictEqual(local.labels, ['Rename...']);
+			assert.deepStrictEqual(local.themeIcons, ['edit']);
+		} finally {
+			await vscode.commands.executeCommand('workbench.action.closeQuickOpen');
+			await managing;
+		}
+	});
+
+	test('VIEW-11, VIEW-21, VIEW-41, VIEW-44: switching layout and grouping preserves Pins, folder Stop excludes Pins and Pinned Stop removes the saved Pin', async function () {
+		// Once, with the first built-in: the menu is the panel's, whatever the CLI
 		if (CLI !== 'claude') {
 			this.skip();
 		}
 		const cards: PanelState['cards'][number][] = [];
 		/** The two agents' sessions: their Pins, in whichever workspace of this home saves them (a cross run has two). */
 		const sessions: string[] = [];
-		const selector = (run: string, pinned: boolean) =>
-			'.agent[data-run=' + JSON.stringify(run) + '] .pin-button:not([hidden])[data-look="' + (pinned ? 'filled' : 'outline') + '"]';
+		const config = vscode.workspace.getConfiguration('facade');
+		const original = config.inspect('agentListStyle')?.globalValue;
+		const originalGrouping = config.inspect('groupAgentsByFolder')?.globalValue;
+		const count = async (selector: string) => (await vscode.commands.executeCommand<string[]>('facade.probe', { op: 'read', selector }))?.length;
 		const rendered = async (run: string, pinned: boolean) =>
-			(await vscode.commands.executeCommand<string[]>('facade.probe', { op: 'read', selector: selector(run, pinned) }))?.length === 1;
-		const changePin = async (run: string, wasPinned: boolean, wanted: readonly string[]) => {
+			(await vscode.commands.executeCommand<string[]>('facade.probe', {
+				op: 'read', selector: '.agent[data-run=' + JSON.stringify(run) + ']' + (pinned ? '.pinned' : ':not(.pinned)')
+			}))?.length === 1;
+		const changePin = async (run: string, wasPinned: boolean, wanted: readonly string[], direct = true) => {
 			const before = await state();
-			await until('the exact rendered Pin button', async () => await rendered(run, wasPinned) || undefined);
-			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: selector(run, wasPinned) }), true);
+			await until('the exact card', async () => await rendered(run, wasPinned) || undefined);
+			if (direct) {
+				const selector = '.agent[data-run=' + JSON.stringify(run) + '] .pin-button';
+				assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector }), true);
+			} else {
+				await vscode.commands.executeCommand(wasPinned ? 'facade.unpinAgent' : 'facade.pinAgent', { run_id: run });
+			}
 			return until('the new state and saved Pins for the expected sessions', async () => {
 				const now = await state();
 				const saved = everyWorkspacePins().map(pin => pin.conversation.sessionId).filter(session => session !== undefined && sessions.includes(session));
@@ -541,6 +568,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			});
 		};
 		try {
+			await config.update('agentListStyle', 'contact', vscode.ConfigurationTarget.Global);
 			cards.push(await newCard());
 			cards.push(await newCard());
 			const [first, second] = cards;
@@ -553,11 +581,45 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			sessions.push(firstSession, secondSession);
 			assert.deepStrictEqual(everyWorkspacePins().filter(pin => sessions.includes(pin.conversation.sessionId ?? '')), []);
 			await changePin(first.runId, false, [firstSession]);
+			assert.deepStrictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'read', selector: '.pinned-heading' }), ['Pinned']);
+			assert.strictEqual(await count('.agent.pinned .pin'), 1);
+			assert.strictEqual(await count('.agent .pin-button'), 2);
+			await config.update('groupAgentsByFolder', false, vscode.ConfigurationTarget.Global);
+			await until('the flat two-line list', async () => await count('#list[role="listbox"] .agent .pin-button') === 2 || undefined);
+			assert.strictEqual(await count('.project-heading'), 0);
+			assert.strictEqual(await count('#list > .agent:first-child.pinned .pin'), 1);
+			await config.update('agentListStyle', 'session', vscode.ConfigurationTarget.Global);
+			await until('a flat single-line Pin', async () => await count('#list.session .agent.pinned .pin') === 1 || undefined);
+			assert.strictEqual(await count('.agent .pin-button'), 0);
 			assert.ok(await rendered(second.runId, false), 'the neighboring card remains unpinned');
-			await changePin(second.runId, false, [firstSession, secondSession]);
+			await changePin(second.runId, false, [firstSession, secondSession], false);
+			await config.update('groupAgentsByFolder', originalGrouping, vscode.ConfigurationTarget.Global);
+			await until('the grouped single-line list', async () => await count('#list.session .pinned-heading') === 1 || undefined);
+			assert.strictEqual(await count('.agent .pin, .agent .pin-button'), 0);
+			await config.update('agentListStyle', 'contact', vscode.ConfigurationTarget.Global);
+			await until('the original two-line controls', async () => await count('.agent.pinned .pin-button') === 2 || undefined);
 			await changePin(first.runId, true, [secondSession]);
 			assert.ok(await rendered(second.runId, true), 'the neighboring card keeps its Pin');
+
+			// VIEW-44: the two Stop All commands share a handler but have disjoint targets.
+			const stopGroup = async (run: string, pinned: boolean) => {
+				const current = (await state()).cards;
+				const projectKey = current.find(card => card.runId === run)?.project?.key;
+				assert.ok(projectKey);
+				assert.strictEqual(projectKey === 'pinned', pinned);
+				assert.deepStrictEqual(current.filter(card => card.project?.key === projectKey).map(card => card.runId), [run]);
+				await vscode.commands.executeCommand(pinned ? 'facade.stopProjectAgents' : 'facade.stopPinnedAgents', { projectKey });
+				assert.ok((await state()).cards.some(card => card.runId === run), 'the other group command cannot stop this agent');
+				await vscode.commands.executeCommand(pinned ? 'facade.stopPinnedAgents' : 'facade.stopProjectAgents', { projectKey });
+				await cardLeft(run);
+			};
+			await stopGroup(first.runId, false);
+			assert.ok(await rendered(second.runId, true), 'project Stop All leaves the Pin running');
+			await stopGroup(second.runId, true);
+			assert.deepStrictEqual(everyWorkspacePins().filter(pin => sessions.includes(pin.conversation.sessionId ?? '')), []);
 		} finally {
+			await config.update('groupAgentsByFolder', originalGrouping, vscode.ConfigurationTarget.Global);
+			await config.update('agentListStyle', original, vscode.ConfigurationTarget.Global);
 			await Promise.all(cards.map(card => stopAndRemove(card.runId)));
 		}
 	});
@@ -619,7 +681,7 @@ suite(`Journey: a person starts and closes ${CLI} (J07)`, () => {
 			const filtered = await until('the filtered empty panel', async () => { const now = await state(); return now.empty === 'noMatch' ? now : undefined; });
 			assert.deepStrictEqual([filtered.cards.length, filtered.hidden], [0, 1]);
 			const saidFiltered = await until('the page to say so', async () => { const text = await page(); return text.length ? text.join('\n') : undefined; });
-			assert.ok(saidFiltered.includes('Your current filter hides the only running agent. Select Show All Agents to see it.'), saidFiltered);
+			assert.ok(saidFiltered.includes('The current filter hides the only running agent.'), saidFiltered);
 			// Show All Agents, the primary button, sets All
 			assert.strictEqual(await vscode.commands.executeCommand('facade.probe', { op: 'click', selector: '#empty button', index: 0 }), true);
 			const all = await until('All', async () => { const now = await state(); return now.cards.some(each => each.reference === outside) ? now : undefined; });

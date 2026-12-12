@@ -324,7 +324,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 
 	test('the page loads only bundled resources under an exact CSP, with its words escaped, and no probe flag (VIEW-63, VIEW-64, DEV-8, VIEW-16)', () => {
 		const html = view.webview.html;
-		assert.match(html, /content="default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; script-src 'nonce-[A-Za-z0-9+/=]{24}';"/);
+		assert.match(html, /content="default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; font-src vscode-resource:; script-src 'nonce-[A-Za-z0-9+/=]{24}';"/);
 		// Never all of dist/: the extension's and ptyd's code stay out of the page's reach
 		assert.deepStrictEqual([html.includes('FACADE_PROBE'), (view.webview.options as { localResourceRoots: { path: string }[] }).localResourceRoots.map(root => root.path)], [false, ['/extension/media', '/extension/dist/webview']]);
 		assert.deepStrictEqual([...html.matchAll(/(?:src|href)="webview:([^"]+)"/g)].map(match => match[1]), ['/extension/media/panel.css', '/extension/dist/webview/webview.js']);
@@ -333,16 +333,16 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.match(words, /"resumeAgent":"Resume Agent","showAllAgents":"Show All Agents"/);
 	});
 
-	test('VIEW-6: the empty panel\'s words name the buttons beside them to click - New Agent and Resume Agent, or Show All Agents and New Agent', () => {
+	test('VIEW-6: the empty panel distinguishes an empty workspace from a filter hiding running agents', () => {
 		const html = view.webview.html;
 		const start = html.indexOf('window.FACADE_STRINGS = ') + 'window.FACADE_STRINGS = '.length;
 		const strings = JSON.parse(html.slice(start, html.indexOf('; window.FACADE_LOGOS', start))) as Record<string, unknown>;
 		assert.deepStrictEqual([strings.noRunningAgents, strings.otherAgent], [
 			'No agents are running. Start a new agent or resume a previous session.',
-			'Your current filter hides the only running agent. Select Show All Agents to see it.'
+			'The current filter hides the only running agent.'
 		]);
 		// How many is the page's to fill in
-		assert.match(String(strings.otherAgents), /^Your current filter hides all \S+ running agents\. Select Show All Agents to see them\.$/);
+		assert.match(String(strings.otherAgents), /^The current filter hides all \S+ running agents\.$/);
 	});
 
 	test('the shipped build answers no probe; the integration build has the page shown answer one (DEV-8)', async () => {

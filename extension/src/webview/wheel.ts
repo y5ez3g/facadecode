@@ -222,13 +222,18 @@ export function takeWheel(reducedMotion: () => boolean): void {
 		} else {
 			deltaY = 0;
 		}
-		// Shift turns a vertical scroll horizontal - macOS does so itself - and this list scrolls no further sideways
+		// Shift turns a vertical scroll horizontal - macOS does so itself - leaving the list at its current vertical position
 		if (!isMacintosh && e.shiftKey && !deltaX) {
 			deltaX = deltaY;
 			deltaY = 0;
 		}
 		if (e.altKey) {
 			deltaY *= scrolling.fastSensitivity;
+		}
+		// VIEW-14: a machine-qualified Pinned ID can be wider than the name area even by itself.
+		if (deltaX && e.target instanceof Element) {
+			const marker = e.target.closest('.agent')?.querySelector<HTMLElement>('.name[hidden] + .short-id');
+			if (marker) { marker.scrollLeft -= SCROLL_WHEEL_SENSITIVITY * deltaX; }
 		}
 		if (deltaY) {
 			const future = smooth?.to ?? root().scrollTop;

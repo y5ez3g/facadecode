@@ -129,8 +129,10 @@ export function isConnectionError(error: unknown): boolean {
 
 export function responseTimeout(ms: number, reloadHelps = true): DaemonError {
 	const seconds = Math.max(1, Math.ceil(ms / 1_000));
-	return new ConnectionError(vscode.l10n.t('Facade Code did not respond within {0} seconds', seconds),
-		`Facade Code did not respond within ${seconds} seconds`, reloadHelps);
+	const reason = seconds === 1 ? vscode.l10n.t('Facade Code did not respond within {0} second', seconds)
+		: vscode.l10n.t('Facade Code did not respond within {0} seconds', seconds);
+	return new ConnectionError(reason,
+		`Facade Code did not respond within ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`, reloadHelps);
 }
 
 /**

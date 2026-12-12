@@ -72,58 +72,28 @@ function end(text: string, width: number, measure: (text: string) => number): st
 	return cut(low);
 }
 
-/** A fitting limit decides the text; its measured result decides the space it actually occupies. */
-interface FittedText {
-	readonly text: string;
-	readonly width: number;
-}
-
-function fit(text: string, limit: number, measure: (text: string) => number): FittedText {
-	const fitted = end(text, limit, measure);
-	return { text: fitted, width: Math.min(limit, measure(fitted)) };
-}
-
-/** Paint only the resulting text width. */
-function show(element: HTMLElement, fitted: FittedText): void {
-	element.style.width = `${fitted.width}px`;
-	if (element.textContent !== fitted.text) {
-		element.textContent = fitted.text;
-	}
-}
-
 /**
- * Fit one card's name from its original string, so widening or updating it never truncates an already shortened value: all of
- * `fullName` where the line holds it, else as much as fits, ending in an ellipsis. The full reference after a repeated name takes
- * only what the name leaves, cut at its end, and is not shown where that cannot hold its first character and an ellipsis (VIEW-14).
+ * VIEW-11, VIEW-14: reserve the marker before fitting the name. The Session limit is a maximum, so a short name
+ * leaves the rest of the row to the summary. Always fit the original text, including after a resize or a change of ID.
  */
-export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string): void {
-	// Not laid out - its view hidden - a card keeps what it shows, or its whole name, until it is
-	if (!top.clientWidth) {
-		if (!name.textContent) {
-			name.textContent = fullName;
-		}
+export function fitCardTop(top: HTMLElement, name: HTMLElement, fullName: string, session = false): void {
+	const line = getComputedStyle(top);
+	const width = session
+		? top.parentElement!.getBoundingClientRect().width * Number(line.getPropertyValue('--facade-name-share'))
+		: top.clientWidth;
+	if (!width) {
+		if (!name.textContent) { name.textContent = fullName; }
 		return;
 	}
-	const measureName = measureIn(name);
-	const line = getComputedStyle(top);
-	const gap = parseFloat(line.columnGap) || 0;
-	// The Pin and the buttons sit over the line's end at the card's corner, out of its flow: its padding keeps their room (VIEW-14)
-	let reserved = (parseFloat(line.paddingLeft) || 0) + (parseFloat(line.paddingRight) || 0);
-	const reference = top.querySelector<HTMLElement>(':scope > .short-id');
-	for (const other of top.children) {
-		const style = getComputedStyle(other);
-		if (other !== name && other !== reference && style.position !== 'absolute' && other.getClientRects().length) {
-			reserved += Math.max(other.getBoundingClientRect().width, other.scrollWidth) + (parseFloat(style.marginRight) || 0) + gap;
-		}
-	}
-	const room = Math.floor(top.clientWidth - reserved);
-	const shownName = fullName.replace(/\s+/g, ' ');
-	const fitted = fit(shownName, Math.max(0, Math.min(measureName(shownName), room)), measureName);
-	show(name, fitted);
-	if (reference) {
-		// The name keeps its room; the reference has what is left, which the line cuts at its end (VIEW-14)
-		const text = reference.textContent ?? '';
-		const first = [...graphemes.segment(text)][0]?.segment ?? '';
-		reference.hidden = room - fitted.width - gap < measureIn(reference)(`${first}…`);
+	// Contact reserves its hover buttons with padding. Session's menu takes space only from the summary.
+	const room = Math.floor(width - parseFloat(line.paddingLeft) - parseFloat(line.paddingRight));
+	const marker = top.querySelector<HTMLElement>(':scope > .short-id');
+	const reserved = marker ? measureIn(marker)(marker.textContent ?? '') + parseFloat(line.columnGap) : 0;
+	const measure = measureIn(name);
+	const fitted = end(fullName.replace(/\s+/g, ' '), Math.max(0, room - reserved), measure);
+	name.hidden = !fitted;
+	name.style.width = `${measure(fitted)}px`;
+	if (name.textContent !== fitted) {
+		name.textContent = fitted;
 	}
 }

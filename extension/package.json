@@ -145,6 +145,36 @@
 				"command": "facade.openSettingsFile",
 				"title": "%command.openSettingsFile%",
 				"category": "%command.category%"
+			},
+			{
+				"command": "facade.moveProjectUp",
+				"title": "%command.moveUp%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.moveProjectDown",
+				"title": "%command.moveDown%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.stopProjectAgents",
+				"title": "%command.stopProjectAgents%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.stopPinnedAgents",
+				"title": "%command.stopPinnedAgents%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.newAgentHere",
+				"title": "%command.newAgentHere%",
+				"category": "%command.category%"
+			},
+			{
+				"command": "facade.resumeAgentHere",
+				"title": "%command.resumeAgentHere%",
+				"category": "%command.category%"
 			}
 		],
 		"menus": {
@@ -182,24 +212,69 @@
 			],
 			"webview/context": [
 				{
+					"command": "facade.showAgentDetails",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'agent' && webviewSession",
+					"group": "1_agent@0"
+				},
+				{
+					"command": "facade.pinAgent",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'agent' && webviewPin",
+					"group": "1_agent@1"
+				},
+				{
+					"command": "facade.unpinAgent",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'agent' && webviewUnpin",
+					"group": "1_agent@1"
+				},
+				{
 					"command": "facade.renameAgent",
 					"when": "webviewId == 'facade.agents' && webviewSection == 'agent'",
-					"group": "1_agent@1"
+					"group": "1_agent@2"
+				},
+				{
+					"command": "facade.newAgentHere",
+					"when": "webviewId == 'facade.agents' && (webviewSection == 'agent' || (webviewSection == 'project' && projectKey != 'pinned'))",
+					"group": "2_here@1"
+				},
+				{
+					"command": "facade.resumeAgentHere",
+					"when": "webviewId == 'facade.agents' && (webviewSection == 'agent' || (webviewSection == 'project' && projectKey != 'pinned'))",
+					"group": "2_here@2"
 				},
 				{
 					"command": "facade.moveUp",
 					"when": "webviewId == 'facade.agents' && webviewSection == 'agent' && webviewMoveUp",
-					"group": "2_move@1"
+					"group": "3_move@1"
 				},
 				{
 					"command": "facade.moveDown",
 					"when": "webviewId == 'facade.agents' && webviewSection == 'agent' && webviewMoveDown",
-					"group": "2_move@2"
+					"group": "3_move@2"
 				},
 				{
 					"command": "facade.stopAgent",
 					"when": "webviewId == 'facade.agents' && webviewSection == 'agent'",
-					"group": "3_stop@1"
+					"group": "4_stop@1"
+				},
+				{
+					"command": "facade.moveProjectUp",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'project' && webviewMoveUp",
+					"group": "3_move@1"
+				},
+				{
+					"command": "facade.moveProjectDown",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'project' && webviewMoveDown",
+					"group": "3_move@2"
+				},
+				{
+					"command": "facade.stopProjectAgents",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'project' && projectKey != 'pinned'",
+					"group": "4_stop@1"
+				},
+				{
+					"command": "facade.stopPinnedAgents",
+					"when": "webviewId == 'facade.agents' && webviewSection == 'project' && projectKey == 'pinned'",
+					"group": "4_stop@1"
 				}
 			],
 			"commandPalette": [
@@ -257,6 +332,30 @@
 				},
 				{
 					"command": "facade.openSettingsFile",
+					"when": "false"
+				},
+				{
+					"command": "facade.moveProjectUp",
+					"when": "false"
+				},
+				{
+					"command": "facade.moveProjectDown",
+					"when": "false"
+				},
+				{
+					"command": "facade.stopProjectAgents",
+					"when": "false"
+				},
+				{
+					"command": "facade.stopPinnedAgents",
+					"when": "false"
+				},
+				{
+					"command": "facade.newAgentHere",
+					"when": "false"
+				},
+				{
+					"command": "facade.resumeAgentHere",
 					"when": "false"
 				}
 			]
@@ -508,6 +607,22 @@
 						"pattern": "^$|^(~[\\\\/]|/|[A-Za-z]:[\\\\/]|\\\\\\\\)",
 						"patternErrorMessage": "%config.home.pattern%",
 						"markdownDescription": "%config.home%"
+					},
+					"facade.agentListStyle": {
+						"type": "string",
+						"scope": "window",
+						"order": 2,
+						"default": "session",
+						"enum": ["session", "contact"],
+						"enumItemLabels": ["%config.agentListStyle.session%", "%config.agentListStyle.contact%"],
+						"description": "%config.agentListStyle%"
+					},
+					"facade.groupAgentsByFolder": {
+						"type": "boolean",
+						"scope": "window",
+						"order": 3,
+						"default": true,
+						"description": "%config.groupAgentsByFolder%"
 					},
 					"facade.stopAgentsOnWindowClose": {
 						"type": "string",

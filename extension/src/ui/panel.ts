@@ -341,9 +341,9 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			showAllAgents: vscode.l10n.t("Show All Agents"),
 			// The empty panel, for why it is empty (VIEW-6)
 			noRunningAgents: vscode.l10n.t("No agents are running. Start a new agent or resume a previous session."),
-			otherAgent: vscode.l10n.t("Your current filter hides the only running agent. Select Show All Agents to see it."),
+			otherAgent: vscode.l10n.t("The current filter hides the only running agent."),
 			// {0} is how many running agents the filter hides, 2 or more
-			otherAgents: vscode.l10n.t("Your current filter hides all {0} running agents. Select Show All Agents to see them."),
+			otherAgents: vscode.l10n.t("The current filter hides all {0} running agents."),
 			// When an agent started, in its details (VIEW-36). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
 			started: vscode.l10n.t("Started {0}"),
 			// What a screen reader hears before each line of a card's details and in its description (VIEW-37, VIEW-39)
@@ -374,7 +374,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 <html lang="${escapeAttribute(vscode.env.language)}" data-vscode-context='{"preventDefaultContextMenuItems":true}'>
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${styles}">
 </head>

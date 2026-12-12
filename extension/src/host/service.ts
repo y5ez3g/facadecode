@@ -42,9 +42,9 @@ interface StartupWords {
 function wordsOf(err: unknown): StartupWords {
 	for (let cause = err; cause instanceof Error; cause = cause.cause) {
 		if (cause instanceof WorkspaceUriError) {
-			const reason = cause.changed ? vscode.l10n.t('the saved workspace information changed while Facade Code was opening this workspace')
+			const reason = cause.changed ? vscode.l10n.t('the saved workspace information changed while this workspace was opening')
 				: vscode.l10n.t('the saved workspace information is invalid');
-			return { text: vscode.l10n.t('Facade Code could not start: {0}. Open the Facade Code log for details.', reason), actions: ['showLog'] };
+			return { text: vscode.l10n.t('Facade Code could not start: {0}. Select Show Log for details.', reason), actions: ['showLog'] };
 		}
 	}
 	if (err instanceof ActivationError) {
@@ -53,21 +53,21 @@ function wordsOf(err: unknown): StartupWords {
 	const failure = startupFailureOf(err);
 	switch (failure.kind) {
 		case 'windowsSecurity':
-			return { text: vscode.l10n.t("Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it."), actions: ['learnMore'] };
+			return { text: vscode.l10n.t("Windows Security blocked Facade Code from starting. Select Learn More for troubleshooting steps."), actions: ['learnMore'] };
 		case 'version':
-			return { text: vscode.l10n.t("Facade Code cannot connect to its background service because their versions are incompatible. Please update the Facade Code extension, then reload the window."), actions: [] };
+			return { text: vscode.l10n.t("Facade Code cannot connect to this version of its background service. Update the Facade Code extension, then reload the window."), actions: [] };
 		case 'missing':
-			return { text: vscode.l10n.t("Facade Code is missing a required program. Please reinstall the Facade Code extension."), actions: [] };
+			return { text: vscode.l10n.t("Facade Code is missing a required program. Reinstall the Facade Code extension."), actions: [] };
 		case 'notFolder':
-			return { text: vscode.l10n.t('Facade Code cannot start because "{0}" is not a folder. Please move the item at this path to another location, then reload the window.', failure.folder), actions: [] };
+			return { text: vscode.l10n.t('Facade Code cannot start because "{0}" is not a folder. Move the item to another location, then reload the window.', failure.folder), actions: [] };
 		case 'symbolicLink':
-			return { text: vscode.l10n.t('Facade Code cannot start because "{0}" is a symbolic link. Please move the link to another location, then reload the window.', failure.folder), actions: [] };
+			return { text: vscode.l10n.t('Facade Code cannot start because "{0}" is a symbolic link. Move the link to another location, then reload the window.', failure.folder), actions: [] };
 		case 'otherUser':
-			return { text: vscode.l10n.t("Facade Code cannot start because the temporary folder \"{0}\" belongs to another user account. Please change the folder’s owner to the account you use to run VS Code, then reload the window.", failure.folder), actions: [] };
+			return { text: vscode.l10n.t("Facade Code cannot start because the temporary folder \"{0}\" belongs to another account. Ask your administrator to verify the folder’s ownership for your VS Code account, then reload the window.", failure.folder), actions: [] };
 		case 'other':
 			// {0} is the innermost reason, without the step that failed. Facade Framework's program itself not run: its name (EXT-12)
 			return {
-				text: vscode.l10n.t("Facade Code could not start: {0}. Open the Facade Code log for details.", failure.reason),
+				text: vscode.l10n.t("Facade Code could not start: {0}. Select Show Log for details.", failure.reason),
 				actions: failure.reloadHelps ? ['reload', 'showLog'] : ['showLog']
 			};
 	}
