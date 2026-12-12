@@ -93,8 +93,8 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 		const unavailable = 'Some CLI programs or saved sign-ins may be unavailable.';
 		const said: Record<string, string[]> = {
 			signed_out: [
-				`Facade Framework on gpu started while the Windows account running it was not signed in to the desktop. ${unavailable}`,
-				'Please sign in to the Windows desktop on gpu using the account running Facade Framework. After the running agents on gpu end, Facade Framework will try to use the desktop session on its next start.'
+				`The Windows account running Facade Framework on gpu was signed out of the desktop at startup. ${unavailable}`,
+				'Sign in to the Windows desktop on gpu with the account that runs Facade Framework. After all agents on gpu stop, Facade Framework will try to use the desktop session the next time it starts.'
 			],
 			task_failed: [
 				`Facade Framework on gpu could not start in the Windows desktop session. ${unavailable}`,
@@ -277,7 +277,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 			nativePins.fire({ run: RUN, pinned: true });
 			assert.ok(!pinned());
 			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, false]]);
-			assert.deepStrictEqual(errors.splice(0), ['Facade Code could not pin Fixture: the disk is full. Please resolve the issue and try again.']);
+			assert.deepStrictEqual(errors.splice(0), ['Facade Code could not pin Fixture: the disk is full. Fix the reported problem and try again.']);
 
 			// An Unpin that cannot be saved keeps the Pin - by the tab's native unpin, its mark put back; by a close of the tab showing
 			// its mark, the tab opened again pinned - and the person is told
@@ -291,7 +291,7 @@ suite('Facade Framework agents: Pins and native tab pins (AGENT-17)', () => {
 			markedCloses.fire(RUN);
 			assert.ok(pinned());
 			assert.deepStrictEqual(effects.splice(0), [['mark', RUN, true], ['reveal', RUN]]);
-			assert.deepStrictEqual(errors, ['Facade Code could not unpin Fixture: the disk is full. Please resolve the issue and try again.', 'Facade Code could not unpin Fixture: the disk is full. Please resolve the issue and try again.']);
+			assert.deepStrictEqual(errors, ['Facade Code could not unpin Fixture: the disk is full. Fix the reported problem and try again.', 'Facade Code could not unpin Fixture: the disk is full. Fix the reported problem and try again.']);
 		} finally {
 			agents.dispose();
 		}
