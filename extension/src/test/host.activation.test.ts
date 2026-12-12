@@ -241,7 +241,7 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		try {
 			assert.ok(isWindowIdentity(await window.command(WINDOW_IDENTITY_COMMAND, session), session));
 			assert.strictEqual(process.env.FACADE_HOME, local);
-			assert.deepStrictEqual(informed, [{ text: 'The "facade.home" setting has changed. Select Reload Window to apply it.', items: ['Reload Window'] }]);
+			assert.deepStrictEqual(informed, [{ text: 'The "facade.home" setting changed. Select Reload Window to apply the change.', items: ['Reload Window'] }]);
 			notify();
 			assert.strictEqual(informed.length, 1);
 			watcher.emit('error', new Error('Watch closed'));
@@ -277,7 +277,7 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		await vscode.commands.executeCommand('facade.newAgent');
 		await vscode.commands.executeCommand('facade.resumeAgent');
 		// The innermost reason alone, and the whole chain in the log (WIN-15)
-		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Facade Code could not start: The terminals did not start. Open the Facade Code log for details.', items: ['Show Log'] }));
+		assert.deepStrictEqual(shown, Array(3).fill({ text: 'Facade Code could not start: The terminals did not start. Select Show Log for details.', items: ['Show Log'] }));
 		assert.deepStrictEqual(logged, ['Facade Extension could not start: Could not set up the terminals. <- The terminals did not start.']);
 	});
 
@@ -300,7 +300,7 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 			choose = 'Learn More';
 			service.sayActivationFailed({ subscriptions: [] } as never, new Error('spawn facade.exe UNKNOWN'), log);
 			await new Promise(resolve => setImmediate(resolve));
-			assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More to see why this can happen and how to resolve it.', items: ['Learn More'] }]);
+			assert.deepStrictEqual(shown, [{ text: 'Windows Security blocked Facade Code from starting. Select Learn More for troubleshooting steps.', items: ['Learn More'] }]);
 			// The panel's Learn More links the page the notification's Learn More opens (VIEW-8)
 			assert.deepStrictEqual([...panel.webview.html.matchAll(/href="([^"]*)"/g)].map(link => link[1]), urls);
 			return urls;
@@ -384,7 +384,7 @@ suite('A window whose Facade Extension cannot start says what helps (WIN-32, WIN
 		home = '~/facade';
 		change('facade.home');
 		await new Promise(resolve => setImmediate(resolve));
-		assert.deepStrictEqual(informed, [{ text: 'The "facade.home" setting has changed. Select Reload Window to apply it.', items: ['Reload Window'] }]);
+		assert.deepStrictEqual(informed, [{ text: 'The "facade.home" setting changed. Select Reload Window to apply the change.', items: ['Reload Window'] }]);
 	});
 
 	test('in a remote window, Open Settings opens the Remote tab of the editor\'s Settings, where Facade Extension\'s machine settings are; in a local window, the User tab (WIN-6)', async () => {

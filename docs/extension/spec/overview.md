@@ -165,7 +165,7 @@ These are all the notifications the extension shows:
 | A Pin's saved session is gone: `Facade Code unpinned {0} because its saved session is no longer available. Start a new agent.` | Information | - | [AGENT-29](workspace-agents.md) |
 | Facade Framework could not start, or the Windows Security block | Error | `Reload Window` where a reload helps, `Show Log`, `Open Settings`, `Learn More`, as the failure needs | [WIN-15 to WIN-17](window.md) |
 | Agent updates stopped: `Facade Code stopped receiving agent updates: {0}. Open Output and select Facade Code for details.` | Error | - | [WIN-20](window.md) |
-| The Facade home changed: `The "facade.home" setting has changed. Select Reload Window to apply it.` | Information | `Reload Window` | [WIN-8](window.md) |
+| The Facade home changed: `The "facade.home" setting changed. Select Reload Window to apply the change.` | Information | `Reload Window` | [WIN-8](window.md) |
 | The first incompatible upgrade from 0.1.5 introduces the Rust engine once per Facade home. | Information | `Learn More` | [WIN-29](window.md) |
 | Install 'facade' Command in PATH failed | Error | - | [TAB-42](terminals.md) |
 
@@ -195,15 +195,15 @@ Dismissing it changes no agent and no operation.
 The extension's activity-bar container, its view, its Output log, its command category and its settings section are
 all `Facade Code`. Its store listing is `Facade Code: Your Modern Agent Panel`, described as `Run Claude Code, Codex,
 and other coding agents in terminals alongside your files.` The Window Component is `Facade Code Window Component`,
-described as `Required by the Facade Code extension to manage agent terminals.` A command has the same title in the
+described as `Facade Code uses this component to manage agent terminals.` A command has the same title in the
 Command Palette, the menus, the buttons and the settings that name it ([CMD-1](interfaces/commands.md)).
 
 Commands, titles and buttons are in Title Case; a command or row that asks for another choice ends with `...`.
 Sentences, states and placeholders are in sentence case. Sentences in notifications end with a period; placeholders
 and input problems do not. One item takes the singular.
 
-The words are neutral and never personified (EXT-22). A state or need says `required`: `Attention required`,
-`Action required`, `Sign-in required`. So Facade Framework's `waiting_for_you` is `Attention required` on a card,
+The words are neutral and never personified (EXT-22). A state or need says `required`: `Action required`,
+`Action required`, `Sign-in required`. So Facade Framework's `waiting_for_you` is `Action required` on a card,
 its second line says `Action required: {0}`, the badge's tooltip says `1 agent requires attention`, and nothing says
 "Waiting for you" or "needs you". A 🔔 result's summary says a state or a completed event, such as
 `{0} requires attention` or `{0} stopped`, never what an agent "waits for". The words claim only what is known:
@@ -213,7 +213,7 @@ input that was sent is never "read", a CLI that has only gone quiet is never "do
 The English uses the serial comma (a, b, and c) and gives its hints as direct imperatives. A Quick Pick's placeholder
 says what choosing does, as in `Select a CLI to start an agent`, or why there is nothing to
 choose. An Input Box has no prompt: its words are its placeholder, which shows while the box is empty. A short
-status may drop its article, as in `Status unavailable: check terminal`. No text says I or we, and none uses a
+status may drop its article, as in `Status unavailable: Check the terminal`. No text says I or we, and none uses a
 contraction.
 
 An operation failure starts with `Facade Code could not {action} {target}: {reason}.` A second sentence tells the person how to continue.
@@ -377,7 +377,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 - You close a window after starting two agents. By default, the window stops both agents and their descendants. With Keep all agents running selected, both continue.
 - You open a Remote-SSH window on `devbox`. The panel shows `devbox`'s agents, and New Agent starts its CLIs there.
 - An agent finishes its turn while you look at another tab. No notification appears: its card says Done.
-- You pin an agent and the disk is full. You see `Facade Code could not pin Ada: the disk is full. Please resolve the issue and try again.`, and no Retry.
+- You pin an agent and the disk is full. You see `Facade Code could not pin Ada: the disk is full. Fix the reported problem and try again.`, and no Retry.
 - You stop an agent that worked in a worktree. The worktree and its branch stay; remove them with Git when you are
   done.
 - You add `Claude · work` with another provider's address. New Agent lists `Claude · work` beside `Claude Code`, and
@@ -443,7 +443,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 | EXT-19 | THE extension MUST NOT serve MCP tools, AND MUST NOT send or show messages between agents. | `extension/src/host/framework/connection.ts` `connectFramework`: a Daemon API client alone | `extension/scripts/package.test.mjs` `the workspace host, UI host and page bundle no retired execution engine` | implemented |
 | EXT-20 | THE extension MUST NOT contribute a setting for a CLI, model, provider or key, add an argument to a CLI or write into a CLI's configuration. | `extension/package.json` `contributes.configuration` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
 | EXT-21 | THE extension MUST NOT send data off the machine but through Facade Framework, AND MUST NOT collect telemetry; IT MAY open a Learn More page of facadecode.com in the browser WHEN the person chooses it, in the language of the extension's words: the editor's where the extension carries a translation into it, and English otherwise. | `extension/src/host/service.ts` `WINDOWS_SECURITY_PAGE`; `extension/src/host/implementation.ts` `UPGRADE_PAGE`; `extension/src/host/notify.ts` `sitePage` | `extension/src/test/host.activation.test.ts` `a Windows block points Learn More to facadecode.com's Windows Security page…` | implemented |
-| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Attention required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires attention`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
+| EXT-22 | THE words a person sees MUST be neutral AND MUST NOT personify an agent or the product: a state or need MUST say `required` (`Action required`, `Action required`, `Sign-in required`), never "Waiting for you" or "needs you", AND a 🔔 result's summary MUST say a state or a completed event (`{0} requires attention`, `{0} stopped`), never what an agent "waits for"; THE words MUST NOT call input that was sent "read", a CLI that is only quiet "done" or a lost connection "exited", AND MUST distinguish invalid file contents from a file system error; THE English MUST use the serial comma and direct imperative hints, MAY drop a short status's article, MUST NOT use the first person or a contraction, AND SHOULD use the shortest words that say it. | `extension/l10n/bundle.l10n.json`; `extension/l10n/package.nls.json`; `extension/src/ui/cardView.ts` `cardWords` | `extension/src/test/cardView.test.ts` `…what it requires says Action required and its CLI's words, else check terminal, whatever the kind of wait…`, `…a Facade result is worded from what Facade Framework's record says it reports, never from its text…`; the rest: none | implemented |
 
 ### Invariants
 
