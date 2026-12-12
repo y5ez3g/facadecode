@@ -6,6 +6,7 @@ import * as esbuild from 'esbuild';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { packageReadme } from './readme.mjs';
+import { LOCALES, mapSettingsHelp } from './l10n.mjs';
 
 const root = path.join(import.meta.dirname, '..');
 const stage = path.join(root, 'build', 'extension');
@@ -27,6 +28,10 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'ut
 delete manifest.scripts;
 delete manifest.devDependencies;
 delete manifest.dependencies;
+// CMD-14, DEV-18: the editor resolves the schema before activation, in the language of the manifest.
+const validation = manifest.contributes.jsonValidation[0];
+const schemaPath = validation.url;
+validation.url = '%settings.schemaPath%';
 fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(manifest, undefined, '\t')}\n`);
 const windowManifest = JSON.parse(fs.readFileSync(path.join(root, 'window', 'package.json'), 'utf8'));
 // Installed with it through its extension pack, never as a dependency that blocks activation in a remote window (DEV-11)
@@ -39,6 +44,7 @@ if (!windowManifest.extensionPack?.includes(`${manifest.publisher}.${manifest.na
 }
 fs.writeFileSync(path.join(windowStage, 'package.json'), `${JSON.stringify(windowManifest, undefined, '\t')}\n`);
 for (const file of fs.readdirSync(path.join(root, 'l10n'))) {
+	if (file.startsWith('settings.')) { continue; }
 	fs.copyFileSync(path.join(root, 'l10n', file), file.startsWith('package.nls') ? path.join(stage, file) : path.join(stage, 'l10n', file));
 	fs.copyFileSync(path.join(root, 'l10n', file), file.startsWith('package.nls') ? path.join(windowStage, file) : path.join(windowStage, 'l10n', file));
 }
@@ -55,6 +61,24 @@ fs.copyFileSync(path.join(root, 'CHANGELOG.md'), path.join(stage, 'CHANGELOG.md'
 fs.copyFileSync(path.join(root, 'window', 'README.md'), path.join(windowStage, 'README.md'));
 fs.copyFileSync(path.join(root, 'media', 'icon.png'), path.join(windowStage, 'media', 'icon.png'));
 fs.cpSync(path.join(root, 'media'), path.join(stage, 'media'), { recursive: true, filter: source => path.basename(source) !== '.DS_Store' });
+
+const schema = JSON.parse(fs.readFileSync(path.join(root, schemaPath), 'utf8'));
+for (const locale of ['', ...LOCALES]) {
+	const suffix = locale ? `.${locale}` : '';
+	const url = schemaPath.replace(/\.json$/, `${suffix}.json`);
+	const nls = path.join(stage, `package.nls${suffix}.json`);
+	const catalog = JSON.parse(fs.readFileSync(nls, 'utf8'));
+	catalog['settings.schemaPath'] = url;
+	fs.writeFileSync(nls, `${JSON.stringify(catalog, null, '\t')}\n`);
+	if (locale) {
+		const translations = JSON.parse(fs.readFileSync(path.join(root, 'l10n', `settings${suffix}.json`), 'utf8'));
+		const translated = mapSettingsHelp(schema, text => {
+			if (!translations[text]) { throw new Error(`Missing ${locale} settings help for ${text}`); }
+			return translations[text];
+		});
+		fs.writeFileSync(path.join(stage, url), `${JSON.stringify(translated, null, '\t')}\n`);
+	}
+}
 
 // jsonc-parser's ES modules: its `main`, a UMD wrapper, requires its parts at run time, which a bundle leaves out
 const common = { bundle: true, sourcemap: !production, minify: production, minifySyntax: true, logLevel: 'info', define: { FACADE_TEST_MODE: 'false' },
