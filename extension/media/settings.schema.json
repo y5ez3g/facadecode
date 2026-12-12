@@ -46,7 +46,7 @@
 			"additionalProperties": { "$ref": "#/definitions/added" },
 			"defaultSnippets": [
 				{
-					"label": "Claude Code on another API",
+					"label": "Claude Code with a custom API endpoint",
 					"body": {
 						"${1:Claude Code · my-model}": {
 							"type": "claude",
@@ -67,7 +67,7 @@
 					"body": { "${1:Codex · work}": { "type": "codex", "args": ["--profile", "${2:work}"] } }
 				},
 				{
-					"label": "Another program",
+					"label": "Custom program",
 					"body": { "${1:my-cli}": { "type": "custom", "program": "${2:my-cli}", "args": [] } }
 				}
 			]
@@ -77,7 +77,7 @@
 		"program": {
 			"type": "string",
 			"pattern": "\\S",
-			"markdownDescription": "The executable to run. Use a name on PATH, an absolute path, `~/...`, or a path relative to the agent's working folder. Put arguments in `args`. Built-in CLI types use their default executable if none is specified; `custom` entries must specify one."
+			"markdownDescription": "The executable to run. Use a name on PATH, an absolute path, `~/...`, or a path relative to the agent’s working folder. Put arguments in `args`. Built-in CLI types use their default executable if you omit this setting. For `custom` entries, this setting is required."
 		},
 		"legacyCommand": {
 			"allOf": [{ "$ref": "#/definitions/program" }],
@@ -108,23 +108,23 @@
 		"enabled": {
 			"type": "boolean",
 			"default": true,
-			"markdownDescription": "When `false`, this CLI is hidden from New Agent and cannot be started, resumed, or restored. Agents already running keep running. The default is `true`."
+			"markdownDescription": "When `false`, this CLI is hidden from New Agent and cannot be started, resumed, or restored. Running agents are unaffected. The default is `true`."
 		},
 		"icon": {
 			"enum": ["claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli", "qoder", "omp", "copilot", "facade-red", "facade-orange", "facade-amber", "facade-lime", "facade-green", "facade-teal", "facade-sky", "facade-blue", "facade-violet", "facade-pink", "facade-aurora", "facade-sunset", "facade-ocean", "facade-orchid", "facade-pearl", "facade-graphite"],
 			"markdownEnumDescriptions": [
-				"Claude Code's own icon.",
-				"Codex's own icon.",
-				"Antigravity's own icon.",
-				"Muse Code's own icon.",
-				"OpenCode's own icon.",
-				"Pi's own icon.",
-				"Devin's own icon.",
-				"Grok Build's own icon.",
-				"Kiro's own icon.",
-				"Qoder's own icon.",
-				"Oh My Pi's own icon.",
-				"GitHub Copilot CLI's own icon.",
+				"Claude Code icon.",
+				"Codex icon.",
+				"Antigravity icon.",
+				"Muse Code icon.",
+				"OpenCode icon.",
+				"Pi icon.",
+				"Devin icon.",
+				"Grok Build icon.",
+				"Kiro icon.",
+				"Qoder icon.",
+				"Oh My Pi icon.",
+				"GitHub Copilot CLI icon.",
 				"Robot: light red to red.",
 				"Robot: light orange to deep orange.",
 				"Robot: pale yellow to amber.",
@@ -351,7 +351,7 @@
 						"Runs Qoder with Facade Framework integration, using this entry's name and settings.",
 						"Runs Oh My Pi with Facade Framework integration, using this entry's name and settings.",
 						"Runs GitHub Copilot CLI with Facade Framework integration, using this entry's name and settings.",
-						"Runs a custom program in a terminal without Facade Framework tools, agent messages, CLI state detection, model or effort settings, or Resume. Pin the agent to start the program again when the workspace reopens."
+						"Runs a custom program in a terminal. Facade Framework tools, agent messages, CLI state detection, model and effort settings, and Resume are unavailable. Pin the agent to start the program again when the workspace reopens."
 					],
 					"markdownDescription": "The CLI this entry runs."
 				}

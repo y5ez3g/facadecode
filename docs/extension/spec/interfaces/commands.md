@@ -15,7 +15,7 @@ flowchart LR
     TB["view title bar"] --> NA["New Agent..."]
     TB --> RA["Resume Agent..."]
     TB --> FA["Filter Agents..."]
-    MM["… menu"] --> IC["Install 'facade' Command in PATH"]
+    MM["… menu"] --> IC["Install 'facade' Command in PATH..."]
     MM --> MA["Manage Machines..."]
     MM --> OS["Open Settings"]
     CM["card menu"] --> AG["Rename Agent..., Move Up,<br/>Move Down, Stop Agent"]
@@ -32,13 +32,13 @@ flowchart LR
    the Settings page.
 2. **CMD-2** The view's title bar shows Filter Agents..., Resume Agent... and New Agent..., in that order, as icons.
    All three appear together once Facade Framework is ready; while the window starts, none of them shows.
-3. **CMD-3** The view's `…` menu holds Install 'facade' Command in PATH while it is offered, then Manage Machines...
+3. **CMD-3** The view's `…` menu holds Install 'facade' Command in PATH... while it is offered, then Manage Machines...
    once Facade Framework is ready, then, after a line, Open Settings, always.
 4. **CMD-4** The single-line list menu starts with Show Agent Details. Both card styles offer Pin or Unpin where available,
    then Rename Agent... Together these form the first group. The next group holds New Agent Here... and
    Resume Agent Here... (PICK-58, PICK-59), followed by available moves and a separate Stop Agent.
-   Folder headings start with the two Here commands, then available moves and Stop All. Pinned offers only
-   Stop All. Menu commands require the originating card's `run_id` or heading's `projectKey` (VIEW-44).
+   Folder headings start with the two Here commands, then available moves and Stop All in This Group. Pinned offers only
+   Stop and Unpin All. Menu commands require the originating card's `run_id` or heading's `projectKey` (VIEW-44).
 5. **CMD-5** The Command Palette offers each command under the condition the table below gives. It never offers
    Edit in facade.json, the Here commands or the folder heading commands.
 6. **CMD-6** Until Facade Framework is ready, only Open Settings is offered. In a window whose
@@ -72,7 +72,7 @@ flowchart LR
     in either style (VIEW-41). There is no setting for CLIs, models, waits, tools or worktrees.
 14. **CMD-14** The extension gives every file named `facade.json` the schema `media/settings.schema.json`, which
     checks the file as Facade Framework reads it ([settings](../../../framework/spec/interfaces/settings.md)) while
-    it is typed: VS Code's editing help, aligned with Facade Framework's rules, which alone decide.
+    it is typed. The editor uses the schema for its language, falling back to English. Only descriptions, completion labels and validation messages are localized. All languages share the same keys, defaults, validation rules and snippet bodies.
 
 **Commands that are no person's**
 
@@ -99,14 +99,15 @@ flowchart LR
 | Move Up | `facade.moveUp` | - | - | Menu, where it can move up | The selected card can move up | [VIEW-42](../panel.md) |
 | Move Down | `facade.moveDown` | - | - | Menu, where it can move down | The selected card can move down | [VIEW-42](../panel.md) |
 | Manage Machines... | `facade.manageMachines` | - | Ready | - | Ready | [PICK-47](../pickers.md) |
-| Install 'facade' Command in PATH | `facade.installCommand` | - | While offered | - | While offered | [TAB-42](../terminals.md) |
+| Install 'facade' Command in PATH... | `facade.installCommand` | - | While offered | - | While offered | [TAB-42](../terminals.md) |
 | Open Settings | `facade.openSettings` | - | Always | - | Always | CMD-10 |
 | Edit in facade.json | `facade.openSettingsFile` | - | - | - | Never | CMD-11 |
 | Move Up | `facade.moveProjectUp` | - | - | Folder heading with a preceding group | Never | [VIEW-42](../panel.md) |
 | Move Down | `facade.moveProjectDown` | - | - | Folder heading with a following group | Never | [VIEW-42](../panel.md) |
 | New Agent Here... | `facade.newAgentHere` | - | - | Card or folder heading | Never | [PICK-58](../pickers.md) |
 | Resume Agent Here... | `facade.resumeAgentHere` | - | - | Card or folder heading | Never | [PICK-59](../pickers.md) |
-| Stop All | `facade.stopProjectAgents` | - | - | Folder or Pinned heading | Never | [VIEW-44](../panel.md) |
+| Stop All in This Group | `facade.stopProjectAgents` | - | - | Folder heading | Never | [VIEW-44](../panel.md) |
+| Stop and Unpin All | `facade.stopPinnedAgents` | - | - | Pinned heading | Never | [VIEW-44](../panel.md) |
 
 The same actions have other ways in, which do not run these commands but do what they do:
 
@@ -125,11 +126,11 @@ Each menu groups its items as the editor draws groups, with a line between group
 | Menu | Groups, in order |
 | --- | --- |
 | Title bar | Filter Agents..., Resume Agent..., New Agent... |
-| `…` | Install 'facade' Command in PATH, Manage Machines...; then Open Settings |
+| `…` | Install 'facade' Command in PATH..., Manage Machines...; then Open Settings |
 | Single-line list | Show Agent Details, Pin Agent or Unpin Agent when applicable, Rename Agent..., then the two Here commands, available moves and Stop Agent |
 | Two-line cards | Pin Agent or Unpin Agent when applicable, Rename Agent..., then the two Here commands, available moves and Stop Agent |
-| Folder heading | New Agent Here..., Resume Agent Here..., available moves, then Stop All |
-| Pinned heading | Stop All |
+| Folder heading | New Agent Here..., Resume Agent Here..., available moves, then Stop All in This Group |
+| Pinned heading | Stop and Unpin All |
 
 ### Targets
 
@@ -179,9 +180,9 @@ file of its own, not even an empty `{}`. The file opens as a kept tab, not a pre
 
 | Failure | Sentence |
 | --- | --- |
-| Facade Framework cannot be asked | `Facade Code could not open facade.json: {0}. Please resolve the issue and try again.` A more specific recovery instruction from Framework takes precedence. |
+| Facade Framework cannot be asked | `Facade Code could not open facade.json: {0}. Fix the reported problem and try again.` A more specific recovery instruction from Framework takes precedence. |
 | Its status names no absolute path | `Facade Code could not find the path to facade.json. Open the file manually from your Facade Code data folder.` |
-| Its list of CLIs fails, or the editor cannot open the file | `Facade Code could not open "{0}": {1}. Please resolve the issue and try again.` The path is relative to `~` inside the home folder. A more specific recovery instruction takes precedence. |
+| Its list of CLIs fails, or the editor cannot open the file | `Facade Code could not open "{0}": {1}. Fix the reported problem and try again.` The path is relative to `~` inside the home folder. A more specific recovery instruction takes precedence. |
 
 ### Settings
 
@@ -199,9 +200,9 @@ The `Facade Code` section in Settings lists Home, Stop Agents On Window Close, A
 
 | Window setting | Description | Choices in order |
 | --- | --- | --- |
-| Stop Agents On Window Close (WIN-21) | Choose which agents to stop when you close or reload this window, switch workspaces, or restart extensions. | Stop workspace agents and their child agents, Stop workspace agents only, Stop agents matching the Auto filter, Keep all agents running |
+| Stop Agents On Window Close (WIN-21) | Choose which agents to stop when you close or reload this window, switch workspaces, or restart extensions. | Stop workspace agents and all their descendants, Stop workspace agents only, Stop agents matching the Auto filter, Keep all agents running |
 | Agent List Style (VIEW-11) | Show each agent’s summary next to its name or on the line below. | Single-line list, Two-line cards |
-| Group Agents By Folder (VIEW-41) | Group agents by folder. Agents in linked worktrees appear under the same repository. | Checked by default |
+| Group Agents By Folder (VIEW-41) | Group agents by folder. Agents in linked worktrees appear under the repository’s main folder. | Checked by default |
 
 See [WIN-4 to WIN-8](../window.md) for how a home path is resolved. Agent launch settings are in
 `facade.json`, which Facade Framework reads ([settings](../../../framework/spec/interfaces/settings.md)): YOLO, the
@@ -210,7 +211,7 @@ names for new agents and how each CLI starts. Its waits are Facade Framework's o
 
 ### The facade.json schema
 
-The manifest's `jsonValidation` gives `**/facade.json` the schema `media/settings.schema.json`, so the editor checks
+The source manifest's `jsonValidation` gives `**/facade.json` the English schema `media/settings.schema.json`, so the editor checks
 the file, completes its fields and explains them on hover wherever the Facade home is, local or remote. It accepts
 comments and trailing commas, and allows exactly the top-level settings `$schema`, `yolo`, `names` and `clis`. Under
 `clis`, each built-in CLI's key gets that CLI's fields, and any other key is an added CLI that needs a `type`, one of
@@ -258,7 +259,7 @@ alone does; the page's probe is compiled out of the shipped page too.
   section; with `workbench.settings.editor` set to `json`, the remote `facade.json` opens instead.
 - You choose Edit in facade.json in a new Facade home. The file opens as Facade Framework wrote it
   ([SET-2](../../../framework/spec/interfaces/settings.md)).
-- `facade` is not on your terminals' PATH. Install 'facade' Command in PATH is in the `…` menu; once it succeeds, the
+- `facade` is not on your terminals' PATH. Install 'facade' Command in PATH... is in the `…` menu; once it succeeds, the
   entry leaves the menu.
 
 ### Why it works this way
@@ -291,8 +292,8 @@ alone does; the page's probe is compiled out of the shipped page too.
 | --- | --- | --- | --- | --- |
 | CMD-1 | THE manifest MUST contribute exactly the twenty commands of the commands table, each with one `facade.` ID, its title and the category `Facade Code`, AND every surface that names a command MUST use its title. | `extension/package.json` `contributes.commands`; `extension/l10n/package.nls.json`; `extension/src/ui/catalog.ts` `COMMANDS`; `extension/src/ui/presentation.ts` `openSettingsLabel`, `editSettingsFileLabel` | `extension/src/test/catalog.test.ts` `every command has one catalog ID and its title in the Facade Code category…`, `the Facade Framework panel registers exactly its UI commands from the manifest…`; `extension/src/test/l10n.test.ts` `a command's title is the same words in the palette, its pickers, buttons and the settings that name it…` | implemented |
 | CMD-2 | THE view's title bar MUST show Filter Agents..., Resume Agent... and New Agent... in that order, all three only WHILE Facade Framework is ready. | `extension/package.json` `menus.view/title` | `extension/src/test/catalog.test.ts` `menus and their conditions are…` | implemented |
-| CMD-3 | THE view's `…` menu MUST hold Install 'facade' Command in PATH WHILE `facade.facadeCommandMissing` is true, Manage Machines... WHILE Facade Framework is ready, AND after a separator Open Settings always. | `extension/package.json` `menus.view/title` | `extension/src/test/catalog.test.ts` `…menu is Install 'facade' Command in PATH while offered…`, `menus and their conditions are…` | implemented |
-| CMD-4 | WHEN a card menu opens, THE extension MUST offer Show Agent Details in the single-line list, then Pin or Unpin where applicable, then Rename Agent..., the two Here commands, available moves and Stop Agent. A folder menu MUST offer the Here commands, available moves and Stop All. Pinned MUST offer Stop All alone. Here MUST group New Agent Here... before Resume Agent Here..., separately from the move and stop groups, and use the originating run or folder only. | `extension/package.json` `menus.webview/context`; `extension/src/webview/panel.ts` `contextOf` | `extension/src/test/catalog.test.ts` `menus and their conditions are…`; `extension/src/test/commands.test.ts` `…a card's menu names its exact run…` | implemented |
+| CMD-3 | THE view's `…` menu MUST hold Install 'facade' Command in PATH... WHILE `facade.facadeCommandMissing` is true, Manage Machines... WHILE Facade Framework is ready, AND after a separator Open Settings always. | `extension/package.json` `menus.view/title` | `extension/src/test/catalog.test.ts` `…menu is Install 'facade' Command in PATH... while offered…`, `menus and their conditions are…` | implemented |
+| CMD-4 | WHEN a card menu opens, THE extension MUST offer Show Agent Details in the single-line list, then Pin or Unpin where applicable, then Rename Agent..., the two Here commands, available moves and Stop Agent. A folder menu MUST offer the Here commands, available moves and Stop All in This Group. Pinned MUST offer Stop and Unpin All alone. Here MUST group New Agent Here... before Resume Agent Here..., separately from the move and stop groups, and use the originating run or folder only. | `extension/package.json` `menus.webview/context`; `extension/src/webview/panel.ts` `contextOf` | `extension/src/test/catalog.test.ts` `menus and their conditions are…`; `extension/src/test/commands.test.ts` `…a card's menu names its exact run…` | implemented |
 | CMD-5 | THE Command Palette MUST offer each command under its condition in the commands table, AND MUST NOT offer Edit in facade.json or the menu-only commands. | `extension/package.json` `menus.commandPalette` | `extension/src/test/catalog.test.ts` `menus and their conditions are…` | implemented |
 | CMD-6 | WHILE Facade Framework is not ready for the window, THE extension MUST offer only Open Settings, AND MUST set `facade.implementation` to `framework` once it is; IF its start failed, THEN every command MUST show the startup failure's notification again (WIN-18). | `extension/src/host/service.ts` `activateFacade`, `sayActivationFailed` | `extension/src/test/host.activation.test.ts` `a window whose Facade Extension could not start: each of its commands says why…` | implemented |
 | CMD-7 | WHEN a single-agent command available in the palette runs, THE extension MUST act on the card that `{ "run_id" }` names, ELSE on the selected card; IF that card is no longer there, THEN it MUST do nothing; IF the argument is not `{ "run_id": <string> }`, THEN it MUST refuse it with `invalid_argument`; it MUST NOT act on another card. | `extension/src/ui/commands/agent.ts` `targetOf`; `extension/src/ui/commands/panel.ts` `registerPanelUi` | `extension/src/test/commands.test.ts` `…a card's menu names its exact run, including same-numbered agents on two machines…` | implemented |
@@ -302,7 +303,7 @@ alone does; the page's probe is compiled out of the shipped page too.
 | CMD-11 | WHEN the person runs Edit in facade.json, THE extension MUST ask Facade Framework's `daemon.status` for `settings_file` AND open that file in an editor tab that is not a preview. | `extension/src/host/framework/settings.ts` `frameworkSettings` | `extension/src/test/frameworkConnection.test.ts` `…Edit in facade.json uses the live status path and asks Framework to create only a missing file`; `extension/src/test/configuration.test.ts` `…editing a missing settings file uses Framework’s commented template and preserves saved edits` | implemented |
 | CMD-12 | IF the file `daemon.status` names is missing, THEN Edit in facade.json MUST first call Facade Framework's `cli.list` for this machine, so that Facade Framework writes its template (SET-2), AND then open the file; THE extension MUST NOT write the file itself; IF a step fails, THEN IT MUST show the failure's sentence of the failures table AND open nothing. | `extension/src/host/framework/settings.ts` `frameworkSettings`; `extension/src/host/framework/index.ts` `activateFramework` (`listClis`) | `extension/src/test/configuration.test.ts` `…editing a missing settings file uses Framework’s commented template and preserves saved edits`, `…a failed Framework read reports the error without creating an empty settings file`; `extension/src/test/frameworkConnection.test.ts` `…Edit in facade.json uses the live status path and asks Framework to create only a missing file` | implemented |
 | CMD-13 | THE manifest MUST contribute `facade.home` as a `machine` string, shown `~/.facade`, accepting an empty value, `~/`, `~\`, `/`, a drive or a share, with its problem and description as the settings table gives them. It MUST also provide the window checkbox `facade.groupAgentsByFolder`, initially checked, after Agent List Style. | `extension/package.json` `contributes.configuration`; `extension/l10n/package.nls.json` `config.home`, `config.home.pattern` | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…` | implemented |
-| CMD-14 | THE manifest MUST associate `**/facade.json` with `media/settings.schema.json`, AND the schema MUST accept what Facade Framework's reader accepts and refuse what it refuses: its top-level settings, entry fields, types, icons and the names of added CLIs (SET-4, SET-7, SET-8). | `extension/package.json` `contributes.jsonValidation`; `extension/media/settings.schema.json` `properties.clis.propertyNames`, `definitions`; `ci/inventory_extension.py` `_settings` checks the settings and fields | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…`, `…the settings schema reserves Grok Build’s ID and name and accepts agent as an added CLI` | implemented |
+| CMD-14 | THE manifest MUST associate `**/facade.json` with the editor language’s copy of `media/settings.schema.json`, with English as the fallback (DEV-18). Only the user-facing text MAY differ. Every copy MUST accept what Facade Framework's reader accepts and refuse what it refuses: its top-level settings, entry fields, types, icons and the names of added CLIs (SET-4, SET-7, SET-8). | `extension/package.json` `contributes.jsonValidation`; `extension/media/settings.schema.json` `properties.clis.propertyNames`, `definitions`; `ci/inventory_extension.py` `_settings` checks the settings and fields | `extension/src/test/catalog.test.ts` `settings retain Facade Home, link to facade.json, and keep its schema…`, `…the settings schema reserves Grok Build’s ID and name and accepts agent as an added CLI` | implemented |
 | CMD-15 | THE Window Component MUST register `facade.window.identity`, `facade.window.terminalOwner`, `facade.window.legacyInstance` and `facade.window.terminals` without contributing them, AND each MUST answer nothing for a session ID other than its own editor session's. | `extension/src/base/windowIdentity.ts` `WINDOW_IDENTITY_COMMAND`, `WINDOW_TERMINAL_OWNER_COMMAND`, `WINDOW_LEGACY_INSTANCE_COMMAND`, `WINDOW_TERMINALS_COMMAND`; `extension/src/host/window.ts` `activate`; `extension/src/host/windowTerminals.ts` `WindowTerminals.request` | `extension/src/test/host.activation.test.ts` `the identity command answers the current session with the persisted window token and component version, refuses stale sessions…` | implemented |
 | CMD-16 | WHERE the build defines `FACADE_TEST_MODE` as true, THE extension MUST register `facade.state`, `facade.selectRow`, `facade.openAgent` and `facade.probe`; THE shipped build AND every manifest MUST hold none of them. | `extension/src/ui/catalog.ts` `TEST_COMMANDS`; `extension/src/ui/commands/panel.ts` `registerTestUi`; `extension/scripts/build-it.mjs` | `extension/src/test/catalog.test.ts` `the integration build adds only state, selectRow, openAgent and probe, which no manifest lists…`; `extension/scripts/package.test.mjs` `production manifest and executable bundles include Stop and exclude integration commands and the CLI fixture…` | implemented |
 
@@ -335,7 +336,7 @@ Run the npm and `scripts` commands from `extension/`.
   the title bar and the Command Palette, like Resume Agent... and Filter Agents... (CMD-2, CMD-6).
 - A command contributed but registered nowhere makes the editor say it has no such command. The startup failure
   registers every `COMMANDS` ID itself for that reason (`extension/src/host/service.ts` `sayActivationFailed`).
-- Edit in facade.json and Install 'facade' Command in PATH are registered by the host, not the panel
+- Edit in facade.json and Install 'facade' Command in PATH... are registered by the host, not the panel
   (`extension/src/host/framework/index.ts` `activateFramework`); the catalog test counts them apart.
 - The schema's name rule lists Facade Framework's built-in IDs and names
   ([SET-8](../../../framework/spec/interfaces/settings.md)): a new built-in changes it too, and the catalog test checks
