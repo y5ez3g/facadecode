@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.7
+
+- The panel now shows each agent on one line. You can switch to **Two-line cards** under **Agent List Style**.
+- Agents are grouped by folder, with pinned agents at the top. Turn off **Group Agents By Folder** for a flat list.
+- The panel uses less CPU time to update an agent's status, especially in long lists.
+- Use **New Agent Here...** or **Resume Agent Here...** from the menu on any folder or agent. When starting an agent
+  in a Git repository, you can choose a worktree or create one.
+- In `facade.json`, hover text and setting descriptions in the suggestions list are now available in 11 more languages.
+
 ## 0.1.6
 
 - Facade Code now runs on Facade Framework, a new engine written in Rust. It handled 150 agents at once in stress
