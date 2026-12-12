@@ -98,7 +98,7 @@ export async function stopLegacyAgents(home: string, predecessor: LegacyPredeces
 	for (const fact of result.facts) { log(fact); }
 	if (result.announce) {
 		const learnMore = vscode.l10n.t('Learn More');
-		void showNotification('information', vscode.l10n.t('Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.'), learnMore).then(chosen => {
+		void showNotification('information', vscode.l10n.t('Facade Code now uses Facade Framework, an engine written in Rust. Select Learn More to see what is new in version 0.1.6.'), learnMore).then(chosen => {
 			if (chosen === learnMore) { void vscode.env.openExternal(vscode.Uri.parse(sitePage(UPGRADE_PAGE))); }
 		});
 	}

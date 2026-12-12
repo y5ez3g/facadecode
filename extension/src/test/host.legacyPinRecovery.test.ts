@@ -182,7 +182,7 @@ suite('0.1.5 Pin recovery (WIN-30)', () => {
 			assert.deepStrictEqual(started, ['Vapor', 'Magneto', 'Broken'].map(name => ({ cli: 'codex', folder: SESSIONLESS.cwd, name })),
 				'each agent without a saved session starts again with its CLI, in its folder, with its name; the pinned ones restore with their Pin');
 			assert.deepStrictEqual(renamed, ['a8: Drone'], 'the unpinned session gets its saved name after resuming');
-			assert.deepStrictEqual(said, ['Facade Code’s engine has been rewritten in Rust as Facade Framework, built for high performance. Select Learn More to see what’s new in 0.1.6.'],
+			assert.deepStrictEqual(said, ['Facade Code now uses Facade Framework, an engine written in Rust. Select Learn More to see what is new in version 0.1.6.'],
 				'the introduction is the one notification: the agent that could not start again is in the log alone');
 			assert.deepStrictEqual(opened, ['https://facadecode.com/docs/extension/upgrade/'], 'Learn More opens the upgrade guide of facadecode.com');
 			assert.deepStrictEqual(log.filter(line => /^(Started|Could not start|Resumed|Could not resume) legacy/u.test(line)), [
