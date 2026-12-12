@@ -22,7 +22,7 @@ tabs open.
 
 A window uses **Facade Code: Home** (`facade.home`) first, then `FACADE_HOME`, then `~/.facade`. The panel and
 `facade list` use the same source of agent records when they share a Facade home. If `facade` is missing from the
-window's terminals, choose **Install 'facade' Command in PATH** from the panel's `...` menu.
+window's terminals, choose **Install 'facade' Command in PATH...** from the panel's `...` menu.
 
 ## One panel for every agent
 
@@ -30,26 +30,53 @@ The **Facade Code** panel shows a card for each running managed agent that match
 from this window, Shell, another window, or another agent. Its card leaves the panel when it ends. While Facade Code
 tries to reconnect to the agent's machine, the card shows `Reconnecting…`.
 
-A card shows the agent's name and its CLI's icon. If agents share a name, their cards include their references, such
-as `a3@devbox`. The dot is green while an agent starts or works, yellow when it needs your attention, and red when it
-encounters an error. The second line shows what the agent needs, an error, or its most recent input. The icon marks
+A card shows the agent's name and its CLI's icon. If agents share a name, their cards show the short ID, as in
+`Stylus · a3`. If two agents share both a name and an ID in **Pinned** or in the ungrouped list, their full addresses distinguish them.
+**Show Agent Details** always includes the full address. The dot is green while an agent starts or works, yellow when it needs your attention, and red when it
+encounters an error. The summary shows what the agent needs, an error, or its most recent input. In Contact, an icon marks
 input from you (🧑‍💻), a message from another agent (📨), or a result from Facade Code (🔔). If a turn finishes
 while the window is out of focus or the agent tab is in the background, Facade Code marks the agent Done until you
 focus its tab or a new turn starts. The card may still show the previous input. The activity bar badge counts
 visible cards with a yellow or red dot.
 
-Hover over a card for its buttons. Select ⓘ to see the session name, the agent reference, its
-start time, and its location. The gear opens the card menu, and the pin button pins or unpins the agent. The menu has
-**Rename Agent...**, **Move Up**, **Move Down** and **Stop Agent**. Pinned cards come first, in their own order.
-From the keyboard, Shift+F10 opens a card's menu, F2 renames it, and **Show Agent Details** opens its details.
+**Agent List Style** defaults to **Single-line list**, with each summary next to the agent’s name.
+The name and ID can take up to 60% of the text area together. A long name ends with an ellipsis so the ID stays whole. Hover over
+an agent to reveal **…** for **Show Agent Details**, **Pin Agent** or **Unpin Agent** when available,
+**Rename Agent...**, the two **Here** commands, available moves and **Stop Agent**.
+Choose **Two-line cards** to show the summary below the name, with an avatar and a separate details button.
+Hover over a two-line card to pin or unpin it directly. A filled pin marks a pinned agent.
+Shift+F10 opens the menu and F2 renames the agent in either style.
 
-**Filter Agents...** chooses what the panel shows:
+Use **New Agent Here...** on a card to start in the same folder on the same machine, with that CLI
+highlighted if available. On a folder heading it defaults to the main folder. You can change Location
+or Name before selecting a CLI. **Resume Agent Here...** lists previous agents and saved CLI sessions
+in that card’s folder. On a folder heading it also includes the repository’s linked worktrees.
+The **Pinned** heading offers only **Stop and Unpin All**.
+
+**Group Agents By Folder** is on by default. Turn it off in Settings to hide all headings and show
+one list. Pinned agents stay first across filters. In the single-line list, their pin gives way to **…**
+on hover. Move ordinary agents across folders with **Move Up** and **Move Down**. Turning grouping
+back on restores the folder order and collapsed groups.
+
+With grouping on, select **Pinned** or any folder heading to collapse or expand its group. A folded group keeps its
+right arrow. Open groups show a down arrow when hovered, focused by keyboard or showing their menu.
+Folders with the same name on one machine show just enough of the parent path to tell them apart.
+Remote folders also show their machine. Hover over a folder name to see its full path. Folders start
+in name order. Use **…** on a heading to move a folder up or down. This workspace remembers the order
+even when a folder temporarily has no agents. New folders then appear at the end.
+
+**Pinned** stays above the folders across all filters. **Stop All in This Group** stops the agents in a folder group, excluding pinned agents. **Stop and Unpin All** stops the pinned agents and removes their pins from this workspace. Both actions take effect immediately, even when the group is collapsed.
+The pin mark stays on the editor tab. A repository and its
+linked worktrees share one group and one filter entry. **Show Agent Details** shows the actual working location.
+
+**Filter Agents...** follows the panel's folder order within each machine. It remembers your last choice
+in this workspace. The filter applies only to agents that are not pinned.
 
 | Filter | Shows |
 | --- | --- |
-| Auto, the default in a window with a folder | This workspace's agents: those working in its folders and their worktrees, and its pinned agents |
+| Auto, the default in a window with a folder | This workspace's agents: those working in its folders and their worktrees |
 | All, the default in a window without a folder | Every running agent on every machine Facade Code can reach |
-| Locations | The agents working in the folders you check |
+| Folders | The agents in any folder you check, including its worktrees |
 
 **Go to Agent...**, in the Command Palette, searches the running agents by name, CLI, folder or machine and opens the
 one you choose. Opening an agent does not add it to Auto.
@@ -60,9 +87,11 @@ one you choose. Opening an agent does not add it to Auto.
 in the last folder you used on this machine if that folder still exists. Otherwise, it uses the workspace's first
 folder or, if no folder is open, your home folder. Use the controls below the list to change these details.
 
-- **Location** lists the workspace's folders and the folders where agents run, on every machine. **New Location...**
-  takes a folder on this machine or a path on another machine. In a Git repository, enter a branch name to start in
-  a new worktree or leave it blank to start in the repository itself.
+- **Location** groups folders by machine in the same order as **Filter Agents...**. It also includes the
+  current selection and your workspace folders. Select a folder directly or open a repository to choose
+  its main worktree or a linked worktree. The folder count includes all its worktrees.
+  **New Worktree...** takes a branch name. The worktree is created when you start the agent.
+  Use **New Location...** for an unlisted folder. If other machines are available, choose the machine first.
 - **Name** sets the agent's name. Leave it blank to let Facade Code choose a name.
 
 Choosing a CLI starts the agent, selects its card and opens its terminal. If the CLI asks whether to trust the
@@ -107,12 +136,12 @@ Selecting a saved CLI session starts a new agent in that session.
 A Pin keeps an agent on the workspace's list. When you reopen the workspace, a pinned agent that is still running
 gets its tab back. If it ended and has a saved session, Facade Code tries to resume it. A Pin for an agent without
 a saved session can start a new agent using the current CLI entry. If you change that entry to use a different CLI,
-the new agent uses the updated entry. Pin an agent with **Pin Agent**, the card's pin button, or the tab's own pin.
+the new agent uses the updated entry. Pin an agent with **Pin Agent**, the card’s menu, or the tab's own pin.
 The tab's pin and the agent's Pin follow each other.
 
 | Removes a Pin | Keeps a Pin |
 | --- | --- |
-| **Unpin Agent**, the pin button, or unpinning the tab | Hiding the tab |
+| **Unpin Agent** in the card menu or Command Palette, or unpinning the tab | Hiding the tab |
 | Closing a tab that shows its pin | The agent's own exit, or a crash |
 | **Stop Agent** in this workspace | A stop by Shell or another agent |
 | A saved session its CLI no longer has | A reload or close of the window |
@@ -191,7 +220,7 @@ Each start and resume reads the settings of the machine that runs the agent. Run
 | `clis.<name>.model`, `clis.<name>.effort` | The CLI's own | The model and reasoning effort new agents start with, for the CLIs that take them; a start that chooses its own wins. |
 | `clis.<name>.enabled` | `true` | Whether **New Agent** offers it. Turning it off stops no agent that runs. |
 
-Leaving a built-in out keeps its defaults. A name of your own adds a CLI that takes nothing from the built-in of its type, and **New Agent** lists it after the built-in CLIs. A `custom` program starts exactly as written: it gets no approval settings, tools, or messages, and it cannot be resumed. A mistake in the file is reported with where it is. When there is no file, Facade Code writes one with comments, all twelve built-in CLIs, and examples for another provider or a custom program. To see what an agent started with, run `facade status` with its reference in a terminal; **Install 'facade' Command in PATH**, in the panel's `...` menu while `facade` is missing, puts the command on your PATH.
+Leaving a built-in out keeps its defaults. A name of your own adds a CLI that takes nothing from the built-in of its type, and **New Agent** lists it after the built-in CLIs. A `custom` program starts exactly as written: it gets no approval settings, tools, or messages, and it cannot be resumed. A mistake in the file is reported with where it is. When there is no file, Facade Code writes one with comments, all twelve built-in CLIs, and examples for another provider or a custom program. To see what an agent started with, run `facade status` with its reference in a terminal; **Install 'facade' Command in PATH...**, in the panel's `...` menu while `facade` is missing, puts the command on your PATH.
 
 To run Claude Code on another Anthropic-compatible API, give an entry the variables Claude Code reads, its key read from your environment rather than written in the file:
 

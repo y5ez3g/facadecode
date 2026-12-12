@@ -15,13 +15,18 @@ export interface DetailPlace {
 }
 
 export interface Card {
+	/** VIEW-41: the Pinned section for a Pin, otherwise the main folder on its machine. */
+	readonly project?: { readonly key: string; readonly name: string; readonly path?: string };
 	readonly runId: string;
 	readonly selected: boolean;
 	readonly name: string;
 	readonly reference: string;
-	readonly repeated?: true;
+	/** VIEW-13: the ID shown beside a repeated name. The full reference above stays available for details. */
+	readonly nameTag?: string;
 	readonly pinned?: true;
 	readonly pinnable?: true;
+	/** Session uses the terminal tab font glyph. Contact uses the maker image or robot face (VIEW-15). */
+	readonly tabIcon?: string;
 	readonly avatar?: { readonly file: string; readonly eyes?: string };
 	readonly dot: 'working' | 'attention' | 'error' | 'none';
 	readonly stateText: string;
@@ -42,6 +47,7 @@ export interface DetailFacts {
 }
 
 export interface PanelState {
+	readonly style?: 'session' | 'contact';
 	readonly clockAt?: number;
 	readonly revision: number;
 	readonly loading: boolean;

@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import { clauseOf, GuidedError, messageOf, StopUnconfirmed } from '../base/errors';
 
-type Action = 'start' | 'open' | 'rename' | 'stop' | 'pin' | 'unpin' | 'resume' | 'resumePin' | 'removeMachine';
+type Action = 'start' | 'open' | 'rename' | 'stop' | 'pin' | 'unpin' | 'resume' | 'resumePin' | 'removeMachine' | 'revokeAccess';
 
 /** Join two complete localized sentences in their language's typography (EXT-12). */
 export function withNextStep(sentence: string, next: string): string {
@@ -43,9 +43,10 @@ export function failureText(action: Action, target: string, error: unknown, sett
 		case 'resume': sentence = vscode.l10n.t('Facade Code could not resume {0}: {1}.', target, reason); break;
 		case 'resumePin': sentence = vscode.l10n.t('Facade Code could not resume pinned agent {0}: {1}.', target, reason); break;
 		case 'removeMachine': sentence = vscode.l10n.t('Facade Code could not remove the connection to {0}: {1}.', target, reason); break;
+		case 'revokeAccess': sentence = vscode.l10n.t('Removed the connection to {0}. Facade Code could not revoke SSH access from {0} to this machine: {1}.', target, reason); break;
 	}
 	const fallback = settingsFile ? vscode.l10n.t('Select Edit in facade.json to correct the configuration.')
-		: action === 'resumePin' ? vscode.l10n.t('Please resolve the issue, or select Unpin to stop automatically resuming this agent.')
-		: vscode.l10n.t('Please resolve the issue and try again.');
+		: action === 'resumePin' ? vscode.l10n.t('Fix the reported problem or select Unpin to stop this agent from resuming automatically.')
+		: vscode.l10n.t('Fix the reported problem and try again.');
 	return withNextStep(sentence, nextStepOf(error, fallback));
 }

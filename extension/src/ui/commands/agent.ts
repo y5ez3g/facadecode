@@ -67,7 +67,7 @@ export function agentActions(deps: AgentActionDeps): AgentActions {
 				// {0} is the agent's address, such as a3@devbox
 				title: facts.address ? vscode.l10n.t("Rename Agent · {0}", facts.address) : vscode.l10n.t("Rename Agent"),
 				value: facts.name,
-				placeholder: vscode.l10n.t("Enter a new name, or leave blank to auto-assign")
+				placeholder: vscode.l10n.t("Enter a new name or leave blank to use a random name")
 			});
 			flow.close();
 			const name = typed === undefined || typed === BACK ? undefined : normalizeName(typed);

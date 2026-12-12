@@ -50,11 +50,12 @@ const isPlace: Check = value => isShaped(value, { icon: icon => PLACE_ICONS_SENT
 const isCard: Check = value => isShaped(value, {
 	runId: isString, selected: isBoolean, name: isString, reference: isString,
 	dot: value => DOTS.includes(value), stateText: isString, line: isString, label: isString, path: isString, menu: isMenu
-}, { avatar: isAvatar, startedAt: isNumber, pinned: isTrue, pinnable: isTrue, repeated: isTrue, session: isString, place: isPlace });
+}, { project: value => isShaped(value, { key: isString, name: isString }, { path: isString }), avatar: isAvatar, tabIcon: value => typeof value === 'string' && /^[\uE001-\uE00C\uE200-\uE20F]$/u.test(value), startedAt: isNumber, pinned: isTrue, pinnable: isTrue, nameTag: isString, session: isString, place: isPlace });
 const isDetailFacts: Check = value => isShaped(value, { runId: isString }, { place: isPlace });
 const isState: Check = value => isShaped(value, {
 	revision: isNumber, loading: isBoolean, cards: value => Array.isArray(value) && value.every(isCard), cardCount: isNumber, filter: isString, hidden: isNumber
 }, {
+	style: value => value === 'session' || value === 'contact',
 	clockAt: isNumber,
 	empty: value => EMPTY.includes(value),
 	exited: isStrings
@@ -187,6 +188,7 @@ function renderList(): void {
 		return;
 	}
 	renderEmpty();
+	list.classList.toggle('session', state.style === 'session');
 	// The eyes look again where a card came, went, moved or has a new face: a card's words alone move none (VIEW-17)
 	if (draw(state.cards)) {
 		lookSoon();
@@ -305,7 +307,7 @@ const themeChanged = () => {
 };
 
 /**
- * Where the selected card's quieter text - its second line, short ID and Pin at 80% - would read below 4.5:1 on the selection, the
+ * Where the selected card's quieter text - its second line and short ID at 80% - would read below 4.5:1 on the selection, the
  * theme's selected text is drawn whole (VIEW-48). A translucent selection, whose look depends on what is under it, is not measured.
  */
 function checkQuietText(): void {
@@ -368,7 +370,11 @@ function rememberBrowsing(): void {
 	browsingSaved = requestAnimationFrame(() => {
 		browsingSaved = 0;
 		const root = document.scrollingElement ?? document.documentElement;
-		saveBrowsing({ scrollTop: root.scrollTop, ...(keyed !== undefined ? { target: keyed } : {}) });
+		saveBrowsing({
+			scrollTop: root.scrollTop,
+			...(keyed !== undefined ? { target: keyed } : {}),
+			...(folded.size ? { folded: [...folded] } : {})
+		});
 	});
 }
 window.addEventListener('scroll', rememberBrowsing, { passive: true });
@@ -435,18 +441,86 @@ interface Drawn {
 	readonly name: HTMLElement;
 	readonly top: HTMLElement;
 	readonly line: HTMLElement;
-	/** The buttons at the first line's end while the pointer is on the card: its details, its menu, and its Pin where it has one (VIEW-19). */
+	/** The row's controls, including a direct Pin on eligible two-line cards (VIEW-19). */
 	readonly actions: HTMLElement;
 	readonly info: HTMLButtonElement;
 	readonly gear: HTMLButtonElement;
-	readonly pinButton: HTMLButtonElement;
+	pinButton?: HTMLButtonElement;
+	pin?: HTMLElement;
 	look: string;
-	place: string;
 	/** The name or reference its first line shows, as last written. */
 	named: string;
 	/** The card it was drawn of last, as the host sent it: the same again writes nothing (VIEW-58). */
 	drawnOf: string;
+	nameTag?: string;
 	card: Card;
+}
+
+/** VIEW-41: a project keeps its disclosure button and collapsed state through ordinary card updates. */
+const headings = new Map<string, HTMLElement>();
+const folded = new Set<string>(restoring?.folded);
+let keyedHeading: HTMLElement | undefined;
+
+function adjacentRow(row: HTMLElement, direction: number): void {
+	const items = [...list.querySelectorAll<HTMLElement>('.project-heading, .agent:not([hidden], .closing)')];
+	items[items.indexOf(row) + direction]?.focus();
+}
+
+function projectHeading(project: NonNullable<Card['project']>, moves?: { moveUp: boolean; moveDown: boolean }): HTMLElement {
+	const { key, name } = project;
+	let heading = headings.get(key);
+	if (!heading) {
+		const element = el('div', 'project-heading');
+		// VIEW-54: a div without a tabindex reports -1 but cannot receive focus from arrow navigation.
+		element.tabIndex = -1;
+		element.setAttribute('role', 'treeitem');
+		element.setAttribute('aria-level', '1');
+		element.append(el('span', 'project-name'), icon('project-chevron', [['path', { d: 'M3 4.5 6 7.5 9 4.5' }]], 12));
+		if (!moves) { element.classList.add('pinned-heading'); }
+		const gear = el('button', 'action project-menu');
+		gear.tabIndex = -1;
+		gear.setAttribute('aria-hidden', 'true');
+		element.append(gear);
+		const menu = () => openMenu({ element, gear });
+		gear.addEventListener('mousedown', event => event.preventDefault());
+		gear.addEventListener('click', event => {
+			event.stopPropagation();
+			menu();
+		});
+		element.addEventListener('click', () => {
+			if (!folded.delete(key)) { folded.add(key); }
+			render();
+		});
+		element.addEventListener('keydown', event => {
+			if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing) { return; }
+			if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+				menu();
+			} else if (event.key === 'Enter' || event.key === ' ' ||
+				(event.key === 'ArrowRight' && folded.has(key)) || (event.key === 'ArrowLeft' && !folded.has(key))) {
+				element.click();
+			} else if (event.key === 'ArrowDown' || event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+				adjacentRow(element, event.key === 'ArrowUp' ? -1 : 1);
+			} else { return; }
+			event.preventDefault();
+		});
+		heading = element;
+		headings.set(key, heading);
+	}
+	const label = heading.querySelector<HTMLElement>('.project-name')!;
+	if (label.textContent !== name) { label.textContent = name; }
+	if (project.path) {
+		if (label.title !== project.path) { label.title = project.path; }
+	} else {
+		label.removeAttribute('title');
+	}
+	const expanded = String(!folded.has(key));
+	if (heading.getAttribute('aria-expanded') !== expanded) { heading.setAttribute('aria-expanded', expanded); }
+	const context = JSON.stringify({
+		webviewSection: 'project', projectKey: key, webviewMoveUp: !!moves?.moveUp, webviewMoveDown: !!moves?.moveDown,
+		preventDefaultContextMenuItems: true
+	});
+	if (heading.dataset.vscodeContext !== context) { heading.dataset.vscodeContext = context; }
+	return heading;
 }
 
 /** The cards on the list by run ID, as drawn last; none before the first draw. */
@@ -480,6 +554,16 @@ function draw(cards: readonly Card[]): boolean {
 	let rearranged = false;
 	drawnFilter = state.filter;
 	const next = new Map<string, Drawn>();
+	const elements: HTMLElement[] = [];
+	const projects = new Set<string>();
+	let hasProject = false;
+	const role = cards.some(card => card.project) ? 'tree' : 'listbox';
+	if (list.getAttribute('role') !== role) { list.setAttribute('role', role); }
+	const selected = cards.find(card => card.selected);
+	const previous = selected && drawn?.get(selected.runId)?.card;
+	if (selected?.project && drawn && (!previous?.selected || (previous.project && previous.project.key !== selected.project.key))) {
+		folded.delete(selected.project.key);
+	}
 	const said: string[] = [];
 	for (const card of cards) {
 		let entry = drawn?.get(card.runId);
@@ -497,9 +581,25 @@ function draw(cards: readonly Card[]): boolean {
 			said.push(`${card.name || card.reference}: ${card.stateText}`);
 		}
 		const look = entry.look;
+		if (card.project && !projects.has(card.project.key)) {
+			projects.add(card.project.key);
+			const moves = card.pinned ? undefined : { moveUp: hasProject, moveDown: card.project.key !== cards.at(-1)?.project?.key };
+			elements.push(projectHeading(card.project, moves));
+			if (!card.pinned) { hasProject = true; }
+		}
+		const hidden = !!card.project && folded.has(card.project.key);
+		if (entry.element.hidden !== hidden) {
+			entry.element.hidden = hidden;
+			rearranged = true;
+			if (!hidden) { unfitted.add(entry); }
+		}
+		elements.push(entry.element);
 		update(entry, card);
 		rearranged ||= entry.look !== look;
 		next.set(card.runId, entry);
+	}
+	for (const key of headings.keys()) {
+		if (!projects.has(key)) { headings.delete(key); }
 	}
 	const exited = new Set(state.exited ?? []);
 	// The keyboard's card gone, with the focus on it: the focus goes to the card in its place, as in VS Code's lists
@@ -518,18 +618,18 @@ function draw(cards: readonly Card[]): boolean {
 	}
 	// Each in its place; a card already there is not moved, so the pointer over it stays over it
 	let at = list.firstElementChild;
-	for (const entry of next.values()) {
+	for (const element of elements) {
 		while (at?.classList.contains('closing')) {
 			at = at.nextElementSibling;
 		}
-		if (at === entry.element) {
+		if (at === element) {
 			at = at.nextElementSibling;
 		} else {
 			rearranged = true;
-			list.insertBefore(entry.element, at);
+			list.insertBefore(element, at);
 		}
 	}
-	const kept = new Set([...next.values()].map(entry => entry.element));
+	const kept = new Set(elements);
 	for (const child of [...list.children]) {
 		if (!kept.has(child as HTMLElement) && !child.classList.contains('closing')) {
 			child.remove();
@@ -557,10 +657,10 @@ function draw(cards: readonly Card[]): boolean {
 	}
 	rove();
 	// A card's open details and its menu's mark go with it
-	if (detailed && next.get(detailed.card.runId) !== detailed) {
+	if (detailed && (detailed.element.hidden || next.get(detailed.card.runId) !== detailed)) {
 		closeDetails('gone');
 	}
-	if (menuOn && next.get(menuOn.card.runId) !== menuOn) {
+	if (menuOn && ('card' in menuOn ? next.get(menuOn.card.runId) !== menuOn : !menuOn.element.isConnected)) {
 		clearMenu();
 	}
 	// Said once for the whole state, and only where it changed: no repeated announcement of the same state (VIEW-40)
@@ -576,12 +676,11 @@ function make(card: Card): Drawn {
 	const element = el('div', 'item agent');
 	element.dataset.run = card.runId;
 	// An option of the list, focusable by the pointer and the keys; the list's one Tab stop is the keyboard's card alone (VIEW-53)
-	element.setAttribute('role', 'option');
 	element.tabIndex = -1;
 	const avatar = el('span', 'avatar');
 	const dot = el('span', 'dot');
 	dot.setAttribute('aria-hidden', 'true');
-	avatar.append(face(card.avatar), dot);
+	avatar.append(face(card), dot);
 	const body = el('span', 'body');
 	const top = el('span', 'line top');
 	const name = el('span', 'name');
@@ -597,10 +696,9 @@ function make(card: Card): Drawn {
 	actions.setAttribute('aria-hidden', 'true');
 	const info = action('details-button', detailsIcon());
 	const gear = action('menu-button', gearIcon());
-	const pinButton = action('pin-button', pinIcon(false));
-	actions.append(info, gear, pinButton);
+	actions.append(info, gear);
 	top.append(actions);
-	const entry: Drawn = { element, avatar, dot, name, top, line, actions, info, gear, pinButton, look: lookOf(card.avatar), place: '', named: '', drawnOf: '', card };
+	const entry: Drawn = { element, avatar, dot, name, top, line, actions, info, gear, look: lookOf(card), named: '', drawnOf: '', card };
 	outOfView.observe(element);
 	// The pointer on the card shows its buttons: the name gives the line's end up to them, and takes it back as the pointer goes
 	element.addEventListener('pointerenter', () => setHovered(entry, true));
@@ -613,13 +711,9 @@ function make(card: Card): Drawn {
 		event.stopPropagation();
 		openMenu(entry);
 	});
-	pinButton.addEventListener('click', event => {
-		event.stopPropagation();
-		act(entry.card.pinned ? 'unpin' : 'pin', entry.card.runId);
-	});
 	// A press on a button puts the keyboard on its card - its Tab stop and the focus, the selection where it was - so that the keys go
 	// on from it once what the button opened closes (VIEW-20)
-	for (const button of [info, gear, pinButton]) {
+	for (const button of [info, gear]) {
 		button.addEventListener('pointerdown', () => {
 			// But for the ⓘ of its own open details with the focus in them: the focus leaving would close them, and its click open them
 			// again. Its click closes them, the focus going back to the card (VIEW-32)
@@ -746,49 +840,82 @@ for (const type of ['pointerover', 'pointermove', 'pointerdown'] as const) {
 
 /** Fits `entry`'s name again: its buttons showing or gone change what the line leaves it. */
 function refit(entry: Drawn): void {
-	fitCardTop(entry.top, entry.name, entry.card.name || entry.card.reference);
+	fitCardTop(entry.top, entry.name, entry.card.name || entry.card.reference, state.style === 'session');
+}
+
+/** VIEW-18, VIEW-21: only two-line cards have a direct Pin action. Its filled state follows the live card. */
+function updatePinButton(entry: Drawn, show: boolean): void {
+	if (!show) {
+		entry.pinButton?.remove();
+		entry.pinButton = undefined;
+		return;
+	}
+	const filled = entry.card.pinned === true;
+	const look = filled ? 'filled' : 'outline';
+	if (entry.pinButton?.dataset.look === look) { return; }
+	if (!entry.pinButton) {
+		const button = action('pin-button', pinIcon(filled));
+		button.addEventListener('pointerdown', () => keyboardTo(entry));
+		button.addEventListener('click', event => {
+			event.stopPropagation();
+			act(entry.card.pinned ? 'unpin' : 'pin', entry.card.runId);
+		});
+		entry.actions.append(button);
+		entry.pinButton = button;
+	} else {
+		entry.pinButton.replaceChildren(pinIcon(filled));
+	}
+	entry.pinButton.dataset.look = look;
 }
 
 /** Says on a card what its state says now, in place: no node replaced but a face whose avatar changed (VIEW-58). */
 function update(entry: Drawn, card: Card): void {
 	entry.card = card;
 	// A card the state leaves as it was is not written at all: of 300 cards, a report changes one (VIEW-58)
-	const drawnOf = JSON.stringify(card);
+	const drawnOf = JSON.stringify([state.style, card]);
 	if (drawnOf === entry.drawnOf) {
 		return;
 	}
 	entry.drawnOf = drawnOf;
 	const { element } = entry;
-	const look = lookOf(card.avatar);
+	const look = lookOf(card);
 	if (look !== entry.look) {
 		entry.look = look;
-		entry.avatar.firstElementChild?.replaceWith(face(card.avatar));
+		entry.avatar.firstElementChild?.replaceWith(face(card));
 	}
 	if (!entry.dot.classList.contains(card.dot)) {
 		entry.dot.className = `dot ${card.dot}`;
 	}
 	// The name's text is the fitting's, which shows as much of it as fits (VIEW-14)
-	// Its full reference after a name that repeats, quieter, with no separator; no location or machine mark (VIEW-13)
-	const place = JSON.stringify([card.pinned, card.repeated && card.reference]);
-	if (place !== entry.place) {
-		entry.place = place;
-		entry.top.replaceChildren(entry.name, ...card.repeated ? [el('span', 'short-id', card.reference)] : [], ...card.pinned ? [pin()] : [], entry.actions);
-		unfitted.add(entry);
-	}
 	if ((card.name || card.reference) !== entry.named) {
 		entry.named = card.name || card.reference;
 		unfitted.add(entry);
 	}
-	// The Pin button where the card can be pinned or unpinned, filled where it is pinned as its passive Pin is (VIEW-21)
-	const pinnable = card.pinned === true || card.pinnable === true;
-	element.classList.toggle('pinnable', pinnable);
-	element.classList.toggle('pinned', card.pinned === true);
-	entry.pinButton.hidden = !pinnable;
-	const pinLook = card.pinned ? 'filled' : 'outline';
-	if (entry.pinButton.dataset.look !== pinLook) {
-		entry.pinButton.dataset.look = pinLook;
-		entry.pinButton.replaceChildren(pinIcon(card.pinned === true));
+	const session = state.style === 'session';
+	if (entry.gear.classList.contains('more') !== session) {
+		entry.gear.classList.toggle('more', session);
+		entry.gear.replaceChildren(session ? el('span', 'more-icon', '\uEA7C') : gearIcon());
+		unfitted.add(entry);
 	}
+	entry.info.hidden = session;
+	// In a flat list there is no Pinned heading. The mark shares the slot with the single-line menu.
+	const pinned = card.pinned === true;
+	const mark = pinned && (!session || !card.project);
+	const direct = !session && (pinned || card.pinnable === true);
+	updatePinButton(entry, direct);
+	element.classList.toggle('pinnable', direct);
+	element.classList.toggle('pinned', pinned);
+	// VIEW-13: keep the marker independent of the address used by details and accessibility.
+	if (entry.nameTag !== card.nameTag || !!entry.pin !== mark) {
+		unfitted.add(entry);
+		entry.nameTag = card.nameTag;
+		entry.pin = mark ? pin() : undefined;
+		entry.top.replaceChildren(entry.name, ...card.nameTag ? [el('span', 'short-id', '· ' + card.nameTag)] : [],
+			...entry.pin ? [entry.pin] : [], entry.actions);
+	}
+	element.setAttribute('role', card.project ? 'treeitem' : 'option');
+	if (card.project) { element.setAttribute('aria-level', '2'); }
+	else { element.removeAttribute('aria-level'); }
 	if (entry.line.textContent !== card.line) {
 		entry.line.textContent = card.line;
 	}
@@ -808,19 +935,17 @@ function describe(entry: Drawn): void {
 	}
 }
 
-const PIN_PATH = "M10.0589 2.44511C9.34701 1.73063 8.14697 1.90829 7.67261 2.79839L5.6526 6.58878L2.8419 7.52568C2.6775 7.58048 2.5532 7.71649 2.51339 7.88514C2.47357 8.0538 2.52392 8.23104 2.64646 8.35357L4.79291 10.5L2.14645 13.1465L2 14L2.85356 13.8536L5.50002 11.2071L7.64646 13.3536C7.76899 13.4761 7.94623 13.5265 8.11489 13.4866C8.28354 13.4468 8.41955 13.3225 8.47435 13.1581L9.41143 10.3469L13.1897 8.32423C14.0759 7.84982 14.2538 6.6551 13.5443 5.94305L10.0589 2.44511ZM8.55511 3.2687C8.71323 2.972 9.11324 2.91278 9.35055 3.15094L12.836 6.64889C13.0725 6.88624 13.0131 7.28448 12.7178 7.44262L8.76403 9.55921C8.65137 9.61952 8.56608 9.72068 8.52567 9.84191L7.7815 12.0744L3.92562 8.21853L6.15812 7.47436C6.27966 7.43385 6.38101 7.34823 6.44126 7.23518L8.55511 3.2687Z";
-
-/** The Pin's outer contour alone: the filled Pin of a pinned card. */
-const PIN_FILLED_PATH = PIN_PATH.slice(0, PIN_PATH.indexOf('Z') + 1);
-
 /** VS Code's own gear and info icons - codicons `gear` and `info`: a card's menu and details (VIEW-19). */
 const GEAR_PATH = "M7.99997 6C6.89497 6 5.99997 6.895 5.99997 8C5.99997 9.105 6.89497 10 7.99997 10C9.10497 10 9.99997 9.105 9.99997 8C9.99997 6.895 9.10497 6 7.99997 6ZM7.99997 9C7.44797 9 6.99997 8.552 6.99997 8C6.99997 7.448 7.44797 7 7.99997 7C8.55197 7 8.99997 7.448 8.99997 8C8.99997 8.552 8.55197 9 7.99997 9ZM14.565 9.715L13.279 8.628C13.245 8.599 13.213 8.567 13.184 8.533C12.888 8.186 12.931 7.667 13.279 7.372L14.565 6.285C14.693 6.177 14.742 6.003 14.691 5.844C14.386 4.903 13.882 4.04 13.219 3.308C13.139 3.22 13.027 3.172 12.912 3.172C12.865 3.172 12.818 3.18 12.773 3.196L11.186 3.761C11.144 3.776 11.1 3.788 11.056 3.796C11.006 3.805 10.956 3.81 10.907 3.81C10.515 3.81 10.167 3.532 10.094 3.134L9.79097 1.482C9.76097 1.318 9.63397 1.188 9.46997 1.153C8.98997 1.051 8.49897 1 8.00097 1C7.50297 1 7.01097 1.052 6.53097 1.153C6.36697 1.188 6.23997 1.318 6.20997 1.482L5.90797 3.134C5.89997 3.178 5.88797 3.221 5.87297 3.263C5.75197 3.6 5.43397 3.81 5.09397 3.81C5.00197 3.81 4.90797 3.794 4.81597 3.762L3.22897 3.197C3.18397 3.181 3.13597 3.173 3.08997 3.173C2.97497 3.173 2.86297 3.221 2.78297 3.309C2.11897 4.041 1.61597 4.904 1.30997 5.845C1.25797 6.004 1.30797 6.178 1.43597 6.286L2.72197 7.373C2.75597 7.402 2.78797 7.434 2.81697 7.468C3.11297 7.815 3.06997 8.334 2.72197 8.629L1.43597 9.716C1.30797 9.824 1.25897 9.998 1.30997 10.157C1.61497 11.098 2.11897 11.961 2.78297 12.693C2.86297 12.781 2.97497 12.829 3.08997 12.829C3.13697 12.829 3.18397 12.821 3.22897 12.805L4.81597 12.24C4.85797 12.225 4.90197 12.213 4.94597 12.205C4.99597 12.196 5.04597 12.192 5.09497 12.192C5.48697 12.192 5.83497 12.47 5.90797 12.868L6.20997 14.52C6.23997 14.684 6.36697 14.814 6.53097 14.849C7.01097 14.951 7.50297 15.002 8.00097 15.002C8.49897 15.002 8.99097 14.95 9.46997 14.849C9.63397 14.814 9.76097 14.684 9.79097 14.52L10.094 12.868C10.102 12.824 10.114 12.781 10.129 12.739C10.25 12.402 10.568 12.192 10.908 12.192C11 12.192 11.094 12.208 11.186 12.24L12.772 12.805C12.818 12.821 12.865 12.829 12.911 12.829C13.026 12.829 13.138 12.781 13.218 12.693C13.882 11.961 14.385 11.098 14.69 10.157C14.742 9.998 14.692 9.824 14.564 9.716L14.565 9.715ZM12.728 11.726L11.521 11.296C11.323 11.226 11.117 11.19 10.908 11.19C10.139 11.19 9.44697 11.676 9.18797 12.399C9.15397 12.492 9.12897 12.588 9.11097 12.686L8.88097 13.937C8.59097 13.979 8.29597 14 8.00097 14C7.70597 14 7.41097 13.979 7.11997 13.936L6.89097 12.685C6.73197 11.818 5.97697 11.189 5.09497 11.189C4.98697 11.189 4.87697 11.199 4.76597 11.219C4.66897 11.237 4.57397 11.262 4.47997 11.295L3.27297 11.725C2.90497 11.264 2.61097 10.759 2.39397 10.214L3.36797 9.391C3.74097 9.076 3.96797 8.634 4.00797 8.148C4.04797 7.662 3.89497 7.19 3.57797 6.818C3.51397 6.743 3.44297 6.672 3.36797 6.608L2.39397 5.785C2.61097 5.24 2.90497 4.734 3.27297 4.274L4.47997 4.704C4.67797 4.774 4.88397 4.81 5.09397 4.81C5.86297 4.81 6.55497 4.324 6.81397 3.601C6.84797 3.507 6.87297 3.411 6.89097 3.314L7.11997 2.063C7.41097 2.021 7.70597 1.999 8.00097 1.999C8.29597 1.999 8.59097 2.02 8.88097 2.062L9.10997 3.313C9.26897 4.18 10.024 4.809 10.906 4.809C11.014 4.809 11.124 4.799 11.234 4.779C11.331 4.761 11.427 4.736 11.521 4.703L12.728 4.273C13.096 4.733 13.39 5.239 13.607 5.784L12.634 6.607C12.261 6.922 12.033 7.364 11.994 7.85C11.954 8.336 12.107 8.809 12.424 9.18C12.489 9.256 12.559 9.326 12.635 9.39L13.609 10.213C13.392 10.758 13.098 11.264 12.73 11.724L12.728 11.726Z";
 const INFO_PATH = "M8.49902 7.49998C8.49902 7.22384 8.27517 6.99998 7.99902 6.99998C7.72288 6.99998 7.49902 7.22384 7.49902 7.49998V10.5C7.49902 10.7761 7.72288 11 7.99902 11C8.27517 11 8.49902 10.7761 8.49902 10.5V7.49998ZM8.74807 5.50001C8.74807 5.91369 8.41271 6.24905 7.99903 6.24905C7.58535 6.24905 7.25 5.91369 7.25 5.50001C7.25 5.08633 7.58535 4.75098 7.99903 4.75098C8.41271 4.75098 8.74807 5.08633 8.74807 5.50001ZM8 1C4.13401 1 1 4.13401 1 8C1 11.866 4.13401 15 8 15C11.866 15 15 11.866 15 8C15 4.13401 11.866 1 8 1ZM2 8C2 4.68629 4.68629 2 8 2C11.3137 2 14 4.68629 14 8C14 11.3137 11.3137 14 8 14C4.68629 14 2 11.3137 2 8Z";
 
+const PIN_PATH = "M10.0589 2.44511C9.34701 1.73063 8.14697 1.90829 7.67261 2.79839L5.6526 6.58878L2.8419 7.52568C2.6775 7.58048 2.5532 7.71649 2.51339 7.88514C2.47357 8.0538 2.52392 8.23104 2.64646 8.35357L4.79291 10.5L2.14645 13.1465L2 14L2.85356 13.8536L5.50002 11.2071L7.64646 13.3536C7.76899 13.4761 7.94623 13.5265 8.11489 13.4866C8.28354 13.4468 8.41955 13.3225 8.47435 13.1581L9.41143 10.3469L13.1897 8.32423C14.0759 7.84982 14.2538 6.6551 13.5443 5.94305L10.0589 2.44511ZM8.55511 3.2687C8.71323 2.972 9.11324 2.91278 9.35055 3.15094L12.836 6.64889C13.0725 6.88624 13.0131 7.28448 12.7178 7.44262L8.76403 9.55921C8.65137 9.61952 8.56608 9.72068 8.52567 9.84191L7.7815 12.0744L3.92562 8.21853L6.15812 7.47436C6.27966 7.43385 6.38101 7.34823 6.44126 7.23518L8.55511 3.2687Z";
+const PIN_FILLED_PATH = PIN_PATH.slice(0, PIN_PATH.indexOf('Z') + 1);
+
 /** A decorative icon in a 16 px box, of `shapes` and their attributes. */
-function icon(className: string, shapes: readonly (readonly [tag: string, attributes: Readonly<Record<string, string>>])[]): SVGSVGElement {
+function icon(className: string, shapes: readonly (readonly [tag: string, attributes: Readonly<Record<string, string>>])[], size = 16): SVGSVGElement {
 	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-	svg.setAttribute('viewBox', '0 0 16 16');
+	svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
 	svg.setAttribute('aria-hidden', 'true');
 	svg.classList.add(className);
 	for (const [tag, attributes] of shapes) {
@@ -833,11 +958,11 @@ function icon(className: string, shapes: readonly (readonly [tag: string, attrib
 	return svg;
 }
 
-const pinIcon = (filled: boolean) => icon('pin-icon', [['path', { d: filled ? PIN_FILLED_PATH : PIN_PATH }]]);
 const gearIcon = () => icon('gear-icon', [['path', { d: GEAR_PATH }]]);
 const detailsIcon = () => icon('details-icon', [['path', { d: INFO_PATH }]]);
 
-/** A pinned card's passive Pin, filled, at its first line's end, where the Pin button takes its place under the pointer (VIEW-18). */
+const pinIcon = (filled: boolean) => icon('pin-icon', [['path', { d: filled ? PIN_FILLED_PATH : PIN_PATH }]]);
+
 function pin(): HTMLElement {
 	const element = el('span', 'pin');
 	element.setAttribute('aria-hidden', 'true');
@@ -1047,7 +1172,9 @@ function fillDetails(): void {
 	}
 	show(detailsTitle, strings.session, card.session ?? '-');
 	show(detailsWho, strings.reference, card.reference);
-	show(detailsStarted, strings.startTime, startedOf(card, nowOf()) ?? '-');
+	// VIEW-37: the visible time already includes its label. Only an unavailable time needs a spoken prefix.
+	const started = startedOf(card, nowOf());
+	show(detailsStarted, started === undefined ? strings.startTime : '', started ?? '-');
 	detailsLocation.row.hidden = !place;
 	if (place) {
 		if (place.icon !== placeIcon) {
@@ -1139,7 +1266,7 @@ function placeDetails(entry: Drawn): void {
 	details.hidden = false;
 	const { visibleTop, visibleBottom } = pageDimensions();
 	const viewWidth = document.documentElement.clientWidth;
-	const card = entry.element.getBoundingClientRect(), at = entry.info.getBoundingClientRect();
+	const card = entry.element.getBoundingClientRect(), at = (entry.info.hidden ? entry.gear : entry.info).getBoundingClientRect();
 	// As far in from the view's sides as the cards are, and from its ends a little more
 	const side = 4, edge = 6, gap = 8;
 	const width = Math.max(0, Math.min(card.width, viewWidth - 2 * side));
@@ -1160,7 +1287,12 @@ function placeDetails(entry: Drawn): void {
 		detailsScroll.scrollTop = scrolled;
 	}
 	details.classList.toggle('above', up);
-	detailsArrow.style.left = `${Math.min(Math.max(at.left + at.width / 2 - left - 6, 8), Math.max(8, width - 20))}px`;
+	// Centre on the opener. Keep the rotated square inside the popover's rounded corners (VIEW-34).
+	const half = detailsArrow.offsetWidth / 2;
+	const corner = parseFloat(getComputedStyle(details).borderTopLeftRadius) || 0;
+	const inset = Math.min(width / 2, corner + Math.SQRT2 * half);
+	const center = Math.min(Math.max(at.left + at.width / 2 - left, inset), width - inset);
+	detailsArrow.style.left = `${center - details.clientLeft - half}px`;
 }
 
 /** Where the theme's quieter colour reads below 4.5:1 on the editor's hover colour, the details' icons take its text colour (VIEW-48). */
@@ -1173,6 +1305,7 @@ function checkDetailQuiet(): void {
 /** Show Agent Details: the card scrolled into view as little as it takes, then its details opened with the focus in them (VIEW-37). */
 function detailsByKey(run: string): void {
 	const entry = drawn?.get(run);
+	if (entry?.card.project && folded.delete(entry.card.project.key)) { render(); }
 	if (!entry) {
 		return;
 	}
@@ -1260,8 +1393,9 @@ details.addEventListener('wheel', event => {
 // ---- A card's menu (VIEW-44): its gear's, a left click as the panel's every action is; Shift+F10 and the menu key open it too. A
 // right click opens nothing: on macOS it leaves an inactive window inactive, and the editor would show the menu in the active one ----
 
-/** The card whose menu its gear or a key opened: it keeps its buttons while the editor shows the menu. */
-let menuOn: Drawn | undefined;
+/** VIEW-44: a card or a project heading keeps its menu button visible while the editor shows the menu. */
+type MenuTarget = Drawn | { readonly element: HTMLElement; readonly gear: HTMLButtonElement };
+let menuOn: MenuTarget | undefined;
 /** Whether the editor marked the page as showing a menu since {@link menuOn}'s opened. */
 let menuShown = false;
 /**
@@ -1272,7 +1406,7 @@ let menusOpened = 0;
 let menuMarked = 0;
 
 /** Opens `entry`'s menu under its gear: the webview reads the menu's context from the card, as for a right click on it (VIEW-44). */
-function openMenu(entry: Drawn): void {
+function openMenu(entry: MenuTarget): void {
 	closeDetails('menu');
 	clearMenu();
 	// Opened by the keys with the pointer unheard of since a menu took it: it is the new menu's to give back
@@ -1285,7 +1419,7 @@ function openMenu(entry: Drawn): void {
 	const opened = ++menusOpened;
 	entry.element.classList.add('menu-open');
 	entry.gear.classList.add('active');
-	refit(entry);
+	if ('card' in entry) { refit(entry); }
 	const at = entry.gear.getBoundingClientRect();
 	entry.element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: at.left, clientY: at.bottom }));
 	// Where the editor showed none, the card does not stay as if it had one - a menu opened again since being another's to clear
@@ -1305,7 +1439,7 @@ function clearMenu(): void {
 	menuOn = undefined;
 	entry.element.classList.remove('menu-open');
 	entry.gear.classList.remove('active');
-	refit(entry);
+	if ('card' in entry) { refit(entry); }
 }
 
 // The editor marks the page while its menu shows; the card the menu is of keeps its buttons until it closes, and the card the pointer
@@ -1333,11 +1467,11 @@ document.addEventListener('contextmenu', event => {
 	}
 });
 
-/** A short name stays whole; a long one ellipsizes at its end, its short ID and Pin kept whole (VIEW-14). */
+/** Keep the marker whole and fit the name between graphemes (VIEW-14). */
 function fitPlaces(): void {
 	unfitted.clear();
 	for (const entry of drawn?.values() ?? []) {
-		fitCardTop(entry.top, entry.name, entry.card.name || entry.card.reference);
+		refit(entry);
 	}
 }
 
@@ -1375,6 +1509,8 @@ function contextOf(card: Card): string {
 	return JSON.stringify({
 		webviewSection: 'agent',
 		run_id: card.runId,
+		...(state.style === 'session' ? { webviewSession: true } : {}),
+		...(card.pinned ? { webviewUnpin: true } : card.pinnable ? { webviewPin: true } : {}),
 		...(menu.moveUp ? { webviewMoveUp: true } : {}),
 		...(menu.moveDown ? { webviewMoveDown: true } : {}),
 		preventDefaultContextMenuItems: true
@@ -1430,13 +1566,20 @@ function rove(): void {
 	if (!drawn?.size) {
 		return;
 	}
-	const selected = state.cards.find(card => card.selected && drawn!.has(card.runId))?.runId;
+	if (keyed !== undefined && drawn.get(keyed)?.element.hidden) { keyed = undefined; }
+	const selected = state.cards.find(card => card.selected && !drawn!.get(card.runId)?.element.hidden)?.runId;
 	if (keyed === undefined || !drawn.has(keyed) || (!keyedByPerson && selected !== undefined)) {
 		keyedByPerson = keyedByPerson && keyed !== undefined && drawn.has(keyed);
-		keyed = keyedByPerson ? keyed : selected ?? (keyed !== undefined && drawn.has(keyed) ? keyed : drawn.keys().next().value);
+		keyed = keyedByPerson ? keyed : selected ?? (keyed !== undefined && drawn.has(keyed) ? keyed : shownCards()[0]?.dataset.run);
+	}
+	if (!keyedHeading?.isConnected) { keyedHeading = undefined; }
+	const heading = keyedHeading ?? (keyed === undefined ? list.querySelector('.project-heading') : undefined);
+	for (const button of headings.values()) {
+		const stop = button === heading ? 0 : -1;
+		if (button.tabIndex !== stop) { button.tabIndex = stop; }
 	}
 	for (const [runId, entry] of drawn) {
-		const stop = runId === keyed ? 0 : -1;
+		const stop = !heading && runId === keyed ? 0 : -1;
 		if (entry.element.tabIndex !== stop) {
 			entry.element.tabIndex = stop;
 		}
@@ -1445,7 +1588,7 @@ function rove(): void {
 
 /** The cards the keys move among, in their order: none going. */
 function shownCards(): HTMLElement[] {
-	return [...list.querySelectorAll<HTMLElement>('.item.agent:not(.closing)')];
+	return [...list.querySelectorAll<HTMLElement>('.item.agent:not(.closing, [hidden])')];
 }
 
 /** Puts the keyboard on `card`: focused, scrolled into view as little as it takes (VIEW-54). */
@@ -1508,8 +1651,19 @@ document.addEventListener('keydown', event => {
 	const run = card.dataset.run!;
 	const typing = typed.text !== '' && performance.now() - typed.at <= TYPEAHEAD_MS;
 	switch (event.key) {
-		case 'ArrowDown': goTo(cards[Math.min(at + 1, cards.length - 1)]); break;
-		case 'ArrowUp': goTo(cards[Math.max(at - 1, 0)]); break;
+		case 'ArrowLeft': {
+			const project = drawn?.get(run)?.card.project;
+			if (!project) { return; }
+			headings.get(project.key)?.focus();
+			break;
+		}
+		case 'ArrowDown':
+		case 'ArrowUp': {
+			const step = event.key === 'ArrowDown' ? 1 : -1;
+			if (headings.size) { adjacentRow(card, step); }
+			else { goTo(cards[Math.max(0, Math.min(at + step, cards.length - 1))]); }
+			break;
+		}
 		case 'Home': goTo(cards[0]); break;
 		case 'End': goTo(cards[cards.length - 1]); break;
 		case 'PageDown': goTo(cards[Math.min(at + pageOf(cards), cards.length - 1)]); break;
@@ -1550,15 +1704,23 @@ document.addEventListener('keydown', event => {
 // The view focused again - its rename box closed, the person back from the editor - with the focus on no card: the keyboard's card
 // has it again, as a VS Code list's focused row does
 window.addEventListener('focus', () => {
-	if (document.activeElement === document.body && keyed !== undefined) {
-		drawn?.get(keyed)?.element.focus({ preventScroll: true });
+	if (document.activeElement === document.body) {
+		const target = keyedHeading ?? (keyed !== undefined ? drawn?.get(keyed)?.element : undefined);
+		target?.focus({ preventScroll: true });
 	}
 });
 
 // The card the pointer or a screen reader focused is the keyboard's card from then on
 list.addEventListener('focusin', event => {
-	const run = (event.target as HTMLElement).closest<HTMLElement>('.item.agent')?.dataset.run;
-	if (run !== undefined && drawn?.has(run) && (run !== keyed || !keyedByPerson)) {
+	const target = event.target as HTMLElement;
+	if (target.classList.contains('project-heading')) {
+		keyedHeading = target;
+		rove();
+		return;
+	}
+	const run = target.closest<HTMLElement>('.item.agent')?.dataset.run;
+	if (run !== undefined && drawn?.has(run) && (keyedHeading || run !== keyed || !keyedByPerson)) {
+		keyedHeading = undefined;
 		keyed = run;
 		keyedByPerson = true;
 		rove();

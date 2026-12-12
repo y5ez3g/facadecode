@@ -6,7 +6,7 @@ import * as path from 'path';
 import { isEqualPath, isInsideFolder } from '../base/files';
 import type { AgentState } from '../base/frameworkProtocol';
 import { leadingRepository, repeatedNames } from '../core/names';
-import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, RunChange, RunFacts, RunId } from '../core/ports';
+import type { Agents, Disposable, Event, LocationCatalog, MachineLocation, MenuLocation, RunChange, RunFacts, RunId } from '../core/ports';
 import type { Card, DetailFacts, DetailPlace, PanelState } from '../webview/protocol';
 import { cardOf, CardWords } from './cardView';
 import { arranged, atEnd, atStart, FilterPlace, moved, PanelFilterSetting, PanelPrefs, withNew } from './order';
@@ -15,6 +15,10 @@ export interface PanelModelDeps {
 	readonly agents: Pick<Agents, 'list' | 'get' | 'onDidChange'> & Partial<Pick<Agents, 'pins' | 'reorderPins'>>;
 	readonly locations: Pick<LocationCatalog, 'workspaceLocations' | 'placeOf' | 'resolve' | 'snapshot' | 'onDidChange'>;
 	readonly hostMachineId: () => string;
+	readonly style?: () => 'session' | 'contact';
+	readonly groupByFolder?: () => boolean;
+	readonly projectName?: (location: MachineLocation) => string;
+	readonly machineName?: (machine: string) => string | undefined;
 	readonly prefs: PanelPrefs;
 	readonly words: CardWords;
 	/** Settles once the `agents` watch has loaded: until then the panel is loading (VIEW-4). */
@@ -40,6 +44,9 @@ export interface SelectedAgent {
 
 /** Where a card stands among the others: selected, its name repeated, and which way it can move (VIEW-43, VIEW-13, VIEW-42). */
 interface CardPlace {
+	readonly style: NonNullable<PanelState['style']>;
+	readonly project?: Card['project'];
+	readonly qualifyId: boolean;
 	readonly selected: boolean;
 	readonly repeated: boolean;
 	readonly menu: Card['menu'];
@@ -49,6 +56,8 @@ interface CardPlace {
 export interface FilterRow {
 	readonly location: MachineLocation;
 	readonly count: number;
+	/** VIEW-42: a manual slot in this workspace, including for a temporarily empty project. */
+	readonly rank?: number;
 }
 
 /**
@@ -61,6 +70,8 @@ export class PanelModel implements Disposable {
 	private readonly subscriptions: Disposable[] = [];
 	private readonly listeners = new Set<(state: PanelState) => void>();
 	private order: string[];
+	private projectOrder: string[];
+	private projectKeys: string[] = [];
 	private readonly layoutKeys = new Map<RunId, string>();
 	private readonly pinByRun = new Map<RunId, string | undefined>();
 	private filter: PanelFilterSetting;
@@ -94,6 +105,7 @@ export class PanelModel implements Disposable {
 
 	constructor(private readonly deps: PanelModelDeps) {
 		this.order = deps.prefs.order();
+		this.projectOrder = deps.prefs.projects();
 		this.filter = deps.prefs.filter();
 		this.pendingSelection = deps.prefs.selection();
 		for (const run of [...deps.agents.list()].sort((a, b) => a.createdAt - b.createdAt)) {
@@ -179,18 +191,16 @@ export class PanelModel implements Disposable {
 		return !!name && repeatedNames(this.deps.agents.list()).has(name);
 	}
 
-	/**
-	 * PICK-11's Auto: ① it works in a workspace folder's location or a folder inside one, worktrees included; ② it is pinned in
-	 * this workspace. Where it was started, and by whom, is not asked.
-	 */
+	/** PICK-11: Auto follows the workspace locations, including its worktrees, regardless of Pin. */
 	shownInThisWorkspace(facts: RunFacts): boolean {
-		if (facts.pin !== undefined) {
-			return true;
-		}
 		const machine = facts.framework?.reference.machine_id;
 		const local = machine === this.deps.hostMachineId();
-		return this.deps.locations.workspaceLocations().some(location => location.machine === machine
-			&& (local ? isEqualPath(facts.cwd, location.path) || isInsideFolder(facts.cwd, location.path) : facts.cwd === location.path));
+		const main = this.placeOfRun(facts)?.mainPath;
+		return this.deps.locations.workspaceLocations().some(location => {
+			if (location.machine !== machine) { return false; }
+			const inside = (folder: string) => local ? isEqualPath(folder, location.path) || isInsideFolder(folder, location.path) : folder === location.path;
+			return inside(facts.cwd) || (main !== undefined && inside(main));
+		});
 	}
 
 	/** The filter (PICK-11). */
@@ -241,7 +251,7 @@ export class PanelModel implements Disposable {
 				rows.set(key, { location: this.deps.locations.placeOf(place.machine, place.folder), count: 0 });
 			}
 		}
-		// Each worktree listed brings its repository's row, which counts the agents of the main folder alone (PICK-6)
+		// Supply the main folder even for a project with only worktrees. The picker combines the opening counts (PICK-6).
 		for (const { location } of [...rows.values()]) {
 			const main = leadingRepository(location, (machine, folder) => this.deps.locations.placeOf(machine, folder));
 			const key = main && this.placeKey(main.machine, main.path);
@@ -249,7 +259,56 @@ export class PanelModel implements Disposable {
 				rows.set(key, { location: main, count: 0 });
 			}
 		}
-		return [...rows.values()];
+		const rank = this.projectRanks();
+		return [...rows.values()].map(row => ({ ...row, rank: rank(row.location) }));
+	}
+
+	/** PICK-4: both project pickers use the workspace order that existed when opened. */
+	projectRanks(): (location: MachineLocation) => number | undefined {
+		const ranks = new Map(this.projectOrder.map((key, i) => [key, i]));
+		return ({ machine, path, mainPath }) => ranks.get(this.placeKey(machine, mainPath ?? path));
+	}
+
+	/** Move only whole groups, skipping projects the filter hides (VIEW-42). */
+	moveProject(key: string, by: -1 | 1): boolean {
+		const visible = new Set(this.current.cards.map(card => card.project?.key));
+		const next = moved(this.projectKeys, key, by, id => visible.has(id));
+		if (!next) { return false; }
+		this.saveProjects(next);
+		this.schedule();
+		return true;
+	}
+
+	private saveProjects(order: string[]): void {
+		this.projectOrder = order;
+		this.deps.prefs.setProjects(order);
+	}
+
+	/** CMD-4, PICK-58, PICK-59: resolve only the live menu target. Pinned has no common folder. */
+	menuLocation(arg: unknown): MenuLocation | undefined {
+		if (!arg || typeof arg !== 'object') { return; }
+		if ('projectKey' in arg) {
+			if (typeof arg.projectKey !== 'string' || arg.projectKey === 'pinned' || 'run_id' in arg) { return; }
+			const run = this.projectMembers(arg.projectKey)[0];
+			const facts = run && this.deps.agents.get(run);
+			if (facts) { return { kind: 'project', location: this.projectOf(facts) }; }
+			return;
+		}
+		if (!('run_id' in arg) || typeof arg.run_id !== 'string') { return; }
+		const facts = this.deps.agents.get(arg.run_id);
+		const location = facts && this.placeOfRun(facts);
+		return facts && location ? { kind: 'agent', location, cli: facts.cli } : undefined;
+	}
+
+	/** Recheck the displayed group against live runs and the current filter before stopping anything (VIEW-44). */
+	projectMembers(key: string): RunId[] {
+		const matches = this.matching(this.filter);
+		return this.current.cards.flatMap(card => {
+			if (card.project?.key !== key) { return []; }
+			const facts = this.deps.agents.get(card.runId);
+			if (!facts || !matches(facts)) { return []; }
+			return (facts.pin ? 'pinned' : this.projectKey(facts)) === key ? [card.runId] : [];
+		});
 	}
 
 	/** Moves a shown card one place up or down within its area, hidden cards keeping theirs (VIEW-42). Answers whether it moved. */
@@ -257,7 +316,13 @@ export class PanelModel implements Disposable {
 		const runs = this.deps.agents.list();
 		const byId = new Map(runs.map(each => [each.id, each]));
 		const matches = this.matching(this.filter);
-		const next = moved(this.arrangedIds(runs), run, by, id => matches(byId.get(id)) && !!byId.get(id)?.pin === !!byId.get(run)?.pin);
+		const target = byId.get(run);
+		if (!target || !matches(target)) { return false; }
+		const project = this.deps.groupByFolder?.() === false ? undefined : this.projectKey(target);
+		const next = moved(this.arrangedIds(runs), run, by, id => {
+			const other = byId.get(id)!;
+			return matches(other) && (target.pin ? !!other.pin : !other.pin && (project === undefined || this.projectKey(other) === project));
+		});
 		if (!next) {
 			return false;
 		}
@@ -395,16 +460,79 @@ export class PanelModel implements Disposable {
 		const byId = new Map(runs.map(run => [run.id, run]));
 		const ids = this.arrangedIds(runs);
 		const matches = this.matching(this.filter);
-		const shown = ids.filter(id => matches(byId.get(id)));
-		const shownSet = new Set(shown);
-		// Counted among all of this window's cards, those the filter hides too (VIEW-13)
-		const repeated = repeatedNames(runs);
-		const menus = menusOf(shown, id => !!byId.get(id)?.pin);
-		const icon = this.deps.icons?.();
-		const cards = shown.map(id => {
+		const style = this.deps.style?.() ?? 'session';
+		const grouped = this.deps.groupByFolder?.() !== false;
+		// VIEW-41: Pins have their own move boundary in both layouts. Keep the folder order for the pickers.
+		const flat: string[] = [];
+		const pins: string[] = [];
+		const projects = new Map<string, { key: string; name: string; location: MachineLocation; ids: string[] }>();
+		for (const id of ids) {
 			const facts = byId.get(id)!;
-			return this.cardFor(facts, { selected: id === this.selectedRun, repeated: repeated.has(facts.name.trim()), menu: menus.get(id)! }, icon);
+			const location = this.projectOf(facts);
+			const key = this.placeKey(location.machine, location.path);
+			let project = projects.get(key);
+			if (!project) {
+				const name = this.deps.projectName?.(location) ?? (path.win32.basename(location.path) || location.path);
+				project = { key, name, location, ids: [] };
+				projects.set(key, project);
+			}
+			if (!matches(facts)) { continue; }
+			if (facts.pin) { pins.push(id); }
+			else if (grouped) { project.ids.push(id); }
+			else { flat.push(id); }
+		}
+		const alphabetical = [...projects.values()].sort((a, b) => a.name.localeCompare(b.name)
+			|| a.location.path.localeCompare(b.location.path) || a.key.localeCompare(b.key));
+		// VIEW-42: preserve empty slots too. Only a manual move starts a persistent order.
+		const saved = new Set(this.projectOrder);
+		const added = alphabetical.filter(project => !saved.has(project.key)).map(project => project.key);
+		this.projectKeys = [...this.projectOrder, ...added];
+		if (saved.size && added.length) { this.saveProjects(this.projectKeys); }
+		const groups = this.projectKeys.flatMap(key => {
+			const group = projects.get(key);
+			return group?.ids.length ? [group] : [];
 		});
+		const repeated = repeatedNames(runs);
+		// VIEW-13: Pinned and the flat list can mix machines without a heading to distinguish them.
+		const firstByNameAndId = new Map<string, RunId>();
+		const qualified = new Set<RunId>();
+		for (const id of grouped ? pins : [...pins, ...flat]) {
+			const facts = byId.get(id)!;
+			const key = JSON.stringify([facts.name.trim(), facts.alias]);
+			const first = firstByNameAndId.get(key);
+			if (first === undefined) {
+				firstByNameAndId.set(key, id);
+			} else {
+				qualified.add(first);
+				qualified.add(id);
+			}
+		}
+		const icon = this.deps.icons?.();
+		const suffixes = distinctParents(groups);
+		const sections: { project?: Card['project']; ids: string[] }[] = groups.map(({ key, name, location, ids }) => {
+			const suffix = suffixes.get(key);
+			if (suffix) { name += ' · ' + suffix; }
+			if (location.machine !== this.deps.hostMachineId()) {
+				name += ' · ' + (this.deps.machineName?.(location.machine)?.trim() || location.machine);
+			}
+			const project: NonNullable<Card['project']> = { key, name, path: location.path };
+			return { project, ids };
+		});
+		if (!grouped) { sections.push({ ids: flat }); }
+		if (pins.length) {
+			sections.unshift(grouped ? { project: { key: 'pinned', name: this.deps.words.pinned }, ids: pins } : { ids: pins });
+		}
+		const cards = sections.flatMap(({ project, ids }) => ids.map((id, index) => {
+			const facts = byId.get(id)!;
+			return this.cardFor(facts, {
+				style, project,
+				selected: id === this.selectedRun,
+				repeated: repeated.has(facts.name.trim()),
+				qualifyId: qualified.has(id),
+				menu: { moveUp: index > 0, moveDown: index < ids.length - 1 }
+			}, icon);
+		}));
+		const shownSet = new Set(cards.map(card => card.runId));
 		this.shown = shownSet;
 		this.drawn = new Map(cards.map(card => [card.runId, card]));
 		this.icon = icon;
@@ -412,10 +540,11 @@ export class PanelModel implements Disposable {
 		this.exited.clear();
 		const empty: PanelState['empty'] = this.loading || cards.length ? undefined : runs.length ? 'noMatch' : 'noAgents';
 		const selected = this.selectedRun === undefined ? undefined : byId.get(this.selectedRun);
-		const selectedMenu = selected ? menus.get(selected.id) : undefined;
+		const selectedMenu = cards.find(card => card.selected)?.menu;
 		return {
 			state: {
 				revision,
+				style,
 				loading: this.loading,
 				cards,
 				cardCount: runs.length,
@@ -441,7 +570,9 @@ export class PanelModel implements Disposable {
 		// What the details name its session by: its CLI's name for it alone, never its terminal title, which names no session (VIEW-33)
 		const session = facts.sessionName?.trim() || undefined;
 		const where = this.deps.place(facts.id);
-		return cardOf(facts, {
+		const card = cardOf(facts, {
+			style: place.style,
+			qualifyId: place.qualifyId,
 			selected: place.selected,
 			repeated: place.repeated,
 			menu: place.menu,
@@ -451,6 +582,7 @@ export class PanelModel implements Disposable {
 			...where ? { place: where } : {},
 			...icon ? { icon: icon(facts.cli) } : {}
 		});
+		return place.project ? { ...card, project: place.project } : card;
 	}
 
 	/**
@@ -459,8 +591,15 @@ export class PanelModel implements Disposable {
 	 */
 	private sameCard(run: RunId, facts: RunFacts): boolean {
 		const before = this.drawn.get(run);
-		return before !== undefined
-			&& said(this.cardFor(facts, { selected: before.selected, repeated: before.repeated === true, menu: before.menu }, this.icon)) === said(before);
+		if (!before) { return false; }
+		return said(this.cardFor(facts, {
+			style: before.tabIcon ? 'session' : 'contact',
+			project: before.project,
+			selected: before.selected,
+			repeated: !!before.nameTag,
+			qualifyId: !!before.nameTag && before.nameTag !== facts.alias,
+			menu: before.menu
+		}, this.icon)) === said(before);
 	}
 
 	/** The run IDs of `runs` as the panel lists them: Pins first in their kept order, then the stack, any it does not know yet last (VIEW-41). */
@@ -469,9 +608,10 @@ export class PanelModel implements Disposable {
 		const byKey = new Map(orderedByAge.map(run => [this.deps.prefs.keyOf(run), run.id]));
 		const order = arranged(this.order, [...byKey.keys()]).map(key => byKey.get(key)!);
 		const byId = new Map(runs.map(run => [run.id, run]));
-		const pins = this.deps.agents.pins?.().map(pin => pin.id) ?? [];
+		const pins = new Map(this.deps.agents.pins?.().map((pin, index) => [pin.id, index]));
 		const pinned = order.filter(id => byId.get(id)?.pin);
-		pinned.sort((a, b) => pins.indexOf(byId.get(a)!.pin!) - pins.indexOf(byId.get(b)!.pin!));
+		const rank = (id: RunId) => pins.get(byId.get(id)!.pin!) ?? -1;
+		pinned.sort((a, b) => rank(a) - rank(b));
 		return [...pinned, ...order.filter(id => !byId.get(id)?.pin)];
 	}
 
@@ -504,15 +644,29 @@ export class PanelModel implements Disposable {
 		if (filter === this.filter) { filter = this.resolved(); }
 		switch (filter.kind) {
 			case 'all': return facts => facts !== undefined;
-			case 'workspace': return facts => facts !== undefined && this.shownInThisWorkspace(facts);
+			case 'workspace': return facts => !!facts && (!!facts.pin || this.shownInThisWorkspace(facts));
 			case 'locations': {
-				const checked = new Set(filter.places.map(place => this.placeKey(place.machine, place.folder)));
-				return facts => {
-					const location = facts && this.placeOfRun(facts);
-					return !!location && checked.has(this.placeKey(location.machine, location.path));
-				};
+				const checked = new Set(filter.places.map(place => {
+					const location = this.deps.locations.placeOf(place.machine, place.folder);
+					return this.placeKey(place.machine, location.mainPath ?? place.folder);
+				}));
+				return facts => !!facts && (!!facts.pin || checked.has(this.projectKey(facts)));
 			}
 		}
+	}
+
+	/** PICK-11: one project per machine and main folder. Keep the original path on the card for details. */
+	private projectOf(facts: RunFacts): MachineLocation {
+		const location = this.placeOfRun(facts);
+		if (!location) {
+			return { machine: this.deps.hostMachineId(), path: facts.cwd, label: facts.cwd, kind: 'folder' };
+		}
+		return leadingRepository(location, (machine, folder) => this.deps.locations.placeOf(machine, folder)) ?? location;
+	}
+
+	private projectKey(facts: RunFacts): string {
+		const location = this.projectOf(facts);
+		return this.placeKey(location.machine, location.path);
 	}
 
 	/** The location an agent works in, as `location.list` reports it for its folder on its machine (PICK-11). */
@@ -529,6 +683,34 @@ export class PanelModel implements Disposable {
 	}
 }
 
+/** VIEW-41, VIEW-57: count suffixes only for name collisions on one machine, without comparing every pair of folders. */
+function distinctParents(groups: readonly { key: string; name: string; location: MachineLocation }[]): Map<string, string> {
+	const byName = new Map<string, (typeof groups[number])[]>();
+	for (const group of groups) {
+		const name = JSON.stringify([group.location.machine, group.name]);
+		const peers = byName.get(name);
+		if (peers) { peers.push(group); }
+		else { byName.set(name, [group]); }
+	}
+	const result = new Map<string, string>();
+	for (const peers of byName.values()) {
+		if (peers.length < 2) { continue; }
+		const counts = new Map<string, number>();
+		const candidates = peers.map(({ key, location }) => {
+			const paths = /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(location.path) ? path.win32 : path.posix;
+			const parent = paths.dirname(paths.normalize(location.path));
+			const parts = parent.slice(paths.parse(parent).root.length).split(paths.sep).filter(Boolean);
+			const suffixes = parts.map((_, i) => parts.slice(i).join(paths.sep)).reverse();
+			for (const suffix of suffixes) { counts.set(suffix, (counts.get(suffix) ?? 0) + 1); }
+			return { key, parent, suffixes };
+		});
+		for (const { key, parent, suffixes } of candidates) {
+			result.set(key, suffixes.find(suffix => counts.get(suffix) === 1) ?? parent);
+		}
+	}
+	return result;
+}
+
 /** One key for each filter, whatever order its locations were checked in. */
 function filterKey(filter: PanelFilterSetting): string {
 	return filter.kind === 'locations'
@@ -538,25 +720,6 @@ function filterKey(filter: PanelFilterSetting): string {
 
 function same(a: readonly string[], b: readonly string[]): boolean {
 	return a.length === b.length && a.every((each, at) => each === b[at]);
-}
-
-/**
- * Which way each shown card can move within its area, Pins or the others (VIEW-42), in one pass: up where a shown card of its area
- * is above it, down where one is below - as `moved` would find, for every card at once.
- */
-function menusOf(shown: readonly string[], pinned: (id: string) => boolean): Map<string, { moveUp: boolean; moveDown: boolean }> {
-	const menus = new Map<string, { moveUp: boolean; moveDown: boolean }>();
-	const above = new Set<boolean>();
-	for (const id of shown) {
-		menus.set(id, { moveUp: above.has(pinned(id)), moveDown: false });
-		above.add(pinned(id));
-	}
-	const below = new Set<boolean>();
-	for (const id of [...shown].reverse()) {
-		menus.get(id)!.moveDown = below.has(pinned(id));
-		below.add(pinned(id));
-	}
-	return menus;
 }
 
 /** What a card says, its session's title aside: a title alone draws nothing (VIEW-57). */

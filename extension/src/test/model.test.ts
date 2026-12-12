@@ -85,12 +85,13 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 	let models: PanelModel[];
 	let states: PanelState[];
 	let focused: boolean;
+	let grouped: boolean;
 	let details: (run: string) => Promise<DetailFacts | undefined>;
 	/** Where each run works, as memory knows it for its details. */
 	let places: Map<string, DetailPlace>;
 
-	const make = (ready: Promise<unknown> = Promise.resolve()) => {
-		const model = new Model({ agents, locations, hostMachineId: () => HERE, prefs: new PanelPrefs(storage), words: WORDS, ready,
+	const make = (ready: Promise<unknown> = Promise.resolve(), machineName?: ModelModule.PanelModelDeps['machineName']) => {
+		const model = new Model({ agents, locations, hostMachineId: () => HERE, machineName, prefs: new PanelPrefs(storage), words: WORDS, ready, groupByFolder: () => grouped,
 			place: run => places.get(run), details: run => details(run), focused: () => focused });
 		model.onDidChange(state => states.push(state));
 		models.push(model);
@@ -105,6 +106,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		models = [];
 		states = [];
 		focused = true;
+		grouped = true;
 		places = new Map();
 		details = async run => ({ runId: run, place: { icon: 'repo', name: 'main', context: '~' } });
 	});
@@ -162,7 +164,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		agents.update(key(1), state(1, 'error'), 'reported');
 		await tick();
 		assert.deepStrictEqual([leading, trailing, quiet, sent() - first, model.state().cards[0].dot, model.state().cards[0].session],
-			[1, [2, '🧑‍💻 Three'], [2, undefined], 3, 'error', 'Fix login']);
+			[1, [2, 'Three'], [2, undefined], 3, 'error', 'Fix login']);
 	});
 
 	test('VIEW-33: a card carries all its details say, from memory - its CLI\'s name for its session and never its title, and where it works where memory knows it - so that they draw at once; only a card without a place has it read', async () => {
@@ -182,7 +184,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		], { runId: key(2), place: { icon: 'folder', name: 'elsewhere', context: '/tmp' } }, 1]);
 	});
 
-	test('PICK-11: Auto shows ① an agent in a workspace location or a folder inside one, worktrees included, and ② a Pin; not one started from this workspace elsewhere, its descendants elsewhere, or one only opened elsewhere', async () => {
+	test('PICK-11: Auto shows agents in workspace folders and their worktrees plus workspace Pins', async () => {
 		const model = make();
 		agents.add(run(1));
 		agents.add(run(2, { cwd: '/shop/src/api' }));
@@ -196,12 +198,12 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		agents.add(run(9, { cwd: MAIN.path, framework: { reference: { machine_id: 'devbox', agent_id: 'a9' }, state: 'idle', local: false } }));
 		await tick();
 		const shown = names(model.state());
-		// Pins first (VIEW-41). A window without a folder shows its Pins alone
+		// No workspace folder matches an explicitly selected Auto filter.
 		locations.workspace = [];
 		agents.update(key(1), state(1, 'idle'), 'lifecycle');
 		await tick();
 		assert.deepStrictEqual([shown, names(model.state()), model.count({ kind: 'all' }), model.count({ kind: 'workspace' })], [
-			['Agent 7', 'Agent 1', 'Agent 2', 'Agent 3', 'Agent 6'], ['Agent 7'], 9, 1
+			['Agent 7', 'Agent 2', 'Agent 3', 'Agent 1', 'Agent 6'], ['Agent 7'], 9, 1
 		]);
 	});
 
@@ -311,20 +313,61 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		]);
 	});
 
-	test('VIEW-13: equal names among all of this window\'s cards each show their full reference, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
+	test('VIEW-13: equal names among all of this window\'s cards each show their short ID, those the filter hides counted; a duplicate going removes it; empty names are no duplicates', async () => {
 		const model = make();
 		agents.add(run(1, { name: 'Ada' }));
 		agents.add(run(2, { name: ' Ada ', cwd: ELSEWHERE.path }));
 		agents.add(run(3, { name: '' }));
 		agents.add(run(4, { name: '' }));
 		await tick();
-		const repeated = model.state().cards.map(card => [card.name || card.reference, card.repeated === true]);
+		const repeated = model.state().cards.map(card => [card.name || card.reference, card.nameTag]);
 		const asked = [model.repeated(key(1)), model.repeated(key(3))];
 		agents.remove(key(2));
 		await tick();
-		assert.deepStrictEqual([repeated, asked, model.state().cards.map(card => card.repeated === true)], [
-			[['Ada', true], ['a3@here', false], ['a4@here', false]], [true, false], [false, false, false]
+		assert.deepStrictEqual([repeated, asked, model.state().cards.map(card => card.nameTag)], [
+			[['Ada', 'a1'], ['a3@here', undefined], ['a4@here', undefined]], [true, false], [undefined, undefined, undefined]
 		]);
+	});
+
+	test('VIEW-13: visible collisions in Pinned and flat lists get full addresses, and details keep them in every group', async () => {
+		const add = (n: number, machine: string, agent: string, name: string, pinned = true) => {
+			agents.add(run(n, {
+				name, alias: agent, address: agent + '@' + machine, id: machine + '/' + agent,
+				cwd: '/shop', ...(pinned ? { pin: 'p' + n } : {}),
+				framework: { reference: { machine_id: machine, agent_id: agent }, state: 'idle', local: machine === HERE }
+			}));
+		};
+		add(1, HERE, 'a1', 'Stylus');
+		add(2, 'work', 'a1', ' Stylus ');
+		add(3, 'work', 'a2', 'Stylus');
+		add(4, 'other', 'a1', 'Glide');
+		add(5, 'extra', 'a1', 'Stylus', false);
+		const model = make();
+		model.setFilter({ kind: 'all' });
+		await tick();
+		const tags = () => Object.fromEntries(model.state().cards.map(c => [c.reference, c.nameTag]));
+		grouped = false;
+		model.refresh();
+		await tick();
+		assert.strictEqual(tags()['a1@extra'], 'a1@extra');
+		grouped = true;
+		model.refresh();
+		await tick();
+		assert.deepStrictEqual(tags(), {
+			'a1@here': 'a1@here', 'a1@work': 'a1@work', 'a2@work': 'a2', 'a1@other': undefined, 'a1@extra': 'a1'
+		});
+		model.setFilter({ kind: 'locations', places: [{ machine: 'work', folder: '/shop' }] });
+		await tick();
+		assert.deepStrictEqual(tags(), {
+			'a1@here': 'a1@here', 'a1@work': 'a1@work', 'a2@work': 'a2', 'a1@other': undefined
+		});
+		assert.ok(model.state().cards.every(card => card.label.includes(card.reference)));
+		model.setFilter({ kind: 'all' });
+		agents.update(key(1), { pin: undefined }, 'lifecycle');
+		await tick();
+		assert.deepStrictEqual(tags(), {
+			'a1@here': 'a1', 'a1@work': 'a1', 'a2@work': 'a2', 'a1@other': undefined, 'a1@extra': 'a1'
+		});
 	});
 
 	test('VIEW-43: selection follows the last active agent terminal, survives a file in front and goes with its card', async () => {
@@ -341,21 +384,203 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		assert.deepStrictEqual([kept, model.selectedAgent(), model.state().exited], [key(2), undefined, [key(2)]]);
 	});
 
-	test('PICK-11: a worktree listed in Filter Agents brings its repository\'s row, which counts the main folder\'s agents alone; checking it shows those agents, not its worktrees\'', async () => {
+	test('VIEW-41, VIEW-42, VIEW-44: Pinned stays above filtered projects and each Stop All targets its own group', async () => {
+		agents.saved = ['second', 'first'];
+		agents.add(run(1, { pin: 'first', cwd: '/alpha' }));
+		agents.add(run(2, { pin: 'second', cwd: '/beta' }));
+		agents.add(run(3, { cwd: '/alpha' }));
+		const model = make();
+		model.setFilter({ kind: 'all' });
+		await tick();
+		const read = () => model.state().cards.map(card => [card.project?.name, card.name]);
+		assert.deepStrictEqual(read(), [['Pinned', 'Agent 2'], ['Pinned', 'Agent 1'], ['alpha', 'Agent 3']]);
+		const [pin, , alpha] = model.state().cards;
+		assert.deepStrictEqual(model.projectMembers(alpha.project!.key), [key(3)]);
+		assert.deepStrictEqual(model.projectMembers(pin.project!.key), [key(2), key(1)]);
+		assert.strictEqual(model.moveProject(pin.project!.key, 1), false);
+		assert.strictEqual(model.moveProject(alpha.project!.key, -1), false);
+		assert.ok(model.move(key(1), -1));
+		await tick();
+		assert.deepStrictEqual(agents.saved, ['first', 'second']);
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: '/alpha' }] });
+		await tick();
+		assert.deepStrictEqual(read(), [['Pinned', 'Agent 1'], ['Pinned', 'Agent 2'], ['alpha', 'Agent 3']]);
+		agents.update(key(1), { pin: undefined }, 'lifecycle');
+		assert.deepStrictEqual(model.projectMembers('pinned'), [key(2)]);
+		assert.deepStrictEqual(model.projectMembers(alpha.project!.key), [key(3)]);
+		await tick();
+		assert.deepStrictEqual(read(), [['Pinned', 'Agent 2'], ['alpha', 'Agent 1'], ['alpha', 'Agent 3']]);
+		agents.update(key(3), { pin: 'third' }, 'lifecycle');
+		assert.deepStrictEqual(model.projectMembers(alpha.project!.key), [key(1)]);
+		assert.deepStrictEqual(model.projectMembers('pinned'), [key(2)]);
+	});
+
+	test('VIEW-41: short project labels use only necessary parents, always identify remote machines and retain the main path', async () => {
+		const add = (n: number, cwd: string, machine = HERE) => agents.add(run(n, { cwd, framework: {
+			reference: { machine_id: machine, agent_id: 'a' + n }, state: 'idle', local: machine === HERE
+		} }));
+		add(1, '/home/me/Desktop/shop');
+		add(2, '/work/apps/shop');
+		add(3, '/other/apps/shop');
+		add(4, '/remote/apps/shop', 'host1');
+		add(5, '/remote/unique', 'host2');
+		add(6, 'C:\\work\\site', 'host1');
+		add(7, 'D:\\work\\site', 'host1');
+		add(8, '/remote/unique');
+		const model = make(undefined, machine => machine === 'host1' ? 'devbox' : undefined);
+		model.setFilter({ kind: 'all' });
+		await tick();
+		const group = (n: number) => model.state().cards.find(card => card.runId === key(n))!.project!;
+		assert.deepStrictEqual([1, 2, 3, 4, 5, 6, 7, 8].map(n => group(n).name), [
+			'shop · Desktop', 'shop · work/apps', 'shop · other/apps', 'shop · devbox', 'unique · host2',
+			'site · C:\\work · devbox', 'site · D:\\work · devbox', 'unique'
+		]);
+		assert.strictEqual(group(1).path, '/home/me/Desktop/shop');
+		const original = group(1).key;
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: group(1).path! }] });
+		await tick();
+		assert.strictEqual(group(1).name, 'shop');
+		assert.strictEqual(group(1).key, original);
+	});
+
+	test('VIEW-41, VIEW-42, VIEW-44: turning grouping off preserves filters and Pins, allows moves across folders and restores folder order', async () => {
+		agents.saved = ['keep'];
+		agents.add(run(1, { cwd: '/alpha' }));
+		agents.add(run(2, { cwd: '/beta' }));
+		agents.add(run(3, { cwd: '/other', pin: 'keep' }));
+		agents.add(run(4, { cwd: '/alpha' }));
+		agents.add(run(5, { cwd: '/other' }));
+		const model = make();
+		model.setFilter({ kind: 'locations', places: ['/alpha', '/beta'].map(folder => ({ machine: HERE, folder })) });
+		await tick();
+		const alpha = model.state().cards[1].project!.key;
+		assert.ok(model.moveProject(alpha, 1));
+		await tick();
+		const read = () => model.state().cards.map(c => c.runId);
+		assert.deepStrictEqual(read(), [3, 2, 1, 4].map(key));
+		grouped = false;
+		model.refresh();
+		await tick();
+		assert.deepStrictEqual(read(), [3, 1, 2, 4].map(key));
+		assert.ok(model.state().cards.every(card => !card.project));
+		assert.deepStrictEqual(model.state().cards.map(c => [c.menu.moveUp, c.menu.moveDown]),
+			[[false, false], [false, true], [true, true], [true, false]]);
+		assert.deepStrictEqual([model.projectMembers('pinned'), model.projectMembers(alpha)], [[], []]);
+		assert.strictEqual(model.moveProject(alpha, -1), false);
+		assert.strictEqual(model.move(key(3), 1), false);
+		assert.strictEqual(model.move(key(1), -1), false);
+		assert.ok(model.move(key(4), -1));
+		await tick();
+		assert.deepStrictEqual(read(), [3, 1, 4, 2].map(key));
+		grouped = true;
+		model.refresh();
+		await tick();
+		assert.deepStrictEqual(read(), [3, 2, 1, 4].map(key));
+		assert.deepStrictEqual(model.state().cards.map(c => c.project?.name), ['Pinned', 'beta', 'alpha', 'alpha']);
+	});
+
+	test('VIEW-42, DATA-7: project moves skip hidden groups and persist without moving their cards', async () => {
+		agents.add(run(1, { cwd: '/alpha' }));
+		agents.add(run(2, { cwd: '/beta' }));
+		agents.add(run(3, { cwd: '/gamma' }));
+		agents.add(run(4, { cwd: '/alpha' }));
+		const model = make();
+		model.setFilter({ kind: 'locations', places: ['/alpha', '/gamma'].map(folder => ({ machine: HERE, folder })) });
+		await tick();
+		const alpha = model.state().cards[0].project!.key;
+		assert.strictEqual(model.moveProject(alpha, -1), false);
+		assert.strictEqual(model.moveProject('stale', 1), false);
+		assert.strictEqual(model.moveProject(alpha, 1), true);
+		await tick();
+		assert.deepStrictEqual(names(model.state()), ['Agent 3', 'Agent 1', 'Agent 4']);
+		model.setFilter({ kind: 'all' });
+		await tick();
+		const restored = make();
+		await tick();
+		assert.deepStrictEqual(names(restored.state()), ['Agent 3', 'Agent 2', 'Agent 1', 'Agent 4']);
+		assert.strictEqual(restored.moveProject(alpha, -1), true);
+		await tick();
+		assert.deepStrictEqual(names(restored.state()), ['Agent 3', 'Agent 1', 'Agent 4', 'Agent 2']);
+		model.dispose();
+		agents.remove(key(1));
+		agents.remove(key(4));
+		await tick();
+		assert.ok(restored.moveProject(restored.state().cards[0].project!.key, 1));
+		await tick();
+		agents.add(run(5, { cwd: '/zoo' }));
+		await tick();
+		agents.add(run(6, { cwd: '/apple' }));
+		agents.add(run(7, { cwd: '/alpha' }));
+		await tick();
+		restored.dispose();
+		const reopened = make();
+		await tick();
+		assert.deepStrictEqual(reopened.state().cards.map(card => card.project?.name), ['beta', 'alpha', 'gamma', 'zoo', 'apple']);
+		assert.deepStrictEqual(reopened.filterRows().sort((a, b) => a.rank! - b.rank!).map(row => row.location.path),
+			['/beta', '/alpha', '/gamma', '/zoo', '/apple']);
+	});
+
+	test('VIEW-44: project targets include linked worktrees but never other projects, hidden groups or stale runs', async () => {
+		const fix = { ...LOGIN, mainPath: MAIN.path };
+		locations.known.splice(1, 1, fix);
+		agents.add(run(1));
+		agents.add(run(2, { cwd: fix.path }));
+		agents.add(run(3, { cwd: ELSEWHERE.path }));
+		const model = make();
+		await tick();
+		const shop = model.state().cards[0].project!.key;
+		assert.deepStrictEqual(model.projectMembers(shop), [key(1), key(2)]);
+		assert.deepStrictEqual(model.menuLocation({ run_id: key(2) }), { kind: 'agent', location: fix, cli: 'claude' });
+		assert.strictEqual(model.menuLocation({ projectKey: 'pinned' }), undefined);
+		assert.strictEqual(model.menuLocation({}), undefined);
+		agents.remove(key(1));
+		assert.deepStrictEqual(model.projectMembers(shop), [key(2)]);
+		assert.strictEqual(model.menuLocation({ run_id: key(1) }), undefined);
+		assert.deepStrictEqual(model.menuLocation({ projectKey: shop }), { kind: 'project', location: MAIN });
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: ELSEWHERE.path }] });
+		assert.deepStrictEqual(model.projectMembers(shop), []);
+		assert.strictEqual(model.menuLocation({ projectKey: shop }), undefined);
+	});
+
+	test('PICK-11, PICK-54: a remote worktree joins the filtered group as soon as its folder report arrives', async () => {
+		const machine = 'gpu-id';
+		const folder = '/home/ada/app';
+		const checkout = '/home/ada/app.wt/ui';
+		const model = make(undefined, () => 'gpu');
+		model.setFilter({ kind: 'locations', places: [{ machine, folder }] });
+		agents.add(run(1, { cwd: checkout, framework: {
+			reference: { machine_id: machine, agent_id: 'a1' }, state: 'idle', local: false
+		} }));
+		await tick();
+		assert.deepStrictEqual(names(model.state()), []);
+		locations.known.push({ machine, kind: 'worktree', path: checkout, mainPath: folder, repository: 'app', label: 'ui' });
+		locations.changed.fire();
+		await tick();
+		assert.deepStrictEqual(model.state().cards.map(card => [card.name, card.project?.name, card.project?.path]),
+			[['Agent 1', 'app · gpu', folder]]);
+	});
+
+	test('PICK-11: a worktree and its main folder share a project, selection and ordering', async () => {
 		const fix: MachineLocation = { ...LOGIN, path: '/shop.worktrees/fix', label: 'fix', mainPath: MAIN.path };
 		locations.known.push(fix);
 		agents.add(run(1, { cwd: fix.path }));
 		const model = make();
 		await tick();
-		const listed = model.filterRows().map(row => [row.location.path, row.location.kind, row.count]);
+		const listed = model.state().cards.map(card => card.project?.name);
 		agents.add(run(2));
 		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: MAIN.path }] });
 		await tick();
-		assert.deepStrictEqual([listed, names(model.state()), model.filterRows().map(row => [row.location.path, row.count])], [
-			[[fix.path, 'worktree', 1], [MAIN.path, 'main', 0]],
-			['Agent 2'],
-			[[fix.path, 1], [MAIN.path, 1]]
-		]);
+		assert.deepStrictEqual([listed, names(model.state())], [['shop'], ['Agent 1', 'Agent 2']]);
+		model.setFilter({ kind: 'locations', places: [{ machine: HERE, folder: fix.path }] });
+		await tick();
+		assert.deepStrictEqual(names(model.state()), ['Agent 1', 'Agent 2']);
+		agents.add(run(3, { cwd: ELSEWHERE.path }));
+		model.setFilter({ kind: 'all' });
+		await tick();
+		assert.strictEqual(model.move(key(1), -1), false);
+		assert.strictEqual(model.move(key(2), -1), true);
+		await tick();
+		assert.deepStrictEqual(names(model.state()), ['Agent 3', 'Agent 2', 'Agent 1']);
 	});
 
 	test('VIEW-43: a reload keeps the selected card by its agent reference, telling apart the same agent number on two machines', async () => {
@@ -364,6 +589,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		agents.add(on('gpu', 1, 'first-gpu'));
 		let model = make();
 		await tick();
+		model.setFilter({ kind: 'all' });
 		model.select('first-here');
 		await tick();
 		assert.strictEqual(storage.values.get('facade.panel.selection'), `${HERE}/a1`);
@@ -417,7 +643,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		]);
 	});
 
-	test('VIEW-42: with a filter, Move Up/Down passes the next shown card, a hidden Pin keeping its slot; the selected card\'s moves are the palette\'s', async () => {
+	test('VIEW-42: Pinned moves use the same order across filters and match the palette', async () => {
 		agents.saved = ['pin-a', 'pin-b', 'pin-c'];
 		agents.add(run(1, { pin: 'pin-c' }));
 		agents.add(run(2, { pin: 'pin-a', cwd: ELSEWHERE.path }));
@@ -431,7 +657,7 @@ suite('The panel model: one coherent state (VIEW-9, VIEW-41, VIEW-57)', () => {
 		model.setFilter({ kind: 'all' });
 		await tick();
 		assert.deepStrictEqual([saved, names(model.state())], [
-			[['Agent 3', 'Agent 1'], { run: key(1), pinned: true, pinnable: true, canMoveUp: true }],
+			[['Agent 2', 'Agent 3', 'Agent 1'], { run: key(1), pinned: true, pinnable: true, canMoveUp: true }],
 			['Agent 2', 'Agent 1', 'Agent 3']
 		]);
 	});

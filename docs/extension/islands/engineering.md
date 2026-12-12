@@ -43,7 +43,7 @@ keeps what is the extension's own. Its code's design is in [architecture](archit
    and their images under `media/agents/`, and `scripts/agent-icons.py` the built-in CLIs' logos into
    `media/agent-icons.woff`, with fontTools 4.60.1 (and Pillow 11.3.0 for the logos) in a temporary virtual
    environment. `scripts/codicons.py` keeps the codicons Facade Extension draws from its own font, `new-session`,
-   `folder`, `repo` and `worktree`, in `media/codicons.woff`, from the `codicon.ttf` a VS Code build ships, and
+   `folder`, `repo`, `worktree` and `ellipsis`, in `media/codicons.woff`, from VS Code 1.149.0's `codicon.ttf`, and
    `scripts/logo-icon.py` draws `media/facade.svg` into `media/facade-logo.woff` with skia-pathops 0.9.2. Packaging
    and running need no Python.
 

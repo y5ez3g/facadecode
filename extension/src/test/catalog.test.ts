@@ -33,14 +33,15 @@ const PUBLIC: readonly [string, string, string?][] = [
 	['facade.moveUp', 'Move Up'],
 	['facade.moveDown', 'Move Down'],
 	['facade.manageMachines', 'Manage Machines...'],
-	['facade.installCommand', "Install 'facade' Command in PATH"],
+	['facade.installCommand', "Install 'facade' Command in PATH..."],
 	['facade.openSettings', 'Open Settings']
 ];
 const HIDDEN: readonly [string, string, string?][] = [
 	['facade.openSettingsFile', 'Edit in facade.json'],
 	['facade.moveProjectUp', 'Move Up'],
 	['facade.moveProjectDown', 'Move Down'],
-	['facade.stopProjectAgents', 'Stop All'],
+	['facade.stopProjectAgents', 'Stop All in This Group'],
+	['facade.stopPinnedAgents', 'Stop and Unpin All'],
 	['facade.newAgentHere', 'New Agent Here...'],
 	['facade.resumeAgentHere', 'Resume Agent Here...']
 ];
@@ -112,7 +113,8 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 				{ command: 'facade.stopAgent', when: card, group: '4_stop@1' },
 				{ command: 'facade.moveProjectUp', when: `${project} && webviewMoveUp`, group: '3_move@1' },
 				{ command: 'facade.moveProjectDown', when: `${project} && webviewMoveDown`, group: '3_move@2' },
-				{ command: 'facade.stopProjectAgents', when: project, group: '4_stop@1' }
+				{ command: 'facade.stopProjectAgents', when: project + " && projectKey != 'pinned'", group: '4_stop@1' },
+				{ command: 'facade.stopPinnedAgents', when: project + " && projectKey == 'pinned'", group: '4_stop@1' }
 			],
 			// Open Settings always; the rest once Facade Framework is ready or as the selected card allows (CMD-6)
 			commandPalette: [
@@ -163,13 +165,13 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		assert.strictEqual(english(style.description), 'Show each agent’s summary next to its name or on the line below.');
 		const grouping = contributes.configuration[0].properties['facade.groupAgentsByFolder'];
 		assert.deepStrictEqual(grouping, { type: 'boolean', scope: 'window', order: 3, default: true, description: '%config.groupAgentsByFolder%' });
-		assert.strictEqual(english(grouping.description), 'Group agents by folder. Agents in linked worktrees appear under the same repository.');
+		assert.strictEqual(english(grouping.description), 'Group agents by folder. Agents in linked worktrees appear under the repository’s main folder.');
 		const stop = contributes.configuration[0].properties['facade.stopAgentsOnWindowClose'];
 		assert.deepStrictEqual([stop.scope, stop.default, stop.order], ['window', 'workspaceanddescendants', 1]);
 		assert.deepStrictEqual(stop.enum, ['workspaceanddescendants', 'workspace', 'auto', 'none']);
 		assert.strictEqual(english(stop.description), 'Choose which agents to stop when you close or reload this window, switch workspaces, or restart extensions.');
 		assert.deepStrictEqual(stop.enumItemLabels.map(english), [
-			'Stop workspace agents and their child agents', 'Stop workspace agents only',
+			'Stop workspace agents and all their descendants', 'Stop workspace agents only',
 			'Stop agents matching the Auto filter', 'Keep all agents running'
 		]);
 		// facade.json is checked against its schema wherever the Facade home is: the file's name is Facade Extension's own
