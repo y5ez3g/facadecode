@@ -42,6 +42,18 @@ and 0.81 ms in the candidate; a title 35.08 ms and 0.10 ms.
 The page gains least in a frame with a state: it still reads the whole state and compares every card. Most of its gain
 is in the frames between states, where the breathing dots out of view no longer cost.
 
+End to end, on 2026-12-11 from 22:34 to 23:05: this build packaged and installed in VS Code 1.150.0, its panel open,
+while the ad rehearsal ran real agents on three machines, up to 224 at once (113 on this Mac and 111 on another). Each
+process's CPU time was read every second, and the table gives its share of one core over 10-second windows:
+
+| Process | Mean | Median | 95th percentile | Most |
+| --- | --- | --- | --- | --- |
+| Extension host | 7.0% | 4.5% | 23.0% | 52.6% |
+| The window's renderer: its terminals, the panel and the rest of the window | 21.6% | 18.1% | 63.1% | 89.4% |
+| Facade Framework's daemon | 3.1% | 1.8% | 6.5% | 28.5% |
+
+In #145, 0.1.6's extension host stayed near 94% with about 300 agents.
+
 What made 0.1.6 slow, in the order it cost:
 
 1. **The icons.** Each state read and parsed `facade.json` once for each card (`entryIcon`), and each report made a
@@ -63,6 +75,8 @@ What made 0.1.6 slow, in the order it cost:
 - The page compares each card it is sent with the one it drew, so a state costs it a little for every card.
 - The agent pickers still read `facade.json` once a row as they open (`entryIcon`): about 30 ms for 300 agents with a
   25 KB file, once an opening.
+- With hundreds of agents the window's renderer is its busiest process; which of its terminals, the panel and the rest
+  of the window costs what is not measured.
 
 ## Reference
 
