@@ -136,7 +136,7 @@ export class FacadeCommand implements vscode.Disposable {
 				}
 			}
 		} catch (error) {
-			void showNotification('error', vscode.l10n.t("Facade Code could not install the 'facade' command in PATH: {0}. Please resolve the issue and try again.", clauseOf(messageOf(error))));
+			void showNotification('error', vscode.l10n.t("Facade Code could not install the 'facade' command in PATH: {0}. Fix the reported problem and try again.", clauseOf(messageOf(error))));
 			return;
 		}
 		this.publish(false);

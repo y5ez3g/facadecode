@@ -161,7 +161,7 @@ suite("Install 'facade' Command in PATH (TAB-42)", () => {
 			const { command, contexts, notices } = installCommand(world, WINDOWS_FOLDER);
 			await waitFor(() => contexts.length > 0);
 			await command.installFacadeCommand();
-			assert.deepStrictEqual(notices, ["Facade Code could not install the 'facade' command in PATH: Access to the registry key is denied. Please resolve the issue and try again."]);
+			assert.deepStrictEqual(notices, ["Facade Code could not install the 'facade' command in PATH: Access to the registry key is denied. Fix the reported problem and try again."]);
 			assert.strictEqual(command.facadeCommandMissing(), true);
 		});
 	});

@@ -12,7 +12,7 @@ import { leadingRepository } from '../../core/names';
 import type { FolderRead, HumanPort, LocationCatalog, MachineLocation } from '../../core/ports';
 import { nextStepOf, withNextStep } from '../failures';
 import { inDevin, plainText } from '../presentation';
-import { byMachine, locationItem, nativeLook } from './location';
+import { byMachine, locationItem, machineIcon, nativeLook, placeTextOf, projectRows } from './location';
 import { BACK, Flow, pickLoaded } from './stepping';
 
 /** Where New Agent starts its agent: a location, or a worktree to make from it on `branch` (PICK-28). */
@@ -27,6 +27,7 @@ export interface LaunchLocationDeps {
 	readonly locations: LocationCatalog;
 	readonly hostMachineId: () => string;
 	readonly machines: () => readonly MachineInfo[];
+	readonly projectRanks: () => (location: MachineLocation) => number | undefined;
 	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
 	readonly log: (message: string) => void;
 	readonly human: Pick<HumanPort, 'error'>;
@@ -58,75 +59,150 @@ interface Drafts {
 	readonly branches: Map<string, string>;
 }
 
-/**
- * PICK-24, PICK-25, PICK-55: show known locations while the shared workspace read finds new ones.
- */
+function samePlace(a: MachineLocation, machine: string, folder: string, host: string): boolean {
+	return a.machine === machine && (machine === host ? isEqualPath(a.path, folder) : a.path === folder);
+}
+
+/** PICK-24, PICK-25: show projects immediately, then refresh their folders on their own machines. */
 export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, current: LaunchTarget): Promise<LaunchTarget | typeof BACK | undefined> {
 	const host = deps.hostMachineId();
-	const same = (a: MachineLocation, machine: string, folder: string) =>
-		a.machine === machine && (machine === host ? isEqualPath(a.path, folder) : a.path === folder);
 	const notifyError = (error: unknown) => deps.log(`Could not refresh locations: ${messageOf(error)}`);
 	const drafts: Drafts = { paths: new Map(), branches: new Map() };
-	let atNewLocation = false;
+	// PICK-28: a project list can omit idle worktrees. Only full folder reports can supply the next step.
+	const reports = new Map<string, readonly MachineLocation[]>();
+	const keyOf = (place: MachineLocation) => JSON.stringify([place.machine, place.path]);
+	const remember = (checkouts: readonly MachineLocation[]) => {
+		for (const place of checkouts) {
+			if (place.kind === 'main') { reports.set(keyOf(place), checkouts); }
+		}
+	};
+	let focus: MachineLocation | undefined = current.location;
 	for (;;) {
 		const agents = deps.agentFolders();
 		const machines = deps.machines();
-		const places: PlaceRow[] = [];
+		const rank = deps.projectRanks();
 		const separators = new Map<string, vscode.QuickPickItem>();
-		let badges = false;
+		const places: MachineLocation[] = [];
 		const add = (location: MachineLocation) => {
-			if (!places.some(each => same(each.location, location.machine, location.path))) {
-				const count = agents.filter(agent => same(location, agent.machine, agent.folder)).length;
-				places.push({ ...locationItem(location, count, host, badges), location });
-			}
-		};
-		const addRepositories = () => {
-			for (const { location } of [...places]) {
-				const main = leadingRepository(location, (machine, folder) => deps.locations.placeOf(machine, folder));
-				if (main) { add(main); }
-			}
+			if (!places.some(each => samePlace(each, location.machine, location.path, host))) { places.push(location); }
 		};
 		const options: LocationRow[] = [
 			{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
 			{ label: vscode.l10n.t("New Location..."), iconPath: new vscode.ThemeIcon('add'), does: 'new' }
 		];
-		const ordered = (): LocationRow[] => [
-			...byMachine(places, host, machine => machines.find(each => each.machine_id === machine)?.name, separators), ...options
-		];
-		const fill = () => {
+		let badges = false;
+		// PICK-25: do not briefly list an unknown worktree as a separate project.
+		const unresolved = new Map<string, { machine: string; folder: string }>();
+		let displayed: string | undefined;
+		const draw = (refreshed = false) => {
 			places.length = 0;
 			deps.locations.workspaceLocations().forEach(add);
-			agents.forEach(({ machine, folder }) => add(deps.locations.placeOf(machine, folder)));
+			for (const { machine, folder } of agents) {
+				if (!refreshed && !deps.locations.locationAt(machine, folder)) {
+					unresolved.set(JSON.stringify([machine, folder]), { machine, folder });
+				} else {
+					add(deps.locations.placeOf(machine, folder));
+				}
+			}
 			add(deps.locations.locationAt(current.location.machine, current.location.path) ?? current.location);
-			addRepositories();
+			for (const location of [...places]) {
+				const main = leadingRepository(location, (machine, folder) => deps.locations.placeOf(machine, folder));
+				if (main) { add(main); }
+			}
+			const rows = places.map(location => ({
+				location, rank: rank(location), count: agents.filter(agent => samePlace(location, agent.machine, agent.folder, host)).length
+			}));
+			const projects = byMachine(projectRows(rows, host), host, machine => machines.find(each => each.machine_id === machine)?.name, separators);
+			const signature = JSON.stringify(projects.map(row => 'location' in row
+				? [keyOf(row.location), row.location.kind, row.count] : row.label));
+			if (signature === displayed) { return; }
+			displayed = signature;
+			const items: LocationRow[] = projects.map(row => 'location' in row
+				? { ...locationItem(row.location, row.count, host, badges), location: row.location } : row);
+			const selected = focus;
+			const at = selected && (places.find(place => samePlace(place, selected.machine, selected.path, host)) ?? selected);
+			const active = at ? items.find(row => row.location && samePlace(row.location, at.machine, at.mainPath ?? at.path, host)) : options[1];
+			return { items: [...items, ...options], active };
 		};
 		const picked = await pickLoaded<LocationRow>(flow, { notifyError }, {
 			title: vscode.l10n.t("New Agent · Location"), placeholder: vscode.l10n.t("Select where the agent will run"),
-			back: true, accepts: row => row.location !== undefined || row.does !== undefined, staysOnFailure: true,
+			back: true, accepts: row => !!row.location || !!row.does, staysOnFailure: true,
 			initial: picker => {
-				// PICK-57: in Devin a row's buttons show only under the pointer, so its counts are words
 				badges = nativeLook(picker) && !inDevin();
-				fill();
-				const active = atNewLocation ? options[1] : places.find(row => same(row.location, current.location.machine, current.location.path));
-				return { items: ordered(), active };
+				return draw()!;
 			},
-			key: row => row.location ? JSON.stringify([row.location.machine, row.location.path]) : row.does,
+			key: row => row.location ? keyOf(row.location) : row.does,
+			prepare: ({ location }) => {
+				if (location?.kind !== 'main' || reports.has(keyOf(location))) { return; }
+				return deps.locations.readFolder(location.machine, location.path).then(read => {
+					if (read.checkouts) { reports.set(keyOf(location), read.checkouts); }
+				}, error => deps.log(`Could not refresh worktrees: ${messageOf(error)}`));
+			},
 			load: async () => {
-				await deps.locations.refresh(places.map(({ location }) => ({ machine: location.machine, folder: location.path }))).catch(notifyError);
-				fill();
-				return { items: ordered() };
+				const requested = places.map(({ machine, path }) => ({ machine, folder: path }));
+				await deps.locations.refresh([...requested, ...unresolved.values()], remember).catch(notifyError);
+				return draw(true);
+			}
+		});
+		if (!picked || picked === BACK) { return picked; }
+		focus = picked.item.location;
+		if (focus && focus.kind !== 'main') { return { location: focus }; }
+		const target = focus
+			? await chooseWorktree(deps, flow, focus, current.location, drafts, reports.get(keyOf(focus)) ?? places)
+			: await newLocation(deps, flow, current, drafts);
+		if (target !== BACK) { return target; }
+	}
+}
+
+/** PICK-28: the chosen machine supplies the checkouts. A new branch stays a draft until agent.start. */
+async function chooseWorktree(deps: LaunchLocationDeps, flow: Flow, root: MachineLocation, current: MachineLocation,
+	drafts: Drafts, checkouts: readonly MachineLocation[]): Promise<LaunchTarget | typeof BACK | undefined> {
+	const host = deps.hostMachineId();
+	const { machine, path } = root;
+	const key = JSON.stringify([machine, path]);
+	const repository = placeTextOf(root, host).name;
+	const agents = deps.agentFolders().filter(agent => agent.machine === machine);
+	const create: LocationRow = { label: vscode.l10n.t("New Worktree..."), iconPath: new vscode.ThemeIcon('add'), does: 'new' };
+	let atNew = false;
+	let badges = false;
+	const row = (location: MachineLocation): PlaceRow => {
+		const count = agents.filter(agent => samePlace(location, machine, agent.folder, host)).length;
+		return { ...locationItem(location, count, host, badges, true), location };
+	};
+	const draw = () => {
+		const linked = checkouts.filter(place => place.kind === 'worktree' && place.mainPath && samePlace(root, place.machine, place.mainPath, host))
+			.map(row).sort((a, b) => a.label.localeCompare(b.label) || a.location.path.localeCompare(b.location.path));
+		const main = row(root);
+		const active = atNew ? create : linked.find(item => samePlace(item.location, current.machine, current.path, host)) ?? main;
+		return { items: [main, ...linked, { label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator }, create], active };
+	};
+	for (;;) {
+		const picked = await flow.pick<LocationRow>({
+			title: vscode.l10n.t("New Agent · Worktree"), placeholder: vscode.l10n.t("Select a worktree for {0}", plainText(repository)),
+			back: true, matchOnDescription: true, accepts: row => !!row.location || !!row.does,
+			items: picker => {
+				badges = nativeLook(picker) && !inDevin();
+				return draw();
 			}
 		});
 		if (!picked || picked === BACK) { return picked; }
 		if (picked.item.location) { return { location: picked.item.location }; }
-		atNewLocation = true;
-		const made = await newLocation(deps, flow, current, drafts);
-		if (made !== BACK) { return made; }
+		atNew = true;
+		const branch = await flow.text({
+			title: vscode.l10n.t("New Worktree · {0}", plainText(repository)), value: drafts.branches.get(key) ?? '', back: true, pristine: true,
+			placeholder: vscode.l10n.t("Enter a name for the new branch"),
+			validate: value => {
+				drafts.branches.set(key, value);
+				return value.trim() ? undefined : vscode.l10n.t("Enter a name for the new branch");
+			}
+		});
+		if (branch === undefined) { return undefined; }
+		if (branch !== BACK) { return { location: root, branch: branch.trim(), repository }; }
 	}
 }
 
 /**
- * New Location's steps: the machine where Facade Framework knows more than this one, the folder, and a branch where it is in Git.
+ * New Location's steps: the machine where Facade Framework knows more than this one, the folder, and its worktrees for a repository.
  * Every machine is listed with its state: Facade Framework answers a read it cannot make there, saying why and what to run (NET-4).
  */
 async function newLocation(deps: LaunchLocationDeps, flow: Flow, current: LaunchTarget, drafts: Drafts): Promise<LaunchTarget | typeof BACK | undefined> {
@@ -149,9 +225,9 @@ async function newLocation(deps: LaunchLocationDeps, flow: Flow, current: Launch
 function pickMachine(deps: LaunchLocationDeps, flow: Flow, remotes: readonly MachineInfo[], at: string): Promise<string | typeof BACK | undefined> {
 	const host = deps.hostMachineId();
 	const items = [
-		{ label: vscode.l10n.t("{0} · Local", plainText(machineNameOf(deps, host))), iconPath: new vscode.ThemeIcon('device-desktop'), machine: host },
+		{ label: vscode.l10n.t("{0} · Local", plainText(machineNameOf(deps, host))), iconPath: machineIcon('local'), machine: host },
 		...remotes.map(machine => ({
-			label: plainText(machine.name), iconPath: new vscode.ThemeIcon('globe'), machine: machine.machine_id,
+			label: plainText(machine.name), iconPath: machineIcon('remote'), machine: machine.machine_id,
 			description: [...machine.selector === machine.name ? [] : [plainText(machine.selector)], stateText(machine.state)].join(' · ')
 		}))
 	];
@@ -161,21 +237,15 @@ function pickMachine(deps: LaunchLocationDeps, flow: Flow, remotes: readonly Mac
 	}).then(picked => picked && picked !== BACK ? picked.item.machine : picked);
 }
 
-/** The folder on `machine`, read by Facade Framework, then its branch where it is in a Git repository. */
+/** The folder on `machine`, read by Facade Framework, then its worktrees for a repository. */
 async function folderOn(deps: LaunchLocationDeps, flow: Flow, machine: string, current: LaunchTarget, drafts: Drafts): Promise<LaunchTarget | typeof BACK | undefined> {
 	for (;;) {
 		const read = machine === deps.hostMachineId() ? await localFolder(deps, flow, current) : await remoteFolder(deps, flow, machine, drafts);
 		if (!read || read === BACK) { return read; }
-		if (read.repository === undefined) { return { location: read.location }; }
-		const key = JSON.stringify([machine, read.location.path]);
-		const branch = await flow.text({
-			title: vscode.l10n.t("New Location · Worktree"), value: drafts.branches.get(key) ?? '', back: true,
-			placeholder: vscode.l10n.t("Leave blank to use {0}, or enter a branch name for a new worktree", read.repository),
-			validate: value => { drafts.branches.set(key, value); return undefined; }
-		});
-		if (branch === undefined) { return undefined; }
-		if (branch === BACK) { continue; }
-		return branch.trim() ? { location: read.location, branch: branch.trim(), repository: read.repository } : { location: read.location };
+		if (!read.checkouts) { return { location: read.location }; }
+		const root = read.checkouts.find(place => place.kind !== 'worktree') ?? read.location;
+		const target = await chooseWorktree(deps, flow, root, read.location, drafts, read.checkouts);
+		if (target !== BACK) { return target; }
 	}
 }
 
@@ -208,11 +278,10 @@ async function remoteFolder(deps: LaunchLocationDeps, flow: Flow, machine: strin
 	const typed = await flow.text({
 		title: vscode.l10n.t("{0} · {1}", vscode.l10n.t("New Location · Path"), plainText(machineNameOf(deps, machine))),
 		value: drafts.paths.get(machine) ?? '',
-		placeholder: vscode.l10n.t("Enter an absolute folder path on {0}", plainText(machineNameOf(deps, machine))),
+		placeholder: vscode.l10n.t("Enter an absolute folder path"),
 		back: true, pristine: true,
 		validate: value => {
 			drafts.paths.set(machine, value);
-			if (!value.trim()) { return vscode.l10n.t("Enter a folder path"); }
 			return value.startsWith('/') || /^[a-z]:[\\/]|^[\\/]{2}[^\\/]+[\\/][^\\/]/i.test(value) ? undefined : vscode.l10n.t("Enter an absolute folder path");
 		},
 		// A read that fails says Facade Framework's reason in the box: the folder it cannot read, or the machine it cannot reach

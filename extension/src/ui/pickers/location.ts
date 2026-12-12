@@ -11,6 +11,11 @@ import { agentCountText, plainText } from '../presentation';
 
 type Placed = MachineLocation;
 
+/** PICK-26, PICK-47: the glyph identifies the machine's role, the description gives its state. */
+export function machineIcon(role: 'local' | 'remote'): vscode.ThemeIcon {
+	return new vscode.ThemeIcon(role === 'local' ? 'device-desktop' : 'globe');
+}
+
 /** Names a location using its own machine's path conventions (PICK-5). */
 export function placeTextOf(location: Placed, hostMachineId: string): PlaceText {
 	if (location.machine === hostMachineId) {
@@ -19,23 +24,22 @@ export function placeTextOf(location: Placed, hostMachineId: string): PlaceText 
 	return placeText(location, '', /^(?:[a-z]:[\\/]|[\\/]{2})/i.test(location.path));
 }
 
-/**
- * A location's icon, name, context, and where agents work in it, their number (PICK-5, PICK-24) - a repository's of its main
- * folder alone, as its row stands for that folder. The number is a badge at the row's end where the picker has `nativeLook`, else
- * ` · {0} agents` after the context.
- */
-export function locationItem(location: Placed, agents: number, hostMachineId: string, badges = false): vscode.QuickPickItem & { readonly iconPath: vscode.ThemeIcon } {
+/** PICK-5, PICK-6, PICK-28: a project total or an individual checkout's count, as a badge or in the description. */
+export function locationItem(location: Placed, agents: number, hostMachineId: string, badges = false, worktreeList = false): vscode.QuickPickItem & { readonly iconPath: vscode.ThemeIcon } {
 	const { icon, name, context } = placeTextOf(location, hostMachineId);
+	const description = plainText(worktreeList && location.kind === 'worktree'
+		? placeTextOf({ ...location, kind: 'folder' }, hostMachineId).context
+		: worktreeList && location.kind === 'main' ? [context, vscode.l10n.t("Main worktree")].filter(Boolean).join(' · ') : context);
 	const label = plainText(name);
 	// Facade Extension's own copy of the codicon, which every editor draws (PICK-5)
 	const iconPath = new vscode.ThemeIcon(`facade-${icon}`);
 	if (agents === 0) {
-		return { label, description: plainText(context), iconPath };
+		return { label, description, iconPath };
 	}
 	if (badges) {
-		return { label, description: plainText(context), iconPath, buttons: [badgeButton(agents)] };
+		return { label, description, iconPath, buttons: [badgeButton(agents)] };
 	}
-	return { label, description: [plainText(context), agentCountText(agents)].filter(Boolean).join(' · '), iconPath };
+	return { label, description: [description, agentCountText(agents)].filter(Boolean).join(' · '), iconPath };
 }
 
 /** VS Code's default badge colors, of its dark themes and its light ones. */
@@ -97,42 +101,39 @@ function samePlace(machine: string, a: string, b: string, hostMachineId: string)
 	return machine === hostMachineId ? isEqualPath(a, b) : a === b;
 }
 
-/**
- * One machine's locations in the pickers' order (PICK-4): the repositories by name, each followed at once by its own
- * worktrees by name; then the plain folders by name; the home folder last. A worktree whose repository is not listed goes by its
- * repository's name among the repositories.
- */
-function inPickerOrder<T extends { readonly location: Placed }>(rows: readonly T[], hostMachineId: string): T[] {
-	const named = rows.map(row => ({ row, name: placeTextOf(row.location, hostMachineId).name, path: row.location.path }));
-	type Named = typeof named[number];
-	// By name; equal names by their path, so by their parent folders
-	const byName = (a: { readonly name: string; readonly path: string }, b: { readonly name: string; readonly path: string }) =>
-		a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-	const leads = (main: Named, worktree: Named) => worktree.row.location.mainPath !== undefined
-		&& samePlace(main.row.location.machine, main.path, worktree.row.location.mainPath, hostMachineId);
-	const worktrees = named.filter(each => each.row.location.kind === 'worktree');
-	const leaders = named.filter(each => each.row.location.kind === 'main' || worktrees.some(worktree => leads(each, worktree)));
-	const groups = leaders.map(leader => ({
-		name: leader.name, path: leader.path, rows: [leader, ...worktrees.filter(worktree => leads(leader, worktree)).sort(byName)]
-	}));
-	const led = new Set(groups.flatMap(group => group.rows));
-	const unled = new Map<string, Named[]>();
-	for (const worktree of worktrees.filter(each => !led.has(each))) {
-		const key = worktree.row.location.mainPath ?? worktree.row.location.repository ?? worktree.name;
-		unled.set(key, [...unled.get(key) ?? [], worktree]);
-	}
-	groups.push(...[...unled.values()].map(rows => ({
-		name: rows[0].row.location.repository ?? rows[0].name, path: rows[0].row.location.mainPath ?? rows[0].path, rows: rows.sort(byName)
-	})));
-	groups.sort(byName);
-	const rest = named.filter(each => !led.has(each) && each.row.location.kind !== 'worktree');
-	const home = rest.filter(each => each.row.location.kind === 'folder' && each.row.location.machine === hostMachineId && isEqualPath(each.path, os.homedir()));
-	const folders = rest.filter(each => !home.includes(each)).sort(byName);
-	return [...groups.flatMap(group => group.rows), ...folders, ...home].map(each => each.row);
+interface ProjectRow {
+	readonly location: Placed;
+	readonly count: number;
+	readonly rank?: number;
 }
 
-/** Groups by machine, with this machine first, each machine's locations in the pickers' order. */
-export function byMachine<T extends { readonly location: Placed }>(rows: readonly T[], hostMachineId: string,
+/** PICK-4, PICK-6, PICK-24: one project and one count per machine and main folder in both pickers. */
+export function projectRows(rows: readonly ProjectRow[], host: string): ProjectRow[] {
+	const projects = rows.filter(row => !row.location.mainPath).map(row => ({ ...row }));
+	for (const { location, count, rank } of rows) {
+		const { machine, mainPath } = location;
+		if (!mainPath) { continue; }
+		const main = projects.find(row => row.location.machine === machine && samePlace(machine, row.location.path, mainPath, host));
+		if (main) {
+			main.count += count;
+			if (main.location.kind === 'folder') { main.location = { ...main.location, kind: 'main' }; }
+		} else {
+			projects.push({ location: { machine, path: mainPath, label: mainPath, kind: 'main' }, count, rank });
+		}
+	}
+	return projects;
+}
+
+/** PICK-4: a saved slot first, then folder name and path, independent of folder kind. */
+function inPickerOrder<T extends ProjectRow>(rows: readonly T[], host: string): T[] {
+	const named = rows.map(row => ({ row, name: placeTextOf(row.location, host).name, path: row.location.path }));
+	const rank = (row: T) => row.rank ?? Number.MAX_SAFE_INTEGER;
+	return named.sort((a, b) => rank(a.row) - rank(b.row) || a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
+		.map(each => each.row);
+}
+
+/** Groups by machine, with this machine first, each machine's projects in panel order. */
+export function byMachine<T extends ProjectRow>(rows: readonly T[], hostMachineId: string,
 	machineName: (machine: string) => string | undefined, separators?: Map<string, vscode.QuickPickItem>): (T | vscode.QuickPickItem)[] {
 	const grouped = new Map<string, T[]>();
 	for (const row of rows) {
