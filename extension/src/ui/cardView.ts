@@ -5,7 +5,7 @@
 import * as vscode from 'vscode';
 import type { FacadeResult, RunFacts } from '../core/ports';
 import { cardStateOf, dotOf, type CardState } from '../core/status';
-import { PROGRAM_ICON, robotOf } from '../base/robot';
+import { PROGRAM_ICON, ROBOT_ICONS, robotOf } from '../base/robot';
 import type { Card, DetailPlace } from '../webview/protocol';
 import { cliDisplayName } from './presentation';
 
@@ -50,7 +50,7 @@ export function cardWords(): CardWords {
 		states: {
 			starting: vscode.l10n.t("Starting"),
 			working: vscode.l10n.t("Working"),
-			attention: vscode.l10n.t("Attention required"),
+			attention: vscode.l10n.t("Action required"),
 			error: vscode.l10n.t("Error"),
 			done: vscode.l10n.t("New response"),
 			idle: vscode.l10n.t("Idle"),
@@ -59,19 +59,19 @@ export function cardWords(): CardWords {
 		},
 		// {0} is the error its CLI reported, in its own words
 		error: words => vscode.l10n.t("Error: {0}", words),
-		errorUnworded: vscode.l10n.t("Error: check terminal"),
+		errorUnworded: vscode.l10n.t("Error: Check the terminal"),
 		toolsDisconnected: vscode.l10n.t("Error: Facade tools disconnected"),
 		toolsUnavailable: vscode.l10n.t("Error: Facade tools unavailable"),
-		noInitialState: vscode.l10n.t("Error: startup timed out"),
+		noInitialState: vscode.l10n.t("Error: Startup timed out"),
 		// {0} is what its CLI asks the person for, in its own words: a permission, a question, a sign-in or anything else
 		action: words => vscode.l10n.t("Action required: {0}", words),
-		actionUnworded: vscode.l10n.t("Action required: check terminal"),
+		actionUnworded: vscode.l10n.t("Action required: Check the terminal"),
 		// {0} is the CLI's name, such as Claude Code
 		startingCli: cli => vscode.l10n.t("Starting {0}…", cli),
 		readyForInput: vscode.l10n.t("Ready for input"),
 		working: vscode.l10n.t("Working…"),
 		newResponse: vscode.l10n.t("New response"),
-		stateUnavailable: vscode.l10n.t("Status unavailable: check terminal"),
+		stateUnavailable: vscode.l10n.t("Status unavailable: Check the terminal"),
 		results: {
 			// {0} is the other agent's name
 			requires: agent => vscode.l10n.t("{0} requires attention", agent),
@@ -119,7 +119,7 @@ function wordsOf(text: string | undefined, leading: RegExp): string {
  * for; its start; the last item sent to it, marked by who sent it as Facade Framework's record keeps it; else its state's own words.
  * `editorDone` is Done's editor layer, which the model decides.
  */
-export function statusOf(facts: RunFacts, words: CardWords, editorDone = false): CardStatus {
+export function statusOf(facts: RunFacts, words: CardWords, editorDone = false, contact = true): CardStatus {
 	const state = cardStateOf(facts, editorDone);
 	const stateText = words.states[state];
 	const plain = (line: string) => ({ state, dot: dotOf(state), stateText, line, heard: line });
@@ -140,22 +140,24 @@ export function statusOf(facts: RunFacts, words: CardWords, editorDone = false):
 		case 'starting':
 			return plain(words.startingCli(cliDisplayName(facts.displayName)));
 	}
+	// VIEW-29: only Contact adds a source mark. An emoji in the message itself is content.
+	const mark = (emoji: string) => contact ? emoji + ' ' : '';
 	const said = facts.said;
 	if (said !== undefined) {
 		const source = facts.saidSource;
 		switch (source?.kind) {
 			case 'agent': {
 				const sender = source.name || source.alias || '-';
-				return { state, dot: dotOf(state), stateText, line: `${MESSAGE_MARK} ${sender}: ${said}`, heard: words.lastFromAgent(sender, said) };
+				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${sender}: ${said}`, heard: words.lastFromAgent(sender, said) };
 			}
 			case 'commandLine':
-				return { state, dot: dotOf(state), stateText, line: `${MESSAGE_MARK} ${said}`, heard: words.lastFromCommandLine(said) };
+				return { state, dot: dotOf(state), stateText, line: `${mark(MESSAGE_MARK)}${said}`, heard: words.lastFromCommandLine(said) };
 			case 'facade': {
 				const summary = resultText(source.result, words);
-				return { state, dot: dotOf(state), stateText, line: `${RESULT_MARK} ${summary}`, heard: words.facadeResult(summary) };
+				return { state, dot: dotOf(state), stateText, line: `${mark(RESULT_MARK)}${summary}`, heard: words.facadeResult(summary) };
 			}
 			default:
-				return { state, dot: dotOf(state), stateText, line: `${PERSON_MARK} ${said}`, heard: words.lastInput(said) };
+				return { state, dot: dotOf(state), stateText, line: `${mark(PERSON_MARK)}${said}`, heard: words.lastInput(said) };
 		}
 	}
 	return plain(state === 'working' ? words.working : state === 'idle' ? words.readyForInput : state === 'done' ? words.newResponse : words.stateUnavailable);
@@ -199,11 +201,24 @@ export function avatarOf(icon: string): NonNullable<Card['avatar']> {
 	return Object.hasOwn(AVATARS, known) ? { file: AVATARS[known] } : { file: `robot-${robotOf(known)}-face.svg`, eyes: 'robot-eyes.svg' };
 }
 
+/** The tab fonts' glyphs in manifest order (TAB-13, VIEW-15). Unknown programs use the same pearl robot as their tab. */
+const BUILT_INS = Object.keys(AVATARS);
+export function tabIconOf(icon: string): string {
+	const cli = BUILT_INS.indexOf(icon);
+	if (cli >= 0) {
+		return String.fromCodePoint(0xE001 + cli);
+	}
+	return String.fromCodePoint(0xE200 + ROBOT_ICONS.indexOf(robotOf(icon) ? icon : PROGRAM_ICON));
+}
+
 /** What the model decides of a card beside its facts. */
 export interface CardInput {
+	readonly style?: 'session' | 'contact';
 	readonly selected: boolean;
 	/** Its name repeats among this window's cards (VIEW-13). */
 	readonly repeated: boolean;
+	/** Another visible Pin shares this name and agent ID (VIEW-13). */
+	readonly qualifyId?: boolean;
 	readonly menu: Card['menu'];
 	readonly words: CardWords;
 	/** Done's editor layer (VIEW-24). */
@@ -221,21 +236,24 @@ export interface CardInput {
  */
 export function cardOf(facts: RunFacts, input: CardInput): Card {
 	const { words } = input;
-	const status = statusOf(facts, words, input.editorDone);
+	const status = statusOf(facts, words, input.editorDone, input.style !== 'session');
 	const name = facts.name.trim() ? facts.name : '';
 	const reference = facts.address || facts.alias;
+	const machine = facts.framework?.machine || facts.framework?.reference.machine_id;
+	const nameTag = input.qualifyId ? (facts.address || (machine ? `${facts.alias}@${machine}` : facts.alias)) : facts.alias;
 	const pinned = facts.pin !== undefined;
 	const label = [name, reference, pinned ? words.pinned : '', cliDisplayName(facts.displayName), status.stateText, status.heard === status.stateText ? '' : status.heard]
 		.filter(Boolean).join(', ');
 	const session = input.session?.trim();
+	const icon = input.icon ?? facts.cli;
 	return {
 		runId: facts.id,
 		selected: input.selected,
 		name,
 		reference,
-		...(input.repeated && name ? { repeated: true as const } : {}),
+		...(input.repeated && name ? { nameTag } : {}),
 		...(pinned ? { pinned: true as const } : facts.pinnable ? { pinnable: true as const } : {}),
-		avatar: avatarOf(input.icon ?? facts.cli),
+		...(input.style === 'session' ? { tabIcon: tabIconOf(icon) } : { avatar: avatarOf(icon) }),
 		dot: status.dot,
 		stateText: status.stateText,
 		line: status.line,

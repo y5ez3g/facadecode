@@ -79,7 +79,7 @@ export function frameworkSettings(options: { readonly status: () => Promise<{ re
 			({ settings_file: file } = await options.status());
 		} catch (error) {
 			throw new Error(nextStepOf(error) ? failureText('open', 'facade.json', error)
-				: vscode.l10n.t("Facade Code could not open facade.json: {0}. Please resolve the issue and try again.", clauseOf(messageOf(error))), { cause: error });
+				: vscode.l10n.t("Facade Code could not open facade.json: {0}. Fix the reported problem and try again.", clauseOf(messageOf(error))), { cause: error });
 		}
 		if (!path.isAbsolute(file)) {
 			throw new Error(vscode.l10n.t("Facade Code could not find the path to facade.json. Open the file manually from your Facade Code data folder."));
@@ -91,7 +91,7 @@ export function frameworkSettings(options: { readonly status: () => Promise<{ re
 			await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: false });
 		} catch (error) {
 			throw new Error(nextStepOf(error) ? failureText('open', shown, error)
-				: vscode.l10n.t('Facade Code could not open "{0}": {1}. Please resolve the issue and try again.', shown, clauseOf(messageOf(error))), { cause: error });
+				: vscode.l10n.t('Facade Code could not open "{0}": {1}. Fix the reported problem and try again.', shown, clauseOf(messageOf(error))), { cause: error });
 		}
 	};
 	return {

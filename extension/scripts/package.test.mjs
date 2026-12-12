@@ -89,7 +89,7 @@ test('production manifest and executable bundles include Stop and exclude integr
 	assert.deepStrictEqual(fs.readdirSync(path.join(stage, 'dist', 'webview')).filter(file => !file.endsWith('.map')).sort(), ['webview.js']);
 });
 
-test('the staged product carries the font of its own Codicons, each icon a glyph of its own, and the notice they need (VIEW-2, PICK-5)', () => {
+test('the staged product carries the font of its own Codicons, each icon a glyph of its own, and the notice they need (VIEW-2, VIEW-11, PICK-5)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const { fontPath } = manifest.contributes.icons['facade-new-agent'].default;
 	// A WOFF of its own, beside the manifest
@@ -101,9 +101,10 @@ test('the staged product carries the font of its own Codicons, each icon a glyph
 		assert.equal(icon.fontPath, fontPath, `${id} is in the Codicons font`);
 		return glyphOf(parseInt(icon.fontCharacter.slice(1), 16));
 	});
+	glyphs.push(glyphOf(0xea7c)); // The panel draws the ellipsis directly, outside the manifest.
 	assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === glyphs.length, `each icon has a glyph of its own: ${glyphs}`);
 	const notices = fs.readFileSync(path.join(stage, 'ThirdPartyNotices.txt'), 'utf8');
-	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo and worktree icons \(media\/codicons\.woff\)$/m);
+	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo, worktree and ellipsis icons \(media\/codicons\.woff\)$/m);
 	assert.match(notices, /Creative Commons Attribution 4\.0 International Public License/);
 });
 

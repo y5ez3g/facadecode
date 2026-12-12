@@ -411,7 +411,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 - No MCP tools, no messages, no message notifications: agents use Facade Framework's MCP entry point
   ([MCP-3](../../framework/spec/interfaces/mcp.md)) and people Shell's `facade send`
   ([SHELL-17](../../framework/spec/interfaces/shell.md)).
-- No settings for CLIs, models, providers, keys, waits, tools or worktrees: the settings are `facade.home` and `facade.stopAgentsOnWindowClose`
+- No settings for CLIs, models, providers, keys, waits, tools or worktrees: the settings are `facade.home`, `facade.agentListStyle`, `facade.groupAgentsByFolder` and `facade.stopAgentsOnWindowClose`
   ([CMD-13](interfaces/commands.md)).
 - No telemetry, no upload and no account.
 - No Restricted Mode, virtual workspaces or browser-only editors, and no approvals or sandbox of its own.
@@ -451,7 +451,7 @@ Which arguments an entry may hold is [SET-11](../../framework/spec/interfaces/se
 - A window, its terminals' `facade`, Shell and the MCP entry point of one Facade home see the same agents.
 - Every notification passes through `showNotification`; none shows a live link or command from text it did not write.
 - Nothing the extension does removes a person's folder, worktree, branch or session.
-- The extension contributes `facade.home` and `facade.stopAgentsOnWindowClose` (CMD-13).
+- The extension contributes `facade.home`, `facade.stopAgentsOnWindowClose`, `facade.agentListStyle` and `facade.groupAgentsByFolder` (CMD-13).
 
 ### Change guide
 

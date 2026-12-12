@@ -12,6 +12,7 @@ export interface Storage {
 }
 
 const ORDER = 'facade.panel.order';
+const PROJECTS = 'facade.panel.projects';
 const FILTER = 'facade.panel.filter';
 const SELECTION = 'facade.panel.selection';
 
@@ -132,7 +133,7 @@ export class PanelPrefs {
 
 	/**
 	 * The window's default filter (PICK-12), until the person chooses one and where they uncheck every row of Filter Agents (PICK-9):
-	 * All while the window has no folder, as Auto could show only the agents pinned there, else Auto. Asked each time, as a window can
+	 * All while the window has no folder, else Auto. Asked each time, as a window can
 	 * gain or lose its folders with its extensions running on.
 	 */
 	defaultFilter(): PanelFilterSetting {
@@ -160,6 +161,21 @@ export class PanelPrefs {
 	setOrder(order: readonly string[]): void {
 		// The current panel order remains usable when workspace storage cannot persist it.
 		this.save(ORDER, order.filter(agentKey), 'card order');
+	}
+
+	/** Project order is independent of both the agent queues and the Filter selection (VIEW-42, DATA-7). */
+	projects(): string[] {
+		const value = this.storage.get<unknown>(PROJECTS);
+		if (value === undefined) { return []; }
+		if (Array.isArray(value) && value.every(key => typeof key === 'string')) {
+			return [...new Set<string>(value)];
+		}
+		this.ignore(PROJECTS, 'project order');
+		return [];
+	}
+
+	setProjects(keys: readonly string[]): void {
+		this.save(PROJECTS, keys, 'project order');
 	}
 
 	selection(): string | undefined {

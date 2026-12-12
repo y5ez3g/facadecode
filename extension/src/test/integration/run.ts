@@ -840,7 +840,7 @@ async function main(): Promise<void> {
 				// Each agent's fake draws its input as this built-in does (TERM-56, MSG-29); Muse Code's as it runs on Windows, reporting nothing:
 				// its dot follows its screen (VIEW-23)
 				const screen = terminalEnv({ FACADE_IT_AS: cli.id, ...cli.id === 'muse' ? { FACADE_IT_SCREEN: 'muse' } : {} });
-				await run(at ? cli.id : 'journeys', repo, { FACADE_IT_CLI: cli.id, FACADE_IT_AVATAR: cli.avatar }, missing, screen);
+				await run(at ? cli.id : 'journeys', repo, { FACADE_IT_CLI: cli.id }, missing, screen);
 			}
 			// A program with every built-in turned off, so that it is the one New Agent offers: started exactly as configured (PICK-18,
 			// START-24)

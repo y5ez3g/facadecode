@@ -13,7 +13,7 @@ import { withModules } from './withModules';
 
 /** The window's words in English, as `vscode.l10n.t` gives them with no translation. */
 const l10n = { t: (text: string, ...args: unknown[]) => text.replace(/\{(\d+)\}/g, (_, n: string) => String(args[Number(n)])) };
-const { avatarOf, cardOf, cardWords, statusOf } = withModules({ vscode: { l10n } })<typeof CardViewModule>(require.resolve('../ui/cardView'));
+const { avatarOf, tabIconOf, cardOf, cardWords, statusOf } = withModules({ vscode: { l10n } })<typeof CardViewModule>(require.resolve('../ui/cardView'));
 const WORDS = cardWords();
 
 function run(more: Partial<RunFacts> = {}): RunFacts {
@@ -44,9 +44,9 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			line(inState('starting')), line(inState('working')), line(inState('waiting_for_you')), line(inState('error')),
 			line(inState('just_done')), line(inState('idle')), line(inState('unknown')), line(inState('idle', { disconnected: true }))
 		], [
-			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working…'], ['attention', 'Attention required', 'Action required: check terminal'],
-			['error', 'Error', 'Error: check terminal'], ['none', 'New response', 'New response'], ['none', 'Idle', 'Ready for input'],
-			['none', 'Unknown', 'Status unavailable: check terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
+			['working', 'Starting', 'Starting Claude Code…'], ['working', 'Working', 'Working…'], ['attention', 'Action required', 'Action required: Check the terminal'],
+			['error', 'Error', 'Error: Check the terminal'], ['none', 'New response', 'New response'], ['none', 'Idle', 'Ready for input'],
+			['none', 'Unknown', 'Status unavailable: Check the terminal'], ['none', 'Reconnecting…', 'Reconnecting…']
 		]);
 	});
 
@@ -58,13 +58,13 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			line(inState('error', { tools: 'unavailable' })),
 			line(inState('error', { notReady: true })),
 			line(inState('error'))
-		].map(([, , text]) => text), ['Error: quota exceeded', 'Error: Facade tools disconnected', 'Error: Facade tools unavailable', 'Error: startup timed out', 'Error: check terminal']);
+		].map(([, , text]) => text), ['Error: quota exceeded', 'Error: Facade tools disconnected', 'Error: Facade tools unavailable', 'Error: Startup timed out', 'Error: Check the terminal']);
 	});
 
 	test('VIEW-10: an unreachable machine says Reconnecting… over what it requires and what was sent; once reachable, its latest content', () => {
 		const waiting = inState('waiting_for_you', { blocker: { kind: 'permission' }, said: 'Go', saidSource: { kind: 'person' } });
 		assert.deepStrictEqual([line({ ...waiting, disconnected: true }), line(waiting)],
-			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Attention required', 'Action required: check terminal']]);
+			[['none', 'Reconnecting…', 'Reconnecting…'], ['attention', 'Action required', 'Action required: Check the terminal']]);
 	});
 
 	test('VIEW-27: what it requires says Action required and its CLI\'s words, else check terminal, whatever the kind of wait - its words as the CLI gave them - over what was sent', () => {
@@ -74,8 +74,8 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 			wait('permission'), wait('permission', 'Approve: run npm test'), wait('question'), wait('question', 'answer Which branch?'),
 			wait('auth'), wait('auth', 'Sign in at example.com'), wait('unknown'), wait('unknown', '  Approval required  ')
 		], [
-			'Action required: check terminal', 'Action required: Approve: run npm test', 'Action required: check terminal', 'Action required: answer Which branch?',
-			'Action required: check terminal', 'Action required: Sign in at example.com', 'Action required: check terminal', 'Action required: Approval required'
+			'Action required: Check the terminal', 'Action required: Approve: run npm test', 'Action required: Check the terminal', 'Action required: answer Which branch?',
+			'Action required: Check the terminal', 'Action required: Sign in at example.com', 'Action required: Check the terminal', 'Action required: Approval required'
 		]);
 	});
 
@@ -118,11 +118,11 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		const card = cardOf(inState('working', { pin: 'pin-1', title: '  Fix login  ' }), { ...input, repeated: true, selected: true, session: 'Fix login' });
 		const unnamed = cardOf(inState('idle', { name: '  ' }), { ...input, repeated: true });
 		assert.deepStrictEqual(card, {
-			runId: 'devbox/a1', selected: true, name: 'Ada', reference: 'a1@devbox', repeated: true, pinned: true,
+			runId: 'devbox/a1', selected: true, name: 'Ada', reference: 'a1@devbox', nameTag: 'a1', pinned: true,
 			avatar: { file: 'avatar-claude.png' }, dot: 'working', stateText: 'Working', line: 'Working…',
 			label: 'Ada, a1@devbox, Pinned, Claude Code, Working, Working…', session: 'Fix login', path: '/app', startedAt: 2000, menu
 		});
-		assert.deepStrictEqual([unnamed.name, unnamed.repeated, unnamed.pinnable, unnamed.session, unnamed.label],
+		assert.deepStrictEqual([unnamed.name, unnamed.nameTag, unnamed.pinnable, unnamed.session, unnamed.label],
 			['', undefined, true, undefined, 'a1@devbox, Claude Code, Idle, Ready for input']);
 	});
 
@@ -155,6 +155,10 @@ suite('Cards: dot, second line and label (VIEW-23, VIEW-12, VIEW-25, VIEW-38)', 
 		// Tabs: a registered glyph for each - a built-in's logo, or a robot at its code point in Facade Extension's robot font, which
 		// scripts/robot-icons.py draws in ROBOTS' order - and no letter font left
 		const manifest = JSON.parse(fs.readFileSync(path.join(media, '..', 'package.json'), 'utf8'));
+		for (const entry of [...builtIns, ...ROBOT_ICONS, 'custom']) {
+			const glyph = manifest.contributes.icons[cliTerminalIcon(entry).id].default.fontCharacter;
+			assert.strictEqual(tabIconOf(entry), String.fromCodePoint(parseInt(glyph.slice(1), 16)));
+		}
 		for (const cli of builtIns) {
 			const icon = cliTerminalIcon(cli);
 			assert.strictEqual(icon.id, `facade-cli-${cli}`);

@@ -11,8 +11,9 @@ it, and this island decides how agents are shown and which agent a person's acti
 
 `extension/islands.json` gives it three children:
 
-- **Card model and filtering** decides every card: its state, dot, words and avatar, the order, the selection and the
-  filter.
+- **Card model and filtering** decides every card: its state, dot, words, terminal glyph or avatar,
+  folder, order, selection and filter. With grouping off it omits heading metadata and keeps separate move
+  boundaries for pinned and ordinary agents. The folder order still drives Filter Agents and Location.
 - **Webview** is the panel's view and its page: the view's HTML and policy, the messages with the page, the badge and
   the context keys, and the page that draws the cards.
 - **Agent pickers** are Resume Agent, Go to Agent, Manage Machines and the commands on one agent, with the editor
@@ -39,14 +40,14 @@ flowchart LR
 
 - The panel's one state, `PanelModel`: the cards in order, each with what its details say, the filter, the selection
   and Done's editor layer.
-- Three keys of the workspace's state, through `PanelPrefs`: `facade.panel.order`, `facade.panel.selection` and
+- Four keys of the workspace's state, through `PanelPrefs`: `facade.panel.order`, `facade.panel.projects`, `facade.panel.selection` and
   `facade.panel.filter`. The Pins' order it changes is the roster's, which Workspace agents keeps.
-- A card's words and avatar (`cardWords`, `statusOf`, `cardOf`, `avatarOf`), its state and its dot (`cardStateOf`,
+- A card’s words and icon (`cardWords`, `statusOf`, `cardOf`, `tabIconOf`, `avatarOf`), its state and its dot (`cardStateOf`,
   `dotOf`).
 - The webview view `facade.agents`, the page generation it answers, the activity bar's badge and the context keys of
   the selected card (`PanelView`).
-- The page's own state: its scroll position and keyboard's card in the webview's saved state, the characters typed, the
-  open details and menu.
+- The page's own state: its scroll position and keyboard's card in the webview's saved state, the characters typed,
+  folded folders, open details and menu.
 - The pickers Filter Agents, Resume Agent, Go to Agent and Manage Machines, and Rename Agent's Input Box.
 - An entry's icon read from `facade.json` (`entryIcon`; `entryIcons` for every card of a state at once), the opening of `facade.json` and of the editor's Settings
   (`frameworkSettings`, `openFacadeSettings`, `openSettingsOf`), the person's error and warning notifications
@@ -97,8 +98,8 @@ It never does these:
 | File | What it does |
 | --- | --- |
 | `core/status.ts` | `cardStateOf`: a card's state from Facade Framework's, an error first, then `Reconnecting…`, then Done's layer; `dotOf`: its dot |
-| `ui/cardView.ts` | `cardWords`: every word a card says, localized; `statusOf`: its dot and second line, and the line as a screen reader hears it; `cardOf`: a card for the page; `avatarOf`: the avatar of an icon |
-| `ui/model.ts` | `PanelModel`: the one state, when it is sent, the order and the selection, Done's layer, Auto (`shownInThisWorkspace`), Filter Agents' rows and counts |
+| `ui/cardView.ts` | `cardWords`: every word a card says, localized; `statusOf`: its dot and second line, and the line as a screen reader hears it; `cardOf`: a card for the page; `tabIconOf` uses the terminal fonts in the single-line list, with `ROBOT_ICONS` defining the robot glyph order. `avatarOf` supplies the avatar for two-line cards |
+| `ui/model.ts` | `PanelModel`: `menuLocation` resolves a Here command from the displayed run or folder (CMD-4, PICK-58, PICK-59), the one state, when it is sent, the style and folder groups, order and selection, Done’s layer, Auto (`shownInThisWorkspace`), Filter Agents’ rows and counts |
 | `ui/order.ts` | `PanelPrefs`: the order, the selection and the filter in the workspace's state; `withNew`, `atEnd`, `atStart`, `arranged`, `moved`: the two queues |
 | `ui/pickers/filter.ts` | `pickFilter`: Filter Agents |
 
@@ -193,7 +194,7 @@ the workspace's state those of [Storage](../spec/interfaces/storage.md).
 - Every call to Facade Framework goes through a port or a function root gives; the island holds no connection.
 - A command on one agent acts on the agent its card's menu names or, from the Command Palette, the selected card's
   agent, and never on another (`targetOf`).
-- `PanelPrefs` alone reads and writes `facade.panel.order`, `facade.panel.selection` and `facade.panel.filter`; a
+- `PanelPrefs` alone reads and writes `facade.panel.order`, `facade.panel.projects`, `facade.panel.selection` and `facade.panel.filter`; a
   value it cannot read is ignored, with one line in the log for each key.
 - The test commands and the page's probe exist only in the integration build (`FACADE_TEST_MODE`).
 
@@ -203,7 +204,7 @@ the workspace's state those of [Storage](../spec/interfaces/storage.md).
 - **Rules.** The cards and the page are the [panel](../spec/panel.md)'s; the pickers the
   [pickers](../spec/pickers.md)'; Rename, Stop and Pin the [workspace's agents](../spec/workspace-agents.md)'; the
   commands, menus and context keys [Commands](../spec/interfaces/commands.md)'.
-- **Compatibility.** The three keys of the workspace's state are stored data, read again by the next build: a change
+- **Compatibility.** The four keys of the workspace's state are stored data, read again by the next build: a change
   of their shape follows [Storage](../spec/interfaces/storage.md), and `PanelPrefs` still reads an earlier build's
   filter.
 - **Tests.** From `extension/`: `npm run compile` and `npm test`, which runs `cardView.test.ts`, `model.test.ts`,

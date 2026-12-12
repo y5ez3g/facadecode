@@ -283,6 +283,12 @@ suite('Localization: the words each language has for Facade Extension\'s things 
 		assert.deepStrictEqual(wrong, []);
 	});
 
+	test('CMD-13, PICK-11: agent list settings and the Auto label retain their translated characters', () => {
+		const wrong = LOCALES.flatMap(locale => textsOf(locale).filter(({ id, text }) =>
+			(id.startsWith('config.agentListStyle') || id === 'Agents in this workspace') && /[?\uFFFD]/u.test(text))).map(shown);
+		assert.deepStrictEqual(wrong, []);
+	});
+
 	test('the product names, CLI, YOLO and the CLIs\' names stay as they are in every language', () => {
 		const wrong = LOCALES.flatMap(locale => textsOf(locale).filter(text => NAMES.some(name => says(text.english, name) && !says(text.text, name)))).map(shown);
 		assert.deepStrictEqual(wrong, []);

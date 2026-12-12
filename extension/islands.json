@@ -42,7 +42,7 @@
 		},
 		"base/errors.ts": {
 			"Agent operations": ["GuidedError", "StopUnconfirmed", "messageOf"],
-			"Agent pickers": ["clauseOf", "messageOf"],
+			"Agent pickers": ["GuidedError", "clauseOf", "messageOf"],
 			"Card model and filtering": ["messageOf"],
 			"Connection and reconnect": ["GuidedError", "clauseOf", "messageOf"],
 			"Directory catalog and history": ["messageOf"],
@@ -55,6 +55,7 @@
 			"Window identity": ["messageOf"]
 		},
 		"base/files.ts": {
+			"Agent pickers": ["isEqualPath"],
 			"Agent operations": ["isSameFolder"],
 			"Card model and filtering": ["isEqualPath", "isInsideFolder"],
 			"Directory catalog and history": ["folderKeyOf", "isEqualPath", "isInsideFolder"],
@@ -112,7 +113,7 @@
 			"Window identity": ["OwnerClaim", "isOwnerClaim"]
 		},
 		"base/robot.ts": {
-			"Card model and filtering": ["PROGRAM_ICON", "robotOf"]
+			"Card model and filtering": ["PROGRAM_ICON", "ROBOT_ICONS", "robotOf"]
 		},
 		"base/system.ts": {
 			"Legacy migration": ["isSameStart", "processStartTimeAsync", "processStartTimeOfAsync"],
@@ -131,7 +132,7 @@
 			"Agent pickers": ["invalid"]
 		},
 		"core/names.ts": {
-			"Agent pickers": ["normalizeName"],
+			"Agent pickers": ["normalizeName", "repeatedNames"],
 			"Card model and filtering": ["leadingRepository", "repeatedNames"],
 			"Editor tabs": ["repeatedNames"],
 			"Location rows": ["PlaceText", "placeText"],
@@ -139,14 +140,14 @@
 		},
 		"core/ports.ts": {
 			"Agent operations": ["FacadeResult", "FrameworkPin", "LocationPort", "LogPort", "Pin", "PinLaunch", "RunChange", "RunFacts", "RunId", "SaidSource"],
-			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "RunFacts", "RunId"],
-			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "RunChange", "RunFacts", "RunId"],
+			"Agent pickers": ["Agents", "FacadeShell", "HumanPort", "LocationCatalog", "MenuLocation", "RunFacts", "RunId"],
+			"Card model and filtering": ["Agents", "Disposable", "Event", "FacadeResult", "LocationCatalog", "LogPort", "MachineLocation", "MenuLocation", "RunChange", "RunFacts", "RunId"],
 			"Connection and reconnect": ["Disposable", "Event"],
 			"Directory catalog and history": ["Catalog", "Disposable", "Event", "FolderRead", "LaunchPreferences", "Location", "LocationCatalog", "LocationId", "LogPort", "MachineLocation", "WorkspaceFolderInfo"],
 			"Editor tabs": ["Disposable", "PairFacts", "RunId"],
 			"Legacy migration": ["FrameworkPin", "Pin"],
 			"Location rows": ["MachineLocation"],
-			"New Agent flow": ["FolderRead", "HumanPort", "LaunchPreferences", "Location", "LocationCatalog", "MachineLocation", "RunId"],
+			"New Agent flow": ["FolderRead", "HumanPort", "LaunchPreferences", "Location", "LocationCatalog", "MachineLocation", "MenuLocation", "RunId"],
 			"Pin recovery": ["FrameworkPin"],
 			"Root": ["LogPort", "RunFacts", "WorkspaceFolderInfo"],
 			"Roster and Pins": ["Disposable", "Event", "FrameworkPin", "LogPort"],
@@ -292,9 +293,9 @@
 			"Webview": ["FrameworkPickerDeps", "createAgentPickers", "createFrameworkPickers"]
 		},
 		"ui/pickers/location.ts": {
-			"Agent pickers": ["placeTextOf"],
-			"Card model and filtering": ["badgeButton", "byMachine", "locationItem", "nativeLook"],
-			"New Agent flow": ["byMachine", "locationItem", "nativeLook", "placeTextOf"],
+			"Agent pickers": ["machineIcon", "placeTextOf"],
+			"Card model and filtering": ["badgeButton", "byMachine", "locationItem", "nativeLook", "projectRows"],
+			"New Agent flow": ["byMachine", "locationItem", "machineIcon", "nativeLook", "placeTextOf", "projectRows"],
 			"Webview": ["placeTextOf"]
 		},
 		"ui/pickers/newAgent.ts": {

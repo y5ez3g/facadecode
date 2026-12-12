@@ -52,7 +52,7 @@ names in the code that still differ; a change that touches one renames it.
 | name | An agent's label, which may repeat; Facade Framework names an agent that has none ([LIFE-9](../framework/spec/lifecycle.md)) | title (for this) |
 | title | The terminal title the agent's CLI set, which the pickers show; the details never show it | session name |
 | reference | An agent's copyable address, such as `a3@devbox`: Facade Framework's [agent reference](../framework/glossary.md#agent-and-message-addresses) | ID, handle |
-| state | As [Facade Framework](../framework/glossary.md#states). A card says Starting, Working, Attention required, Error, Done, Idle, Unknown or Reconnecting… | status |
+| state | As [Facade Framework](../framework/glossary.md#states). A card says Starting, Working, Action required, Error, Done, Idle, Unknown or Reconnecting… | status |
 | Done | A card's word for an agent whose turn ended while the person did not see it: Facade Framework's just done (`just_done`), or its tab not in front | finished |
 | Reconnecting… | A card's word for an agent whose machine cannot be reached now | offline, disconnected (on a card) |
 | turn | The work after someone sets an agent working: the person's Enter, a message, `facade send`, the first prompt | - |
@@ -70,13 +70,13 @@ names in the code that still differ; a change that touches one renames it.
 | Use | Means | Not these |
 | --- | --- | --- |
 | picker | A native Quick Pick the extension opens: Filter Agents, New Agent, Resume Agent, Go to Agent and Manage Machines | menu, dialog |
-| filter | What the panel shows: All, Auto, or the checked locations | view, scope |
+| filter | What the panel shows: All, Auto, or the checked folders | view, scope |
 | All | The filter that shows every running agent on every reachable machine | All Agents |
-| Auto | The filter of the agents in the workspace's folders and their worktrees, and its pinned agents; the default in a window with a folder | This Workspace |
+| Auto | The filter of the agents in the workspace's folders and their worktrees; the default in a window with a folder | This Workspace |
 | location | As [Facade Framework](../framework/glossary.md#windows-locations-and-folders): a machine and folder, here a repository, a worktree or a folder | place, directory |
 | repository | A location that is a Git repository's main folder (`main` on the wire) | main checkout, repo |
 | worktree, folder, home folder | As Facade Framework; pickers write the home folder `~` | directory, dir |
-| New Location | New Agent's step to a location not listed: a machine, a folder, and a branch for a new worktree | - |
+| New Location | New Agent’s option to choose an unlisted folder, asking for a machine when several are available and a worktree for a repository | - |
 
 ## Windows, homes and settings
 
