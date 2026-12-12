@@ -23,7 +23,8 @@ const machine = '00000000-0000-4000-8000-000000000001';
 const vscode = {
 	l10n: {
 		t: (text: string, ...args: unknown[]) => {
-			const translated = text === 'Facade Code did not respond within {0} seconds' ? 'No response in {0} seconds (localized)' : text;
+			const translated = text === 'Facade Code did not respond within {0} second' ? 'No response in {0} second (localized)'
+				: text === 'Facade Code did not respond within {0} seconds' ? 'No response in {0} seconds (localized)' : text;
 			return translated.replace(/\{(\d+)\}/g, (_, index: string) => String(args[Number(index)]));
 		},
 	},
@@ -456,8 +457,8 @@ suite('Facade Framework connection (WIN-10)', () => {
 					(await connection).dispose();
 				} else {
 					await assert.rejects(connection, {
-						message: 'No response in 1 seconds (localized)',
-						english: 'Facade Code did not respond within 1 seconds',
+						message: 'No response in 1 second (localized)',
+						english: 'Facade Code did not respond within 1 second',
 					});
 				}
 			} finally {
