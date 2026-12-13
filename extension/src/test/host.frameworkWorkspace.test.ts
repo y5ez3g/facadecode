@@ -163,7 +163,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 				assert.deepStrictEqual(workspace.snapshot().members, [next]);
 				assert.deepStrictEqual(messages, [
 					'Could not watch the Facade Framework workspace: Too many open files',
-					`Could not read the Facade Framework workspace: Facade Code could not read workspace agent records from "${file}": Transient read error. Please resolve the issue and reload the window.`,
+					`Could not read the Facade Framework workspace: Facade Code could not read workspace agent records from "${file}": Transient read error. Fix the reported problem, then reload the window.`,
 				]);
 			} finally {
 				workspace.dispose();
@@ -408,7 +408,7 @@ suite('Facade Framework workspace roster (AGENT-1)', () => {
 				assert.deepStrictEqual(workspace.snapshot().pins, []);
 				assert.strictEqual(fs.readFileSync(file, 'utf8'), original);
 				assert.strictEqual(fs.readFileSync(legacyFile, 'utf8'), legacyState);
-				assert.deepStrictEqual(messages, [`Facade Code could not read pinned agent records from "${file}": the file has an invalid format. Please resolve the issue and reload the window.`]);
+				assert.deepStrictEqual(messages, [`Facade Code could not read pinned agent records from "${file}": the file has an invalid format. Fix the reported problem, then reload the window.`]);
 			} finally {
 				workspace.dispose();
 				temp.remove();
