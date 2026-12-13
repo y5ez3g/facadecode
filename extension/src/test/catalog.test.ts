@@ -37,7 +37,12 @@ const PUBLIC: readonly [string, string, string?][] = [
 	['facade.openSettings', 'Open Settings']
 ];
 const HIDDEN: readonly [string, string, string?][] = [
-	['facade.openSettingsFile', 'Edit in facade.json']
+	['facade.openSettingsFile', 'Edit in facade.json'],
+	['facade.moveProjectUp', 'Move Up'],
+	['facade.moveProjectDown', 'Move Down'],
+	['facade.stopProjectAgents', 'Stop All'],
+	['facade.newAgentHere', 'New Agent Here...'],
+	['facade.resumeAgentHere', 'Resume Agent Here...']
 ];
 /** Registered by the host itself rather than the panel, beside what they act on. */
 const OUTSIDE_PANEL = new Set(['facade.openSettingsFile', 'facade.installCommand']);
@@ -72,8 +77,8 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		assert.deepStrictEqual(commands.map(([id]: string[]) => id).sort(), Object.values(COMMANDS).sort());
 		assert.ok(contributes.commands.every((each: { category: string }) => english(each.category) === 'Facade Code'));
 		const text = JSON.stringify(manifest);
-		// Gone in this step too: Refresh, New Agent Here, the working-location commands and their context keys
-		for (const retired of ['facade.openTerminal', 'facade.deleteAgent', 'facade.copyAgentReference', 'facade.revealAgent', 'facade.newWorktree', 'facade.continueSession', 'facade.dismissAgent', 'facade.showAgentLaunch', 'facade.showAgentsLog', 'facade.filterOn', 'addRootFolder', 'facadeDots', 'facade.closeAgent', 'facade.history', 'facade.showActiveAgents', 'facade.nextAgent', 'facade.startAgent', 'ChatRoom', 'deleteWorktree', 'facade.refresh', 'facade.newAgentHere', 'webviewHere',
+		// Gone in this step too: Refresh, the working-location commands and their context keys
+		for (const retired of ['facade.openTerminal', 'facade.deleteAgent', 'facade.copyAgentReference', 'facade.revealAgent', 'facade.newWorktree', 'facade.continueSession', 'facade.dismissAgent', 'facade.showAgentLaunch', 'facade.showAgentsLog', 'facade.filterOn', 'addRootFolder', 'facadeDots', 'facade.closeAgent', 'facade.history', 'facade.showActiveAgents', 'facade.nextAgent', 'facade.startAgent', 'ChatRoom', 'deleteWorktree', 'facade.refresh', 'webviewHere',
 			'facade.hideAgent', 'facade.customize', 'facade.openInNewWindow', 'facade.revealIn', 'facade.openContainingFolder', 'facade.revealRemote', 'facade.copyPath', 'facade.openTerminalHere', 'canManageWorktrees', 'facade.remote']) {
 			assert.ok(!text.includes(retired), retired);
 		}
@@ -81,6 +86,8 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 
 	test('menus and their conditions are as specified: the title bar, the `…` menu, the card menu and the Command Palette (VIEW-2, VIEW-3, VIEW-44, CMD-2, CMD-3, CMD-4, CMD-5, CMD-6)', () => {
 		const card = "webviewId == 'facade.agents' && webviewSection == 'agent'";
+		const project = "webviewId == 'facade.agents' && webviewSection == 'project'";
+		const here = "webviewId == 'facade.agents' && (webviewSection == 'agent' || (webviewSection == 'project' && projectKey != 'pinned'))";
 		const ready = 'facade.implementation == framework';
 		assert.deepStrictEqual(contributes.menus, {
 			'view/title': [
@@ -93,11 +100,19 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 				{ command: 'facade.openSettings', when: 'view == facade.agents', group: '9_configure@1' }
 			],
 			'webview/context': [
-				{ command: 'facade.renameAgent', when: card, group: '1_agent@1' },
-				{ command: 'facade.moveUp', when: `${card} && webviewMoveUp`, group: '2_move@1' },
-				{ command: 'facade.moveDown', when: `${card} && webviewMoveDown`, group: '2_move@2' },
+				{ command: 'facade.showAgentDetails', when: `${card} && webviewSession`, group: '1_agent@0' },
+				{ command: 'facade.pinAgent', when: `${card} && webviewPin`, group: '1_agent@1' },
+				{ command: 'facade.unpinAgent', when: `${card} && webviewUnpin`, group: '1_agent@1' },
+				{ command: 'facade.renameAgent', when: card, group: '1_agent@2' },
+				{ command: 'facade.newAgentHere', when: here, group: '2_here@1' },
+				{ command: 'facade.resumeAgentHere', when: here, group: '2_here@2' },
+				{ command: 'facade.moveUp', when: `${card} && webviewMoveUp`, group: '3_move@1' },
+				{ command: 'facade.moveDown', when: `${card} && webviewMoveDown`, group: '3_move@2' },
 				// Stops at once, with no confirmation (AGENT-12)
-				{ command: 'facade.stopAgent', when: card, group: '3_stop@1' }
+				{ command: 'facade.stopAgent', when: card, group: '4_stop@1' },
+				{ command: 'facade.moveProjectUp', when: `${project} && webviewMoveUp`, group: '3_move@1' },
+				{ command: 'facade.moveProjectDown', when: `${project} && webviewMoveDown`, group: '3_move@2' },
+				{ command: 'facade.stopProjectAgents', when: project, group: '4_stop@1' }
 			],
 			// Open Settings always; the rest once Facade Framework is ready or as the selected card allows (CMD-6)
 			commandPalette: [
@@ -136,14 +151,27 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 		const usable = new RegExp(settings['facade.home'].pattern!);
 		assert.deepStrictEqual(['', '~/.facade', '/Volumes/Data/facade', 'D:\\Facade Extension', 'D:/Facade Extension', '\\\\server\\share', 'facade', './facade', '~', 'D:Facade Extension'].map(value => usable.test(value)),
 			[true, true, true, true, true, true, false, false, false, false]);
-		assert.strictEqual(english(settings['facade.home'].markdownDescription), 'Facade Code stores its settings and agent data in this folder. '
-			+ 'Leave blank to use `FACADE_HOME`, or `~/.facade` if `FACADE_HOME` is not set.\n\n'
-			+ '[Edit in facade.json](command:facade.openSettingsFile) to configure YOLO mode, default agent names, and CLI launch options.');
+		assert.strictEqual(english(settings['facade.home'].markdownDescription), 'Folder for Facade Code settings and agent data. '
+			+ 'Leave blank to use `FACADE_HOME` if set, or `~/.facade` otherwise.\n\n'
+			+ 'Configure YOLO mode, default agent names, and CLI launch options in [facade.json](command:facade.openSettingsFile).');
 		assert.strictEqual(english('%config.home.pattern%'), 'Enter an absolute path or a path starting with ~/.');
-		assert.deepStrictEqual(Object.keys(settings), ['facade.home', 'facade.stopAgentsOnWindowClose']);
+		assert.deepStrictEqual(Object.keys(settings), ['facade.home', 'facade.agentListStyle', 'facade.groupAgentsByFolder', 'facade.stopAgentsOnWindowClose']);
+		const style = contributes.configuration[0].properties['facade.agentListStyle'];
+		assert.deepStrictEqual([style.scope, style.default, style.order], ['window', 'session', 2]);
+		assert.deepStrictEqual(style.enum, ['session', 'contact']);
+		assert.deepStrictEqual(style.enumItemLabels.map(english), ['Single-line list', 'Two-line cards']);
+		assert.strictEqual(english(style.description), 'Show each agent’s summary next to its name or on the line below.');
+		const grouping = contributes.configuration[0].properties['facade.groupAgentsByFolder'];
+		assert.deepStrictEqual(grouping, { type: 'boolean', scope: 'window', order: 3, default: true, description: '%config.groupAgentsByFolder%' });
+		assert.strictEqual(english(grouping.description), 'Group agents by folder. Agents in linked worktrees appear under the same repository.');
 		const stop = contributes.configuration[0].properties['facade.stopAgentsOnWindowClose'];
 		assert.deepStrictEqual([stop.scope, stop.default, stop.order], ['window', 'workspaceanddescendants', 1]);
 		assert.deepStrictEqual(stop.enum, ['workspaceanddescendants', 'workspace', 'auto', 'none']);
+		assert.strictEqual(english(stop.description), 'Choose which agents to stop when you close or reload this window, switch workspaces, or restart extensions.');
+		assert.deepStrictEqual(stop.enumItemLabels.map(english), [
+			'Stop workspace agents and their child agents', 'Stop workspace agents only',
+			'Stop agents matching the Auto filter', 'Keep all agents running'
+		]);
 		// facade.json is checked against its schema wherever the Facade home is: the file's name is Facade Extension's own
 		assert.deepStrictEqual(contributes.jsonValidation, [{ fileMatch: ['**/facade.json'], url: './media/settings.schema.json' }]);
 		assert.ok(fs.existsSync(path.join(ROOT, 'media', 'settings.schema.json')));
@@ -211,7 +239,7 @@ suite('The manifest equals the command and settings catalog (CMD-1, CMD-13, U06)
 						setPinned: async () => undefined, rename: async () => undefined },
 					locations: { snapshot: () => ({ locations: [], folders: [], pending: false }), resolve: () => undefined,
 						refresh: async () => undefined, onDidChange: emitter.event,
-						workspaceLocations: () => [], placeOf: () => assert.fail(), locationAt: () => undefined, readFolder: () => assert.fail() },
+						workspaceLocations: () => [], placeOf: (machine, folder) => ({ machine, path: folder, kind: 'folder', label: folder }), locationAt: () => undefined, readFolder: () => assert.fail() },
 					pickers: { hostMachineId: () => 'local-id' } as never,
 					icons: () => cli => cli,
 					onDidActivate: emitter.event, onDidChangeSettings: settings.event, openSettings: async () => undefined,

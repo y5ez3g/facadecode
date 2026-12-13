@@ -63,7 +63,7 @@ It never does these:
   the agent starts ([LIFE-34](../../framework/spec/lifecycle.md)).
 - Send `agent.start`, add an agent to the roster or open its tab: New Agent's one start goes to Workspace agents,
   which does those ([AGENT-4](../spec/workspace-agents.md)).
-- Ask another machine while New Agent opens: New Agent asks another machine only from its Location step, for a folder
+- Ask another machine while New Agent opens without a menu target (PICK-58). Only Location asks for a folder
   of that machine's agents that memory does not know, a chosen location's `cli.list` and a typed path's
   `location.list` (PICK-15, PICK-25, PICK-27).
 - Take where New Agent starts from the panel's filter (PICK-16).
@@ -117,7 +117,7 @@ gone and `onDidChange`.
 
 **Reading one folder.** `readFolder` sends `location.list` for one folder on its machine, with `scope` naming another
 machine, shares a read of the same folder under way, keeps the location at exactly that path, or none, and fires
-`onDidChange`. The workspace host can resolve symbolic links in its own folders. Where a peer reports no exact
+`onDidChange`. The answer also supplies the main and linked checkouts to the Worktree picker (PICK-28). The workspace host can resolve symbolic links in its own folders. Where a peer reports no exact
 match for the requested path, New Agent keeps that path. A worktree's location takes its repository's name and
 main folder from the `main` row of the same
 answer (`repositoryOf`). `agentAt` reads each running agent's folder once, as the agents watch first reports the
@@ -133,7 +133,7 @@ the picker has the look, else in the description (PICK-6, PICK-8). `nativeLook` 
 `update` the property `hideCheckAll: true`, and wraps `update` so that every row button sent afterwards is
 `alwaysVisible`; it answers false where `update` is missing or throws.
 
-**New Agent.** `newAgent` shows one busy step and fills it once (`pickLoaded`). `initialTarget` takes this machine's
+**New Agent.** New Agent Here supplies the card or folder location and the card’s preferred CLI (PICK-58). The ordinary command chooses its starting location as follows. `newAgent` shows one busy step and fills it once (`pickLoaded`). `initialTarget` takes this machine's
 last folder where `isFolder` finds a folder there, else the workspace's first folder it finds there, else the home
 folder; its location
 comes from `locationAt`, else from one `readFolder` (PICK-16, PICK-17). Its CLI list comes from `CliLists`: one kept
@@ -145,13 +145,14 @@ placeholder where the location or its CLIs cannot be read, or another machine ha
 (PICK-18, PICK-20). The settings file's problems on this machine, each entry's own and the whole file's
 (`settingsProblemsOf`), are no rows: `CliLists.unsaid` keeps those the window has said, and `settingsProblem` says
 each new one in a warning with Edit in facade.json. `Location` runs `chooseLocation`, which shows the step at once
-through `pickLoaded` with this
-machine's rows from memory, then adds, as each answers, the rows of the workspace's read and those of the other
-machines' agents' folders, reading on its machine one that memory does not know (`readPeers`), each listed worktree's
-repository with them (PICK-24, PICK-25). `New Location...` asks for the machine where the machines watch lists
+through `pickLoaded`. Filter Agents and Location share folder rows and ordering under machine headings.
+Location also includes workspace folders and the current selection. During this Location flow, `refresh`
+passes complete repository reports to the picker as they arrive. If the selected repository has no report yet,
+Location stays busy while `readFolder` reads that folder on its machine. Back and Escape remain available.
+`chooseWorktree` shows the rows together and reuses them on Back (PICK-24, PICK-25, PICK-28). `New Location...` asks for the machine where the machines watch lists
 another, each with its state (`pickMachine`), then for the folder: VS Code's folder dialog on this machine
 (`localFolder`), or a typed path that Facade Framework reads on that machine, a read it cannot make saying its reason
-under the box (`remoteFolder`). A folder in Git then asks for a branch (`folderOn`; PICK-26 to PICK-28). Choosing a
+under the box (`remoteFolder`). Both paths use the same Worktree picker. Only `New Worktree...` requests a branch (PICK-26 to PICK-28). Choosing a
 CLI closes the picker and calls the root's `start` once, with the CLI, the folder, the machine's selector, the name
 and the branch (PICK-21).
 
@@ -181,9 +182,10 @@ Exports other islands use, from `extension/islands.json` `interfaces`:
 | `FacadeCommand` | `host/framework/environment.ts` | Root | Install 'facade' Command in PATH and its context key |
 | `newAgent`, `LaunchPickerDeps`, `CliLists`, `prefetchClis` | `ui/pickers/newAgent.ts` | Agent pickers | New Agent and what it needs; the window's kept CLI lists, and the start folder's list asked for once the workspace has loaded |
 | `placeTextOf` | `ui/pickers/location.ts` | Agent pickers, Webview | A location's icon, name and context |
-| `byMachine`, `locationItem`, `badgeButton`, `nativeLook` | `ui/pickers/location.ts` | Card model and filtering | Filter Agents' location rows, their badges and the look |
+| `machineIcon` | `ui/pickers/location.ts` | Agent pickers, New Agent flow | The same native local and remote icons in Manage Machines and New Location |
+| `byMachine`, `projectRows`, `locationItem`, `badgeButton`, `nativeLook` | `ui/pickers/location.ts` | Card model and filtering | Filter Agents' location rows, their badges and the look |
 
-Between the island's own parts: `byMachine`, `locationItem`, `nativeLook` and `placeTextOf` (Location rows to New
+Between the island's own parts: `byMachine`, `projectRows`, `locationItem`, `nativeLook` and `placeTextOf` (Location rows to New
 Agent flow).
 
 `FrameworkLocations` as other islands see it:
@@ -214,7 +216,8 @@ saves the CLI and, for a start on this machine, the folder.
   catalog of `snapshot()` drops them, as the pitfalls say.
 - On this machine two paths are one folder after `path.resolve`, in lower case on Windows and macOS; on another
   machine only the same text is the same folder.
-- New Agent asks another machine only from its Location step: about a folder of its agents that memory does not know,
+- New Agent Here... opens on the target machine (PICK-58). Otherwise only Location asks another machine about
+  a folder of its agents that memory does not know
   and a location the person chose or typed there. Each step draws its rows once, the Location step only adding rows,
   and New Agent sends at most one start, only once a CLI is chosen. A kept CLI list is drawn as it was kept; an
   answer that comes after it reaches only the next New Agent.
