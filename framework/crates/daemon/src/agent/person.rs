@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
-use facade_rules::BoxReading;
+use facade_rules::{BoxReading, PasteRule};
 use tokio::time::Instant;
 
 use super::{ESCAPE_DELAY, MAX_INPUT_BYTES, PASTE_END, PASTE_START, SLOWEST_DRAW};
@@ -52,6 +52,8 @@ pub(super) struct PersonInput {
     pub(super) partial_start: Option<KeyOffset>,
     /// A key that may empty the input or bring an older draft back went in, their Enter aside.
     pub(super) clears: bool,
+    /// An escape prefix their last keys ended in went in as keys of its own, its wait over.
+    pub(super) escape_ended: bool,
     /// The Enter they end with.
     pub(super) enter: Option<Enter>,
     /// Composer changes in the order in which the packet writes them.
@@ -134,6 +136,8 @@ pub(super) struct PersonKeys {
     pastes: Vec<String>,
     /// When their last key that can change the input came, and when it went on.
     last: Option<(Instant, Instant)>,
+    /// When their last Ctrl+C went in.
+    cleared_at: Option<Instant>,
     unshown: Unshown,
 }
 
@@ -145,6 +149,7 @@ impl PersonKeys {
         let lone_escape = self.lone_escape();
         if self.finish_escape(now) {
             found.clears = lone_escape;
+            found.escape_ended = true;
             found.first_edit = Some(KeyOffset::Carried);
             found.first_draft_edit = found.first_edit;
             found.last_draft_edit = found.first_edit;
@@ -179,11 +184,15 @@ impl PersonKeys {
                     let line_break = key == b"\x1b" && rest.get(1) == Some(&b'\r');
                     let edits_draft = leaves != Leaves::AsItWas || sequence_changes_text(key);
                     found.edited_at(i..i + length, carried.len(), edits_draft);
-                    found.follow_edit(if line_break {
-                        ComposerKey::Edit
-                    } else {
-                        ComposerKey::sequence(key, leaves, edits_draft)
-                    });
+                    self.follow_key(
+                        &mut found,
+                        if line_break {
+                            ComposerKey::Edit
+                        } else {
+                            ComposerKey::sequence(key, leaves, edits_draft)
+                        },
+                        now,
+                    );
                     if !line_break {
                         found.clears |= self.goes_in(leaves, now);
                     }
@@ -216,11 +225,15 @@ impl PersonKeys {
             if self.pasting || (leaves == Leaves::Draft && byte >= 0x20) {
                 found.follow_text(&[byte]);
             } else {
-                found.follow_edit(if line_break {
-                    ComposerKey::Edit
-                } else {
-                    ComposerKey::character(u32::from(byte), leaves)
-                });
+                self.follow_key(
+                    &mut found,
+                    if line_break {
+                        ComposerKey::Edit
+                    } else {
+                        ComposerKey::character(u32::from(byte), leaves)
+                    },
+                    now,
+                );
             }
             if self.pasting && self.paste.len() < MAX_INPUT_BYTES {
                 self.paste.push(byte);
@@ -228,6 +241,22 @@ impl PersonKeys {
             i += 1;
         }
         found
+    }
+
+    /// A key that is not text. Ctrl+C empties the input, so what was pasted before it is not in
+    /// the line the next Enter goes on over.
+    fn follow_key(&mut self, found: &mut PersonInput, key: ComposerKey, now: Instant) {
+        if key == ComposerKey::Clear {
+            self.pastes.clear();
+            self.cleared_at = Some(now);
+        }
+        found.follow_edit(key);
+    }
+
+    /// Whether the person's Ctrl+C went in after `drawn`, when the CLI last drew the input.
+    pub(super) fn cleared_after(&self, drawn: Option<Instant>) -> bool {
+        self.cleared_at
+            .is_some_and(|cleared| drawn.is_none_or(|drawn| drawn < cleared))
     }
 
     /// A structured key uses the same classification as Attach, with its known stroke end.
@@ -417,6 +446,11 @@ pub(super) enum ComposerKey {
 }
 
 impl ComposerKey {
+    /// Whether the key keeps the input's text: it adds text or moves the cursor.
+    pub(super) fn keeps_text(&self) -> bool {
+        matches!(self, Self::Text(_) | Self::Move)
+    }
+
     pub(super) fn append(keys: &mut Vec<Self>, key: Self) {
         if let (Some(Self::Text(before)), Self::Text(more)) = (keys.last_mut(), &key) {
             if let (Some(before), Some(more)) = (before.as_mut(), more)
@@ -758,33 +792,27 @@ impl HeldEnter {
 /// What a person's issued Enter submits, while its output frames are still being read.
 pub(super) struct Submitting {
     pub(super) over: Option<Box<BoxReading>>,
-    pub(super) pastes: Vec<String>,
     pub(super) through: u64,
     pub(super) until: Instant,
     pub(super) cleared_at: Option<u64>,
     pub(super) confirmed_at: Option<Instant>,
     pub(super) after_interaction: bool,
     pub(super) delivery_batch: Option<u64>,
-    /// The CLI's submission hint can show that it took the draft: no message's paste was or may
-    /// have been in the input when the Enter went.
-    pub(super) hint_counts: bool,
     /// The CLI still showed or reported a wait after the following edit went on.
     pub(super) wait_observed_after_edit: bool,
 }
 
 impl Submitting {
     /// The Enter that ends at `through`, and any complete draft already read.
-    pub(super) fn sent(over: Option<BoxReading>, pastes: Vec<String>, through: u64) -> Submitting {
+    pub(super) fn sent(over: Option<BoxReading>, through: u64) -> Submitting {
         Self {
             over: over.map(Box::new),
-            pastes,
             through,
             until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
             cleared_at: None,
             confirmed_at: None,
             after_interaction: false,
             delivery_batch: None,
-            hint_counts: false,
             wait_observed_after_edit: false,
         }
     }
@@ -794,6 +822,118 @@ impl Submitting {
     /// that may be a hint shows nothing of it by itself.
     pub(super) fn is_taken(reading: &BoxReading) -> bool {
         reading.info.state == InputState::Usable
+    }
+}
+
+/// The line a person's Enter went on over, until a frame shows that the CLI took it (MSG-58).
+pub(super) struct TypedLine {
+    /// The draft the input showed when the Enter went, if it showed one.
+    pub(super) draft: Option<String>,
+    pub(super) since: SinceEnter,
+    /// What the person pasted, for a CLI that shows a long paste as a placeholder.
+    pub(super) pastes: Vec<String>,
+    /// The draft and text of the line an earlier Enter went on over, where the input was edited
+    /// before this Enter: a draft that goes on from it keeps that text.
+    earlier: Option<(String, String)>,
+    /// Until when a frame that shows the CLI took the line says it. After that, the line stays for
+    /// another Enter only while `drafted` holds.
+    pub(super) until: Instant,
+    /// Whether the Enter's frame showed the line's draft and every complete frame since showed a
+    /// draft.
+    pub(super) drafted: bool,
+    /// Whether the cursor moved since the Enter, so that what came after may have gone before the
+    /// line.
+    pub(super) moved: bool,
+}
+
+/// What the frames after a person's Enter can still show of the line it went on over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SinceEnter {
+    /// The frame at the Enter may not show the person's last keys: a draft the CLI draws after
+    /// it, before it takes the line, is the line.
+    Drawing,
+    /// The frame at the Enter showed the line.
+    Shown,
+    /// The person or Facade Framework edited the input after the Enter: what the CLI draws from
+    /// then on is not the line.
+    Edited,
+}
+
+impl TypedLine {
+    pub(super) fn new(draft: Option<String>, since: SinceEnter, pastes: Vec<String>) -> TypedLine {
+        Self {
+            drafted: draft.is_some(),
+            moved: false,
+            draft,
+            since,
+            pastes,
+            earlier: None,
+            until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
+        }
+    }
+
+    /// Whether another Enter can still go on over the line: before its deadline, or while every
+    /// frame since its Enter showed a draft.
+    pub(super) fn goes_on(&self) -> bool {
+        self.drafted || Instant::now() < self.until
+    }
+
+    /// The line another Enter goes on over before the CLI took this one, with `draft` and `since`
+    /// as that Enter's frame shows them and the `pastes` since this line's Enter. With no edit
+    /// since, the input still holds this line. After an edit, the new line goes on from this one
+    /// where its draft does.
+    pub(super) fn entered_again(
+        self,
+        draft: Option<String>,
+        since: SinceEnter,
+        pastes: Vec<String>,
+        paste: Option<&PasteRule>,
+    ) -> TypedLine {
+        if self.since != SinceEnter::Edited {
+            // A paste is an edit, so nothing was pasted since.
+            return TypedLine {
+                drafted: draft.is_some() || self.drafted,
+                moved: self.moved,
+                draft: draft.or(self.draft),
+                since,
+                pastes: self.pastes,
+                earlier: self.earlier,
+                until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
+            };
+        }
+        // A frame that may not show the person's last keys, which still shows this line, shows
+        // nothing of what they pasted since.
+        let stale = since == SinceEnter::Drawing && !pastes.is_empty() && draft == self.draft;
+        // After a cursor move the new draft may not go on from the line.
+        let line = self.draft.clone().filter(|_| !self.moved);
+        let earlier = line.zip(self.text(paste));
+        TypedLine {
+            drafted: draft.is_some() && !stale,
+            draft: draft.filter(|_| !stale),
+            earlier,
+            ..TypedLine::new(None, since, pastes)
+        }
+    }
+
+    /// The text the line says: each placeholder the CLI shows for a long paste given back as what
+    /// was pasted. A draft that goes on from an earlier line keeps that line's text, and only what
+    /// was pasted since fills the placeholders after it. Where a placeholder's paste is not
+    /// known, the placeholder stays.
+    pub(super) fn text(self, paste: Option<&PasteRule>) -> Option<String> {
+        let draft = self.draft?;
+        let Some(paste) = paste else {
+            return Some(draft);
+        };
+        Some(match self.earlier {
+            // The same draft with a new paste shows that paste in place of the earlier line's.
+            Some((line, text))
+                if draft.starts_with(&line)
+                    && (draft.len() > line.len() || self.pastes.is_empty()) =>
+            {
+                text + &facade_rules::with_paste_text(paste, &draft[line.len()..], &self.pastes)
+            }
+            _ => facade_rules::with_paste_text(paste, &draft, &self.pastes),
+        })
     }
 }
 
@@ -840,6 +980,109 @@ mod tests {
         assert_eq!(enter.pastes[0].len(), MAX_INPUT_BYTES);
         // Alt+Enter is no Enter.
         assert_eq!(keys.read(b"\x1b\r").enter, None);
+    }
+
+    /// Another Enter before the CLI took a line gives each paste back where it went (MSG-58). With
+    /// no edit since, the line is the same. After an edit, a draft that goes on from the earlier
+    /// line keeps that line's text, and only what was pasted since fills the placeholders after
+    /// it. A placeholder whose paste is not known stays.
+    #[test]
+    fn a_line_entered_again_gives_each_paste_back_where_it_went() {
+        let fake = Some(&facade_rules::find("fake").unwrap().unwrap().paste);
+        let grok = Some(&facade_rules::find("grok").unwrap().unwrap().paste);
+        let texts = |texts: &[&str]| texts.iter().map(|text| text.to_string()).collect();
+        let line = |draft: &str, pastes: &[&str]| {
+            TypedLine::new(Some(draft.into()), SinceEnter::Shown, texts(pastes))
+        };
+        let edited = |mut line: TypedLine| {
+            line.since = SinceEnter::Edited;
+            line
+        };
+        let again = |earlier: TypedLine, draft: &str, pastes: &[&str], paste| {
+            earlier.entered_again(Some(draft.into()), SinceEnter::Shown, texts(pastes), paste)
+        };
+        let first = "[Pasted text #1 +1 lines]";
+        let both = format!("{first} and [Pasted text #2 +1 lines]");
+        let five = "[Pasted: 5 lines]";
+        let pasted_on = || again(edited(line(first, &["a\nb"])), &both, &["c\nd"], fake);
+        let cases = [
+            (
+                "the same line",
+                again(line(first, &["a\nb"]), first, &[], fake),
+                fake,
+                "a\nb",
+            ),
+            (
+                "a new line with a paste of the same size",
+                again(
+                    edited(line(first, &["a\nb"])),
+                    "then [Pasted text #2 +1 lines]",
+                    &["c\nd"],
+                    fake,
+                ),
+                fake,
+                "then c\nd",
+            ),
+            (
+                "the same placeholder, after the person pasted again",
+                again(
+                    edited(line(five, &["a\na\na\na\na"])),
+                    five,
+                    &["b\nb\nb\nb\nb"],
+                    grok,
+                ),
+                grok,
+                "b\nb\nb\nb\nb",
+            ),
+            (
+                "a paste of the same size after the line",
+                pasted_on(),
+                fake,
+                "a\nb and c\nd",
+            ),
+            (
+                "the same draft after an edit",
+                again(edited(pasted_on()), &both, &[], fake),
+                fake,
+                "a\nb and c\nd",
+            ),
+            (
+                "typed on after the second paste",
+                again(edited(pasted_on()), &format!("{both} now"), &[], fake),
+                fake,
+                "a\nb and c\nd now",
+            ),
+            (
+                "the second paste deleted",
+                again(edited(pasted_on()), first, &[], fake),
+                fake,
+                first,
+            ),
+        ];
+        let wrong: Vec<_> = cases
+            .into_iter()
+            .filter_map(|(case, line, paste, said)| {
+                let text = line.text(paste);
+                (text.as_deref() != Some(said)).then_some((case, text))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        // A frame that may not show the person's last keys after a new paste: one that still shows
+        // the earlier line gives no draft, and the line is the one the CLI draws next; one that
+        // shows more gives it.
+        let late = |draft: &str| {
+            edited(line(first, &["a\nb"])).entered_again(
+                Some(draft.into()),
+                SinceEnter::Drawing,
+                texts(&["c\nd"]),
+                fake,
+            )
+        };
+        let mut drawn_next = late(first);
+        assert_eq!(drawn_next.draft, None);
+        drawn_next.draft = Some(both.clone());
+        assert_eq!(drawn_next.text(fake).as_deref(), Some("a\nb and c\nd"));
+        assert_eq!(late(&both).text(fake).as_deref(), Some("a\nb and c\nd"));
     }
 
     /// What follows an Enter is read once it goes on: a paste it begins is not under way yet.

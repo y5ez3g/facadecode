@@ -288,8 +288,9 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     confirmation, with the usual whitespace handling. If the prompt scrolls above the viewport,
     the reader can follow the complete draft from the disclosure's original row to its live cursor.
   - OpenCode's `[Pasted ~N lines]` counts the lines after trimming whitespace from both ends of the paste.
-    Grok Build's `[Pasted: N lines]` counts the same way, and its `[Pasted: N KB]` counts the paste's
-    UTF-8 bytes in whole thousands.
+    Grok Build's `[Pasted: N lines]` counts the lines once CRLF, a lone CR, U+2028 and U+2029 are
+    line feeds: a last line feed starts no new line, and empty lines before it still count. Its
+    `[Pasted: N KB]` counts the UTF-8 bytes after the same change, in whole thousands.
     Claude Code's `[Pasted text #N]` matches a paste with no line break.
     Antigravity's `[Pasted text #N M chars]` counts Unicode scalar values, including line breaks.
     Muse Code's `[Pasted Content N chars]` counts Unicode scalar values after expanding each tab to
@@ -349,7 +350,14 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
     evidence, mechanism and scrolled rows along with the draft's text. `read_input` gives
     `InputInfo` alone. The actor uses ordinary readings for readiness, state and
     tracking when the CLI takes a person's draft.
-  - `with_paste_text(&PasteRule, draft, pastes) -> String`: the agent actor uses it to give back the pasted text behind each placeholder in a draft the person submits.
+  - `with_paste_text(&PasteRule, draft, pastes) -> String`: the agent actor uses it to give back the
+    pasted text behind the placeholders in a draft the person submits. A paste of only whitespace,
+    or one the draft shows as itself outside every placeholder a paste fits, as rows draw it
+    (wrapped, and without whitespace at a row's end), is behind none. Where the draft shows as many
+    placeholders as there are pastes that fit them, apart from each other, and each of those pastes
+    fits the one in its turn, the pastes take them in the order they came. Otherwise pastes that fit
+    the same placeholders, which no other paste fits, are told apart only by their order, so
+    placeholders whose number differs from theirs stay as they are.
   - For the typist:
     - `PasteRule::brackets_delivery() -> bool` selects whether to wrap automatic delivery in paste brackets.
     - `is_own_draft(&PasteRule, draft, text, hidden) -> bool` matches the message in the input box before submission.

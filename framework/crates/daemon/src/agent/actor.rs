@@ -36,7 +36,7 @@ use super::glyph::Glyph;
 use super::input_gate::InputGate;
 use super::person::{
     ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN, HeldEnter, KeyOffset, PersonInput,
-    PersonKeys, Submitting,
+    PersonKeys, SinceEnter, Submitting, TypedLine,
 };
 use super::readiness::{Press, Readiness, StartView};
 use super::screen::LoggedScreen;
@@ -220,6 +220,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         unshown_text_until: None,
         escape_may_edit: false,
         held_enter: None,
+        typed_line: None,
         submitting: VecDeque::new(),
         held: VecDeque::new(),
         ordered_input: false,
@@ -563,6 +564,8 @@ struct Actor {
     /// An undecided escape sequence in the input box's context.
     escape_may_edit: bool,
     held_enter: Option<HeldEnter>,
+    /// The line a person's last Enter went on over, until a frame shows the CLI took it.
+    typed_line: Option<TypedLine>,
     /// Issued Enters in input order, each waiting for its preceding output to be observed.
     submitting: VecDeque<Submitting>,
     /// External input in the order it came, with when: each goes on once nothing makes it wait.
@@ -1762,6 +1765,97 @@ impl Actor {
         self.screen_mut().checkpoint_if_due();
     }
 
+    /// Follows the line a person's Enter went on over in one complete frame, and says it once the
+    /// frame shows that the CLI took it: the input reads empty, or shows a menu, a question or the
+    /// rule's submission hint. Where the frame at the Enter may not show the person's last keys, a
+    /// draft the CLI draws before then is the line, and no frame says a line that never showed.
+    /// Until `SUBMISSION_TAKEN_TIMEOUT` has passed, frames the rule cannot read leave the line
+    /// waiting, and so does any frame while the person's Escape may still be a key of its own
+    /// (`escape_pending`), which ends the line once that is known. After that nothing is said, and
+    /// the line stays for another Enter only as long as every frame since the Enter showed a draft:
+    /// the first that shows none, then or later, ends it. A message's paste that is or may be in
+    /// the input ends it (MSG-58). Returns whether it said the line.
+    fn follow_typed_line(
+        line: &mut Option<TypedLine>,
+        typist: &Typist,
+        state: &mut StateTracker,
+        escape_pending: bool,
+        reading: impl FnOnce() -> BoxReading,
+    ) -> bool {
+        let Some(pending) = line else {
+            return false;
+        };
+        if typist.occupies_input() {
+            *line = None;
+            return false;
+        }
+        let reading = reading();
+        let drafted = reading.info.state == InputState::Draft;
+        if Instant::now() >= pending.until && !(pending.drafted && drafted) {
+            *line = None;
+            return false;
+        }
+        pending.drafted &= drafted;
+        if drafted {
+            if pending.since == SinceEnter::Drawing
+                && let Some(draft) = reading.draft
+            {
+                pending.draft = Some(draft);
+            }
+            return false;
+        }
+        if escape_pending {
+            return false;
+        }
+        let taken = matches!(
+            reading.info.state,
+            InputState::Usable | InputState::Interaction
+        ) || typist.shows_submission_hint(&reading);
+        if !taken {
+            return false;
+        }
+        let Some(taken) = line.take_if(|line| line.draft.is_some()) else {
+            return false;
+        };
+        if taken.draft.as_deref().is_some_and(breaks_line) {
+            return false;
+        }
+        // A long paste the CLI shows as a placeholder is said as what was pasted.
+        let Some(text) = taken.text(typist.paste_rule()) else {
+            return false;
+        };
+        state.said(Submission {
+            text,
+            sender: Sender::person(),
+        });
+        true
+    }
+
+    /// Keys that go into the input after the person's Enter, from the person or from a write of
+    /// Facade's (MSG-58). A cursor move leaves the line as it is, but a draft after it is not read
+    /// as going on from the line. Text or a paste means that what
+    /// the CLI draws from then on is not that Enter's line, and a line no frame showed yet is
+    /// dropped. Any other key, or an Escape found to be a key of its own once its wait ended
+    /// (`ends`), may empty the input itself and ends the line: an empty input after it no longer
+    /// shows that the CLI took the line.
+    fn keys_follow_enter(&mut self, ends: bool, keys: &[ComposerKey]) {
+        if ends || !keys.iter().all(ComposerKey::keeps_text) {
+            self.typed_line = None;
+            return;
+        }
+        if let Some(line) = &mut self.typed_line
+            && keys.iter().any(|key| matches!(key, ComposerKey::Move))
+        {
+            line.moved = true;
+        }
+        if keys.iter().any(|key| matches!(key, ComposerKey::Text(_))) {
+            match &mut self.typed_line {
+                Some(line) if line.draft.is_some() => line.since = SinceEnter::Edited,
+                _ => self.typed_line = None,
+            }
+        }
+    }
+
     fn observes_submission(&self) -> bool {
         let before_edit = self
             .terminal
@@ -1881,7 +1975,6 @@ impl Actor {
             confirmed_at,
             until,
             after_interaction,
-            hint_counts,
             ..
         } = submitting;
         if let Some(cleared) = *cleared_at {
@@ -1913,10 +2006,7 @@ impl Actor {
             && typist.delivery_batch().is_some()
         {
             *over = typist.shows_whole_paste(&frame).then(|| Box::new(frame));
-        } else if over.is_some()
-            && (Submitting::is_taken(&frame)
-                || *hint_counts && typist.shows_submission_hint(&frame))
-        {
+        } else if over.is_some() && Submitting::is_taken(&frame) {
             *cleared_at = empty_at;
         }
     }
@@ -1963,6 +2053,8 @@ impl Actor {
         let first_hint = untouched && self.before_input_box;
         let delivery = &mut self.delivery_frames;
         let state_changed = &mut self.state_changed;
+        let escape_pending = self.person.lone_escape();
+        let (typed_line, quiet) = (&mut self.typed_line, self.quiet);
         let (state, gate, typist, submitting, terminal) = (
             &mut self.state,
             &mut self.input_gate,
@@ -2043,6 +2135,16 @@ impl Actor {
                 }
             }
             InputEvent::Frame(screen, terminal_writes, end) => {
+                // Every frame of a read, in order: a read can hold the drawn line and then the
+                // frame after it was taken (MSG-58). The screen ends a frame only where the CLI's
+                // output is whole, also at an update that opens after it, which holds nothing
+                // back until the CLI draws in it.
+                if !quiet && typed_line.is_some() && !screen.is_drawing() {
+                    *state_changed |=
+                        Self::follow_typed_line(typed_line, typist, state, escape_pending, || {
+                            read_box(rule, ended, None, screen, false)
+                        });
+                }
                 let watch = gate.blocks_delivery()
                     || composer_edit.is_some()
                     || typist.reads_input()
@@ -2415,6 +2517,15 @@ impl Actor {
                 (drew_input && self.terminal.output_follows_first_submission())
                     .then(|| self.terminal.output_position()),
                 before_next,
+            );
+        }
+        if frame_complete && !self.quiet {
+            self.state_changed |= Self::follow_typed_line(
+                &mut self.typed_line,
+                &self.typist,
+                &mut self.state,
+                self.person.lone_escape(),
+                || reading.clone(),
             );
         }
         if drew_input {
@@ -2889,6 +3000,7 @@ impl Actor {
                 read_through,
             });
         } else {
+            self.keys_follow_enter(false, &step.composer);
             self.write_external_input(&step.write, step.composer, InputWrite::Composer);
             if !self.typist.occupies_input() {
                 self.screen_mut().observe_paint(false);
@@ -2979,6 +3091,8 @@ impl Actor {
         let submission = self.typist.take_submitted();
         let submitted = submission.is_some();
         if let Some(submission) = submission {
+            // What Facade submitted comes after a line of the person's that no frame showed taken.
+            self.typed_line = None;
             self.state.said(submission);
             self.state_changed = true;
         }
@@ -3341,6 +3455,7 @@ impl Actor {
         self.composer_edit = None;
         self.escape_may_edit = false;
         self.held_enter = None;
+        self.typed_line = None;
         self.submitting.clear();
         // Held calls fail with the others; held keys go with the queued ones.
         for held in std::mem::take(&mut self.held) {
@@ -3367,6 +3482,7 @@ impl Actor {
             first_draft_edit,
             last_draft_edit,
             partial_start,
+            escape_ended,
             enter,
             composer,
             ..
@@ -3445,6 +3561,7 @@ impl Actor {
             (None, Some(_)) => InputWrite::EscapePrefix,
             (None, None) => InputWrite::Report,
         };
+        self.keys_follow_enter(escape_ended, &composer);
         self.write_external_input(&keys, composer, kind);
         // The tail must be in the terminal queue before a reply can follow it.
         self.release_replies();
@@ -3525,6 +3642,7 @@ impl Actor {
         if self.person.finish_escape(now) {
             self.untouched_input = false;
             self.yield_start_input_to_person();
+            self.keys_follow_enter(true, &[]);
             self.terminal.confirm_following_edit();
             self.terminal.classify_draft_edit(true);
             if std::mem::take(&mut self.escape_may_edit) {
@@ -3801,19 +3919,7 @@ impl Actor {
             let submission = self.submitting.pop_front().expect("the oldest Enter");
             self.terminal
                 .finish_observing_submission(submission.through);
-            if confirmed && let Some(over) = submission.over {
-                let draft = over.draft.unwrap_or_default();
-                let text = match self.typist.paste_rule() {
-                    // A long paste the CLI shows as a placeholder is said as what was pasted.
-                    Some(rule) => facade_rules::with_paste_text(rule, &draft, &submission.pastes),
-                    None => draft,
-                };
-                self.state.said(Submission {
-                    text,
-                    sender: Sender::person(),
-                });
-                self.state_changed = true;
-            } else {
+            if !confirmed || submission.over.is_none() {
                 if submission.after_interaction
                     && self.typist.draft_deadline() == Some(submission.until)
                     && let Some(next) = self.submitting.front_mut()
@@ -3835,8 +3941,11 @@ impl Actor {
         };
         let drawn = self.drawn_since(held.sent_through);
         let whole = !self.screen().screen().is_drawing();
+        let complete = self.screen().screen().output_frame_complete();
         let quiet = drawn.is_some_and(|drawn| now >= drawn + ENTER_DRAWN_AFTER);
-        let waiting = self.input_gate.blocked();
+        // The input drawn again after a menu or a question shows that it closed, also while a hint
+        // no probe has read keeps messages waiting: the Enter goes to that input (MSG-58).
+        let waiting = self.input_gate.blocked() && !self.input_gate.has_post_wait_composer();
         if !waiting && !(whole && quiet) && now < held.release_at {
             self.held_enter = Some(held);
             return false;
@@ -3844,11 +3953,18 @@ impl Actor {
         let reading = whole.then(|| self.read_screen_input());
         let state = reading.as_ref().map(|reading| reading.info.state);
         let menu = waiting || state == Some(InputState::Interaction);
+        // The person's line is the draft the frame shows, also one drawn before their last keys or
+        // a terminal report, but not one drawn before their Ctrl+C: the CLI may draw the input it
+        // empties before the line (MSG-58). A message's delivery counts only one drawn after them.
+        let typed = reading
+            .as_ref()
+            .filter(|_| complete && state == Some(InputState::Draft))
+            .filter(|_| !self.person.cleared_after(self.input_drawn_at))
+            .and_then(|reading| reading.draft.clone());
         let holds_draft = drawn.is_some() && state == Some(InputState::Draft);
         let over = reading.filter(|_| holds_draft);
-        // A draft ending in a backslash is a line break to a CLI.
         let draft = over.as_ref().and_then(|reading| reading.draft.as_deref());
-        let line_break = draft.is_some_and(|draft| draft.trim_end().ends_with('\\'));
+        let line_break = draft.is_some_and(breaks_line);
         if !self.release_draft_evidence() {
             self.held_enter = Some(held);
             return false;
@@ -3862,26 +3978,44 @@ impl Actor {
         self.write_external_input(b"\r", [edit], InputWrite::Composer);
         let through = self.queued_through();
         if menu && let Some(batch) = self.typist.delivery_batch() {
-            self.observe_menu_enter(batch, held.pastes, through);
+            self.observe_menu_enter(batch, through);
             return true;
         }
         self.terminal.observe_following_edit(through, false);
         if !menu && !line_break {
             self.person.enters();
+            // Without a complete frame drawn after the person's last write, the frame the CLI
+            // draws next, before it reads the Enter, can show keys this one does not.
+            let late = drawn.is_none() || !complete;
+            // A message's paste in the input is said as the message once it is delivered.
+            if (typed.is_some() || late) && !self.typist.occupies_input() {
+                let since = if late {
+                    SinceEnter::Drawing
+                } else {
+                    SinceEnter::Shown
+                };
+                // Another Enter before the CLI took the line an earlier one went on over goes on
+                // over that line, also after the time in which a frame could say it while every
+                // frame since showed a draft.
+                let line = match self.typed_line.take().filter(TypedLine::goes_on) {
+                    Some(earlier) => {
+                        earlier.entered_again(typed, since, held.pastes, self.typist.paste_rule())
+                    }
+                    None => TypedLine::new(typed, since, held.pastes),
+                };
+                self.typed_line = Some(line);
+            }
             let over = over.filter(|reading| reading.draft.is_some());
             if over.is_some() || self.typist.pasting() {
                 self.terminal.observe_output_after(through);
-                let mut submission = Submitting::sent(over, held.pastes, through);
-                // With a message in the input, only the empty input counts (MSG-35).
-                submission.hint_counts = !self.typist.occupies_input();
-                self.submitting.push_back(submission);
+                self.submitting.push_back(Submitting::sent(over, through));
             }
         }
         true
     }
 
     /// The menu's Enter and a later submission can share an output position for the same batch.
-    fn observe_menu_enter(&mut self, batch: u64, pastes: Vec<String>, through: u64) {
+    fn observe_menu_enter(&mut self, batch: u64, through: u64) {
         let same_batch = |submission: &Submitting| submission.delivery_batch == Some(batch);
         if let Some(previous) = self.submitting.pop_back_if(|previous| {
             same_batch(previous)
@@ -3892,7 +4026,7 @@ impl Actor {
         } else if self.submitting.back().is_some_and(same_batch) {
             return;
         }
-        let mut submission = Submitting::sent(None, pastes, through);
+        let mut submission = Submitting::sent(None, through);
         submission.after_interaction = true;
         submission.delivery_batch = Some(batch);
         if let Some(deadline) = self.typist.draft_deadline() {
@@ -4236,6 +4370,11 @@ fn observe_delivery_interaction(
     );
 }
 
+/// A draft ending in a backslash is a line break to a CLI: an Enter over it submits nothing.
+fn breaks_line(draft: &str) -> bool {
+    draft.trim_end().ends_with('\\')
+}
+
 /// Reads a CLI's input and whether the frame printed its menu. Unknown without a rule, once the run
 /// `ended`, or while the screen may not show its input yet, `undrawn` saying why.
 fn read_box(
@@ -4303,6 +4442,7 @@ mod tests {
     mod kiro_windows_probe;
     mod m129;
     mod said_hint;
+    mod typed_line;
 
     use std::path::Path;
     use std::time::SystemTime;
@@ -5348,7 +5488,7 @@ mod tests {
         actor.terminal.observe_output_after(through);
         actor
             .submitting
-            .push_back(Submitting::sent(Some(over), Vec::new(), through));
+            .push_back(Submitting::sent(Some(over), through));
         actor.type_next();
         draw_input(&mut actor, "");
         (actor, cli, settled)
