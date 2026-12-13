@@ -97,7 +97,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 	try {
 		const build: unknown = context.extension.packageJSON.facadeFrameworkVersion;
 		if (typeof build !== 'string' || !/^\d+\.\d+\.\d+$/.test(build)) {
-			throw new ActivationError(vscode.l10n.t('Facade Code could not start because its version information is invalid. Please reinstall the Facade Code extension.'), undefined, { cause: new Error('The extension manifest has no valid facadeFrameworkVersion.') });
+			throw new ActivationError(vscode.l10n.t('Facade Code could not start because its version information is invalid. Reinstall the Facade Code extension.'), undefined, { cause: new Error('The extension manifest has no valid facadeFrameworkVersion.') });
 		}
 		await startDaemon({
 			home: deps.root,

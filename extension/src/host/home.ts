@@ -206,7 +206,7 @@ export function useRememberedHome(context: vscode.ExtensionContext, reloadText: 
 
 /** Facade Extension: Home changed: the window keeps the Facade home it started with until it reloads (WIN-8). */
 export function homeReloadText(): string {
-	return vscode.l10n.t("The \"facade.home\" setting has changed. Select Reload Window to apply it.");
+	return vscode.l10n.t("The \"facade.home\" setting changed. Select Reload Window to apply the change.");
 }
 
 /**
