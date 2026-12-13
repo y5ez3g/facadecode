@@ -93,7 +93,7 @@ accepted against real earlier builds:
 
 - **The upgrade from 0.1.5.** `FACADE_IT_RELEASED` names the published 0.1.5 pair and `FACADE_IT_CURRENT` the
   candidate's. `cutover-exited`: the legacy agents ended before the update; the saved Pin comes back once by its exact
-  session, the unpinned session is not resumed and nothing is said. `cutover-live`: with the supervisor's registry entry
+  session, the unpinned session is not resumed and the engine introduction appears once. `cutover-live`: with the supervisor's registry entry
   removed and a third agent that never named its session, the reload finds the listener, stops all three, confirms
   their exits, resumes both sessions with the Pin kept, starts the third again in its folder with its name and shows
   the introduction once. `cutover-uncertain`: the supervisor cannot answer; Facade Framework serves the window,
