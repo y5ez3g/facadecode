@@ -109,6 +109,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	 * one says, late, is not acted on (VIEW-59).
 	 */
 	private page: string | undefined;
+	private sentRevision: number | undefined;
 	private readonly contextSaid = new Map<string, boolean>();
 	private progressing = false;
 
@@ -132,17 +133,11 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		const media = vscode.Uri.joinPath(this.extensionUri, 'media');
 		// The page's own bundle alone: never the extension's or ptyd's code beside it (VIEW-63)
 		const page = vscode.Uri.joinPath(this.extensionUri, 'dist', 'webview');
-		// No retainContextWhenHidden: a page made as the view shows again is rebuilt from the model (VIEW-62)
 		view.webview.options = { enableScripts: true, localResourceRoots: [media, page] };
 		view.webview.html = this.html(view.webview, media, page);
 		this.viewDisposables = [
 			view.webview.onDidReceiveMessage((message: unknown) => void this.received(view, message)),
-			view.onDidChangeVisibility(() => {
-				if (!view.visible) {
-					// Hidden, its document goes: what is asked of it waits for the one made as it shows again
-					this.page = undefined;
-				}
-			}),
+			view.onDidChangeVisibility(() => this.syncPage()),
 			view.onDidDispose(() => {
 				if (this.view === view) {
 					this.view = undefined;
@@ -182,16 +177,37 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	}
 
 	dispose(): void {
+		this.view = undefined;
+		this.page = undefined;
+		this.waiting.length = 0;
 		this.viewDisposables.forEach(each => each.dispose());
 		this.disposables.forEach(each => each.dispose());
 	}
 
+	/** A retained page sends ready only once. Catch it up before opening details or returning a reply (VIEW-62). */
+	private syncPage(): void {
+		if (!this.view?.visible || this.page === undefined) { return; }
+		this.postScrolling();
+		this.post(this.model.state());
+		this.waiting.splice(0).forEach(then => then());
+	}
+
 	private whenReady(then: () => void): void {
-		if (this.view && this.page !== undefined) {
+		if (this.view?.visible && this.page !== undefined) {
 			then();
 		} else {
 			this.waiting.push(then);
 		}
+	}
+
+	/** A result completed while hidden belongs to the requesting page even after the view returns (VIEW-59). */
+	private reply(view: vscode.WebviewView, page: string, message: object): void {
+		if (this.view !== view || this.page !== page) { return; }
+		this.whenReady(() => {
+			if (this.view === view && this.page === page) {
+				void view.webview.postMessage({ ...message, page });
+			}
+		});
 	}
 
 	/**
@@ -211,12 +227,11 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 		}
 		if (message.type === 'ready') {
 			this.page = message.page;
+			this.sentRevision = undefined;
 			if (typeof message.reducedMotion === 'boolean') {
 				this.motion?.(message.reducedMotion);
 			}
-			this.postScrolling();
-			this.post(this.model.state());
-			this.waiting.splice(0).forEach(then => then());
+			this.syncPage();
 			return;
 		}
 		if (message.page !== this.page) {
@@ -234,15 +249,14 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			}
 			return;
 		}
+		// A retained page can still report system preferences and answer a pending probe while hidden.
+		if (!view.visible) { return; }
 		if (message.type === 'inspect') {
 			const details = await this.model.details(message.run as string).catch((err: unknown) => {
 				this.log.event(`The panel could not read a card's details: ${err instanceof Error ? err.message : String(err)}`);
 				return undefined;
 			});
-			// To the generation that asked alone (VIEW-59)
-			if (details && this.view === view && this.page === message.page) {
-				void view.webview.postMessage({ type: 'inspected', page: message.page, details });
-			}
+			if (details) { this.reply(view, message.page, { type: 'inspected', details }); }
 			return;
 		}
 		let reason: Outcome['reason'] | undefined;
@@ -259,10 +273,8 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			this.log.event(`The panel could not ${message.what as string}: ${err instanceof Error ? err.message : String(err)}`);
 			reason = 'failed';
 		}
-		if (this.view === view && this.page === message.page) {
-			const outcome: Outcome = { action: message.action as string, ok: reason === undefined, ...(reason ? { reason } : {}) };
-			void view.webview.postMessage({ type: 'outcome', page: message.page, ...outcome });
-		}
+		const outcome: Outcome = { action: message.action as string, ok: reason === undefined, ...(reason ? { reason } : {}) };
+		this.reply(view, message.page, { type: 'outcome', ...outcome });
 	}
 
 	/** Says a state: on the badge, the description and the context keys at once, and to the page shown once it said it is ready. */
@@ -277,14 +289,15 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 	}
 
 	private post(state: PanelState): void {
-		if (this.view && this.page !== undefined) {
+		if (this.view?.visible && this.page !== undefined && this.sentRevision !== state.revision) {
+			this.sentRevision = state.revision;
 			void this.view.webview.postMessage({ type: 'state', page: this.page, state: { ...state, clockAt: Date.now() } });
 		}
 	}
 
 	/** Sends scrolling and appearance settings before the first cards and as they change (VIEW-65). */
 	private postScrolling(): void {
-		if (this.view && this.page !== undefined) {
+		if (this.view?.visible && this.page !== undefined) {
 			void this.view.webview.postMessage({ type: 'scrolling', page: this.page, scrolling: scrollingOf(vscode.workspace.getConfiguration()) });
 		}
 	}
@@ -341,9 +354,9 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 			showAllAgents: vscode.l10n.t("Show All Agents"),
 			// The empty panel, for why it is empty (VIEW-6)
 			noRunningAgents: vscode.l10n.t("No agents are running. Start a new agent or resume a previous session."),
-			otherAgent: vscode.l10n.t("Your current filter hides the only running agent. Select Show All Agents to see it."),
+			otherAgent: vscode.l10n.t("The current filter hides the only running agent."),
 			// {0} is how many running agents the filter hides, 2 or more
-			otherAgents: vscode.l10n.t("Your current filter hides all {0} running agents. Select Show All Agents to see them."),
+			otherAgents: vscode.l10n.t("The current filter hides all {0} running agents."),
 			// When an agent started, in its details (VIEW-36). {0} is how long ago: just now, 5 mins ago, 2 hrs ago
 			started: vscode.l10n.t("Started {0}"),
 			// What a screen reader hears before each line of a card's details and in its description (VIEW-37, VIEW-39)
@@ -374,7 +387,7 @@ export class PanelView implements vscode.WebviewViewProvider, vscode.Disposable 
 <html lang="${escapeAttribute(vscode.env.language)}" data-vscode-context='{"preventDefaultContextMenuItems":true}'>
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; img-src ${webview.cspSource}; font-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${styles}">
 </head>

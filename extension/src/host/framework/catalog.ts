@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { messageOf } from '../../base/errors';
 import { folderKeyOf, isEqualPath, isInsideFolder } from '../../base/files';
-import type { Catalog, Disposable, Event, FolderRead, LaunchPreferences, Location, LocationCatalog, LocationId, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
+import type { Catalog, Disposable, Event, FolderRead, Location, LocationCatalog, LocationId, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
 
 type LocationListArgs = DaemonOperations['location.list']['args'];
 type LocationListResult = DaemonOperations['location.list']['result'];
@@ -303,49 +303,6 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		const locations = locationsOf(folders, this.rows);
 		this.catalog = { folders, locations, pending };
 		this.changed.fire();
-	}
-}
-
-/** PICK-23: the last CLI and this machine's last folder in this workspace. */
-export class LaunchLocationHistory {
-	constructor(
-		private readonly state: Pick<vscode.Memento, 'get' | 'update'>,
-		private readonly log: LogPort,
-		private readonly hostMachineId: () => string
-	) { }
-
-	preferences(): LaunchPreferences {
-		return {
-			cli: this.state.get<string>('facade.launch.cli'),
-			localFolder: this.localFolder()
-		};
-	}
-
-	/** Remembers a person's accepted start (PICK-23). */
-	rememberStart({ cli, machine, folder }: { readonly cli: string; readonly machine: string; readonly folder: string }): void {
-		this.save('facade.launch.cli', cli);
-		if (machine === this.hostMachineId()) {
-			this.save(this.key(machine), [folder]);
-		}
-	}
-
-	private save(key: string, value: unknown): void {
-		const failed = (error: unknown) => this.log.event(`Could not save the last launch preference: ${messageOf(error)}.`);
-		try {
-			void Promise.resolve(this.state.update(key, value)).catch(failed);
-		} catch (error) {
-			failed(error);
-		}
-	}
-
-	/** This machine's last folder: the first entry of the array an earlier version kept. */
-	private localFolder(): string | undefined {
-		const value = this.state.get<unknown>(this.key(this.hostMachineId()));
-		return Array.isArray(value) && typeof value[0] === 'string' && value[0].length > 0 ? value[0] : undefined;
-	}
-
-	private key(machine: string): string {
-		return `facade.orchestrator.launchLocations.${machine}`;
 	}
 }
 

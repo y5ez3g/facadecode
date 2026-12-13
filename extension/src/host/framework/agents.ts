@@ -188,7 +188,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.deps.workspace.reorderPins(ids);
 	}
 
-	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'address' | 'cwd'>) => void): Promise<RunId | undefined> {
+	async start(input: StartArgs, onStarted?: (agent: Pick<AgentInfo, 'reference' | 'address' | 'cwd'>) => void): Promise<RunId | undefined> {
 		const requestId = `start-${randomBytes(16).toString('hex')}`;
 		const record = await this.waitingToStart(queued => this.startRecord(input, requestId, queued));
 		const model = record.model ?? input.model;
@@ -203,7 +203,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		// The watch can publish the running card before the start receipt arrives.
 		const pin = this.pins().find(each => agentKey(referenceOfPin(each)) === run);
 		if (pin) { this.deps.workspace.replacePin(pin, { ...pin, launch }); }
-		onStarted(record);
+		onStarted?.(record);
 		return this.show(record);
 	}
 

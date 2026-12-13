@@ -27,6 +27,7 @@ export interface LaunchLocationDeps {
 	readonly locations: LocationCatalog;
 	readonly hostMachineId: () => string;
 	readonly machines: () => readonly MachineInfo[];
+	readonly projectRanks: () => (location: MachineLocation) => number | undefined;
 	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
 	readonly log: (message: string) => void;
 	readonly human: Pick<HumanPort, 'error'>;
@@ -79,6 +80,7 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 	for (;;) {
 		const agents = deps.agentFolders();
 		const machines = deps.machines();
+		const rank = deps.projectRanks();
 		const separators = new Map<string, vscode.QuickPickItem>();
 		const places: MachineLocation[] = [];
 		const add = (location: MachineLocation) => {
@@ -108,7 +110,7 @@ export async function chooseLocation(deps: LaunchLocationDeps, flow: Flow, curre
 				if (main) { add(main); }
 			}
 			const rows = places.map(location => ({
-				location, count: agents.filter(agent => samePlace(location, agent.machine, agent.folder, host)).length
+				location, rank: rank(location), count: agents.filter(agent => samePlace(location, agent.machine, agent.folder, host)).length
 			}));
 			const projects = byMachine(projectRows(rows, host), host, machine => machines.find(each => each.machine_id === machine)?.name, separators);
 			const signature = JSON.stringify(projects.map(row => 'location' in row

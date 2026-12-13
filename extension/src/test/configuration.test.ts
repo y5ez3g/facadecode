@@ -106,9 +106,9 @@ suite('Opening the execution host settings (CMD-11)', () => {
 		const result = settingsFor(denied);
 		const command = result.settings.register();
 		try {
-			await assert.rejects(result.settings.open(), /Facade Code could not open ".*facade\.json": Login environment unavailable\. Please resolve the issue and try again\.$/);
+			await assert.rejects(result.settings.open(), /Facade Code could not open ".*facade\.json": Login environment unavailable\. Fix the reported problem and try again\.$/);
 			await result.edit();
-			assert.deepStrictEqual(result.errors, [`Facade Code could not open "${displayed(file)}": Login environment unavailable. Please resolve the issue and try again.`]);
+			assert.deepStrictEqual(result.errors, [`Facade Code could not open "${displayed(file)}": Login environment unavailable. Fix the reported problem and try again.`]);
 			assert.strictEqual(fs.existsSync(file), false);
 			assert.deepStrictEqual(result.opened, []);
 		} finally {

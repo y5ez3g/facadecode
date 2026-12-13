@@ -22,7 +22,7 @@ import { FACADE_PROGRAM } from './daemonTypes';
 import { optionalTerminalOwner } from '../windowComponent';
 import { agentKey } from './agentFacts';
 import { FrameworkAgents } from './agents';
-import { LaunchLocationHistory, FrameworkLocations, folderGone, isFolderOnDisk } from './catalog';
+import { FrameworkLocations, folderGone, isFolderOnDisk } from './catalog';
 import { connectFramework } from './connection';
 import { facadeShell } from './machines';
 import { FrameworkTerminals } from './terminals';
@@ -155,7 +155,6 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			gone: folderGone
 		});
 		disposables.push(locations);
-		const launchHistory = new LaunchLocationHistory(context.workspaceState, log, () => link.machineId);
 
 		const machines = new Map<string, MachineInfo>();
 		const machineNames = new vscode.EventEmitter<void>();
@@ -259,7 +258,6 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 			pickers: {
 				hostMachineId: () => link.machineId,
 				machines: () => [...machines.values()],
-				preferences: launchHistory,
 				isFolder: isFolderOnDisk,
 				agentFolders: () => agents.list().filter(run => run.framework)
 					.map(run => ({ machine: run.framework!.reference.machine_id, folder: run.cwd })),
@@ -271,9 +269,7 @@ export async function activateFramework(context: vscode.ExtensionContext, deps: 
 				facade: facadeShell(program, deps.root),
 				renameMachine: (machine, name) => link.call('machine.rename', { machine, name }),
 				removeMachine: (machine, scope) => link.call('machine.remove', { machine, scope }),
-				start: args => withSettingsError(args.scope?.kind !== 'machine', () => agents.start(args, agent => {
-					launchHistory.rememberStart({ cli: args.cli, machine: agent.reference.machine_id, folder: agent.cwd });
-				})),
+				start: args => withSettingsError(args.scope?.kind !== 'machine', () => agents.start(args)),
 				resume: candidate => withSettingsError(candidate.machine_id === link.machineId, () => agents.resume(candidate)),
 				isSettingsError: error => error instanceof HostSettingsError,
 				human: { error: reportError },

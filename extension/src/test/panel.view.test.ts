@@ -131,6 +131,8 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 
 	test('TAB-14: the page says the system\'s reduced-motion preference with ready and as it changes; an earlier page\'s is not heard, a malformed one refused', async () => {
 		await say({ type: 'ready', page: page(1), reducedMotion: false });
+		view.visible = false;
+		visibility.fire();
 		await say({ type: 'motion', page: page(1), reduced: true });
 		await say({ type: 'motion', page: page(2), reduced: false });
 		await say({ type: 'motion', page: page(1), reduced: 'yes' });
@@ -177,9 +179,53 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		configChanged.fire({ affectsConfiguration: section => section === 'workbench.experimental.modernUI' });
 		assert.equal(posted.length, 6, 'a hidden page is not sent stale settings');
 		view.visible = true;
-		await say({ type: 'ready', page: page(2) });
-		assert.deepStrictEqual(posted.slice(-2).map(message => [message.type, message.page]), [['scrolling', page(2)], ['state', page(2)]]);
-		assert.equal((posted.at(-2)!.scrolling as { modernUI: boolean }).modernUI, false);
+		visibility.fire();
+		assert.deepStrictEqual(posted.slice(6).map(message => [message.type, message.page]), [['scrolling', page(1)]]);
+		assert.equal((posted.at(-1)!.scrolling as { modernUI: boolean }).modernUI, false);
+	});
+
+	test('VIEW-59, VIEW-62: a retained page receives only the latest state before queued commands, without another ready', async () => {
+		await say({ type: 'ready', page: page(1) });
+		view.visible = false;
+		visibility.fire();
+		await update(stateOf(2));
+		await update(stateOf(3, { cardCount: 0 }));
+		assert.strictEqual(contexts['facade.hasAgents'], false);
+		await say({ type: 'act', page: page(1), action: 'hidden', what: 'new' });
+		assert.deepStrictEqual(acts, []);
+		await panel.showDetails('run-1');
+		assert.deepStrictEqual(posted.map(message => message.type), ['scrolling', 'state']);
+		view.visible = true;
+		visibility.fire();
+		assert.deepStrictEqual(posted.slice(2).map(message => [message.type, message.page]), [
+			['scrolling', page(1)], ['state', page(1)], ['details', page(1)]
+		]);
+		assert.deepStrictEqual(states().map(each => each.state.revision), [1, 3]);
+		await say({ type: 'act', page: page(1), action: 'after', what: 'new' });
+		assert.deepStrictEqual(acts, [['new', undefined]]);
+	});
+
+	test('VIEW-59: a hidden open result is delivered on return only if its page survived', async () => {
+		for (const replaced of [false, true]) {
+			const current = page(replaced ? 2 : 1);
+			await say({ type: 'ready', page: current });
+			let release!: (reason: 'failed') => void;
+			answer = () => new Promise(resolve => release = resolve);
+			await say({ type: 'act', page: current, action: current, what: 'open', target: 'run-1' });
+			view.visible = false;
+			visibility.fire();
+			posted = [];
+			release('failed');
+			await settle();
+			if (replaced) { await say({ type: 'ready', page: page(3) }); }
+			assert.strictEqual(posted.length, 0);
+			view.visible = true;
+			visibility.fire();
+			assert.deepStrictEqual(posted.filter(message => message.type === 'outcome'), replaced ? [] : [
+				{ type: 'outcome', page: current, action: current, ok: false, reason: 'failed' }
+			]);
+			if (replaced) { assert.deepStrictEqual(states().map(each => each.page), [page(3)]); }
+		}
 	});
 
 	test('a message of an unknown type, without a field its type has, with a field of the wrong type or any other field is refused and logged, and nothing is done (VIEW-61)', async () => {
@@ -251,10 +297,11 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		await say({ type: 'ready', page: prior });
 		view.visible = false;
 		visibility.fire();
-		view.visible = true;
 		await update(stateOf(7));
 		assert.deepStrictEqual(states().map(({ page, state }) => [page, state.revision]), [[prior, 1]]);
 		await say({ type: 'ready', page: current });
+		view.visible = true;
+		visibility.fire();
 		assert.deepStrictEqual(states().map(({ page, state }) => [page, state.revision]), [[prior, 1], [current, 7]]);
 
 		await say({ type: 'act', page: prior, action: `${prior}-stale`, what: 'open', target: peer.id });
@@ -280,7 +327,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		let release!: (reason: 'failed' | undefined) => void;
 		answer = () => new Promise(resolve => release = resolve);
 		await say({ type: 'act', page: page(1), action: `${page(1)}-1`, what: 'open', target: 'run-1' });
-		// The view hides, its page gone, and shows again with a page of its own
+		// A replacement page becomes ready before the action on the original one finishes.
 		view.visible = false;
 		visibility.fire();
 		view.visible = true;
@@ -324,7 +371,7 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 
 	test('the page loads only bundled resources under an exact CSP, with its words escaped, and no probe flag (VIEW-63, VIEW-64, DEV-8, VIEW-16)', () => {
 		const html = view.webview.html;
-		assert.match(html, /content="default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; script-src 'nonce-[A-Za-z0-9+/=]{24}';"/);
+		assert.match(html, /content="default-src 'none'; style-src vscode-resource:; img-src vscode-resource:; font-src vscode-resource:; script-src 'nonce-[A-Za-z0-9+/=]{24}';"/);
 		// Never all of dist/: the extension's and ptyd's code stay out of the page's reach
 		assert.deepStrictEqual([html.includes('FACADE_PROBE'), (view.webview.options as { localResourceRoots: { path: string }[] }).localResourceRoots.map(root => root.path)], [false, ['/extension/media', '/extension/dist/webview']]);
 		assert.deepStrictEqual([...html.matchAll(/(?:src|href)="webview:([^"]+)"/g)].map(match => match[1]), ['/extension/media/panel.css', '/extension/dist/webview/webview.js']);
@@ -333,16 +380,16 @@ suite('The panel\'s view: what it takes from its webview, and which page it answ
 		assert.match(words, /"resumeAgent":"Resume Agent","showAllAgents":"Show All Agents"/);
 	});
 
-	test('VIEW-6: the empty panel\'s words name the buttons beside them to click - New Agent and Resume Agent, or Show All Agents and New Agent', () => {
+	test('VIEW-6: the empty panel distinguishes an empty workspace from a filter hiding running agents', () => {
 		const html = view.webview.html;
 		const start = html.indexOf('window.FACADE_STRINGS = ') + 'window.FACADE_STRINGS = '.length;
 		const strings = JSON.parse(html.slice(start, html.indexOf('; window.FACADE_LOGOS', start))) as Record<string, unknown>;
 		assert.deepStrictEqual([strings.noRunningAgents, strings.otherAgent], [
 			'No agents are running. Start a new agent or resume a previous session.',
-			'Your current filter hides the only running agent. Select Show All Agents to see it.'
+			'The current filter hides the only running agent.'
 		]);
 		// How many is the page's to fill in
-		assert.match(String(strings.otherAgents), /^Your current filter hides all \S+ running agents\. Select Show All Agents to see them\.$/);
+		assert.match(String(strings.otherAgents), /^The current filter hides all \S+ running agents\.$/);
 	});
 
 	test('the shipped build answers no probe; the integration build has the page shown answer one (DEV-8)', async () => {

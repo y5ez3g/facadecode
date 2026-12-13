@@ -89,10 +89,11 @@ export interface MachineLocation extends PlaceFacts {
 	readonly mainPath?: string;
 }
 
-/** CMD-4: a Here command receives the originating location, never the panel selection. */
-export type MenuLocation =
-	| { readonly kind: 'agent'; readonly location: MachineLocation; readonly cli: string }
-	| { readonly kind: 'project'; readonly location: MachineLocation };
+// CMD-4: menus target a folder. A key binding can still target an agent's exact location.
+export interface MenuLocation {
+	readonly kind: 'agent' | 'project';
+	readonly location: MachineLocation;
+}
 
 /** A folder's location and, inside a repository, the name of its main checkout or bare repository. */
 export interface FolderRead {
@@ -115,11 +116,6 @@ export interface LocationCatalog extends LocationPort {
 		onCheckouts?: (places: readonly MachineLocation[]) => void): Promise<void>;
 	/** Reads one folder and updates its report. Rejects with Facade Framework's reason. */
 	readFolder(machine: string, folder: string): Promise<FolderRead>;
-}
-
-export interface LaunchPreferences {
-	readonly cli?: string;
-	readonly localFolder?: string;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

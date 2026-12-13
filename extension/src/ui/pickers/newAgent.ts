@@ -11,7 +11,7 @@ import { failureText } from '../failures';
 import { messageOf } from '../../base/errors';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { normalizeName } from '../../core/names';
-import type { LaunchPreferences, MenuLocation, RunId } from '../../core/ports';
+import type { MenuLocation, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
 import { cliIcon, inDevin, plainText } from '../presentation';
 import { chooseLocation, machineNameOf, type LaunchLocationDeps, type LaunchTarget } from './launchLocation';
@@ -25,8 +25,6 @@ type StartArgs = DaemonOperations['agent.start']['args'];
 
 export interface LaunchPickerDeps extends LaunchLocationDeps {
 	readonly media: vscode.Uri;
-	/** LaunchLocationHistory's: the root's start receipt writes them (PICK-23); New Agent only reads them. */
-	readonly preferences: { preferences(): LaunchPreferences };
 	/** Whether a path is a folder on this machine's disk now (PICK-16). */
 	readonly isFolder: (folder: string) => Promise<boolean>;
 	readonly listClis: (args: CliListArgs) => Promise<CliListResult>;
@@ -108,14 +106,14 @@ export async function prefetchClis(deps: LaunchPickerDeps, lists: CliLists): Pro
 /** PICK-16, PICK-17: choose a local folder on disk, then read its kind if memory cannot answer. */
 async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target: LaunchTarget; readonly failed?: boolean; readonly cached?: boolean }> {
 	const host = deps.hostMachineId();
-	const { localFolder } = deps.preferences.preferences();
-	let folder = localFolder && await deps.isFolder(localFolder) ? localFolder : undefined;
-	// A workspace folder deleted since the window opened is passed over, as the last folder is (PICK-16)
+	// PICK-16, PICK-23: use workspace order on every opening, including the initial prefetch.
+	let folder = os.homedir();
 	for (const each of deps.locations.snapshot().folders) {
-		if (folder) { break; }
-		if (await deps.isFolder(each.path)) { folder = each.path; }
+		if (await deps.isFolder(each.path)) {
+			folder = each.path;
+			break;
+		}
 	}
-	folder ??= os.homedir();
 	const known = deps.locations.locationAt(host, folder);
 	if (known) { return { target: { location: known }, cached: true }; }
 	try {
@@ -140,7 +138,7 @@ function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
  * The usable CLIs, then Options (PICK-18, PICK-20): each row with its icon, `Location` with its location's (PICK-19); in Devin none,
  * so that every row lines up where the CLIs' images leave their places empty (PICK-57).
  */
-function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, result: CliListResult | undefined, failed?: 'folder' | 'list', preferred?: string): LoadedRows<CliRow> {
+function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, result: CliListResult | undefined, failed?: 'folder' | 'list'): LoadedRows<CliRow> {
 	const devin = inDevin();
 	const icon = (iconPath: () => vscode.IconPath): Pick<CliRow, 'iconPath'> => devin ? {} : { iconPath: iconPath() };
 	const options: CliRow[] = [
@@ -166,10 +164,8 @@ function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, res
 		return { items: [settings, ...options], placeholder };
 	}
 	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), ...icon(() => cliIcon(deps.media, deps.icons(cli.cli))), does: 'start', cli }));
-	// PICK-18, PICK-58: prefer the originating CLI if usable, then the last CLI, then the editor's first row.
-	const last = deps.preferences.preferences().cli;
-	const active = rows.find(row => row.cli?.cli === preferred) ?? rows.find(row => row.cli?.cli === last);
-	return { items: [...rows, ...options], active };
+	// PICK-18, PICK-58: both entry points highlight the first usable CLI in settings order.
+	return { items: [...rows, ...options], active: rows[0] };
 }
 
 /**
@@ -184,7 +180,6 @@ function settingsProblemsOf(deps: LaunchPickerDeps, target: LaunchTarget, result
 
 export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLists, here?: MenuLocation): Promise<void> {
 	let target: LaunchTarget | undefined = here && { location: here.location };
-	const preferred = here?.kind === 'agent' ? here.cli : undefined;
 	let failed: 'folder' | 'list' | undefined;
 	let name = '';
 	let clis: CliListResult | undefined;
@@ -202,7 +197,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 				}
 				const opened = target;
 				const { machine, path } = opened.location;
-				const render = () => cliRows(deps, target ?? opened, name, clis, failed, preferred);
+				const render = () => cliRows(deps, target ?? opened, name, clis, failed);
 				if (failed) { return render(); }
 				const kept = !clis && lists.get(machine, path);
 				if (kept) {
