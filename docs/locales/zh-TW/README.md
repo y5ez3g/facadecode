@@ -6,15 +6,15 @@
 
 **專為 IDE 打造的高效能 agent 協作框架，配備現代化的 agent 面板。**
 
-[![官網](https://img.shields.io/badge/Website-%E2%86%97-0F766E?style=flat&labelColor=555555)](https://facadecode.com/zh-tw/)
-[![VS Code Marketplace 下載次數](https://vsmarketplacebadges.dev/downloads-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![官網](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/zh-tw/)
+[![VS Code Marketplace 安裝次數](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Open VSX 下載次數](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · **繁體中文** · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
 </div>
 
-![左側是 Facade Code 的 agent 面板，右側是 agent 跨機器協作的動畫。](../../../docs/assets/readme/facade-code-hero.gif)
+![VS Code 中的 Facade Code 面板將 Lead 和 Scout 釘選在最上方，右側開啟了 Claude Code 終端機。](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 
