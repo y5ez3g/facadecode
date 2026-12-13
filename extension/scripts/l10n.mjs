@@ -168,6 +168,29 @@ const codeSpans = text => [...text.matchAll(/`[^`]*`/g)].map(match => match[0]).
 
 const sameList = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
 
+/** CMD-14: translate only editor help. IDs, validation, examples and snippet bodies are shared verbatim. */
+export function mapSettingsHelp(schema, translate) {
+	const fields = new Set(['title', 'description', 'markdownDescription', 'patternErrorMessage', 'errorMessage', 'deprecationMessage']);
+	function visit(value) {
+		if (Array.isArray(value)) { return value.map(visit); }
+		if (value === null || typeof value !== 'object') { return value; }
+		const result = { ...value };
+		for (const [key, item] of Object.entries(value)) {
+			if (key === 'markdownEnumDescriptions') {
+				result[key] = item.map(translate);
+			} else if (key === 'defaultSnippets') {
+				result[key] = item.map(snippet => snippet.label ? { ...snippet, label: translate(snippet.label) } : snippet);
+			} else if (fields.has(key) && typeof item === 'string') {
+				result[key] = translate(item);
+			} else if (!['examples', 'default', 'const', 'enum'].includes(key)) {
+				result[key] = visit(item);
+			}
+		}
+		return result;
+	}
+	return visit(schema);
+}
+
 const quote = text => JSON.stringify(text.length > 100 ? `${text.slice(0, 97)}...` : text);
 
 /** Every string value in the manifest that is exactly `%key%`, as VS Code substitutes them. */
@@ -303,9 +326,29 @@ export function check(root = REPOSITORY) {
 		}
 	}
 
+	// The English help is part of the validation schema, and is the key in every other language (DEV-19).
+	if (manifest?.contributes?.jsonValidation) {
+		const schema = readOrRecord(problems, path.join(root, 'media', 'settings.schema.json'), 'media/settings.schema.json');
+		if (schema) {
+			const help = {};
+			mapSettingsHelp(schema, source => help[source] = source);
+			for (const locale of LOCALES) {
+				const name = `settings.${locale}.json`;
+				const translated = readOrRecord(problems, path.join(at.l10n, name), name);
+				if (translated) {
+					checkTranslations(problems, help, 'settings text', translated, name, (key, source, text) => {
+						if (!sameList(codeSpans(source), codeSpans(text))) {
+							problems.push(`${name}: ${quote(key)} changes the code spans of the English`);
+						}
+					});
+				}
+			}
+		}
+	}
+
 	// No translation for a language this product does not ship
 	for (const file of fs.readdirSync(at.l10n)) {
-		const match = /^(?:bundle\.l10n|package\.nls)\.(.+)\.json$/.exec(file);
+		const match = /^(?:bundle\.l10n|package\.nls|settings)\.(.+)\.json$/.exec(file);
 		if (match && !LOCALES.includes(match[1])) {
 			problems.push(`${file}: ${match[1]} is not a supported language (DEV-18)`);
 		}
