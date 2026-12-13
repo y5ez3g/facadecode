@@ -1957,6 +1957,59 @@ fn copilot_reads_its_footer_after_copilot_fusion_picks_a_model() {
     }
 }
 
+/// MSG-53. While an update waits for the next launch, Copilot 1.0.119 starts its footer with
+/// `Update: v1.0.125 · next launch or /restart · `, before `← open sidebar` and the mode. It draws
+/// that footer under its empty editor before anything is typed, and again in the frame that clears
+/// the editor after an Enter, the frame that shows the line was taken. The editor reads empty there
+/// as it does without the notice. A notice before the mode never opens a mode that takes no message.
+#[test]
+fn msg_53_copilot_reads_its_empty_editor_under_an_update_notice() {
+    let rule = find("copilot").unwrap().unwrap();
+    let recorded = copilot_screen(
+        "copilot-platforms",
+        "copilot-1.0.119-linux-vscode-298/update-notice",
+    );
+    let read = read_box(&rule.input, &view_of(&recorded));
+    assert_eq!(
+        read.info.state,
+        InputState::Usable,
+        "{}",
+        read.info.evidence
+    );
+
+    let read = |footer: &str| {
+        let border = "─".repeat(120);
+        let mut screen = Screen::new(120, 24, 0);
+        screen
+            .feed(format!("\x1b[21;1H{border}\r\n❯ \r\n{border}\r\n{footer}\x1b[22;3H").as_bytes());
+        read_input(&rule.input, &screen.view()).state
+    };
+    let notice = " Update: v1.0.125 · next launch or /restart ·";
+    // Made from the recorded footer, not recorded: a narrower terminal, and another mode.
+    for rest in [
+        " ← open sidebar · Interactive · Allow All · / commands",
+        " Plan · Assisted Permissions · / commands",
+    ] {
+        assert_eq!(
+            read(&format!("{notice}{rest}")),
+            InputState::Usable,
+            "{rest}"
+        );
+    }
+    // Made from the recorded footers, not recorded: Shell mode, which takes no message, as
+    // `copilot-1.0.121-macos-120/shell` names it, and a cut permission.
+    for rest in [
+        " ← open sidebar · Shell · Allow All · / commands",
+        " ← open sidebar · Interactive · Allow",
+    ] {
+        assert_eq!(
+            read(&format!("{notice}{rest}")),
+            InputState::Unknown,
+            "{rest}"
+        );
+    }
+}
+
 /// MSG-53, START-13. In a terminal 40 columns wide, Copilot 1.0.121 wraps the question of its
 /// folder trust dialog and its second answer, but its title stays on one row. The dialog reads as a
 /// question there as it does at 120 columns, and the trust question is found with its trusting

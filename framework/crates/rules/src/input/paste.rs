@@ -657,9 +657,13 @@ pub fn could_be_paste_prefix(paste: &str, shown: &str) -> bool {
 
 pub use is_full_draft as shows_original_text;
 
-/// `draft` with the placeholders the CLI draws for pastes of `texts` given back as their text. Each
-/// paste, in order, takes the first placeholder of its size that no earlier paste took; a paste
-/// the draft shows no placeholder for changes nothing. Never waits.
+/// `draft` with the placeholders the CLI draws for pastes of `texts` given back as their text. A
+/// paste of only whitespace, or one the draft shows as itself outside every placeholder a paste
+/// fits, is behind none. Where the draft shows as many placeholders as there are pastes that fit
+/// them, apart from each other, and each of those pastes fits the one in its turn, they take them
+/// in order. Otherwise pastes that fit the same placeholders, which no other paste fits, take them
+/// in order where as many show. Which paste went where is not known for any other placeholder, and
+/// it stays as the CLI shows it. Never waits.
 pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> String {
     // Where a placeholder may be: from a character that shows to a `]`, or to the draft's end
     // for typed text after a placeholder among text, by start, then by end.
@@ -673,22 +677,99 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
                 .chain(std::iter::once(start..draft.len()))
         })
         .collect();
-    let mut taken: Vec<(Range<usize>, &str)> = Vec::new();
-    for text in texts {
-        let free = |span: &Range<usize>| {
-            taken
-                .iter()
-                .all(|(other, _)| span.end <= other.start || other.end <= span.start)
-        };
-        let fits = |span: &Range<usize>| {
-            paste.placeholders.iter().any(|placeholder| {
-                draws_placeholder(placeholder, &draft[span.clone()], None, text, false)
-            })
-        };
-        if let Some(span) = spans.iter().find(|span| free(span) && fits(span)) {
-            taken.push((span.clone(), text));
+    // The placeholders each paste of more than whitespace fits, apart from each other, from the
+    // draft's start.
+    let places: Vec<Vec<Range<usize>>> = texts
+        .iter()
+        .map(|text| {
+            let mut places: Vec<Range<usize>> = Vec::new();
+            if text.trim().is_empty() {
+                return places;
+            }
+            for span in &spans {
+                let apart = places.last().is_none_or(|last| last.end <= span.start);
+                if apart
+                    && paste.placeholders.iter().any(|placeholder| {
+                        draws_placeholder(placeholder, &draft[span.clone()], None, text, false)
+                    })
+                {
+                    places.push(span.clone());
+                }
+            }
+            places
+        })
+        .collect();
+    // The draft outside every placeholder a paste fits.
+    let mut fit: Vec<Range<usize>> = places.iter().flatten().cloned().collect();
+    fit.sort_unstable_by_key(|span| span.start);
+    let mut outside: Vec<Range<usize>> = Vec::new();
+    let mut from = 0;
+    for span in &fit {
+        if span.start > from {
+            outside.push(from..span.start);
+        }
+        from = from.max(span.end);
+    }
+    outside.push(from..draft.len());
+    // A short paste the CLI draws as its text shows as itself there.
+    let places: Vec<Vec<Range<usize>>> = places
+        .into_iter()
+        .zip(texts)
+        .map(|(own, text)| {
+            if own.is_empty() {
+                return own;
+            }
+            let text = text.replace("\r\n", "\n").replace('\r', "\n");
+            let shown = outside.iter().any(|gap| {
+                let ends_row = gap.end == draft.len();
+                draft[gap.clone()]
+                    .char_indices()
+                    .any(|(at, _)| draws_from(&draft[gap.start + at..gap.end], ends_row, &text))
+            });
+            if shown { Vec::new() } else { own }
+        })
+        .collect();
+    let mut given: Vec<Option<Range<usize>>> = vec![None; texts.len()];
+    // Every placeholder some paste fits, once, in the order they show.
+    let mut all: Vec<Range<usize>> = places.iter().flatten().cloned().collect();
+    all.sort_unstable_by_key(|span| (span.start, span.end));
+    all.dedup();
+    let fitting: Vec<usize> = (0..texts.len())
+        .filter(|index| !places[*index].is_empty())
+        .collect();
+    let in_turn = fitting.len() == all.len()
+        && all.windows(2).all(|pair| pair[0].end <= pair[1].start)
+        && fitting
+            .iter()
+            .zip(&all)
+            .all(|(index, span)| places[*index].contains(span));
+    if in_turn {
+        for (index, span) in fitting.iter().zip(&all) {
+            given[*index] = Some(span.clone());
+        }
+    } else {
+        let overlap = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
+        for (index, own) in places.iter().enumerate() {
+            let alike: Vec<usize> = (0..texts.len())
+                .filter(|other| places[*other] == *own)
+                .collect();
+            let shared = places.iter().any(|other| {
+                other != own
+                    && other
+                        .iter()
+                        .any(|span| own.iter().any(|place| overlap(span, place)))
+            });
+            if alike.len() == own.len() && !shared {
+                let rank = alike.iter().position(|other| *other == index);
+                given[index] = rank.map(|rank| own[rank].clone());
+            }
         }
     }
+    let mut taken: Vec<(Range<usize>, &str)> = given
+        .into_iter()
+        .zip(texts)
+        .filter_map(|(span, text)| Some((span?, text.as_str())))
+        .collect();
     taken.sort_unstable_by_key(|(span, _)| span.start);
     let mut given = String::with_capacity(draft.len());
     let mut copied = 0;
@@ -698,6 +779,32 @@ pub fn with_paste_text(paste: &PasteRule, draft: &str, texts: &[String]) -> Stri
         copied = span.end;
     }
     given + &draft[copied..]
+}
+
+/// Whether `shown` starts by drawing `text`, whose line breaks are line feeds, as rows draw typed
+/// text: a row ends at a line feed of `text` or where the row wrapped, and whitespace before a
+/// row's end is not drawn. `shown` ends at the end of a row where `ends_row`.
+fn draws_from(shown: &str, ends_row: bool, text: &str) -> bool {
+    let mut shown = shown.chars().peekable();
+    let mut text = text.chars().peekable();
+    while let Some(&wanted) = text.peek() {
+        match shown.peek().copied() {
+            Some(drawn) if drawn == wanted => {
+                shown.next();
+                text.next();
+            }
+            Some('\n') => {
+                shown.next();
+                while text.next_if(|&c| horizontal_space(c)).is_some() {}
+                text.next_if_eq(&'\n');
+            }
+            None if ends_row && wanted.is_whitespace() => {
+                text.next();
+            }
+            Some(_) | None => return false,
+        }
+    }
+    true
 }
 
 /// How long a message's own draft shows before submission, including the wait for each line (MSG-34).
@@ -1335,7 +1442,7 @@ mod tests {
     }
 
     #[test]
-    fn each_paste_takes_the_first_placeholder_of_its_size_in_order() {
+    fn pastes_of_a_size_take_its_placeholders_in_order_where_as_many_show() {
         let texts = |texts: &[&str]| {
             texts
                 .iter()
@@ -1355,15 +1462,133 @@ mod tests {
             "c\nd\ne then a\nb"
         );
         // A paste's own text that looks like a placeholder is not taken for the next paste's.
-        let inner = "[Pasted text #1 +1 lines]";
         assert_eq!(
             with_paste_text(
                 claude,
-                inner,
+                same,
                 &texts(&["[Pasted text #9 +1 lines]\nx", "y\nz"])
             ),
-            "[Pasted text #9 +1 lines]\nx"
+            "[Pasted text #9 +1 lines]\nx and y\nz"
         );
+        // One paste that fits two placeholders, or two pastes that fit one: which went where is
+        // not known, so the placeholders stay.
+        assert_eq!(with_paste_text(claude, same, &texts(&["c\nd"])), same);
+        let one = "[Pasted text #2 +1 lines] explain";
+        assert_eq!(with_paste_text(claude, one, &texts(&["a\nb", "c\nd"])), one);
+        // Claude Code shows a long paste of one line as a placeholder with no size, and a short one
+        // as its text. In the first seven drafts the short paste shows as itself, as rows draw it,
+        // and the long one takes the placeholder: in either order, with a space, a tab or a
+        // no-break space at the short one's end that the row does not draw, also before another
+        // row, where the row wraps inside it, and right after the placeholder. In the next two the
+        // short paste's text shows only with other text where its space would be, or only inside
+        // the placeholder, so it may be behind the placeholder, which stays. A paste of only
+        // whitespace takes no placeholder, beside a long paste or alone.
+        let long = "word00 lorem ipsum ".repeat(64);
+        let cases: [(&str, &[&str], String); 11] = [
+            (
+                "[Pasted text #1] in src/main.rs",
+                &[&long, "src/main.rs"],
+                format!("{long} in src/main.rs"),
+            ),
+            (
+                "src/main.rs: [Pasted text #1]",
+                &["src/main.rs", &long],
+                format!("src/main.rs: {long}"),
+            ),
+            (
+                "[Pasted text #1] in src/main.rs",
+                &[&long, "src/main.rs "],
+                format!("{long} in src/main.rs"),
+            ),
+            (
+                "[Pasted text #1] in src/main.rs",
+                &[&long, "src/main.rs\t"],
+                format!("{long} in src/main.rs"),
+            ),
+            (
+                "[Pasted text #1] in src/main.rs\nplease",
+                &[&long, "src/main.rs\u{a0}"],
+                format!("{long} in src/main.rs\nplease"),
+            ),
+            (
+                "[Pasted text #1] in src/module\n/name.rs",
+                &[&long, "src/module/name.rs"],
+                format!("{long} in src/module\n/name.rs"),
+            ),
+            ("[Pasted text #1]]]", &[&long, "]]"], format!("{long}]]")),
+            (
+                "[Pasted text #1] src2",
+                &[&long, "src "],
+                "[Pasted text #1] src2".to_string(),
+            ),
+            (
+                "[Pasted text #1]",
+                &[&long, "Pasted"],
+                "[Pasted text #1]".to_string(),
+            ),
+            (
+                "[Pasted text #1] explain",
+                &[&long, " "],
+                format!("{long} explain"),
+            ),
+            (
+                "[Pasted text #1] explain",
+                &[" "],
+                "[Pasted text #1] explain".to_string(),
+            ),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .enumerate()
+            .filter_map(|(case, (draft, pasted, given))| {
+                let text = with_paste_text(claude, draft, &texts(pasted));
+                (text != *given).then(|| (case, text.chars().take(40).collect::<String>()))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        // A paste of another size is still given back.
+        let mixed = "[Pasted text #1 +1 lines] [Pasted text #2 +1 lines] [Pasted text #3 +2 lines]";
+        assert_eq!(
+            with_paste_text(claude, mixed, &texts(&["a\nb", "c\nd\ne"])),
+            "[Pasted text #1 +1 lines] [Pasted text #2 +1 lines] c\nd\ne"
+        );
+        // Grok Build's rule fits a paste of over 10,000 bytes to a KB placeholder, and one of five
+        // lines also to a lines placeholder. The test uses a KB placeholder for the large
+        // five-line paste; no recording shows which placeholder Grok Build uses for it. Pastes
+        // that show in the order they came take their placeholders in turn, also beside two of
+        // one size. Out of that order,
+        // which went where is not known: the same draft and pastes also show when the lines
+        // placeholder is a paste that went with an earlier Enter the CLI ignored, and the person
+        // then pasted the large text and a short one they deleted. The placeholders stay.
+        let grok = rule("grok");
+        let lines = "a1\na2\na3\na4\na5";
+        let large = format!("b1\nb2\nb3\nb4\nb5{}", "x".repeat(10_186));
+        let wide = "n".repeat(10_200);
+        let two = "[Pasted: 5 lines] and [Pasted: 10 KB]";
+        let three = format!("{two} and [Pasted: 10 KB]");
+        let cases: [(&str, &[&str], String); 4] = [
+            (two, &[lines, &large], format!("{lines} and {large}")),
+            (
+                "[Pasted: 10 KB] and [Pasted: 5 lines]",
+                &[&large, lines],
+                format!("{large} and {lines}"),
+            ),
+            (
+                &three,
+                &[lines, &large, &wide],
+                format!("{lines} and {large} and {wide}"),
+            ),
+            (two, &[&large, lines], two.to_string()),
+        ];
+        let wrong: Vec<_> = cases
+            .into_iter()
+            .enumerate()
+            .filter_map(|(case, (draft, pasted, given))| {
+                let text = with_paste_text(grok, draft, &texts(pasted));
+                (text != given).then(|| (case, text.chars().take(60).collect::<String>()))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

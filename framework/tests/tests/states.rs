@@ -514,17 +514,21 @@ fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
 }
 
 /// Starts the test CLI drawn as Grok Build, whose screen Grok Build's rule reads, as agent `name`,
-/// with every other CLI off, and waits until it is idle. Returns the agent's ID.
-fn start_drawn_as_grok(home: &TestHome, name: &str) -> String {
+/// with `env` added to its environment and every other CLI off, and waits until it is idle.
+/// Returns the agent's ID.
+fn start_drawn_as_grok(home: &TestHome, name: &str, env: &[(&str, &str)]) -> String {
     let clis: facade_scenarios::serde_json::Map<_, _> = facade_rules::rules()
         .unwrap()
         .iter()
         .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
         .collect();
     let mut settings = json!({ "clis": clis });
+    let mut cli_env = json!({ "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" });
+    for (key, value) in env {
+        cli_env[*key] = json!(value);
+    }
     settings["clis"]["grok"] = json!({
-        "type": "grok", "program": test_binaries().fakecli,
-        "env": { "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" },
+        "type": "grok", "program": test_binaries().fakecli, "env": cli_env,
     });
     std::fs::create_dir_all(&home.path).unwrap();
     std::fs::write(home.path.join("facade.json"), settings.to_string()).unwrap();
@@ -559,7 +563,7 @@ fn watch_records(home: &TestHome, id: String) -> impl Fn() -> Vec<Value> {
 #[test]
 fn msg_48_a_cli_that_clears_its_screen_to_exit_shows_no_unknown() {
     let home = TestHome::new("vanish");
-    let id = start_drawn_as_grok(&home, "w1");
+    let id = start_drawn_as_grok(&home, "w1", &[]);
     let published = watch_records(&home, id);
     let term = attach(&home, "w1");
     term.send(b"/fake vanish 800\r");
@@ -589,7 +593,7 @@ fn msg_48_a_cli_that_clears_its_screen_to_exit_shows_no_unknown() {
 #[test]
 fn msg_48_a_screen_unreadable_for_over_two_seconds_is_unknown() {
     let home = TestHome::new("blank");
-    let id = start_drawn_as_grok(&home, "w1");
+    let id = start_drawn_as_grok(&home, "w1", &[]);
     let published = watch_records(&home, id);
     let term = attach(&home, "w1");
     let cleared = Instant::now();
@@ -632,6 +636,22 @@ fn said(home: &TestHome, name: &str, text: &str) -> Value {
     });
     assert!(reached, "{name} was not said {text:?}: {agent}");
     agent
+}
+
+/// What the fake CLI noted in its `FAKECLI_KEYLOG` file, in time order: `in`, `paste` or `enter`
+/// for a read of its input, and `out` for the frame it drew after a read.
+fn key_log(file: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut notes: Vec<(u64, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(' ');
+            let what = fields.next()?.to_owned();
+            Some((fields.next()?.parse().ok()?, what))
+        })
+        .collect();
+    notes.sort();
+    notes.into_iter().map(|(_, what)| what).collect()
 }
 
 /// The person types into an agent's input in an attached terminal: `keys`, then once the CLI draws
@@ -703,12 +723,14 @@ fn the_person_s_enter_is_said_once_the_cli_takes_what_it_submits() {
     );
 }
 
-/// An Enter whose keys the CLI does not draw within 150 ms goes without its input read: nothing is
-/// said, not even the draft the CLI showed before those keys.
+/// An Enter whose keys the CLI draws only after the Enter's 150 ms hold says the line the CLI draws
+/// then, not the draft it showed before those keys, and nothing for a line ending in `\` (MSG-58).
 #[test]
-fn an_enter_whose_keys_are_not_drawn_in_time_says_nothing() {
-    let home = TestHome::new("undrawnenter");
-    let cli = home.start_named_fake("w1", &[]);
+fn an_enter_whose_keys_are_drawn_late_says_the_line_drawn_after_it() {
+    let home = TestHome::new("lateenter");
+    // The CLI draws at most once a second, so keys sent with their Enter usually show only after
+    // the Enter's hold. `typed_line.rs` in the daemon replays that order exactly.
+    home.start_named_fake("w1", &[("FAKECLI_DRAW_INTERVAL_MS", "1000")]);
     let term = attach(&home, "w1");
     term.send(b"fix ");
     assert!(
@@ -716,19 +738,22 @@ fn an_enter_whose_keys_are_not_drawn_in_time_says_nothing() {
         "{}",
         term.text()
     );
-    pause_process(cli.pid);
     term.send(b"the build\r");
-    std::thread::sleep(secs(3));
-    resume_process(cli.pid);
+    let agent = said(&home, "w1", "fix the build");
+    assert_eq!(agent["said"]["from"], "human", "{agent}");
+    // The test CLI submits the line, where real CLIs break it.
+    term.send(b"line one\\\r");
     assert!(
-        wait_until(secs(10), || home
-            .submitted_messages()
-            .iter()
-            .any(|text| text == "fix the build")),
-        "{:?}",
-        home.submitted_messages()
+        term.wait_for(secs(5), |text| text.contains("> line one\\")),
+        "{}",
+        term.text()
     );
-    assert_eq!(home.agent_from_watch("w1").unwrap().get("said"), None);
+    let said_text = || home.agent_from_watch("w1").unwrap()["said"]["text"].clone();
+    assert!(
+        !wait_until(secs(2), || said_text() != "fix the build"),
+        "{}",
+        said_text()
+    );
 }
 
 /// A CLI that draws the keys before an Enter inside a synchronized update has its draft read once
@@ -782,7 +807,7 @@ done
 #[test]
 fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
     let home = TestHome::new("pastesaid");
-    home.start_named_fake("w1", &[]);
+    let cli = home.start_named_fake("w1", &[]);
     let term = attach(&home, "w1");
     term.send(b"look at \x1b[200~first line\rsecond line\x1b[201~");
     assert!(
@@ -793,6 +818,155 @@ fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
     );
     term.send(b"\r");
     said(&home, "w1", "look at first line second line");
+    // A second Enter before the CLI takes the line goes on over the same line and its paste.
+    term.send(b"then \x1b[200~third line\rfourth line\x1b[201~");
+    assert!(
+        term.wait_for(secs(5), |text| text
+            .contains("❯ then [Pasted text #2 +1 lines]")),
+        "{}",
+        term.text()
+    );
+    pause_process(cli.pid);
+    term.send(b"\r\r");
+    std::thread::sleep(std::time::Duration::from_millis(650));
+    resume_process(cli.pid);
+    said(&home, "w1", "then third line fourth line");
+}
+
+/// A line the CLI did not take, which the person pastes into again and enters, is said with each
+/// paste where it went (MSG-58). Cleared, with a new paste of the same size: with the Enter sent
+/// once the CLI drew the new line, and with its keys, which the CLI usually draws only after the
+/// Enter's hold. And with a paste of the same size after the line. An Enter after keys the CLI
+/// drew comes at least 6 seconds after the CLI got the first, past the 4 seconds in which a frame
+/// can say the first Enter's line, as a person's does.
+#[test]
+fn a_line_pasted_into_again_is_said_with_each_paste_where_it_went() {
+    const NEW: &[u8] = b"\x03then \x1b[200~third line\rfourth line\x1b[201~";
+    const MORE: &[u8] = b" and \x1b[200~third line\rfourth line\x1b[201~";
+    let runs: [(&[u8], bool, &str, &str); 3] = [
+        (
+            NEW,
+            false,
+            "❯ then [Pasted text #2 +1 lines]",
+            "then third line fourth line",
+        ),
+        (NEW, true, "", "then third line fourth line"),
+        (
+            MORE,
+            false,
+            "❯ [Pasted text #1 +1 lines] and [Pasted text #2 +1 lines]",
+            "first line second line and third line fourth line",
+        ),
+    ];
+    for (keys_sent, with_enter, drawn, line) in runs {
+        let home = TestHome::new("pastedagain");
+        let keys = home.folder().join("key-log");
+        home.start_named_fake(
+            "w1",
+            &[
+                ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
+                ("FAKECLI_DRAW_INTERVAL_MS", "1000"),
+                ("FAKECLI_KEYLOG", keys.to_str().unwrap()),
+            ],
+        );
+        let term = attach(&home, "w1");
+        term.send(b"\x1b[200~first line\rsecond line\x1b[201~");
+        assert!(
+            term.wait_for(secs(5), |text| text.contains("❯ [Pasted text #1 +1 lines]")),
+            "{}",
+            term.text()
+        );
+        term.send(b"\r");
+        // The CLI ignores the Enter and draws again. Keys sent then usually reach it well before
+        // it can draw them.
+        assert!(
+            wait_until(secs(5), || key_log(&keys)
+                .ends_with(&["enter".into(), "out".into()])),
+            "{:?}",
+            key_log(&keys)
+        );
+        let ignored = Instant::now();
+        if with_enter {
+            term.send(&[keys_sent, b"\r"].concat());
+        } else {
+            term.send(keys_sent);
+            assert!(
+                term.wait_for(secs(5), |text| text.contains(drawn)),
+                "{}",
+                term.text()
+            );
+            std::thread::sleep((ignored + secs(6)).saturating_duration_since(Instant::now()));
+            term.send(b"\r");
+        }
+        said(&home, "w1", line);
+    }
+}
+
+/// A line the person clears is not said, nor what they pasted into it (MSG-58). Ctrl+C or
+/// Backspace after an Enter the CLI did not take ends that line, and the input they empty says
+/// nothing. Ctrl+C before an Enter takes what was pasted before it out of that Enter's line. Grok
+/// Build shows each paste of five lines the same way, and a new one with text typed after it is
+/// said as itself, also when Ctrl+C, the paste and the text come at once and the CLI draws no
+/// empty input between them.
+#[test]
+fn a_line_the_person_clears_is_not_said_nor_its_paste() {
+    const FIRST: &[u8] = b"\x1b[200~a1\ra2\ra3\ra4\ra5\x1b[201~";
+    const NEW: &[u8] = b"\x1b[200~b1\rb2\rb3\rb4\rb5\x1b[201~ explain";
+    // Whether the person enters the first paste, which the CLI ignores; the key that clears it;
+    // and whether the new paste comes with that key.
+    let runs: [(bool, &[u8], bool); 4] = [
+        (true, b"\x03", false),
+        (true, b"\x7f", false),
+        (true, b"\x03", true),
+        (false, b"\x03", false),
+    ];
+    for (entered, clear, at_once) in runs {
+        let home = TestHome::new("clearedline");
+        let keys = home.folder().join("grok-keys");
+        std::fs::write(&keys, []).unwrap();
+        let mut env = vec![("FAKECLI_KEYS", keys.to_str().unwrap())];
+        if entered {
+            env.push(("FAKECLI_IGNORE_FIRST_ENTER", "1"));
+        }
+        start_drawn_as_grok(&home, "g1", &env);
+        let term = attach(&home, "g1");
+        term.send(FIRST);
+        assert!(
+            term.wait_for(secs(5), |text| text.contains("❯ [Pasted: 5 lines]")),
+            "{}",
+            term.text()
+        );
+        if entered {
+            term.send(b"\r");
+            // The CLI has read the Enter, which it ignores.
+            let read = || std::fs::read(&keys).unwrap_or_default();
+            assert!(
+                wait_until(secs(5), || read().ends_with(b"\r")),
+                "{:?}",
+                String::from_utf8_lossy(&read())
+            );
+        }
+        if at_once {
+            term.send(&[clear, NEW].concat());
+        } else {
+            term.send(clear);
+            assert!(
+                term.wait_for(secs(5), |text| !text.contains("[Pasted: 5 lines]")),
+                "{}",
+                term.text()
+            );
+            let said = || home.agent_from_watch("g1").unwrap()["said"].clone();
+            assert!(!wait_until(secs(2), || !said().is_null()), "{}", said());
+            term.send(NEW);
+        }
+        assert!(
+            term.wait_for(secs(5), |text| text.contains("❯ [Pasted: 5 lines] explain")),
+            "{}",
+            term.text()
+        );
+        term.send(b"\r");
+        said(&home, "g1", "b1 b2 b3 b4 b5 explain");
+    }
 }
 
 /// Two long pastes before one Enter are each said as the text the person pasted, in order, and the
@@ -901,28 +1075,36 @@ fn an_enter_the_cli_does_not_take_says_nothing() {
         "{}",
         term.text()
     );
-    // The Enter goes once its draft is drawn. Sent with the text, it waits for the CLI to draw it
-    // for 150 ms at most, and under load it then goes unread: that says nothing either, but follows
-    // no submission to its end.
+    // Sent once its draft shows, the Enter's submission is followed to its end. Sent with the text,
+    // it waits for the CLI to draw it for 150 ms at most, and under load its draft then goes unread.
     term.send(b"\r");
     home.wait_for_gate("submission-untaken");
     assert!(home.agent_from_watch("w1").unwrap().get("said").is_none());
 }
 
 /// Text an agent types with Enter, and a message it sends, through Facade Framework's tools, are said by that
-/// agent. A `facade` command acts for no agent, also in an agent's terminal: what it types or
-/// sends is said by the command line.
+/// agent, also right after the person pressed Enter on an empty input. A `facade` command acts for
+/// no agent, also in an agent's terminal: what it types or sends is said by the command line.
 #[test]
 fn what_an_agent_types_or_sends_is_said_by_that_agent() {
     let home = TestHome::new("saidby");
     let ada = home.start_named_fake("ada", &[]);
-    home.start_named_fake("bob", &[]);
+    let bob = home.start_named_fake("bob", &[]);
     let mut tools = McpTestClient::open(&home, &ada.id);
+    // The person's Enter on Bob's empty input, after the terminal reported its focus, which the CLI
+    // reads only after the Enter's hold.
+    let term = attach(&home, "bob");
+    pause_process(bob.pid);
+    term.send(b"\x1b[I\r");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    resume_process(bob.pid);
+    std::thread::sleep(std::time::Duration::from_millis(300));
     let typed = tools.call(
         "type_text",
         json!({ "agent": "bob", "text": "from ada", "enter": true }),
     );
     assert_eq!(typed["status"], "success", "{typed}");
+    std::thread::sleep(std::time::Duration::from_millis(400));
     let typed = said(&home, "bob", "from ada");
     assert_eq!(
         (&typed["said"]["from"], &typed["said"]["from_name"]),
@@ -965,6 +1147,60 @@ fn what_an_agent_types_or_sends_is_said_by_that_agent() {
             "{text}"
         );
     }
+}
+
+/// A line the person entered that the CLI did not take is not said once an agent typed text and
+/// entered it: the frame that shows the agent's text taken does not say the person's line (MSG-58).
+#[test]
+fn a_line_the_cli_did_not_take_is_not_said_after_what_an_agent_typed() {
+    let home = TestHome::new("untakentyped");
+    let keys = home.folder().join("bob-keys");
+    std::fs::write(&keys, []).unwrap();
+    let ada = home.start_named_fake("ada", &[]);
+    home.start_named_fake(
+        "bob",
+        &[
+            ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+        ],
+    );
+    let mut tools = McpTestClient::open(&home, &ada.id);
+    let term = attach(&home, "bob");
+    term.send(b"kept");
+    assert!(
+        term.wait_for(secs(5), |text| text.contains("❯ kept")),
+        "{}",
+        term.text()
+    );
+    term.send(b"\r");
+    // The CLI has read the person's Enter, which it ignores, before Ada types.
+    let read = || std::fs::read(&keys).unwrap_or_default();
+    assert!(
+        wait_until(secs(5), || read().windows(5).any(|keys| keys == b"kept\r")),
+        "{:?}",
+        String::from_utf8_lossy(&read())
+    );
+    let typed = tools.call(
+        "type_text",
+        json!({ "agent": "bob", "text": "from ada", "enter": true }),
+    );
+    assert_eq!(typed["status"], "success", "{typed}");
+    said(&home, "bob", "from ada");
+    assert!(
+        wait_until(secs(5), || home
+            .screen("bob")
+            .lines()
+            .any(|line| line == "❯")),
+        "{}",
+        home.screen("bob")
+    );
+    let last = || home.agent_from_watch("bob").unwrap()["said"].clone();
+    assert!(
+        !wait_until(secs(2), || last()["text"] != "from ada"),
+        "{}",
+        last()
+    );
+    assert_eq!(last()["from"], json!(ada.id), "{}", last());
 }
 
 /// An agent whose daemon ends while it stops it, before the exit is saved, is listed as ended by

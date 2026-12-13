@@ -66,10 +66,14 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     frame shows an empty box or the same owned draft. The actor observes reports and frames in
     output order, even when one read contains several of them.
   - A message's paste, probe and submission key wait for the person's queued keys, the rest of a paste or escape sequence they started, and what the input has yet to show of their keys in order. Text leaves a draft. Enter or another key that can clear it leaves an empty input. A slow CLI that still shows an earlier line has yet to show the next one. What never shows is waited for until neither a key went in nor the input changed for `SLOWEST_DRAW`.
-  - The line last said to the agent takes the draft a person's Enter went over once a complete frame
-    after it reads the input empty. Where the rule has a `submission_hint`, that hint in the input
-    counts too, except after an Enter sent while a message's paste is or may be in the input: there
-    only the empty input counts, so the delivery is proved as below (MSG-35).
+  - `TypedLine` follows the line a person's Enter went on over, frame by frame, and says it once a
+    frame shows that the CLI took it (MSG-58). After 4 seconds it says nothing, and it stays for
+    another Enter only as long as every frame since the Enter shows a draft. It proves nothing about
+    a message: after an Enter over a message's paste, `Submitting` proves the delivery as below, and
+    the delivery says the message (MSG-35). A menu or question the gate saw stops it only until a
+    complete frame draws the input again with text that may be its hint, or until the gate has seen
+    an ordinary input frame after a reported question is withdrawn, also while delivery still waits
+    for a probe.
   - A person's Enter can prove delivery from two frames in output order. After the paste is issued,
     a complete frame shows the whole message. A complete frame on the Enter's side of the output
     then writes or erases cells on the input cursor's row and reads empty. Buffered frames can prove
