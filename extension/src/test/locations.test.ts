@@ -74,7 +74,14 @@ suite('Workspace locations (PICK-55)', () => {
 		});
 		try {
 			await locations.refresh();
+			// PICK-54: a watch arrival learns the remote repository without opening a picker.
+			assert.strictEqual(locations.locationAt('gpu-id', '/home/ada/app.wt/ui'), undefined);
+			await locations.agentAt('gpu-id', '/home/ada/app.wt/ui');
+			assert.strictEqual(locations.placeOf('gpu-id', '/home/ada/app.wt/ui').mainPath, '/home/ada/app');
 			const remote = await locations.readFolder('gpu-id', '/home/ada/app.wt/ui');
+			assert.deepStrictEqual(remote.checkouts?.map(each => [each.machine, each.kind, each.path]), [
+				['gpu-id', 'main', '/home/ada/app'], ['gpu-id', 'worktree', '/home/ada/app.wt/ui']
+			]);
 			assert.deepStrictEqual([
 				locations.workspaceLocations().map(each => [each.path, each.kind, each.repository, each.mainPath]),
 				[remote.location.path, remote.location.repository, remote.location.mainPath, remote.repository]
@@ -108,7 +115,7 @@ suite('Workspace locations (PICK-55)', () => {
 			assert.deepStrictEqual([local.location.path, local.repository], [canonical, 'shop']);
 			// Even an identical spelling on this host supplies no evidence about the peer's symbolic links.
 			const peer = await locations.readFolder('gpu', alias);
-			assert.deepStrictEqual([peer.location.path, peer.repository], [alias, 'shop']);
+			assert.deepStrictEqual([peer.location.path, peer.repository, peer.checkouts], [alias, 'shop', undefined]);
 		} finally {
 			locations.dispose();
 			temp.remove();

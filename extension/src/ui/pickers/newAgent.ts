@@ -9,12 +9,12 @@ import * as os from 'os';
 import * as vscode from 'vscode';
 import { failureText } from '../failures';
 import { messageOf } from '../../base/errors';
-import type { DaemonOperations, MachineInfo } from '../../base/frameworkProtocol';
+import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { normalizeName } from '../../core/names';
-import type { HumanPort, LaunchPreferences, LocationCatalog, RunId } from '../../core/ports';
+import type { MenuLocation, RunId } from '../../core/ports';
 import { COMMANDS } from '../catalog';
 import { cliIcon, inDevin, plainText } from '../presentation';
-import { chooseLocation, machineNameOf, type LaunchTarget } from './launchLocation';
+import { chooseLocation, machineNameOf, type LaunchLocationDeps, type LaunchTarget } from './launchLocation';
 import { placeTextOf } from './location';
 import { BACK, Flow, pickLoaded, type LoadedRows } from './stepping';
 
@@ -23,24 +23,15 @@ type CliListResult = DaemonOperations['cli.list']['result'];
 type CliInfo = CliListResult['clis'][number];
 type StartArgs = DaemonOperations['agent.start']['args'];
 
-export interface LaunchPickerDeps {
+export interface LaunchPickerDeps extends LaunchLocationDeps {
 	readonly media: vscode.Uri;
-	readonly locations: LocationCatalog;
-	/** LaunchLocationHistory's: the root's start receipt writes them (PICK-23); New Agent only reads them. */
-	readonly preferences: { preferences(): LaunchPreferences };
 	/** Whether a path is a folder on this machine's disk now (PICK-16). */
 	readonly isFolder: (folder: string) => Promise<boolean>;
-	readonly hostMachineId: () => string;
-	readonly machines: () => readonly MachineInfo[];
-	/** One per running agent. */
-	readonly agentFolders: () => readonly { readonly machine: string; readonly folder: string }[];
-	readonly log: (message: string) => void;
 	readonly listClis: (args: CliListArgs) => Promise<CliListResult>;
 	/** The run whose tab opened, or undefined after reporting an open failure for an accepted start. */
 	readonly start: (args: StartArgs) => Promise<RunId | undefined>;
 	/** Whether a failure is this machine's settings file's (configuration_invalid). */
 	readonly isSettingsError: (error: unknown) => boolean;
-	readonly human: Pick<HumanPort, 'error'>;
 	/** Says a problem of this machine's settings file in Facade Framework's words, with Edit in facade.json (PICK-20). */
 	readonly settingsProblem: (problem: string) => void;
 	readonly icons: (cli: string) => string;
@@ -115,14 +106,14 @@ export async function prefetchClis(deps: LaunchPickerDeps, lists: CliLists): Pro
 /** PICK-16, PICK-17: choose a local folder on disk, then read its kind if memory cannot answer. */
 async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target: LaunchTarget; readonly failed?: boolean; readonly cached?: boolean }> {
 	const host = deps.hostMachineId();
-	const { localFolder } = deps.preferences.preferences();
-	let folder = localFolder && await deps.isFolder(localFolder) ? localFolder : undefined;
-	// A workspace folder deleted since the window opened is passed over, as the last folder is (PICK-16)
+	// PICK-16, PICK-23: use workspace order on every opening, including the initial prefetch.
+	let folder = os.homedir();
 	for (const each of deps.locations.snapshot().folders) {
-		if (folder) { break; }
-		if (await deps.isFolder(each.path)) { folder = each.path; }
+		if (await deps.isFolder(each.path)) {
+			folder = each.path;
+			break;
+		}
 	}
-	folder ??= os.homedir();
 	const known = deps.locations.locationAt(host, folder);
 	if (known) { return { target: { location: known }, cached: true }; }
 	try {
@@ -137,8 +128,7 @@ async function initialTarget(deps: LaunchPickerDeps): Promise<{ readonly target:
 function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
 	const machine = machineNameOf(deps, target.location.machine);
 	if (target.branch !== undefined) {
-		const folder = target.branch.split('/').at(-1) || target.branch;
-		return [folder, vscode.l10n.t("New worktree from {0}", target.repository ?? target.location.label), machine].join(' · ');
+		return [target.branch, vscode.l10n.t("New worktree from {0}", target.repository ?? target.location.label), machine].join(' · ');
 	}
 	const { name, context } = placeTextOf(target.location, deps.hostMachineId());
 	return [name, context, machine].filter(Boolean).join(' · ');
@@ -148,27 +138,34 @@ function whereText(deps: LaunchPickerDeps, target: LaunchTarget): string {
  * The usable CLIs, then Options (PICK-18, PICK-20): each row with its icon, `Location` with its location's (PICK-19); in Devin none,
  * so that every row lines up where the CLIs' images leave their places empty (PICK-57).
  */
-function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, result: CliListResult | undefined): LoadedRows<CliRow> {
+function cliRows(deps: LaunchPickerDeps, target: LaunchTarget, name: string, result: CliListResult | undefined, failed?: 'folder' | 'list'): LoadedRows<CliRow> {
 	const devin = inDevin();
 	const icon = (iconPath: () => vscode.IconPath): Pick<CliRow, 'iconPath'> => devin ? {} : { iconPath: iconPath() };
 	const options: CliRow[] = [
 		{ label: vscode.l10n.t("Options"), kind: vscode.QuickPickItemKind.Separator },
 		{ label: vscode.l10n.t("Location"), description: plainText(whereText(deps, target)), ...icon(() => new vscode.ThemeIcon(`facade-${target.branch ? 'worktree' : placeTextOf(target.location, deps.hostMachineId()).icon}`)), alwaysShow: true, does: 'location' },
-		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Auto-assign"), ...icon(() => new vscode.ThemeIcon('edit')), alwaysShow: true, does: 'name' }
+		{ label: vscode.l10n.t("Name"), description: name ? plainText(name) : vscode.l10n.t("Automatic"), ...icon(() => new vscode.ThemeIcon('edit')), alwaysShow: true, does: 'name' }
 	];
 	const local = target.location.machine === deps.hostMachineId();
 	const usable = result?.clis.filter(cli => cli.available) ?? [];
 	if (!usable.length) {
+		// PICK-20: only an answered list tells us whether a CLI is available.
 		if (!local) {
-			return { items: options, placeholder: vscode.l10n.t("No CLI is available on {0}. Install or configure one on that machine.", machineNameOf(deps, target.location.machine)) };
+			const machine = machineNameOf(deps, target.location.machine);
+			const placeholder = failed
+				? vscode.l10n.t("Facade Code could not load the CLI list on {0}. Run New Agent to try again.", machine)
+				: vscode.l10n.t("No CLIs are available on {0}. Install or configure a CLI on that machine.", machine);
+			return { items: options, placeholder };
 		}
 		const settings: CliRow = { label: vscode.l10n.t("Open Settings"), ...icon(() => new vscode.ThemeIcon('gear')), does: 'settings' };
-		return { items: [settings, ...options], placeholder: vscode.l10n.t("No CLI is available on this machine. Install or configure one to start an agent.") };
+		const placeholder = failed === 'folder' ? vscode.l10n.t("Facade Code could not read the selected folder. Select Location to choose another folder.")
+			: failed === 'list' ? vscode.l10n.t("Facade Code could not load the CLI list on this machine. Run New Agent to try again.")
+				: vscode.l10n.t("No CLIs are available on this machine. Install or configure a CLI to start an agent.");
+		return { items: [settings, ...options], placeholder };
 	}
 	const rows: CliRow[] = usable.map(cli => ({ label: plainText(cli.display_name), ...icon(() => cliIcon(deps.media, deps.icons(cli.cli))), does: 'start', cli }));
-	// PICK-18: the cursor on the last CLI used; with none used yet, VS Code's first row keeps it, never a row without a CLI
-	const last = deps.preferences.preferences().cli;
-	return { items: [...rows, ...options], active: last === undefined ? undefined : rows.find(row => row.cli?.cli === last) };
+	// PICK-18, PICK-58: both entry points highlight the first usable CLI in settings order.
+	return { items: [...rows, ...options], active: rows[0] };
 }
 
 /**
@@ -181,9 +178,9 @@ function settingsProblemsOf(deps: LaunchPickerDeps, target: LaunchTarget, result
 	return [...problems, result.settings_problem ?? ''].filter(problem => problem.trim() !== '');
 }
 
-export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLists): Promise<void> {
-	let target: LaunchTarget | undefined;
-	let failed: boolean | undefined;
+export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLists, here?: MenuLocation): Promise<void> {
+	let target: LaunchTarget | undefined = here && { location: here.location };
+	let failed: 'folder' | 'list' | undefined;
 	let name = '';
 	let clis: CliListResult | undefined;
 	for (;;) {
@@ -195,12 +192,12 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 				if (!target) {
 					const initial = await initialTarget(deps);
 					target = initial.target;
-					failed = initial.failed;
+					failed = initial.failed ? 'folder' : undefined;
 					cached = initial.cached === true;
 				}
 				const opened = target;
 				const { machine, path } = opened.location;
-				const render = () => cliRows(deps, target ?? opened, name, clis);
+				const render = () => cliRows(deps, target ?? opened, name, clis, failed);
 				if (failed) { return render(); }
 				const kept = !clis && lists.get(machine, path);
 				if (kept) {
@@ -220,7 +217,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 				if (!clis) {
 					try { clis = await lists.ask(machine, path); }
 					catch (error) {
-						failed = true;
+						failed = 'list';
 						deps.log(`Could not read CLI list: ${messageOf(error)}`);
 					}
 				}
@@ -264,7 +261,7 @@ export async function newAgent(deps: LaunchPickerDeps, flow: Flow, lists: CliLis
 			let draft = name;
 			const typed = await flow.text({
 				title: vscode.l10n.t("New Agent · Name"), value: name,
-				placeholder: vscode.l10n.t("Enter a name, or leave blank to auto-assign"),
+				placeholder: vscode.l10n.t("Enter a name or leave blank to use a random name"),
 				back: true,
 				validate: value => { draft = value; return undefined; }
 			});

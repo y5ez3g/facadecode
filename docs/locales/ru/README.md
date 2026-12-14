@@ -6,15 +6,15 @@
 
 **Высокопроизводительный фреймворк совместной работы агентов с современной панелью агентов для IDE.**
 
-[![Сайт](https://img.shields.io/badge/Website-%E2%86%97-0F766E?style=flat&labelColor=555555)](https://facadecode.com/ru/)
-[![Загрузки с VS Code Marketplace](https://vsmarketplacebadges.dev/downloads-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Сайт](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/ru/)
+[![Установки из VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Загрузки с Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · **Русский** · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
 </div>
 
-![Панель агентов Facade Code слева и анимация совместной работы агентов на разных машинах справа.](../../../docs/assets/readme/facade-code-hero.gif)
+![Facade Code в VS Code. Вверху списка агентов закреплены Lead и Scout, справа открыт терминал Claude Code.](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 

@@ -28,6 +28,8 @@ export function post(message: { readonly type: string } & Record<string, unknown
 /** Where the person was on this view's page, its scroll: kept by the webview as the view hides and shows again, never by the extension. */
 export interface Browsing {
 	readonly scrollTop: number;
+	/** Folded headings use stable machine and folder keys, independent of names and list order (VIEW-62). */
+	readonly folded?: readonly string[];
 	/** The run of the card the keyboard was on: the list's Tab stop again where that card still is (VIEW-62). */
 	readonly target?: string;
 }
@@ -35,11 +37,15 @@ export interface Browsing {
 /** The browsing position the page saved before the view was hidden, if any and well formed (VIEW-62); nothing else it saved. */
 export function savedBrowsing(): Browsing | undefined {
 	try {
-		const saved = vscode.getState() as { scrollTop?: unknown; target?: unknown } | undefined;
+		const saved = vscode.getState() as { scrollTop?: unknown; target?: unknown; folded?: unknown } | undefined;
 		if (!saved || typeof saved.scrollTop !== 'number' || !Number.isFinite(saved.scrollTop)) {
 			return undefined;
 		}
-		return { scrollTop: Math.max(0, saved.scrollTop), ...(typeof saved.target === 'string' ? { target: saved.target } : {}) };
+		return {
+			scrollTop: Math.max(0, saved.scrollTop),
+			...(typeof saved.target === 'string' ? { target: saved.target } : {}),
+			...(Array.isArray(saved.folded) && saved.folded.every(isString) ? { folded: saved.folded } : {})
+		};
 	} catch {
 		return undefined;
 	}
@@ -103,17 +109,20 @@ export function button(text: string, run: () => void, secondary = false): HTMLBu
 }
 
 /** What a card's face is drawn of: a card drawn again with the same keeps its face node, whose image would flash loading again. */
-export function lookOf(avatar: Card['avatar']): string {
-	return avatar ? `file:${avatar.file}${avatar.eyes ? `+${avatar.eyes}` : ''}` : '';
+export function lookOf({ avatar, tabIcon }: Card): string {
+	return tabIcon ?? (avatar ? `file:${avatar.file}${avatar.eyes ? `+${avatar.eyes}` : ''}` : '');
 }
 
 /**
- * A card's face (VIEW-15): its CLI's icon, cut round - a built-in's maker avatar, or a robot's face with its eyes over it, which look
+ * A card's face (VIEW-15): the tab glyph in Session. In Contact, the icon is cut round - a built-in's maker avatar, or a robot's face with its eyes over it, which look
  * toward the pointer (VIEW-17). Decorative: the card's label says everything it shows.
  */
-export function face(avatar: Card['avatar']): HTMLElement {
-	const element = el('span', 'face');
+export function face({ avatar, tabIcon }: Card): HTMLElement {
+	const element = el('span', tabIcon ? 'tab-icon' : 'face', tabIcon);
 	element.setAttribute('aria-hidden', 'true');
+	if (tabIcon) {
+		return element;
+	}
 	for (const [file, className] of avatar ? [[avatar.file, ''], ...avatar.eyes ? [[avatar.eyes, 'eyes']] : []] : []) {
 		const img = el('img', className);
 		img.src = `${logos}/${file}`;

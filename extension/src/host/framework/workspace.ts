@@ -261,7 +261,7 @@ function recordReason(cause?: unknown): string {
 }
 
 function readRoster(file: string): SavedRoster | undefined {
-	const invalid = (cause?: unknown) => new Error(vscode.l10n.t('Facade Code could not read workspace agent records from "{0}": {1}. Please resolve the issue and reload the window.', file, recordReason(cause)), { cause });
+	const invalid = (cause?: unknown) => new Error(vscode.l10n.t('Facade Code could not read workspace agent records from "{0}": {1}. Fix the reported problem, then reload the window.', file, recordReason(cause)), { cause });
 	const value = readJson(file, invalid);
 	if (value === undefined) { return undefined; }
 	if (!isJsonObject(value) || value.version !== 1 || typeof value.imported !== 'boolean' || typeof value.importedPins !== 'boolean'
@@ -278,7 +278,7 @@ function readRoster(file: string): SavedRoster | undefined {
 }
 
 function invalidPinRecord(file: string, cause?: unknown): Error {
-	return new Error(vscode.l10n.t('Facade Code could not read pinned agent records from "{0}": {1}. Please resolve the issue and reload the window.', file, recordReason(cause)), { cause });
+	return new Error(vscode.l10n.t('Facade Code could not read pinned agent records from "{0}": {1}. Fix the reported problem, then reload the window.', file, recordReason(cause)), { cause });
 }
 
 function readLegacyPinRecovery(file: string): LegacyPinRecovery | undefined {

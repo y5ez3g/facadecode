@@ -33,6 +33,8 @@ interface PickOptions<T extends vscode.QuickPickItem> {
 	readonly actions?: readonly StepAction[];
 	/** Whether choosing an item takes it; one that cannot be taken - its reason shown - leaves the step up. */
 	readonly accepts?: (item: T) => boolean;
+	/** PICK-28: keep this step up and allow Back or Escape while the chosen row prepares the next step. */
+	readonly prepare?: (item: T) => Promise<void> | undefined;
 	/** Keeps the step current while it is up - items that load or change - until the disposable it answers goes with the step. */
 	readonly live?: (picker: vscode.QuickPick<T>, goBack: () => void) => vscode.Disposable | undefined;
 }
@@ -89,11 +91,22 @@ export class Flow {
 			picker.activeItems = [active];
 		}
 		return this.show<{ readonly item: T; readonly button?: vscode.QuickInputButton } | typeof BACK>(picker, finish => {
+			let live = options.live?.(picker, () => finish(BACK));
+			let preparing = false;
+			const choose = (item: T, button?: vscode.QuickInputButton) => {
+				if (preparing) { return; }
+				const pending = options.prepare?.(item);
+				if (!pending) { finish({ item, button }); return; }
+				preparing = true;
+				live?.dispose();
+				live = undefined;
+				void this.checking(() => pending).then(() => finish({ item, button }));
+			};
 			const subscriptions = [
 				picker.onDidAccept(() => {
 					const chosen = picker.activeItems[0];
 					if (chosen && (options.accepts?.(chosen) ?? true)) {
-						finish({ item: chosen });
+						choose(chosen);
 					}
 				}),
 				picker.onDidTriggerButton(button => {
@@ -103,10 +116,12 @@ export class Flow {
 						options.actions?.find(action => action.button === button)?.run();
 					}
 				}),
-				picker.onDidTriggerItemButton(({ item, button }) => finish({ item, button })),
-				...[options.live?.(picker, () => finish(BACK))].filter((each): each is vscode.Disposable => each !== undefined)
+				picker.onDidTriggerItemButton(({ item, button }) => choose(item, button))
 			];
-			return () => subscriptions.forEach(each => each.dispose());
+			return () => {
+				live?.dispose();
+				subscriptions.forEach(each => each.dispose());
+			};
 		});
 	}
 
@@ -297,6 +312,7 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 	readonly key?: (row: T) => string | undefined;
 	readonly load: (draw: (found: LoadedRows<T>) => void) => Promise<LoadedRows<T> | void>;
 	readonly accepts?: (row: T) => boolean;
+	readonly prepare?: PickOptions<T>['prepare'];
 	readonly back?: boolean;
 	readonly matchesHidden?: (row: T, query: string) => boolean;
 	/** Whether a failed load leaves the step up with the rows it has, rather than going back or ending the flow (PICK-25). */
@@ -304,7 +320,7 @@ export function pickLoaded<T extends vscode.QuickPickItem>(flow: Flow, deps: { r
 }) {
 	return flow.pick<T>({
 		title: options.title, placeholder: options.placeholder, items: options.initial ?? [], busy: true,
-		matchOnDescription: true, accepts: options.accepts, back: options.back,
+		matchOnDescription: true, accepts: options.accepts, prepare: options.prepare, back: options.back,
 		live: (picker, goBack) => {
 			let open = true;
 			let rows = picker.items;

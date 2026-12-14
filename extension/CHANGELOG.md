@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7
+
+- The panel now shows each agent on one line and uses less CPU time to update statuses in long lists. You can switch
+  to **Two-line cards** under **Agent List Style**.
+- Agents are grouped by folder, with pinned agents at the top. Turn off **Group Agents By Folder** for a flat list.
+- **New Agent** preselects the first available CLI and the first workspace folder, or your home folder if no folder
+  is open. From a folder group's menu, **New Agent Here...** preselects that folder and **Resume Agent Here...**
+  lists sessions from the folder and its linked worktrees.
+- Facade Code now bundles Facade Framework 0.1.1. The panel more reliably shows what you type in an agent's terminal,
+  even when GitHub Copilot CLI displays an update notice.
+- In `facade.json`, hover text and setting descriptions in the suggestions list are now available in 11 more languages.
+
 ## 0.1.6
 
 - Facade Code now runs on Facade Framework, a new engine written in Rust. It handled 150 agents at once in stress

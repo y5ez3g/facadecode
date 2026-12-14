@@ -7,11 +7,33 @@ import { test } from 'node:test';
 import { checkSources, declaredFrameworkVersion, frameworkTriple, namesDynamicLinker, parseFrameworkBuild, programProblems, protocolProblems, versionProblems, withWorkspaceVersion, workspaceVersion, zipModes } from './framework.mjs';
 import { binaryTarget, filesOfZip, hostTarget, nativeProblems, packageTarget } from './native.mjs';
 import { packageReadme } from './readme.mjs';
+import { LOCALES, mapSettingsHelp } from './l10n.mjs';
 
 const root = path.join(import.meta.dirname, '..');
 const stage = path.join(root, 'build', 'extension');
 const start = '<!-- repository-only:start -->';
 const end = '<!-- repository-only:end -->';
+
+test('CMD-14, DEV-18: the packaged schema follows the manifest language and preserves validation and snippets', () => {
+	const read = file => JSON.parse(fs.readFileSync(path.join(stage, file), 'utf8'));
+	const [validation] = read('package.json').contributes.jsonValidation;
+	assert.equal(validation.url, '%settings.schemaPath%');
+	const source = JSON.parse(fs.readFileSync(path.join(root, 'media', 'settings.schema.json'), 'utf8'));
+	const english = read(read('package.nls.json')['settings.schemaPath']);
+	assert.deepEqual(english, source);
+	for (const locale of LOCALES) {
+		const strings = JSON.parse(fs.readFileSync(path.join(root, 'l10n', `settings.${locale}.json`), 'utf8'));
+		const url = read(`package.nls.${locale}.json`)['settings.schemaPath'];
+		assert.equal(url, `./media/settings.schema.${locale}.json`);
+		const schema = read(url);
+		assert.deepEqual(schema, mapSettingsHelp(source, text => strings[text]), locale);
+		assert.notEqual(schema.properties.yolo.markdownDescription, source.properties.yolo.markdownDescription, locale);
+		assert.deepEqual(schema.properties.clis.defaultSnippets.map(s => s.body), source.properties.clis.defaultSnippets.map(s => s.body));
+		for (const component of ['extension', 'window']) {
+			assert.ok(!fs.existsSync(path.join(root, 'build', component, 'l10n', `settings.${locale}.json`)));
+		}
+	}
+});
 
 test('README staging preserves all content outside one optional repository block', () => {
 	const plain = '# Product\n\nNothing to omit.\n';
@@ -89,7 +111,7 @@ test('production manifest and executable bundles include Stop and exclude integr
 	assert.deepStrictEqual(fs.readdirSync(path.join(stage, 'dist', 'webview')).filter(file => !file.endsWith('.map')).sort(), ['webview.js']);
 });
 
-test('the staged product carries the font of its own Codicons, each icon a glyph of its own, and the notice they need (VIEW-2, PICK-5)', () => {
+test('the staged product carries the font of its own Codicons, each icon a glyph of its own, and the notice they need (VIEW-2, VIEW-11, PICK-5)', () => {
 	const manifest = JSON.parse(fs.readFileSync(path.join(stage, 'package.json'), 'utf8'));
 	const { fontPath } = manifest.contributes.icons['facade-new-agent'].default;
 	// A WOFF of its own, beside the manifest
@@ -101,9 +123,10 @@ test('the staged product carries the font of its own Codicons, each icon a glyph
 		assert.equal(icon.fontPath, fontPath, `${id} is in the Codicons font`);
 		return glyphOf(parseInt(icon.fontCharacter.slice(1), 16));
 	});
+	glyphs.push(glyphOf(0xea7c)); // The panel draws the ellipsis directly, outside the manifest.
 	assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === glyphs.length, `each icon has a glyph of its own: ${glyphs}`);
 	const notices = fs.readFileSync(path.join(stage, 'ThirdPartyNotices.txt'), 'utf8');
-	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo and worktree icons \(media\/codicons\.woff\)$/m);
+	assert.match(notices, /^@vscode\/codicons: the new-session, folder, repo, worktree and ellipsis icons \(media\/codicons\.woff\)$/m);
 	assert.match(notices, /Creative Commons Attribution 4\.0 International Public License/);
 });
 

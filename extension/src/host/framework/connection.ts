@@ -45,9 +45,9 @@ function verifyHello(result: unknown, offered: readonly number[]): DaemonHelloRe
 }
 
 function unsupported(): DaemonError {
-	return new DaemonError(vscode.l10n.t('this action is not supported by the installed version of Facade Framework'),
+	return new DaemonError(vscode.l10n.t('the installed version of Facade Framework does not support this action'),
 		'unsupported', { reason: 'unsupported' }, undefined, undefined,
-		'this action is not supported by the installed version of Facade Framework', vscode.l10n.t('Please update the Facade Code extension, then reload the window.'));
+		'the installed version of Facade Framework does not support this action', vscode.l10n.t('Update the Facade Code extension, then reload the window.'));
 }
 
 type Attempt =

@@ -89,9 +89,17 @@ export interface MachineLocation extends PlaceFacts {
 	readonly mainPath?: string;
 }
 
+// CMD-4: menus target a folder. A key binding can still target an agent's exact location.
+export interface MenuLocation {
+	readonly kind: 'agent' | 'project';
+	readonly location: MachineLocation;
+}
+
 /** A folder's location and, inside a repository, the name of its main checkout or bare repository. */
 export interface FolderRead {
 	readonly location: MachineLocation;
+	/** PICK-28: the repository and linked worktrees, including idle ones, when the requested path matches the report. */
+	readonly checkouts?: readonly MachineLocation[];
 	readonly repository?: string;
 }
 
@@ -104,14 +112,10 @@ export interface LocationCatalog extends LocationPort {
 	locationAt(machine: string, folder: string): MachineLocation | undefined;
 	/** Reads the workspace and given folders again, sharing in-flight folder reads. Resolves after publishing. A workspace
 	 * failure rejects with Facade Framework's reason. Other failures keep the previous report and go to the log. */
-	refresh(folders?: readonly { readonly machine: string; readonly folder: string }[]): Promise<void>;
+	refresh(folders?: readonly { readonly machine: string; readonly folder: string }[],
+		onCheckouts?: (places: readonly MachineLocation[]) => void): Promise<void>;
 	/** Reads one folder and updates its report. Rejects with Facade Framework's reason. */
 	readFolder(machine: string, folder: string): Promise<FolderRead>;
-}
-
-export interface LaunchPreferences {
-	readonly cli?: string;
-	readonly localFolder?: string;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------

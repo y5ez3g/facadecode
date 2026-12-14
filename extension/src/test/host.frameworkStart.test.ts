@@ -13,7 +13,7 @@ import { TestEmitter, withModules } from './withModules';
 const HERE = '00000000-0000-4000-8000-000000000001';
 const GPU = '00000000-0000-4000-8000-000000000002';
 
-/** The workspace state the window keeps New Agent's preferences in, recording each write. */
+/** Record workspace writes to check that starts leave earlier builds' launch keys alone. */
 class Memento {
 	readonly values = new Map<string, unknown>();
 	readonly writes: string[] = [];
@@ -118,8 +118,8 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			} }
 		};
 		const load = withModules(modules);
-		const { FrameworkLocations, LaunchLocationHistory } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
-		modules['./catalog'] = { LaunchLocationHistory, FrameworkLocations: class extends FrameworkLocations {
+		const { FrameworkLocations } = load<typeof import('../host/framework/catalog')>(require.resolve('../host/framework/catalog'));
+		modules['./catalog'] = { FrameworkLocations: class extends FrameworkLocations {
 			override refresh(): Promise<void> { return Promise.resolve(); }
 		} };
 		const { DaemonError } = load<typeof import('../host/framework/types')>(require.resolve('../host/framework/types'));
@@ -165,7 +165,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			assert.strictEqual(progress.length, 0);
 			notify(32);
 			assert.deepStrictEqual(progress, [{
-				title: 'Waiting to start: this machine is already starting 32 agents.',
+				title: 'Waiting to start. This machine is already starting 32 agents.',
 				ended: false
 			}]);
 			finish(record(HERE, '/work', 'a1'));
@@ -176,14 +176,11 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 		}
 	});
 
-	test('PICK-23, AGENT-4: only an accepted start updates the last CLI and, for a local start, the last folder', async () => {
+	test('PICK-23, AGENT-4, AGENT-5: local and remote starts leave launch preferences untouched', async () => {
 		const { pickers, state, sent, record, refused, refusal, stop, answerNext } = await launchHarness();
 		const size = { cols: 80, rows: 24 };
 		try {
-			const nothing = { cli: undefined, localFolder: undefined };
-			assert.deepStrictEqual(pickers.preferences.preferences(), nothing);
-
-			// A refused start remembers nothing; one this machine's settings file refused is the settings file's, another machine's is not
+			// AGENT-5: only a local configuration refusal offers the settings file.
 			const branch = await refused({ cli: 'codex', folder: '/shop', worktree: 'feat/x', size }, refusal('branch feat/x already exists.', 'invalid_argument'));
 			const settings = await refused({ cli: 'codex', folder: '/shop', size }, refusal('facade.json line 3: unexpected token.', 'configuration_invalid'));
 			const remoteSettings = await refused({ cli: 'codex', folder: '/gpu', scope: { kind: 'machine', machine: 'gpu' }, size },
@@ -191,23 +188,12 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			assert.deepStrictEqual([branch, settings, remoteSettings].map(error => [messageOf(error), pickers.isSettingsError(error)]), [
 				['branch feat/x already exists.', false], ['facade.json line 3: unexpected token.', true], ['facade.json line 3: unexpected token.', false]
 			]);
-			assert.deepStrictEqual([pickers.preferences.preferences(), state.writes], [nothing, []]);
-
-			// An accepted start on another machine remembers the CLI alone.
 			answerNext(record(GPU, '/gpu/work', 'a2'));
 			assert.strictEqual(await pickers.start({ cli: 'muse', folder: '/gpu/work', scope: { kind: 'machine', machine: 'gpu' }, size }), `${GPU}/a2`);
-			assert.deepStrictEqual(pickers.preferences.preferences(), { cli: 'muse', localFolder: undefined });
-			assert.deepStrictEqual(state.writes.filter(key => key.startsWith('facade.launch.')), ['facade.launch.cli']);
-
-			// An accepted start here: this machine's folder too, where the agent works
 			answerNext(record(HERE, '/shop/sub', 'a3'));
 			await pickers.start({ cli: 'codex', folder: '/shop/sub', size });
-			const accepted = pickers.preferences.preferences();
-			assert.deepStrictEqual(accepted, { cli: 'codex', localFolder: '/shop/sub' });
-
-			// A later refusal changes none of them
 			await refused({ cli: 'claude', folder: '/docs', size }, new Error('claude is not installed.'));
-			assert.deepStrictEqual(pickers.preferences.preferences(), accepted);
+			assert.deepStrictEqual(state.writes.filter(key => key.startsWith('facade.launch.') || key.startsWith('facade.orchestrator.launchLocations.')), []);
 			assert.deepStrictEqual(sent.map(args => [args.cli, args.folder]), [
 				['codex', '/shop'], ['codex', '/shop'], ['codex', '/gpu'], ['muse', '/gpu/work'], ['codex', '/shop/sub'], ['claude', '/docs']
 			]);
@@ -230,7 +216,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			assert.strictEqual(selected, undefined);
 			assert.deepStrictEqual(shown, [agent.reference]);
 			assert.ok(agents.get(`${HERE}/a4`));
-			assert.deepStrictEqual(errors, [['Facade Code could not open Ada: the terminal did not open in time. Please resolve the issue and try again.', { settingsFile: false }]]);
+			assert.deepStrictEqual(errors, [['Facade Code could not open Ada: the terminal did not open in time. Fix the reported problem and try again.', { settingsFile: false }]]);
 		} finally {
 			await stop();
 		}
@@ -308,8 +294,7 @@ suite('Facade Framework: New Agent\'s start in this window (PICK-16, AGENT-4)', 
 			const selected = await pickers.start({ cli: 'codex', folder: '/shop', size: { cols: 80, rows: 24 } });
 			assert.strictEqual(selected, undefined);
 			assert.deepStrictEqual(shown, [agent.reference]);
-			assert.deepStrictEqual(pickers.preferences.preferences(), { cli: 'codex', localFolder: '/shop' });
-			assert.deepStrictEqual(errors, [['Facade Code could not open Ada: the terminal did not open in time. Please resolve the issue and try again.', { settingsFile: false }]]);
+			assert.deepStrictEqual(errors, [['Facade Code could not open Ada: the terminal did not open in time. Fix the reported problem and try again.', { settingsFile: false }]]);
 		} finally {
 			await stop();
 		}

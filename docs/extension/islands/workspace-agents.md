@@ -132,7 +132,7 @@ Between the island's own parts: `FrameworkWorkspace` and `WorkspacePinFailure` (
 | --- | --- |
 | `loadWorkspace()` | Waits for the roster's 0.1.5 import and the first snapshot; answers whether the import is done |
 | `list()`, `get(run)`, `onDidChange` | The cards' facts and their changes: `added`, `removed`, `lifecycle`, `renamed`, `reported` |
-| `start(args, onStarted)` | A person's start (AGENT-4) |
+| `start(args, onStarted?)` | A person's start (AGENT-4). Migration passes a callback to capture the accepted agent address |
 | `resume(candidate)` | A person's resume (AGENT-6) |
 | `open(run)` | Opens a running agent's tab; adds nothing to the roster |
 | `stop(run)`, `rename(run, name)`, `setPinned(run, pinned)` | AGENT-12, AGENT-10, AGENT-17 |

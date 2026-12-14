@@ -301,7 +301,7 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 		await window.act({ kind: 'show-notifications' });
 		// WIN-17: the fixture's program path points to a folder. Depending on the OS, the spawn can report
 		// a missing executable or an ordinary program failure.
-		const missing = 'Facade Code is missing a required program. Please reinstall the Facade Code extension.';
+		const missing = 'Facade Code is missing a required program. Reinstall the Facade Code extension.';
 		const notice = await until('the startup failure notification', async () => workbench.cdp.evaluate<{ message: string; buttons: string[] } | undefined>(
 			`Array.from(document.querySelectorAll('.notification-list-item')).map(item => ({
 				message: (item.querySelector('.notification-list-item-message')?.textContent ?? '').trim(),
@@ -310,7 +310,7 @@ export async function activationFailure(open: OpenWindow, folder: string, env: N
 		if (notice.message === missing) {
 			assert.deepStrictEqual(notice.buttons, []);
 		} else {
-			assert.match(notice.message, /^Facade Code could not start: .+\. Open the Facade Code log for details\.$/u);
+			assert.match(notice.message, /^Facade Code could not start: .+\. Select Show Log for details\.$/u);
 			assert.ok(!notice.message.includes('Could not run'), `the failed step stays in the log: ${notice.message}`);
 			assert.ok(notice.buttons.includes('Show Log'), JSON.stringify(notice));
 		}
@@ -362,7 +362,7 @@ export async function incompatibleActivation(open: OpenWindow, folder: string, e
 	);
 	process.once('SIGTERM', terminate);
 	// WIN-16: Facade Framework of another version has its own words and no action
-	const reason = 'Facade Code cannot connect to its background service because their versions are incompatible. Please update the Facade Code extension, then reload the window.';
+	const reason = 'Facade Code cannot connect to this version of its background service. Update the Facade Code extension, then reload the window.';
 	try {
 		await new Promise<void>((resolve, reject) => {
 			server.once('error', reject);

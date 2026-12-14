@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import type { DaemonOperations } from '../../base/frameworkProtocol';
 import { messageOf } from '../../base/errors';
 import { folderKeyOf, isEqualPath, isInsideFolder } from '../../base/files';
-import type { Catalog, Disposable, Event, FolderRead, LaunchPreferences, Location, LocationCatalog, LocationId, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
+import type { Catalog, Disposable, Event, FolderRead, Location, LocationCatalog, LocationId, LogPort, MachineLocation, WorkspaceFolderInfo } from '../../core/ports';
 
 type LocationListArgs = DaemonOperations['location.list']['args'];
 type LocationListResult = DaemonOperations['location.list']['result'];
@@ -111,7 +111,12 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 				const exact = locations.find(row => samePath(row.path, selectedPath));
 				const repository = this.repositoryOf(machine, locations);
 				const location = exact ? machineLocation(machine, exact, repository) : this.plainFolder(machine, folder);
-				const selected: FolderRead = repository === undefined ? { location } : { location, repository: repository.name };
+				const selected: FolderRead = repository === undefined ? { location } : {
+					location, repository: repository.name,
+					// PICK-28: a peer may resolve an alias to a different path. Only offer a checkout list for a known match.
+					checkouts: exact ? locations.filter(row => row.path === repository.path || row.kind === 'worktree')
+						.map(row => machineLocation(machine, row, repository)) : undefined
+				};
 				report.read = { exact: exact ? location : undefined };
 				this.changed.fire();
 				return selected;
@@ -123,8 +128,10 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		return report.pending;
 	}
 
-	private readForCatalog(machine: string, folder: string): Promise<unknown> {
-		return this.readFolder(machine, folder).catch(error => {
+	private readForCatalog(machine: string, folder: string, onCheckouts?: (places: readonly MachineLocation[]) => void): Promise<void> {
+		return this.readFolder(machine, folder).then(read => {
+			if (read.checkouts) { onCheckouts?.(read.checkouts); }
+		}, error => {
 			this.options.log.event(`Could not read folder ${folder}: ${messageOf(error)}.`);
 		});
 	}
@@ -187,8 +194,9 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		});
 	}
 
-	refresh(requested: readonly FolderRequest[] = []): Promise<void> {
-		const workspace = this.refreshWorkspace();
+	refresh(requested: readonly FolderRequest[] = [], onCheckouts?: (places: readonly MachineLocation[]) => void): Promise<void> {
+		// PICK-28: let Location reuse each complete report without waiting for unrelated machines.
+		const workspace = this.refreshWorkspace().then(() => onCheckouts?.(this.workspaceLocations()));
 		if (requested.length === 0) {
 			return workspace;
 		}
@@ -196,7 +204,7 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		for (const folder of this.options.folders()) {
 			distinct.delete(this.folderKey(this.options.hostMachineId(), folder.path));
 		}
-		return Promise.all([workspace, ...[...distinct.values()].map(({ machine, folder }) => this.readForCatalog(machine, folder))])
+		return Promise.all([workspace, ...[...distinct.values()].map(({ machine, folder }) => this.readForCatalog(machine, folder, onCheckouts))])
 			.then(() => undefined);
 	}
 
@@ -295,49 +303,6 @@ export class FrameworkLocations implements LocationCatalog, Disposable {
 		const locations = locationsOf(folders, this.rows);
 		this.catalog = { folders, locations, pending };
 		this.changed.fire();
-	}
-}
-
-/** PICK-23: the last CLI and this machine's last folder in this workspace. */
-export class LaunchLocationHistory {
-	constructor(
-		private readonly state: Pick<vscode.Memento, 'get' | 'update'>,
-		private readonly log: LogPort,
-		private readonly hostMachineId: () => string
-	) { }
-
-	preferences(): LaunchPreferences {
-		return {
-			cli: this.state.get<string>('facade.launch.cli'),
-			localFolder: this.localFolder()
-		};
-	}
-
-	/** Remembers a person's accepted start (PICK-23). */
-	rememberStart({ cli, machine, folder }: { readonly cli: string; readonly machine: string; readonly folder: string }): void {
-		this.save('facade.launch.cli', cli);
-		if (machine === this.hostMachineId()) {
-			this.save(this.key(machine), [folder]);
-		}
-	}
-
-	private save(key: string, value: unknown): void {
-		const failed = (error: unknown) => this.log.event(`Could not save the last launch preference: ${messageOf(error)}.`);
-		try {
-			void Promise.resolve(this.state.update(key, value)).catch(failed);
-		} catch (error) {
-			failed(error);
-		}
-	}
-
-	/** This machine's last folder: the first entry of the array an earlier version kept. */
-	private localFolder(): string | undefined {
-		const value = this.state.get<unknown>(this.key(this.hostMachineId()));
-		return Array.isArray(value) && typeof value[0] === 'string' && value[0].length > 0 ? value[0] : undefined;
-	}
-
-	private key(machine: string): string {
-		return `facade.orchestrator.launchLocations.${machine}`;
 	}
 }
 

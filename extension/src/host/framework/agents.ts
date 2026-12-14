@@ -188,7 +188,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		this.deps.workspace.reorderPins(ids);
 	}
 
-	async start(input: StartArgs, onStarted: (agent: Pick<AgentInfo, 'reference' | 'address' | 'cwd'>) => void): Promise<RunId | undefined> {
+	async start(input: StartArgs, onStarted?: (agent: Pick<AgentInfo, 'reference' | 'address' | 'cwd'>) => void): Promise<RunId | undefined> {
 		const requestId = `start-${randomBytes(16).toString('hex')}`;
 		const record = await this.waitingToStart(queued => this.startRecord(input, requestId, queued));
 		const model = record.model ?? input.model;
@@ -203,7 +203,7 @@ export class FrameworkAgents implements vscode.Disposable {
 		// The watch can publish the running card before the start receipt arrives.
 		const pin = this.pins().find(each => agentKey(referenceOfPin(each)) === run);
 		if (pin) { this.deps.workspace.replacePin(pin, { ...pin, launch }); }
-		onStarted(record);
+		onStarted?.(record);
 		return this.show(record);
 	}
 
@@ -235,7 +235,7 @@ export class FrameworkAgents implements vscode.Disposable {
 				shown = true;
 				void vscode.window.withProgress({
 					location: vscode.ProgressLocation.Notification,
-					title: vscode.l10n.t('Waiting to start: this machine is already starting {0} agents.', limit)
+					title: vscode.l10n.t('Waiting to start. This machine is already starting {0} agents.', limit)
 				}, () => finished);
 			});
 		} finally {
@@ -797,8 +797,8 @@ export class FrameworkAgents implements vscode.Disposable {
 	private warnOutsideDesktop({ outside_desktop: reason, agent }: Pick<DaemonOperations['agent.start']['result'], 'outside_desktop' | 'agent'>): void {
 		const machine = agent.address.slice(agent.address.lastIndexOf('@') + 1);
 		if (reason === 'signed_out') {
-			this.deps.notifyWarning(vscode.l10n.t('Facade Framework on {0} started while the Windows account running it was not signed in to the desktop. Some CLI programs or saved sign-ins may be unavailable.', machine));
-			this.deps.notifyWarning(vscode.l10n.t('Please sign in to the Windows desktop on {0} using the account running Facade Framework. After the running agents on {0} end, Facade Framework will try to use the desktop session on its next start.', machine));
+			this.deps.notifyWarning(vscode.l10n.t('The Windows account running Facade Framework on {0} was signed out of the desktop at startup. Some CLI programs or saved sign-ins may be unavailable.', machine));
+			this.deps.notifyWarning(vscode.l10n.t('Sign in to the Windows desktop on {0} with the account that runs Facade Framework. After all agents on {0} stop, Facade Framework will try to use the desktop session the next time it starts.', machine));
 		} else if (reason === 'task_failed') {
 			this.deps.notifyWarning(vscode.l10n.t('Facade Framework on {0} could not start in the Windows desktop session. Some CLI programs or saved sign-ins may be unavailable.', machine));
 			this.deps.notifyWarning(vscode.l10n.t('Check framework/logs/daemon.log in the Facade Framework home on {0} for details.', machine));
@@ -940,7 +940,7 @@ export class FrameworkAgents implements vscode.Disposable {
 	private async reportCrash(record: AgentInfo, target: string): Promise<void> {
 		const exit = record.exit;
 		const reason = exit?.code !== undefined ? vscode.l10n.t('exit code {0}', exit.code)
-			: exit?.signal ? vscode.l10n.t('stopped by {0}', exit.signal) : undefined;
+			: exit?.signal ? vscode.l10n.t('stopped by signal {0}', exit.signal) : undefined;
 		const sentence = reason ? vscode.l10n.t('{0} ended unexpectedly: {1}.', target, reason) : vscode.l10n.t('{0} ended unexpectedly.', target);
 		const message = withNextStep(sentence, record.session ? vscode.l10n.t('Select Resume to continue, or View Output for details.') : vscode.l10n.t('Select View Output for details.'));
 		const resume = vscode.l10n.t('Resume');

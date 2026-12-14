@@ -26,7 +26,13 @@ export const COMMANDS = {
 	/** Registered by the host: the settings file opened, made first where there is none (CMD-11, CMD-12). */
 	openSettingsFile: 'facade.openSettingsFile',
 	moveUp: 'facade.moveUp',
-	moveDown: 'facade.moveDown'
+	moveDown: 'facade.moveDown',
+	moveProjectUp: 'facade.moveProjectUp',
+	moveProjectDown: 'facade.moveProjectDown',
+	stopProjectAgents: 'facade.stopProjectAgents',
+	stopPinnedAgents: 'facade.stopPinnedAgents',
+	newAgentHere: 'facade.newAgentHere',
+	resumeAgentHere: 'facade.resumeAgentHere'
 } as const;
 
 /** Commands the integration suite's build alone registers (CMD-4): never in the manifest or the shipped bundle. */

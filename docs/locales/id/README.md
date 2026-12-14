@@ -6,15 +6,15 @@
 
 **Framework kolaborasi agen berperforma tinggi dengan panel agen modern untuk IDE.**
 
-[![Situs web](https://img.shields.io/badge/Website-%E2%86%97-0F766E?style=flat&labelColor=555555)](https://facadecode.com/id/)
-[![Unduhan VS Code Marketplace](https://vsmarketplacebadges.dev/downloads-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
+[![Situs web](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/id/)
+[![Jumlah instalasi di VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
 [![Unduhan Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · **Bahasa Indonesia** · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
 </div>
 
-![Panel agen Facade Code di sebelah kiri, dengan animasi agen yang berkolaborasi lintas mesin di sebelah kanan.](../../../docs/assets/readme/facade-code-hero.gif)
+![Facade Code di VS Code dengan Lead dan Scout disematkan di bagian atas daftar agen dan terminal Claude Code terbuka di sebelahnya.](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 

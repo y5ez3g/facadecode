@@ -15,19 +15,19 @@ It has three parts, as `extension/islands.json` names them:
 
 | Part | Files (`extension/src/`) | Holds |
 | --- | --- | --- |
-| Directory catalog and history | `host/framework/catalog.ts` | The locations read for the workspace's folders and for each other folder, the workspace's catalog, and New Agent's two preferences |
+| Directory catalog | `host/framework/catalog.ts` | The workspace's catalog and the locations read for individual folders |
 | Location rows | `ui/pickers/location.ts` | A location's icon, name and context, its row and badge, the rows grouped by machine in the pickers' order, and the editor's internal look |
 | New Agent flow | `ui/pickers/newAgent.ts`, `ui/pickers/launchLocation.ts`, `host/framework/environment.ts`, `host/terminals.ts`, `base/terminalEnvironment.ts` | New Agent with its Location, New Location and Name steps, and the window's kept CLI lists; the environment of a start, resume or CLI list on this machine; the window's terminals' variables; Install 'facade' Command in PATH |
 
 ```mermaid
 flowchart LR
-    root["Root: activateFramework"] -->|"refresh, agentAt"| catalog["Directory catalog and history<br/>FrameworkLocations, LaunchLocationHistory"]
+    root["Root: activateFramework"] -->|"refresh, agentAt"| catalog["Directory catalog<br/>FrameworkLocations"]
     root --> env["New Agent flow: environment<br/>startEnvironment, facadeInTerminals, FacadeCommand"]
     catalog <-->|"location.list"| link["Facade Framework connection"]
     panel["Panel and pickers"] -->|"newAgent, prefetchClis"| flow["New Agent flow<br/>newAgent, CliLists, chooseLocation"]
     panel -->|"LocationCatalog"| catalog
     panel --> rows["Location rows<br/>byMachine, locationItem, placeTextOf"]
-    flow -->|"locationAt, readFolder, refresh, preferences"| catalog
+    flow -->|"locationAt, readFolder, refresh"| catalog
     flow --> rows
     flow -->|"cli.list, through the root"| link
     flow -->|"start, through the root"| agents["Workspace agents<br/>FrameworkAgents.start"]
@@ -39,8 +39,6 @@ flowchart LR
   and for each other folder read, the location at exactly its path, or none. A worktree's location carries its
   repository's name and main folder, from the same read. `CliLists` keeps New Agent's last `cli.list` answer for
   each machine and folder (PICK-18).
-- In the workspace's state: the last CLI a person's accepted start used, `facade.launch.cli`, and this machine's last
-  folder, `facade.orchestrator.launchLocations.<machine ID>` ([storage](../spec/interfaces/storage.md), PICK-23).
 - While New Agent shows: its location, its name, the CLI list of that location, a path typed for each machine and a
   branch typed for each folder.
 - The variable `CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL` in the window's environment variable collection
@@ -63,7 +61,7 @@ It never does these:
   the agent starts ([LIFE-34](../../framework/spec/lifecycle.md)).
 - Send `agent.start`, add an agent to the roster or open its tab: New Agent's one start goes to Workspace agents,
   which does those ([AGENT-4](../spec/workspace-agents.md)).
-- Ask another machine while New Agent opens: New Agent asks another machine only from its Location step, for a folder
+- Ask another machine while New Agent opens without a menu target (PICK-58). Only Location asks for a folder
   of that machine's agents that memory does not know, a chosen location's `cli.list` and a typed path's
   `location.list` (PICK-15, PICK-25, PICK-27).
 - Take where New Agent starts from the panel's filter (PICK-16).
@@ -76,16 +74,16 @@ It never does these:
 
 | Who | How | Where it is defined |
 | --- | --- | --- |
-| Root, `host/framework/index.ts` `activateFramework` | Makes `FrameworkLocations` with the workspace's folders, their changes and `location.list`, and `LaunchLocationHistory` with the workspace's state; calls `refresh` as the window starts and `agentAt` for each agent the agents watch adds, notifying their failures; gives New Agent its dependencies; calls `startEnvironment` for each start, resume and CLI list on this machine and `facadeInTerminals` once; makes `FacadeCommand` and registers its command | [Interface](#interface); [ISL-16](architecture.md) |
+| Root, `host/framework/index.ts` `activateFramework` | Makes `FrameworkLocations` with the workspace's folders, their changes and `location.list`; calls `refresh` as the window starts and `agentAt` for each agent the agents watch adds, notifying their failures; gives New Agent its dependencies; calls `startEnvironment` for each start, resume and CLI list on this machine and `facadeInTerminals` once; makes `FacadeCommand` and registers its command | [Interface](#interface); [ISL-16](architecture.md) |
 | Facade Framework connection | `location.list` through the `list` the root gives; `cli.list` through the root's `listClis`, with `env` on this machine | [Facade Framework interface](../spec/interfaces/framework.md) |
-| Workspace agents | New Agent's start goes to `FrameworkAgents.start` through the root's `start`; once Facade Framework accepts it, the root calls `rememberStart` | [workspace agents](workspace-agents.md) |
+| Workspace agents | The root passes New Agent's request to `FrameworkAgents.start` | [workspace agents](workspace-agents.md) |
 | Panel and pickers | Agent pickers makes the window's `CliLists`, opens New Agent with `newAgent`, calls `prefetchClis` once the workspace has loaded and `CliLists.refresh` for this machine when facade.json changes; the panel's model, Filter Agents, Resume Agent, Go to Agent and a card's details read locations through `LocationCatalog`; their rows use `byMachine`, `locationItem`, `badgeButton`, `nativeLook` and `placeTextOf` | [pickers](../spec/pickers.md) |
-| VS Code | Quick Picks and Input Boxes, the folder dialog, the workspace's folders and state, the `terminal.integrated` settings, the environment variable collection, a modal dialog, `setContext` | - |
+| VS Code | Quick Picks and Input Boxes, the folder dialog, the workspace's folders, the `terminal.integrated` settings, the environment variable collection, a modal dialog, `setContext` | - |
 | The person's shell, or Windows | Install reads and appends the startup files, or reads and writes the stored user PATH through `powershell.exe` | [TAB-44](../spec/terminals.md) |
 
 #### Depends on
 
-- Shared modules: `core/ports.ts` for `LocationCatalog`, `MachineLocation`, `FolderRead` and `LaunchPreferences`;
+- Shared modules: `core/ports.ts` for `LocationCatalog`, `MachineLocation` and `FolderRead`;
   `core/names.ts` for `placeText`, `leadingRepository` and `normalizeName`; `base/files.ts` for comparing paths;
   `ui/pickers/stepping.ts` for `Flow` and `pickLoaded`; `ui/presentation.ts` for `plainText`, `cliIcon`,
   `agentCountText` and `inDevin`; `ui/catalog.ts` for `COMMANDS` and `CONTEXT`; `host/notify.ts` for Install's failure;
@@ -97,7 +95,7 @@ It never does these:
 
 | File | What it does |
 | --- | --- |
-| `host/framework/catalog.ts` | `FrameworkLocations` reads the workspace's folders and single folders with `location.list`, keeps what each read reported, publishes the workspace's catalog and answers from memory; `LaunchLocationHistory` reads and writes New Agent's two preferences |
+| `host/framework/catalog.ts` | `FrameworkLocations` reads the workspace's folders and single folders with `location.list`, keeps what each read reported, publishes the workspace's catalog and answers from memory |
 | `ui/pickers/location.ts` | `placeTextOf` names a location by its own machine's paths; `locationItem` and `badgeButton` draw its row and badge; `byMachine` groups rows by machine in the pickers' order; `nativeLook` asks for the editor's internal look |
 | `ui/pickers/newAgent.ts` | `newAgent`: the start folder, its CLIs, the Options rows, the Name step and the one start; `CliLists`, the window's last `cli.list` answer for each machine and folder; `prefetchClis`, the start folder's list kept as the window starts |
 | `ui/pickers/launchLocation.ts` | `chooseLocation`, the Location step; `newLocation`, `pickMachine`, `folderOn`, `localFolder` and `remoteFolder`, New Location's steps |
@@ -117,7 +115,7 @@ gone and `onDidChange`.
 
 **Reading one folder.** `readFolder` sends `location.list` for one folder on its machine, with `scope` naming another
 machine, shares a read of the same folder under way, keeps the location at exactly that path, or none, and fires
-`onDidChange`. The workspace host can resolve symbolic links in its own folders. Where a peer reports no exact
+`onDidChange`. The answer also supplies the main and linked checkouts to the Worktree picker (PICK-28). The workspace host can resolve symbolic links in its own folders. Where a peer reports no exact
 match for the requested path, New Agent keeps that path. A worktree's location takes its repository's name and
 main folder from the `main` row of the same
 answer (`repositoryOf`). `agentAt` reads each running agent's folder once, as the agents watch first reports the
@@ -133,10 +131,10 @@ the picker has the look, else in the description (PICK-6, PICK-8). `nativeLook` 
 `update` the property `hideCheckAll: true`, and wraps `update` so that every row button sent afterwards is
 `alwaysVisible`; it answers false where `update` is missing or throws.
 
-**New Agent.** `newAgent` shows one busy step and fills it once (`pickLoaded`). `initialTarget` takes this machine's
-last folder where `isFolder` finds a folder there, else the workspace's first folder it finds there, else the home
-folder; its location
-comes from `locationAt`, else from one `readFolder` (PICK-16, PICK-17). Its CLI list comes from `CliLists`: one kept
+**New Agent.** New Agent Here uses the folder heading's machine and directory (PICK-58). The ordinary command
+uses `initialTarget` to find the first workspace folder that passes `isFolder`, or the workspace machine's home folder.
+Its location comes from `locationAt`, else from one `readFolder` (PICK-16, PICK-17). `newAgent` fills a busy step
+with the first usable CLI highlighted. Its CLI list comes from `CliLists` (PICK-18). A list kept
 for that machine and folder is drawn at once and asked for again, the answer kept for the next New Agent; with none
 kept, one `cli.list` is asked before drawing. The step keeps its list while the person names the agent or goes back,
 and a chosen location's list comes the same way (PICK-18). `prefetchClis` keeps the start folder's list once the
@@ -145,13 +143,14 @@ placeholder where the location or its CLIs cannot be read, or another machine ha
 (PICK-18, PICK-20). The settings file's problems on this machine, each entry's own and the whole file's
 (`settingsProblemsOf`), are no rows: `CliLists.unsaid` keeps those the window has said, and `settingsProblem` says
 each new one in a warning with Edit in facade.json. `Location` runs `chooseLocation`, which shows the step at once
-through `pickLoaded` with this
-machine's rows from memory, then adds, as each answers, the rows of the workspace's read and those of the other
-machines' agents' folders, reading on its machine one that memory does not know (`readPeers`), each listed worktree's
-repository with them (PICK-24, PICK-25). `New Location...` asks for the machine where the machines watch lists
+through `pickLoaded`. Filter Agents and Location share folder rows and ordering under machine headings.
+Location also includes workspace folders and the current selection. During this Location flow, `refresh`
+passes complete repository reports to the picker as they arrive. If the selected repository has no report yet,
+Location stays busy while `readFolder` reads that folder on its machine. Back and Escape remain available.
+`chooseWorktree` shows the rows together and reuses them on Back (PICK-24, PICK-25, PICK-28). `New Location...` asks for the machine where the machines watch lists
 another, each with its state (`pickMachine`), then for the folder: VS Code's folder dialog on this machine
 (`localFolder`), or a typed path that Facade Framework reads on that machine, a read it cannot make saying its reason
-under the box (`remoteFolder`). A folder in Git then asks for a branch (`folderOn`; PICK-26 to PICK-28). Choosing a
+under the box (`remoteFolder`). Both paths use the same Worktree picker. Only `New Worktree...` requests a branch (PICK-26 to PICK-28). Choosing a
 CLI closes the picker and calls the root's `start` once, with the CLI, the folder, the machine's selector, the name
 and the branch (PICK-21).
 
@@ -173,7 +172,6 @@ Exports other islands use, from `extension/islands.json` `interfaces`:
 | Export | File | Used by | What it is |
 | --- | --- | --- | --- |
 | `FrameworkLocations` | `host/framework/catalog.ts` | Root, and through it Panel and pickers as `LocationCatalog` | The window's locations: the workspace's catalog and each folder read |
-| `LaunchLocationHistory` | `host/framework/catalog.ts` | Root, which gives it to New Agent as its `preferences` | The last CLI and this machine's last folder, in the workspace's state |
 | `folderGone` | `host/framework/catalog.ts` | Root, which gives it to `FrameworkLocations` as its `gone` | Whether a workspace folder whose read failed is gone from this machine's disk (PICK-56) |
 | `isFolderOnDisk` | `host/framework/catalog.ts` | Root, which gives it to New Agent as its `isFolder` | Whether a path is a folder on this machine's disk, for the start folder (PICK-16) |
 | `startEnvironment` | `host/framework/environment.ts` | Root | The `env` of a start, resume or CLI list on this machine |
@@ -181,9 +179,10 @@ Exports other islands use, from `extension/islands.json` `interfaces`:
 | `FacadeCommand` | `host/framework/environment.ts` | Root | Install 'facade' Command in PATH and its context key |
 | `newAgent`, `LaunchPickerDeps`, `CliLists`, `prefetchClis` | `ui/pickers/newAgent.ts` | Agent pickers | New Agent and what it needs; the window's kept CLI lists, and the start folder's list asked for once the workspace has loaded |
 | `placeTextOf` | `ui/pickers/location.ts` | Agent pickers, Webview | A location's icon, name and context |
-| `byMachine`, `locationItem`, `badgeButton`, `nativeLook` | `ui/pickers/location.ts` | Card model and filtering | Filter Agents' location rows, their badges and the look |
+| `machineIcon` | `ui/pickers/location.ts` | Agent pickers, New Agent flow | The same native local and remote icons in Manage Machines and New Location |
+| `byMachine`, `projectRows`, `locationItem`, `badgeButton`, `nativeLook` | `ui/pickers/location.ts` | Card model and filtering | Filter Agents' location rows, their badges and the look |
 
-Between the island's own parts: `byMachine`, `locationItem`, `nativeLook` and `placeTextOf` (Location rows to New
+Between the island's own parts: `byMachine`, `projectRows`, `locationItem`, `nativeLook` and `placeTextOf` (Location rows to New
 Agent flow).
 
 `FrameworkLocations` as other islands see it:
@@ -199,9 +198,6 @@ Agent flow).
 | `resolve(id)` | A workspace location by its ID, for a filter an earlier version saved |
 | `removalOf(id)`, `onDidRemove` | The locations a read found gone; nothing outside the island reads them |
 
-`LaunchLocationHistory`: `preferences()` answers `{ cli, localFolder }`; `rememberStart({ cli, machine, folder })`
-saves the CLI and, for a start on this machine, the folder.
-
 ### Invariants
 
 - Every location is a `location.list` answer from its folder's machine. A folder memory does not know is a plain
@@ -214,22 +210,23 @@ saves the CLI and, for a start on this machine, the folder.
   catalog of `snapshot()` drops them, as the pitfalls say.
 - On this machine two paths are one folder after `path.resolve`, in lower case on Windows and macOS; on another
   machine only the same text is the same folder.
-- New Agent asks another machine only from its Location step: about a folder of its agents that memory does not know,
+- New Agent Here... opens on the target machine (PICK-58). Otherwise only Location asks another machine about
+  a folder of its agents that memory does not know
   and a location the person chose or typed there. Each step draws its rows once, the Location step only adding rows,
   and New Agent sends at most one start, only once a CLI is chosen. A kept CLI list is drawn as it was kept; an
   answer that comes after it reaches only the next New Agent.
-- Only a person's start that Facade Framework accepted changes New Agent's two preferences (PICK-23).
+- Each New Agent opens independently of previous starts (PICK-23).
 - The extension adds no PATH to its own environment or to its terminals'; only Install, once confirmed, changes the
   person's PATH.
 
 ### Change guide
 
 - **Files.** The three parts above. Their behavior is [pickers](../spec/pickers.md) and, for the environment and
-  Install, [terminals](../spec/terminals.md); the preferences' keys are in [storage](../spec/interfaces/storage.md),
+  Install, [terminals](../spec/terminals.md); the unused keys from earlier builds are in [storage](../spec/interfaces/storage.md),
   and the calls in the [Facade Framework interface](../spec/interfaces/framework.md). A new export needs its grant in
   `extension/islands.json`.
 - **Tests.** `npm test` from `extension/` runs `locations.test.ts` (reading locations), `pickers.test.ts` (rows, New
-  Agent and its steps), `host.frameworkStart.test.ts` (the preferences), `terminalEnvironment.test.ts` (the
+  Agent and its steps), `host.frameworkStart.test.ts` (start requests), `terminalEnvironment.test.ts` (the
   environment's layers) and `installCommand.test.ts` (Install); `islands.test.ts` checks the grants. The editor
   journey `src/test/integration/framework.it.ts` checks the terminals' variables.
 - **Docs.** The pages above, and this page's [Interface](#interface) for an export.
@@ -238,7 +235,7 @@ Read the code in this order:
 
 1. `host/framework/index.ts` `activateFramework`: how the parts are made and wired.
 2. `host/framework/catalog.ts`: `FrameworkLocations.refreshWorkspace`, `readLocations`, `setWorkspaceRows`,
-   `readFolder`, `agentAt` and `locationAt`, then `LaunchLocationHistory`.
+   `readFolder`, `agentAt` and `locationAt`.
 3. `ui/pickers/location.ts`: `placeTextOf`, `locationItem`, `byMachine`, `inPickerOrder`, `nativeLook`.
 4. `ui/pickers/newAgent.ts`: `newAgent`, `initialTarget`, `CliLists`, `prefetchClis`, `cliRows`.
 5. `ui/pickers/launchLocation.ts`: `chooseLocation`, then `newLocation`, `folderOn`, `localFolder`, `remoteFolder`.
@@ -260,11 +257,11 @@ Read the code in this order:
 - `nativeLook` must run before a picker's rows are set. The Location step passes `pickLoaded` an `initial` function of
   the picker that calls it first, and passes `byMachine` its `separators`, so that the separators drawn stay as rows
   are added.
-- `initialTarget` checks the last folder with `fs/promises` `stat` itself, not through its dependencies, so a test of
-  New Agent's start folder needs a real folder on disk. `prefetchClis` runs it too, once the workspace has loaded.
+- `initialTarget` checks workspace folders in order with `isFolder`. `prefetchClis` uses the same choice once the
+  workspace has loaded.
 - `CliLists.ask` keeps only the answer of the latest ask for a machine and folder, and a failed latest ask forgets
   the list: an answer that arrives late never replaces a newer one.
-- The workspace's state may still hold `facade.launch.start` from an earlier build; nothing reads or writes it.
+- Earlier builds may have left launch preferences in workspace state. New Agent ignores them (PICK-23).
 - `startEnvironment` reads the `terminal.integrated` settings for the folder on every call and starts no shell, so a
   variable that only a shell's startup file sets is not in the `env` ([TAB-39](../spec/terminals.md)).
 - Install's change reaches only terminals opened afterwards, or on Windows a VS Code started again. `FacadeCommand`
