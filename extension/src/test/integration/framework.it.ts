@@ -123,7 +123,8 @@ const pinnedSession = (session: string) => pins().some(each => each.conversation
 			await until('its screen log in framework', () => fs.existsSync(path.join(screens, id)) || undefined);
 			await until('its terminal tab to open', () => hasAgentTab(first) || undefined);
 			await pin(first);
-			assert.ok(pinnedSession(session), 'its Pin is saved');
+			// The session above is the daemon's: a Pin made before the window hears it takes it from the agents watch (AGENT-22)
+			await until('its Pin to hold its session', () => pinnedSession(session) || undefined);
 
 			await stopFromShell(first);
 			running = undefined;
