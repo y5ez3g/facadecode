@@ -34,8 +34,14 @@ impl Dialogs {
     /// A control or notice can sit above a wrapped footer. One further up can already be part
     /// of a previous conversation.
     pub(crate) fn anchor(&self, lines: &[String]) -> Option<usize> {
+        self.on_rows(lines.iter().map(String::as_str))
+    }
+
+    pub(crate) fn on_rows<'a>(
+        &self,
+        lines: impl DoubleEndedIterator<Item = &'a str> + ExactSizeIterator,
+    ) -> Option<usize> {
         lines
-            .iter()
             .enumerate()
             .rev()
             .filter(|(_, line)| !line.trim().is_empty())

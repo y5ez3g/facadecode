@@ -76,7 +76,8 @@ pub enum StatusEvent {
     Report(StatusReport),
     /// `ESC c`: everything reported so far, and the screen, is gone.
     Reset,
-    /// `OSC 133 ; A`: a shell drew its prompt, so the program before it is no longer busy.
+    /// `OSC 133 ; A`: the mark of a shell prompt. From a shell it says that the program before it is no
+    /// longer busy. A CLI can also draw it around its own text.
     ShellPrompt,
 }
 

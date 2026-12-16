@@ -8,13 +8,15 @@
 //! rows joined by a soft wrap count as one line, rows a line break separates never do. A line that
 //! began above the screen, and text in the input, are never evidence.
 
+use std::ops::Range;
+
 use facade_screen::{BlockKind, ScreenView, VisibleCell};
 use unicode_width::UnicodeWidthStr;
 
-use crate::{
-    BackgroundCorrection, BoxInput, ComposerStatus, Frame, FrameTranscript, InputRule, Pattern,
-    Prompt, Rule, StateRule, TurnError,
-};
+pub(crate) mod data;
+use crate::dialogs::Dialogs;
+use crate::{BoxInput, Frame, InputRule, Pattern, Prompt, Rule};
+use data::{BackgroundCorrection, ComposerStatus, FrameTranscript, StateRule, TurnError};
 
 /// What a CLI's screen shows it doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +39,7 @@ pub(crate) const PLURAL: &str = "${s}";
 pub fn read_state(rule: &Rule, view: &ScreenView) -> Option<ScreenState> {
     let state = rule.status.as_ref()?;
     match (state, &rule.input) {
-        (StateRule::Composer(status), input) => composer_state(view, input, status),
+        (StateRule::Composer(status), input) => composer_state(view, status, input.dialogs()),
         (StateRule::TurnError(turn), InputRule::Box(input)) => {
             failed_turn(&Page::of(view), input, turn)
         }
@@ -55,51 +57,60 @@ pub fn read_state(rule: &Rule, view: &ScreenView) -> Option<ScreenState> {
     }
 }
 
-/// A working indicator must be near the current composer. Auth and approval are separate
-/// screens and only win if the composer cannot be read.
+/// MSG-48. The state that the screen shows around the message input. A working line counts on the
+/// input's edge, as in the hint of an empty input, or above it. Sign-in and approval screens take
+/// its place, so their cues count only where no input shows.
 fn composer_state(
     view: &ScreenView,
-    input: &InputRule,
     status: &ComposerStatus,
+    dialogs: &Dialogs,
 ) -> Option<ScreenState> {
     if view.synchronized_update {
         return None;
     }
-    let reading = crate::read_box(input, view);
     let page = Page::of(view);
-    let composer = reading.line.as_ref().map(|line| {
-        view.continues
-            .iter()
-            .take(line.row + 1)
-            .filter(|&&continues| !continues)
-            .count()
-            .saturating_sub(1)
-    });
-    let bottom = page.climb(page.len().checked_sub(1), |at| page.blank(at))?;
-    // A CLI may draw other rows between its working cue and a recognized composer.
-    let start = match composer {
-        Some(_) if status.working_anywhere_above => 0,
-        _ => composer.unwrap_or(bottom).saturating_sub(8),
-    };
-    let shows = |range: std::ops::Range<usize>, patterns: &[Pattern]| {
-        range.filter(|&at| page.whole(at)).any(|at| {
+    let texts = || page.lines.iter().map(|line| line.text.as_str());
+    let shows = |lines: Range<usize>, patterns: &[Pattern]| {
+        lines.filter(|&at| page.whole(at)).any(|at| {
             patterns
                 .iter()
                 .any(|pattern| pattern.is_match(page.text(at)))
         })
     };
-    if composer.is_none() {
-        if shows(start..bottom + 1, &status.authentication) {
-            return Some(ScreenState::Blocked(BlockKind::Auth));
-        }
-        if shows(start..bottom + 1, &status.permission) {
-            return Some(ScreenState::Blocked(BlockKind::Permission));
-        }
+    let starting = (status.starting.as_ref())
+        .is_some_and(|starting| texts().any(|text| starting.is_match(text)));
+    let asks = |patterns: &[Pattern]| {
+        (0..page.len()).filter(|&at| page.whole(at)).any(|at| {
+            patterns
+                .iter()
+                .any(|pattern| page.matched(pattern, at).is_some())
+        })
+    };
+    let edge = input_edge(&page, status.framed)
+        .filter(|&edge| !starting && dialogs.on_rows(texts()).is_none_or(|menu| menu < edge));
+    match edge {
+        Some(edge) if shows(0..edge + 1, &status.working) => Some(ScreenState::Working),
+        Some(_) => Some(ScreenState::Idle),
+        None if asks(&status.authentication) => Some(ScreenState::Blocked(BlockKind::Auth)),
+        None if asks(&status.permission) => Some(ScreenState::Blocked(BlockKind::Permission)),
+        None => None,
     }
-    if shows(start..composer.unwrap_or(bottom + 1), &status.working) {
-        return Some(ScreenState::Working);
+}
+
+/// MSG-48. Returns the index of the logical line that marks the input. One frame is enough, even
+/// before anyone types. For framed inputs, uses the lowest line that contains only a frame border.
+/// Otherwise, looks for a prompt sign to the left of the cursor column, starting on the cursor's
+/// line and working up through any continuation lines. The CLI may hide the cursor or leave it on
+/// the lower border while drawing the input.
+fn input_edge(page: &Page, framed: bool) -> Option<usize> {
+    if framed {
+        return page.climb(page.len().checked_sub(1), |at| !page.frame_edge(at));
     }
-    composer.map(|_| ScreenState::Idle)
+    let (line, column) = page.cursor?;
+    let prompt = |at: usize| page.prompt_sign(at).is_some_and(|sign| sign < column);
+    let goes_on = |at: usize| page.blank(at) || page.indented(at) || page.frame_edge(at);
+    page.climb(Some(line), |at| !prompt(at) && goes_on(at))
+        .filter(|&at| prompt(at))
 }
 
 /// `turn_error`: the last turn's error, at the end of the conversation over the input box. Its
@@ -308,6 +319,9 @@ struct Page {
     /// The top line began above the screen, so its start is not known.
     cut_at_top: bool,
     width: usize,
+    /// The line the terminal's cursor is on, visible or hidden, and its column in that line.
+    cursor: Option<(usize, usize)>,
+    cursor_visible: bool,
 }
 
 /// One logical line.
@@ -325,7 +339,10 @@ struct Line {
 impl Page {
     fn of(view: &ScreenView) -> Page {
         let mut joined: Vec<(Vec<&VisibleCell>, usize)> = Vec::with_capacity(view.rows.len());
-        for (row, &continues) in view.rows.iter().zip(&view.continues) {
+        let mut cursor = None;
+        // How many rows the line has over the current one.
+        let mut over = 0;
+        for (at, (row, &continues)) in view.rows.iter().zip(&view.continues).enumerate() {
             let end = row
                 .iter()
                 .rfind(|cell| !cell.text().trim().is_empty())
@@ -334,8 +351,15 @@ impl Page {
                 Some((line, last)) if continues => {
                     line.extend(row);
                     *last = end;
+                    over += 1;
                 }
-                _ => joined.push((row.iter().collect(), end)),
+                _ => {
+                    joined.push((row.iter().collect(), end));
+                    over = 0;
+                }
+            }
+            if at == view.cursor.1 {
+                cursor = Some((joined.len() - 1, over * view.cols + view.cursor.0));
             }
         }
         Page {
@@ -345,6 +369,8 @@ impl Page {
                 .collect(),
             cut_at_top: view.continues.first().copied().unwrap_or(false),
             width: view.cols,
+            cursor,
+            cursor_visible: view.cursor_visible,
         }
     }
 
@@ -362,6 +388,27 @@ impl Page {
 
     fn indented(&self, at: usize) -> bool {
         self.lines[at].text.starts_with("  ")
+    }
+
+    /// Whether line `at` shows the upper or lower edge of a frame and nothing else: a horizontal
+    /// line, with or without a corner at either end.
+    fn frame_edge(&self, at: usize) -> bool {
+        let text = self.lines[at].text.trim_start();
+        let text = text.strip_prefix(corner).unwrap_or(text);
+        let text = text.strip_suffix(corner).unwrap_or(text);
+        !text.is_empty() && text.chars().all(horizontal)
+    }
+
+    /// The column of the prompt sign that line `at` starts with: after spaces alone, one character
+    /// that is neither a letter, a digit nor a braille pattern, as spinners draw, with a space or
+    /// nothing after it.
+    fn prompt_sign(&self, at: usize) -> Option<usize> {
+        let text = &self.lines[at].text;
+        let mut shown = text.trim_start().chars();
+        let sign = (shown.next())
+            .filter(|c| !c.is_alphanumeric() && !matches!(c, '\u{2800}'..='\u{28ff}'));
+        let alone = shown.next().is_none_or(char::is_whitespace);
+        (sign.is_some() && alone).then(|| text.chars().take_while(|c| c.is_whitespace()).count())
     }
 
     /// Whether all of line `at` is on the screen.
@@ -385,6 +432,28 @@ impl Page {
             }
             _ => false,
         }
+    }
+
+    /// The last line of the text that `pattern` matches from line `at` on: that line alone, or with
+    /// the lines under it that its text wraps onto at words. A visible cursor on a line keeps it
+    /// apart from the line over it.
+    fn matched(&self, pattern: &Pattern, at: usize) -> Option<usize> {
+        if pattern.is_match(self.text(at)) {
+            return Some(at);
+        }
+        let mut text = self.text(at).to_owned();
+        for last in at + 1..self.len() {
+            let apart = self.cursor_visible && self.cursor.is_some_and(|(line, _)| line == last);
+            if apart || !self.wraps_on(last) {
+                break;
+            }
+            text.push(' ');
+            text.push_str(self.text(last).trim_start());
+            if pattern.is_match(&text) {
+                return Some(last);
+            }
+        }
+        None
     }
 
     /// The nearest line at or over `from` that `skip` does not skip; None past the top.
@@ -414,9 +483,18 @@ impl Line {
     }
 }
 
+fn horizontal(c: char) -> bool {
+    matches!(c, '─' | '━' | '┄' | '┅' | '┈' | '┉' | '╌' | '╍' | '═')
+}
+
+fn corner(c: char) -> bool {
+    matches!(c, '┌'..='┛' | '╒'..='╝' | '╭'..='╰')
+}
+
 #[cfg(test)]
 mod tests {
     use facade_screen::Screen;
+    use serde_json::json;
 
     use super::*;
     use crate::{find, rule_file};
@@ -429,6 +507,107 @@ mod tests {
 
     fn state_of(cli: &str, view: &ScreenView) -> Option<ScreenState> {
         read_state(find(cli).unwrap().unwrap(), view)
+    }
+
+    fn composer(framed: bool, output: &str) -> Option<ScreenState> {
+        let status = json!({
+            "framed": framed, "starting": "^Starting", "working": ["^\\* Working"],
+            "authentication": ["^Sign in$"], "permission": ["^Allow\\?$"],
+        });
+        let dialogs = json!({ "controls": ["^enter select · esc cancel$"] });
+        composer_state(
+            &view(40, 24, output),
+            &serde_json::from_value(status).unwrap(),
+            &serde_json::from_value(dialogs).unwrap(),
+        )
+    }
+
+    /// MSG-48. A sign-in or approval cue counts where it wraps at words. Lines that end early, that a
+    /// blank line parts or that the cursor is on are texts of their own.
+    #[test]
+    fn msg_48_a_cue_may_wrap_at_words() {
+        let status = json!({
+            "framed": true, "authentication": ["^Sign in to go on$"],
+            "permission": ["^Trust this workspace\\?$"],
+        });
+        let status = serde_json::from_value(status).unwrap();
+        let blocked = |kind| Some(ScreenState::Blocked(kind));
+        for (output, state) in [
+            (
+                "Trust this\r\nworkspace?\r\n",
+                blocked(BlockKind::Permission),
+            ),
+            (
+                "Trust this\r\n workspace?\x1b[?25l",
+                blocked(BlockKind::Permission),
+            ),
+            ("Sign in to\r\ngo on\r\n", None),
+            ("Sign in to go\r\non\r\n", blocked(BlockKind::Auth)),
+            ("Trust this\r\nworkspace?", None),
+            ("Trust this\r\n\r\nworkspace?\r\n", None),
+            ("Trust\r\nthis\r\nworkspace?\r\n", None),
+        ] {
+            let read = composer_state(&view(14, 8, output), &status, &Dialogs::default());
+            assert_eq!(read, state, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn msg_48_a_framed_input_shows_the_state_at_any_distance() {
+        let far = "text\r\n".repeat(18);
+        for (output, state) in [
+            ("answer\r\n────\r\n> ", Some(ScreenState::Idle)),
+            ("answer\r\n╭──╮\r\n│> │", Some(ScreenState::Idle)),
+            ("* Working\r\n────\r\n> ", Some(ScreenState::Working)),
+            (
+                &format!("* Working\r\n{far}────\r\n> "),
+                Some(ScreenState::Working),
+            ),
+            ("────\r\n> \r\n* Working", Some(ScreenState::Idle)),
+            ("* Working\r\n> ", None),
+            ("Starting\r\n────\r\n> ", None),
+            (&format!("Starting\r\n{far}────\r\n> "), None),
+            ("Sign in", Some(ScreenState::Blocked(BlockKind::Auth))),
+            ("Allow?", Some(ScreenState::Blocked(BlockKind::Permission))),
+            (
+                &format!("Allow?\r\n{far}"),
+                Some(ScreenState::Blocked(BlockKind::Permission)),
+            ),
+            ("Allow?\r\n────\r\n> ", Some(ScreenState::Idle)),
+            ("────\r\n> One\r\nEnter select · Esc cancel", None),
+            ("plain text", None),
+            ("", None),
+        ] {
+            assert_eq!(composer(true, output), state, "{output:?}");
+        }
+    }
+
+    #[test]
+    fn msg_48_an_unframed_input_is_the_line_the_cursor_is_on() {
+        let far = "text\r\n".repeat(18);
+        for (output, state) in [
+            ("answer\r\n> ", Some(ScreenState::Idle)),
+            ("answer\r\n> \x1b[?25l", Some(ScreenState::Idle)),
+            (
+                "answer\r\n> one\r\n  two\r\n\r\n  ",
+                Some(ScreenState::Idle),
+            ),
+            ("> \r\n────\x1b[2D", Some(ScreenState::Idle)),
+            (&format!("* Working\r\n{far}> "), Some(ScreenState::Working)),
+            ("* Working\x1b[1;3H", Some(ScreenState::Working)),
+            ("> \r\n* Working\x1b[1;3H", Some(ScreenState::Idle)),
+            ("> \r\nStarting\x1b[1;3H", None),
+            // The cursor is elsewhere, or not right of the sign.
+            ("> \r\nanswer", None),
+            (
+                "Allow?\r\n> Yes\r\n  No\r\n",
+                Some(ScreenState::Blocked(BlockKind::Permission)),
+            ),
+            ("Allow?\r\n> ", Some(ScreenState::Idle)),
+            ("> One\r\nEnter select · Esc cancel\x1b[1;3H", None),
+        ] {
+            assert_eq!(composer(false, output), state, "{output:?}");
+        }
     }
 
     #[test]

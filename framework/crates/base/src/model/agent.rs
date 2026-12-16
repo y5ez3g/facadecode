@@ -249,7 +249,7 @@ impl ToolsReason {
 pub enum ManagedAgentState {
     /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
-    /// The CLI is working, or stopped working less than a second ago.
+    /// The CLI is working or stopped working less than two seconds ago.
     Working,
     /// The CLI waits for the person; `state_detail.kind` says for what. A menu or question it draws
     /// in place of its input counts, with `kind` `unknown` where it did not say, also while it
@@ -656,7 +656,7 @@ pub struct AgentLabel {
 pub enum AgentState {
     /// The daemon is waiting for the CLI or its tools to become ready after start or resume.
     Starting,
-    /// The CLI is working, or stopped working less than a second ago.
+    /// The CLI is working or stopped working less than two seconds ago.
     Working,
     /// The CLI waits for the person; `state_detail.kind` says for what. A menu or question it draws
     /// in place of its input counts, with `kind` `unknown` where it did not say, also while it

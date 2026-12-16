@@ -20,10 +20,9 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
 use super::startup_window::{StartupOutput, StartupWindow};
-use super::{Submission, ToolsConnections, ToolsStage};
+use super::{STATE_HOLD, Submission, ToolsConnections, ToolsStage};
 use crate::ToolsGiven;
 
-const WORK_HOLD: Duration = Duration::from_secs(1);
 const SAID_CHARS: usize = 1024;
 const WORDS_CHARS: usize = 2048;
 
@@ -96,9 +95,6 @@ pub(crate) struct StateReading {
     pub(crate) wake: Option<Instant>,
 }
 
-/// MSG-48: how long a published Idle or Just finished outlasts a reading that fell to Unknown.
-const UNKNOWN_HOLD: Duration = Duration::from_secs(2);
-
 /// MSG-48: the published state of a CLI that clears its screen to exit, or stops drawing a state
 /// for a moment, stays Idle or Just finished for up to two seconds. Only what the actor publishes
 /// changes; it decides everything else from the reading.
@@ -158,7 +154,7 @@ impl UnknownHold {
             self.since = None;
             return None;
         }
-        let ends = *self.since.get_or_insert(now) + UNKNOWN_HOLD;
+        let ends = *self.since.get_or_insert(now) + STATE_HOLD;
         (now < ends).then_some(ends)
     }
 }
@@ -362,6 +358,12 @@ impl StateTracker {
     pub(super) fn take_event(&mut self, event: StatusEvent, sync_open: bool) {
         if matches!(&event, StatusEvent::Report(_) | StatusEvent::Reset) {
             self.question_frame_open_at_report = sync_open;
+        }
+        // MSG-48. A CLI that Facade Framework started has no shell to go back to, so the mark is part
+        // of what it draws, as Devin does with each message in its conversation. A custom program can
+        // be a shell.
+        if event == StatusEvent::ShellPrompt && self.rule.is_some() {
+            return;
         }
         self.evidence.event(event);
     }
@@ -801,7 +803,7 @@ impl TurnProgress {
     ) -> Option<Instant> {
         let rests = matches!(next, Turn::Idle | Turn::Done | Turn::Blocked | Turn::Error);
         if self.previous == Turn::Working && rests {
-            let deadline = *self.rest_since.get_or_insert(now) + WORK_HOLD;
+            let deadline = *self.rest_since.get_or_insert(now) + STATE_HOLD;
             if now < deadline {
                 return Some(deadline);
             }
@@ -1089,7 +1091,7 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 
 #[cfg(test)]
 mod tests {
-    use crate::agent::{DISCONNECT_HOLD, FIRST_RUN, START_TIMEOUT, ToolsStage};
+    use crate::agent::{FIRST_RUN, START_TIMEOUT, STATE_HOLD, ToolsStage};
     use crate::{HUMAN, Sender};
     use facade_screen::Screen;
 
@@ -1154,7 +1156,7 @@ mod tests {
         let now = Instant::now();
         for shown in [Idle, JustDone] {
             let mut hold = UnknownHold::default();
-            let ends = now + UNKNOWN_HOLD;
+            let ends = now + STATE_HOLD;
             assert_eq!(hold.until(now, shown, Unknown), Some(ends), "{shown:?}");
             let almost = ends - Duration::from_millis(100);
             assert_eq!(hold.until(almost, shown, Unknown), Some(ends), "{shown:?}");
@@ -1177,7 +1179,7 @@ mod tests {
             );
             assert_eq!(
                 hold.until(later, shown, Unknown),
-                Some(later + UNKNOWN_HOLD),
+                Some(later + STATE_HOLD),
                 "{shown:?}"
             );
             let read = later + Duration::from_secs(1);
@@ -1189,7 +1191,7 @@ mod tests {
             let again = read + Duration::from_millis(500);
             assert_eq!(
                 hold.until(again, shown, Unknown),
-                Some(again + UNKNOWN_HOLD),
+                Some(again + STATE_HOLD),
                 "{shown:?}: a new hold"
             );
         }
@@ -1203,7 +1205,7 @@ mod tests {
     fn msg_48_after_a_persons_keys_the_state_last_sent_counts_too() {
         use ManagedAgentState::{Idle, JustDone, Unknown, Working};
         let now = Instant::now();
-        let ends = now + UNKNOWN_HOLD;
+        let ends = now + STATE_HOLD;
         let none = None;
         let shown = Some(StateDetail {
             text: Some("sent".into()),
@@ -1307,7 +1309,7 @@ mod tests {
             (Idle, Unknown),
             "held once Idle showed"
         );
-        let past = late + UNKNOWN_HOLD;
+        let past = late + STATE_HOLD;
         assert_eq!(publish(&mut muse, past), (Unknown, Unknown));
     }
 
@@ -1372,7 +1374,7 @@ mod tests {
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Working, None));
         agent.take(vec![report("state=idle")]);
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Working, None));
-        let later = now + WORK_HOLD;
+        let later = now + STATE_HOLD;
         assert_eq!(
             state(&mut agent, later),
             (ManagedAgentState::JustDone, None),
@@ -1421,12 +1423,12 @@ mod tests {
         agent.take(vec![report("state=done")]);
         assert_eq!(state(&mut agent, later), (ManagedAgentState::Working, None));
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD),
+            state(&mut agent, later + STATE_HOLD),
             (ManagedAgentState::JustDone, None)
         );
         agent.seen();
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD),
+            state(&mut agent, later + STATE_HOLD),
             (ManagedAgentState::Idle, None)
         );
         agent.ended(
@@ -1449,7 +1451,7 @@ mod tests {
     }
 
     #[test]
-    fn work_that_stops_shows_a_second_later_and_a_blocker_at_once() {
+    fn work_that_stops_shows_after_the_hold_and_a_blocker_at_once() {
         let now = Instant::now();
         let mut agent = tracker(None, now);
         agent.take(vec![report("state=working")]);
@@ -1462,20 +1464,20 @@ mod tests {
                 detail: None,
                 tools: ToolsState::NotInjected,
                 tools_reason: None,
-                wake: Some(now + WORK_HOLD)
+                wake: Some(now + STATE_HOLD)
             }
         );
         agent.take(vec![report("state=working")]);
         assert_eq!(
-            state(&mut agent, now + WORK_HOLD),
+            state(&mut agent, now + STATE_HOLD),
             (ManagedAgentState::Working, None),
             "work that goes on never stopped"
         );
         agent.take(vec![report("state=idle")]);
-        let stop = now + WORK_HOLD * 2;
+        let stop = now + STATE_HOLD * 2;
         assert_eq!(state(&mut agent, stop), (ManagedAgentState::Working, None));
         assert_eq!(
-            agent.read(stop + WORK_HOLD, Viewing::Watched).state,
+            agent.read(stop + STATE_HOLD, Viewing::Watched).state,
             ManagedAgentState::Idle,
             "the turn ended while a terminal showed the agent"
         );
@@ -1484,10 +1486,10 @@ mod tests {
             report("state=blocked:kind=question"),
         ]);
         assert_eq!(
-            state(&mut agent, stop + WORK_HOLD).0,
+            state(&mut agent, stop + STATE_HOLD).0,
             ManagedAgentState::WaitingForYou
         );
-        let later = stop + WORK_HOLD * 2;
+        let later = stop + STATE_HOLD * 2;
         agent.take(vec![report("state=working")]);
         state(&mut agent, later);
         agent.take(vec![report("state=error")]);
@@ -1497,15 +1499,52 @@ mod tests {
             "an error shows at once"
         );
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD).0,
+            state(&mut agent, later + STATE_HOLD).0,
             ManagedAgentState::Error
         );
         agent.take(vec![report("state=idle")]);
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD).0,
+            state(&mut agent, later + STATE_HOLD).0,
             ManagedAgentState::Idle,
             "a turn that ended in an error is not just done"
         );
+    }
+
+    /// MSG-48. Devin 3000.18.13 marks a message that it draws while it works as a shell prompt, as it
+    /// does every message. A shell that runs as a custom program marks the end of the CLI in it.
+    #[test]
+    fn msg_48_a_shell_prompt_mark_ends_only_a_custom_programs_work() {
+        let now = Instant::now();
+        for (cli, after_mark) in [
+            (Some("devin"), None),
+            (Some("claude"), None),
+            (None, Some(ManagedAgentState::Unknown)),
+        ] {
+            for (reported, shown) in [
+                ("state=working", ManagedAgentState::Working),
+                (
+                    "state=blocked:kind=question",
+                    ManagedAgentState::WaitingForYou,
+                ),
+            ] {
+                let mut agent = tracker(cli, now);
+                agent.take(vec![report(reported)]);
+                assert_eq!(state(&mut agent, now).0, shown, "{cli:?} {reported}");
+                let mark = Screen::new(80, 5, 0).feed(b"\x1b]133;A;k=i\x07").status;
+                assert_eq!(mark, [StatusEvent::ShellPrompt]);
+                agent.take(mark);
+                assert_eq!(
+                    state(&mut agent, now).0,
+                    after_mark.unwrap_or(shown),
+                    "{cli:?} {reported}, then the mark"
+                );
+            }
+        }
+        for taking_back in [report("state=clear"), StatusEvent::Reset] {
+            let mut devin = tracker(Some("devin"), now);
+            devin.take(vec![report("state=working"), taking_back]);
+            assert_eq!(state(&mut devin, now).0, ManagedAgentState::Unknown);
+        }
     }
 
     #[test]
@@ -1650,7 +1689,7 @@ mod tests {
             (
                 ManagedAgentState::Working,
                 ToolsState::Available,
-                Some(closed + DISCONNECT_HOLD),
+                Some(closed + STATE_HOLD),
             )
         );
 
@@ -1665,7 +1704,7 @@ mod tests {
 
         connections.disconnect(ToolsStage::Listed, replaced);
         agent.tools_connections(connections);
-        let ends = replaced + DISCONNECT_HOLD;
+        let ends = replaced + STATE_HOLD;
         let reading = agent.read(ends - Duration::from_millis(1), Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools, reading.wake),
@@ -1708,7 +1747,7 @@ mod tests {
         let closed = started + Duration::from_secs(4);
         connections.disconnect(ToolsStage::Listed, closed);
         agent.tools_connections(connections);
-        let reading = agent.read(closed + DISCONNECT_HOLD, Viewing::Unwatched);
+        let reading = agent.read(closed + STATE_HOLD, Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools, reading.tools_reason),
             (
@@ -1906,7 +1945,7 @@ mod tests {
         let reading = agent.read(closed, Viewing::Unwatched);
         assert_eq!(
             (reading.tools, reading.wake),
-            (ToolsState::Available, Some(closed + DISCONNECT_HOLD))
+            (ToolsState::Available, Some(closed + STATE_HOLD))
         );
 
         agent.startup_wrote(closed, 64);
@@ -2024,7 +2063,7 @@ mod tests {
         );
 
         let mut connections = disconnected();
-        connections.stop(now + DISCONNECT_HOLD);
+        connections.stop(now + STATE_HOLD);
         agent.tools_connections(connections);
         let reading = agent.read(later, Viewing::Unwatched);
         assert_eq!(
@@ -2282,7 +2321,7 @@ mod tests {
             worked |= state(&mut muse, now).0 == ManagedAgentState::Working;
         }
         assert!(worked);
-        let later = now + WORK_HOLD;
+        let later = now + STATE_HOLD;
         assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
         muse.seen();
         assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
@@ -2308,7 +2347,7 @@ mod tests {
         let answer = "\x1b[1m◆\x1b[22m 1591";
         let working = format!("{answer}\r\n\r\n◈ Working (6s · esc to interrupt)");
         let now = Instant::now();
-        let later = now + WORK_HOLD;
+        let later = now + STATE_HOLD;
         let mut muse = tracker(Some("muse"), now);
         let mut states = Vec::new();
         muse.observe(&screen(&working));
@@ -2604,7 +2643,7 @@ mod tests {
             state(tracker, at);
             tracker.take(vec![report("state=idle")]);
             state(tracker, at);
-            state(tracker, at + WORK_HOLD).0
+            state(tracker, at + STATE_HOLD).0
         };
         let mut unasked = start();
         assert_eq!(
@@ -2613,7 +2652,7 @@ mod tests {
             "its start-up"
         );
         assert_eq!(
-            turn(&mut unasked, now + WORK_HOLD),
+            turn(&mut unasked, now + STATE_HOLD),
             ManagedAgentState::Idle,
             "its start-up after its first rest"
         );
@@ -2627,13 +2666,13 @@ mod tests {
         );
         for tracker in [&mut unasked, &mut kept] {
             assert_eq!(
-                turn(tracker, now + WORK_HOLD * 2),
+                turn(tracker, now + STATE_HOLD * 2),
                 ManagedAgentState::JustDone,
                 "working after an Enter"
             );
             tracker.seen();
             assert_eq!(
-                turn(tracker, now + WORK_HOLD * 3),
+                turn(tracker, now + STATE_HOLD * 3),
                 ManagedAgentState::JustDone,
                 "and its working after that"
             );
@@ -2649,7 +2688,7 @@ mod tests {
         );
         answered.asked();
         assert_eq!(
-            turn(&mut answered, now + WORK_HOLD),
+            turn(&mut answered, now + STATE_HOLD),
             ManagedAgentState::JustDone,
             "an Enter once the question went"
         );
@@ -2663,7 +2702,7 @@ mod tests {
         typed_to.take(vec![report("state=idle")]);
         state(&mut typed_to, now);
         assert_eq!(
-            state(&mut typed_to, now + WORK_HOLD).0,
+            state(&mut typed_to, now + STATE_HOLD).0,
             ManagedAgentState::JustDone,
             "input with Enter while it started"
         );
@@ -2708,7 +2747,7 @@ mod tests {
         opencode.evidence.observe(None);
         state(&mut opencode, now);
         assert_eq!(
-            state(&mut opencode, now + WORK_HOLD).0,
+            state(&mut opencode, now + STATE_HOLD).0,
             ManagedAgentState::JustDone,
             "a turn its screen shows no error for"
         );
@@ -2728,23 +2767,23 @@ mod tests {
         codex.evidence.observe(Some(ScreenState::Idle));
         assert_eq!(state(&mut codex, now).0, ManagedAgentState::Working);
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::JustDone
         );
         codex.seen();
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::Idle
         );
         codex.take(vec![report("state=working")]);
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::Idle,
             "the same report again keeps the correction"
         );
         codex.evidence.observe(None);
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::Working,
             "a new turn on the screen ends it"
         );

@@ -401,7 +401,7 @@
         {
           "type": "string",
           "const": "working",
-          "description": "The CLI is working, or stopped working less than a second ago."
+          "description": "The CLI is working or stopped working less than two seconds ago."
         },
         {
           "type": "string",

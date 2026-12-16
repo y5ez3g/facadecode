@@ -54,8 +54,9 @@
 	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c"], "prompt": {"words": "after_end"} },
 	"mcp": { "native_relay_chain": ["managed_executable"], "deferred_tool_list": true },
 	"status": {
+		"framed": true,
 		"mechanism": "composer",
-		"working": ["^ *.*\\(esc twice to interrupt\\)$"],
+		"working": ["^ *.*\\(esc twice to interrupt\\)(?: · \\([0-9]+c\\))?$"],
 		"authentication": ["^ *Log in to Devin$"],
 		"permission": ["^ *(?:[*●•✱] )?Do you trust the authors of this directory\\?$"]
 	},

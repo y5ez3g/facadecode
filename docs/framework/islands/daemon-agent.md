@@ -240,7 +240,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls
     from it to `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the
     actor publishes.
-  - When no earlier state wins, work that stops reads `Working` for one more second. A turn
+  - When no earlier state wins, work that stops reads `Working` for two more seconds. A turn
     someone asked for that ends unwatched records a completion until a terminal shows the agent.
   - Under `background_report`, a `working` report with matching words becomes idle evidence.
   - Under `background_correction`, a `working` report is narrowed to idle evidence while the screen

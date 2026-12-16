@@ -20,6 +20,14 @@ fn written(state: Option<ScreenState>) -> String {
     }
 }
 
+/// The input screen `label` from `tests/input/<file>.json`.
+fn labeled(file: &str, label: &str) -> serde_json::Value {
+    recorded::screens("input", file)
+        .into_iter()
+        .find(|screen| screen["label"] == label)
+        .unwrap_or_else(|| panic!("no screen {label}"))
+}
+
 /// Reads every recorded state screen of `cli` as it expects, and checks that its recordings
 /// expect each of `shown` and nothing else.
 fn reads_as_recorded(cli: &str, shown: &[&str]) {
@@ -84,6 +92,33 @@ fn msg_48_muse_s_usage_card_reads_idle() {
         let read = read_state(rule, &recorded::view_of(screen));
         assert_eq!(read, Some(state), "{label}");
     }
+}
+
+/// MSG-48. A few minutes after its answer, Muse Code 1.4.28 adds a recap over its frame, whose
+/// mark is not bold as an answer's is. A line of the same look with other words is no evidence.
+#[test]
+fn msg_48_muse_is_idle_under_its_recap() {
+    let rule = find("muse").unwrap().unwrap();
+    let read = |last: &str| {
+        let mut screen = facade_screen::Screen::new(80, 20, 0);
+        let output = format!(
+            "❯ Reply with one word.\r\n\r\n\x1b[1m◆ \x1b[mReceived\r\n\r\n{last}\r\n\r\n── Voice \
+             input (Alt+V to start) ────────\r\n❯ \r\n{}\r\n  model · effort · folder",
+            "─".repeat(40)
+        );
+        screen.feed(output.as_bytes());
+        read_state(rule, &screen.view())
+    };
+    let recap = "◆ Recap: The goal is to acknowledge the message. The next action is to wait\r\n         \
+                 for further instructions.";
+    assert_eq!(read(recap), Some(ScreenState::Idle));
+    assert_eq!(
+        read(&format!(
+            "{recap}\r\n\r\n◈ Thinking (3s · esc to interrupt)"
+        )),
+        Some(ScreenState::Working)
+    );
+    assert_eq!(read("◆ Something else"), None);
 }
 
 /// The reading after each output record of the daemon screen log `name` from `tests/state`,
@@ -287,9 +322,8 @@ fn muse_s_running_command_reads_as_working_with_its_mark_squeezed_out() {
     assert_eq!(read(40, "◆ Ran command · Run sleep com… · ✓ · 11s"), None);
 }
 
-/// Grok Build 2.0.6: its spinner row ending `[stop]` over the box while it works, its approval cards
-/// in place of the box. Its trust question and the session it starts show no state; the input
-/// reading tells them.
+/// Grok Build 2.0.6: its spinner row ending `[stop]` over the box while it works, its trust question
+/// and approval cards in place of the box. A start screen and a question form show no state.
 #[test]
 fn grok_state_screens_read_as_recorded() {
     reads_as_recorded(
@@ -306,11 +340,9 @@ fn grok_state_screens_read_as_recorded() {
 
 /// Grok Build 1.0.104 draws its `Help improve Grok` notice, and the messages it has queued,
 /// between its spinner row and its box. 40 columns wide they put the spinner row 10 and 13 rows
-/// over the box's prompt row, past the eight rows the composer reader looks through by default,
-/// so above a recognized box Grok's spinner row counts at any distance. A row in the conversation,
-/// which starts five columns in or more, is no spinner row even when it ends in `[stop]`. Where no
-/// box shows, as under a question form, the eight rows over the screen's last row still bound the
-/// search, and the question is what reads.
+/// over the box's prompt row. A row in the conversation, which starts five columns in or more, is
+/// no spinner row even when it ends in `[stop]`. Where no box shows, as under a question form, no
+/// spinner row counts, and the question is what reads.
 #[test]
 fn grok_reads_its_spinner_row_at_any_distance_above_its_box() {
     let rule = find("grok").unwrap().unwrap();
@@ -337,7 +369,7 @@ fn grok_reads_its_spinner_row_at_any_distance_above_its_box() {
     assert_eq!(state(&done), "idle");
     assert_eq!(state(&quoted), "idle");
 
-    // Grok Build draws a row three columns in that ends in `[stop]` only while it works, and it
+    // Grok Build draws a row two or three columns in that ends in `[stop]` only while it works, and it
     // redraws its whole screen, so no such row stays once a turn is over; none does in the runs
     // recorded. The reader takes one even at the top of the screen for the spinner row.
     let mut far = done.clone();
@@ -349,6 +381,86 @@ fn grok_reads_its_spinner_row_at_any_distance_above_its_box() {
         "grok-1.0.104-windows-40/ask-question",
     ] {
         assert_eq!(state(&screen("input", label)), "none", "{label}");
+    }
+}
+
+/// MSG-48. Kiro's trust question shows at any height, and its input is the line that its hidden
+/// cursor is in. Neither the choices of a question nor the spinner of a launch is one. Kiro draws a
+/// mark before its Thinking line, and says in its empty input that it works.
+#[test]
+fn msg_48_kiro_s_recorded_screens_show_their_state() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    let state = |screen: &serde_json::Value| written(read_state(rule, &recorded::view_of(screen)));
+    let platforms = "kiro-cli-platforms";
+    for (file, label, expect) in [
+        (
+            platforms,
+            "kiro-cli-3.8.2-macos-nocolor-120/question",
+            "blocked:permission",
+        ),
+        (
+            platforms,
+            "kiro-cli-3.8.1-linux-nocolor-120/question-login",
+            "blocked:auth",
+        ),
+        (platforms, "kiro-cli-3.8.2-macos-nocolor-80/started", "idle"),
+        (
+            platforms,
+            "kiro-cli-3.8.2-macos-nocolor-120/draft-multiline",
+            "idle",
+        ),
+        (platforms, "kiro-cli-3.8.2-macos-nocolor-120/menu", "none"),
+        ("kiro-cli", "kiro-3.6.2/work-hint", "working"),
+        ("kiro-cli", "kiro-3.6.2/ready-after-work", "idle"),
+        (
+            platforms,
+            "kiro-cli-3.8.2-macos-nocolor-120/working",
+            "working",
+        ),
+        (
+            platforms,
+            "kiro-cli-3.8.2-macos-colors-120/working",
+            "working",
+        ),
+        (
+            platforms,
+            "kiro-cli-3.8.2-macos-nocolor-120/empty-after-answer",
+            "idle",
+        ),
+    ] {
+        assert_eq!(state(&labeled(file, label)), expect, "{label}");
+    }
+    // While it writes its answer, only the hint of its empty input says that it works.
+    let mut answering = labeled("kiro-cli", "kiro-3.6.2/work-hint");
+    for row in answering["rows"].as_array_mut().unwrap() {
+        if row["cells"].to_string().contains("Thinking...") {
+            *row = serde_json::json!({ "cells": "• 2" });
+        }
+    }
+    assert_eq!(state(&answering), "working");
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed("⠋ Launching...".as_bytes());
+    assert_eq!(read_state(rule, &screen.view()), None);
+}
+
+/// MSG-48. Qoder's trust question shows at any height, and its input is the line that its hidden
+/// cursor is in. A screen drawn only down to its status row has none yet.
+#[test]
+fn msg_48_qoder_s_recorded_screens_show_their_state() {
+    let rule = find("qoder").unwrap().unwrap();
+    for (label, expect) in [
+        (
+            "qoder-1.1.106-windows-nocolor-80/trust-question",
+            "blocked:permission",
+        ),
+        ("qoder-1.1.106-macos-nocolor-120/starting", "none"),
+        ("qoder-1.1.106-macos-nocolor-120/started", "idle"),
+        ("qoder-1.1.106-macos-nocolor-120/draft-multiline", "idle"),
+        ("qoder-1.1.106-macos-nocolor-120/menu", "none"),
+        ("qoder-1.1.106-macos-nocolor-120/working", "working"),
+    ] {
+        let view = recorded::view_of(&labeled("qoder-platforms", label));
+        assert_eq!(written(read_state(rule, &view)), expect, "{label}");
     }
 }
 
@@ -410,5 +522,65 @@ fn clis_with_screen_based_state_read_their_screens() {
         "codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder",
     ] {
         assert!(reading.contains(&cli), "{cli} must still read its screen");
+    }
+}
+
+/// MSG-48. The terminal's short layout has a narrower margin. Both captures start at launch.
+#[test]
+fn msg_48_grok_is_idle_at_both_terminal_heights() {
+    let rule = find("grok").unwrap().unwrap();
+    for (cols, rows) in [(129, 16), (120, 30)] {
+        let file = format!("tests/dialogs/grok-2.0.21-ready-{cols}x{rows}.json");
+        let data: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let mut screen = facade_screen::Screen::new(cols, rows, 0);
+        let output = data["output"].as_str().unwrap().as_bytes();
+        let mut start = 0;
+        let mut check = |end, expected| {
+            screen.feed(&output[start..end]);
+            start = end;
+            assert!(screen.output_frame_complete(), "{file} at byte {end}");
+            assert_eq!(
+                read_state(rule, &screen.view()),
+                expected,
+                "{file} at byte {end}"
+            );
+        };
+        if rows == 16 {
+            // Ends of recorded writes 7, 9, 31 and 32.
+            check(3944, None); // Welcome with the resume shortcut
+            check(5847, None); // Starting the session
+            check(14049, None); // Last spinner
+            check(14141, Some(ScreenState::Idle));
+        }
+        check(output.len(), Some(ScreenState::Idle));
+    }
+}
+
+/// MSG-48. Devin 3000.15.14 also uses its input prompt in the transcript.
+#[test]
+fn msg_48_devin_history_alone_does_not_mean_idle() {
+    let rule = find("devin").unwrap().unwrap();
+    let mut screen = facade_screen::Screen::new(120, 30, 0);
+    screen.feed("❭ 📨 Message m10 from command line\r\n  hello\r\n".as_bytes());
+    assert_eq!(read_state(rule, &screen.view()), None);
+}
+
+/// MSG-48. Devin 3000.15.14 and 3000.18.13 add a count to the line that shows while they work.
+#[test]
+fn msg_48_devin_works_with_or_without_a_count_after_its_hint() {
+    let rule = find("devin").unwrap().unwrap();
+    let border = "─".repeat(120);
+    for (end, state) in [
+        ("", "working"),
+        (" · (2c)", "working"),
+        (" · (3769c)", "working"),
+        (" · as the manual says", "idle"),
+    ] {
+        let mut screen = facade_screen::Screen::new(120, 30, 0);
+        let line = format!("⡆⠀ Thinking · 0s (esc twice to interrupt){end}");
+        let input = format!("{border}\r\n❭ Guide Devin while it works\r\n{border}");
+        screen.feed(format!("{line}\r\n{input}").as_bytes());
+        assert_eq!(written(read_state(rule, &screen.view())), state, "{line}");
     }
 }

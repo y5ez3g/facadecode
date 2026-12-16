@@ -69,8 +69,9 @@
 	"session": { "capture": "session_start", "resume": ["--resume-id", "${session_id}"], "options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [{ "executable": "bun" }, { "executable": "node" }] },
 	"status": {
+		"starting": "^[›>]  Initializing · type to queue a message$",
 		"mechanism": "composer",
-		"working": ["^ *(?:[⠁-⣿] )?Thinking(?:\\.\\.\\.|…)(?: .*)?$"],
+		"working": ["^ *(?:[⠁-⣿ᗢ-ᗧ] )?Thinking(?:\\.\\.\\.|…)(?: .*)?$", "^[›>]  Kiro is working · [0-9]"],
 		"authentication": ["^ {2}You are not logged in\\. Login now\\?$"],
 		"permission": ["^ *Trust this workspace\\?$", "^ *Warning: Kiro is running in trust all tools mode$"]
 	},

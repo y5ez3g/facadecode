@@ -75,8 +75,12 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
 /// How long a run may start without evidence of startup progress (START-44, START-46).
 pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// The longest a startup with evidence of progress may wait for readiness.
-pub(crate) const MAX_START_TIME: Duration = Duration::from_secs(150);
+/// Grace period measured from the first verified relay connection, subject to `MAX_START_TIME`
+/// (START-44, START-46).
+const RELAY_GRACE: Duration = Duration::from_secs(120);
+/// Startup limit with evidence of progress. A relay that connects at the initial deadline still
+/// gets the full grace period (START-44, START-46).
+pub(crate) const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
@@ -810,8 +814,10 @@ pub(crate) enum ToolsStage {
     AssumedListed,
 }
 
-/// START-46: how long a run keeps its tools' reading after its last verified relay disconnects.
-const DISCONNECT_HOLD: Duration = Duration::from_secs(2);
+/// How long to keep Working after work stops, or a published Idle or Just finished when the state
+/// becomes Unknown (MSG-48). The same interval covers a temporary loss of the last verified relay
+/// while the run is active (START-46).
+const STATE_HOLD: Duration = Duration::from_secs(2);
 
 /// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
 #[derive(Clone, Copy)]
@@ -871,7 +877,7 @@ impl ToolsConnections {
         if !self.accepting || self.listed != 0 || self.initialized != 0 {
             return;
         }
-        let until = (!self.stopping).then_some(now + DISCONNECT_HOLD);
+        let until = (!self.stopping).then_some(now + STATE_HOLD);
         self.held.get_or_insert(Held { stage, until });
     }
 

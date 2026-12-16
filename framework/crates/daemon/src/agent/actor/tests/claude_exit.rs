@@ -187,8 +187,8 @@ async fn turn_done_unwatched(
         sender: command_line(),
     });
     replay(actor, cli, &records[next..=done]).await;
-    // Working stays published for a second after it stops (MSG-48).
-    pass(actor, Duration::from_secs(1)).await;
+    // Working stays published for two seconds after it stops (MSG-48).
+    pass(actor, Duration::from_secs(2)).await;
     actor.publish_now();
     assert_eq!(sent(changes).last(), Some(&ManagedAgentState::JustDone));
     done + 1
@@ -356,9 +356,9 @@ async fn msg_48_an_idle_not_yet_sent_still_holds_after_a_persons_keys() {
     assert_eq!(sent(&mut changes), [ManagedAgentState::Working]);
     let done = report(&records, working, "done");
     replay(&mut actor, &mut cli, &records[working + 1..=done]).await;
-    // Working stays for a second after it stops (MSG-48). Then Idle is recorded, and the card
+    // Working stays for two seconds after it stops (MSG-48). Then Idle is recorded, and the card
     // still shows Working.
-    pass(&mut actor, Duration::from_secs(1)).await;
+    pass(&mut actor, Duration::from_secs(2)).await;
     {
         let record = actor.links.shared.record.lock().unwrap();
         assert_eq!(

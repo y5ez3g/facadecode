@@ -5209,13 +5209,13 @@ mod tests {
                 (before, ToolsState::Available)
             );
         }
-        assert_eq!(actor.state_at, Some(closed + super::super::DISCONNECT_HOLD));
+        assert_eq!(actor.state_at, Some(closed + super::super::STATE_HOLD));
         assert!(matches!(
             changes.try_recv(),
             Err(broadcast::error::TryRecvError::Empty)
         ));
 
-        tokio::time::advance(super::super::DISCONNECT_HOLD).await;
+        tokio::time::advance(super::super::STATE_HOLD).await;
         actor.publish_state();
         let AgentsUpdate::Updated { agent } = changes.try_recv().expect("the error is published")
         else {
