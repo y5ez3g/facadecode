@@ -260,7 +260,6 @@ read every rule file, so a release never carries one that fails its checks.
 - `restore_config_environment(env)`: puts back the configuration folder that a Devin run an earlier
   build started replaced, in the environment a child launch from that run uses; runs now leave it
   as it is. It also removes a Copilot run's instructions directory for Shell child launches.
-- `session_meta_keys`: the keys in which CLI tool calls name their sessions.
 - `managed_instructions_from_hook(cli)` identifies the rules whose managed runs get their
   instructions from a hook, extension or CLI-specific instructions file.
 
@@ -578,13 +577,13 @@ session. It also defines the formats of Facade Framework's hooks.
     or, where the CLI saved the file again, as that table alone (`toml_edit`): the other settings
     stay as the CLI laid them out, though comments just above the table go with it and line breaks
     are written as `\n`.
-  - `runs_start_guest_entry`, `guest_entry_serves_run` and `session_ends_with_process` support
-    the older running-session paths.
-  - For `facade hook` (the facade crate's hooks): `hook`, pure functions of a hook's input and output:
-    `run_start_output`, `approval_output`, `context_output`, `block_output`, `empty_output`,
-    `begins_turn`, `is_turn_cut_short`, `session_of` (`NamedSession`), `is_run_own_session` and
-    `BACKGROUND_JOB_VARIABLE`; and `integration::session_status_file`, `INSTRUCTIONS_FILE` and
-    `session_ends_with_process`.
+  - `guest_entry_serves_run` tells the daemon whether a configured guest server can serve a managed run.
+  - `facade hook` uses `run_start_output`, `approval_output`, `empty_output`, `is_run_own_session` and
+    `BACKGROUND_JOB_VARIABLE`. A run reads its instructions from `INSTRUCTIONS_FILE`.
+    `approval_output` uses `block_output` to guard against a conflicting server.
+  - On launch, `settings` filters out old Facade guest hooks in Muse Code settings (START-29).
+    `conflicts` recognizes Pi's old Facade guest extension by its first line (START-32).
+    Both leave the person's files unchanged.
 
 Grok Build takes Facade Framework's server from the project entry in `.grok/config.toml` (SEC-42,
 SEC-43), since it has no option that gives one run a server and a private `GROK_HOME` would move its

@@ -478,14 +478,20 @@ mod tests {
     }
 
     #[test]
-    fn codex_native_mcp_evidence_names_the_recorded_session() {
-        let rule = crate::find("codex").unwrap().unwrap();
+    fn native_mcp_evidence_names_the_recorded_session() {
         let env = BTreeMap::from([("CODEX_SESSION_ID".into(), ID.into())]);
-        let matching = serde_json::json!({"sessionId": ID});
-        let other = serde_json::json!({"sessionId": "96da4482-2bae-4a45-b193-a5664c19826a"});
-        assert!(session_evidence(rule, ID, &env, Some(&matching)));
-        assert!(!session_evidence(rule, ID, &env, Some(&other)));
-        assert!(!session_evidence(rule, ID, &env, None));
+        for (cli, key, id) in [
+            ("codex", "sessionId", ID),
+            ("agy", "antigravity.google/root_conversation_id", ID),
+            ("opencode", "ai.opencode/sessionID", "ses_1F2e3D"),
+        ] {
+            let rule = crate::find(cli).unwrap().unwrap();
+            let matching = serde_json::json!({key: id});
+            let other = serde_json::json!({key: "96da4482-2bae-4a45-b193-a5664c19826a"});
+            assert!(session_evidence(rule, id, &env, Some(&matching)), "{cli}");
+            assert!(!session_evidence(rule, id, &env, Some(&other)), "{cli}");
+            assert!(!session_evidence(rule, id, &env, None), "{cli}");
+        }
     }
 
     #[test]

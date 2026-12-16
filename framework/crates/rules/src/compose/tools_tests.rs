@@ -56,10 +56,7 @@ fn in_run(name: &str) -> String {
         .into_owned()
 }
 use crate::find;
-use crate::{
-    INSTRUCTIONS_FILE, RUN_CREDENTIAL_ARG, SKILL_FILE, Server, guest_entry_serves_run,
-    runs_start_guest_entry,
-};
+use crate::{INSTRUCTIONS_FILE, RUN_CREDENTIAL_ARG, SKILL_FILE, Server, guest_entry_serves_run};
 
 const RUN_TOKEN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 
@@ -899,24 +896,12 @@ fn muse_code_s_run_is_served_by_facade_s_guest_entry_where_the_settings_hold_it(
             .iter()
             .all(|cli| !guest_entry_serves_run(cli))
     );
-    assert!(
-        ["muse", "agy"]
-            .iter()
-            .all(|cli| runs_start_guest_entry(cli))
-    );
-    assert!(
-        ["claude", "codex", "opencode", "pi"]
-            .iter()
-            .all(|cli| !runs_start_guest_entry(cli))
-    );
     let home = scratch("museguest");
-    let programs = crate::integration::Programs {
-        facade: "/opt/facade",
-        mcp: "/opt/facade-mcp",
-        home: None,
-    };
-    let settings =
-        crate::integration::write(crate::integration::Kind::MuseSettings, None, &programs).unwrap();
+    // START-29. The user files written by the former guest commands on each platform.
+    let settings = by_system(
+        include_str!("../../tests/fixtures/muse-guest-unix.json"),
+        include_str!("../../tests/fixtures/muse-guest-windows.json"),
+    );
     write(home.join(".config/muse/settings.json"), &settings);
     let environment = [("HOME", home.to_str().unwrap())];
     let run = launch("muse", &["go"], &environment);
@@ -940,10 +925,7 @@ fn muse_code_s_run_is_served_by_facade_s_guest_entry_where_the_settings_hold_it(
         1,
         "the run's approval alone: {hooks}"
     );
-    assert!(
-        hooks.get("UserPromptSubmit").is_none() && hooks.get("SessionEnd").is_none(),
-        "{hooks}"
-    );
+    assert_eq!(hooks.as_object().unwrap().len(), 2, "{hooks}");
     let mut relative_command: Value = serde_json::from_str(&settings).unwrap();
     let configured = &mut relative_command["mcpServers"]["facade"];
     configured["command"] = json!("./facade-mcp");
@@ -1374,21 +1356,17 @@ fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// The guest extension `facade integration add pi` writes, as it writes it, registers Facade Framework's
-/// server only where Facade Framework did not start Pi: a run beside it is given the tools.
+/// START-32. The old guest extension registers its server only in sessions the person starts.
 #[test]
 fn a_pi_run_beside_the_guest_extension_is_given_the_tools() {
     let root = scratch("piguest");
     let (home, cwd) = (root.join("home"), root.join("app"));
     std::fs::create_dir_all(&cwd).unwrap();
-    let programs = crate::integration::Programs {
-        facade: "/opt/facade/facade",
-        mcp: "/opt/facade/facade-mcp",
-        home: None,
-    };
-    let extension =
-        crate::integration::write(crate::integration::Kind::PiExtension, None, &programs).unwrap();
-    write(home.join(".pi/agent/extensions/facade.js"), &extension);
+    // The marker and registration line from the old guest extension.
+    let extension = r#"// Facade Code: written by `facade integration add`; `facade integration remove` takes it out.
+pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID: session } });
+"#;
+    write(home.join(".pi/agent/extensions/facade.js"), extension);
     assert_eq!(
         launch_in(&cwd, "pi", &[], &[("HOME", home.to_str().unwrap())]).tools,
         Tools::Injected

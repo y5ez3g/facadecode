@@ -15,7 +15,6 @@ use super::config_files::{
     MCP_FILE, claude_json_servers, facade_in, folder_named, home, muse_settings_file,
     project_files, read_codex_config, read_config,
 };
-use super::integration::written_by_facade;
 use super::servers::{SERVER, is_server_program, runs_facade_mcp};
 use crate::Rule;
 use crate::args::ChoiceValue;
@@ -211,12 +210,11 @@ fn git_checkout(dir: &Path) -> bool {
     }
 }
 
-/// An extension Pi loads that registers a `facade` server: Pi does not start at all beside a second
-/// registration of the name, so Facade Framework starts it without its own. The guest extension `facade
-/// integration add pi` writes is not one: it registers Facade Framework's server only where Facade Framework did not
-/// start Pi. Pi loads extensions from `.pi/extensions` of the folder it starts in and from
-/// `extensions` of its agent folder, `$PI_CODING_AGENT_DIR` or `.pi/agent` in the home folder.
+/// Pi refuses a second registration of `facade`. The old guest extension skips registration
+/// in managed sessions, so it can coexist with the run's extension (START-32).
 fn pi_registration(cwd: &Path, environment: &BTreeMap<String, String>) -> Option<String> {
+    const GUEST_MARKER: &str = "// Facade Code: written by `facade integration add`; `facade integration \
+                                remove` takes it out.";
     let folders = std::iter::once(cwd.join(".pi"))
         .chain(pi_agent_folder(environment))
         .map(|f| f.join("extensions"));
@@ -224,7 +222,7 @@ fn pi_registration(cwd: &Path, environment: &BTreeMap<String, String>) -> Option
         .flat_map(|folder| pi_extension_files(&folder))
         .find(|file| {
             std::fs::read_to_string(file)
-                .is_ok_and(|text| registers_facade(&text) && !written_by_facade(&text))
+                .is_ok_and(|text| registers_facade(&text) && !text.starts_with(GUEST_MARKER))
         })?;
     Some(format!(
         "{} registers a {SERVER} server that does not belong to Facade Framework. {LEFT_AS_IT_IS}",

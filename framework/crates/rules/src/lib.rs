@@ -56,10 +56,9 @@ pub use state::{ScreenState, read_state};
 pub use wiring::MuseEffort;
 pub use wiring::{
     AGY_PLUGIN_ROOT, EntryFormat, INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, ProjectEntry,
-    SKILL_FILE, Server, SessionReport, Tools, guest_entry_serves_run, hook, integration,
-    isolate_agy_plugin, managed_cli_for_project_guest, plugin_files, project_entry,
-    project_guest_reply, restore_config_environment, runs_start_guest_entry,
-    session_ends_with_process, session_project_entry, uses_folder_plugin,
+    SKILL_FILE, Server, SessionReport, Tools, guest_entry_serves_run, hook, isolate_agy_plugin,
+    managed_cli_for_project_guest, plugin_files, project_entry, project_guest_reply,
+    restore_config_environment, session_project_entry, uses_folder_plugin,
 };
 pub use wrappers::direct_command;
 
@@ -1886,17 +1885,6 @@ fn find_in<'a>(rules: Result<&'a [Rule], &str>, name: &str) -> Result<Option<&'a
     }
 }
 
-/// What the rules say about the CLIs' MCP clients, in the order `facade` lists the CLIs. A
-/// release always reads its rules: one whose rule files cannot be read fails their tests.
-fn mcp_rules() -> impl Iterator<Item = &'static McpRule> {
-    rules().unwrap_or_default().iter().map(|rule| &rule.mcp)
-}
-
-/// The `_meta` keys in which the CLIs' tool calls name their session.
-pub fn session_meta_keys() -> impl Iterator<Item = &'static str> {
-    mcp_rules().filter_map(|mcp| mcp.session_meta_key.as_deref())
-}
-
 /// Whether this CLI gets a managed run's instructions through its native wiring.
 pub fn managed_instructions_from_hook(cli: &str) -> bool {
     matches!(find(cli), Ok(Some(rule)) if rule.mcp.managed_instructions_from_hook)
@@ -2515,8 +2503,7 @@ mod tests {
         );
     }
 
-    /// What each CLI's MCP client does that Facade Framework's server answers to: where a tool call names its
-    /// session and which CLIs supply managed instructions through their own channel.
+    /// The relay chain and instruction channels used by managed MCP clients.
     #[test]
     fn each_cli_s_rule_says_what_its_mcp_client_does() {
         let opencode = find("opencode").unwrap().unwrap();
@@ -2524,14 +2511,6 @@ mod tests {
             opencode.mcp.native_relay_chain.as_deref(),
             Some([NativeRelayHost::ManagedExecutable])
         ));
-        assert_eq!(
-            session_meta_keys().collect::<Vec<_>>(),
-            [
-                "sessionId",
-                "antigravity.google/root_conversation_id",
-                "ai.opencode/sessionID"
-            ]
-        );
         let from_hook: Vec<&str> = rules()
             .unwrap()
             .iter()

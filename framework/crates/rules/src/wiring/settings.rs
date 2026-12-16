@@ -8,10 +8,12 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::config_files::{agy_settings_file, muse_settings_file};
-use super::integration::is_facade_group;
 use super::{MergedSettings, Wiring};
 use crate::args::{ArgsGrammar, Found};
-use crate::formats::{HookArg, facade_hook, merge_settings, parse_jsonc};
+use crate::formats::{
+    HookArg, encoded_powershell_words, facade_hook, merge_settings, parse_jsonc, shell_words,
+};
+use facade_base::programs::program_name;
 use facade_base::system::{SYSTEM, System};
 
 /// The values of the options `found` gives, all of them, or None where one has no value.
@@ -182,7 +184,7 @@ pub(super) fn muse_hooks(
         let Some(list) = groups.as_array_mut().filter(|list| !list.is_empty()) else {
             return true;
         };
-        list.retain(|group| !is_facade_group(group, "muse"));
+        list.retain(|group| !muse_guest_group(group));
         !list.is_empty()
     });
     for (event, command) in ours {
@@ -197,4 +199,65 @@ pub(super) fn muse_hooks(
         rest,
         ..MergedSettings::default()
     })
+}
+
+/// START-29. Keep a group intact if even one command belongs to the person.
+fn muse_guest_group(group: &Value) -> bool {
+    group["hooks"].as_array().is_some_and(|hooks| {
+        !hooks.is_empty()
+            && hooks
+                .iter()
+                .all(|hook| hook["command"].as_str().is_some_and(muse_guest_hook))
+    })
+}
+
+/// Earlier installations used a shell command or encoded PowerShell, with an optional Facade home.
+fn muse_guest_hook(command: &str) -> bool {
+    let Some(words) = encoded_powershell_words(command).or_else(|| shell_words(command)) else {
+        return false;
+    };
+    let words = match words.as_slice() {
+        [first, rest @ ..] if first.starts_with("FACADE_HOME=") => rest,
+        other => other,
+    };
+    let command: Vec<_> = words.iter().map(String::as_str).collect();
+    match command.as_slice() {
+        [program, "hook", "approve", "muse"]
+        | [
+            program,
+            "hook",
+            "session-start" | "prompt" | "turn-end" | "idle" | "session-end",
+            "--cli",
+            "muse",
+        ] => program_name(Path::new(program)) == "facade",
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_29_only_whole_groups_of_old_muse_hooks_are_removed() {
+        let guest = json!({"command": "FACADE_HOME='/h' '/a b/facade' hook turn-end --cli muse"});
+        let approve = json!({"command": "'/opt/facade' hook approve muse"});
+        let cmd = json!({"command": r#"set "FACADE_HOME=/h" && @"/new/facade" hook turn-end --cli muse"#});
+        assert!(muse_guest_group(&json!({"hooks": [guest, approve, cmd]})));
+        assert!(!muse_guest_group(&json!({"hooks": []})));
+        for other in [
+            "/opt/facade hook prompt --cli claude",
+            "/opt/notfacade hook prompt --cli muse",
+            "/opt/facade hook prompt --cli muse; echo x",
+            "/opt/facade hook prompt --cli muse extra",
+            "/opt/facade hook other --cli muse",
+            "/opt/facade hook approve --cli muse",
+            "/opt/facade hook approve claude",
+        ] {
+            assert!(
+                !muse_guest_group(&json!({"hooks": [guest, {"command": other}]})),
+                "{other}"
+            );
+        }
+    }
 }

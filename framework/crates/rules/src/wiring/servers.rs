@@ -1,5 +1,4 @@
-//! Facade Framework's MCP server as each CLI's configuration writes it. A run's entry and a guest's are built
-//! the same way, from one [`Entry`].
+//! How each CLI takes the run's MCP server configuration.
 
 use std::path::Path;
 
@@ -30,9 +29,7 @@ pub(super) const CALL_SECONDS: u64 = 3660;
 const DESCRIPTION: &str = "Facade Framework: start, stop and list agents, send and read messages, \
                            and read or type into agent terminals.";
 
-/// Facade Framework's MCP server as an entry of a CLI's configuration: a run's, with the run's variables, or
-/// a guest's, `--guest <cli>` with `FACADE_HOME` where it is not the default. The server finds the
-/// daemon's socket from its Facade home itself.
+/// The run's MCP server and the arguments and variables its launcher receives.
 pub(super) struct Entry<'a> {
     /// The `facade-mcp` program.
     pub(super) program: &'a str,
@@ -120,25 +117,7 @@ pub(super) fn opencode_allow(permission: Value) -> Option<Map<String, Value>> {
     Some(rules)
 }
 
-/// Muse Code's entry of a guest's server, in its settings. Muse Code passes a user server none of
-/// its variables, so the entry names them by references to its own environment, which it expands:
-/// empty outside Facade Framework, and in a Facade Framework run the run's agent and Facade home, so that the entry
-/// serves the run (see [`super::guest_entry_serves_run`]). `entry`'s Facade home stands where the
-/// environment names none. Optional, as Muse Code fails a whole session over a required server
-/// that does not start.
-pub(super) fn muse_guest_entry(entry: &Entry) -> Value {
-    let home = entry
-        .env
-        .iter()
-        .find_map(|(name, home)| (name == "FACADE_HOME").then_some(home.as_str()))
-        .unwrap_or_default();
-    let env = json!({
-        "FACADE_AGENT": "${FACADE_AGENT:-}", "FACADE_HOME": format!("${{FACADE_HOME:-{home}}}"),
-    });
-    json!({ "command": entry.program, "args": entry.args, "env": env, "mode": "optional" })
-}
-
-/// Antigravity's entry: a plugin's, or a guest's in its own MCP configuration.
+/// The server entry in Antigravity's plugin.
 pub(super) fn agy_entry(entry: &Entry) -> Value {
     json!({ "command": entry.program, "args": entry.args, "env": env_object(entry) })
 }

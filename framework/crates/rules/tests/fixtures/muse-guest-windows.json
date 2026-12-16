@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "mcpServers": {
+    "facade": {
+      "command": "/opt/facade-mcp",
+      "args": [
+        "--guest",
+        "muse"
+      ],
+      "env": {
+        "FACADE_AGENT": "${FACADE_AGENT:-}",
+        "FACADE_HOME": "${FACADE_HOME:-}"
+      },
+      "mode": "optional"
+    }
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBvAHAAdAAvAGYAYQBjAGEAZABlACcAIAAnAGgAbwBvAGsAJwAgACcAcwBlAHMAcwBpAG8AbgAtAHMAdABhAHIAdAAnACAAJwAtAC0AYwBsAGkAJwAgACcAbQB1AHMAZQAnADsAIABlAHgAaQB0ACAAJABMAEEAUwBUAEUAWABJAFQAQwBPAEQARQA="
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBvAHAAdAAvAGYAYQBjAGEAZABlACcAIAAnAGgAbwBvAGsAJwAgACcAcAByAG8AbQBwAHQAJwAgACcALQAtAGMAbABpACcAIAAnAG0AdQBzAGUAJwA7ACAAZQB4AGkAdAAgACQATABBAFMAVABFAFgASQBUAEMATwBEAEUA"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBvAHAAdAAvAGYAYQBjAGEAZABlACcAIAAnAGgAbwBvAGsAJwAgACcAdAB1AHIAbgAtAGUAbgBkACcAIAAnAC0ALQBjAGwAaQAnACAAJwBtAHUAcwBlACcAOwAgAGUAeABpAHQAIAAkAEwAQQBTAFQARQBYAEkAVABDAE8ARABFAA=="
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBvAHAAdAAvAGYAYQBjAGEAZABlACcAIAAnAGgAbwBvAGsAJwAgACcAaQBkAGwAZQAnACAAJwAtAC0AYwBsAGkAJwAgACcAbQB1AHMAZQAnADsAIABlAHgAaQB0ACAAJABMAEEAUwBUAEUAWABJAFQAQwBPAEQARQA=",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBvAHAAdAAvAGYAYQBjAGEAZABlACcAIAAnAGgAbwBvAGsAJwAgACcAcwBlAHMAcwBpAG8AbgAtAGUAbgBkACcAIAAnAC0ALQBjAGwAaQAnACAAJwBtAHUAcwBlACcAOwAgAGUAeABpAHQAIAAkAEwAQQBTAFQARQBYAEkAVABDAE8ARABFAA=="
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -NoProfile -NonInteractive -EncodedCommand JgAgACcALwBvAHAAdAAvAGYAYQBjAGEAZABlACcAIAAnAGgAbwBvAGsAJwAgACcAYQBwAHAAcgBvAHYAZQAnACAAJwBtAHUAcwBlACcAOwAgAGUAeABpAHQAIAAkAEwAQQBTAFQARQBYAEkAVABDAE8ARABFAA=="
+          }
+        ]
+      }
+    ]
+  }
+}

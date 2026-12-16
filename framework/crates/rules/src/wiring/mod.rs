@@ -1,6 +1,6 @@
 //! Facade Framework's way into each CLI: what a run's CLI is given to have Facade Framework's tools and report its
 //! session, and the formats of Facade Framework's hooks. Each CLI takes them its own way, chosen by rule
-//! name. The legacy integration module also describes the entries the old commands wrote.
+//! name.
 //!
 //! A run's CLI gets `facade-mcp`, Facade Framework's MCP server, in its own configuration for the run alone,
 //! for Antigravity in a plugin in the run's private folder; with its tools approved in advance
@@ -18,7 +18,6 @@ mod copilot;
 mod devin;
 mod grok;
 pub mod hook;
-pub mod integration;
 mod muse;
 
 pub use muse::MuseEffort;
@@ -421,24 +420,9 @@ pub(crate) fn reports_sessions(cli: &str) -> bool {
     .contains(&cli)
 }
 
-/// Whether a Facade Framework run of `cli` can start Facade Framework's guest entry, the server the person's
-/// configuration names, for its own session. Muse Code's and Antigravity's runs can. Every other
-/// CLI's run has a server of its own in the guest entry's place, or its guest extension steps aside
-/// in the run's own session, so a guest entry of theirs serves only sessions that are no run's,
-/// those nested in a run included.
-pub fn runs_start_guest_entry(cli: &str) -> bool {
-    cli == "muse" || cli == "agy"
-}
-
 /// Whether Facade Framework's guest entry of `cli` can serve a Facade Framework run's own session. Muse Code can reuse
 /// the configured guest entry when it points to this installation. Antigravity's guest entry
 /// steps aside beside its plugin's server.
 pub fn guest_entry_serves_run(cli: &str) -> bool {
     cli == "muse"
-}
-
-/// Whether a guest's session of `cli` ends with the CLI's process that ran its hooks, for a CLI
-/// with no hook for a session's end: Antigravity. The session is still known by its own ID.
-pub fn session_ends_with_process(cli: &str) -> bool {
-    cli == "agy"
 }

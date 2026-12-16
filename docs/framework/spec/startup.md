@@ -274,7 +274,7 @@ title, else the first prompt (`framework/crates/rules/src/sessions/history.rs` `
   longer lists tools an earlier turn loaded, and the model says it has no `send_message`
   (`framework/crates/rules/src/wiring/copilot.rs` `tools()`).
 - **Muse Code's server is optional.** Muse Code fails a whole session over a required server that
-  does not start (`framework/crates/rules/src/wiring/servers.rs` `muse_guest_entry()`).
+  does not start (`framework/crates/rules/src/wiring/muse.rs` `muse_entry()`).
 - **Oh My Pi runs MCP in its own process and never idles it out**, so the run's relay stays alive,
   and it disables an imported Codex `facade` relay that has no credential and would join as a
   Guest (`framework/crates/rules/src/wiring/omp.rs` `settings()`).
