@@ -4,6 +4,9 @@
 //! session saved outside Facade Framework. The stand-in reads what the run was given where its CLI reads it
 //! and starts nothing when that is missing.
 
+#[path = "../support/catalog.rs"]
+mod catalog;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -943,20 +946,13 @@ fn each_cli_is_listed_under_its_name() {
         assert_eq!(rows.len(), 1, "{}: {clis}", provider.cli);
         assert_eq!(rows[0]["display_name"], provider.display_name);
     }
-    let names: Vec<&str> = PROVIDERS.iter().map(|provider| provider.cli).collect();
-    let listed: Vec<&str> = clis
+    let listed: Vec<_> = clis
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|row| row["cli"].as_str())
-        .filter(|cli| *cli != "fake")
+        .map(|row| row["cli"].as_str().unwrap())
         .collect();
-    let earlier = ["claude", "codex", "agy", "muse", "opencode", "pi"];
-    assert_eq!(
-        listed,
-        [&earlier[..], &names[..], &["copilot"]].concat(),
-        "in this order"
-    );
+    assert_eq!(listed, catalog::names(|_| true), "every CLI in rule order");
     // What a model reads of the CLIs it can start.
     home.start_named_fake("ada", &[]);
     let mut ada = McpTestClient::open_configured(&home, "a1");
@@ -970,12 +966,22 @@ fn each_cli_is_listed_under_its_name() {
     let says = start["inputSchema"]["properties"]["cli"]["description"]
         .as_str()
         .unwrap();
-    let words: Vec<&str> = says
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+    // The published examples are a subset of the catalog, in display order.
+    let examples: Vec<_> = says
+        .strip_prefix("CLI name: ")
+        .unwrap()
+        .split_once(", or ")
+        .unwrap()
+        .0
+        .split(", ")
         .collect();
-    for cli in listed {
-        assert!(words.contains(&cli), "{cli}: {says}");
-    }
+    assert_eq!(
+        listed
+            .into_iter()
+            .filter(|id| examples.contains(id))
+            .collect::<Vec<_>>(),
+        examples
+    );
 }
 
 #[test]

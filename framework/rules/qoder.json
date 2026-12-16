@@ -1,5 +1,6 @@
 {
 	"cli": "qoder",
+	"order": 100,
 	"display_name": "Qoder",
 	"program": "qoder",
 	"arguments": {

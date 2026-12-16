@@ -214,10 +214,7 @@ impl Plan {
             })
             .collect();
         // ENG-24: only the four explicit flower entries may start a CLI in this test home.
-        for name in [
-            "claude", "codex", "opencode", "pi", "agy", "muse", "devin", "grok", "kiro-cli",
-            "qoder", "omp", "copilot",
-        ] {
+        for name in facade_rules::shipping_clis() {
             clis.insert(name.into(), json!({"enabled": false}));
         }
         json!({"yolo": true, "clis": clis})

@@ -766,10 +766,7 @@ fn run_two_sites(guarded: Option<usize>) -> (Value, [TestHome; 2]) {
         "env": {"FAKECLI_FLOWER": "1", "FAKECLI_STATUS": "1",
             "FAKECLI_FLOWER_ORDERED": "1", "FAKECLI_TURN_MS": "150"}});
     let mut settings = serde_json::Map::new();
-    for name in [
-        "claude", "codex", "opencode", "pi", "agy", "muse", "devin", "grok", "kiro-cli", "qoder",
-        "omp", "copilot",
-    ] {
+    for name in facade_rules::shipping_clis() {
         settings.insert(name.into(), json!({"enabled": false}));
     }
     for cli in ["claude", "codex", "opencode", "pi"] {

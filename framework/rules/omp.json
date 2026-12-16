@@ -1,5 +1,6 @@
 {
 	"cli": "omp",
+	"order": 110,
 	"display_name": "Oh My Pi",
 	"program": "omp",
 	"launch": { "args": ["--allow-home"] },

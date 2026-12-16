@@ -1038,7 +1038,7 @@ impl Reader<'_> {
     /// `icon`: a built-in's ID or a robot's name. A wrong one is reported with the allowed
     /// icons, never with what was written (SET-7, SEC-45, SET-5, SET-9, SET-13, SET-17).
     fn icon(&mut self, written: Option<&Node>) -> Option<String> {
-        let allowed: Vec<&str> = FILES.iter().map(|(cli, _)| *cli).chain(ROBOTS).collect();
+        let allowed: Vec<&str> = crate::shipping_clis().chain(ROBOTS).collect();
         let written = written?;
         if let Json::String(icon) = &written.json
             && allowed.contains(&icon.as_str())
@@ -1418,22 +1418,11 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(
-            rows[..11],
-            [
-                ("claude", "clis.claude", "claude", true, true),
-                ("codex", "clis.codex", "codex", true, true),
-                ("agy", "clis.agy", "agy", true, true),
-                ("muse", "clis.muse", "muse", true, true),
-                ("opencode", "clis.opencode", "opencode", true, true),
-                ("pi", "clis.pi", "pi", false, true),
-                ("devin", "clis.devin", "devin", true, true),
-                ("grok", "clis.grok", "grok", true, true),
-                ("kiro-cli", "clis.kiro-cli", "kiro-cli", true, true),
-                ("qoder", "clis.qoder", "qoder", true, true),
-                ("omp", "clis.omp", "omp", true, true),
-            ]
-        );
+        for (row, rule) in rows[..built_ins].iter().zip(rules().unwrap()) {
+            let id = rule.cli.as_str();
+            let setting = format!("clis.{id}");
+            assert_eq!(*row, (id, setting.as_str(), id, id != "pi", true));
+        }
         assert_eq!(
             rows[built_ins..],
             [
@@ -1589,6 +1578,10 @@ mod tests {
         assert!(problems("agy2", program).is_empty());
     }
 
+    fn built_in_names() -> String {
+        crate::catalog::names(|rule| rule["test_only"] != true).join(", ")
+    }
+
     /// An entry's type: a built-in's is its own, which type may repeat but not change; an added one
     /// names a built-in or custom, and custom needs a command. A wrong type is said by the types it
     /// can be and the value it holds.
@@ -1602,7 +1595,7 @@ mod tests {
             .filter(|entry| !entry.problems.is_empty())
             .map(|entry| (entry.name.as_str(), &entry.problems[..]))
             .collect();
-        let types = "claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp, copilot, custom";
+        let types = format!("{}, custom", built_in_names());
         assert_eq!(
             said,
             [
@@ -1817,15 +1810,7 @@ mod tests {
     #[test]
     fn an_icon_is_a_built_in_s_or_a_robot() {
         let clis = r#"{"codex": {"icon": "facade-sky"}, "claude": {"icon": "claude"}, "pi": {"icon": "facade-cyan"}, "muse": {"icon": 7}, "mine": {"type": "custom", "command": "mine", "icon": "codex"}, "other": {"type": "codex"}, "tool": {"type": "custom", "command": "tool"}}"#;
-        let icons = [
-            &[
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
-                "qoder", "omp", "copilot",
-            ][..],
-            &ROBOTS,
-        ]
-        .concat()
-        .join(", ");
+        let icons = format!("{}, {}", built_in_names(), ROBOTS.join(", "));
         let rows: Vec<(String, Vec<String>)> = [
             "claude", "codex", "agy", "muse", "pi", "mine", "other", "tool",
         ]

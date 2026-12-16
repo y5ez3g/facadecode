@@ -453,11 +453,16 @@ fn commands_resolve_agent_ids_numbers_and_names() {
 /// outside the test stops the test.
 #[test]
 fn no_real_cli_can_start_in_a_test() {
-    const CLIS: &str = "claude codex agy muse opencode pi devin agent kiro-cli qoder omp";
+    // Check the IDs before using them as shell words. Include the retired command (START-35).
+    facade_rules::rules().expect("valid CLI names");
+    let clis = facade_rules::shipping_clis()
+        .chain(["agent"])
+        .collect::<Vec<_>>()
+        .join(" ");
     let home = TestHome::new("isolation");
     for path in [home.test_path(), home.path_with_test_programs()] {
         for folder in path.split(PATH_SEPARATOR) {
-            for cli in CLIS.split(' ') {
+            for cli in clis.split(' ') {
                 // Windows finds a program by its name with an extension of PATHEXT, too.
                 for program in [cli.to_string(), format!("{cli}.exe"), format!("{cli}.cmd")] {
                     assert!(
@@ -528,7 +533,7 @@ fn no_real_cli_can_start_in_a_test() {
         vec![
             "-c".to_string(),
             format!(
-                "for cli in {CLIS}; do command -v \"$cli\"; done > {name}-found.txt; env > \
+                "for cli in {clis}; do command -v \"$cli\"; done > {name}-found.txt; env > \
                  {name}-env.tmp; mv {name}-env.tmp {name}-env.txt; sleep 60"
             ),
         ]
@@ -540,7 +545,7 @@ fn no_real_cli_can_start_in_a_test() {
             "/s".to_string(),
             "/c".to_string(),
             format!(
-                "(for %c in ({CLIS}) do @where %c 2>nul) > {name}-found.txt & set > \
+                "(for %c in ({clis}) do @where %c 2>nul) > {name}-found.txt & set > \
                  {name}-env.tmp & move /y {name}-env.tmp {name}-env.txt >nul & ping -n 61 \
                  127.0.0.1 >nul"
             ),

@@ -1,5 +1,6 @@
 {
 	"cli": "grok",
+	"order": 80,
 	"display_name": "Grok Build",
 	"program": "grok",
 	"launch": { "unattended_args": ["--no-auto-update"], "env": { "GROK_PROMPT_SUGGESTIONS": "0" } },

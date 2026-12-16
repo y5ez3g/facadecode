@@ -1,5 +1,6 @@
 {
 	"cli": "agy",
+	"order": 30,
 	"display_name": "Antigravity",
 	"program": "agy",
 	"launch": { "agent_env": { "AGY_CLI_DISABLE_AUTO_UPDATE": "true" } },

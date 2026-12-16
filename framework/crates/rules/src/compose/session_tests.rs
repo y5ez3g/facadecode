@@ -1245,15 +1245,16 @@ fn a_resume_leaves_out_the_start_prompt_the_saved_words_hold() {
     use crate::args::PromptWords;
     let prompt = "Fix the bug";
     let session = "96da4482-2bae-4a45-b193-a5664c19826b";
-    for rule in crate::rules()
-        .unwrap()
-        .iter()
-        .filter(|rule| rule.cli != "fake")
-    {
-        let given = match rule.session.prompt.words {
-            PromptWords::All => words(&[prompt]),
-            PromptWords::AfterEnd => words(&["--", prompt]),
-            PromptWords::None => words(&[rule.session.prompt.options[0].as_str(), prompt]),
+    for rule in crate::rules().unwrap() {
+        if rule.session.resume.is_none() {
+            continue;
+        }
+        let input = &rule.session.prompt;
+        let given = match (input.words, input.options.first()) {
+            (PromptWords::All, _) => words(&[prompt]),
+            (PromptWords::AfterEnd, _) => words(&["--", prompt]),
+            (PromptWords::None, Some(option)) => words(&[option, prompt]),
+            (PromptWords::None, None) => continue,
         };
         let start = start_managed_launch_command(
             rule,

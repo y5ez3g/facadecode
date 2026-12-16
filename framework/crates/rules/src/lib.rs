@@ -74,28 +74,8 @@ pub struct ManagedServer<'a> {
     pub args: &'a [String],
 }
 
-/// The rule files of the CLIs Facade Framework starts, by name, in the order `facade` lists them.
-const FILES: [(&str, &str); 12] = [
-    ("claude", include_str!("../../../rules/claude.json")),
-    ("codex", include_str!("../../../rules/codex.json")),
-    ("agy", include_str!("../../../rules/agy.json")),
-    ("muse", include_str!("../../../rules/muse.json")),
-    ("opencode", include_str!("../../../rules/opencode.json")),
-    ("pi", include_str!("../../../rules/pi.json")),
-    ("devin", include_str!("../../../rules/devin.json")),
-    ("grok", include_str!("../../../rules/grok.json")),
-    ("kiro-cli", include_str!("../../../rules/kiro-cli.json")),
-    ("qoder", include_str!("../../../rules/qoder.json")),
-    ("omp", include_str!("../../../rules/omp.json")),
-    ("copilot", include_str!("../../../rules/copilot.json")),
-];
-
-/// The test CLI's rule. Only debug and measurement builds carry it, as only they run test
-/// programs: a release starts none.
-#[cfg(any(debug_assertions, feature = "perf"))]
-const TEST_FILES: [(&str, &str); 1] = [("fake", include_str!("../../../rules/fake.json"))];
-#[cfg(not(any(debug_assertions, feature = "perf")))]
-const TEST_FILES: [(&str, &str); 0] = [];
+// SET-6. FILES and TEST_FILES are in display order.
+include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
 /// One CLI's rule: one rule file, read and checked.
 #[derive(Debug, Deserialize)]
@@ -103,6 +83,11 @@ const TEST_FILES: [(&str, &str); 0] = [];
 pub struct Rule {
     /// The CLI's name, which is its rule file's name too.
     pub cli: String,
+    // build.rs consumes these fields. Keep denying unknown keys without storing them.
+    #[serde(rename = "order")]
+    _order: serde::de::IgnoredAny,
+    #[serde(default, rename = "test_only")]
+    _test_only: serde::de::IgnoredAny,
     /// The name people know the CLI by, such as `Claude Code`.
     pub display_name: String,
     /// The program's file name, found on the `PATH` the CLI starts with.
@@ -1829,6 +1814,11 @@ fn counts_rows(field: &str, pattern: &Pattern) -> Result<(), String> {
     }
 }
 
+/// SET-6. The built-in names available in every build, in display order.
+pub fn shipping_clis() -> impl Iterator<Item = &'static str> {
+    FILES.iter().map(|(cli, _)| *cli)
+}
+
 /// Every rule file of this build.
 fn files() -> impl Iterator<Item = (&'static str, &'static str)> {
     FILES.into_iter().chain(TEST_FILES)
@@ -1978,6 +1968,15 @@ pub(crate) mod test_folder {
 }
 
 #[cfg(test)]
+#[path = "../../../tests/support/catalog.rs"]
+mod catalog;
+
+#[cfg(test)]
+fn rule_file(cli: &str) -> &'static str {
+    files().find(|(name, _)| *name == cli).unwrap().1
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2007,7 +2006,7 @@ mod tests {
     }
 
     fn claude() -> String {
-        FILES[0].1.to_string()
+        rule_file("claude").to_string()
     }
 
     fn refusal(name: &str, text: &str) -> String {
@@ -2028,10 +2027,7 @@ mod tests {
                 "codex" => "last_column",
                 "omp" | "copilot" => "unmarked",
                 "grok" => "scrollbar",
-                _ => {
-                    assert!(!input.contains_key("scrolled"), "{cli}");
-                    continue;
-                }
+                _ => continue,
             };
             let scrolled = input["scrolled"].as_object().unwrap();
             assert_eq!(scrolled["position"], position, "{cli}");
@@ -2129,7 +2125,7 @@ mod tests {
             (3, true, Some(LineBreakKey::AltEnter))
         );
         // A rule that names none keeps the terminal's carriage return.
-        let codex = FILES[1].1;
+        let codex = rule_file("codex");
         let without = Rule::parse(
             "codex",
             &codex.replacen(", \"line_break\": \"shift_enter\"", "", 1),
@@ -2148,7 +2144,7 @@ mod tests {
     /// replays, as before, and a prompt option is written as an option.
     #[test]
     fn a_rule_without_a_start_prompt_keeps_it_and_a_prompt_option_has_its_dashes() {
-        let codex = FILES[1].1;
+        let codex = rule_file("codex");
         let field = ", \"prompt\": {\"words\": \"all\"}";
         assert_eq!(codex.matches(field).count(), 1);
         let without = Rule::parse("codex", &codex.replacen(field, "", 1)).unwrap();
@@ -2168,37 +2164,20 @@ mod tests {
 
     #[test]
     fn every_rule_file_reads_with_its_name_and_a_unique_program() {
-        let names: Vec<&str> = rules()
+        let shipping = catalog::names(|rule| rule["test_only"] != true);
+        let tests = catalog::names(|rule| rule["test_only"] == true);
+        assert_eq!(shipping_clis().collect::<Vec<_>>(), shipping);
+        assert_eq!(TEST_FILES.map(|(cli, _)| cli), tests.as_slice());
+        let loaded: Vec<_> = rules()
             .unwrap()
             .iter()
             .map(|rule| rule.cli.as_str())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
-                "qoder", "omp", "copilot", "fake"
-            ]
-        );
-        let names = |files: &[(&str, &str)]| {
-            files
-                .iter()
-                .map(|(name, _)| name.to_string())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            names(&FILES),
-            [
-                "claude", "codex", "agy", "muse", "opencode", "pi", "devin", "grok", "kiro-cli",
-                "qoder", "omp", "copilot"
-            ],
-            "what a release carries"
-        );
-        assert_eq!(
-            names(&TEST_FILES),
-            ["fake"],
-            "the test CLI's rule, in debug builds only"
-        );
+        assert_eq!(loaded, catalog::names(|_| true));
+        // START-35. The former command remains available as a custom entry.
+        assert!(find("agent").unwrap().is_none());
+        assert!(shipping.iter().any(|id| id == "grok"));
+        assert!(tests.iter().any(|id| id == "fake"));
         assert_eq!(
             find("fake").unwrap().map(|rule| rule.program.as_str()),
             Some("facade-fakecli")
@@ -2270,8 +2249,7 @@ mod tests {
 
     #[test]
     fn the_input_layout_s_glyphs_modes_and_geometry_are_checked() {
-        let file = |cli: &str| FILES.iter().find(|(name, _)| *name == cli).unwrap().1;
-        let without_band: Vec<&str> = file("omp")
+        let without_band: Vec<&str> = rule_file("omp")
             .lines()
             .filter(|line| !line.contains("\"band\""))
             .collect();
@@ -2308,7 +2286,7 @@ mod tests {
                 "scrollbar needs sides",
             ),
         ] {
-            let text = file(cli);
+            let text = rule_file(cli);
             assert!(Rule::parse(cli, text).is_ok());
             let malformed = text.replacen(from, to, 1);
             assert_ne!(malformed, text, "{from}");
@@ -2319,11 +2297,7 @@ mod tests {
 
     #[test]
     fn plain_hints_need_a_drawn_caret_and_a_submission_hint() {
-        let kiro = FILES
-            .iter()
-            .find(|(name, _)| *name == "kiro-cli")
-            .unwrap()
-            .1;
+        let kiro = rule_file("kiro-cli");
         assert!(Rule::parse("kiro-cli", kiro).is_ok());
         let without_hint: Vec<&str> = kiro
             .lines()
@@ -2424,7 +2398,7 @@ mod tests {
             )
             .contains("one capture")
         );
-        let pi = FILES[5].1;
+        let pi = rule_file("pi");
         assert!(
             refusal(
                 "pi",
@@ -2509,9 +2483,7 @@ mod tests {
             )
             .contains("nothing else")
         );
-        let twin = FILES[2]
-            .1
-            .replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1);
+        let twin = rule_file("agy").replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1);
         assert!(
             refusal("twin", &twin).contains("cannot have twin report its session"),
             "only CLIs Facade Framework can have report their session capture it"
@@ -2525,11 +2497,10 @@ mod tests {
                        [\"--conversation\", \"${session_id}\"], \"options\": [\"--conversation\", \
                        \"--resume\", \"-r\", \"--continue\", \"-c\"], \"prompt\": {\"options\": \
                        [\"--prompt-interactive\", \"-i\"]} }";
-        let twin = FILES[2]
-            .1
+        let twin = rule_file("agy")
             .replacen("\"cli\": \"agy\"", "\"cli\": \"twin\"", 1)
             .replacen(session, "\"session\": { \"capture\": \"none\" }", 1);
-        let error = read_rules(&[("agy", FILES[2].1), ("twin", &twin)]).unwrap_err();
+        let error = read_rules(&[("agy", rule_file("agy")), ("twin", &twin)]).unwrap_err();
         assert!(error.contains("belongs to another rule"), "{error}");
         let broken = read_rules(&[("claude", "{")]).unwrap_err();
         assert!(

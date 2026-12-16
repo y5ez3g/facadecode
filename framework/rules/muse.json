@@ -1,5 +1,6 @@
 {
 	"cli": "muse",
+	"order": 40,
 	"display_name": "Muse Code",
 	"program": "muse",
 	"launch": { "agent_env": { "MUSE_NO_AUTO_UPDATE": "1", "MUSE_LAUNCHER_INSTALL": "0" } },

@@ -1,5 +1,6 @@
 {
 	"cli": "pi",
+	"order": 60,
 	"display_name": "Pi",
 	"program": "pi",
 	"launch": { "agent_env": { "PI_SKIP_VERSION_CHECK": "1" } },

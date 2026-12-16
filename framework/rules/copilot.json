@@ -1,5 +1,6 @@
 {
 	"cli": "copilot",
+	"order": 120,
 	"display_name": "GitHub Copilot CLI",
 	"program": "copilot",
 	"launch": { "agent_env": { "COPILOT_AUTO_UPDATE": "false" } },

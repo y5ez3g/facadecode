@@ -30,9 +30,9 @@ flowchart LR
 
 ### What it owns
 
-- The rule files `framework/rules/<cli>.json`, built into the program with `include_str!` and read once,
-  on first use, into a `LazyLock`. `fake.json`, the test CLI's rule, is built into debug builds
-  only.
+- `crates/rules/build.rs` reads `framework/rules/<cli>.json` in the source tree and generates the
+  `FILES` and `TEST_FILES` lists in display order (SET-6). The program embeds those files with
+  `include_str!` and parses them once on first use. Only debug and measurement builds include test rules.
 - What each CLI's own files look like where Facade Framework reads or writes them: its MCP settings,
   hook settings, plugin and extension files.
 - The variables in which each CLI names its session or marks its runs.
@@ -139,6 +139,8 @@ Rust regular expressions.
 | Key | Says |
 |---|---|
 | `cli`, `display_name`, `program` | the name (same as the file), the name people know, the program on `PATH` |
+| `order` | a unique non-negative integer giving the CLI's position in lists, lowest first |
+| `test_only` | include the rule only in debug and measurement builds, after the shipping rules |
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
 | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
@@ -184,8 +186,8 @@ Framework cannot know, so the start is refused before the CLI runs, naming the o
 wrote it (LIFE-48). During a running session, the native shared hook can replace the launch ID
 with an attributed `SessionStart` ID; launch validation remains unchanged.
 
-**Adding a CLI.** Write `framework/rules/<cli>.json` and add it to `FILES` in `lib.rs`; its place there
-is its place in `facade`'s lists. With a rule file alone, Facade Framework starts the CLI and reads its
+**Adding a CLI.** Write `framework/rules/<cli>.json` with a matching `cli` and a free `order`.
+The build discovers the file automatically. With a rule file alone, Facade Framework starts the CLI and reads its
 screen, but gives it no tools and cannot resume it: its `session.capture` must be `none`. To give
 it Facade Framework's tools, have it report its session or answer hooks, add its case in wiring. The entry
 points are `wire_managed` and `reports_sessions` in `wiring/mod.rs`, its builder and `unwire` in
@@ -199,6 +201,8 @@ read every rule file, so a release never carries one that fails its checks.
 
 **daemon**
 - `find(name) -> Result<Option<&'static Rule>, String>`, `rules()`: the rule a CLI name selects.
+- `shipping_clis()` lists the built-in IDs in display order, excluding test rules. Settings use these IDs
+  for icons. Test fixtures use them to disable all shipping CLIs or substitute test programs.
 - `Rule`: the rule file as typed fields; `Rule::resume_args`, `Rule::remove_wiring_environment`.
   `Rule::check_managed_options` refuses a start's words, or the saved words a resume replays,
   that hold an option of the rule's `arguments.standalone`.

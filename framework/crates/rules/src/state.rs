@@ -419,7 +419,7 @@ mod tests {
     use facade_screen::Screen;
 
     use super::*;
-    use crate::{FILES, find};
+    use crate::{find, rule_file};
 
     fn view(cols: u16, rows: u16, output: &str) -> ScreenView {
         let mut screen = Screen::new(cols, rows, 100);
@@ -433,13 +433,13 @@ mod tests {
 
     #[test]
     fn a_rule_reads_state_only_around_the_input_its_mechanism_names() {
-        let codex = FILES[1].1;
+        let codex = rule_file("codex");
         let codex_rule: serde_json::Value = serde_json::from_str(codex).unwrap();
-        let mut framed: serde_json::Value = serde_json::from_str(FILES[0].1).unwrap();
+        let mut framed: serde_json::Value = serde_json::from_str(rule_file("claude")).unwrap();
         framed["status"] = codex_rule["status"].clone();
         let error = |cli: &str, file: &str| Rule::parse(cli, file).unwrap_err();
         assert!(error("claude", &framed.to_string()).contains("above an input prompt"));
-        let swapped = FILES[3].1.replace(
+        let swapped = rule_file("muse").replace(
             "\"mechanism\": \"frame_transcript\"",
             "\"mechanism\": \"background_correction\"",
         );

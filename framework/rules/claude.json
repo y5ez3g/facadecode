@@ -1,5 +1,6 @@
 {
 	"cli": "claude",
+	"order": 10,
 	"display_name": "Claude Code",
 	"program": "claude",
 	"launch": { "agent_env": { "DISABLE_AUTOUPDATER": "1" } },

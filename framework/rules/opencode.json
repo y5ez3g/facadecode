@@ -1,5 +1,6 @@
 {
 	"cli": "opencode",
+	"order": 50,
 	"display_name": "OpenCode",
 	"program": "opencode",
 	"launch": { "args": ["--standalone"], "agent_env": { "OPENCODE_DISABLE_AUTOUPDATE": "1" } },

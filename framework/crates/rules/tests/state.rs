@@ -3,6 +3,8 @@
 //! the screen; it expects `working`, `idle`, `blocked:<kind>`, `error:<the CLI's words>`, or `none`
 //! where the screen is no evidence.
 
+#[path = "../../../tests/support/catalog.rs"]
+mod catalog;
 mod recorded;
 
 use facade_rules::{ScreenState, StateRule, find, read_state, rules};
@@ -398,10 +400,15 @@ fn clis_with_screen_based_state_read_their_screens() {
         })
         .map(|rule| rule.cli.as_str())
         .collect();
-    assert_eq!(
-        reading,
-        [
-            "codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder"
-        ]
-    );
+    let expected = catalog::names(|rule| {
+        rule["status"]["mechanism"]
+            .as_str()
+            .is_some_and(|kind| kind != "background_report")
+    });
+    assert_eq!(reading, expected);
+    for cli in [
+        "codex", "muse", "opencode", "devin", "grok", "kiro-cli", "qoder",
+    ] {
+        assert!(reading.contains(&cli), "{cli} must still read its screen");
+    }
 }

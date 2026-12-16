@@ -2,6 +2,9 @@
 //! envelope, and its own start and end. And how each CLI Facade Framework starts is given the tools, and
 //! whether it can use them.
 
+#[path = "../support/catalog.rs"]
+mod catalog;
+
 use std::io::Write;
 use std::process::Stdio;
 use std::time::Instant;
@@ -3223,12 +3226,15 @@ fn each_tool_responds_as_recorded(through: Through) {
         "start_agent",
         json!({ "name": "other", "cli": "fake", "window": "terminal" }),
     );
+    let names = catalog::names(|_| true).join(", ");
+    golden.placeholders.push((names, "<configured CLIs>"));
     golden.call(
         &mut ada,
         "start_agent of a CLI that is not configured",
         "start_agent",
         json!({ "name": "other", "cli": "nope", "folder": cwd }),
     );
+    golden.placeholders.pop();
 
     let sent = golden.call(
         &mut ada,

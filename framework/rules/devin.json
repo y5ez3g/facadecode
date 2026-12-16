@@ -1,5 +1,6 @@
 {
 	"cli": "devin",
+	"order": 70,
 	"display_name": "Devin",
 	"program": "devin",
 	"launch": { "args": ["--process-model", "in-process"] },

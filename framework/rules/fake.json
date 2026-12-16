@@ -1,5 +1,7 @@
 {
 	"cli": "fake",
+	"order": 130,
+	"test_only": true,
 	"display_name": "Fake CLI",
 	"program": "facade-fakecli",
 	"arguments": {"reserved": ["--resume", "--model", "--effort", "--mcp-config"], "required": ["--model", "--effort", "--mcp-config"]},

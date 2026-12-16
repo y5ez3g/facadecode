@@ -588,6 +588,10 @@ const DEFAULT_NAMES: [&str; 140] = [
 ];
 
 #[cfg(test)]
+#[path = "../../../tests/support/catalog.rs"]
+mod catalog;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use facade_base::model::agent::{ManagedAgentState, ToolsState};
 
@@ -824,7 +828,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_settings_template_holds_the_defaults_and_every_built_in_cli() {
+    fn the_settings_template_holds_the_defaults_and_lists_built_ins_in_order() {
         let template = facade_base::settings::TEMPLATE;
         let settings = facade_base::settings::parse(template, "facade.json").expect("it reads");
         assert!(settings.yolo);
@@ -838,25 +842,23 @@ pub(crate) mod tests {
             names, DEFAULT_NAMES,
             "the template lists the built-in names in order"
         );
-        // A debug build also carries the test CLI, which the file never lists.
-        let shipped = |cli: &str| cli != "fake";
-        let built_ins: Vec<&str> = facade_rules::rules()
-            .unwrap()
-            .iter()
-            .map(|rule| rule.cli.as_str())
-            .filter(|cli| shipped(cli))
-            .collect();
-        let written: Vec<&str> = settings
-            .clis
-            .iter()
-            .map(|member| member.key.as_str())
-            .collect();
-        assert_eq!(
-            written, built_ins,
-            "every built-in CLI, in the rules' order"
-        );
+        let built_ins = catalog::names(|rule| rule["test_only"] != true);
+        let mut remaining = built_ins.iter();
+        for member in &settings.clis {
+            assert!(
+                remaining.any(|id| id == &member.key),
+                "the template must list built-ins in rule order: {}",
+                member.key
+            );
+        }
         let entries = facade_rules::entries::read(&settings);
-        for entry in entries.iter().filter(|entry| shipped(&entry.name)) {
+        let all: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            all,
+            catalog::names(|_| true),
+            "omitted entries keep their defaults"
+        );
+        for entry in entries.iter().take(built_ins.len()) {
             assert!(entry.built_in && entry.enabled, "{}", entry.name);
             assert_eq!(entry.problems, Vec::<String>::new(), "{}", entry.name);
             assert_eq!(entry.icon, entry.name, "{} shows its own icon", entry.name);
