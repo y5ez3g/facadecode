@@ -532,7 +532,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:433",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -542,7 +542,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:335",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -552,7 +552,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:433",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -562,7 +562,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
-        "extension/vscode/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:335",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -572,7 +572,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
-        "extension/vscode/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:335",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -582,7 +582,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:335"
       ]
     },
     {
@@ -591,7 +591,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:24",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:433"
       ]
     },
     {
@@ -600,7 +600,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:80",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:433"
       ]
     },
     {
@@ -610,7 +610,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:254",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:335"
       ],
       "test": {
         "runner": "extension-editor",
@@ -627,7 +627,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:1846",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:335"
       ],
       "test": {
         "runner": "extension-editor",
@@ -644,7 +644,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:500",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:335"
       ],
       "test": {
         "runner": "extension-editor",
@@ -660,7 +660,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:324",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:709"
       ]
     },
     {
@@ -670,7 +670,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:335"
       ],
       "test": {
         "runner": "extension-editor",
@@ -732,7 +732,7 @@
       "assertion": "Accept an MCP send into the inbox while the recipient holds a draft. Verify a linked background failure notice, zero input and submissions, and withdrawal before the draft is cleared. Verify the same protection for unrecognized input.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/integration/mcp.it.ts:485"
+        "extension/vscode/src/test/integration/mcp.it.ts:522"
       ],
       "test": {
         "runner": "extension-editor",
