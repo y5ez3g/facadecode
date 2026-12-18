@@ -286,6 +286,37 @@ flowchart TD
     search and sign-in notices, which can stand above wrapped footers. A specific wait kind from
     the CLI or its rules takes priority. The list cannot authorize typing, choose a response
     or send a key.
+60. **MSG-60** Read the person's line in each complete frame that no synchronized update may still
+    change, from the box a message stored, else from one learned as MSG-61 says. Find the box as a
+    message's (MSG-29). Where that finds none, as
+    where the box's first row is off the screen, and the row below the box shows text, read from the
+    row under a row like the one above the box, or from the screen's top, down to the cursor's row,
+    while the cursor shows and the row under it is like the one below the box; unless the first row
+    read starts like the box's first row, the line begins with `…`. Leave out the box's left text
+    and edges, text drawn dim and, unless the cursor shows in the box past its left text, text in
+    color. A row the terminal wrapped goes on from the next row's first column, with the spaces
+    where it wrapped. Below the first row, leave out spaces and the box's edges up to the column
+    where the first row's text starts, and nothing where other text comes first. Where the first
+    row read does not start like the box's first row, leave out instead the spaces and the box's
+    edges that start each row. Join a row whose
+    text, dim text left out, reaches the box's right edge, or the screen's last column where the
+    box has none, to the next with nothing between them, and other rows with a space. Count
+    characters as Unicode code points. Follow the box while its start shows. Where it shows more
+    than 256, keep its first 256 and end the line with `…`, which does not count among them. Once
+    its start is off the screen, keep what it showed last with its start, at most those 256, and
+    end the line with `…`; start over only where the box shows its start with 256 or fewer, or
+    empties. A frame that shows no box leaves what the box showed last as it was.
+61. **MSG-61** Until a message stores the box, learn it once from the person's typing. Keep the
+    complete frame on the screen as the first key of the person's own in a line goes on, and
+    compare later frames with it until one shows the box, the line ends or four seconds pass; an
+    Enter that answers a question or a menu ends the comparison. Where the later frame shows the
+    cursor, the box is the cursor's row once the two frames show it differently, and a frame that
+    shows that row alike teaches nothing; where the cursor is hidden, the box is the only row the
+    two frames show differently. Either way the row is below the screen's top row. Its left
+    text is what both frames show alike at the row's start, up to where the earlier frame's cursor
+    stood if it showed on that row; it holds a character other than a space and no letter or digit,
+    as a prompt and the box's edges do. In the earlier frame only edges, faint or colored cells
+    follow it, and in the later one text does. A stored box takes the learned one's place.
 
 ### Ways to send
 

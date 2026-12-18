@@ -14,6 +14,7 @@ mod config_dirs;
 mod dialogs;
 mod formats;
 mod input;
+pub mod input_box;
 mod sessions;
 mod state;
 mod wiring;

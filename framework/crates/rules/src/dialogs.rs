@@ -5,8 +5,9 @@ use serde::{Deserialize, Deserializer};
 
 use crate::Rule;
 
-/// The bottom of the screen: this many rows with text, the last the lowest. A dialog's key hint and
-/// a search or sign-in notice count in them (MSG-59).
+/// The bottom of the screen: this many rows, the last with text the lowest. The row below a stored
+/// box stands in it (MSG-33), and so does a dialog's key hint or a search or sign-in notice, which
+/// count only rows with text (MSG-59).
 pub(crate) const BOTTOM_ROWS: usize = 6;
 
 /// The keyboard instructions and notices that show a CLI's dialogs: case-insensitive regular

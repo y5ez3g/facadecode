@@ -8,7 +8,7 @@ and how Facade Framework's tools and hooks enter it. The daemon and `facade` ask
 `facade-rules`, folder `framework/crates/rules/`, rule
 files in `framework/rules/`. It is a library; it starts no program.
 
-This page covers the layer and five of its children. The input child, the largest, has its own page:
+This page covers the layer and six of its children. The input child, the largest, has its own page:
 [rules: input](rules-input.md).
 
 ```mermaid
@@ -20,6 +20,7 @@ flowchart LR
     L --> SE["sessions"]
     L --> I["input"]
     I --> B["dialogs"]
+    L --> IB["input_box"]
     L --> ST["state"]
     CL --> D["daemon: launch, resume"]
     W --> D
@@ -72,6 +73,7 @@ It never does these:
 | `command_line` | The rule's `yolo` and `choices` sections, `${session_id}` and the `clis` entries of `facade.json` | [command_line](#command_line) |
 | `dialogs` | Each CLI's keyboard instructions that identify a menu or question | [dialogs](#dialogs) |
 | `input` | Reading the input box, telling a message's own draft, judging a probe | [rules: input](rules-input.md) |
+| `input_box` | Finding the message input by the box that the message symbol showed, and what it holds | [input_box](#input_box) |
 | `state` | Reading a CLI's state from its screen or a report's words | [state](#state) |
 | `sessions` | The run's session file, session variables and saved-session history | [sessions](#sessions) |
 | `wiring` | Each CLI's entry points: MCP server, tool approval, session reporting, hooks and plugins | [wiring](#wiring) |
@@ -85,7 +87,8 @@ command line together. The children never use each other. They may use the layer
 - `lib.rs`: `Rule` and the type of each section, `parse` and the checks. Each section checks
   itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `EditorComposer`, `StatusGlyph`, and the state mechanisms
   that read the screen). `Rule` returns the first problem and names the file. Also `find`, `rules`,
-  the MCP keys, `console_typing` and `key_records_typing`. Every child's public items are re-exported at the crate
+  the MCP keys, `console_typing` and `key_records_typing`. The input box reader has its own public module. Every
+  other child's public items are re-exported at the crate
   root.
 - `wrappers.rs`: `direct_command`, and the two wrappers it reads: Pi's `pi.cmd`, whole as Pi's
   installer writes it, starts its `pi-launcher.js` with the installer's own Node or a Node program
@@ -372,6 +375,74 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
   precedence. The patterns cannot choose a response or authorize a write.
 - [Recordings](../../../framework/crates/rules/tests/dialogs/) include both dialogs and ordinary screens.
   See [Adding a dialog](../../../CONTRIBUTING.md#adding-a-dialog).
+
+### input_box
+
+The [input box reader](../../../framework/crates/rules/src/input_box.rs) finds the message input by what the
+message symbol showed of it when it first appeared, and reads what the input holds (MSG-29, MSG-33, MSG-35). It reads
+screens only. The daemon still uses the [input reader](rules-input.md).
+
+- `new_symbol` compares the frame just before a write with a later frame and returns the row and cell index of the new
+  symbol, or `None` if it finds none. It skips rows whose text appeared anywhere in the earlier frame because output can
+  scroll. It prefers a symbol immediately before the visible cursor unless the visible cursor already followed a symbol
+  at the same row and column. Otherwise, it scans from bottom to top and from right to left, skipping symbols that could
+  be old. A symbol at the same position may be the old one unless the text to its right contained a letter or digit
+  before and contains none now. This can happen when a symbol replaces a hint or the box moves to the row of an earlier
+  message. At different positions, two symbols can match if the text to their right contains a letter or digit in each
+  frame and passes the same comparison that `Shape::find` uses for rows.
+- `Shape::learn` keeps three texts from the frame that shows the symbol: the row's text before the symbol (the left
+  text) and the rows right above and right below it.
+- `Shape::find` returns the box in a later frame. Its first row is the lowest row that starts with the left text
+  under a row at least half like the stored row above, and whose nearest row under it at least half like the stored
+  row below is one of the screen's six bottom rows, the last with text the lowest. That row is the box's row below; a
+  footer further down is not in the box. Two rows are that alike when twice the longest common subsequence of their characters that
+  are not spaces is at least half their summed lengths. The rows between can hold a draft of several lines. When every
+  row of the box starts with the same nonblank prefix, a blank line in the text can look like an edge. `Shape::find`
+  checks the consecutive rows with that prefix. The first row must match the stored upper edge. The last row that
+  matches the stored lower edge marks the bottom of the box. A box whose upper row has scrolled away is not found.
+- `Shape::content` reads the box. It holds text when the terminal's cursor shows in it past the end of the left text,
+  even after spaces only. Otherwise it is empty when it shows no text and holds what may be a hint when it does: with
+  the cursor right after the left text, hidden, or elsewhere. With the cursor hidden, spaces typed in the box do not
+  show.
+- `Shape::landing` places a new symbol by the stored box: outside when the box is not found or the symbol's row is
+  not one of its rows. It is in an empty box when it stands on the box's first row right after the left text, where
+  the cursor of an empty box stands, and nothing after it in the box has a letter or digit; else beside text. Marks
+  or spaces before the symbol are a draft.
+- `text_on_other_rows` checks for draft text on other rows of the box. It takes the row and column where the next
+  character would appear. It returns `false` unless the first visible character on that row is a box-drawing or block
+  character to the left of the given column. It follows that border up and down through consecutive rows with the same
+  first visible character in the same column. The first change in background color to the right of the border on the
+  starting row sets the right edge for all these rows. This excludes text in a sidebar. The function returns `true` if
+  it finds text above the starting row inside the box. Below the starting row, the last row without text marks the lower
+  edge. Text between those rows also makes the function return `true`, unless the starting row contains text at or
+  beyond the given column. A hint there can wrap onto a second row.
+- `plain_landing` determines where the symbol landed when no box is stored or the stored box cannot be found. It returns
+  `Landing::Text` if the symbol's row contains a letter or digit, if the cell immediately before the symbol exists and
+  is not blank, or if `text_on_other_rows` finds text. It also returns `Landing::Text` if the text from the cursor to
+  the end of its row before the write contained a letter or digit and now appears by itself on the row immediately below
+  the symbol. This comparison ignores spaces and border characters. The symbol may have pushed the first word of a draft
+  onto the next row. If none of these checks finds text, `plain_landing` compares rows as `Shape::find` does, even if
+  output moved the box. In this comparison, `plain_landing` also ignores braille characters (U+2800 to U+28FF). A CLI
+  can draw moving dots around an empty box and clear them on the first keystroke. The row immediately above the symbol
+  must match the row immediately above the cursor before the write. The row immediately below the symbol must match one
+  of the rows that `hint_rows` counted before the write or the first row after them. If the count is zero, only the row
+  immediately below the cursor qualifies. If the caller cannot find a previously stored box, the row immediately below
+  the symbol must also be no more than five rows above the last row with text. `plain_landing` returns `Landing::Empty`
+  if these checks pass and `Landing::Outside` otherwise.
+- `hint_rows` counts the rows below the cursor's row that may be part of a wrapped hint. It returns zero unless the
+  cursor's row contains a letter or digit at or to the right of the cursor. Starting with the next row, it counts
+  consecutive rows that contain text. A status line can look like part of the hint, so `plain_landing` allows a match on
+  any of the counted rows. The typist skips all the counted rows when checking whether the box reads empty again after a
+  draft disappears.
+- `restored` tells that a symbol taken back is gone: no symbol shows that the earlier frame did not, and the symbol's
+  row shows again what that row, or the cursor's row, showed before.
+- `Shape::cleared` tells that the message left the box: the box shows, `content` does not read text in it, and it
+  shows neither the message's symbol nor any eight consecutive visible characters of the message.
+
+A box's own edges are not its text: the left text on its first row, and on every row the spaces and the left text's
+characters that are neither letters nor digits at either end, as a right border repeats the left one. Spaces, line
+feeds and presentation selectors are not visible characters. The [tests](../../../framework/crates/rules/tests/input_box.rs)
+replay recorded boxes across wraps, folds and scrolling.
 
 ### state
 
