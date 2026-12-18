@@ -769,108 +769,6 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
     assert!(home.screen(&agent_id).contains("REPLAYED"));
 }
 
-/// Recovery narrows a running CLI's terminal by one column, then returns it to the logged size to
-/// prompt a redraw.
-// The narrower step of the redraw nudge is Unix's to check: a Windows CLI may not see it.
-#[cfg(unix)]
-#[test]
-fn the_redraw_nudge_shows_the_cli_a_narrower_terminal_and_then_its_own() {
-    let home = TestHome::new("nudge");
-    home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "inside-nudge")]);
-    let mut wire = connect(&home);
-    let agent_id = start_script(
-        &mut wire,
-        &home,
-        "sizes",
-        "trap 'stty size >> sizes' WINCH; echo READY; while :; do sleep 0.1; done",
-    );
-    assert!(wait_for_screen_text(&home, &agent_id, "READY"));
-    let old = home.kill_daemon();
-    assert!(
-        wait_until(secs(10), || home
-            .lock_record("daemon")
-            .is_some_and(|(pid, _)| pid != old && stopped(pid))),
-        "the replacement did not reach inside-nudge"
-    );
-    let replacement = home.lock_record("daemon").unwrap().0;
-    assert!(home.path.join("framework/paused-at-inside-nudge").exists());
-    assert!(wait_until(secs(10), || std::fs::read_to_string(
-        home.project.join("sizes")
-    )
-    .unwrap_or_default()
-    .contains("24 79")));
-    resume_process(replacement);
-    home.wait_for_daemon_after(old, secs(30))
-        .expect("a replacement daemon");
-    let sizes = || std::fs::read_to_string(home.project.join("sizes")).unwrap_or_default();
-    assert!(
-        wait_until(secs(5), || sizes().lines().count() >= 2),
-        "{:?}",
-        sizes()
-    );
-    assert_eq!(sizes().lines().collect::<Vec<_>>(), ["24 79", "24 80"]);
-}
-
-/// The two redraws the nudge prompts leave a recovered CLI's screen as it was: the test CLI redraws
-/// in place, as a real CLI does, so neither adds its frame to the scrollback, and the screen reads
-/// as before, its banner once.
-#[test]
-fn a_recovered_cli_s_screen_reads_as_before_after_the_nudge_s_redraws() {
-    let home = TestHome::new("nudgeframes");
-    home.start_named_fake("idle", &[]);
-    let screen = || stdout(&home.run_facade(&["screen", "idle", "--lines", "1000"]));
-    assert!(
-        wait_until(secs(10), || screen().contains("Enter to send")),
-        "{}",
-        screen()
-    );
-    let before = screen();
-    let cols = before
-        .lines()
-        .find(|line| line.starts_with('─'))
-        .map(|line| line.chars().count())
-        .expect("the input's frame");
-    let old = home.kill_daemon();
-    home.wait_for_daemon_after(old, secs(30))
-        .expect("a replacement daemon");
-    // The CLI draws its input's frame across the terminal: once one column narrower, then at its
-    // own width again. A Windows CLI may not see a narrower size it holds this briefly; the
-    // console host redraws the whole screen after a resize all the same.
-    #[cfg(unix)]
-    {
-        let logged = || {
-            let screens = std::fs::read_dir(home.path.join("framework/screens/a1"))
-                .into_iter()
-                .flatten()
-                .flatten();
-            screens
-                .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "log"))
-                .map(|entry| std::fs::read(entry.path()).unwrap_or_default())
-                .collect::<Vec<_>>()
-        };
-        let narrow = format!("\x1b[2m{}\x1b[0m", "─".repeat(cols - 1)).into_bytes();
-        assert!(
-            wait_until(secs(10), || logged()
-                .iter()
-                .any(|log| log.windows(narrow.len()).any(|bytes| bytes == narrow))),
-            "no narrower frame"
-        );
-    }
-    let own = "─".repeat(cols);
-    assert!(
-        wait_until(secs(10), || screen().lines().any(|line| line == own)),
-        "{}",
-        screen()
-    );
-    let after = screen();
-    assert_eq!(
-        after.matches("(Facade Framework test CLI)").count(),
-        1,
-        "{after}"
-    );
-    assert_eq!(after, before);
-}
-
 /// A successful `agent.type` confirms queued input. Daemon failure loses bytes still in that queue;
 /// recovery must not repeat input.
 // Input queued in a terminal is Unix's: a pseudo console's host reads all its input.
@@ -929,66 +827,49 @@ fn make_fifo(path: &std::path::Path) {
     );
 }
 
-/// If the daemon ends during its redraw nudge, the terminal stays one column narrower. Recovery
-/// must use the screen log's size and reset the terminal to it.
-// The narrower step of the redraw nudge is Unix's to check: a Windows CLI may not see it.
+/// TERM-51. A recovered agent gets its logged size back, whatever size its terminal took while no
+/// daemon read it.
 #[cfg(unix)]
 #[test]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "uses the test pause hook of debug builds"
 )]
-fn a_daemon_ending_inside_its_redraw_nudge_leaves_the_agent_s_size() {
-    let home = TestHome::new("nudgecrash");
-    let marker = start_facade_with_pause_disarmed(&home, "inside-nudge");
+fn a_recovered_agent_gets_its_logged_size_back() {
+    let home = TestHome::new("sizeback");
+    let marker = start_facade_with_pause_disarmed(&home, "after-daemon-lock");
     let mut wire = open(&home);
     let agent_id = start_script(
         &mut wire,
         &home,
         "sizes",
-        "trap 'stty size >> sizes' WINCH; echo READY; while :; do sleep 0.05; done",
+        "trap 'stty size >> sizes' WINCH; echo READY; while [ ! -e narrow ]; do sleep 0.05; done; \
+         stty cols 79; while :; do sleep 0.05; done",
     );
     assert!(wait_for_screen_text(&home, &agent_id, "READY"));
     let sizes = || std::fs::read_to_string(home.project.join("sizes")).unwrap_or_default();
-    let mut daemon = home.hello_result().unwrap()["pid"].as_i64().unwrap() as i32;
-    let mut known = vec![daemon];
-    for round in 1..=3 {
-        // The next daemon stops itself inside its nudge, with the terminal a column narrower, and
-        // is ended there.
-        std::fs::remove_file(&marker).unwrap();
-        kill_process(daemon);
-        daemon = next_started_daemon(&home, &known);
-        known.push(daemon);
-        assert!(
-            wait_until(secs(30), || stopped(daemon)),
-            "attempt {round}: the daemon did not stop inside its nudge"
-        );
-        assert!(
-            wait_until(secs(10), || sizes()
-                .lines()
-                .filter(|line| *line == "24 79")
-                .count()
-                >= round),
-            "attempt {round}: {:?}",
-            sizes()
-        );
-    }
+    let daemon = home.hello_result().unwrap()["pid"].as_i64().unwrap() as i32;
+    // The next daemon stops right after taking the home, before it recovers the agent, and the
+    // terminal narrows meanwhile.
+    std::fs::remove_file(&marker).unwrap();
     kill_process(daemon);
-    home.wait_for_daemon_after(daemon, secs(30))
-        .expect("a daemon that finishes its nudge");
+    let next = next_started_daemon(&home, &[daemon]);
     assert!(
-        wait_until(secs(5), || sizes().lines().last() == Some("24 80")),
+        wait_until(secs(30), || stopped(next)),
+        "the next daemon did not stop after taking the home"
+    );
+    std::fs::write(home.project.join("narrow"), "").unwrap();
+    assert!(
+        wait_until(secs(10), || sizes().lines().any(|line| line == "24 79")),
         "{:?}",
         sizes()
     );
+    resume_process(next);
     assert!(
-        sizes()
-            .lines()
-            .all(|line| line == "24 80" || line == "24 79"),
-        "the nudge is always one column: {:?}",
+        wait_until(secs(30), || sizes().lines().last() == Some("24 80")),
+        "{:?}",
         sizes()
     );
-    assert_eq!(agent(&home, &agent_id).unwrap()["size"]["cols"], 80);
 }
 
 /// Logging a resize before applying it lets recovery reproduce the size and output drawn at that

@@ -6,85 +6,44 @@
 	"launch": { "agent_env": { "DISABLE_AUTOUPDATER": "1" } },
 	"arguments": {"reserved": ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--permission-mode", "--session-id", "--resume", "-r", "--continue", "-c", "--fork-session", "--resume-session-at", "--no-session-persistence", "--from-pr", "--worktree", "-w", "--tmux", "--environment", "--cloud", "--teleport", "--desktop", "--bg", "--background", "--print", "-p", "--model", "--effort", "--bare", "--safe-mode", "--restricted"], "flags": ["--continue", "-c", "--fork-session"], "attached": ["-r", "-w"], "variadic": ["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--betas", "--file"], "clusters": ["-d", "-n", "-r", "-w"], "required": ["--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools", "--append-system-prompt", "--autocompact", "--betas", "--debug-file", "--disallowedTools", "--disallowed-tools", "--effort", "--environment", "--fallback-model", "--file", "--input-format", "--json-schema", "--max-budget-usd", "--mcp-config", "--model", "-n", "--name", "--output-format", "--permission-mode", "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix", "--session-id", "--setting-sources", "--settings", "--system-prompt", "--system-prompt-snapshot", "--tools"]},
 	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--effort"]}},
-	"input": {
-		"mechanism": "frame",
-		"hidden_cursor_in_frame": true,
-		"menus_overlay_frame": true,
-		"probe_unstyled_hint": true,
-		"notice": { "text": "Not logged in · run /login", "wait_kind": "auth" },
-		"dim_cursor_hint": "Press up to edit queued messages",
-		"prompt": "❯",
-		"gap": "\u00a0",
-		"upper": "^(?:─+|─{3} [^─]+ ─+|─+ [^─]+ ─)$",
-		"lower": "^─+$",
-		"scrolled": { "position": "rules", "above": "^─{3} ↑ (\\d+) more ─+$", "below": "^─{3} ↓ (\\d+) more ─+$" },
-		"menus": [
-			{
-				"selected": "^ Select login method:$",
-				"hint": {
-					"pattern": "^ (?:❯| ) [1-3]\\. (?:Claude account with subscription|Anthropic Console account|3rd-party platform) · ",
-					"within": 4
-				},
-				"wait_kind": "auth"
+	"waits": [
+		{
+			"selected": "^ ❯ [1-9]\\. (?:Yes|No)\\b",
+			"wait_kind": "permission"
+		},
+		{
+			"selected": "^ Select login method:$",
+			"hint": {
+				"pattern": "^ (?:❯| ) [1-3]\\. (?:Claude account|Anthropic|3rd-party)\\b",
+				"within": 4
 			},
-			{ "selected": "^ ❯ \\S", "next": "^ {3}\\S" },
-			{
-				"selected": "^ ❯ Yes, I trust this folder$",
-				"hint": {
-					"pattern": "^ Enter to confirm · Esc to cancel$",
-					"within": 2
-				}
+			"wait_kind": "auth"
+		},
+		{
+			"selected": "^ Choose the text style that looks best with your terminal$",
+			"next": "^ To change this later, run /theme$",
+			"hint": {
+				"pattern": "^ ❯ +(?:✔ +)?(?:Auto|Dark|Light)\\b",
+				"within": 9
 			},
-			{
-				"selected": "^  ❯ (?:No, exit|Yes, I accept)$",
-				"hint": {
-					"pattern": "^  Enter to confirm · Esc to cancel$",
-					"within": 3
-				}
-			},
-			{
-				"selected": "^  ❯ (?:Use this MCP server|Use this and all future MCP servers in this project|Continue without using this MCP server)$",
-				"hint": {
-					"pattern": "^  Enter to confirm · Esc to reject$",
-					"within": 4
-				}
-			},
-			{
-				"selected": "^ Choose the text style that looks best with your terminal$",
-				"next": "^ To change this later, run /theme$",
-				"hint": {
-					"pattern": "^ ❯ +(?:✔ +)?(?:Auto \\(match terminal\\)|(?:Dark|Light) mode(?: \\((?:colorblind-friendly|ANSI colors only)\\))?)$",
-					"within": 9
-				},
-				"wait_kind": "question"
-			},
-			{
-				"selected": "^ {2}Select model$",
-				"hint": {
-					"pattern": "^ {2}s to use this session only · Enter to save · Esc to cancel$"
-				}
-			}
-		],
-		"dialogs": {
-			"controls": [
-				"^enter to confirm · esc to (?:cancel|reject|keep browser tools off)$",
-				"^s to use this session only · enter to save · esc to cancel$",
-				"^esc to cancel · tab to amend$",
-				"^! for shell mode(?: {2,}\\S.*)?$"
-			]
+			"wait_kind": "question"
 		}
+	],
+	"sign_in": {
+		"text": "Not logged in · run /login",
+		"bold": false
+	},
+	"dialogs": {
+		"controls": [
+			"^enter to confirm · esc to (?:cancel|reject|keep browser tools off)$",
+			"^(?:↑/↓ to navigate · )?s to use this(?: .*)?$",
+			"^esc to cancel · tab to amend$",
+			"^! for shell mode(?: {2,}\\S.*)?$"
+		]
 	},
 	"paste": {
-		"bracketed": true,
 		"backspace_unit": "grapheme",
-		"enter_ms": 0,
-		"submit_clear_ms": 1147,
-		"retry_submit_ms": 1147,
-		"legacy_split_prefixes": ["📨 Message from ", "📨 Message "],
-		"placeholders": [
-			{ "pattern": "^\\[Pastedtext#\\d+\\+(\\d+)lines?\\]$", "count": "lines_after_first" },
-			{ "pattern": "^\\[Pastedtext#\\d+\\]$", "count": "single_line" }
-		]
+		"enter_ms": 0
 	},
 	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--from-pr", "--teleport"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [] },

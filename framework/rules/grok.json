@@ -10,52 +10,33 @@
 		"clusters": ["-m", "-s"]
 	},
 	"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model", "-m"] } },
-	"input": {
-		"mechanism": "frame",
-		"indent": 4,
-		"sides": { "left": "│", "right": "│" },
-		"wrap_margin": 1,
-		"prompt": "❯",
-		"alternate_prompt": ">",
-		"gap": " ",
-		"upper": "^  [╭┌]─+[╮┐] *$",
-		"lower": "^  [╰└]─+ (?:.+ |.*…)─[╯┘] *$",
-		"scrolled": { "position": "scrollbar", "thumb": ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"], "inset": 2 },
-		"waiting_above": ["^   [⠁-⣿] Starting session…(?: .*)?$"],
-		"menus": [
-			{
-				"selected": "^  [┃│]  [1-9][0-9]* \\([○•]\\) \\S",
-				"hint": { "pattern": "^  [┃│]  ↑/↓ navigate(?: · y copy)? +Enter: ?submit$" },
-				"wait_kind": "question"
+	"waits": [
+		{
+			"selected": "^  [┃│]  [1-9][0-9]* \\([○•●]\\) \\S",
+			"hint": {
+				"pattern": "^  [┃│]  (?:z \\([○•●]\\) |↑/↓ navigate\\b)"
 			},
-			{
-				"selected": "^ +Yes, proceed +y$",
-				"next": "^ +No, quit +n$",
-				"wait_kind": "permission"
-			},
-			{
-				"selected": "^  ┃  ›  Allow \\S",
-				"hint": { "pattern": "^  [0-9]+/[0-9]+:select  │ " },
-				"wait_kind": "permission"
-			},
-			{
-				"selected": "^  │  >  \\S",
-				"hint": { "pattern": "^  [0-9]+/[0-9]+:select  │ " },
-				"wait_kind": "permission"
-			},
-			{ "selected": "^ *Choose a sign-in method$", "wait_kind": "auth" }
-		]
+			"wait_kind": "question"
+		},
+		{
+			"selected": "^ +Yes, proceed +y$",
+			"next": "^ +No, quit +n$",
+			"wait_kind": "permission"
+		},
+		{
+			"selected": "^  [┃│]  [1-9] \\([○•●]\\) (?:Yes|No|Always|Never)\\b",
+			"wait_kind": "permission"
+		},
+		{
+			"selected": "^ *Choose a sign-in(?: method)?$",
+			"wait_kind": "auth"
+		}
+	],
+	"dialogs": {
+		"controls": ["^╰─+ run shell .*─╯$"]
 	},
 	"paste": {
-		"bracketed": true,
-		"enter_ms": 80,
-		"submit_clear_ms": 1000,
-		"retry_submit_ms": 1000,
-		"retry_undrawn": true,
-		"placeholders": [
-			{ "pattern": "^\\[Pasted: (\\d+) lines\\]$", "count": "grok_lines", "spaced": true },
-			{ "pattern": "^\\[Pasted: (\\d+) KB\\]$", "count": "kilobytes", "spaced": true }
-		]
+		"enter_ms": 80
 	},
 	"console": { "per_char_ms": 3, "records_above_bmp": true, "line_break": "alt_enter" },
 	"session": { "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["--resume", "${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--restore-code", "--session-id", "-s"], "needs_id": ["--resume", "-r", "--continue", "-c", "--fork-session"], "prompt": {"words": "all"} },
@@ -66,7 +47,7 @@
 		"mechanism": "composer",
 		"working": ["^ {2,3}\\S .+ \\[stop\\]$"],
 		"authentication": ["^ +Select ↑/↓ \\| Continue Enter \\| Continue signed out Esc \\| Quit Ctrl\\+q$"],
-		"permission": ["^ +Do you trust the contents of this directory\\?$", "^  [0-9]+/[0-9]+:select  │ "]
+		"permission": ["^ +Do you trust the contents of this directory\\?$", "^  [0-9]+/[0-9]+:select\\b"]
 	},
 	"yolo": {
 		"off_args": ["--permission-mode", "default", "--allow", "MCPTool(facade__*)"],

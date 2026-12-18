@@ -32,10 +32,8 @@ fn replay(actor: &mut Actor, bytes: &[u8]) {
     actor.take_terminal(event);
 }
 
-// MSG-31. Kiro ends the space's echo with its synchronized update and moves its cursor in its next
-// read, which is already waiting when the typist checks the input before its Backspace.
 #[tokio::test]
-async fn kiro_probe_takes_back_its_space_when_a_cursor_move_waits_after_the_echo() {
+async fn msg_33_kiro_startup_redraws_do_not_trigger_a_probe() {
     let records = journal();
     let home = crate::test_folder::TestFolder::new("kiro-windows-probe");
     let (messages, _) = messages();
@@ -45,25 +43,30 @@ async fn kiro_probe_takes_back_its_space_when_a_cursor_move_waits_after_the_echo
     actor.before_input_box = true;
     for record in &records[..=IDLE] {
         replay(&mut actor, record);
-        read_queued_probe_input(&mut actor, &mut cli).await;
+        read_queued_input(&mut actor, &mut cli).await;
     }
-    let idle = actor.read_screen_input();
-    assert!(idle.unsure, "{:?}", idle.info);
-    let _settled = queue_a_message(
+    assert!(!records[ECHO].is_empty());
+    for record in &records[IDLE + 1..=CURSOR_MOVE] {
+        replay(&mut actor, record);
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
+    }
+    let settled = queue_a_message(
         &mut actor,
         &messages,
-        Instant::now() + Duration::from_secs(60),
+        Instant::now() + Duration::from_secs(20),
     );
-    actor.type_next();
-    assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b" ");
-    for record in &records[IDLE + 1..=ECHO] {
-        replay(&mut actor, record);
-    }
-    assert!(actor.typist.probe_is_erasing(), "the echo shows the space");
-    cli.write_output(records[CURSOR_MOVE]).unwrap();
-    actor
-        .terminal
-        .wait_for_queued_output(records[CURSOR_MOVE].len())
-        .await;
-    assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"\x7f");
+    // The first character goes once the input was still for 200 ms (MSG-33).
+    until_offered(&mut actor).await;
+    let header = actor
+        .pending_delivery
+        .as_ref()
+        .expect("first character")
+        .write
+        .clone();
+    assert!(header == b"a" || header == b"\x1b[200~a\x1b[201~");
+    issue_delivery(&mut actor).await;
+    expect_cli_input(&mut cli, &header);
+    assert!(settled.borrow().is_none());
 }

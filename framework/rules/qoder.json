@@ -14,42 +14,22 @@
 		"effort": ["--reasoning-effort", "${value}"],
 		"spelling": { "model": ["--model", "-m"], "effort": ["--reasoning-effort"] }
 	},
-	"input": {
-		"mechanism": "frame",
-		"indent": 1,
-		"prompt": ">",
-		"alternate_prompt": "*",
-		"gap": " ",
-		"probe_unstyled_hint": true,
-		"submission_hint": "^Type your message or @path/to/file$",
-		"hidden_cursor_in_frame": true,
-		"upper": "^[─-]+(?: .+)?$",
-		"lower": "^[─-]+ *$",
-		"waiting_above": [
-			"^ [⠁-⣿] Resuming session\\.\\.\\.(?: +\\? for shortcuts)?$",
-			"^─+$",
-			"^ .+ Shift\\+Tab to .+ Mode(?: {2,}\\S.*)?$"
-		],
-		"scrolled": { "position": "rows", "above": "^↑ (\\d+) more lines?$", "below": "^↓ (\\d+) more lines?$" },
-		"menus": [
-			{ "selected": "^  ❯ (?:1\\. Yes, use recommended settings|2\\. No, maybe later)$", "hint": { "pattern": "^ ↑↓ navigate · Enter select$", "within": 3 } },
-			{ "selected": "^ Select Model · ", "hint": { "pattern": "^ Tab switch · Enter select · .* · Esc back$" } },
-			{ "selected": "^ *❯ +\\S", "next": "^ +\\S" }
-		],
-		"dialogs": {
-			"controls": [
-				"^tab switch · (?:enter select · (?:[a-z] [a-z ]+ · )+)?r refresh · esc(?: back)?$",
-				"^↑/?↓ navigate · enter select(?: · esc back)?$"
-			]
+	"waits": [
+		{
+			"selected": "^ +(?:❯ )?1\\. Allow once$",
+			"next": "^ +(?:❯ )?2\\. \\S",
+			"wait_kind": "permission"
 		}
+	],
+	"dialogs": {
+		"controls": [
+			"^tab switch · (?:enter select · (?:[a-z] [a-z ]+ · )+)?r refresh · esc(?: back)?$",
+			"^↑/?↓ navigate · enter select(?: · esc back)?$",
+			"^─{3,} ![^─]* ─{3,}$"
+		]
 	},
 	"paste": {
-		"bracketed": true,
-		"enter_ms": 80,
-		"placeholders": [
-			{ "pattern": "^\\[Pasted Text: (\\d+) chars?(?: #\\d+)?\\]$", "count": "utf16", "spaced": true },
-			{ "pattern": "^\\[Pasted Text: (\\d+) lines?(?: #\\d+)?\\]$", "count": "lines", "spaced": true }
-		]
+		"enter_ms": 80
 	},
 	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c", "--fork-session", "--session-id", "--resume-session-at", "--resume-drops-turn", "--remote-session"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [] },

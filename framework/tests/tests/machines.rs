@@ -5012,6 +5012,7 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         &target,
         "request across machines"
     ));
+    second.wait_for_terminal_delivery(1);
     let inbox = receiver.call("read_messages", json!({ "last": 1 }));
     assert_eq!(inbox["status"], "success", "{inbox}");
     let received = &inbox["data"]["messages"][0];
@@ -5034,6 +5035,7 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
     let expected = format!(
         "📨 Message m1 from worker ({id}@second) · in reply to m1@second\nreply across machines "
     );
+    first.wait_for_terminal_delivery(1);
     assert_eq!(first.submitted_messages(), [expected]);
     let read = caller.call("read_messages", json!({ "last": 1 }));
     assert_eq!(read["status"], "success", "{read}");
@@ -5056,6 +5058,7 @@ fn two_machines_start_message_attach_and_stop_the_same_agent() {
         &target,
         "copied both addresses"
     ));
+    second.wait_for_terminal_delivery(2);
     assert_eq!(
         second.submitted_messages(),
         [
@@ -5380,7 +5383,11 @@ fn an_idless_peer_cancel_withdraws_a_pending_forwarded_send() {
     let keys = peer.project.join("worker-keys");
     let worker = peer.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let target = json!({ "machine_id": peer_id, "agent_id": worker.id });
-    peer.run_facade_ok(&["type", &worker.address, "hold the forwarded message"]);
+    type_raw(
+        &mut connect(&peer),
+        &worker.address,
+        "hold the forwarded message",
+    );
     assert!(wait_for_screen_text(
         &peer,
         &worker.address,
@@ -5461,7 +5468,7 @@ fn an_idless_peer_cancel_withdraws_a_pending_forwarded_send() {
     assert_eq!(error_reason(&result), "cancelled", "{result}");
     assert_eq!(std::fs::read(&keys).unwrap(), before);
 
-    peer.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
+    peer.erase_typed(&worker.address, "hold the forwarded message");
     let fresh = "fresh message after peer cancellation";
     let next = sender.call_ok(
         "agent.send",

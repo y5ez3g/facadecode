@@ -43,7 +43,7 @@ use crate::operations::{check_request_id, request_words};
 use crate::records::{OperationTarget, Reach};
 use crate::result_waits::{reply_key, start_key};
 use crate::service::{Forwarded, sender_from};
-use crate::store::{PasteHeader, SendRoute, SendRouteBinding};
+use crate::store::{SendRoute, SendRouteBinding};
 use crate::{
     Cancel, Daemon, MAX_TERMINAL_SEND, Sender, delivery_limit, gate_for_test, log,
     send_route_cutoff,
@@ -284,16 +284,6 @@ impl Daemon {
 
     /// MSG-11: New messages use the fixed sender-label heading.
     pub(crate) fn message_text(&self, message: &Message) -> String {
-        self.render_message_text(message, PasteHeader::SenderLabels)
-    }
-
-    /// MSG-11: Renders the heading used for this paste, including after daemon takeover.
-    pub(crate) fn render_message_text(&self, message: &Message, header: PasteHeader) -> String {
-        let legacy = header == PasteHeader::Legacy;
-        let sender_labels = matches!(
-            header,
-            PasteHeader::SenderLabels | PasteHeader::ReplyGuidance
-        );
         if message.from == FACADE {
             let projected = message.result.as_ref().and_then(|result| {
                 self.machine_identities()
@@ -301,36 +291,18 @@ impl Daemon {
                     .ok()
             });
             let text = projected.as_deref().unwrap_or(&message.text);
-            if legacy {
-                let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
-                let id = &message.message_id;
-                return if rest.is_empty() {
-                    format!("🔔 {first} · {id}")
-                } else {
-                    format!("🔔 {first} · {id}\n{rest}")
-                };
-            }
-            if sender_labels {
-                return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
-            }
-            return format!("🔔 {text}");
+            return format!("🔔 {FACADE_LABEL} (cannot reply) · {text}");
         }
-        let (sender, address) = if matches!(message.from.as_str(), "human" | "command_line") {
-            let command_line = if legacy {
-                "the command line"
-            } else {
-                COMMAND_LINE_LABEL
-            };
+        let sender = if matches!(message.from.as_str(), "human" | "command_line") {
             if message.command_line_reply && message.from == "command_line" {
                 let machine = self
                     .machine_address_part(&self.machine_id)
                     .unwrap_or_else(|_| self.machine_id.clone());
                 let address =
                     addresses::format_command_reply_address(&message.message_id, &machine);
-                let marker = if sender_labels { "" } else { "#" };
-                (format!("{command_line} ({marker}{address})"), Some(address))
+                format!("{COMMAND_LINE_LABEL} ({address})")
             } else {
-                (command_line.to_owned(), None)
+                COMMAND_LINE_LABEL.to_string()
             }
         } else {
             let from = AgentRef {
@@ -341,13 +313,9 @@ impl Daemon {
                     .unwrap_or_else(|| self.machine_id.clone()),
             };
             let address = self.agent_address(&from).unwrap_or_else(|_| {
-                if legacy {
-                    from.exact_address()
-                } else {
-                    addresses::format_agent_address(&from.agent_id, &from.machine_id)
-                }
+                addresses::format_agent_address(&from.agent_id, &from.machine_id)
             });
-            let sender = message.from_name.as_ref().map_or_else(
+            message.from_name.as_ref().map_or_else(
                 || address.clone(),
                 |name| {
                     format!(
@@ -355,8 +323,7 @@ impl Daemon {
                         facade_base::model::terminal::display_name(name)
                     )
                 },
-            );
-            (sender, Some(address))
+            )
         };
         let reply = message
             .reply_to
@@ -376,32 +343,12 @@ impl Daemon {
                         format!("{}@{}", reference.message_id, reference.machine_id)
                     })
                 };
-                let label = if legacy { "Reply to" } else { "in reply to" };
-                format!(" · {label} {address}")
+                format!(" · in reply to {address}")
             })
             .unwrap_or_default();
-        if legacy {
-            return format!(
-                "📨 Message from {sender} · {}{reply}\n{}",
-                message.message_id, message.text
-            );
-        }
-        let id = &message.message_id;
-        let answer = if header == PasteHeader::ReplyGuidance {
-            match address {
-                Some(address) => {
-                    format!(
-                        " · only send_message reaches the sender: answer with send_message(to=\"{address}\", reply_to=\"{id}\", text=…)"
-                    )
-                }
-                None => " · no reply address: answer in your terminal".to_owned(),
-            }
-        } else {
-            String::new()
-        };
         format!(
-            "📨 Message {id} from {sender}{reply}{answer}\n{}",
-            message.text
+            "📨 Message {} from {sender}{reply}\n{}",
+            message.message_id, message.text
         )
     }
 

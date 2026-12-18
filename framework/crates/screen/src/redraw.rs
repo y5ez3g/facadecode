@@ -106,6 +106,10 @@ impl Screen {
     /// charsets and modes on an empty screen of the same size and scrollback.
     pub fn redraw_with_all_scrollback(&self) -> Vec<u8> {
         let mut out = Redraw::build(self, false, usize::MAX, Layout::SameSize).out;
+        // Preserve MSG-33 on replay without changing the mode or any viewer's redraw.
+        if self.paste_suspended() {
+            out.extend_from_slice(b"\x1b[?2004h\x1b[?2004l");
+        }
         // Their order restores whether the current title was set before or after the question.
         if self.title_negotiation == TitleNegotiation::Eligible {
             out.extend_from_slice(STATUS_QUERY);

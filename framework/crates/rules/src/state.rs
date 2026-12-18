@@ -14,8 +14,8 @@ use facade_screen::{BlockKind, ScreenView, VisibleCell};
 use unicode_width::UnicodeWidthStr;
 
 pub(crate) mod data;
-use crate::dialogs::Dialogs;
-use crate::{BoxInput, Frame, InputRule, Pattern, Prompt, Rule};
+use crate::dialogs::{Dialogs, row_texts};
+use crate::{Pattern, Rule};
 use data::{BackgroundCorrection, ComposerStatus, FrameTranscript, StateRule, TurnError};
 
 /// What a CLI's screen shows it doing.
@@ -38,23 +38,82 @@ pub(crate) const PLURAL: &str = "${s}";
 /// evidence, or the screen shows nothing that evidence recognizes.
 pub fn read_state(rule: &Rule, view: &ScreenView) -> Option<ScreenState> {
     let state = rule.status.as_ref()?;
-    match (state, &rule.input) {
-        (StateRule::Composer(status), input) => composer_state(view, status, input.dialogs()),
-        (StateRule::TurnError(turn), InputRule::Box(input)) => {
-            failed_turn(&Page::of(view), input, turn)
-        }
-        (StateRule::BackgroundCorrection(correction), InputRule::Prompt(input)) => {
-            finished_turn(&Page::of(view), input, correction)
-        }
-        (StateRule::FrameTranscript(transcript), InputRule::Frame(frame)) => {
+    // The rows are the ones from before the update the CLI is drawing.
+    if matches!(state, StateRule::Composer(_)) && view.synchronized_update {
+        return None;
+    }
+    shown_state(rule, state, view)
+}
+
+/// MSG-30. What the person is asked for where `rule`'s state evidence reads the frame as blocked.
+/// Like every wait it is read from the rows that show, also while an update holds the next ones.
+pub(crate) fn read_block(rule: &Rule, view: &ScreenView) -> Option<BlockKind> {
+    let state = rule.status.as_ref()?;
+    match shown_state(rule, state, view)? {
+        ScreenState::Blocked(kind) => Some(kind),
+        ScreenState::Working | ScreenState::Idle | ScreenState::Error(_) => None,
+    }
+}
+
+fn shown_state(rule: &Rule, state: &StateRule, view: &ScreenView) -> Option<ScreenState> {
+    match state {
+        StateRule::Composer(status) => composer_state(view, status, &rule.dialogs),
+        StateRule::TurnError(turn) => failed_turn(&Page::of(view), turn),
+        StateRule::BackgroundCorrection(correction) => finished_turn(&Page::of(view), correction),
+        StateRule::FrameTranscript(transcript) => {
             let page = Page::of(view);
-            match frame_upper_rule(&page, frame, transcript) {
-                Some(upper) => over_frame(&page, upper, transcript),
-                None => instead_of_frame(&page, frame, transcript),
+            match transcript_rows(&page, transcript, true) {
+                Some((upper, _)) => over_frame(&page, upper, transcript),
+                None => instead_of_frame(&page, transcript),
             }
         }
         _ => None,
     }
+}
+
+/// MSG-28. Returns `true` if the screen shows that the CLI is still downloading a tool listed in
+/// its rule, regardless of the state the CLI reports.
+pub fn still_starting(rule: &Rule, view: &ScreenView) -> bool {
+    if rule.provisioning.is_empty() {
+        return false;
+    }
+    let page = Page::of(view);
+    // The CLI draws the notice dim, so an answer that quotes it is none. A terminal without dim
+    // text cannot tell them apart.
+    let shows_dim = page.lines.iter().any(|line| line.dim);
+    rule.provisioning.iter().any(|tool| {
+        // The notices stay in the conversation: the last one for the tool counts.
+        (0..page.len()).rev().find_map(|at| {
+            if [&tool.installed, &tool.failed]
+                .iter()
+                .any(|words| notice(&page, at, words))
+            {
+                return Some(false);
+            }
+            let starts = notice(&page, at, &tool.downloading) && (page.lines[at].dim || !shows_dim);
+            starts.then_some(true)
+        }) == Some(true)
+    })
+}
+
+/// Checks whether a notice beginning with `words` starts on line `at`. The CLI indents each line of
+/// the notice by one space, including continuation lines.
+fn notice(page: &Page, at: usize, words: &str) -> bool {
+    let mut rest = words;
+    for line in at..page.len() {
+        let row = page.text(line).strip_prefix(' ');
+        let Some(row) = row.filter(|row| !row.is_empty() && !row.starts_with(' ')) else {
+            return false;
+        };
+        if row.starts_with(rest) {
+            return true;
+        }
+        match rest.strip_prefix(row) {
+            Some(more) if page.lines[line].dim == page.lines[at].dim => rest = more.trim_start(),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// MSG-48. The state that the screen shows around the message input. A working line counts on the
@@ -65,9 +124,6 @@ fn composer_state(
     status: &ComposerStatus,
     dialogs: &Dialogs,
 ) -> Option<ScreenState> {
-    if view.synchronized_update {
-        return None;
-    }
     let page = Page::of(view);
     let texts = || page.lines.iter().map(|line| line.text.as_str());
     let shows = |lines: Range<usize>, patterns: &[Pattern]| {
@@ -86,8 +142,12 @@ fn composer_state(
                 .any(|pattern| page.matched(pattern, at).is_some())
         })
     };
-    let edge = input_edge(&page, status.framed)
-        .filter(|&edge| !starting && dialogs.on_rows(texts()).is_none_or(|menu| menu < edge));
+    let edge = input_edge(&page, status.framed).filter(|&edge| {
+        !starting
+            && dialogs
+                .on_screen(view, &row_texts(view))
+                .is_none_or(|control| control < page.lines[edge].row)
+    });
     match edge {
         Some(edge) if shows(0..edge + 1, &status.working) => Some(ScreenState::Working),
         Some(_) => Some(ScreenState::Idle),
@@ -102,7 +162,7 @@ fn composer_state(
 /// Otherwise, looks for a prompt sign to the left of the cursor column, starting on the cursor's
 /// line and working up through any continuation lines. The CLI may hide the cursor or leave it on
 /// the lower border while drawing the input.
-fn input_edge(page: &Page, framed: bool) -> Option<usize> {
+pub(crate) fn input_edge(page: &Page, framed: bool) -> Option<usize> {
     if framed {
         return page.climb(page.len().checked_sub(1), |at| !page.frame_edge(at));
     }
@@ -116,11 +176,11 @@ fn input_edge(page: &Page, framed: bool) -> Option<usize> {
 /// `turn_error`: the last turn's error, at the end of the conversation over the input box. Its
 /// words run from the line that begins the error down to the line just over the turn's summary,
 /// with no blank line in between.
-fn failed_turn(page: &Page, input: &BoxInput, turn: &TurnError) -> Option<ScreenState> {
-    let border = [input.corner.as_str(), input.edge.as_str()].concat();
+fn failed_turn(page: &Page, turn: &TurnError) -> Option<ScreenState> {
+    let border = [turn.corner.as_str(), turn.edge.as_str()].concat();
     let leads_with = |at: usize, start: &str| page.text(at).trim_start().starts_with(start);
     let box_bottom = (0..page.len()).rfind(|&at| leads_with(at, &border))?;
-    let box_top = page.climb(box_bottom.checked_sub(1), |at| leads_with(at, &input.bar))?;
+    let box_top = page.climb(box_bottom.checked_sub(1), |at| leads_with(at, &turn.bar))?;
     let summary = page.climb(Some(box_top), |at| page.blank(at))?;
     if !turn.summary.is_match(page.text(summary)) {
         return None;
@@ -142,11 +202,7 @@ fn failed_turn(page: &Page, input: &BoxInput, turn: &TurnError) -> Option<Screen
 /// `background_correction`: idle when, from the bottom up, the screen has the model line (under
 /// it at most its hints), a blank line, the input, the dim count of commands still running in the
 /// background drawn just as the CLI draws it, and over that the dim summary of a finished turn.
-fn finished_turn(
-    page: &Page,
-    input: &Prompt,
-    correction: &BackgroundCorrection,
-) -> Option<ScreenState> {
+fn finished_turn(page: &Page, correction: &BackgroundCorrection) -> Option<ScreenState> {
     let blank = |at: usize| page.blank(at);
     let bottom = page.climb(page.len().checked_sub(1), blank)?;
     let model = match correction.hints.is_match(page.text(bottom)) {
@@ -154,11 +210,11 @@ fn finished_turn(
         false => bottom,
     };
     let spaced = model >= 2 && page.blank(model - 1);
-    if !spaced || !input.model_line.is_match(page.text(model)) {
+    if !spaced || !correction.model_line.is_match(page.text(model)) {
         return None;
     }
     let prompt = page.climb(Some(model - 2), |at| blank(at) || page.indented(at))?;
-    if !is_prompt(page.text(prompt), &input.prompt, " ") {
+    if !is_prompt(page.text(prompt), &correction.prompt, " ") {
         return None;
     }
     let footer = page.climb(prompt.checked_sub(1), blank)?;
@@ -183,11 +239,24 @@ fn is_drawn_footer(template: &str, count: &str, shown: &str, width: usize) -> bo
     shown == full || shown == cut.trim_end()
 }
 
+impl FrameTranscript {
+    /// MSG-48. An answer can redraw the prompt before the model footer.
+    pub fn answer_rows(&self, view: &ScreenView) -> Option<[usize; 3]> {
+        let (upper, lower) = transcript_rows(&Page::of(view), self, false)?;
+        let mut rows = (0..view.rows.len()).filter(|&i| i == 0 || !view.continues[i]);
+        Some([rows.nth(upper)?, rows.next()?, rows.nth(lower - upper - 2)?])
+    }
+}
+
 /// The upper rule of a whole input frame. A frame is, from the bottom up: its footer, the only line
 /// with text under it; its lower rule; blank or indented lines; its prompt line; its upper rule.
-fn frame_upper_rule(page: &Page, frame: &Frame, transcript: &FrameTranscript) -> Option<usize> {
+fn transcript_rows(
+    page: &Page,
+    transcript: &FrameTranscript,
+    need_footer: bool,
+) -> Option<(usize, usize)> {
     for lower in (2..page.len()).rev() {
-        if !frame.lower.is_match(page.text(lower)) {
+        if !transcript.lower.is_match(page.text(lower)) {
             continue;
         }
         let under: Vec<&str> = (lower + 1..page.len())
@@ -199,11 +268,11 @@ fn frame_upper_rule(page: &Page, frame: &Frame, transcript: &FrameTranscript) ->
             continue;
         };
         let upper = prompt - 1;
-        if footed
-            && is_prompt(page.text(prompt), &frame.prompt, &frame.gap)
-            && frame.upper.is_match(page.text(upper))
+        if (!need_footer || footed)
+            && is_prompt(page.text(prompt), &transcript.prompt, &transcript.gap)
+            && transcript.upper.is_match(page.text(upper))
         {
-            return Some(upper);
+            return Some((upper, lower));
         }
     }
     None
@@ -285,14 +354,11 @@ fn over_frame(page: &Page, upper: usize, transcript: &FrameTranscript) -> Option
 /// `frame_transcript` with no whole frame: waiting for the person while the CLI asks them to sign
 /// in or to trust the workspace. Part of a frame on the screen means such a question is left from
 /// before.
-fn instead_of_frame(
-    page: &Page,
-    frame: &Frame,
-    transcript: &FrameTranscript,
-) -> Option<ScreenState> {
-    let shows = |pattern: &Pattern| page.lines.iter().any(|line| pattern.is_match(&line.text));
+fn instead_of_frame(page: &Page, transcript: &FrameTranscript) -> Option<ScreenState> {
+    let shows = |pattern: &Pattern| (0..page.len()).any(|at| page.matched(pattern, at).is_some());
     let part_of_frame = page.lines.iter().any(|line| {
-        frame.upper.is_match(&line.text) || is_prompt(&line.text, &frame.prompt, &frame.gap)
+        transcript.upper.is_match(&line.text)
+            || is_prompt(&line.text, &transcript.prompt, &transcript.gap)
     });
     if part_of_frame {
         None
@@ -314,18 +380,20 @@ fn is_prompt(text: &str, prompt: &str, gap: &str) -> bool {
 }
 
 /// The screen as logical lines, from the top.
-struct Page {
+pub(crate) struct Page {
     lines: Vec<Line>,
     /// The top line began above the screen, so its start is not known.
     cut_at_top: bool,
     width: usize,
     /// The line the terminal's cursor is on, visible or hidden, and its column in that line.
-    cursor: Option<(usize, usize)>,
+    pub(crate) cursor: Option<(usize, usize)>,
     cursor_visible: bool,
 }
 
 /// One logical line.
 struct Line {
+    /// The screen row it starts on.
+    row: usize,
     /// What it shows, without trailing spaces.
     text: String,
     /// Its first cell is drawn bold.
@@ -337,8 +405,10 @@ struct Line {
 }
 
 impl Page {
-    fn of(view: &ScreenView) -> Page {
-        let mut joined: Vec<(Vec<&VisibleCell>, usize)> = Vec::with_capacity(view.rows.len());
+    pub(crate) fn of(view: &ScreenView) -> Page {
+        // Each line's first row, its cells and where it ends.
+        let mut joined: Vec<(usize, Vec<&VisibleCell>, usize)> =
+            Vec::with_capacity(view.rows.len());
         let mut cursor = None;
         // How many rows the line has over the current one.
         let mut over = 0;
@@ -348,13 +418,13 @@ impl Page {
                 .rfind(|cell| !cell.text().trim().is_empty())
                 .map_or(0, |cell| cell.column + cell.text().width().max(1));
             match joined.last_mut() {
-                Some((line, last)) if continues => {
+                Some((_, line, last)) if continues => {
                     line.extend(row);
                     *last = end;
                     over += 1;
                 }
                 _ => {
-                    joined.push((row.iter().collect(), end));
+                    joined.push((at, row.iter().collect(), end));
                     over = 0;
                 }
             }
@@ -365,7 +435,7 @@ impl Page {
         Page {
             lines: joined
                 .iter()
-                .map(|(cells, end)| Line::of(cells, *end))
+                .map(|(row, cells, end)| Line::of(*row, cells, *end))
                 .collect(),
             cut_at_top: view.continues.first().copied().unwrap_or(false),
             width: view.cols,
@@ -374,25 +444,25 @@ impl Page {
         }
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.lines.len()
     }
 
-    fn text(&self, at: usize) -> &str {
+    pub(crate) fn text(&self, at: usize) -> &str {
         &self.lines[at].text
     }
 
-    fn blank(&self, at: usize) -> bool {
+    pub(crate) fn blank(&self, at: usize) -> bool {
         self.lines[at].text.is_empty()
     }
 
-    fn indented(&self, at: usize) -> bool {
+    pub(crate) fn indented(&self, at: usize) -> bool {
         self.lines[at].text.starts_with("  ")
     }
 
     /// Whether line `at` shows the upper or lower edge of a frame and nothing else: a horizontal
     /// line, with or without a corner at either end.
-    fn frame_edge(&self, at: usize) -> bool {
+    pub(crate) fn frame_edge(&self, at: usize) -> bool {
         let text = self.lines[at].text.trim_start();
         let text = text.strip_prefix(corner).unwrap_or(text);
         let text = text.strip_suffix(corner).unwrap_or(text);
@@ -417,9 +487,9 @@ impl Page {
     }
 
     /// Whether line `at` holds the rest of the line over it, wrapped at a word: the line over it
-    /// reaches so far right that this line's first word would not have fit after it and a space.
-    /// A line that is blank, follows a blank one or is indented by more than that space holds no
-    /// rest.
+    /// reaches so far right that this line's first word would not have fit after it and a space,
+    /// with the margin on the right that the line over it has on the left. A line that is blank,
+    /// follows a blank one or is indented by more than that space holds no rest.
     fn wraps_on(&self, at: usize) -> bool {
         let Some(over) = at.checked_sub(1).filter(|&over| !self.blank(over)) else {
             return false;
@@ -428,7 +498,7 @@ impl Page {
         let rest = text.strip_prefix(' ').unwrap_or(text);
         match rest.split(' ').next() {
             Some(word) if !word.is_empty() => {
-                self.lines[over].end + 1 + UnicodeWidthStr::width(word) > self.width
+                !fits_after(self.text(over), self.lines[over].end, word, self.width)
             }
             _ => false,
         }
@@ -437,7 +507,7 @@ impl Page {
     /// The last line of the text that `pattern` matches from line `at` on: that line alone, or with
     /// the lines under it that its text wraps onto at words. A visible cursor on a line keeps it
     /// apart from the line over it.
-    fn matched(&self, pattern: &Pattern, at: usize) -> Option<usize> {
+    pub(crate) fn matched(&self, pattern: &Pattern, at: usize) -> Option<usize> {
         if pattern.is_match(self.text(at)) {
             return Some(at);
         }
@@ -462,8 +532,15 @@ impl Page {
     }
 }
 
+/// MSG-59. Whether `word` and a space before it fit after `line`, which ends at column `end`, on a
+/// screen of `width` columns. A CLI that indents a line keeps the same margin on its right.
+pub(crate) fn fits_after(line: &str, end: usize, word: &str, width: usize) -> bool {
+    let margin = line.len() - line.trim_start_matches(' ').len();
+    end + 1 + word.width() + margin <= width
+}
+
 impl Line {
-    fn of(cells: &[&VisibleCell], end: usize) -> Line {
+    fn of(row: usize, cells: &[&VisibleCell], end: usize) -> Line {
         let drawn: Vec<usize> = (0..cells.len())
             .filter(|&at| !cells[at].text().trim().is_empty())
             .collect();
@@ -475,6 +552,7 @@ impl Line {
             _ => (String::new(), false),
         };
         Line {
+            row,
             text,
             bold: cells.first().is_some_and(|cell| cell.bold),
             dim,
@@ -520,6 +598,21 @@ mod tests {
             &serde_json::from_value(status).unwrap(),
             &serde_json::from_value(dialogs).unwrap(),
         )
+    }
+
+    /// MSG-59. A line indented on the left keeps the same margin on the right, so a word that would
+    /// only fit in that margin wraps.
+    #[test]
+    fn msg_59_a_wrapped_line_keeps_its_margin_on_the_right() {
+        for (text, wraps) in [
+            (" enter select\r\n esc", true),
+            (" enter selec\r\n esc", false),
+            ("enter select\r\nesc", false),
+            ("enter selects\r\nesc", false),
+            ("enter selects.\r\nesc", true),
+        ] {
+            assert_eq!(Page::of(&view(17, 4, text)).wraps_on(1), wraps, "{text:?}");
+        }
     }
 
     /// MSG-48. A sign-in or approval cue counts where it wraps at words. Lines that end early, that a
@@ -605,19 +698,27 @@ mod tests {
             ),
             ("Allow?\r\n> ", Some(ScreenState::Idle)),
             ("> One\r\nEnter select · Esc cancel\x1b[1;3H", None),
+            // MSG-59. The cursor on the lower part of a wrapped control parts the two.
+            (
+                "> One\r\n  Enter select ·\r\n  Esc cancel",
+                Some(ScreenState::Idle),
+            ),
+            ("> One\r\n  Enter select ·\r\n  Esc cancel\x1b[?25l", None),
         ] {
             assert_eq!(composer(false, output), state, "{output:?}");
         }
     }
 
     #[test]
-    fn a_rule_reads_state_only_around_the_input_its_mechanism_names() {
+    fn a_status_rule_carries_all_the_screen_evidence_its_mechanism_needs() {
         let codex = rule_file("codex");
         let codex_rule: serde_json::Value = serde_json::from_str(codex).unwrap();
         let mut framed: serde_json::Value = serde_json::from_str(rule_file("claude")).unwrap();
         framed["status"] = codex_rule["status"].clone();
         let error = |cli: &str, file: &str| Rule::parse(cli, file).unwrap_err();
-        assert!(error("claude", &framed.to_string()).contains("above an input prompt"));
+        assert!(Rule::parse("claude", &framed.to_string()).is_ok());
+        framed["status"].as_object_mut().unwrap().remove("prompt");
+        assert!(error("claude", &framed.to_string()).contains("missing field"));
         let swapped = rule_file("muse").replace(
             "\"mechanism\": \"frame_transcript\"",
             "\"mechanism\": \"background_correction\"",

@@ -14,57 +14,34 @@
 		"effort": ["--effort", "${value}"],
 		"spelling": { "model": ["--model"], "effort": ["--effort"] }
 	},
-	"input": {
-		"mechanism": "prompt_row",
-		"prompt": "› ",
-		"alternate_prompt": "> ",
-		"placeholder": "^ask a question,? or describe a task(?: (?:↩|↵|Enter))?$",
-		"drawn_cursor": true,
-		"plain_hints": true,
-		"unready_hint": "^Initializing · type to queue a message$",
-		"submission_hint": "^Kiro is working(?: · (?:(?:[0-9]+h )?[0-9]+m )?[0-9]+s)? · Type to steer · Ctrl\\+S to queue$",
-		"menus": [
-			{ "selected": "^\\s*Trust this workspace\\?$" },
-			{
-				"selected": "^ +(?:❯ )?Trust,(?: continue)?$",
-				"hint": { "pattern": "^ +(?:❯ )?Don't trust,(?: exit)?$", "within": 2 }
+	"waits": [
+		{
+			"selected": "^ ❯ (?:Allow once|Deny once|Create (?:allow|deny))\\b",
+			"wait_kind": "permission"
+		},
+		{
+			"selected": "^ +(?:❯ )?Trust,(?: continue)?$",
+			"hint": {
+				"pattern": "^ +(?:❯ )?Don't trust,(?: exit)?$",
+				"within": 2
 			},
-			{
-				"selected": "^\\s*❯ (?:Trust, continue|Don't trust, exit)$",
-				"hint": { "pattern": "^\\s*esc to exit · ↑↓ to navigate · ↵ to select$", "within": 3 }
-			},
-			{
-				"selected": "^\\s*❯ \\S",
-				"hint": { "pattern": "^\\s*esc to cancel(?: ·(?: ↑↓(?: to(?: navigate(?: ·(?: ↵(?: to(?: select)?)?)?)?)?)?)?)?$", "within": 16 }
-			},
-			{
-				"selected": "^\\s*❯ \\S",
-				"hint": { "pattern": "^\\s*esc to go back · ↑↓ to navigate · ↵ to select · ↑ at top for controls(?: · tab to switch panels)?$", "within": 16 }
-			},
-			{
-				"selected": "^ {2}You are not logged in\\. Login now\\?$",
-				"hint": { "pattern": "^❯ (?:Yes|No)$", "within": 2 }
-			}
-		],
-		"dialogs": {
-			"controls": [
-				"^esc to (?:cancel|go back|exit) · ↑↓ to navigate · ↵(?: to select(?: · ↑ at top for controls(?: · tab to switch panels)?)?)?$",
-				"^esc to cancel · ↵ to select$",
-				"^←→ to switch controls(?: · (?:↑↓ to navigate|↵ to select|esc to close|tab to switch panels))*$"
-			],
-			"search_or_sign_in": [
-				"^you are not logged in\\. (?:login|sign in) now\\?$"
-			]
+			"wait_kind": "permission"
 		}
+	],
+	"dialogs": {
+		"controls": [
+			"^esc to (?:cancel|go back|exit) · ↑↓ to navigate · ↵(?: to select(?: · ↑ at top for controls(?: · tab to switch panels)?)?)?$",
+			"^esc to cancel · ↵ to select$",
+			"^←→ to switch controls(?: · (?:↑↓ to navigate|↵ to select|esc to close|tab to switch panels))*$",
+			"^› !"
+		],
+		"search_or_sign_in": [
+			"^you are not logged in\\. (?:login|sign in) now\\?$"
+		],
+		"list_controls": ["^• running\\.\\.\\.$"]
 	},
 	"paste": {
-		"bracketed": true,
-		"enter_ms": 0,
-		"tab_to_expand": "^[1-9][0-9]* lines ▸   Press Tab to expand$",
-		"placeholders": [
-			{ "pattern": "^\\[paste #\\d+ \\+(\\d+) lines\\]$", "count": "lines", "spaced": true },
-			{ "pattern": "^\\[paste #\\d+ (\\d+) chars\\]$", "count": "chars", "spaced": true }
-		]
+		"enter_ms": 0
 	},
 	"session": { "capture": "session_start", "resume": ["--resume-id", "${session_id}"], "options": ["--resume-id", "--resume", "-r", "--resume-picker", "--sessions"], "prompt": {"words": "all"} },
 	"mcp": { "native_relay_chain": [{ "executable": "bun" }, { "executable": "node" }] },

@@ -1,0 +1,30 @@
+a notice printed above kiro-cli-3.8.1-linux-colors-120/question-login
+a notice printed above kiro-cli-3.8.1-linux-nocolor-120/question-login
+a notice printed above pi-1.4.0-10rows/question-empty
+a notice printed above pi-1.4.0-9rows/question-empty
+a rule fewer copilot-1.0.116/login-above-wrapped-context
+a rule fewer copilot-1.0.120-windows-nocolor/sign-in-notice
+a rule fewer copilot-1.0.120-windows-palette/sign-in-notice
+dim dots agy-1.5.23-windows-nocolor/sign-in
+dim dots agy-1.5.23-windows-palette/sign-in
+dim dots agy-1.5.6/sign-in
+dim dots codex-0.167.0/approval
+dim dots codex-0.172.0-linux-colors-120/menu
+dim dots codex-0.172.0-linux-colors-80/menu
+dim dots codex-0.172.0-linux-nocolor-120/menu
+dim dots codex-0.172.0-linux-nocolor-80/menu
+dim dots devin-3000.16.16-macos-colors-120/question
+dim dots devin-3000.16.16-macos-colors/theme-question
+dim dots pi-1.4.0-12rows/thinking-picker
+plain dots agy-1.5.23-windows-nocolor/sign-in
+plain dots agy-1.5.23-windows-palette/sign-in
+plain dots agy-1.5.6/sign-in
+plain dots codex-0.167.0/approval
+plain dots codex-0.172.0-linux-colors-120/menu
+plain dots codex-0.172.0-linux-colors-80/menu
+plain dots codex-0.172.0-linux-nocolor-120/menu
+plain dots codex-0.172.0-linux-nocolor-80/menu
+plain dots devin-3000.16.16-macos-colors-120/question
+plain dots devin-3000.16.16-macos-colors/theme-question
+plain dots pi-1.4.0-12rows/thinking-picker
+rules around pi-1.4.0-12rows/thinking-picker

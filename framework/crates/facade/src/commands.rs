@@ -999,10 +999,7 @@ pub(crate) fn inspect_text(
         ),
     );
     // SHELL-18. A running CLI can still have a composer that holds delivery.
-    if running
-        && inspected.input.mechanism.is_some()
-        && inspected.input.state == InputState::Unknown
-    {
+    if running && inspected.input.state == InputState::Unknown {
         status.push_str("\n\n");
         status.push_str(&fields(19, &[("Message input", &inspected.input.evidence)]));
     }

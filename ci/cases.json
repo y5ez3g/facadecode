@@ -2121,7 +2121,6 @@
         "framework/tests/tests/configuration.rs:139",
         "framework/tests/tests/machines.rs",
         "framework/tests/tests/mcp.rs:635",
-        "framework/tests/tests/probes.rs:276",
         "framework/tests/tests/cli.rs:308"
       ],
       "test": {
@@ -2165,9 +2164,9 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:806",
-        "framework/tests/tests/messages.rs:479",
+        "framework/tests/tests/messages.rs:491",
         "framework/tests/tests/upgrade.rs:1123",
-        "framework/tests/tests/messages.rs:429"
+        "framework/tests/tests/messages.rs:441"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -2272,8 +2271,8 @@
         "framework/tests/tests/input.rs:555",
         "framework/tests/tests/input.rs:40",
         "framework/tests/tests/keeper.rs:487",
-        "framework/tests/tests/messages.rs:571",
-        "framework/tests/tests/probes.rs:294"
+        "framework/tests/tests/messages.rs:584",
+        "framework/tests/tests/probes.rs:180"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3102,18 +3101,18 @@
     },
     {
       "id": "framework/p0/input-draft/draft-protection",
-      "assertion": "New terminal input cancels the pending probe and a draft-safe send leaves the person’s draft intact.",
+      "assertion": "New terminal input extends the person’s draft while delivery waits. No automatic keys enter it. The two submissions arrive separately, in order.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/probes.rs:283",
+        "framework/tests/tests/probes.rs:180",
         "framework/tests/tests/probes.rs",
         "framework/crates/rules/tests/input/codex.json",
-        "framework/crates/daemon/src/agent/typist/mod.rs:2270"
+        "framework/crates/daemon/src/agent/actor.rs:5209"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "probes",
-        "name": "the_person_s_key_during_a_probe_follows_its_backspace"
+        "name": "msg_39_a_key_during_a_waiting_send_goes_only_to_the_persons_draft"
       }
     },
     {
@@ -3198,7 +3197,7 @@
       "assertion": "By default Shell reports the exact inbox receipt while a draft still blocks delivery. After clearing it, the explicit delivery wait returns a distinct receipt and each message is submitted once.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/messages.rs:600"
+        "framework/tests/tests/messages.rs:613"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3408,11 +3407,12 @@
       "existing_tests": [
         "framework/tests/tests/reliability.rs:343",
         "framework/tests/tests/recovery.rs",
-        "framework/crates/daemon/src/agent/typist/mod.rs:2869",
-        "framework/crates/daemon/src/agent/typist/mod.rs:2897",
-        "framework/crates/daemon/src/agent/typist/mod.rs:2810",
-        "framework/crates/daemon/src/agent/typist/mod.rs:2844",
-        "framework/crates/rules/src/input/paste.rs:235"
+        "framework/tests/tests/messages.rs:1867",
+        "framework/tests/tests/messages.rs:1899",
+        "framework/tests/tests/messages.rs:1909",
+        "framework/tests/tests/messages.rs:1976",
+        "framework/tests/tests/messages.rs:1981",
+        "framework/tests/tests/notices.rs:462"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3699,7 +3699,7 @@
         "framework/tests/tests/configuration.rs:790",
         "framework/tests/tests/help.rs:18",
         "framework/tests/tests/machines.rs",
-        "framework/tests/tests/messages.rs:429"
+        "framework/tests/tests/messages.rs:441"
       ],
       "test": {
         "runner": "framework-scenario",

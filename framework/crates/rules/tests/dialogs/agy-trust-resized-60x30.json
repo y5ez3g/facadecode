@@ -1,0 +1,7 @@
+{
+  "cli": "agy",
+  "cols": 60,
+  "rows": 30,
+  "hold": true,
+  "output": "\u001b[?2026h\u001b[H\u001b[2J\r\u001b[33;1mAccessing workspace:\u001b[m\r\n\n\u001b[1m/private/var/folders/ab/abcdefghijklmnopqrstuvw0000000/T/fcr\u001b[m\r\n\nDo you trust the contents of this project?\r\n\n\u001b[38;2;66;133;244mAntigravity CLI\u001b[m requires permission to read, edit, and execu\r\n\n\u001b[94m> Yes, I trust this folder\u001b[m\r\n  \u001b[90mNo, exit\u001b[m\r\n\n  \u001b[94;1m\u2191/\u2193\u001b[90;22m Navigate \u00b7 \u001b[94;1menter\u001b[90;22m Confirm\u001b[m\u001b[?2026l\u001b[?2026h\r\u001b[8d\u001b[2L\u001b[4;7r\u001b[4;1H\u001bM\u001b[;r\u001b[4;1H\u001b[1mound.Sample/trust\u001b[m\r\u001b[8d\u001b[38;2;66;133;244mAntigravity CLI\u001b[m requires permission to read, edit, and\r\nexecute files here.\u001b[15;36H\u001b[33mauto\u001b[39;2m \u00b7 Gemini Neon \u00b7 high\u001b[m\u001b[?2026l"
+}

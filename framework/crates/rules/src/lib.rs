@@ -13,7 +13,6 @@ mod compose;
 mod config_dirs;
 mod dialogs;
 mod formats;
-mod input;
 pub mod input_box;
 mod sessions;
 mod state;
@@ -23,9 +22,8 @@ mod wrappers;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 use std::time::Duration;
+use unicode_segmentation::UnicodeSegmentation;
 
-use facade_base::model::agent::WaitKind;
-use facade_base::model::terminal::InputMechanism;
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use regex::Regex;
@@ -39,25 +37,15 @@ pub use compose::{
     CommandLine, LaunchChecks, LaunchOrigin, LaunchPolicy, resume_managed_launch_command,
     start_managed_launch_command,
 };
-pub use dialogs::dialog_row;
+pub use dialogs::{dialog_row, read_wait, wait_kind};
 pub use formats::shell_word;
-pub use input::{
-    BoxReading, CaretBelow, InputLine, LineCell, PasteDisclosure, PasteDrawing, Pasted,
-    ProbeVerdict, UnknownCause, canonical_text, could_be_paste_prefix, is_full_draft,
-    is_legacy_split_paste, is_only_paste_end, is_own_draft, is_own_paste_tail,
-    is_own_recovered_draft, is_paste_placeholder, is_same_draft, moved_input, read_box,
-    read_box_for_screen, read_box_for_typing, read_box_with_redraw, read_draft, read_input,
-    restored, settle_time, settle_time_with, shape_of, shows_folded_end, shows_original_text,
-    shows_paste_end, shows_paste_placeholder, shows_whole, space_taken, verdict_of,
-    with_paste_text,
-};
 pub use sessions::{
     Reported, SESSION_FILE, SESSION_VARIABLES, SavedSession, SessionFile, WriteFailure,
     is_session_variable, list_sessions, live_mcp_session_matches, parse_session_id,
     read_session_file, run_folder, session_evidence, session_for_id, session_from_hook,
     session_from_prompt, session_from_title, session_variable, write_session_file,
 };
-pub use state::{ScreenState, data::*, read_state};
+pub use state::{ScreenState, data::*, read_state, still_starting};
 pub use wiring::MuseEffort;
 pub use wiring::{
     AGY_PLUGIN_ROOT, EntryFormat, INSTRUCTIONS_FILE, PLUGIN_FOLDER, PLUGIN_MEMBERS, ProjectEntry,
@@ -106,13 +94,23 @@ pub struct Rule {
     /// takes neither from Facade Framework.
     #[serde(default)]
     pub choices: Choices,
-    pub input: InputRule,
+    #[serde(default)]
+    waits: Vec<dialogs::Wait>,
+    sign_in: Option<dialogs::SignIn>,
+    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+    #[serde(default)]
+    dialogs: Dialogs,
     #[serde(default)]
     pub paste: PasteRule,
     pub session: SessionRule,
     /// How Facade Framework reads the CLI's state from its screen or a report's words.
     #[serde(default)]
     pub status: Option<StateRule>,
+    /// Tools the CLI downloads at startup if they are missing. During a download, the CLI can show
+    /// the message input and report Idle even though pressing Enter only puts the line back in the
+    /// input (MSG-28).
+    #[serde(default)]
+    pub provisioning: Vec<Provisioning>,
     /// The status glyph the CLI puts before its terminal title and leaves out when the terminal takes its reports.
     #[serde(default)]
     pub status_glyph: Option<StatusGlyph>,
@@ -341,6 +339,18 @@ pub fn console_typing_on(rule: &Rule, windows: bool) -> Option<ConsoleTyping> {
     })
 }
 
+/// Whether a message to `rule`'s CLI goes without the whitespace that ends it, where that
+/// whitespace holds a line break: only on Windows, for a rule that has a `console` section or whose
+/// `paste` section sets `drop_final_breaks_on_windows` (MSG-33).
+pub fn drops_final_breaks(rule: &Rule) -> bool {
+    drops_final_breaks_on(rule, SYSTEM == System::Windows)
+}
+
+/// [`drops_final_breaks`] as on Windows when `windows`, else as on other systems.
+pub fn drops_final_breaks_on(rule: &Rule, windows: bool) -> bool {
+    windows && (rule.console.is_some() || rule.paste.drop_final_breaks_on_windows)
+}
+
 /// How to type into `rule`'s CLI where it turns on win32-input-mode itself and keeps a bracketed
 /// paste's content as it arrives: Some only on Windows, for a rule whose `paste` section sets
 /// `key_records_on_windows`. The whole paste goes as key-down records, with no wait for each
@@ -383,53 +393,32 @@ fn perf_burst_end_key(cli: &str) -> Option<Option<BurstEndKey>> {
     }
 }
 
-/// How the CLI takes a pasted message: its terminal mode, what its input shows, and how long
-/// the CLI takes to settle the draft and to show an empty input after submission.
+/// Paste transport, direct typing cadence and keyboard editing.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PasteRule {
-    /// The CLI enables bracketed paste on every screen where Facade can deliver a message.
-    #[serde(default)]
-    bracketed: bool,
-    /// How long a message shows as the input's own draft before submission, in milliseconds.
+    /// Delay for direct typing in milliseconds.
     #[serde(default)]
     pub enter_ms: u64,
     /// How much longer for each line of the message, in milliseconds.
     #[serde(default)]
     pub line_ms: u64,
-    /// The measured upper bound from the submission key to an empty input, in milliseconds.
-    #[serde(default)]
-    submit_clear_ms: Option<u64>,
-    /// Delay before repeating a submission key proven harmless on an empty input.
-    #[serde(default)]
-    retry_submit_ms: Option<u64>,
-    /// The CLI was seen to swallow a submission key without drawing anything: an input it never
-    /// redrew after the key still shows the draft from before it (MSG-36).
-    #[serde(default)]
-    retry_undrawn: bool,
-    /// The CLI can draw the paste in pieces on Windows even without console input settings.
-    #[serde(default)]
-    check_paste_end_on_windows: bool,
     /// On Windows the CLI turns on win32-input-mode itself and keeps a bracketed paste's content as
     /// it arrives, so the whole paste goes as key-down records (MSG-33). A CLI with a `console`
     /// section types as that section says.
     #[serde(default)]
     key_records_on_windows: bool,
-    /// What the input shows in place of a long paste.
+    /// Whether to remove all trailing whitespace from a message on Windows if that whitespace
+    /// includes a line break. The typist already does this for any CLI with a `console` section
+    /// (MSG-33).
     #[serde(default)]
-    pub placeholders: Vec<PastePlaceholder>,
-    /// Prefixes a previous build typed before it pasted the rest of a delivery.
-    #[serde(default)]
-    legacy_split_prefixes: Vec<String>,
+    drop_final_breaks_on_windows: bool,
     /// The editor's deletion unit for a literal draft, where it has been established.
     #[serde(default)]
     backspace_unit: Option<BackspaceUnit>,
     /// Characters the editor deletes individually when they end a draft.
     #[serde(default)]
     backspace_single_code_points: Option<Pattern>,
-    /// The exact single-row label offering Tab to reveal a collapsed paste.
-    #[serde(default)]
-    pub tab_to_expand: Option<Pattern>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -440,99 +429,72 @@ enum BackspaceUnit {
     LegacyGrapheme,
 }
 
-/// What the input shows in place of a long paste, such as `[Pasted text #1 +3 lines]`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PastePlaceholder {
-    /// The placeholder without its spaces, or with each run of them as one where `spaced` is
-    /// true. A numbered count has one capture for the size shown. An unmeasured form has none.
-    pub pattern: Pattern,
-    pub count: PasteCount,
-    /// The placeholder can stand among text of the paste the CLI shows as typed: the CLI folds
-    /// each run of the paste it takes at once and types the rest itself, such as a first
-    /// character it takes alone. Its count is of characters, and its pattern, without its `^` and
-    /// `$`, finds it among that text (MSG-34).
-    #[serde(default)]
-    pub amid_text: bool,
-    /// Runs of spaces in the placeholder stay as one space rather than going.
-    #[serde(default)]
-    pub spaced: bool,
-    /// The pattern without its anchors, made once where it is needed.
-    #[serde(skip)]
-    among: std::sync::OnceLock<Regex>,
-}
+impl PasteRule {
+    /// The prefix one Backspace leaves when the editor's erase unit is known. ASCII has
+    /// the same boundary in each unit.
+    pub fn after_backspace<'a>(&self, text: &'a str) -> Option<&'a str> {
+        let end = if text.is_ascii() {
+            text.len().checked_sub(1)
+        } else {
+            match self.backspace_unit? {
+                BackspaceUnit::CodePoint => code_point_backspaces(text).next(),
+                unit => self.grapheme_backspaces(text, unit).next(),
+            }
+        }?;
+        Some(&text[..end])
+    }
 
-impl PastePlaceholder {
-    /// The pattern that finds the placeholder among other text, for `amid_text`.
-    pub(crate) fn among_text(&self) -> &Regex {
-        self.among.get_or_init(|| {
-            let source = self.pattern.as_str();
-            let inner = source
-                .strip_prefix('^')
-                .and_then(|rest| rest.strip_suffix('$'))
-                .unwrap_or(source);
-            Regex::new(inner).expect("checked when the rule was read")
-        })
+    /// Walks the grapheme boundaries once. Only each cluster's trailing exceptions are split
+    /// out as separate keys, before removing the rest of that cluster in one key.
+    fn grapheme_backspaces<'a>(
+        &'a self,
+        text: &'a str,
+        unit: BackspaceUnit,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let singles = self.backspace_single_code_points.as_ref();
+        text.grapheme_indices(unit == BackspaceUnit::Grapheme)
+            .rev()
+            .flat_map(move |(at, mut cluster)| {
+                std::iter::from_fn(move || {
+                    let (offset, ch) = cluster.char_indices().next_back()?;
+                    if singles.is_some_and(|pattern| pattern.is_match(ch.encode_utf8(&mut [0; 4])))
+                    {
+                        cluster = &cluster[..offset];
+                        Some(at + offset)
+                    } else {
+                        cluster = "";
+                        Some(at)
+                    }
+                })
+            })
     }
 }
 
-/// How a paste's size is shown in its placeholder.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum PasteCount {
-    /// The paste's lines.
-    Lines,
-    /// Its lines after trimming whitespace from both ends.
-    TrimmedLines,
-    /// The drawn line count after normalizing CRLF, bare CR, and Unicode line separators.
-    GrokLines,
-    /// Its lines after the first.
-    LinesAfterFirst,
-    /// A paste without a line break uses a placeholder with no size count.
-    SingleLine,
-    /// The placeholder identifies the paste without displaying its size.
-    Unmeasured,
-    /// Its characters, as code points or as UTF-16 units.
-    Chars,
-    /// Its characters, as Unicode scalar values. A differing UTF-16 unit count is rejected.
-    UnicodeScalars,
-    /// Its characters as Unicode scalar values, with each tab counted as four spaces.
-    TabExpandedScalars,
-    /// Its characters, as UTF-16 units.
-    Utf16,
-    /// Its characters other than control characters, as UTF-16 units, each tab as four spaces.
-    VisibleUtf16,
-    /// Its bytes in UTF-8, with CRLF counted as one line ending.
-    Utf8Bytes,
-    /// Its normalized UTF-8 length in whole thousands of bytes, rounded down.
-    Kilobytes,
-    /// Its UTF-8 bytes in whole millions, rounded down, as Grok Build's `[Pasted: N MB]`.
-    Megabytes,
+fn code_point_backspaces(text: &str) -> impl Iterator<Item = usize> + '_ {
+    text.char_indices().rev().map(|(at, _)| at)
 }
 
-impl PasteCount {
-    fn has_number(self) -> bool {
-        !matches!(self, Self::SingleLine | Self::Unmeasured)
-    }
+/// Delay for direct typing with an explicit Enter. Automatic delivery uses MSG-34.
+pub fn settle_time(paste: &PasteRule, text: &str) -> Duration {
+    settle_time_with(paste, text, None, None)
+}
 
-    fn is_exact(self) -> bool {
-        !matches!(
-            self,
-            Self::SingleLine | Self::Unmeasured | Self::Kilobytes | Self::Megabytes
-        )
-    }
+/// [`settle_time`], with the supplied waits replacing the corresponding rule settings (MSG-34).
+pub fn settle_time_with(
+    paste: &PasteRule,
+    text: &str,
+    enter_ms: Option<u64>,
+    line_ms: Option<u64>,
+) -> Duration {
+    Duration::from_millis(
+        enter_ms.unwrap_or(paste.enter_ms)
+            + line_count(text) as u64 * line_ms.unwrap_or(paste.line_ms),
+    )
+}
 
-    /// What each character of a paste adds to a count that counts its characters one by one,
-    /// after CRLF became one line ending; `None` for any other count.
-    pub(crate) fn weight(self) -> Option<fn(char) -> usize> {
-        match self {
-            Self::UnicodeScalars => Some(|_| 1),
-            Self::TabExpandedScalars => Some(|c| if c == '\t' { 4 } else { 1 }),
-            Self::Utf16 => Some(char::len_utf16),
-            Self::Utf8Bytes => Some(char::len_utf8),
-            _ => None,
-        }
-    }
+/// Lines end at `\n`, `\r` or `\r\n`.
+fn line_count(text: &str) -> usize {
+    1 + text.replace("\r\n", "\n").matches(['\n', '\r']).count()
 }
 
 /// What every command line of the CLI adds.
@@ -608,364 +570,6 @@ pub enum Capture {
     None,
 }
 
-/// The layout the CLI draws its message input in, and what marks it. Patterns are Rust regular
-/// expressions matched against a whole row's text.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "mechanism", rename_all = "snake_case", deny_unknown_fields)]
-pub enum InputRule {
-    /// Input in a frame of two rules, with a prompt row unless it scrolled out.
-    Frame(Frame),
-    /// A prompt row above a model line, or with scroll marks when the model line is absent.
-    Prompt(Prompt),
-    /// An editor between two rules, with a cursor in its text.
-    Editor(Editor),
-    /// A box of bar rows above a half-block border.
-    Box(BoxInput),
-    /// The last row that starts with the prompt holds the input.
-    PromptRow {
-        prompt: String,
-        alternate_prompt: Option<String>,
-        /// A native placeholder identifies a cursor-anchored, possibly wrapped composer.
-        placeholder: Option<Pattern>,
-        /// A colored hint the native CLI shows before its composer is ready.
-        unready_hint: Option<Pattern>,
-        /// A colored hint that the CLI restores when its composer clears after submission.
-        submission_hint: Option<Pattern>,
-        /// The CLI hides the terminal cursor and draws its own, one inverse cell in its input box.
-        #[serde(default)]
-        drawn_cursor: bool,
-        /// The CLI can draw its placeholder and submission hint in the default color, as Kiro 3.6.2
-        /// does when no terminal answers its background query. Its drawn cursor before the text
-        /// still tells a hint from a draft.
-        #[serde(default)]
-        plain_hints: bool,
-        #[serde(default)]
-        menus: Vec<Menu>,
-        /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
-        #[serde(default)]
-        dialogs: Dialogs,
-    },
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Frame {
-    /// Blank columns before the prompt and wrapped lines.
-    #[serde(default)]
-    pub indent: usize,
-    pub prompt: String,
-    /// The prompt glyph in another permission mode.
-    pub alternate_prompt: Option<String>,
-    /// The cell after the prompt glyph.
-    pub gap: String,
-    /// The upper rule of a complete frame (TERM-56, MSG-29). Claude can place a name before
-    /// a single dash at the right edge or its history label after three dashes at the left.
-    pub upper: Pattern,
-    pub lower: Pattern,
-    pub scrolled: Scrolled,
-    /// A mode's text drawn in an empty input, known by the footer under the frame.
-    #[serde(default)]
-    pub placeholder: Option<ModePlaceholder>,
-    /// A single-row dim hint whose first glyph is under the CLI's inverted cursor.
-    #[serde(default)]
-    pub(crate) dim_cursor_hint: Option<String>,
-    /// The CLI can draw a hint in the same style as a draft in a fresh input.
-    #[serde(default)]
-    pub probe_unstyled_hint: bool,
-    /// A colored hint that the CLI restores when its composer clears after submission.
-    pub(crate) submission_hint: Option<Pattern>,
-    /// The CLI also scrolls a draft taller than its frame without a mark, its prompt row with the
-    /// draft's first rows.
-    #[serde(default)]
-    pub(crate) scrolls_unmarked: bool,
-    /// A hidden terminal cursor supplies its position inside the complete input frame.
-    #[serde(default)]
-    pub(crate) hidden_cursor_in_frame: bool,
-    /// As [`Prompt::wrap_margin`], the columns the input leaves free before the frame's right side,
-    /// or before the screen's edge where the frame has no sides.
-    #[serde(default)]
-    pub wrap_margin: Option<usize>,
-    /// A native menu can leave the input frame intact after removing its drawn cursor.
-    #[serde(default)]
-    pub(crate) menus_overlay_frame: bool,
-    /// A row of the CLI's suggestions for what is typed, after the input's margin, such as a
-    /// command and its description under the draft inside its frame. The draft ends above the rows
-    /// under the cursor's row that match it down to the lower rule (MSG-56).
-    #[serde(default)]
-    pub(crate) suggestion: Option<Pattern>,
-    /// The glyphs the CLI draws at both ends of each row between the rules, as Grok Build's rounded
-    /// box does. The reader blanks them before it reads the frame.
-    #[serde(default)]
-    pub(crate) sides: Option<FrameSides>,
-    /// Whole rows above the upper rule while the CLI is still preparing the input: the first is
-    /// the CLI's mark, the others the CLI's own rows between it and the upper rule.
-    #[serde(default)]
-    pub(crate) waiting_above: Vec<Pattern>,
-    /// Text that ends the row under the lower rule, or the row above the upper rule, while the CLI
-    /// waits for the person.
-    #[serde(default)]
-    pub(crate) notice: Option<FrameNotice>,
-    pub menus: Vec<Menu>,
-    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
-    #[serde(default)]
-    pub(crate) dialogs: Dialogs,
-}
-
-/// The sides of a frame: `left` in the column where the upper rule starts and `right` in the one
-/// where it ends, on every row down to the lower rule.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FrameSides {
-    pub(crate) left: String,
-    pub(crate) right: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FrameNotice {
-    pub(crate) text: String,
-    pub(crate) wait_kind: WaitKind,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Prompt {
-    /// The prompt in the prompt row's first column.
-    pub prompt: String,
-    /// Another glyph the input may show in that same column.
-    #[serde(default)]
-    pub alternate_prompt: Option<String>,
-    pub model_line: Pattern,
-    /// A model line that a narrow window ends before the folder, matched against that row, its
-    /// final blanks left out, a line feed and the row below it, where the folder goes on.
-    #[serde(default)]
-    pub wrapped_model_line: Option<Pattern>,
-    /// A bottom hint that can follow several indented rows of the model footer.
-    #[serde(default)]
-    pub wrapped_footer_hint: Option<Pattern>,
-    pub scrolled: Scrolled,
-    /// The columns the input leaves free at the screen's right edge. Where a row of input reaches
-    /// them, the CLI draws the caret on the next row itself, with no terminal wrap or line feed.
-    #[serde(default)]
-    pub wrap_margin: Option<usize>,
-    pub menus: Vec<Menu>,
-    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
-    #[serde(default)]
-    pub(crate) dialogs: Dialogs,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Editor {
-    /// The CLI may use the terminal cursor instead of painting its own cursor.
-    #[serde(default)]
-    pub hardware_cursor: bool,
-    /// An optional one-row status band above the editor's prompt and its styled margin.
-    #[serde(default)]
-    pub(crate) band: Option<EditorBand>,
-    /// Alternate composer layouts with a status line in the frame or under the editor.
-    #[serde(default)]
-    pub(crate) composer: Option<Box<EditorComposer>>,
-    /// An editor with a rail and a plain fallback, both identified by their interactive footer.
-    #[serde(default)]
-    pub(crate) rail: Option<EditorRail>,
-    /// Notices above the editor while the CLI is provisioning its startup tools.
-    #[serde(default)]
-    pub(crate) provisioning: Vec<EditorProvisioning>,
-    pub upper: Pattern,
-    pub lower: Pattern,
-    pub scrolled: Scrolled,
-    /// The editor is at most this many rows tall, or this share of the screen where that is more.
-    pub most_rows: usize,
-    pub most_share: f64,
-    /// The rows the CLI keeps of its editor, rules included, where the screen has no room for it
-    /// all. Pi 1.4.0's full-screen layout keeps three: `minSize` of the editor at line 16 of
-    /// pi-coding-agent's `dist/modes/interactive/chat-viewport.js`.
-    #[serde(default)]
-    pub(crate) least_rows: Option<usize>,
-    #[serde(default)]
-    pub(crate) question: Option<Question>,
-    pub menus: Vec<Menu>,
-    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
-    #[serde(default)]
-    pub(crate) dialogs: Dialogs,
-}
-
-/// A question the CLI asks with an editor of its own, in place of its input: a rule, the question,
-/// the editor and the keys that answer it, with a blank row between each two. Pi 1.4.0 draws it in
-/// pi-coding-agent's `dist/modes/interactive/components/extension-editor.js`, lines 37 to 68.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Question {
-    /// The rule over the question.
-    pub(crate) top: Pattern,
-    /// A transcript notice's visible rows up to its closing rule.
-    #[serde(default)]
-    pub(crate) transcript_notice: Option<Pattern>,
-    /// The row of the keys, the first of them where they wrap.
-    pub(crate) keys: Pattern,
-    /// How many rows the CLI's own footer has, right under its input. The CLI cuts them before the
-    /// keys.
-    pub(crate) footer_rows: usize,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorProvisioning {
-    pub(crate) downloading: String,
-    pub(crate) installed: String,
-    pub(crate) failed: String,
-    pub(crate) executable: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorBand {
-    pub(crate) top: Pattern,
-    pub(crate) prompt: String,
-}
-
-/// The composer layouts other than the band. The framed one has its status in its upper border and
-/// its last row starts with the band's prompt. The others have their status line under the editor.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorComposer {
-    /// The upper border of the framed layout, with its status.
-    pub(crate) framed_status: Pattern,
-    /// The framed layout's other borders.
-    pub(crate) frame: ComposerFrame,
-    /// The status line under the editor in the other layouts.
-    pub(crate) footer: Pattern,
-    /// The glyph of a rule: a rule of it, or a blank row, may close the editor over its footer, and
-    /// one may stand before the frame's corner.
-    pub(crate) rule: String,
-    /// Layouts that draw a side in the first column of each of their rows.
-    pub(crate) sides: Vec<ComposerSide>,
-    /// The prompt of the layouts without a side: their first row starts with it, and their wrapped
-    /// rows with as many blank columns. The text of every layout but the framed one starts after it.
-    pub(crate) prompt: String,
-    pub(crate) hint: String,
-    #[serde(default)]
-    pub(crate) paste_preview: Option<ComposerPastePreview>,
-}
-
-/// A separate preview box identifies a collapsed paste in the editor.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ComposerPastePreview {
-    /// The input chip and the preview title each capture the same paste number.
-    pub(crate) chip: Pattern,
-    pub(crate) title: Pattern,
-    pub(crate) bottom: Pattern,
-    /// The status row that can stand between the preview and the input.
-    pub(crate) status: Pattern,
-    /// The preview displays at most this many content rows.
-    pub(crate) rows: usize,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ComposerFrame {
-    /// The glyph in the first column of each row over the last.
-    pub(crate) side: String,
-    /// The glyphs that may end those rows in the last column.
-    pub(crate) edges: Vec<String>,
-    /// The glyph that ends the last row, in the last column.
-    pub(crate) corner: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ComposerSide {
-    /// The glyph in the first column of each row of the editor.
-    pub(crate) left: String,
-    /// The glyphs that may end each row in the last column. Without them, the text may reach the
-    /// last column.
-    #[serde(default)]
-    pub(crate) edges: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorRail {
-    pub(crate) fallback_prompt: String,
-    pub(crate) footer: Pattern,
-    /// The hidden terminal cursor still supplies its position in the complete editor.
-    #[serde(default)]
-    pub(crate) hidden_cursor_in_rail: bool,
-    #[serde(default)]
-    pub(crate) working_footer: Option<Pattern>,
-    /// Segments of a matching footer, between ` · ` and without the spaces around them, that show
-    /// the editor is in a mode that takes no message.
-    #[serde(default)]
-    pub(crate) other_modes: Vec<String>,
-    #[serde(default)]
-    pub(crate) live_notice: Option<EditorLiveNotice>,
-    #[serde(default)]
-    pub(crate) argument_hint: Option<ArgumentHint>,
-}
-
-/// A command's argument hint that the CLI can draw after the cursor in the typed text's own style
-/// (MSG-56).
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ArgumentHint {
-    /// The draft's first row before the cursor.
-    pub(crate) command: Pattern,
-    /// The rest of that row.
-    pub(crate) hint: Pattern,
-}
-
-/// A notice the CLI keeps above its editor while it waits for the person, on whole rows anywhere
-/// above the upper rule: on one row, or wrapped at word breaks over the rows right above.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EditorLiveNotice {
-    pub(crate) text: String,
-    #[serde(default)]
-    pub(crate) wait_kind: Option<WaitKind>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct EditorHeight {
-    pub min_rows: usize,
-    pub reserved_rows: usize,
-    pub min_reserved_rows: usize,
-}
-
-impl EditorHeight {
-    pub(crate) fn visible_rows(&self, screen: usize, maximum: usize) -> usize {
-        screen
-            .saturating_sub(self.reserved_rows)
-            .clamp(self.min_rows, maximum)
-            .min(screen.saturating_sub(self.min_reserved_rows))
-            .max(1)
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BoxInput {
-    /// The bar that starts each row of the box.
-    pub bar: String,
-    /// The corner that starts the border under the box.
-    pub corner: String,
-    /// The half block after the corner.
-    pub edge: String,
-    /// Below this screen width, the interior gap is one space. Otherwise it is two.
-    pub narrow_below: usize,
-    /// The text of an empty box.
-    pub placeholder: Pattern,
-    /// The last row inside a complete box when it takes input from the person.
-    #[serde(default)]
-    pub(crate) interaction_footer: Option<Pattern>,
-    pub menus: Vec<Menu>,
-    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
-    #[serde(default)]
-    pub(crate) dialogs: Dialogs,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatusGlyph {
@@ -975,88 +579,6 @@ pub struct StatusGlyph {
     pub resting: String,
     /// How long each working glyph frame shows.
     pub frame_ms: u64,
-}
-
-/// How a CLI shows a draft scrolled out of the input.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "position", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Scrolled {
-    /// Separate rows inside the frame.
-    Rows(CountedScroll),
-    /// Markers on the upper and lower border rules.
-    Rules(CountedScroll),
-    /// Dim glyphs in the last column of the first and last input rows, without counts.
-    LastColumn { above: String, below: String },
-    /// An editor with a fixed viewport and no scroll markers.
-    Unmarked(EditorHeight),
-    /// A scrollbar inside a framed input's right side: the `thumb` glyphs, `inset` columns left of
-    /// the side, on the rows that show. Rows of the frame above and below the thumb stand for the
-    /// draft out of sight there; they count rows of the bar, not of the draft.
-    Scrollbar { thumb: Vec<String>, inset: usize },
-}
-
-/// Each pattern's one capture counts the hidden rows on that side. A mark without a number, the
-/// capture left out, counts as one.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CountedScroll {
-    pub above: Pattern,
-    pub below: Pattern,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModePlaceholder {
-    pub texts: Vec<String>,
-    pub footer: Pattern,
-}
-
-/// A menu or question drawn in place of the CLI's input, identified by an anchor line and any
-/// required lines below it.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Menu {
-    pub selected: MenuLinePattern,
-    /// The reason this menu needs the person, when the rule recognizes it.
-    #[serde(default)]
-    pub(crate) wait_kind: Option<WaitKind>,
-    /// The anchor's first logical line never matches this.
-    #[serde(default)]
-    pub not_selected: Option<Pattern>,
-    #[serde(default)]
-    pub next: Option<MenuLinePattern>,
-    #[serde(default)]
-    pub hint: Option<Hint>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Hint {
-    pub pattern: MenuLinePattern,
-    /// How many logical lines after the anchor may start the hint. None uses the visible screen.
-    #[serde(default)]
-    pub within: Option<usize>,
-}
-
-/// Match a terminal's logical line, or exact text a CLI lays out on successive lines itself.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-pub enum MenuLinePattern {
-    Regex(Pattern),
-    Wrapped(WrappedMenuText),
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WrappedMenuText {
-    /// The prefix at the start of the first line, including indentation and any option marker.
-    pub prefix: Pattern,
-    pub text: String,
-    /// The number of spaces the CLI adds to each manually continued line.
-    pub indent: usize,
-    /// The CLI starts a separate hint or explanation with dim text at the same indentation.
-    #[serde(default)]
-    pub stop_at_dim: bool,
 }
 
 /// A regular expression of a rule file, compiled as the file is read.
@@ -1097,10 +619,9 @@ impl Rule {
     fn problem(&self, name: &str) -> Option<String> {
         let sections = [
             self.identity_problem(name).err(),
-            self.input.check().err(),
+            self.waits.iter().find_map(|wait| wait.problem()),
             self.yolo.check().err(),
             self.choices.check().err(),
-            self.paste.check().err(),
             self.state_problem().err(),
             self.status_glyph
                 .as_ref()
@@ -1150,10 +671,10 @@ impl Rule {
         };
         match state {
             StateRule::Composer(_) => Ok(()),
-            StateRule::FrameTranscript(transcript) => transcript.check(&self.input),
-            StateRule::BackgroundCorrection(correction) => correction.check(&self.input),
+            StateRule::FrameTranscript(transcript) => transcript.check(),
+            StateRule::BackgroundCorrection(correction) => correction.check(),
             StateRule::BackgroundReport(_) => Ok(()),
-            StateRule::TurnError(error) => error.check(&self.input),
+            StateRule::TurnError(error) => error.check(),
         }
     }
 
@@ -1284,363 +805,6 @@ fn is_literal(arg: &str) -> bool {
     !arg.contains('\0') && !arg.contains("${")
 }
 
-impl PasteRule {
-    /// Whether automatic delivery uses paste brackets.
-    pub fn brackets_delivery(&self) -> bool {
-        self.bracketed
-    }
-
-    /// How long this CLI has to show an empty input after its submission key reaches it.
-    pub fn submit_clear_time(&self) -> Option<Duration> {
-        self.submit_clear_ms.map(Duration::from_millis)
-    }
-
-    /// How long to wait before repeating a submission key over the same draft.
-    pub fn retry_submit_time(&self) -> Option<Duration> {
-        self.retry_submit_ms.map(Duration::from_millis)
-    }
-
-    /// Whether an input the CLI never redrew after the submission key still shows its draft.
-    pub fn trusts_undrawn_input(&self) -> bool {
-        self.retry_undrawn
-    }
-
-    /// Whether delivery must see the end of the paste before submitting, on Windows when
-    /// `windows`, else on other systems.
-    pub fn checks_paste_end_on(&self, windows: bool) -> bool {
-        windows && self.check_paste_end_on_windows
-    }
-
-    fn check(&self) -> Result<(), String> {
-        for (index, each) in self.placeholders.iter().enumerate() {
-            let expected = usize::from(each.count.has_number());
-            if each.pattern.captures_len() != expected + 1 {
-                return Err(format!(
-                    "paste.placeholders[{index}].pattern must have {expected} captures for {:?}",
-                    each.count
-                ));
-            }
-            if each.amid_text {
-                if each.count.weight().is_none() {
-                    return Err(format!(
-                        "paste.placeholders[{index}].amid_text needs a character count, not {:?}",
-                        each.count
-                    ));
-                }
-                let source = each.pattern.as_str();
-                if !source.starts_with('^') || !source.ends_with('$') {
-                    return Err(format!(
-                        "paste.placeholders[{index}].pattern must start with ^ and end with $"
-                    ));
-                }
-                if Regex::new(&source[1..source.len() - 1]).is_err() {
-                    return Err(format!(
-                        "paste.placeholders[{index}].pattern must stay valid without ^ and $"
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-impl InputRule {
-    fn check(&self) -> Result<(), String> {
-        match self {
-            InputRule::Frame(frame) => frame.check()?,
-            InputRule::Prompt(prompt) => {
-                one_cell("prompt", &prompt.prompt)?;
-                if let Some(alternate) = &prompt.alternate_prompt {
-                    one_cell("alternate_prompt", alternate)?;
-                }
-                let Scrolled::LastColumn { above, below } = &prompt.scrolled else {
-                    return Err("prompt requires scrolled.position last_column".into());
-                };
-                one_cell("scrolled.above", above)?;
-                one_cell("scrolled.below", below)?;
-            }
-            InputRule::Editor(editor) => editor.check()?,
-            InputRule::Box(input) => {
-                for (field, marker) in [
-                    ("bar", &input.bar),
-                    ("corner", &input.corner),
-                    ("edge", &input.edge),
-                ] {
-                    one_cell(field, marker)?;
-                }
-            }
-            InputRule::PromptRow {
-                prompt,
-                alternate_prompt,
-                placeholder,
-                submission_hint,
-                drawn_cursor,
-                plain_hints,
-                ..
-            } => {
-                if *drawn_cursor && placeholder.is_none() {
-                    return Err("drawn_cursor requires a placeholder".into());
-                }
-                if *plain_hints && !(*drawn_cursor && submission_hint.is_some()) {
-                    return Err("plain_hints requires drawn_cursor and a submission_hint".into());
-                }
-                let visible = std::iter::once(prompt)
-                    .chain(alternate_prompt)
-                    .all(|prompt| {
-                        !prompt.trim().is_empty() && !prompt.chars().any(char::is_control)
-                    });
-                if !visible {
-                    return Err("prompt must be visible text".into());
-                }
-            }
-        }
-        for menu in self.menus() {
-            if menu.hint.as_ref().and_then(|hint| hint.within) == Some(0) {
-                return Err("a menu hint's within must be positive".into());
-            }
-            if menu.wait_kind == Some(WaitKind::Unrecognized) {
-                return Err("a menu needs a recognized wait kind".into());
-            }
-        }
-        Ok(())
-    }
-
-    /// A native composer hint can confirm that an issued submission cleared its draft.
-    /// Reads for a new paste still need to prove that the input is empty.
-    pub fn shows_submission_hint(&self, reading: &BoxReading) -> bool {
-        let pattern = match self {
-            Self::Frame(Frame {
-                submission_hint, ..
-            })
-            | Self::PromptRow {
-                submission_hint, ..
-            } => submission_hint,
-            _ => return false,
-        };
-        let Some(pattern) = pattern else { return false };
-        let plain = matches!(
-            self,
-            Self::PromptRow {
-                plain_hints: true,
-                ..
-            }
-        );
-        reading.unsure
-            && reading.line.as_ref().is_some_and(|line| {
-                let mut written = line
-                    .cells
-                    .iter()
-                    .filter(|cell| !cell.text.trim().is_empty());
-                (plain
-                    || written.clone().any(|cell| cell.colored && !cell.dim)
-                        && written.all(|cell| cell.colored || cell.dim))
-                    && pattern.is_match(
-                        line.cells
-                            .iter()
-                            .map(|cell| cell.text.as_str())
-                            .collect::<String>()
-                            .trim(),
-                    )
-            })
-    }
-
-    /// The menus and questions the CLI draws in place of its input.
-    pub fn menus(&self) -> &[Menu] {
-        self.layout().1
-    }
-
-    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
-    pub(crate) fn dialogs(&self) -> &Dialogs {
-        match self {
-            InputRule::Frame(Frame { dialogs, .. })
-            | InputRule::Prompt(Prompt { dialogs, .. })
-            | InputRule::Editor(Editor { dialogs, .. })
-            | InputRule::Box(BoxInput { dialogs, .. })
-            | InputRule::PromptRow { dialogs, .. } => dialogs,
-        }
-    }
-
-    /// The mechanism's name in the protocol.
-    pub fn mechanism(&self) -> InputMechanism {
-        self.layout().0
-    }
-
-    /// The layout's name in the protocol, and its menus.
-    fn layout(&self) -> (InputMechanism, &[Menu]) {
-        match self {
-            InputRule::Frame(Frame { menus, .. }) => (InputMechanism::Frame, menus),
-            InputRule::Prompt(Prompt { menus, .. }) => (InputMechanism::Prompt, menus),
-            InputRule::Editor(Editor { menus, .. }) => (InputMechanism::Editor, menus),
-            InputRule::Box(BoxInput { menus, .. }) => (InputMechanism::Box, menus),
-            InputRule::PromptRow { menus, .. } => (InputMechanism::PromptRow, menus),
-        }
-    }
-}
-
-impl Frame {
-    fn check(&self) -> Result<(), String> {
-        one_cell("prompt", &self.prompt)?;
-        if let Some(alternate) = &self.alternate_prompt {
-            one_cell("alternate_prompt", alternate)?;
-        }
-        self.indent.checked_add(2).ok_or("indent is too large")?;
-        one_cell("gap", &self.gap)?;
-        match &self.scrolled {
-            Scrolled::Rows(marks) | Scrolled::Rules(marks) => marks.check()?,
-            Scrolled::Scrollbar { thumb, inset } => {
-                if self.sides.is_none() || *inset == 0 || thumb.is_empty() {
-                    return Err("a frame's scrollbar needs sides, an inset and thumb glyphs".into());
-                }
-                for glyph in thumb {
-                    one_cell("scrolled.thumb", glyph)?;
-                }
-            }
-            Scrolled::LastColumn { .. } | Scrolled::Unmarked(_) => {
-                return Err("frame requires scrolled.position rows, rules or scrollbar".into());
-            }
-        }
-        if let Some(sides) = &self.sides {
-            one_cell("sides.left", &sides.left)?;
-            one_cell("sides.right", &sides.right)?;
-        }
-        let texts = self
-            .placeholder
-            .iter()
-            .flat_map(|placeholder| &placeholder.texts);
-        if texts.into_iter().any(String::is_empty) {
-            return Err("a placeholder text is empty".into());
-        }
-        if let Some(notice) = &self.notice {
-            if notice.text.is_empty()
-                || notice.text.trim() != notice.text
-                || notice.text.chars().any(char::is_control)
-            {
-                return Err("a frame notice needs visible text without edge whitespace".into());
-            }
-            if notice.wait_kind == WaitKind::Unrecognized {
-                return Err("a frame notice needs a recognized wait kind".into());
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Editor {
-    fn check(&self) -> Result<(), String> {
-        if let Some(rail) = &self.rail {
-            if !self.hardware_cursor
-                || self.band.is_some()
-                || !matches!(self.scrolled, Scrolled::Unmarked(_))
-            {
-                return Err(
-                    "an editor rail requires a hardware cursor, unmarked scroll and no status band"
-                        .into(),
-                );
-            }
-            if !visible_prompt(&rail.fallback_prompt) {
-                return Err(
-                    "an editor rail needs a visible fallback prompt ending in a space".into(),
-                );
-            }
-            if rail.other_modes.iter().any(|mode| {
-                mode.is_empty()
-                    || mode.trim() != mode
-                    || mode.contains(" · ")
-                    || mode.chars().any(char::is_control)
-            }) {
-                return Err(
-                    "an editor rail's other modes need visible text without edge whitespace or ` · `"
-                        .into(),
-                );
-            }
-            if let Some(notice) = &rail.live_notice {
-                if notice.text.is_empty()
-                    || notice.text.trim() != notice.text
-                    || notice.text.chars().any(char::is_control)
-                {
-                    return Err(
-                        "an editor live notice needs visible text without edge whitespace".into(),
-                    );
-                }
-                if notice.wait_kind == Some(WaitKind::Unrecognized) {
-                    return Err("an editor live notice needs a recognized wait kind".into());
-                }
-            }
-        }
-        if let Some(band) = &self.band {
-            if !self.hardware_cursor || !matches!(self.scrolled, Scrolled::Unmarked(_)) {
-                return Err(
-                    "an editor status band requires a hardware cursor and unmarked scroll".into(),
-                );
-            }
-            if !visible_prompt(&band.prompt) {
-                return Err(
-                    "an editor status band needs a visible prompt ending in a space".into(),
-                );
-            }
-        }
-        if let Some(composer) = &self.composer {
-            composer.check(self.band.is_some())?;
-        }
-        if self.most_rows == 0 {
-            return Err("most_rows must be positive".into());
-        }
-        if self.least_rows.is_some_and(|least| least < 3) {
-            return Err("least_rows must hold a row between two rules".into());
-        }
-        if self
-            .question
-            .as_ref()
-            .is_some_and(|question| question.footer_rows == 0)
-        {
-            return Err("question.footer_rows must be positive".into());
-        }
-        match &self.scrolled {
-            Scrolled::Rules(marks) => marks.check()?,
-            Scrolled::Unmarked(height) if (1..=self.most_rows).contains(&height.min_rows) => {}
-            _ => return Err("an editor must give scroll markers or its unmarked height".into()),
-        }
-        if (0.0..=1.0).contains(&self.most_share) && self.most_share != 0.0 {
-            Ok(())
-        } else {
-            Err("most_share must be more than 0 and at most 1".into())
-        }
-    }
-}
-
-impl EditorComposer {
-    /// The framed layout's last row starts with the band's prompt.
-    fn check(&self, band: bool) -> Result<(), String> {
-        if !band {
-            return Err("an editor composer requires a status band, whose prompt it shares".into());
-        }
-        if !visible_prompt(&self.prompt) {
-            return Err("an editor composer needs a visible prompt ending in a space".into());
-        }
-        one_cell("composer.rule", &self.rule)?;
-        one_cell("composer.frame.corner", &self.frame.corner)?;
-        let sides = std::iter::once((&self.frame.side, &self.frame.edges))
-            .chain(self.sides.iter().map(|side| (&side.left, &side.edges)));
-        for (left, edges) in sides {
-            one_cell("a composer side", left)?;
-            for edge in edges {
-                one_cell("a composer edge", edge)?;
-            }
-        }
-        if self.frame.edges.is_empty() {
-            return Err("composer.frame.edges must list the glyphs that end its rows".into());
-        }
-        Ok(())
-    }
-}
-
-impl CountedScroll {
-    fn check(&self) -> Result<(), String> {
-        counts_rows("scrolled.above", &self.above)?;
-        counts_rows("scrolled.below", &self.below)
-    }
-}
-
 impl StatusGlyph {
     fn check(&self) -> Result<(), String> {
         if self.working.is_empty() || self.working.iter().any(String::is_empty) {
@@ -1655,34 +819,6 @@ impl StatusGlyph {
             return Err("status_glyph.frame_ms must be positive".into());
         }
         Ok(())
-    }
-}
-
-/// A prompt an editor's reader finds at the start of a row: visible, ending in a space.
-fn visible_prompt(prompt: &str) -> bool {
-    !prompt.trim().is_empty() && prompt.ends_with(' ') && !prompt.chars().any(char::is_control)
-}
-
-/// A marker the input's reader compares with one cell: one character, one column wide.
-fn one_cell(field: &str, marker: &str) -> Result<(), String> {
-    let mut chars = marker.chars();
-    let one = chars.next().filter(|_| chars.next().is_none());
-    if one.and_then(unicode_width::UnicodeWidthChar::width) == Some(1) {
-        return Ok(());
-    }
-    Err(format!(
-        "{field} {marker:?} must be one character one column wide"
-    ))
-}
-
-/// A pattern whose one capture counts rows.
-fn counts_rows(field: &str, pattern: &Pattern) -> Result<(), String> {
-    if pattern.captures_len() == 2 {
-        Ok(())
-    } else {
-        Err(format!(
-            "{field} must have exactly one capture, the number of rows"
-        ))
     }
 }
 
@@ -1875,49 +1011,6 @@ mod tests {
     }
 
     #[test]
-    fn embedded_input_rules_use_one_shape_for_hidden_row_markers() {
-        for (cli, source) in FILES {
-            let rule: serde_json::Value = serde_json::from_str(source).unwrap();
-            let input = rule["input"].as_object().unwrap();
-            for field in ["above", "below", "scroll_marks"] {
-                assert!(!input.contains_key(field), "{cli}: {field}");
-            }
-            let position = match cli {
-                "agy" | "muse" | "devin" | "qoder" => "rows",
-                "claude" | "pi" => "rules",
-                "codex" => "last_column",
-                "omp" | "copilot" => "unmarked",
-                "grok" => "scrollbar",
-                _ => continue,
-            };
-            let scrolled = input["scrolled"].as_object().unwrap();
-            assert_eq!(scrolled["position"], position, "{cli}");
-            if position == "scrollbar" {
-                assert_eq!(scrolled.len(), 3, "{cli}: {scrolled:?}");
-                assert!(scrolled["inset"].as_u64().is_some(), "{cli}");
-                assert!(scrolled["thumb"].as_array().is_some(), "{cli}");
-                continue;
-            }
-            if position == "unmarked" {
-                assert_eq!(scrolled.len(), 4, "{cli}: {scrolled:?}");
-                for field in ["min_rows", "reserved_rows", "min_reserved_rows"] {
-                    assert!(scrolled[field].as_u64().is_some(), "{cli}: {field}");
-                }
-                continue;
-            }
-            assert_eq!(scrolled.len(), 3, "{cli}: {scrolled:?}");
-            for field in ["above", "below"] {
-                assert!(
-                    scrolled[field]
-                        .as_str()
-                        .is_some_and(|mark| !mark.is_empty()),
-                    "{cli}: {field}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn claude_s_rule_reads_background_reports_and_status_glyph() {
         let claude = find("claude").unwrap().unwrap();
         let status = claude.status.as_ref().unwrap();
@@ -2057,10 +1150,38 @@ mod tests {
         }
     }
 
+    fn rule(name: &str) -> &'static PasteRule {
+        &crate::find(name).unwrap().unwrap().paste
+    }
+
     #[test]
-    fn every_ruled_cli_enables_bracketed_paste_on_its_delivery_screens() {
-        for rule in rules().unwrap() {
-            assert!(rule.paste.brackets_delivery(), "{}", rule.cli);
+    fn backspaces_use_the_established_editor_unit() {
+        let pi = rule("pi");
+        let code_point: PasteRule =
+            serde_json::from_str(r#"{"backspace_unit":"code_point"}"#).unwrap();
+        let unknown = PasteRule::default();
+        assert_eq!(pi.after_backspace("e\u{301}"), Some(""));
+        assert_eq!(code_point.after_backspace("e\u{301}"), Some("e"));
+        assert_eq!(unknown.after_backspace("e\u{301}"), None);
+        assert_eq!(unknown.after_backspace("x"), Some(""));
+    }
+
+    #[test]
+    fn the_managed_editors_use_their_observed_backspace_boundaries() {
+        let plain = "q\u{301}!";
+        let thai = "\u{e01}\u{e48}!";
+        for (cli, unit, thai_left) in [
+            ("agy", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("claude", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("codex", BackspaceUnit::LegacyGrapheme, "\u{e01}\u{e48}"),
+            ("muse", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("opencode", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+            ("pi", BackspaceUnit::Grapheme, "\u{e01}\u{e48}"),
+        ] {
+            let paste = rule(cli);
+            assert_eq!(paste.backspace_unit, Some(unit), "{cli}");
+            assert_eq!(paste.after_backspace(plain), Some("q\u{301}"), "{cli}");
+            assert_eq!(paste.after_backspace(thai), Some(thai_left), "{cli}");
         }
     }
 
@@ -2109,65 +1230,6 @@ mod tests {
     }
 
     #[test]
-    fn the_input_layout_s_glyphs_modes_and_geometry_are_checked() {
-        let without_band: Vec<&str> = rule_file("omp")
-            .lines()
-            .filter(|line| !line.contains("\"band\""))
-            .collect();
-        assert!(refusal("omp", &without_band.join("\n")).contains("requires a status band"));
-        for (cli, from, to, problem) in [
-            (
-                "omp",
-                r#""prompt": "❯ ","#,
-                r#""prompt": "❯","#,
-                "visible prompt",
-            ),
-            (
-                "omp",
-                r#""corner": "╯""#,
-                r#""corner": "─╯""#,
-                "frame.corner",
-            ),
-            ("omp", r#""left": "▎""#, r#""left": """#, "a composer side"),
-            ("omp", r#"["▌", "█"]"#, r#"["▌", "██"]"#, "a composer edge"),
-            ("omp", r#"["│", "█"]"#, "[]", "composer.frame.edges"),
-            ("copilot", r#"["Shell","#, r#"["Shell ","#, "other modes"),
-            ("grok", r#""left": "│""#, r#""left": "│ ""#, "sides.left"),
-            ("grok", r#""▂", "▃""#, r#""▂▃""#, "scrolled.thumb"),
-            (
-                "grok",
-                r#""inset": 2"#,
-                r#""inset": 0"#,
-                "scrollbar needs sides",
-            ),
-            (
-                "grok",
-                r#""sides": { "left": "│", "right": "│" },"#,
-                "",
-                "scrollbar needs sides",
-            ),
-        ] {
-            let text = rule_file(cli);
-            assert!(Rule::parse(cli, text).is_ok());
-            let malformed = text.replacen(from, to, 1);
-            assert_ne!(malformed, text, "{from}");
-            let refused = refusal(cli, &malformed);
-            assert!(refused.contains(problem), "{refused}");
-        }
-    }
-
-    #[test]
-    fn plain_hints_need_a_drawn_caret_and_a_submission_hint() {
-        let kiro = rule_file("kiro-cli");
-        assert!(Rule::parse("kiro-cli", kiro).is_ok());
-        let without_hint: Vec<&str> = kiro
-            .lines()
-            .filter(|line| !line.contains("\"submission_hint\""))
-            .collect();
-        assert!(refusal("kiro-cli", &without_hint.join("\n")).contains("plain_hints requires"));
-    }
-
-    #[test]
     fn a_rule_file_with_an_unknown_field_mechanism_or_capture_is_refused() {
         assert!(
             refusal(
@@ -2177,8 +1239,11 @@ mod tests {
             .contains("unknown field")
         );
         assert!(
-            refusal("claude", &claude().replacen("\"frame\"", "\"window\"", 1))
-                .contains("unknown variant")
+            refusal(
+                "claude",
+                &claude().replacen("\"background_report\"", "\"window\"", 1)
+            )
+            .contains("unknown variant")
         );
         assert!(
             refusal(
@@ -2190,14 +1255,14 @@ mod tests {
         assert!(
             refusal(
                 "claude",
-                &claude().replacen("\"lower\":", "\"colour\": 1, \"lower\":", 1)
+                &claude().replacen("\"selected\":", "\"colour\": 1, \"selected\":", 1)
             )
             .contains("unknown field")
         );
         assert!(
             refusal(
                 "claude",
-                &claude().replacen("\"lower\": \"^─+$\"", "\"lower\": 7", 1)
+                &claude().replacen("\"selected\":", "\"selected\": 7, \"ignored\":", 1)
             )
             .contains("invalid type")
         );
@@ -2230,60 +1295,26 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_file_with_a_bad_pattern_marker_or_count_is_refused() {
-        assert!(
-            refusal(
-                "claude",
-                &claude().replacen("\"upper\": \"", "\"upper\": \"(", 1)
-            )
-            .contains("regular expression")
-        );
-        assert!(
-            refusal(
-                "claude",
-                &claude().replacen("\"prompt\": \"❯\"", "\"prompt\": \"❯❯\"", 1)
-            )
-            .contains("one character")
-        );
-        assert!(
-            refusal(
-                "claude",
-                &claude().replacen("\"prompt\": \"❯\"", "\"prompt\": \"你\"", 1)
-            )
-            .contains("one column")
-        );
-        assert!(
-            refusal(
-                "claude",
-                &claude().replacen("↑ (\\\\d+) more", "↑ \\\\d+ more", 1)
-            )
-            .contains("one capture")
-        );
-        let pi = rule_file("pi");
-        assert!(
-            refusal(
-                "pi",
-                &pi.replacen("\"most_rows\": 5", "\"most_rows\": 0", 1)
-            )
-            .contains("positive")
-        );
-        assert!(
-            refusal(
-                "pi",
-                &pi.replacen("\"most_share\": 0.3", "\"most_share\": 1.5", 1)
-            )
-            .contains("most_share")
-        );
-        assert!(
-            refusal(
-                "pi",
-                &pi.replacen("\"least_rows\": 3", "\"least_rows\": 2", 1)
-            )
-            .contains("least_rows")
-        );
-        assert!(
-            refusal("pi", &pi.replacen("\"within\": 40", "\"within\": 0", 1)).contains("positive")
-        );
+    fn msg_59_bad_wait_patterns_and_unknown_kinds_are_rejected() {
+        let mut data: serde_json::Value = serde_json::from_str(&claude()).unwrap();
+        for (key, value, why) in [
+            ("selected", serde_json::json!("("), "regular expression"),
+            (
+                "wait_kind",
+                serde_json::json!("other"),
+                "a menu needs a recognized wait kind",
+            ),
+            (
+                "hint",
+                serde_json::json!({"pattern":"x","within":0}),
+                "a menu hint's within must be positive",
+            ),
+        ] {
+            let saved = data["waits"][0][key].take();
+            data["waits"][0][key] = value;
+            assert!(refusal("claude", &data.to_string()).contains(why));
+            data["waits"][0][key] = saved;
+        }
     }
 
     #[test]

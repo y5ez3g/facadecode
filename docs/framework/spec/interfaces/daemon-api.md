@@ -124,8 +124,9 @@ the agent checks permissions and runs it.
     (DAPI-17) to every caller; the list reads no CLI's files for it.
 23. **DAPI-23** `agent.send` saves a message for a managed agent or Guest and returns an address such as
     `m42@devbox`. A reply names its original as `m42`, `m42@devbox`, a full reference or legacy `#m42`.
-24. **DAPI-24** Terminal delivery is confirmed when an empty input box is drawn after the submission and before
-    any key that could edit the input; `delivery.enter_written` says whether Enter reached the terminal.
+24. **DAPI-24** A native report of work after Enter confirms delivery only if the CLI was not reporting work
+    when the typist pressed Enter. A frame read after Enter can also confirm delivery if it shows the same input
+    box without the message (MSG-35). `delivery.enter_written` records the key write separately.
 25. **DAPI-25** `wait_for` absent keeps the released delivery wait with its 30-second cap; `inbox` returns once
     the message is saved, `delivery` once the terminal submitted it or the Guest read it, and `result` once the
     recipient's first linked reply arrives.
@@ -133,8 +134,8 @@ the agent checks permissions and runs it.
     MCP actor. This time runs from receipt of the decoded local call or machine forward, including the wait
     for admission. MCP keeps its deadline from receipt at the relay. Each forward carries only what is left
     of the peer exchange budget, and a forwarded send's inner budget is also capped by that exchange deadline.
-    MSG-55 may still move a paste's deadline past that exchange deadline while the draft grows; the exchange
-    deadline then bounds only how long the sender waits. An older decoder refuses `wait_for`; the daemon never
+    When a paste begins, MSG-55 may move the delivery deadline past the exchange deadline.
+    The exchange deadline then bounds only how long the sender waits. An older decoder refuses `wait_for`; the daemon never
     downgrades the request.
 27. **DAPI-27** A Shell result wait gives the recipient a command address such as `c42@devbox`. The recipient
     replies with `to` set to that address and `reply_to` to the original `m42`; the first linked reply returns to
@@ -287,8 +288,9 @@ Each detail below belongs to the rule named at its end.
 
 **Messages**
 
-- Managed delivery presses Enter for a checked draft while the CLI works and at rest, initial prompts and recovered
-  drafts included. A Guest reads complete messages inline. (DAPI-24)
+- Managed delivery presses Enter once the message's box changed with the message and stood still, including while
+  the CLI works and on the first prompt (MSG-34). After a restart it leaves any paste already begun alone (MSG-41). A
+  Guest reads complete messages inline. (DAPI-24)
 - A delivery failure after inbox admission is reported as a Facade Framework message to a live, authenticated agent
   sender. A replay, and a pending send across a takeover, keep the original send's notification decision.
   A forwarding hop that only relays keeps `wait_for`. (DAPI-25, DAPI-26)
@@ -601,7 +603,7 @@ Each detail below belongs to the rule named at its end.
 | DAPI-21 | WHEN `agent.stop` runs, THE daemon MUST settle every distinct target once in first-seen order and send one complete admission notice; scoped stops MUST skip Guests and MUST NOT wake a machine. Accepted stops continue after the caller quits waiting. | `framework/crates/daemon/src/stops/batch.rs` `stop_selection`; `framework/crates/daemon/src/operations.rs` `remove` | `framework/tests/tests/cli.rs` `stop_confirms_each_explicit_target_once`, `stop_keeps_successful_receipts_when_other_targets_fail_and_scopes_skip_guests`, `dapi_21_accepted_stops_survive_cancel_and_eof` | implemented |
 | DAPI-22 | WHEN the resume list offers a saved session, THE daemon MUST give its shortest unique `session_selector` of eight characters, else its full ID; WHEN it offers an ended agent, THE daemon MUST give the `session_name` the agent's record holds, to every caller, without reading the CLI's files; WHEN `agent.resume` gets a listed `target`, THE daemon MUST resume exactly that record or session; IF the program of the resumed session or agent is not on PATH, THEN THE daemon MUST answer `not_found` with `program_not_on_path`, naming the login shell's file where PATH came from it. | `framework/crates/daemon/src/resume.rs` `saved_candidates`, `local_resume_candidates`, `resume_environment`; `framework/crates/daemon/src/operations.rs` `resume`; `framework/crates/rules/src/command_line/entries.rs` `Entry::resolve_program_from_login_shell` | `framework/tests/tests/resume.rs` `resume_lists_a_stopped_agent_and_reuses_its_launch_choices`, `every_caller_reads_the_session_name_kept_in_the_agent_s_record`; `framework/tests/tests/machines.rs` `a_resume_from_another_machine_says_its_cli_is_missing_from_the_login_shell_s_path` | implemented |
 | DAPI-23 | WHEN `agent.send` saves a message, THE daemon MUST return the message address assigned by the recipient's machine and MUST verify each reply target where the request enters. | `framework/crates/daemon/src/delivery.rs` `route_send`, `reply_reference`; `framework/crates/base/src/protocol/address/selector.rs` `format_message_address` | `framework/tests/tests/messages.rs` `shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested` | implemented |
-| DAPI-24 | WHEN Facade Framework submits a message in a terminal, THE daemon MUST confirm delivery only by an empty input drawn after the submission and before any editing key, and MUST report `enter_written`. | `framework/crates/daemon/src/agent/typist/mod.rs` | `framework/tests/tests/messages.rs` `a_send_fails_when_its_cli_keeps_the_draft_after_enter`, `a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it` | implemented |
+| DAPI-24 | WHEN Facade Framework submits a message in a terminal, THE daemon MUST report `enter_written`. THE daemon MUST confirm delivery only under MSG-35, either from a frame read after Enter that shows the box cleared or from a new report of work if the CLI was not reporting work at Enter. | `framework/crates/daemon/src/agent/typist/posting.rs` | `framework/tests/tests/messages.rs` `a_send_fails_when_its_cli_keeps_the_draft_after_enter`, `a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it` | implemented |
 | DAPI-25 | WHEN `wait_for` is `inbox`, `delivery` or `result`, THE daemon MUST answer at that point and report the outcome in the call; WHEN it is absent, THE daemon MUST keep the released 30-second delivery wait and receipt replay. | `framework/crates/daemon/src/delivery.rs` `send_to_agent`, `deliver_message` | `framework/tests/tests/messages.rs` `a_result_wait_that_times_out_after_delivery_reports_both_facts` | implemented |
 | DAPI-26 | WHEN a decoded send with `time_left_ms` arrives, THE daemon MUST spend that budget from receipt, including admission, and MUST cap an explicit wait at 300 seconds for a Terminal and 30 seconds for an MCP actor. Each forward MUST carry only the time left for the peer exchange, and its deadline MUST cap the receiver's send, except where MSG-55 moves a paste's deadline past it; there the forward's deadline MUST bound only how long the sender waits. | `framework/crates/daemon/src/delivery.rs` `admit_send`, `terminal_send_window`; `framework/crates/daemon/src/network/session.rs` `accept_forward`; `framework/crates/daemon/src/mcp/message_tools.rs` `send_verified` | `framework/tests/tests/messages.rs` `a_local_send_uses_its_budget_while_waiting_for_admission`; `framework/tests/tests/machines.rs` `a_forwarded_send_uses_its_budget_while_waiting_for_admission` | implemented |
 | DAPI-27 | WHEN a recipient replies to a waiting command address, THE holder MUST check the original request and the replying actor, return the first linked reply to the waiter, and answer later replies `ended`. | `framework/crates/daemon/src/delivery.rs` `send_command_reply`, `accept_command_reply`; `framework/crates/daemon/src/command_replies.rs` | `framework/tests/tests/machines.rs` `shell_command_reply_addresses_work_between_old_and_new_daemons`; `framework/crates/base/src/protocol/address.rs` `command_reply_addresses_round_trip_with_or_without_the_legacy_prefix` | implemented |

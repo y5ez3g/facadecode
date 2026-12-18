@@ -3,11 +3,12 @@
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
+use facade_rules::input_box::visible;
 use facade_rules::{Pattern, ReadyTools, Rule, TrustQuestion};
 use facade_screen::Screen;
 use tokio::time::Instant;
 
-use super::{ESCAPE_DELAY, START_TIMEOUT};
+use super::{ESCAPE_DELAY, START_TIMEOUT, typist::QUIET};
 use crate::ToolsGiven;
 
 const SCREEN_STILL: Duration = Duration::from_secs(1);
@@ -29,8 +30,6 @@ pub(crate) struct StartView<'a> {
     pub(crate) screen: &'a Screen,
     /// The input as the rule reads the screen now.
     pub(crate) input: InputState,
-    /// Draft text from the input box, if the rule could read its rows.
-    pub(crate) draft: Option<&'a str>,
     /// The CLI works on a turn.
     pub(crate) works: bool,
     /// The start's bound; None while the CLI asks a question of its own.
@@ -90,7 +89,8 @@ impl Readiness {
                 phase: ToolPhase::Input,
                 deadline,
                 issued: false,
-                command_issued: false,
+                before: None,
+                echo_at: None,
             });
         }
         if allow_auto_trust {
@@ -101,6 +101,17 @@ impl Readiness {
             });
         }
         self.is_under_way().then_some(deadline)
+    }
+
+    // START-13. A setup sequence or a banner alone says nothing about trust.
+    pub(super) fn stop_trust(&mut self) {
+        if self
+            .trust
+            .as_ref()
+            .is_some_and(|t| !matches!(t.phase, TrustPhase::Answer { .. }))
+        {
+            self.trust = None;
+        }
     }
 
     /// The run ended or a resume began: nothing more is pressed.
@@ -126,6 +137,8 @@ impl Readiness {
             tools.advance(now, view, press, &mut result, &self.agent_id);
             if !matches!(tools.phase, ToolPhase::Done) {
                 result.wake = tools.wake(view);
+            }
+            if !matches!(tools.phase, ToolPhase::Done) || tools.remains(view) {
                 self.tools = Some(tools);
             }
         }
@@ -147,15 +160,18 @@ impl Readiness {
         &self,
         screen: &Screen,
         input: InputState,
-        draft: Option<&str>,
         composer_allowed: bool,
     ) -> bool {
         let Some(tools) = &self.tools else {
             return false;
         };
         match tools.phase {
-            ToolPhase::Text => composer_allowed && input == InputState::Usable,
-            ToolPhase::Panel => composer_allowed && tools.shows_command(screen, input, draft),
+            ToolPhase::Text => {
+                composer_allowed && input == InputState::Usable && tools.can_type(screen)
+            }
+            ToolPhase::Panel => {
+                composer_allowed && input == InputState::Usable && tools.echoed(screen)
+            }
             ToolPhase::Drain => tools.ready_panel(screen),
             _ => false,
         }
@@ -172,7 +188,7 @@ impl Readiness {
 
     /// Gives a new question to the person, retaining the ordering of a close already issued.
     pub(super) fn interrupt_tools_for_question(&mut self) -> bool {
-        let Some(tools) = &self.tools else {
+        let Some(tools) = &mut self.tools else {
             return false;
         };
         if matches!(
@@ -183,7 +199,7 @@ impl Readiness {
             return false;
         }
         let mut reason = String::from("its CLI began waiting for a person during tool preparation");
-        if tools.command_issued
+        if tools.before.is_some()
             && (matches!(tools.phase, ToolPhase::Text)
                 || (matches!(tools.phase, ToolPhase::Panel) && !tools.issued))
         {
@@ -200,15 +216,17 @@ impl Readiness {
                 self.agent_id
             ),
         );
-        self.tools = None;
+        tools.phase = ToolPhase::Done;
         true
     }
 
     /// The system took the current startup stroke. It must drain in terminal order.
-    pub(super) fn tool_write_issued(&mut self) {
+    pub(super) fn tool_write_issued(&mut self, screen: &Screen) {
         if let Some(tools) = &mut self.tools {
             tools.issued = true;
-            tools.command_issued |= matches!(tools.phase, ToolPhase::Text);
+            if matches!(tools.phase, ToolPhase::Text) {
+                tools.before = Some(command_row(screen, false));
+            }
         }
     }
 
@@ -225,7 +243,8 @@ impl Readiness {
     /// Whether keys and calls wait now, `input` being the input as read now.
     pub(crate) fn holds_input(&self, input: InputState) -> bool {
         self.tools.as_ref().is_some_and(|tools| {
-            !matches!(tools.phase, ToolPhase::Input) || input != InputState::Interaction
+            !matches!(tools.phase, ToolPhase::Done)
+                && (!matches!(tools.phase, ToolPhase::Input) || input != InputState::Interaction)
         })
     }
 
@@ -246,14 +265,20 @@ impl Readiness {
         false
     }
 
-    /// Whether the tools are being readied: messages wait as behind a draft.
     pub(crate) fn readies_tools(&self) -> bool {
+        self.tools
+            .as_ref()
+            .is_some_and(|tools| !matches!(tools.phase, ToolPhase::Done))
+    }
+
+    /// A timeout releases human input but cannot authorize appending a message.
+    pub(super) fn holds_delivery(&self) -> bool {
         self.tools.is_some()
     }
 
     /// Whether anything is under way: the actor steps it each time the CLI draws.
     pub(crate) fn is_under_way(&self) -> bool {
-        self.readies_tools() || self.trust.is_some()
+        self.holds_delivery() || self.trust.is_some()
     }
 }
 
@@ -264,8 +289,9 @@ struct ToolStart {
     deadline: Instant,
     /// Whether the system has already taken the most recent stroke.
     issued: bool,
-    /// Whether any part of the tools command may remain in the composer.
-    command_issued: bool,
+    /// The row at the instant the startup command went to the terminal.
+    before: Option<String>,
+    echo_at: Option<Instant>,
 }
 
 enum ToolPhase {
@@ -291,6 +317,10 @@ impl ToolStart {
             {
                 None
             }
+            ToolPhase::Text => Some(
+                self.echo_at
+                    .map_or(self.deadline, |at| self.deadline.min(at + QUIET)),
+            ),
             ToolPhase::Drain if self.issued => None,
             _ => Some(self.deadline),
         }
@@ -352,10 +382,12 @@ impl ToolStart {
         view: &StartView<'_>,
         press: &mut dyn FnMut(Press) -> Result<(), String>,
     ) -> Option<Result<String, String>> {
-        let input = if view.screen.output_frame_complete() {
-            view.input
-        } else {
+        let input = if !view.screen.output_frame_complete() {
             InputState::Unknown
+        } else if view.input == InputState::Usable && !self.can_type(view.screen) {
+            InputState::Draft
+        } else {
+            view.input
         };
         let deadline = view.start_bound?;
         if input == InputState::Interaction {
@@ -406,8 +438,12 @@ impl ToolStart {
         if now < self.deadline {
             if !view.typing
                 && view.screen.output_frame_complete()
-                && self.shows_command(view.screen, view.input, view.draft)
+                && view.input == InputState::Usable
+                && self.echoed(view.screen)
             {
+                if now < *self.echo_at.get_or_insert(now) + QUIET {
+                    return None;
+                }
                 if let Err(why) = press(Press::ToolKey {
                     key: "Enter".into(),
                     deadline: self.deadline,
@@ -416,16 +452,37 @@ impl ToolStart {
                     return Some(Err(why));
                 }
                 self.wait(ToolPhase::Panel, self.deadline);
+            } else {
+                self.echo_at = None;
             }
             return None;
         }
         Some(Err(self.unsubmitted_command()))
     }
 
-    fn shows_command(&self, screen: &Screen, input: InputState, draft: Option<&str>) -> bool {
-        input == InputState::Draft
-            && draft == Some(self.rule.text.as_str())
-            && shows(screen, &self.rule.typed)
+    // START-47. The command has its own insertion site. An identical item in
+    // a completion list can neither authorize Enter nor hide the real echo.
+    fn can_type(&self, screen: &Screen) -> bool {
+        let mut prefix = command_row(screen, true);
+        prefix.push_str(&self.rule.text);
+        self.rule.typed.is_match(&prefix)
+    }
+
+    fn echoed(&self, screen: &Screen) -> bool {
+        let row = command_row(screen, false);
+        self.rule.typed.is_match(row.trim_end())
+            && self
+                .before
+                .as_ref()
+                .is_some_and(|before| typed_over(before, &row, &self.rule.text))
+    }
+
+    fn remains(&self, view: &StartView<'_>) -> bool {
+        self.before.is_some()
+            && (!view.screen.output_frame_complete()
+                || view.input == InputState::Interaction
+                || shows(view.screen, &self.rule.opened)
+                || command_row(view.screen, false).contains(&self.rule.text))
     }
 
     fn ready_panel(&self, screen: &Screen) -> bool {
@@ -436,7 +493,7 @@ impl ToolStart {
         self.phase = ToolPhase::Done;
         let text = &self.rule.text;
         let mut reason = format!("the startup deadline passed before {text} was submitted");
-        if self.command_issued {
+        if self.before.is_some() {
             reason.push_str(&format!(
                 ", and some or all of {text} may remain in its input"
             ));
@@ -480,6 +537,36 @@ impl ToolStart {
     }
 }
 
+/// START-47. Whether the cursor's row shows `text` newly typed over the row `before` that it showed
+/// before: blanks apart, the row changed, and what stands before the last copy of `text` begins
+/// `before`, whose rest holds no `text` and is what follows that copy, unless nothing does.
+fn typed_over(before: &str, row: &str, text: &str) -> bool {
+    let [old, now, text] = [before, row, text].map(|s| visible(s).collect::<String>());
+    if old == now {
+        return false;
+    }
+    let Some((left, right)) = now.rsplit_once(&text) else {
+        return false;
+    };
+    let Some(rest) = old.strip_prefix(left) else {
+        return false;
+    };
+    !rest.contains(&text) && (right.is_empty() || rest == right)
+}
+
+fn command_row(screen: &Screen, prefix: bool) -> String {
+    super::with_screen_view(screen, |view| {
+        let (col, row) = view.cursor;
+        view.rows
+            .get(row)
+            .into_iter()
+            .flatten()
+            .take(if prefix { col } else { usize::MAX })
+            .map(|cell| cell.text())
+            .collect()
+    })
+}
+
 struct TrustStart {
     rule: &'static TrustQuestion,
     phase: TrustPhase,
@@ -513,6 +600,12 @@ impl TrustStart {
         press: &mut dyn FnMut(Press) -> Result<(), String>,
         agent_id: &str,
     ) -> bool {
+        if !view.screen.output_frame_complete() || view.screen.awaiting_sync_end() {
+            if now >= self.deadline {
+                self.phase = TrustPhase::Done;
+            }
+            return false;
+        }
         let shown = shows(view.screen, &self.rule.shown);
         if let TrustPhase::Answer {
             ref mut absent_since,
@@ -561,7 +654,7 @@ impl TrustStart {
                         }
                         Err(why) => self.fail(agent_id, &why),
                     }
-                } else if now >= self.deadline || (!asked && view.input == InputState::Usable) {
+                } else if now >= self.deadline {
                     if asked {
                         self.leave(agent_id, "the screen did not stay still while it showed");
                     } else {
@@ -615,6 +708,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn start_13_a_split_read_cannot_end_the_trust_watch() {
+        let sample: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../rules/tests/dialogs/copilot-1.0.125-trust-129x16.json"
+        ))
+        .unwrap();
+        let bytes = sample["output"].as_str().unwrap().as_bytes();
+        let rule = facade_rules::find("copilot").unwrap();
+        for cut in 0..=bytes.len() {
+            let mut screen = Screen::new(129, 16, 0);
+            let now = Instant::now();
+            let mut readiness = Readiness::new(rule, "a1");
+            readiness.begin(now, ToolsGiven::Injected, true);
+            let mut keys = Vec::new();
+            for (chunk, delay) in [
+                (&bytes[..cut], Duration::ZERO),
+                (&bytes[cut..], Duration::ZERO),
+                (&[][..], SCREEN_STILL),
+            ] {
+                if chunk.is_empty() && delay.is_zero() {
+                    continue;
+                }
+                screen.feed(chunk);
+                let input = super::super::reading::Reading::at(
+                    rule,
+                    false,
+                    None,
+                    &screen,
+                    &Default::default(),
+                );
+                let view = StartView {
+                    screen: &screen,
+                    input: input.info.state,
+                    works: false,
+                    start_bound: None,
+                    drawn_at: Some(now),
+                    typing: false,
+                };
+                readiness.step(now + delay, &view, &mut |press| {
+                    let Press::Keys(answer) = press else { panic!() };
+                    keys.extend(answer);
+                    Ok(())
+                });
+            }
+            assert_eq!(keys, ["Enter"], "split at byte {cut}");
+        }
+    }
+
+    #[test]
     fn copilot_startup_confirms_only_the_selected_one_time_trust() {
         let rule = facade_rules::find("copilot").unwrap();
         for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
@@ -636,7 +777,6 @@ mod tests {
             let view = StartView {
                 screen: &screen,
                 input: InputState::Interaction,
-                draft: None,
                 works: false,
                 start_bound: None,
                 drawn_at: Some(now),
@@ -689,7 +829,6 @@ mod tests {
             let mut view = StartView {
                 screen: &screen,
                 input: InputState::Usable,
-                draft: None,
                 works: false,
                 start_bound: None,
                 drawn_at: Some(answered),
@@ -718,6 +857,73 @@ mod tests {
         }
     }
 
+    /// START-47. A command shows on the cursor's row typed over what the row showed before: in
+    /// place of a hint, after a partial copy, or inside earlier text, but not where the row did
+    /// not change, does not show it, or already held it.
+    #[test]
+    fn start_47_a_command_counts_only_typed_over_the_row_it_changed() {
+        for (before, row, typed) in [
+            ("> ", "> /mcp", true),
+            ("> type a command", "> /mcp", true),
+            ("> /mc", "> /mcp", true),
+            ("> ab", "> a/mcpb", true),
+            ("> /mcp", "> /mcp", false),
+            ("> ", "> /mc", false),
+            ("> ab", "> x/mcp", false),
+            ("> /mcpx", "> /mcp", false),
+        ] {
+            assert_eq!(typed_over(before, row, "/mcp"), typed, "{before:?} {row:?}");
+        }
+    }
+
+    #[test]
+    fn start_47_only_a_new_stable_command_echo_authorizes_enter() {
+        let rule = facade_rules::find("agy").unwrap();
+        let mut readiness = Readiness::new(rule, "a1");
+        let mut screen = Screen::new(80, 24, 0);
+        let start = Instant::now();
+        readiness.begin(start, ToolsGiven::Injected, false);
+        let mut draw = |ms, frame: &str| {
+            let now = start + Duration::from_millis(ms);
+            screen.feed(format!("\x1b[2J\x1b[H{frame}").as_bytes());
+            let mut stroke = None;
+            let view = StartView {
+                screen: &screen,
+                input: InputState::Usable,
+                works: false,
+                start_bound: Some(start + START_TIMEOUT),
+                drawn_at: Some(now),
+                typing: false,
+            };
+            readiness.step(now, &view, &mut |press| {
+                assert!(stroke.is_none());
+                stroke = Some(match press {
+                    Press::ToolCommand { text, .. } => text,
+                    Press::ToolKey { key, .. } => key,
+                    _ => panic!("unexpected startup stroke"),
+                });
+                Ok(())
+            });
+            if stroke.is_some() {
+                readiness.tool_write_issued(&screen);
+                readiness.tool_write_arrived(now);
+            }
+            stroke
+        };
+        let list = "> \r\n> /mcp\x1b[1;3H";
+        let both = "> /mcp\r\n> /mcp\x1b[1;7H";
+        assert_eq!(draw(0, "> ").as_deref(), Some("/mcp"));
+        assert_eq!(draw(1, list), None);
+        assert_eq!(draw(350, list), None);
+        assert_eq!(draw(400, both), None);
+        assert_eq!(draw(550, list), None);
+        assert_eq!(draw(600, both), None);
+        assert_eq!(draw(799, both), None);
+        // An unrelated line can appear above the unchanged command.
+        let shifted = format!("output\r\n{}", both.replace("[1;7H", "[2;7H"));
+        assert_eq!(draw(800, &shifted).as_deref(), Some("Enter"));
+    }
+
     #[test]
     fn a_late_tool_panel_keeps_the_persons_keys_until_it_is_ready_or_the_start_ends() {
         let rule = facade_rules::find("agy").unwrap();
@@ -733,7 +939,6 @@ mod tests {
                 let view = StartView {
                     screen: &screen,
                     input,
-                    draft: frame.strip_prefix("> "),
                     works: false,
                     start_bound: (input != InputState::Interaction)
                         .then_some(started + START_TIMEOUT),
@@ -756,7 +961,7 @@ mod tests {
                     Ok(())
                 });
                 if presses.len() != before {
-                    readiness.tool_write_issued();
+                    readiness.tool_write_issued(&screen);
                     readiness.tool_write_arrived(now);
                 }
                 (result, readiness.holds_input(input))
@@ -776,7 +981,8 @@ mod tests {
                 assert_eq!(presses, ["/mcp"]);
                 continue;
             }
-            step(5, InputState::Draft, "> /mcp");
+            step(5, InputState::Usable, "> /mcp");
+            step(6, InputState::Usable, "> /mcp");
             step(
                 6,
                 InputState::Interaction,

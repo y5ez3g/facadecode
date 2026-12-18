@@ -101,10 +101,14 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// How long a request ID answers again.
 const REQUEST_HOUR: Duration = Duration::from_secs(60 * 60);
 
-/// The longest a message may take from its call reaching the daemon to its delivery.
-const DELIVERY_TIME: Duration = Duration::from_millis(29_500);
+/// Default time to deliver a message after the daemon saves it (MSG-18). MCP has the same time to
+/// accept a send after the call arrives. Starting a paste can extend the delivery deadline (MSG-55).
+const DELIVERY_TIME: Duration = SEND_TIMEOUT.saturating_sub(ANSWER_GRACE);
+/// The budget to accept a send into the recipient's inbox.
+const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time kept for the daemon's delivery receipt to reach the relay.
+const ANSWER_GRACE: Duration = Duration::from_millis(500);
 const MAX_TERMINAL_SEND: Duration = Duration::from_secs(300);
-const PASTE_SEPARATOR: &str = "\n\n";
 
 /// The time an hour before now, as request IDs look back to.
 fn an_hour_ago() -> String {
@@ -131,8 +135,8 @@ pub(crate) fn delivery_ceiling() -> Duration {
     delivery_limit().max(MAX_TERMINAL_SEND)
 }
 
-/// The longest a message may take from its call reaching the daemon to its delivery. A debug build
-/// reads a longer one from `FACADE_TEST_DELIVERY_MS`, once.
+/// The default delivery time, [`DELIVERY_TIME`]. A debug build reads a longer one from
+/// `FACADE_TEST_DELIVERY_MS`, once.
 fn delivery_limit() -> Duration {
     static LIMIT: OnceLock<Duration> = OnceLock::new();
     *LIMIT.get_or_init(|| {

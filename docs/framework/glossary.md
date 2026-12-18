@@ -88,7 +88,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | draft | The text in the input box that was not entered yet | — |
 | hint | Text a CLI draws in its empty input box that is not a draft, dim or colored, such as a suggestion | placeholder (for this) |
 | drawn cursor | The cursor a CLI draws itself, as one inverse cell in its input box, while it hides the terminal's | caret |
-| probe | A space typed into the input box and taken back, to tell a hint from a draft where a reading cannot | — |
+| probe | The message's symbol, written to check whether the input box is empty when the typist cannot tell from the screen alone | — |
 | type | Write text or keys into a terminal, as `agent.type` does | — |
 | input sequence | The ordered text segments and key presses in one call to `agent.type`. The daemon queues the whole sequence once | — |
 | typist | The one writer of an agent's automatic input: messages, the first prompt, typed calls | — |

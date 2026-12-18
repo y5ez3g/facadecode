@@ -9,47 +9,25 @@
 		"required": ["--config", "--process-model", "--permission-mode", "--prompt-file", "--model"]
 	},
 	"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model"] } },
-	"input": {
-		"mechanism": "frame",
-		"prompt": "❭",
-		"alternate_prompt": ">",
-		"gap": " ",
-		"probe_unstyled_hint": true,
-		"submission_hint": "^Guide Devin while it works$",
-		"upper": "^[─-]+(?: +\\S.*?)? *$",
-		"lower": "^[─-]+ *$",
-		"scrolled": { "position": "rows", "above": "^\\^ (\\d+) more above$", "below": "^v (\\d+) more below$" },
-		"menus": [
-			{
-				"selected": "^ How would you like to log in\\?$",
-				"hint": { "pattern": "^ (?:❭| ) 1 Log in with browser$", "within": 4 },
-				"wait_kind": "auth"
+	"waits": [
+		{
+			"selected": "^ How would you like to log in\\?$",
+			"hint": {
+				"pattern": "^ (?:❭| ) 1 Log in with browser$",
+				"within": 4
 			},
-			{ "selected": "^ *[*●•✱] Do you trust the authors of this directory\\?" },
-			{
-				"selected": "^ *Detected dark theme but configured for light\\. Switch\\?$",
-				"hint": { "pattern": "^ *↑↓ select · ↵ confirm$", "within": 7 }
-			},
-			{
-				"selected": "^/ (?:Type to search|\\S.*)$",
-				"hint": { "pattern": "^↑↓ select · (?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · ↵ confirm · (?:opt|alt)\\+↵ this session only · esc cancel$" }
-			},
-			{ "selected": "^ *[›>] +[0-9]+\\.? +\\S", "next": "^ +[0-9]+\\.? +\\S" },
-			{ "selected": "^ *[○●] /\\S", "next": "^ +/\\S" }
-		],
-		"dialogs": {
-			"controls": [
-				"^↑↓ select · (?:(?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · )?↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$"
-			]
+			"wait_kind": "auth"
 		}
+	],
+	"dialogs": {
+		"controls": [
+			"^─+ \\(bash mode\\) ─",
+			"^↑↓ select · (?:(?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · )?↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$",
+			"^(?:↑↓ select · )?←→ 1-[0-9] scope · (?:e edit · )?↵ confirm · esc cancel$"
+		]
 	},
 	"paste": {
-		"bracketed": true,
-		"enter_ms": 0,
-		"placeholders": [
-			{ "pattern": "^\\[Pasted text #\\d+ \\+(\\d+) lines?\\]$", "count": "lines_after_first", "spaced": true },
-			{ "pattern": "^\\[Pasted text #\\d+ \\((\\d+) chars?\\)\\]$", "count": "utf8_bytes", "spaced": true }
-		]
+		"enter_ms": 0
 	},
 	"session": { "capture": "session_start", "resume": ["--resume", "${session_id}"], "options": ["--resume", "-r", "--continue", "-c"], "prompt": {"words": "after_end"} },
 	"mcp": { "native_relay_chain": ["managed_executable"], "deferred_tool_list": true },

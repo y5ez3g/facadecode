@@ -323,6 +323,17 @@ fn inspect_shows_the_agents_process_and_launch_facts() {
     for (label, expected) in fields {
         assert_eq!(field(&text, label).as_deref(), Some(expected), "{text}");
     }
+    // SHELL-18. Missing layout metadata must not hide a diagnostic from a running agent.
+    let original = inspected.input.clone();
+    inspected.input.mechanism = None;
+    inspected.input.state = facade_base::model::terminal::InputState::Unknown;
+    inspected.input.evidence = "waiting for a complete screen".into();
+    let status = inspect_text(&inspected, &machine_names);
+    assert_eq!(
+        field(&status, "Message input").as_deref(),
+        Some("waiting for a complete screen")
+    );
+    inspected.input = original;
     inspected.attachments.clear();
     inspected.session_name = None;
     let legacy = inspect_text(&inspected, &machine_names);
@@ -545,12 +556,9 @@ fn waiting_for_delivery_prints_a_success_receipt_after_delivery() {
     .expect_err("an unconfirmed delivery fails");
     assert_eq!(
         unconfirmed.to_string(),
-        format!(
-            "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n{}\n  \
-             Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer' \
-             before sending it again.",
-            facade_base::model::message::UNCONFIRMED_SUBMISSION
-        )
+        "Error: Could not confirm delivery of m42@peer to Pixel (a3@peer).\n  \
+         Tip: Check the recipient's terminal with 'facade attach a3@peer' or 'facade screen a3@peer' \
+         before sending it again."
     );
     let failed = delivery_receipt(
         &receipt(json!({

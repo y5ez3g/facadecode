@@ -71,11 +71,14 @@ and the stress test.
    Keep the terminal size and encode the CLI's UTF-8 output from startup through the last complete draw
    as the JSON string `output`. Remove private data without moving columns. Set `hold` to `true` for a
    dialog and `false` for an ordinary screen. The test replays the output in a fresh terminal.
-2. Add a case-insensitive Rust regular expression to `input.dialogs` in `framework/rules/<cli>.json`.
-   Match a whole row. Use `controls` for key hints and `search_or_sign_in` for search and
-   sign-in notices. Both count in the last six nonblank rows.
-   Replay checks the rule's patterns on their own, then the input reader. The reader checks them
-   only when it finds neither an input nor a native menu. A match can hold delivery, change its
+2. Add a case-insensitive Rust regular expression to `dialogs` in `framework/rules/<cli>.json`.
+   Match a whole row. Use `controls` for key hints, including one instruction wrapped over two
+   adjacent rows, and `search_or_sign_in` for search and sign-in notices. Both count in the last six
+   nonblank rows.
+   Use `list_controls` only for a complete row of keyboard instructions in a searchable list or a line that
+   shows a shell command is running. The reader checks every row for these patterns (MSG-59).
+   Replay checks the rule's patterns on their own, then the complete wait check.
+   A match can hold delivery, change its
    failure reason, show Waiting for you and pause startup (MSG-30, MSG-48, MSG-59, START-45).
    Include an ordinary screen to guard against false matches.
 3. From `framework/` run `scripts/test-all.sh target/dialogs.log -- --locked -p facade-rules --test dialogs`,

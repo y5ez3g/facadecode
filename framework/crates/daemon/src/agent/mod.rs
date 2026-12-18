@@ -9,10 +9,11 @@
 //! The parts the actor owns never call one another; `actor.rs` passes what one learns to the next.
 
 mod actor;
+mod card;
 mod glyph;
-mod input_gate;
 mod person;
 mod readiness;
+mod reading;
 mod screen;
 mod startup_diagnostic;
 mod startup_window;
@@ -44,7 +45,6 @@ use tokio::time::Instant;
 
 use crate::messages::{DeliveryHandle, PromptWatch};
 use crate::startup_slots::StartupSlot;
-use crate::store::DraftDigest;
 use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
@@ -95,13 +95,13 @@ pub(crate) fn release_view_storage() {
 
 /// Keeps a few ordinary views' row allocations for subsequent input and state readings. A
 /// reader fills its own storage and runs without the pool lock.
-fn with_screen_view<T>(screen: &Screen, read: impl FnOnce(&ScreenView) -> T) -> T {
+fn with_screen_view<T>(screen: &Screen, read: impl FnOnce(&mut ScreenView) -> T) -> T {
     const RETAINED_VIEWS: usize = 4;
     const RETAINED_VIEW_BYTES: usize = 160 * 1024;
 
     let mut view = VIEW_STORAGE.lock().unwrap().pop().unwrap_or_default();
     screen.refresh_view(&mut view);
-    let result = read(&view);
+    let result = read(&mut view);
     let bytes = view.rows.capacity() * size_of::<Vec<VisibleCell>>()
         + view.rows.iter().map(Vec::capacity).sum::<usize>() * size_of::<VisibleCell>()
         + view.continues.capacity();
@@ -133,13 +133,6 @@ pub(crate) enum Input {
     Typed(Typing),
     /// A message for the typist to deliver into the CLI's input.
     Message(MessageTyping),
-    /// The messages of a paste an earlier daemon began, in their order: the typist finishes it
-    /// without typing it again.
-    BegunPaste {
-        messages: Vec<MessageTyping>,
-        previous_text: Option<String>,
-        draft: Option<DraftDigest>,
-    },
 }
 
 impl Input {
@@ -154,8 +147,6 @@ impl Input {
             Input::Raw(keys) => keys.len(),
             Input::Typed(typing) => typing.most_bytes(console),
             Input::Message(message) => message.most_bytes(console),
-            // A begun paste is either submitted or cleared by the typist.
-            Input::BegunPaste { .. } => 1,
         }
     }
 }
@@ -290,7 +281,7 @@ pub(crate) enum AgentCommand {
     },
     /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`]
     /// and reserves room for the prompt's rendered text.
-    /// The ready signal follows settled tools or a live initializer that can use native startup.
+    /// The ready signal follows settled tools or a live initializer of this run (START-42).
     AwaitPrompt {
         text: String,
         ready: oneshot::Sender<()>,
@@ -368,12 +359,10 @@ pub(crate) enum ScreenStart {
     /// An empty screen in this folder: its first checkpoint and log are written before any output
     /// is read.
     New(PathBuf),
-    /// A recovered screen and its log, unless its files could not be read. `handed_over_cleanly`:
-    /// the daemon before this one handed over cleanly, so the log holds every byte it read.
+    /// A recovered screen and its log, unless its files could not be read.
     Recovered {
         screen: Box<Screen>,
         log: Option<ScreenLog>,
-        handed_over_cleanly: bool,
         /// The size of an adopted resume, whose replayed screen is cleared before reading output.
         restart_size: Option<(u16, u16)>,
     },

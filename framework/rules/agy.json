@@ -6,43 +6,17 @@
 	"launch": { "agent_env": { "AGY_CLI_DISABLE_AUTO_UPDATE": "true" } },
 	"arguments": {"reserved": ["--dangerously-skip-permissions", "--mode", "--sandbox", "--conversation", "--resume", "-r", "--continue", "-c", "--remote-agent", "--print", "-p", "--prompt", "--prompt-interactive", "-i", "--model", "--effort"], "flags": ["--continue", "-c"], "exits": ["--help", "--help=", "-help", "-h", "--version", "-version"], "single_dash": true, "required": ["--add-dir", "--agent", "--conversation", "--resume", "-r", "--effort", "--input-format", "--json-schema", "--log-file", "--mode", "--model", "--output-format", "--print-timeout", "--project", "--settings"]},
 	"choices": {"model": ["--model", "${value}"], "effort": ["--effort", "${value}"], "spelling": {"model": ["--model"], "effort": ["--effort"]}},
-	"input": {
-		"mechanism": "frame",
-		"prompt": ">",
-		"gap": " ",
-		"upper": "^─+$",
-		"lower": "^─+$",
-		"scrolled": { "position": "rows", "above": "^↑ (\\d+) more lines?$", "below": "^↓ (\\d+) more lines?$" },
-		"placeholder": {
-			"texts": [
-				"Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
-				"Plan mode: research & plan only (shift+tab to cycle)",
-				"Auto mode: edits & safe commands auto-approved (shift+tab to cycle)"
-			],
-			"footer": "^\\? for shortcuts(?:\\s|$)"
-		},
-		"menus": [
-			{ "selected": "^ ?> \\S", "not_selected": "^ ?> /", "next": "^ {2,3}\\S", "hint": { "pattern": "^ {2,3}↑/↓ Navigate · ", "within": 8 } },
-			{ "selected": "^Switch Model$", "hint": { "pattern": "^Keyboard: ↑/↓ Navigate {2}←/→ Effort {2}enter Select {2}esc Go Back$", "within": 19 } }
-		],
-		"dialogs": {
-			"controls": [
-				"^↑/↓ navigate · (?:enter (?:confirm|select)|tab amend · ctrl\\+g edit/expand command)$",
-				"^keyboard: ↑/↓ navigate +←/→ effort +enter select +esc go back$"
-			]
-		}
+	"dialogs": {
+		"controls": [
+			"^↑/↓ navigate(?: ·)? (?:enter (?:confirm|select)|tab\\b.*)$",
+			"^keyboard: ↑/↓(?: .*)?$",
+			"^activated bash mode(?: .*)?$"
+		]
 	},
 	"paste": {
-		"bracketed": true,
 		"backspace_unit": "grapheme",
 		"enter_ms": 0,
-		"line_ms": 0,
-		"submit_clear_ms": 290,
-		"retry_submit_ms": 290,
-		"placeholders": [
-			{ "pattern": "^\\[Pastedtext#\\d+\\+(\\d+)lines?\\]$", "count": "lines" },
-			{ "pattern": "^\\[Pasted text #\\d+ (\\d+) chars\\]$", "count": "unicode_scalars", "spaced": true }
-		]
+		"line_ms": 0
 	},
 	"session": { "capture": "session_start", "resume": ["--conversation", "${session_id}"], "options": ["--conversation", "--resume", "-r", "--continue", "-c"], "prompt": {"options": ["--prompt-interactive", "-i"]} },
 	"mcp": { "native_relay_chain": [], "session_meta_key": "antigravity.google/root_conversation_id", "managed_instructions_from_hook": true },

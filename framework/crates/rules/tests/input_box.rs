@@ -128,29 +128,29 @@ fn msg_34_recorded_boxes_across_wraps_folds_and_scrolling() {
         );
         assert_eq!(shape.landing(&first, spot), Landing::Empty, "{source}");
         assert!(
-            !shape.cleared(&first, &case.text),
+            !shape.cleared(&first, &case.text, None),
             "{source}: the symbol alone"
         );
         let now = typed(cols, &case.now, &case.text);
         assert!(
-            !shape.cleared(&now, &case.text),
+            !shape.cleared(&now, &case.text, None),
             "{source}: the message stands in the box"
         );
         if let Some(part) = &case.incomplete {
             assert!(
-                !shape.cleared(&typed(cols, part, &case.text), &case.text),
+                !shape.cleared(&typed(cols, part, &case.text), &case.text, None),
                 "{source}"
             );
         }
         for kept in [&case.still, &case.newline].into_iter().flatten() {
             assert!(
-                !shape.cleared(&screen(cols, kept, ""), &case.text),
+                !shape.cleared(&screen(cols, kept, ""), &case.text, None),
                 "{source}"
             );
         }
         if let Some(after) = &case.after {
             assert!(
-                shape.cleared(&screen(cols, after, ""), &case.text),
+                shape.cleared(&screen(cols, after, ""), &case.text, None),
                 "{source}"
             );
         }
@@ -689,33 +689,60 @@ fn msg_35_a_tall_message_is_cleared_only_once_the_box_shows_without_it() {
     let tall = "  line 2\n  line 3\n  line 4\n  the last line ends here\n".to_owned()
         + RULE
         + "\n  ? for shortcuts";
-    assert!(!shape.cleared(&at(40, &tall, (3, 25)), MESSAGE));
+    assert!(!shape.cleared(&at(40, &tall, (3, 25)), MESSAGE, None));
     let kept = claude(
         &["Claude Code"],
         "❯ 📨 Message m1\n  the last line",
         &["  ? for shortcuts"],
     );
-    assert!(!shape.cleared(&at(40, &kept, (3, 15)), MESSAGE));
+    assert!(!shape.cleared(&at(40, &kept, (3, 15)), MESSAGE, None));
     let sent = claude(
         &["❯ 📨 Message m1", "  the last line", ""],
         "❯ ",
         &["  ? for shortcuts"],
     );
-    assert!(shape.cleared(&at(40, &sent, (4, 2)), MESSAGE));
+    assert!(shape.cleared(&at(40, &sent, (4, 2)), MESSAGE, None));
     let hint = claude(
         &["❯ 📨 Message m1", ""],
         "❯ Try \"edit\"",
         &["  ? for shortcuts"],
     );
     assert!(
-        shape.cleared(&at(40, &hint, (3, 2)), MESSAGE),
+        shape.cleared(&at(40, &hint, (3, 2)), MESSAGE, None),
         "a hint once the message went"
     );
     let other = claude(&["❯ 📨 Message m1", ""], "❯ more", &["  ? for shortcuts"]);
     assert!(
-        !shape.cleared(&at(40, &other, (3, 6)), MESSAGE),
+        !shape.cleared(&at(40, &other, (3, 6)), MESSAGE, None),
         "a person's text"
     );
+}
+
+/// MSG-35. The original hint counts as clear. A different hint that shares eight consecutive
+/// visible characters with the message does not.
+#[test]
+fn msg_35_the_hint_the_box_showed_before_the_message_is_not_the_message() {
+    const MESSAGE: &str = "📨 Message m1\nIs your message ready?";
+    let qoder = |input: &str| format!("Qoder\n{RULE}\n * {input}\n{RULE}\n Model · ctx 0%");
+    let (hint, other) = (
+        "  Type your message or @path/to/file",
+        "  Queue your message",
+    );
+    let before = screen(40, &qoder(hint), "");
+    let (_, _, shape) = learned(40, &qoder(hint), &qoder("📨"));
+    let shown = shape.hint(&before);
+    let cleared = |input: &str, hint: Option<&str>| {
+        shape.cleared(&screen(40, &qoder(input), ""), MESSAGE, hint)
+    };
+    assert!(cleared(hint, shown.as_deref()));
+    assert!(
+        !cleared(hint, None),
+        "the hint shares a run with the message"
+    );
+    assert!(!cleared("📨 Message m1", shown.as_deref()));
+    assert!(!cleared("Is your message ready?", shown.as_deref()));
+    assert!(!cleared(other, shown.as_deref()), "another hint");
+    assert!(cleared("", shown.as_deref()));
 }
 
 #[test]

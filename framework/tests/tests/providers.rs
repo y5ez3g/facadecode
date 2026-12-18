@@ -710,9 +710,9 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     if provider.native == Native::Kiro {
         let keys = std::fs::read(stand.keys_file()).unwrap();
         let paste = keys
-            .strip_prefix(b" \x7f\x1b[200~")
+            .strip_prefix("\x1b[200~📨\x1b[201~\x1b[200~".as_bytes())
             .and_then(|keys| keys.strip_suffix(b"\x1b[201~\r"))
-            .unwrap_or_else(|| panic!("expected Space, Backspace, paste, and Enter: {keys:?}"));
+            .unwrap_or_else(|| panic!("expected symbol, body and Enter: {keys:?}"));
         assert!(!paste.contains(&0x1b), "{keys:?}");
     }
     // The CLI saved the session with its first message.
@@ -1221,8 +1221,8 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     }
 }
 
-/// The trust question waits for the person's permission and takes `y`; the box takes nothing
-/// while Grok Build starts its session, then takes the person's first turn while Facade
+/// The trust question waits for the person's permission and takes `y`; Grok Build queues early
+/// input while starting its session, then takes the person's first turn while Facade
 /// Framework's server is still starting. A message waits behind the person's draft, and a tool
 /// approval card waits for permission.
 #[test]
@@ -1258,7 +1258,8 @@ fn grok_accepts_typing_before_its_tools_connect() {
         "{}",
         term.text()
     );
-    assert_ne!(input(), "usable", "{}", term.text());
+    // MSG-38. The trust prompt has closed. Starting is independent of the input.
+    assert_eq!(input(), "usable", "{}", term.text());
     assert!(
         term.wait_for(LOADED_TIMEOUT, |text| !text.contains("Starting session")
             && text.contains("Grok 4.7")),
@@ -1422,8 +1423,8 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
             let draft = format!("📨 Message {id} from {sender} ({address})\n{body} ");
             expected_keys.push_str(&format!(
-                "\x1b[200~{}\x1b[201~\r",
-                draft.replace('\n', line_break)
+                "\x1b[200~📨\x1b[201~\x1b[200~{}\x1b[201~\r",
+                draft.strip_prefix('📨').unwrap().replace('\n', line_break)
             ));
             expected.push(draft);
             assert!(
@@ -1733,8 +1734,9 @@ fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "");
 }
 
-/// A draft that fills Oh My Pi's composer may have rows out of sight, which nothing shows, so
-/// Facade Framework does not know what it holds: a message waits, and goes in alone once the draft is gone.
+/// MSG-33, MSG-39. Even without a stored box, the typist waits while the person's pasted draft
+/// fills the composer. After the person clears the draft, the typist submits only the waiting
+/// message, exactly once.
 #[test]
 fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     // The default band shows 11 content rows at 80 by 24. Two smaller pastes stay visible.
@@ -1751,8 +1753,12 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     type_raw(&mut connect(&stand.home), "ada", &paste);
     assert!(wait_for_screen_text(&stand.home, "ada", "my line 11"));
     let input = stand.home.inspect_agent("ada")["input"].clone();
-    assert_eq!(input["state"], "unknown", "{input}");
-    stand.facade(&["send", "ada", "hello"], &[]);
+    assert_eq!(input["state"], "draft", "{input}");
+    let mut wire = connect(&stand.home);
+    let call = wire.send(
+        "call",
+        json!({ "op": "agent.send", "args": { "to": "ada", "text": "hello" } }),
+    );
     std::thread::sleep(secs(3));
     assert_eq!(stand.home.submitted_messages(), Vec::<String>::new());
     let screen = stand.home.screen("ada");
@@ -1762,10 +1768,18 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     );
     stand.facade(&["type", "ada", "--key", "Ctrl+C"], &[]);
     assert!(
-        wait_until(secs(30), || !stand.home.submitted_messages().is_empty()),
+        wait_until(secs(10), || !stand
+            .home
+            .screen("ada")
+            .contains("my line 11")),
         "{}",
         stand.home.screen("ada")
     );
+    let answer = wire
+        .wait_for_response(call, secs(45))
+        .expect("the send answers");
+    let delivery = &answer["result"]["message"]["delivery"];
+    assert_eq!(delivery["status"], "success", "{answer}");
     let taken = stand.home.submitted_messages();
     assert!(
         taken.len() == 1 && taken[0].ends_with("\nhello "),
@@ -1804,9 +1818,29 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
                 continue;
             }
             let stand = Stand::new(provider, size);
-            stand.start(None, None, (cols, rows));
+            if provider.native == Native::Grok {
+                // MSG-36, MSG-38. Exercise the queue before the session opens.
+                let mut env = stand.protocol_env();
+                env.insert("FAKECLI_GROK_START_MS", "1500".into());
+                env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
+                connect(&stand.home).call_ok(
+                    "agent.start",
+                    json!({
+                        "name": "ada", "cli": provider.cli, "folder": stand.place.project,
+                        "env": env, "size": {"cols": cols, "rows": rows},
+                    }),
+                );
+            } else {
+                stand.start(None, None, (cols, rows));
+            }
             stand.reads("ada", "tools_state", "available");
-            stand.home.run_facade(&["send", "ada", &text, "-w"]);
+            let outcome = stand.home.run_facade(&["send", "ada", &text, "-w"]);
+            if provider.native == Native::Grok {
+                assert!(outcome.status.success(), "{size}, {what}: {outcome:?}");
+                let keys = std::fs::read(stand.keys_file()).unwrap();
+                assert!(keys.ends_with(b"\x1b[201~\r"), "{size}, {what}: {keys:?}");
+                assert_eq!(keys.windows(6).filter(|w| *w == b"\x1b[200~").count(), 2);
+            }
             let received = wait_until(secs(10), || !stand.home.submitted_messages().is_empty());
             let taken = stand.home.submitted_messages();
             let whole = received && taken.len() == 1 && taken[0].ends_with(&format!("\n{text} "));
@@ -1817,6 +1851,46 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
         }
     }
     assert!(failed.is_empty(), "{}: {failed:#?}", provider.cli);
+}
+
+/// MSG-36, MSG-38. A fold or a clipped tail may be accepted into a local queue
+/// before the CLI opens its session. It drains each entry exactly once.
+#[test]
+fn grok_queues_a_fold_or_a_tail_until_its_session_opens() {
+    for (text, space) in [
+        ("one\ntwo\nthree".to_owned(), " "),
+        ("a long line ".repeat(85), ""),
+    ] {
+        let stand = Stand::new(&GROK, "early-enter");
+        let mut env = stand.protocol_env();
+        env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
+        env.insert("FAKECLI_REDRAW", "1".into());
+        env.insert("FAKECLI_GROK_START_MS", "3000".into());
+        connect(&stand.home).call_ok(
+            "agent.start",
+            json!({
+                "name":"ada", "cli":"grok", "folder":stand.place.project,
+                "env":env, "size":{"cols":80,"rows":24},
+            }),
+        );
+        assert!(wait_for_screen_text(&stand.home, "ada", "Starting session"));
+        let sent = connect(&stand.home).call_ok("agent.send", json!({"to":"ada","text":text}));
+        assert_eq!(sent["message"]["delivery"]["status"], "success", "{sent}");
+        assert!(stand.home.submitted_messages().is_empty());
+        assert!(wait_until(secs(10), || !stand
+            .home
+            .submitted_messages()
+            .is_empty()));
+        let messages = stand.home.submitted_messages();
+        assert_eq!(messages.len(), 1);
+        assert!(
+            messages[0].ends_with(&format!("\n{text}{space}")),
+            "{messages:?}"
+        );
+        let keys = std::fs::read(stand.keys_file()).unwrap();
+        assert!(keys.ends_with(b"\x1b[201~\r"), "{keys:?}");
+        assert_eq!(keys.windows(6).filter(|w| *w == b"\x1b[200~").count(), 2);
+    }
 }
 
 /// Devin reads the person's own configuration folder, where its commands find the person's other

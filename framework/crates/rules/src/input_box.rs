@@ -287,10 +287,21 @@ impl Shape {
     /// in a row, whitespace left out.
     fn shows(&self, view: &ScreenView, site: &Site, message: &str) -> bool {
         let shown: Vec<char> = visible(&self.text(view, site)).collect();
+        if visible(message)
+            .next()
+            .is_some_and(|symbol| shown.contains(&symbol))
+        {
+            return true;
+        }
+        // The box holds a screen at most, and the message can be long.
+        let runs: HashSet<&[char]> = shown.windows(RUN).collect();
+        if runs.is_empty() {
+            return false;
+        }
+        // A box without the symbol mostly shows the message's end.
         let sent: Vec<char> = visible(message).collect();
-        let runs: HashSet<&[char]> = sent.windows(RUN).collect();
-        sent.first().is_some_and(|symbol| shown.contains(symbol))
-            || shown.windows(RUN).any(|run| runs.contains(run))
+        let mut sent = sent.windows(RUN).rev();
+        sent.any(|run| runs.contains(run))
     }
 
     /// Characters of the box's own edges: spaces, and those of the left text that are neither
@@ -599,13 +610,27 @@ impl Shape {
         reach >= border
     }
 
+    /// MSG-35. What the box showed in `before`, the frame its symbol was written over: nothing, or
+    /// the CLI's hint, as the symbol showed alone in the box after it.
+    pub fn hint(&self, before: &ScreenView) -> Option<String> {
+        Some(self.text(before, &self.find(before)?))
+    }
+
     /// MSG-35. The message left the box: the box shows again, empty or with what may be a hint,
-    /// and neither the message's symbol nor any `RUN` characters in a row of its text.
-    pub fn cleared(&self, view: &ScreenView, message: &str) -> bool {
+    /// and either exactly the `hint` it showed before the message, or neither the message's symbol
+    /// nor any `RUN` characters in a row of its text. A hint can share such a run with a message.
+    pub fn cleared(&self, view: &ScreenView, message: &str, hint: Option<&str>) -> bool {
         let Some(site) = self.find(view) else {
             return false;
         };
-        !self.shows(view, &site, message) && self.content(view, &site) != Content::Text
+        self.content(view, &site) != Content::Text
+            && (hint == Some(self.text(view, &site).as_str()) || !self.shows(view, &site, message))
+    }
+
+    /// MSG-39. Whether the box shows the whole message and no other visible character.
+    pub fn holds_only(&self, view: &ScreenView, message: &str) -> bool {
+        self.find(view)
+            .is_some_and(|site| visible(&self.text(view, &site)).eq(visible(message)))
     }
 }
 

@@ -105,59 +105,11 @@ fn visible_cells(row: &Row<Cell>, cols: usize, cells: &mut Vec<VisibleCell>) {
 }
 
 impl Screen {
-    /// Whether these cells use default colors and carry no text styling or hyperlink.
-    pub fn cells_are_unstyled(&self, row: usize, columns: std::ops::Range<usize>) -> bool {
-        let grid = self.terminal.grid();
-        row < grid.screen_lines()
-            && columns.start <= columns.end
-            && columns.end <= grid.columns()
-            && grid[Line(row as i32)][Column(columns.start)..Column(columns.end)]
-                .iter()
-                .all(|cell| {
-                    let layout = Flags::WRAPLINE
-                        | Flags::WIDE_CHAR
-                        | Flags::WIDE_CHAR_SPACER
-                        | Flags::LEADING_WIDE_CHAR_SPACER;
-                    cell.flags.difference(layout).is_empty()
-                        && cell.fg == Color::Named(NamedColor::Foreground)
-                        && cell.bg == Color::Named(NamedColor::Background)
-                        && cell.underline_color().is_none()
-                        && cell.hyperlink().is_none()
-                })
-    }
-
     /// The visible rows with how their cells are drawn, and the cursor.
     pub fn view(&self) -> ScreenView {
         let mut view = ScreenView::default();
         self.refresh_view(&mut view);
         view
-    }
-
-    /// A view starting `rows_above` rows before the live viewport. Its cursor is relative to
-    /// that first row. Returns None if any requested history rows are unavailable.
-    pub fn view_with_history(&self, rows_above: usize) -> Option<ScreenView> {
-        let rows = self.readable_rows();
-        let first = rows.scrollback().checked_sub(rows_above)?;
-        let mut view = ScreenView {
-            cols: rows.grid.columns(),
-            ..ScreenView::default()
-        };
-        view.rows.reserve(rows.len() - first);
-        view.continues.reserve(rows.len() - first);
-        for index in first..rows.len() {
-            let cells = rows.with_row(index, |row| {
-                let mut cells = Vec::new();
-                visible_cells(row, view.cols, &mut cells);
-                cells
-            });
-            view.rows.push(cells);
-            view.continues.push(index > 0 && rows.wraps(index - 1));
-        }
-        let (column, row) = self.cursor();
-        view.cursor = (column.into(), usize::from(row) + rows_above);
-        view.cursor_visible = self.terminal.has(TermMode::SHOW_CURSOR);
-        view.synchronized_update = self.is_drawing();
-        Some(view)
     }
 
     /// Replaces the view's contents, reusing its row storage.

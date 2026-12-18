@@ -254,7 +254,8 @@ fn interactive_start_propagates_process_exit_status() {
 #[test]
 fn commands_start_list_read_and_stop_agents() {
     let home = TestHome::new("trial");
-    let agent = home.start_fake("w1");
+    // A CLI that reports nothing lists as starting.
+    let agent = home.start_fake_with("w1", &[("FAKECLI_STATUS", "0")]);
     assert_eq!(agent.id, "a1");
     let table = home.list_table();
     assert_eq!(

@@ -1,8 +1,8 @@
 //! The `messages` table: every message of the last 30 days and what became of it. Its columns are
-//! named after the protocol's `Message`, and values are kept by their protocol names. `paste` holds
-//! the one fact the protocol does not show: once a message's paste began, the number of that
-//! paste's first message, shared by all of its messages, so that a joined paste's text can be built
-//! again after a restart. `from_window` keeps the sender's window as the message's header first
+//! named after the protocol's `Message`, and values are kept by their protocol names. `paste`
+//! records the first message number in a started paste. Recovery leaves the text in place
+//! and ignores the old `paste_draft` column (MSG-41). New writes leave it NULL.
+//! `from_window` keeps the sender's window as the message's header first
 //! named it. `call_id` and `result` keep a result's call and its facts as JSON, and `result_owed`
 //! the number a start's prompt keeps for the result it owes: the prompt's settlement writes that
 //! result in the same transaction and clears it, so exactly one result follows.
@@ -130,37 +130,8 @@ pub(super) fn migrate_paste_evidence(connection: &Connection) -> rusqlite::Resul
     )
 }
 
-pub(crate) type DraftDigest = [u8; 32];
-
-/// The heading used for the whole paste. The version identifies its text even when a CLI
-/// shows only a placeholder with its line count.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(i64)]
-pub(crate) enum PasteHeader {
-    Legacy = 0,
-    NumberFirst = 1,
-    SenderLabels = 2,
-    ReplyGuidance = 3,
-}
-
-impl PasteHeader {
-    pub(crate) fn from_version(version: i64) -> Option<Self> {
-        match version {
-            0 => Some(Self::Legacy),
-            1 => Some(Self::NumberFirst),
-            2 => Some(Self::SenderLabels),
-            3 => Some(Self::ReplyGuidance),
-            _ => None,
-        }
-    }
-}
-
-pub(crate) struct KeptPaste {
-    pub(crate) messages: Vec<Message>,
-    /// Pastes written before the version was recorded have no value.
-    pub(crate) header_version: Option<i64>,
-    pub(crate) draft: Option<DraftDigest>,
-}
+/// MSG-11. Keep the 0.0.2 heading version for daemons that still reconstruct pastes.
+const SENDER_LABELS: i64 = 2;
 
 /// The first recipient and checked reply of a send, retained by its originating machine.
 #[derive(Clone, PartialEq, Eq)]
@@ -680,14 +651,6 @@ fn write_delivery(
     Ok(changed == 1)
 }
 
-fn forget_paste_draft(connection: &Connection, paste: u64) -> rusqlite::Result<()> {
-    connection.execute(
-        "UPDATE messages SET paste_draft = NULL WHERE number = ?1 AND paste_draft IS NOT NULL",
-        [paste as i64],
-    )?;
-    Ok(())
-}
-
 /// The handle of the `messages` table, which the daemon's messages own: they number, keep, settle,
 /// read and expire messages here. Every method blocks.
 #[derive(Clone)]
@@ -970,58 +933,23 @@ impl MessageTable {
         Ok(changed == 1)
     }
 
-    /// Records the next paste with its sender-label heading and revokes its predecessor's draft
-    /// proof before any edit (MSG-10, MSG-11, MSG-41).
-    pub(crate) fn begin_paste(
-        &self,
-        numbers: &[u64],
-        previous_draft: Option<u64>,
-    ) -> anyhow::Result<()> {
+    /// MSG-10, MSG-11, MSG-41. Persist the grant and heading before the first byte.
+    pub(crate) fn begin_paste(&self, numbers: &[u64]) -> anyhow::Result<()> {
         let Some(first) = numbers.first() else {
             return Ok(());
         };
         self.0.transaction(
             || format!("record that #m{first}'s paste began"),
             |transaction| {
-                if let Some(previous) = previous_draft {
-                    forget_paste_draft(transaction, previous)?;
-                }
                 for number in numbers {
                     transaction.execute(
-                        "UPDATE messages SET paste = ?1, paste_header = ?3 \
+                        "UPDATE messages SET paste = ?1, paste_header = ?3, paste_draft = NULL \
                          WHERE number = ?2 AND withdrawn = 0 AND private_receipt = 0",
-                        params![
-                            *first as i64,
-                            *number as i64,
-                            PasteHeader::SenderLabels as i64
-                        ],
+                        params![*first as i64, *number as i64, SENDER_LABELS],
                     )?;
                 }
                 Ok(())
             },
-        )
-    }
-
-    /// Records the rendered draft of a paste after its writes have reached the terminal.
-    pub(crate) fn observe_paste(&self, paste: u64, draft: &DraftDigest) -> anyhow::Result<bool> {
-        let changed = self.0.with(
-            || format!("save the draft of paste #m{paste}"),
-            |connection| {
-                connection.execute(
-                    "UPDATE messages SET paste_draft = ?2
-                     WHERE number = ?1 AND paste = ?1 AND status = 'pending' AND withdrawn = 0",
-                    params![paste as i64, draft.as_slice()],
-                )
-            },
-        )?;
-        Ok(changed == 1)
-    }
-
-    /// Revokes a saved observation before anything else edits the terminal draft.
-    pub(crate) fn forget_paste_draft(&self, paste: u64) -> anyhow::Result<()> {
-        self.0.with(
-            || format!("forget the draft of paste #m{paste}"),
-            |connection| forget_paste_draft(connection, paste),
         )
     }
 
@@ -1305,34 +1233,6 @@ impl MessageTable {
         self.select("status = 'pending'", None, [])
     }
 
-    /// The messages of a paste, by number, with the recorded format and observed draft.
-    pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
-        let messages = self.select_messages("paste = ?1", None, [paste as i64])?;
-        let (header_version, draft) = self.0.with(
-            || format!("read the header of paste #m{paste}"),
-            |connection| {
-                Ok(connection
-                    .query_row(
-                        "SELECT paste_header, paste_draft FROM messages WHERE number = ?1",
-                        [paste as i64],
-                        |row| {
-                            let draft: Option<Vec<u8>> = row.get(1)?;
-                            // A longer value is a draft that 0.0.5 had begun to erase: not the
-                            // one it observed.
-                            Ok((row.get(0)?, draft.and_then(|draft| draft.try_into().ok())))
-                        },
-                    )
-                    .optional()?
-                    .unwrap_or_default())
-            },
-        )?;
-        Ok(KeptPaste {
-            messages,
-            header_version,
-            draft,
-        })
-    }
-
     /// Whether message `number` is kept.
     pub(crate) fn keeps_message(&self, number: u64) -> anyhow::Result<bool> {
         self.0.with(
@@ -1453,76 +1353,81 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_that_0_0_5_had_begun_to_erase_is_no_observation() {
-        let framework = Facade::new("draft-with-erase-progress");
+    fn msg_41_a_new_paste_leaves_no_legacy_proof_and_old_bytes_are_ignored() {
+        let framework = Facade::new("paste-without-proof");
         let store = framework.open();
         let table = store.message_table();
         store.insert_message(&message(0, "a2"), None).unwrap();
-        table.begin_paste(&[1], None).unwrap();
-        assert!(table.observe_paste(1, &[7; 32]).unwrap());
-        // As 0.0.5 saved it: the digest, then the kind and the count of the erase keys.
-        store
+        table.begin_paste(&[1]).unwrap();
+        let empty: bool = store
             .connection
             .lock()
             .unwrap()
-            .execute(
-                "UPDATE messages SET paste_draft = ?1 WHERE number = 1",
-                [[[7; 32].as_slice(), &[1, 3, 0, 0, 0]].concat()],
+            .query_row(
+                "SELECT paste_header = 2 AND paste_draft IS NULL FROM messages WHERE number = 1",
+                [],
+                |row| row.get(0),
             )
             .unwrap();
-        let kept = table.paste_messages(1).unwrap();
-        assert_eq!(numbers(&kept.messages), ["m1"]);
-        assert_eq!(kept.draft, None);
+        assert!(empty);
+        for bytes in [vec![7; 32], [[7; 32].as_slice(), &[1, 3, 0, 0, 0]].concat()] {
+            store
+                .connection
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE messages SET paste_draft = ?1 WHERE number = 1",
+                    [bytes],
+                )
+                .unwrap();
+            let pending = table.pending_messages().unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].message.message_id, "m1");
+            assert_eq!(pending[0].paste, Some(1));
+        }
     }
 
     #[test]
-    fn the_paste_grant_and_previous_draft_revocation_survive_together() {
-        let framework = Facade::new("grant-and-draft-revocation");
-        let digest = [7; 32];
+    fn msg_10_a_paste_grant_survives_whole_or_not_at_all() {
+        let framework = Facade::new("paste-grant");
         {
             let store = framework.open();
-            let table = store.message_table();
             for _ in 0..2 {
                 store.insert_message(&message(0, "a2"), None).unwrap();
             }
-            table.begin_paste(&[1], None).unwrap();
-            assert!(table.observe_paste(1, &digest).unwrap());
-            let delivered = Delivery {
-                delivered_via: Some(DeliveredVia::TypedIntoInput),
-                text_written: TextWritten::Full,
-                enter_written: Some(true),
-                ..read_at("2026-11-10T00:00:01Z")
-            };
-            table.settle_messages(&[(1, &delivered)], &[]).unwrap();
             store
                 .connection
                 .lock()
                 .unwrap()
                 .execute_batch(
                     "CREATE TRIGGER refuse_paste BEFORE UPDATE OF paste ON messages \
-                     WHEN NEW.number = 2 BEGIN SELECT RAISE(ABORT, 'refuse paste'); END;",
+                 WHEN NEW.number = 2 BEGIN SELECT RAISE(ABORT, 'refuse paste'); END;",
                 )
                 .unwrap();
-            // MSG-10: an interruption after revoking the draft but before granting the paste
-            // leaves the old proof and an unstarted message on disk.
-            assert!(table.begin_paste(&[2], Some(1)).is_err());
+            assert!(store.message_table().begin_paste(&[1, 2]).is_err());
         }
         {
             let store = framework.open();
             let table = store.message_table();
-            assert_eq!(table.paste_messages(1).unwrap().draft, Some(digest));
-            assert!(table.paste_messages(2).unwrap().messages.is_empty());
+            assert!(
+                table
+                    .select_messages("paste = ?1", None, [1])
+                    .unwrap()
+                    .is_empty()
+            );
             store
                 .connection
                 .lock()
                 .unwrap()
                 .execute_batch("DROP TRIGGER refuse_paste")
                 .unwrap();
-            table.begin_paste(&[2], Some(1)).unwrap();
+            table.begin_paste(&[1, 2]).unwrap();
         }
         let table = framework.open().message_table();
-        assert_eq!(table.paste_messages(1).unwrap().draft, None);
-        assert_eq!(numbers(&table.paste_messages(2).unwrap().messages), ["m2"]);
+        assert_eq!(
+            numbers(&table.select_messages("paste = ?1", None, [1]).unwrap()),
+            ["m1", "m2"]
+        );
     }
 
     #[test]
@@ -1772,7 +1677,7 @@ mod tests {
                 .unwrap()
                 .into_message(),
         ];
-        store.message_table().begin_paste(&[1, 2], None).unwrap();
+        store.message_table().begin_paste(&[1, 2]).unwrap();
         let unconfirmed = Delivery {
             text_written: TextWritten::Unknown,
             enter_written: None,
@@ -1824,7 +1729,12 @@ mod tests {
             }
         );
         assert_eq!(
-            numbers(&store.message_table().paste_messages(1).unwrap().messages),
+            numbers(
+                &store
+                    .message_table()
+                    .select_messages("paste = ?1", None, [1])
+                    .unwrap()
+            ),
             ["m1", "m2"],
             "a paste's messages, whatever became of each"
         );
@@ -2204,7 +2114,7 @@ mod tests {
             ["m1", "m3", "m4", "m5"]
         );
         let table = store.message_table();
-        table.begin_paste(&[4], None).unwrap();
+        table.begin_paste(&[4]).unwrap();
         let page = InboxPage {
             machine_id: &machine_id,
             after: None,

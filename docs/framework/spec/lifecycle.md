@@ -326,8 +326,8 @@ Paths are inside the Facade home unless they say otherwise.
   and none is accepted after.
 - An open machine session keeps both daemons, so a reply over a connection only one machine can open still comes
   back during the session's 10 idle minutes.
-- A takeover notes a clean end, so the next daemon nudges a CLI to redraw only when its input box needs a whole
-  redraw (TERM-52).
+- A takeover notes a clean end, so the next daemon goes on writing each screen's log, which holds every byte the
+  one before read. No CLI is asked to redraw after a clean end or a crash (MSG-43).
 - A resume is a new launch: it reads YOLO and the CLI's entry as they are now, and keeps the agent's own
   arguments, model and effort.
 - Ended records use the messages' 30-day window (`KEPT_FOR`), so an agent's record and its inbox go at the same
@@ -474,7 +474,7 @@ for example `--test lifecycle --test resume`, and unit tests the same way with `
    in help.
 4. **Refusal wording.** A scope stop and a resume refuse a model with "Only a person can change machine
    connections" (`framework/crates/daemon/src/network_operations.rs` `require_person`, called by
-   `framework/crates/daemon/src/service.rs` `Daemon::stop_selection` and `framework/crates/daemon/src/resume.rs`
+   `framework/crates/daemon/src/stops/batch.rs` `Daemon::stop_selection` and `framework/crates/daemon/src/resume.rs`
    `Daemon::api_resume`). The MCP tools never send these calls, so only raw API clients see it. Options: a message
    per operation.
 6. **Data kept with no end.** `agents-*.json` result files (`framework/crates/daemon/src/mcp/result_files.rs`

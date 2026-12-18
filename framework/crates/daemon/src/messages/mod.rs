@@ -217,7 +217,7 @@ struct Open {
     message: Message,
     /// Whether its paste began: the compatibility read can still take it.
     pasted: bool,
-    /// The later deadline its typist moved it to while its draft grew (MSG-55).
+    /// The later deadline set at paste start for the estimated transfer (MSG-55).
     moved_deadline: Option<Instant>,
     /// Whether it is a start's prompt, which has no send call to cancel.
     prompt: bool,

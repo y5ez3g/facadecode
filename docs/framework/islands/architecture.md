@@ -204,7 +204,8 @@ framework
 ├── rules      what Facade Framework knows of each CLI: rule files
 │   ├── command_line  program, arguments, model, effort, YOLO
 │   ├── compose       the launch command of a start or resume, in order
-│   ├── input         the input box and pastes
+│   ├── dialogs       read_wait checks visible questions and controls
+│   ├── input_box     finds the message box and reads what it holds
 │   ├── state         what the screen says of the agent's state
 │   ├── sessions      session files and the CLIs' session variables
 │   └── wiring        tools, hooks and plugins installed for a run
@@ -385,13 +386,14 @@ The dependency column lists direct Facade Framework crate dependencies. Run the 
 | --- | --- | --- | --- | --- |
 | [`facade-base`](base.md) | Shared model, API contracts, paths, settings, text assets and native primitives | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | None | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
 | [`facade-screen`](screen.md) | Terminal state, scrollback, terminal replies and redraws | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | None | `-p facade-screen --lib` |
-| [`facade-rules`](rules.md) | CLI rule files, launch composition, input and state reading, sessions, hooks and plugins | [`entries`, `start_managed_launch_command`, `read_input`, `read_state` and `hook`](../../../framework/crates/rules/src/lib.rs) | `facade-base`, `facade-screen` | [`-p facade-rules --test input`](../../../framework/crates/rules/tests/input.rs), `-p facade-rules --test state` |
+| [`facade-rules`](rules.md) | CLI rule files, launch composition, dialogs, message boxes, state, sessions, hooks and plugins. A new CLI needs no input box description. | [`entries`, `start_managed_launch_command`, `read_wait`, `input_box::Shape`, `read_state` and `hook`](../../../framework/crates/rules/src/lib.rs) | `facade-base`, `facade-screen` | [`-p facade-rules --test dialogs`](../../../framework/crates/rules/tests/dialogs.rs), [`-p facade-rules --test input_box`](../../../framework/crates/rules/tests/input_box.rs), `-p facade-rules --test input --test state` |
 | [`facade-keeper`](keeper.md) | CLI processes, native terminal custody and daemon supervision | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | `facade-base` | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
 | [`facade-relay`](relay.md) | MCP stdio transport, reconnect and replay | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | None | [`-p facade-scenarios --test mcp`](../../../framework/tests/tests/mcp.rs) |
 | [`facade-daemon`](daemon.md) | Agent actors, the SQLite store, messages, working locations, guests, peer sessions and MCP tools | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | `facade-base`, `facade-screen`, `facade-rules` | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
 | [`facade`](facade.md) | Public Shell syntax and output, hooks, interactive Attach, installer and machine command entry points | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | `facade-base`, `facade-screen`, `facade-rules`, `facade-keeper`, `facade-daemon` | [`-p facade-scenarios --test cli --test help`](../../../framework/tests/tests/cli.rs) |
 
 ### Interfaces inside the crates
+
 
 - **Base model and v1.** Shared runtime values live in `facade_base::model`. `api_v1` owns framing, the
   daemon client and separate daemon and Keeper registries and negotiation. [Model source](../../../framework/crates/base/src/model/mod.rs) ·

@@ -14,54 +14,20 @@
 		"effort": ["--reasoning-effort", "${value}"],
 		"spelling": { "model": ["--model"], "effort": ["--reasoning-effort", "--effort"] }
 	},
-	"input": {
-		"mechanism": "editor",
-		"hardware_cursor": true,
-		"rail": {
-			"fallback_prompt": "❯ ",
-			"hidden_cursor_in_rail": true,
-			"footer": "^ *(?:[^·]+ · )*?(?:Interactive|Plan|Autopilot)(?: · (?:Manual Approval|Assisted Permissions|Allow All)(?: |…|$)| {2,}\\S)",
-			"working_footer": "^ *[●○◉◎] (?:Working|Executing|Running)(?: · (?:[0-9]+(?: B)?|[0-9]+(?:\\.[0-9]+)? [KMGTPE]iB))? +ctrl\\+c interrupt(?: |$)",
-			"other_modes": ["Shell", "Autopilot (limited)", "esc exit shell mode"],
-			"live_notice": { "text": "Please use /login to sign in to use Copilot", "wait_kind": "auth" },
-			"argument_hint": { "command": "^/\\S+$", "hint": "^ \\[[^\\[\\]]+\\]$" }
-		},
-		"upper": "^─+$",
-		"lower": "^─+$",
-		"scrolled": { "position": "unmarked", "min_rows": 3, "reserved_rows": 4, "min_reserved_rows": 2 },
-		"most_rows": 3,
-		"most_share": 0.5,
-		"menus": [{
-			"selected": "^│ Do you trust the files in this folder\\? +│ *$",
-			"hint": { "pattern": "^│ ❯ (?:1\\. Yes|2\\. Yes, and remember this folder for future sessions|3\\. No \\(Esc\\)) +│ *$", "within": 4 }
-		}, {
-			"selected": "^│ Confirm folder trust +│ *$",
-			"hint": { "pattern": "^│ ❯ [1-3]\\. (?:Yes|No)\\b" }
-		}, {
-			"selected": "^ Session only\\. Copilot Fusion chooses a model;",
-			"hint": { "pattern": "(?:^| )esc to cancel$|^ *(?:to )?cancel$", "within": 15 }
-		}, {
-			"selected": "^Current selection: (?:1\\. Yes, remember screen reader mode|2\\. No, never ask me again)$",
-			"next": "^  (?:2\\. No, never ask me again|3\\. No, ask me next time \\(Esc\\))$",
-			"hint": { "pattern": "^↑/↓ to navigate · enter to select · esc to cancel$", "within": 4 }
-		}, {
-			"selected": "^  2\\. No, never ask me again$",
-			"next": "^Current selection: 3\\. No, ask me next time \\(Esc\\)$",
-			"hint": { "pattern": "^↑/↓ to navigate · enter to select · esc to cancel$", "within": 3 }
-		}],
-		"dialogs": {
-			"controls": [
-				"^(?:ctrl\\+x → m manage · )?enter to select · esc to cancel$",
-				"^(?:│ +)?↑/↓ to navigate · (?:pgup/pgdn to scroll · )?enter to select · esc to cancel(?: +│)?$",
-				"^(?:.+ · )?shell(?: · .+| {2,}\\S.*)$",
-				"^.+ · (?:shell|esc exit shell mode(?: {2,}\\S.*)?)$",
-				"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
-			]
-		}
+	"sign_in": {
+		"text": "Please use /login to sign in to use Copilot",
+		"bold": true
 	},
-	"paste": {
-		"bracketed": true,
-		"placeholders": [{ "pattern": "^\\[Paste #\\d+ - (\\d+) lines\\]$", "count": "lines", "spaced": true }]
+	"dialogs": {
+		"controls": [
+			"^(?:ctrl\\+x → m manage · )?enter to select · esc to cancel$",
+			"^(?:│ +)?↑/↓ to navigate · (?:pgup/pgdn to scroll · )?enter to select · esc to cancel(?: +│)?$",
+			"^(?:.+ · )?shell(?: · .+| {2,}\\S.*)$",
+			"^.+ · (?:shell|esc exit shell mode(?: {2,}\\S.*)?)$"
+		],
+		"list_controls": [
+			"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
+		]
 	},
 	"session": { "capture": "session_start", "resume": ["--resume=${session_id}"], "resume_requires_saved_session": true, "options": ["--resume", "-r", "--continue", "--session-id", "--new-session-id", "--connect"], "prompt": {"options": ["--interactive", "-i"]} },
 	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },

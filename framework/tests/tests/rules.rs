@@ -138,8 +138,7 @@ fn inspect_reads_the_input_from_the_screen_without_typing() {
     assert_eq!(
         input(&home),
         json!({
-            "state": "usable", "evidence": "the prompt at row 28 is empty",
-            "mechanism": "prompt_row",
+            "state": "usable", "evidence": "no pending input observed",
         })
     );
     type_raw(&mut wire, &agent.id, "half a thought");

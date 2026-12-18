@@ -19,7 +19,7 @@ flowchart LR
 | Layer | What it proves | Where | When it runs |
 | --- | --- | --- | --- |
 | Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
-| Recorded screens | Each CLI's input box and state readers against screens recorded from the real CLI, each input screen read again under variations of its look | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/`, `tests/input_variants.rs` | The workspace suite |
+| Recorded screens | Dialog, input box and state readings against recorded screens and their variations | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/`, `tests/input_variants.rs`, `tests/input_box.json` | The workspace suite |
 | Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
 | Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
 | Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
@@ -38,12 +38,15 @@ protocol and programs only, and a failing test run again alone. The [CI policy](
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
 
-Every input screen in `framework/crates/rules/tests/input/` is read again with its look varied as a CLI's next
-version, a terminal or a notice can vary it: a rule line more or fewer, a background band in place of a blank row, an
-animation's dots, lost dim attributes and a notice above the box (`input_variants.rs`, MSG-53). A variation changes
-nothing in the box, so its reading is known in advance, and one wrong reading fails the test. Each screen itself reads
-as the state it records, and is probed only where it records that it is unsure (MSG-31). Each built-in CLI needs
-recorded screens of an empty box and of another state. Recorded screens are scrubbed before they enter the
+The screen cases in `framework/crates/rules/tests/input/` exercise `read_wait`.
+A case holds a screen's rows, or the terminal output that draws it over the case before it.
+`input_variants.rs` also varies borders, colors, output and spacing. A changed instruction
+or one displaced by a new row can fall outside the search window. The test compares the
+exact set of missed variants with `dialog-variants.txt` and fails on a new miss or a new
+false alarm (MSG-30, MSG-59). Tests under `tests/dialogs/` replay recorded terminal output
+from a blank screen. State recognition has its own recordings in `tests/state/`.
+
+Recorded screens are scrubbed before they enter the
 repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
 width, and each screen reads the same before and after. When a built-in CLI releases a new version, one real agent of
 it receives one message with and without the terminal's colors, and any new look joins the recorded screens.
@@ -100,7 +103,7 @@ scripts/test-all.sh target/protocol-check.log -- -p facade-base --test protocol_
 ```
 
 The `messages` scenarios check the fixed 0.0.2 heading for fresh pastes and replay an in-progress
-0.0.3 draft after daemon restart (MSG-11, MSG-41). The draft is submitted once with its original heading.
+0.0.3 draft after daemon restart (MSG-11, MSG-41). Recovery leaves the draft untouched and reports the outcome as unconfirmed.
 
 Run the acceptance policy tests and catalog from the repository root with Python 3.12. The catalog checks
 obligations, discovery and bindings. The [acceptance table](../../process/ci-acceptance.md) shows what is bound.
@@ -182,45 +185,17 @@ The stress test is `facade-stress`; [framework/README](../../../framework/README
 | The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/rules/fake.json`, built into debug builds only |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
 
-The Oh My Pi probe replay in `framework/crates/daemon/src/agent/typist/probe.rs` uses the three
-composer updates captured under Linux load. It varies the Space and Backspace echo offsets with a
-virtual clock and checks the same readings with and without synchronized-frame evidence (MSG-31, MSG-32).
-The actor replays the Oh My Pi soak prediction arriving after an empty frame. It checks that a
-reserved paste can still probe and that an attached person's draft takes priority (MSG-29, MSG-31).
-The actor also buffers a changed Space echo until Backspace's write check and verifies that a
-draft stays protected through a second blank paint. It checks that a late ordinary redraw takes
-two readings when the first message withdrew and when the viewer's timeout precedes the probe's.
-An update that predates the Backspace write cannot establish restoration (MSG-29, MSG-31, MSG-32).
-The probe scenarios check that an ignored Backspace leaves the draft reason in the withdrawal
-receipt and that the person's key follows Backspace with ordinary and synchronized redraws.
-The typist also checks these rules across 221,184 schedules of six to eight events and three
-fixed seeds. It varies Space and Backspace echoes, shifted draft and blank paints, original gray
-text, native closure, viewer timeout, the probe deadline and attached input. A separate sequence
-has the person clear the draft and checks the actual Space and Backspace for the next probe.
-The generated input state is independent of the probe's verdict. Both the actor replay and the
-generated schedules check that a paint of Space alone cannot mark a draft usable. A failure
-reports a shortest reproducing sub-sequence for its seed and failure kind.
+The rules tests in `input_box.rs` and the actor tests replay recorded frames with long
+messages, scrolling, folds, repeated text and changed footers. They check where the box is,
+what it holds, where the symbol landed and whether the message left the box separately.
+The actor also exercises output arriving before a write, a human edit and the return of
+a previously visible frame. The `probes.rs` scenarios verify that delivery never types
+a test space, an undo key or a response to a menu (MSG-29 through MSG-39).
 
-The actor delivery tests delay composer redraws after Attach input and structured typing, before
-and after an automatic paste begins. They check the draft, the keys that reach the terminal and
-the one delivery after clearing or submitting the draft. Further cases draw the earlier drafts
-and empty frames first, or draw only the empty composer after Backspace. The attached-input
-scenario also runs the actor's event loop through the wake after a person's Enter (MSG-39).
-Other cases check an overlapping edit when the composer looked empty before the paste. They check
-the terminal bytes and the receipt when a complete frame shows mixed text, when that frame arrives
-after an Enter was offered to the terminal, and when the CLI still shows a draft at retry time.
-The PTY controls compare actual query replies before, between and after split focus bytes.
-Replies from queries between the bytes follow the complete sequence in arrival order and count
-against the same input limit. The actor also wakes at the original escape deadline when there is
-no new output or delivery. A person's key followed by a repaint of the old draft still holds
-automatic submission.
-The visible-text cases exercise line-end padding on either side of the comparison and an extra
-visible character. The PTY cases also cover a single size-matched paste placeholder, a placeholder
-beside more text, two placeholders, an incorrect size, and a draft that has scrolled out of view.
-The cases with no exact size cover edits before the paste, a key after it, and a person's paste
-after clearing the composer. Both raw and structured input are exercised. A split focus report
-and a cursor-position reply leave a complete marker eligible when the composer stays unchanged
-(MSG-39).
+The message and provider scenarios compare the terminal's key stream with what the
+test CLI actually submitted. Each delivery gets at most one Enter, even if a fold
+stays unchanged. After an unconfirmed Enter the next message can carry the earlier
+text with it (MSG-36, MSG-37). A restart leaves an unfinished paste alone (MSG-41).
 
 Startup deadline tests use a controlled clock for START-44 through START-46. They cover a silent
 resume with a verified relay, five-second renewals, and expiry with stalled and continuously active

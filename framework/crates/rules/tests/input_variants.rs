@@ -1,23 +1,15 @@
-//! MSG-53. The input readers against every recorded screen of every built-in CLI, each read again
-//! with its look varied as a CLI's next version, a terminal or a notice can vary it: a rule line
-//! more or fewer, a background band in place of a blank line, an animation's dots, lost dim
-//! attributes, and a notice line above the box. A variation never changes what the box holds, so
-//! its reading is known in advance from the recorded one: an empty box still reads as empty, and a
-//! draft, menu, question, sign-in or start never does. Where lost dim attributes make a placeholder
-//! look like typed text, the box reads as a draft, or as unsure on the typing path where the CLI's
-//! rule probes plain hints (MSG-31).
-
-// This test reads recorded screens of every file, not one file's list.
+//! MSG-30, MSG-59. Dialog controls under layout, color and width variations.
 #[allow(dead_code)]
 mod recorded;
 
-use facade_base::model::terminal::InputState;
-use facade_rules::{InputRule, find, read_box, read_box_for_typing, rules};
-use facade_screen::{ScreenView, VisibleCell};
+use facade_rules::{read_wait, rules};
+use facade_screen::{Screen, ScreenView, VisibleCell};
 use recorded::view_of;
 
-/// Every screen recorded from `cli`, in `tests/input/<cli>.json` and `tests/input/<cli>-*.json`.
-fn screens_of(cli: &str) -> Vec<(String, serde_json::Value)> {
+/// Every screen recorded from `cli`, in `tests/input/<cli>.json` and `tests/input/<cli>-*.json`:
+/// its file, its entry there and its view. An entry holds the screen's `rows`, or the `output` that
+/// draws it over the entry before it, with the terminal's size in `cols` and `rows`.
+fn screens_of(cli: &str) -> Vec<(String, serde_json::Value, ScreenView)> {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/input");
     let mut files: Vec<_> = std::fs::read_dir(&folder)
         .unwrap()
@@ -33,10 +25,21 @@ fn screens_of(cli: &str) -> Vec<(String, serde_json::Value)> {
     for file in files {
         let list: serde_json::Value =
             serde_json::from_slice(&std::fs::read(folder.join(&file)).unwrap()).unwrap();
-        for screen in list.as_array().into_iter().flatten() {
-            if screen.get("rows").is_some() {
-                screens.push((file.clone(), screen.clone()));
-            }
+        let mut terminal: Option<Screen> = None;
+        for entry in list.as_array().into_iter().flatten() {
+            let view = if let Some(output) = entry["output"].as_str() {
+                let size = |side: &str| u16::try_from(entry[side].as_u64().unwrap()).unwrap();
+                let (cols, rows) = (size("cols"), size("rows"));
+                let screen = terminal.get_or_insert_with(|| Screen::new(cols, rows, 0));
+                screen.feed(output.as_bytes());
+                assert!(screen.output_frame_complete(), "{file} {}", entry["label"]);
+                screen.view()
+            } else if entry["rows"].is_array() {
+                view_of(entry)
+            } else {
+                panic!("{file}: an entry with no screen");
+            };
+            screens.push((file.clone(), entry.clone(), view));
         }
     }
     screens
@@ -312,274 +315,75 @@ const VARIATIONS: [(&str, Variation); 11] = [
     ("lost dim", lost_dim),
 ];
 
-/// Whether the row shows text drawn dim, as a placeholder is.
-fn dim_text(view: &ScreenView, row: usize) -> bool {
-    view.rows[row]
-        .iter()
-        .any(|cell| cell.dim && !text(cell).trim().is_empty())
+// Old fixture labels describe the superseded layout reader. The controls of an
+// independent search or answer field must also hold, even if that reader saw text.
+fn blocks(screen: &serde_json::Value) -> bool {
+    let name = screen["label"].as_str().unwrap_or_default();
+    match name {
+        "codex-0.166.0/history-search"
+        | "codex-0.166.0/transcript-search"
+        | "pi-1.4.0-30rows/one-line-question"
+        | "pi-1.4.0-30rows/one-line-question-answered"
+        | "pi-1.4.0-30rows/resume-picker"
+        | "pi-1.4.0-12rows/resume-picker"
+        | "pi-1.4.0-12rows/thinking-picker"
+        | "pi-1.4.0-8rows/thinking-picker" => true,
+        _ if name.starts_with("codex-0.170.0/extra-thought-menu") => false,
+        _ if name.ends_with("/shell") && name.starts_with("copilot-") => true,
+        _ if name.contains("-model-menu/") => !name.ends_with("/closed"),
+        _ if name.starts_with("kiro-3.6.2/") && name.ends_with("-selected") => true,
+        _ if name.starts_with("qoder-1.1.98/terminal-setup-") => true,
+        _ => screen["expect"] == "interaction",
+    }
 }
 
-/// MSG-53, MSG-29, MSG-31. Each recorded screen, read under each variation: the reading the
-/// screen has recorded holds, as the variation changes nothing in the box.
 #[test]
-fn recorded_screens_read_the_same_under_each_variation() {
+fn every_recorded_screen_reads_as_recorded() {
     let mut wrong = Vec::new();
-    let mut applied = vec![0usize; VARIATIONS.len()];
-    // The fake CLI's rule serves the automated tests only.
-    for rule in rules().unwrap().iter().filter(|rule| rule.cli != "fake") {
-        let screens = screens_of(&rule.cli);
-        // Whether the CLI's rule can tell a plain hint from a draft by typing a space and taking it
-        // back (MSG-31).
-        let probes = match &rule.input {
-            InputRule::Frame(frame) => frame.probe_unstyled_hint,
-            InputRule::PromptRow {
-                placeholder,
-                plain_hints,
-                ..
-            } => placeholder.is_some() || *plain_hints,
-            _ => false,
-        };
-        let mut empty = 0;
-        for (file, screen) in &screens {
-            let label = format!("{file} {}", screen["label"].as_str().unwrap_or("?"));
-            let view = view_of(screen);
-            let recorded = read_box(&rule.input, &view);
-            let row = recorded.line.as_ref().map(|line| line.row);
-            let anchor = row.unwrap_or(view.cursor.1);
+    for rule in rules().unwrap() {
+        for (file, screen, view) in screens_of(&rule.cli) {
+            let wait = read_wait(Some(rule), &view);
+            if wait.is_some() != blocks(&screen) {
+                wrong.push(format!("{file} {} {wait:?}", screen["label"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn recorded_dialogs_under_each_variation() {
+    // MSG-59. Changing the actual controls or moving them out of the search
+    // window can lose a wait. Require the precise set, in both directions.
+    let mut losses = include_str!("dialog-variants.txt")
+        .lines()
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut applied = [0; VARIATIONS.len()];
+    let mut wrong = Vec::new();
+    for rule in rules().unwrap() {
+        for (file, screen, view) in screens_of(&rule.cli) {
+            let anchor = view.cursor.1;
             if anchor >= view.rows.len() {
                 continue;
             }
-            let usable = recorded.info.state == InputState::Usable;
-            // A box whose only text may be a hint or a draft: typing probes it.
-            let probed = read_box_for_typing(&rule.input, &view, true);
-            let unsure = !usable && probed.unsure;
-            let probed_row = probed.line.as_ref().map(|line| line.row);
-            empty += usize::from(usable || unsure);
             for (index, (name, variation)) in VARIATIONS.iter().enumerate() {
                 for varied in variation(&view, anchor) {
                     applied[index] += 1;
-                    let read = read_box(&rule.input, &varied);
-                    let typing = read_box_for_typing(&rule.input, &varied, true);
-                    let fault = match (usable, read.info.state) {
-                        (true, InputState::Usable)
-                            if read.line.as_ref().map(|line| line.row) != row =>
-                        {
-                            Some("reads another row")
-                        }
-                        (true, InputState::Usable) => None,
-                        // A placeholder that lost its dim attribute looks like typed text.
-                        (true, InputState::Draft)
-                            if *name == "lost dim" && dim_text(&view, anchor) =>
-                        {
-                            (probes && !typing.unsure).then_some("reads a draft, not unsure")
-                        }
-                        (true, _) => Some("no longer reads empty"),
-                        (false, InputState::Usable) => Some("reads empty"),
-                        (false, _) if typing.info.state == InputState::Usable => {
-                            Some("reads empty when typing")
-                        }
-                        // The probe still runs on the same row, so an empty box still takes the
-                        // message.
-                        (false, _)
-                            if unsure
-                                && !(typing.unsure
-                                    && typing.line.as_ref().map(|line| line.row) == probed_row) =>
-                        {
-                            Some("is no longer probed")
-                        }
-                        (false, _) => None,
+                    let case = format!("{name} {}", screen["label"].as_str().unwrap());
+                    let expected = if losses.remove(case.as_str()) {
+                        assert!(blocks(&screen), "{case}");
+                        false
+                    } else {
+                        blocks(&screen)
                     };
-                    if let Some(fault) = fault {
-                        wrong.push(format!(
-                            "{} {label}, {name}: {fault}: {} ({}) -> {} ({})",
-                            rule.cli,
-                            recorded.info.state.as_str(),
-                            recorded.info.evidence,
-                            read.info.state.as_str(),
-                            read.info.evidence
-                        ));
+                    if read_wait(Some(rule), &varied).is_some() != expected {
+                        wrong.push(format!("{case} in {file}, expected wait = {expected}"));
                     }
                 }
             }
         }
-        if screens.is_empty() {
-            wrong.push(format!("{} has no recorded screens", rule.cli));
-        } else if empty == 0 {
-            wrong.push(format!(
-                "{} has no recorded screen of an empty box",
-                rule.cli
-            ));
-        } else if empty == screens.len() {
-            wrong.push(format!(
-                "{} has only recorded screens of an empty box",
-                rule.cli
-            ));
-        }
     }
-    for ((name, _), count) in VARIATIONS.iter().zip(&applied) {
-        assert!(*count > 0, "{name} applied to no recorded screen");
-    }
-    assert!(
-        wrong.is_empty(),
-        "{} wrong readings:\n{}",
-        wrong.len(),
-        wrong.join("\n")
-    );
-}
-
-/// Every recorded screen of every built-in CLI, in all of the CLI's files, reads as its `expect`
-/// says, and is probed exactly where its `unsure` says. One wrong reading fails the test.
-#[test]
-fn every_recorded_screen_reads_as_recorded() {
-    let mut wrong = Vec::new();
-    for rule in rules().unwrap().iter().filter(|rule| rule.cli != "fake") {
-        for (file, screen) in screens_of(&rule.cli) {
-            let Some(expect) = screen["expect"].as_str() else {
-                continue;
-            };
-            let read = read_box(&rule.input, &view_of(&screen));
-            let unsure = screen["unsure"] == true;
-            if read.info.state.as_str() != expect || read.unsure != unsure {
-                wrong.push(format!(
-                    "{file} {}: {}{} ({}), expected {expect}{}",
-                    screen["label"],
-                    read.info.state.as_str(),
-                    if read.unsure { " unsure" } else { "" },
-                    read.info.evidence,
-                    if unsure { " unsure" } else { "" },
-                ));
-            }
-        }
-    }
-    assert!(
-        wrong.is_empty(),
-        "{} wrong readings:\n{}",
-        wrong.len(),
-        wrong.join("\n")
-    );
-}
-
-/// `screen` with the rows from `from` replaced by `rows`, each plain text or, with a cell drawn
-/// inverse at its start, the CLI's own cursor.
-fn with_rows(screen: &serde_json::Value, from: usize, rows: &[(&str, bool)]) -> serde_json::Value {
-    let mut screen = screen.clone();
-    for (offset, (line, cursor)) in rows.iter().enumerate() {
-        let mut row = serde_json::json!({ "cells": line });
-        if *cursor {
-            row["inverse"] = serde_json::json!([[0, 1]]);
-        }
-        screen["rows"][from + offset] = row;
-    }
-    screen
-}
-
-fn reads(cli: &str, screen: &serde_json::Value) -> (InputState, InputState, String) {
-    let rule = find(cli).unwrap().unwrap();
-    let view = view_of(screen);
-    let read = read_box(&rule.input, &view);
-    let typing = read_box_for_typing(&rule.input, &view, true);
-    (read.info.state, typing.info.state, read.info.evidence)
-}
-
-fn recorded_screen(cli: &str, label: &str) -> serde_json::Value {
-    screens_of(cli)
-        .into_iter()
-        .map(|(_, screen)| screen)
-        .find(|screen| screen["label"] == label)
-        .unwrap_or_else(|| panic!("no screen {label}"))
-}
-
-/// MSG-53, MSG-29. Without its lower rule, an input box ends at its first blank row, and only the
-/// CLI's footer may stand under it. A draft whose second line is empty, with the cursor on its
-/// empty first line, shows its third line there as well: it never reads as empty, in a frame or in
-/// Pi's editor. With the rule, the same rows read as the draft.
-#[test]
-fn a_draft_with_an_empty_second_line_never_reads_empty_without_its_lower_rule() {
-    // Muse Code: the upper rule at row 4, the prompt row at row 5, the footer under the frame.
-    let muse = recorded_screen("muse", "muse-1.4.14/empty");
-    let footer = muse["rows"][7]["cells"].as_str().unwrap().to_string();
-    let lower = "─".repeat(muse["cols"].as_u64().unwrap() as usize);
-    let framed = with_rows(
-        &muse,
-        6,
-        &[
-            ("", false),
-            ("  third line", false),
-            (&lower, false),
-            (&footer, false),
-        ],
-    );
-    assert_eq!(
-        reads("muse", &framed).0,
-        InputState::Draft,
-        "{:?}",
-        reads("muse", &framed)
-    );
-    let open = with_rows(
-        &muse,
-        6,
-        &[
-            ("", false),
-            ("  third line", false),
-            ("", false),
-            (&footer, false),
-        ],
-    );
-    let (read, typing, evidence) = reads("muse", &open);
-    assert!(
-        read != InputState::Usable && typing != InputState::Usable,
-        "{read:?} {typing:?} ({evidence})"
-    );
-
-    // Pi: the editor between the rules at rows 24 and 26, its footer at rows 27 and 28. The rows
-    // above move up by two to make room.
-    let pi = recorded_screen("pi", "pi-1.5.1/package-updates-before-second-send");
-    let rows = pi["rows"].as_array().unwrap();
-    let (rule, folder, usage) = (
-        rows[24]["cells"].as_str().unwrap().to_string(),
-        rows[27]["cells"].as_str().unwrap().to_string(),
-        rows[28]["cells"].as_str().unwrap().to_string(),
-    );
-    let mut moved = pi.clone();
-    for y in 0..22 {
-        moved["rows"][y] = rows[y + 2].clone();
-    }
-    moved["cursor"] = serde_json::json!({ "x": 0, "y": 23 });
-    let framed = with_rows(
-        &moved,
-        22,
-        &[
-            (&rule, false),
-            (" ", true),
-            ("", false),
-            ("third line", false),
-            (&rule, false),
-            (&folder, false),
-            (&usage, false),
-        ],
-    );
-    assert_eq!(
-        reads("pi", &framed).0,
-        InputState::Draft,
-        "{:?}",
-        reads("pi", &framed)
-    );
-    let open = with_rows(
-        &moved,
-        22,
-        &[
-            (&rule, false),
-            (" ", true),
-            ("", false),
-            ("third line", false),
-            ("", false),
-            (&folder, false),
-            (&usage, false),
-        ],
-    );
-    let (read, typing, evidence) = reads("pi", &open);
-    assert!(
-        read != InputState::Usable && typing != InputState::Usable,
-        "{read:?} {typing:?} ({evidence})"
-    );
+    assert!(losses.is_empty(), "untested variants: {losses:?}");
+    assert!(applied.iter().all(|&n| n > 0));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

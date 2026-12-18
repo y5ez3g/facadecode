@@ -13,7 +13,7 @@ use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
 fn type_draft(home: &TestHome, agent: &str, draft: &str) {
-    home.run_facade_ok(&["type", agent, draft]);
+    type_raw(&mut connect(home), agent, draft);
     assert!(
         wait_until(secs(10), || home
             .screen(agent)
@@ -500,6 +500,7 @@ fn a_matching_read_finds_a_reply_already_typed_into_a_managed_terminal() {
         "the reply did not reach the fake terminal: {}",
         home.screen(&ada.address)
     );
+    home.wait_for_terminal_delivery(2);
     let empty = ada_mcp.call("read_messages", json!({}));
     assert_eq!(empty["status"], "success", "{empty}");
     assert_eq!(empty["data"]["messages"], json!([]), "{empty}");
@@ -2088,7 +2089,8 @@ fn first_human_keys_reach_antigravity_while_the_composer_starts() {
         "{}",
         term.text()
     );
-    assert_eq!(home.inspect_agent("ada")["input"]["state"], "unknown");
+    // MSG-38. A complete startup frame with no dialog does not block human keys.
+    assert_eq!(home.inspect_agent("ada")["input"]["state"], "usable");
     term.send(b"first-");
     term.send(b"second\r");
     assert!(
@@ -3043,7 +3045,7 @@ fn a_send_cancelled_over_a_relay_connection_leaves_no_message() {
     assert_eq!(inbox["data"]["messages"], json!([]), "{inbox}");
     assert!(home.screen(&worker.address).contains("❯ my draft"));
     assert_eq!(std::fs::read(&keys).unwrap(), before);
-    home.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
+    home.erase_typed(&worker.address, "my draft");
     let after = "delivery after the relay cancellation";
     let sent = boss.call(
         "send_message",
@@ -3313,7 +3315,7 @@ fn each_tool_responds_as_recorded(through: Through) {
         json!({ "method": "tools/call", "params": reply }),
         &replied,
     );
-    home.run_facade_ok(&["type", "ada", "--key", "Ctrl+C"]);
+    home.erase_typed("ada", "my draft");
     golden.call(
         &mut ada,
         "read_messages after a message",

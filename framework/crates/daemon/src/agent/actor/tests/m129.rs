@@ -44,7 +44,7 @@ async fn enter_ready(
             Some(bytes) => replay_read(&mut actor, bytes),
             None => actor.end_sync(),
         }
-        read_queued_probe_input(&mut actor, &mut cli).await;
+        read_queued_input(&mut actor, &mut cli).await;
     }
     assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
 
@@ -63,12 +63,16 @@ async fn enter_ready(
             actor.run,
         )
         .unwrap();
+    until_offered(&mut actor).await;
+    let bytes = actor.pending_delivery.as_ref().unwrap().write.clone();
     issue_delivery(&mut actor).await;
-    expect_cli_input(
-        &mut cli,
-        format!("\x1b[200~{} \x1b[201~", M129.replace('\n', "\r")).as_bytes(),
-    );
+    expect_cli_input(&mut cli, &bytes);
+    replay_header(&mut actor, &mut cli, '📨').await;
+    // OpenCode replaced the paste, its symbol too, with its label: the screen moved after the
+    // paste, and Enter follows once it is still, whatever it shows (MSG-36).
     replay_read(&mut actor, records[17].unwrap());
+    until_offered(&mut actor).await;
+    assert!(settled.borrow().is_none());
     assert_eq!(
         pending_delivery_bytes(&actor),
         1,
@@ -108,13 +112,20 @@ async fn m129_confirms_after_the_native_close_and_releases_the_next_message() {
         if keep_timeout {
             actor.end_sync();
         }
-        assert!(first.borrow().is_none() && next.borrow().is_none());
+        // Records 18–23 already report working before the open update in record 24.
+        assert!(actor.state.native_working() && was_delivered(&first));
+        assert!(next.borrow().is_none());
+        if !keep_timeout {
+            assert!(actor.pending_delivery.is_none());
+        }
 
         replay_read(&mut actor, records[26].unwrap());
+        advance_delivery(&mut actor, 200).await;
         assert!(was_delivered(&first), "timeout present: {keep_timeout}");
         actor.type_next();
         issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\x1b[200~a message \x1b[201~");
+        send_body(&mut actor, &mut cli, &synchronized("\x1b[25;6Ha")).await;
+        expect_cli_input(&mut cli, BODY);
         read_output(
             &mut actor,
             &mut cli,
@@ -128,14 +139,14 @@ async fn m129_confirms_after_the_native_close_and_releases_the_next_message() {
             synchronized("\x1b[25;6H\x1b[10X").as_bytes(),
         )
         .await;
+        advance_delivery(&mut actor, 200).await;
         assert!(was_delivered(&next));
     }
 }
 
-// MSG-35 and TERM-57. When the whole post-Enter frame is inside the update that times out, the
-// timeout read confirms the empty composer, as before; whatever follows keeps it confirmed.
+// MSG-35 and TERM-57. A later display timeout leaves the earlier native proof intact.
 #[tokio::test]
-async fn m129_a_whole_frame_that_times_out_confirms_the_empty_composer() {
+async fn m129_a_native_turn_before_a_timed_out_update_stays_confirmed() {
     let records = journal();
     let r26_open = records[26].unwrap().strip_suffix(END_SYNC).unwrap();
     let report = b"\x1b]7501;state=working:app=opencode\x1b\\".as_slice();
@@ -152,9 +163,14 @@ async fn m129_a_whole_frame_that_times_out_confirms_the_empty_composer() {
         let (messages, _) = messages();
         let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
         replay_through_open_clear(&mut actor, &mut cli, &records).await;
+        assert!(
+            actor.state.native_working() && was_delivered(&settled),
+            "{name}"
+        );
         replay_read(&mut actor, r26_open);
         actor.end_sync();
-        assert!(was_delivered(&settled), "{name}: confirmed at the timeout");
+        advance_delivery(&mut actor, 200).await;
+        assert!(was_delivered(&settled), "{name}");
         if !after.is_empty() {
             replay_read(&mut actor, &after);
         }
@@ -174,11 +190,13 @@ async fn m129_a_timed_out_repaint_before_enter_cannot_confirm_it() {
     let open = b"\x1b[?2026h\x1b[?25l\x1b[17;27H\x1b[19X";
     cli.write_output(open).unwrap();
     actor.terminal.wait_for_queued_output(open.len()).await;
-    write_input(&mut actor).await;
-    expect_cli_input(&mut cli, b"\r");
-    actor.take_terminal(TerminalEvent::Wrote);
+    let before = actor.terminal.written();
     read_buffered_frames(&mut actor, open.len()).await;
+    assert!(!actor.delivery_can_issue());
     actor.end_sync();
+    advance_delivery(&mut actor, 500).await;
+    assert!(!actor.delivery_can_issue());
+    assert_eq!(actor.terminal.written(), before);
     read_output(&mut actor, &mut cli, b"\x1b[17;27H\x1b[?25h\x1b[?2026l").await;
     assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
     assert!(settled.borrow().is_none());
@@ -190,13 +208,26 @@ async fn m129_a_restored_draft_displaces_the_timed_out_clear() {
     let home = crate::test_folder::TestFolder::new("opencode-m129-restored-draft");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
-    replay_through_open_clear(&mut actor, &mut cli, &records).await;
+    issue_delivery(&mut actor).await;
+    expect_cli_input(&mut cli, b"\r");
+    // Isolate restoration from the native acknowledgement in records 18–23.
+    replay_read(&mut actor, records[24].unwrap());
     actor.end_sync();
-    let restored = synchronized("\x1b[25;6H[Pasted ~3 lines]\x1b[25;23H");
+    let restored = synchronized("\x1b[25;6H📨[Pasted ~3 lines]\x1b[25;23H");
     replay_read(
         &mut actor,
         &[records[26].unwrap(), restored.as_bytes()].concat(),
     );
-    assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+    advance_delivery(&mut actor, 201).await;
+    // MSG-37. This label moved from row 17 to row 25. The old site is no longer
+    // occupied. Neither its disappearance nor the reappearing fold confirms delivery.
+    assert!(
+        shown(&actor)
+            .lines()
+            .nth(24)
+            .unwrap()
+            .contains("📨[Pasted ~3 lines]")
+    );
+    assert!(actor.pending_delivery.is_none());
     assert!(settled.borrow().is_none());
 }

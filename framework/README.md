@@ -67,7 +67,7 @@ facade stop two                            # ends the CLI and keeps the agent re
 ```
 
 `fake` is the test CLI's rule. Only builds with debug assertions, such as `cargo build`'s, have it. A CLI's rule tells
-Facade Framework how to start the CLI, read its input box and resume its session. The test CLI reports the session that
+Facade Framework how to start the CLI, recognize its state and resume its session. The test CLI reports the session that
 `FAKECLI_SESSION` names, so this agent can resume:
 
 ```sh
@@ -145,7 +145,7 @@ Remove-Item -LiteralPath $env:FACADE_HOME -Recurse -Force
 | --- | --- | --- |
 | `crates/base` | `facade-base` | What every part shares: both protocols and their framing, the daemon client, what Facade Framework asks of the operating system, the settings file, and the texts a model reads |
 | `crates/screen` | `facade-screen` | A headless terminal for one agent: its screen and scrollback, replies to terminal queries, and full redraws |
-| `crates/rules` | `facade-rules` | What Facade Framework knows of each CLI: how it starts and resumes, where its input box is, what its screen says of its state, its session files, and Facade Framework's way into it |
+| `crates/rules` | `facade-rules` | What Facade Framework knows of each CLI: how it starts and resumes, how the screen shows dialogs and state, its session files, and Facade Framework's way into it |
 | `crates/keeper` | `facade-keeper` | `facade keeper`: the parent of every CLI. It holds each terminal so the terminal outlives a daemon, and keeps a daemon running |
 | `crates/relay` | `facade-relay` | `facade-mcp`: passes each MCP line between a CLI and the daemon |
 | `crates/daemon` | `facade-daemon` | `facade daemon`: the agents, their screens, state and messages, windows and guests, the store, and the protocol server |

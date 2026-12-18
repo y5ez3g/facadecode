@@ -605,6 +605,26 @@ impl TestHome {
         )
     }
 
+    // MSG-39. Use one Backspace per character of an ordinary typed line.
+    // Ctrl+C and deleting a paste both leave an uncertain edit.
+    pub fn erase_typed(&self, to: &str, draft: &str) {
+        assert!(self.screen(to).contains(draft));
+        crate::type_raw(
+            &mut connect(self),
+            to,
+            &"\x7f".repeat(draft.chars().count()),
+        );
+    }
+
+    // MSG-41. After a restart only the flag survives: the line is uncertain, and the next
+    // symbol checks it. Clear the person's text so that no message waits behind it.
+    pub fn release_recovered_draft(&self, to: &str, draft: &str) {
+        assert!(wait_until(secs(10), || self.screen(to).contains(draft)));
+        self.run_facade_ok(&["type", to, "--key", "Ctrl+C"]);
+        assert!(wait_until(secs(10), || !self.screen(to).contains(draft)));
+        assert!(!self.submitted_messages().iter().any(|s| s.contains(draft)));
+    }
+
     pub fn inspect_agent(&self, target: &str) -> Value {
         connect(self).call_ok("agent.inspect", json!({ "target": target }))
     }
@@ -654,6 +674,23 @@ impl TestHome {
 
     pub fn screen(&self, agent: &str) -> String {
         stdout(&self.run_facade(&["screen", agent]))
+    }
+
+    /// MSG-35. Observing a CLI submission can precede the daemon's receipt.
+    /// Reading the inbox to check would itself deliver a message.
+    pub fn wait_for_terminal_delivery(&self, number: i64) {
+        let store = rusqlite::Connection::open(self.path.join("framework/facade.db")).unwrap();
+        assert!(
+            wait_until(secs(10), || store
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE number = ?1 \
+             AND status = 'success' AND delivered_via = 'terminal')",
+                    [number],
+                    |row| row.get::<_, bool>(0)
+                )
+                .unwrap()),
+            "m{number} has no terminal receipt"
+        );
     }
 
     /// Reads submitted fake CLI messages in log order.

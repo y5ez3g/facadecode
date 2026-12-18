@@ -67,15 +67,10 @@ async fn msg_34_codex_m307_gets_its_enter_over_letters_conpty_left_unprinted() {
         burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
         key_records: false,
     };
-    actor.typist = Typist::new(
-        &actor.id,
-        Some(rule),
-        Some(console),
-        messages.delivery_handle(),
-    );
+    actor.typist = Typist::new(Some(rule), Some(console), messages.delivery_handle());
     for record in &records[..BEFORE_PASTE] {
         replay(&mut actor, *record);
-        read_queued_probe_input(&mut actor, &mut cli).await;
+        read_queued_input(&mut actor, &mut cli).await;
     }
     assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
 
@@ -89,16 +84,17 @@ async fn msg_34_codex_m307_gets_its_enter_over_letters_conpty_left_unprinted() {
             sender: Sender::person(),
         },
     ));
-    actor.type_next();
+    until_offered(&mut actor).await;
     let paste = actor.pending_delivery.as_ref().expect("m307's paste");
     assert!(matches!(paste.kind, DeliveryWrite::Paste));
     let bytes = paste.write.clone();
     issue_delivery(&mut actor).await;
     expect_cli_input(&mut cli, &bytes);
+    replay_header(&mut actor, &mut cli, M307.chars().next().unwrap()).await;
     for record in &records[BEFORE_PASTE..] {
         replay(&mut actor, *record);
     }
-    assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+    assert!(actor.typist.owns_draft(), "{}", shown(&actor));
 
     for _ in 0..400 {
         actor.type_next();

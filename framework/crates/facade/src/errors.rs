@@ -1049,17 +1049,10 @@ pub(crate) fn delivery_receipt(
                 recipient.is_some_and(|agent| agent.resumable),
             ));
         }
-        Some(DeliveryFailure::SubmissionUnconfirmed)
-            if facade_base::model::message::is_unconfirmed_submission(delivery) =>
-        {
-            return Err(Problem::Operation(format!(
-                "Could not confirm delivery of {id} to {target}.\n{}\n  Tip: {check} before sending it again.",
-                after_enter(delivery)
-            )));
-        }
         Some(DeliveryFailure::SubmissionUnconfirmed) => {
+            let seen = after_enter(delivery).map_or_else(String::new, |seen| format!("\n{seen}"));
             return Err(Problem::Operation(format!(
-                "Could not confirm delivery of {id} to {target}.\n  Tip: {check} before sending it again."
+                "Could not confirm delivery of {id} to {target}.{seen}\n  Tip: {check} before sending it again."
             )));
         }
         Some(DeliveryFailure::InputDraft) => {
@@ -1109,17 +1102,20 @@ pub(crate) fn delivery_receipt(
     )))
 }
 
-/// What the input of an unconfirmed submission showed after Enter, where Facade Framework saw it
-/// (MSG-54).
-fn after_enter(delivery: &Delivery) -> &'static str {
-    match delivery.seen {
-        Some(DeliverySeen::LineBreak) => {
-            "The recipient's input showed a line break after Enter was pressed."
+/// What the input of an unconfirmed submission showed after Enter, where an earlier daemon stored
+/// it (MSG-54).
+fn after_enter(delivery: &Delivery) -> Option<&'static str> {
+    if !facade_base::model::message::is_unconfirmed_submission(delivery) {
+        return None;
+    }
+    match delivery.seen? {
+        DeliverySeen::LineBreak => {
+            Some("The recipient's input showed a line break after Enter was pressed.")
         }
-        Some(DeliverySeen::DraftKept) => {
-            "The recipient's input still showed the message after Enter was pressed."
+        DeliverySeen::DraftKept => {
+            Some("The recipient's input still showed the message after Enter was pressed.")
         }
-        _ => facade_base::model::message::UNCONFIRMED_SUBMISSION,
+        _ => None,
     }
 }
 

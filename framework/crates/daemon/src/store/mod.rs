@@ -45,8 +45,8 @@ mod windows;
 pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use machines::MachineObservation;
 pub(crate) use messages::{
-    CommandRequest, DraftDigest, Gone, InboxPage, Kept, KeptMessage, KeptPaste, MessageTable,
-    PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
+    CommandRequest, Gone, InboxPage, Kept, KeptMessage, MessageTable, RequestId, SendRoute,
+    SendRouteBinding, Settlement,
 };
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]

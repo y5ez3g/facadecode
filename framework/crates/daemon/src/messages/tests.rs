@@ -242,7 +242,7 @@ fn a_cancelled_message_and_a_paste_never_written_are_withdrawn_and_not_kept() {
         "not kept, and withdrawn once"
     );
     assert_eq!(
-        typist.begin_paste(&[1], None),
+        typist.begin_paste(&[1]),
         Some(Vec::new()),
         "its paste never begins"
     );
@@ -258,7 +258,7 @@ fn a_cancelled_message_and_a_paste_never_written_are_withdrawn_and_not_kept() {
             && receipt.text.is_empty())
     );
     let pasting = self::post(&post, 2, "a2");
-    assert_eq!(typist.begin_paste(&[2], None), Some(vec![2]));
+    assert_eq!(typist.begin_paste(&[2]), Some(vec![2]));
     assert!(!post.withdraw(2), "a message whose paste began goes on");
     let _typed = self::post(&post, 3, "a2");
     post.settle(&[3], Outcome::Typed);
@@ -340,7 +340,7 @@ fn reading_delivers_what_it_returns_and_only_from_the_reader_s_inbox() {
         "what was not delivered, a page at a time"
     );
     assert_eq!(
-        typist.begin_paste(&[1], None),
+        typist.begin_paste(&[1]),
         Some(Vec::new()),
         "a message read before its paste is never typed"
     );
@@ -437,7 +437,7 @@ fn a_read_during_typing_delivers_the_message_with_its_effects_unknown() {
     let typist = post.delivery_handle();
     let settled = self::post(&post, 1, "a2");
     self::post(&post, 2, "a2");
-    assert_eq!(typist.begin_paste(&[1, 2], None), Some(vec![1, 2]));
+    assert_eq!(typist.begin_paste(&[1, 2]), Some(vec![1, 2]));
     typist.settle(
         &[2],
         Outcome::Failed {
@@ -532,7 +532,7 @@ async fn a_typist_and_a_read_never_both_take_a_message() {
     let typing = post_for_read(1);
     let read = post_for_read(2);
     let later = post_for_read(3);
-    assert_eq!(typist.begin_paste(&[1], None), Some(vec![1]));
+    assert_eq!(typist.begin_paste(&[1]), Some(vec![1]));
     assert!(
         !typist.still_to_type(1),
         "once its paste began, it is not to be typed again"
@@ -557,7 +557,7 @@ async fn a_typist_and_a_read_never_both_take_a_message() {
         Some(DeliveredVia::ReadByRecipient)
     );
     assert!(!typist.still_to_type(2), "once read, it is never typed");
-    assert_eq!(typist.begin_paste(&[2], None), Some(Vec::new()));
+    assert_eq!(typist.begin_paste(&[2]), Some(Vec::new()));
     assert!(later.borrow().is_none());
     let continued = post
         .read_inbox(
@@ -596,7 +596,7 @@ fn every_change_is_in_the_store_when_its_call_returns() {
     let table = store.message_table();
     let kept = |number| table.message(number).unwrap().unwrap();
     assert_eq!(kept(1).delivery.status, DeliveryStatus::Pending);
-    assert_eq!(typist.begin_paste(&[2, 1], None), Some(vec![2, 1]));
+    assert_eq!(typist.begin_paste(&[2, 1]), Some(vec![2, 1]));
     let pasted: Vec<(String, Option<u64>)> = post
         .pending()
         .unwrap()
@@ -638,10 +638,10 @@ fn nothing_is_typed_where_a_paste_s_beginning_cannot_be_recorded() {
     let typist = post.delivery_handle();
     self::post(&post, 1, "a2");
     store.set_read_only(true);
-    assert_eq!(typist.begin_paste(&[1], None), None);
+    assert_eq!(typist.begin_paste(&[1]), None);
     assert!(typist.still_to_type(1), "it waits to be typed");
     store.set_read_only(false);
-    assert_eq!(typist.begin_paste(&[1], None), Some(vec![1]));
+    assert_eq!(typist.begin_paste(&[1]), Some(vec![1]));
 }
 
 /// Dropping an inbox the daemon deleted tells a send waiting on one of its messages that it went,
@@ -749,7 +749,7 @@ async fn a_send_whose_typist_never_answers_settles_after_the_deadline_and_two_gr
     let (post, _store) = messages();
     let mut settled = self::post(&post, 1, "a2");
     assert_eq!(
-        post.delivery_handle().begin_paste(&[1], None),
+        post.delivery_handle().begin_paste(&[1]),
         Some(vec![1]),
         "its typist began typing it"
     );
@@ -782,15 +782,15 @@ async fn a_send_whose_typist_never_answers_settles_after_the_deadline_and_two_gr
     );
 }
 
-/// MSG-55. A deadline the typist moved on while the draft grew holds the send that long, a move
-/// made within the last grace too, and a move never makes it earlier: the message fails as
-/// unconfirmed two graces after the last deadline it was moved to.
+/// MSG-55. Honor a later paste deadline even when it arrives during the last grace period.
+/// An earlier deadline cannot shorten the wait. Report an unconfirmed submission two grace
+/// periods after the final deadline.
 #[tokio::test(start_paused = true)]
 async fn msg_55_a_send_waits_for_the_deadline_its_typist_moved() {
     let (post, _store) = messages();
     let mut settled = self::post(&post, 1, "a2");
     let handle = post.delivery_handle();
-    assert_eq!(handle.begin_paste(&[1], None), Some(vec![1]));
+    assert_eq!(handle.begin_paste(&[1]), Some(vec![1]));
     let deadline = Instant::now() + Duration::from_millis(50);
     let moved = deadline + Duration::from_secs(10);
     let last = moved + Duration::from_secs(10);
@@ -1051,8 +1051,7 @@ fn pending(deadline: &str) -> Message {
 }
 
 /// A pending message keeps what is left of its deadline, up to the delivery ceiling; where
-/// its recipient is decides the rest. A message whose paste began is never typed again: its
-/// typist finishes the paste.
+/// its recipient is decides the rest. MSG-41 leaves a begun paste alone, even before its deadline.
 #[test]
 fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_recipient_is() {
     let now = facade_base::time::parse_iso_time("2026-11-11T12:00:00.000Z").unwrap();
@@ -1064,10 +1063,7 @@ fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_r
     );
     assert_eq!(
         decide(&soon, Some(4), Recipient::Running, now),
-        TakeUp::FinishPaste {
-            paste: 4,
-            left: ten
-        }
+        TakeUp::Settle(Outcome::UNCONFIRMED)
     );
     assert_eq!(
         decide(&soon, None, Recipient::NotListed, now),
@@ -1098,11 +1094,7 @@ fn a_pending_message_is_taken_up_by_what_is_left_of_its_deadline_and_where_its_r
     );
     assert_eq!(
         decide(&past, Some(4), Recipient::Running, now),
-        TakeUp::FinishPaste {
-            paste: 4,
-            left: Duration::ZERO,
-        },
-        "the typist still has to clear its draft after the delivery deadline"
+        TakeUp::Settle(Outcome::UNCONFIRMED)
     );
     assert_eq!(
         decide(&past, None, Recipient::NotListed, now),

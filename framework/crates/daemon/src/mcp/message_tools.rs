@@ -1,7 +1,7 @@
 //! The message tools: `send_message` sends one message for the actor the server acts for, and the
 //! checks of its arguments and of `read_messages`'.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use facade_base::address::selector;
 use facade_base::api_v1;
@@ -18,11 +18,6 @@ use super::envelope;
 use super::verified_tools::ToolReply;
 use super::{ActorIdentity, Problems, Relay, ToolCall, optional, text};
 use crate::delivery::{SEND_BEFORE_DEADLINE, SendControl, SendTurn};
-
-/// The budget to accept a send into the recipient's inbox.
-const SEND_TIMEOUT: Duration = Duration::from_secs(30);
-/// Time kept for the daemon's delivery receipt to reach the relay.
-const ANSWER_GRACE: Duration = Duration::from_millis(500);
 
 /// Refuses a message's text as Facade Framework would before keeping it.
 pub(super) fn check_send(arguments: &Map<String, Value>, problems: &mut Problems) {
@@ -47,7 +42,7 @@ pub(super) async fn send_verified(
     call: &ToolCall,
     send_turn: Option<SendTurn>,
 ) -> ToolReply {
-    let send_deadline = call.arrived + SEND_TIMEOUT - ANSWER_GRACE;
+    let send_deadline = call.arrived + crate::DELIVERY_TIME;
     let left = send_deadline.saturating_duration_since(Instant::now());
     if left.is_zero() && call.replay == super::lines::Replay::First {
         return send_before_deadline().into();
@@ -110,7 +105,7 @@ fn send_before_deadline() -> Value {
         "timeout",
         format!(
             "The {}-second deadline expired before the send was accepted; nothing was sent",
-            SEND_TIMEOUT.as_secs()
+            crate::SEND_TIMEOUT.as_secs()
         ),
     )
 }

@@ -54,12 +54,21 @@ async fn start_m373(
             actor.run,
         )
         .unwrap();
+    issue_delivery(&mut actor).await;
+    expect_cli_input(&mut cli, "\x1b[200~📨\x1b[201~".as_bytes());
+    read_output(&mut actor, &mut cli, "\x1b[28;3H📨".as_bytes()).await;
+    // The rest of the message goes once the symbol's rows are still (MSG-33).
+    until_offered(&mut actor).await;
     (actor, cli, settled)
 }
 
 #[tokio::test]
 async fn a_half_drawn_frame_after_enter_sends_the_message_once() {
-    let paste = format!("\x1b[200~{} \x1b[201~", M373.replace('\n', "\r")).into_bytes();
+    let paste = format!(
+        "\x1b[200~{} \x1b[201~",
+        M373.strip_prefix('📨').unwrap().replace('\n', "\r")
+    )
+    .into_bytes();
     // The read after the half frame can come before or after what Facade wrote on that frame.
     for next_read_waits in [true, false] {
         let home = crate::test_folder::TestFolder::new("claude-queued-m373");
@@ -70,6 +79,9 @@ async fn a_half_drawn_frame_after_enter_sends_the_message_once() {
         for (read, record) in recorded_output(RECORDED).into_iter().enumerate() {
             let event = actor.terminal.replay_read(record);
             actor.take_terminal(event);
+            if read == 2 {
+                advance_delivery(&mut actor, 200).await;
+            }
             if !(next_read_waits && read == HALF_FRAME) {
                 collect_writes(&mut actor, &mut cli, &mut writes).await;
             }
@@ -80,6 +92,7 @@ async fn a_half_drawn_frame_after_enter_sends_the_message_once() {
             [paste.clone(), b"\r".to_vec()],
             "next read waits: {next_read_waits}"
         );
+        advance_delivery(&mut actor, 200).await;
         assert!(was_delivered(&settled));
     }
 }
@@ -126,32 +139,41 @@ async fn no_read_that_ends_inside_a_frame_pastes_the_message_again() {
                     let next = end.min(at + 1024);
                     let event = actor.terminal.replay_read(&all[at..next]);
                     actor.take_terminal(event);
+                    if next == end_of(3) {
+                        advance_delivery(&mut actor, 200).await;
+                    }
                     collect_writes(&mut actor, &mut cli, &mut writes).await;
                     at = next;
                 }
             }
 
             tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(5)).await;
+            // An unfinished frame never starts MSG-35's five-second release.
+            // A complete intermediate frame can. Finish that read just before the release.
+            let screen = actor.screen().screen();
+            let pause = if screen.output_frame_complete() && !screen.awaiting_sync_end() {
+                4900
+            } else {
+                5000
+            };
+            tokio::time::advance(Duration::from_millis(pause)).await;
             actor.type_next();
             tokio::time::resume();
             collect_writes(&mut actor, &mut cli, &mut writes).await;
-            assert_eq!(
-                writes.len(),
-                2,
-                "focused {focused}, cut {cut}: while it stays"
-            );
+            // Only the initial body may contain a paste.
+            let body = writes[0].clone();
+            assert!(body.starts_with(b"\x1b[200~ Message m373"));
+            assert_eq!(writes.len(), 2);
+            assert!(writes[1..].iter().all(|w| w == b"\r"));
 
             let event = actor
                 .terminal
                 .replay_read(&all[cut..end_of(HALF_FRAME + 2)]);
             actor.take_terminal(event);
             collect_writes(&mut actor, &mut cli, &mut writes).await;
-            assert_eq!(
-                writes.len(),
-                2,
-                "focused {focused}, cut {cut}: once finished"
-            );
+            assert!(writes[1..].iter().all(|w| w == b"\r"));
+            assert_eq!(writes.len(), 2);
+            advance_delivery(&mut actor, 200).await;
             assert!(was_delivered(&settled), "focused {focused}, cut {cut}");
         }
     }

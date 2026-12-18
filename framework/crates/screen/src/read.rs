@@ -147,6 +147,26 @@ fn write_marked(text: &mut String, glyphs: &[Glyph]) {
 }
 
 impl Screen {
+    /// MSG-34. Plain text of the visible rows, including blank rows and soft wraps.
+    /// Echo checks do not need a copy of every cell's colours and attributes.
+    pub fn visible_text(&self) -> String {
+        let grid = self.terminal.grid();
+        let mut text = String::with_capacity((grid.columns() + 1) * grid.screen_lines());
+        for y in 0..grid.screen_lines() {
+            let row = &grid[Line(y as i32)];
+            for x in 0..grid.columns() {
+                let cell = &row[Column(x)];
+                if !is_spacer(cell) {
+                    text.push(drawn(cell));
+                    text.extend(cell.zerowidth().unwrap_or_default());
+                }
+            }
+            text.truncate(text.trim_end_matches(' ').len());
+            text.push('\n');
+        }
+        text
+    }
+
     /// The active grid's readable scrollback positions, ending at the top of the live viewport.
     /// The compact store counts the rows dropped at its front, keeping positions usable across
     /// feeds at the same size until history is cleared. The alternate grid has an empty range.

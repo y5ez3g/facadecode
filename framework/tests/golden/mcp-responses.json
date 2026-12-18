@@ -316,7 +316,7 @@
             "id": "a2@golden-host",
             "name": "bob",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -325,7 +325,7 @@
             "id": "a1@golden-host",
             "name": "ada",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"

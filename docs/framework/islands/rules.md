@@ -3,13 +3,12 @@
 ## Guide
 
 What Facade Framework knows about each CLI it starts by name: the program and its arguments, how the CLI
-keeps, reports and resumes sessions, how it draws its input, how it shows or reports its state,
+keeps, reports and resumes sessions, how it shows or reports its state,
 and how Facade Framework's tools and hooks enter it. The daemon and `facade` ask Rules for CLI-specific details. Crate
 `facade-rules`, folder `framework/crates/rules/`, rule
 files in `framework/rules/`. It is a library; it starts no program.
 
-This page covers the layer and six of its children. The input child, the largest, has its own page:
-[rules: input](rules-input.md).
+See [terminal input](rules-input.md) for how the daemon uses dialog and input box readings.
 
 ```mermaid
 flowchart LR
@@ -18,15 +17,15 @@ flowchart LR
     L --> CL
     L --> W["wiring"]
     L --> SE["sessions"]
-    L --> I["input"]
-    I --> B["dialogs"]
+    L --> B["dialogs"]
     L --> IB["input_box"]
     L --> ST["state"]
     CL --> D["daemon: launch, resume"]
     W --> D
     SE --> D
     SE --> H["facade hook"]
-    I --> T["daemon: typist, readiness"]
+    B --> T["daemon: typist, readiness"]
+    IB --> T
     ST --> A["daemon: agent state"]
 ```
 
@@ -59,11 +58,11 @@ It never does these:
 #### Depends on
 
 - `facade-base` provides `settings` for reading `facade.json`. The `daemon` module provides
-  `InputMechanism`, `InputInfo`, `InputState`, `HiddenRows` and `is_session_id`. The Antigravity
+  `WaitKind` and `is_session_id`. The Antigravity
   plugin uses `version()`. Rules uses `system` (`SYSTEM`, `env_var`, `home_folder_in`),
   `programs` (`direct_command`, `on_path`) and `files` (`private_options`, `is_private`,
   `sync_folder`), and `base64` for encoded PowerShell hooks.
-- `facade-screen`: `ScreenView` and its cells, which the input and state readers read.
+- `facade-screen`: `ScreenView` and its cells, which the dialog and state readers use.
 - serde, serde_json, regex, toml, sha2, unicode-width and rusqlite for CLI session indexes.
 
 ### Children
@@ -72,7 +71,6 @@ It never does these:
 | --- | --- | --- |
 | `command_line` | The rule's `yolo` and `choices` sections, `${session_id}` and the `clis` entries of `facade.json` | [command_line](#command_line) |
 | `dialogs` | Each CLI's keyboard instructions that identify a menu or question | [dialogs](#dialogs) |
-| `input` | Reading the input box, telling a message's own draft, judging a probe | [rules: input](rules-input.md) |
 | `input_box` | Finding the message input by the box that the message symbol showed, and what it holds | [input_box](#input_box) |
 | `state` | Reading a CLI's state from its screen or a report's words | [state](#state) |
 | `sessions` | The run's session file, session variables and saved-session history | [sessions](#sessions) |
@@ -85,7 +83,7 @@ command line together. The children never use each other. They may use the layer
 `args`, `formats`, `config_dirs`, `find`, `rules` and `FILES`, read only.
 
 - `lib.rs`: `Rule` and the type of each section, `parse` and the checks. Each section checks
-  itself (`InputRule`, `PasteRule`, `Frame`, `Editor`, `EditorComposer`, `StatusGlyph`, and the state mechanisms
+  itself (`PasteRule`, `StatusGlyph`, dialog wait kinds and the state mechanisms
   that read the screen). `Rule` returns the first problem and names the file. Also `find`, `rules`,
   the MCP keys, `console_typing` and `key_records_typing`. The input box reader has its own public module. Every
   other child's public items are re-exported at the crate
@@ -149,10 +147,13 @@ Rust regular expressions.
 | `launch` | literal arguments after the program, and arguments and environment for an unattended run |
 | `arguments` | how the CLI reads its arguments, the options that take no value (`flags`), the options whose help gives them several values, which take each argument up to the next option (`variadic`, SET-11), the options and keys Facade Framework sets itself, the options only a standalone launch takes (`standalone`), and the options that print and exit (`exits`) |
 | `choices` | the arguments that give a model and an effort |
-| `input` | the layout of the input box: `frame`, `prompt`, `editor`, `box` or `prompt_row`, with the glyphs, footer segments and rows its reader looks for |
-| `paste` | the settle time, time to show an empty input after submission, when to repeat a submission key, visible controls and placeholders for a pasted message, and whether on Windows the paste goes as key-down records |
+| `waits` | Selected text and optional following rows that identify a specific kind of wait |
+| `sign_in` | A sign-in instruction and its expected emphasis |
+| `dialogs` | Keyboard instructions and notices that identify the CLI's other dialogs: `controls`, `search_or_sign_in` and `list_controls` ([dialogs](#dialogs)) |
+| `paste` | Direct typing delays, keyboard deletion units and Windows key records |
 | `session` | `capture` (`session_start`, `launch` or `none`), the `resume` arguments with `${session_id}`, for `launch` the `new` arguments that give a new session the ID Facade Framework picks, the CLI's own options and subcommands that choose a session (`options`, `subcommands`), for `launch` the options a start may hold only with a session ID (`needs_id`), and how the CLI takes a start prompt (`prompt`) |
 | `status` | how Facade Framework reads the CLI's state from its screen or a report's words |
+| `provisioning` | the tools the CLI downloads at startup if they are missing, along with the notices that indicate when each download starts, succeeds or fails (MSG-28). Pi lists fd and ripgrep |
 | `status_glyph` | the CLI's glyph for viewer titles once the CLI has reported its state. The `working` list holds one or more glyph frames, each shown for `frame_ms` milliseconds. The `resting` glyph is for Starting after a report, Idle, Just finished, Waiting for you and Error. Every glyph must be nonempty, and `frame_ms` must be positive |
 | `ready_tools` | what to type so the CLI starts Facade Framework's tools before its first turn |
 | `mcp` | the exact process chain to the CLI's native MCP host, the session key in MCP metadata or the relay environment, and whether a run gets its instructions from a hook or extension |
@@ -255,7 +256,10 @@ read every rule file, so a release never carries one that fails its checks.
 - `key_records_typing(rule) -> Option<ConsoleTyping>`, for the typist: on Windows, for a CLI whose rule sets
   `paste.key_records_on_windows`, the whole paste as key-down records, with no wait for each character; keys go
   as before (MSG-33).
-- The input, state, sessions and wiring functions listed under each child below.
+- `drops_final_breaks(rule) -> bool` tells the typist whether to remove all trailing whitespace from a message if that
+  whitespace includes a line break. It returns `true` only on Windows and only if the rule has a `console` section or
+  sets `paste.drop_final_breaks_on_windows` to `true` (MSG-33).
+- The dialog, input box, state, sessions and wiring functions listed under each child below.
 - `AGY_PLUGIN_ROOT`, the workspace root in a run's folder that holds its Antigravity plugin, which
   preparation retires with the run and recovery checks to tell a run that used a plugin Facade
   Framework 0.0.1 placed.
@@ -365,11 +369,19 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
 
 ### dialogs
 
-- A rule file's `input.dialogs` lists the CLI's own dialog controls and notices.
+- A rule file's `dialogs` lists the CLI's own dialog controls and notices.
   Each case-insensitive expression matches a whole visible row after trimming spaces.
-- When the input and native menu checks find neither, `read_box_in_frame` asks `Dialogs::anchor`
-  for a matching row. Check `controls` and `search_or_sign_in` in the last six nonblank
-  rows. The lowest matching row anchors the redraw check.
+- `read_wait` reads every row of the screen. A specific wait takes precedence: the rule's `sign_in` and `waits`,
+  then a screen that its `status` patterns read as `Blocked` ([state](#state)), whether or not the CLI sends
+  reports (MSG-30).
+  A `sign_in` notice counts anywhere on the screen when no message input is visible. When the input
+  is visible, the notice counts only next to it (MSG-59).
+  Check `controls` and `search_or_sign_in` in the last six nonblank rows.
+  Adjacent rows can form a single instruction, except across a visible input cursor.
+  Check `list_controls` on every row. Search results can push a list's keyboard instructions far up the screen. In a
+  narrow terminal, the status line for a running shell command can also appear above the last six nonblank rows.
+  If a list's keyboard instructions wrap across rows, they count only if they end in one of the last six nonblank rows.
+  A verbatim copy in the transcript can also stop a send.
   The match holds delivery and can set the failure reason (MSG-30, MSG-59). It can also show
   Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait kinds take
   precedence. The patterns cannot choose a response or authorize a write.
@@ -380,7 +392,7 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
 
 The [input box reader](../../../framework/crates/rules/src/input_box.rs) finds the message input by what the
 message symbol showed of it when it first appeared, and reads what the input holds (MSG-29, MSG-33, MSG-35). It reads
-screens only. The daemon still uses the [input reader](rules-input.md).
+screens only. The typist supplies the frames and decides what to write.
 
 - `new_symbol` compares the frame just before a write with a later frame and returns the row and cell index of the new
   symbol, or `None` if it finds none. It skips rows whose text appeared anywhere in the earlier frame because output can
@@ -392,14 +404,14 @@ screens only. The daemon still uses the [input reader](rules-input.md).
   frame and passes the same comparison that `Shape::find` uses for rows.
 - `Shape::learn` keeps three texts from the frame that shows the symbol: the row's text before the symbol (the left
   text) and the rows right above and right below it.
-- `Shape::find` returns the box in a later frame. Its first row is the lowest row that starts with the left text
-  under a row at least half like the stored row above, and whose nearest row under it at least half like the stored
-  row below is one of the screen's six bottom rows, the last with text the lowest. That row is the box's row below; a
-  footer further down is not in the box. Two rows are that alike when twice the longest common subsequence of their characters that
-  are not spaces is at least half their summed lengths. The rows between can hold a draft of several lines. When every
-  row of the box starts with the same nonblank prefix, a blank line in the text can look like an edge. `Shape::find`
-  checks the consecutive rows with that prefix. The first row must match the stored upper edge. The last row that
-  matches the stored lower edge marks the bottom of the box. A box whose upper row has scrolled away is not found.
+- `Shape::find` searches upward for a row that starts with the stored prefix and has a matching row above it. The
+  nearest matching row below it marks the end of the box. This lower row must be no more than five rows above the last
+  row with text. The box can contain a multiline draft and excludes the footer. To compare two rows, the reader removes
+  whitespace. The rows match if twice the length of their longest common subsequence is at least half the sum of their
+  lengths. When every row of the box starts with the same nonblank prefix, a blank line in the text can look like an
+  edge. `Shape::find` checks the consecutive rows with that prefix. The first row must match the stored upper edge. The
+  last row that matches the stored lower edge marks the bottom of the box. A box whose upper row has scrolled away is
+  not found.
 - `Shape::content` reads the box. It holds text when the terminal's cursor shows in it past the end of the left text,
   even after spaces only. Otherwise it is empty when it shows no text and holds what may be a hint when it does: with
   the cursor right after the left text, hidden, or elsewhere. With the cursor hidden, spaces typed in the box do not
@@ -436,8 +448,13 @@ screens only. The daemon still uses the [input reader](rules-input.md).
   draft disappears.
 - `restored` tells that a symbol taken back is gone: no symbol shows that the earlier frame did not, and the symbol's
   row shows again what that row, or the cursor's row, showed before.
-- `Shape::cleared` tells that the message left the box: the box shows, `content` does not read text in it, and it
-  shows neither the message's symbol nor any eight consecutive visible characters of the message.
+- `Shape::cleared` returns false if the box is missing or `Shape::content` returns `Content::Text`. Otherwise it returns
+  true if the box text matches the value saved by `Shape::hint` before the first symbol. If there is no match, it
+  returns true only if the box contains neither the symbol nor eight consecutive visible characters from the message
+  (MSG-35).
+- `Shape::holds_only` returns true only if the box shows the entire message and nothing else. It compares the visible
+  characters in order, ignoring whitespace and the text and emoji variation selectors. It returns false if the CLI folds
+  the message into a paste label or the box shows only part of the message (MSG-39).
 
 A box's own edges are not its text: the left text on its first row, and on every row the spaces and the left text's
 characters that are neither letters nor digits at either end, as a right border repeats the left one. Spaces, line
@@ -448,16 +465,21 @@ replay recorded boxes across wraps, folds and scrolling.
 
 Reads a CLI's screen for evidence of its state (`state.rs`). A rule can also have the daemon read a report's words.
 
-- **Owns:** no state. For screen readings it uses `status` (a `StateRule`, which names the mechanism and its patterns). The composer finds its own input. The transcript, background correction and turn error readers share layout fields with `input`. None calls the delivery reader. It also owns the screens recorded from each CLI that the readers are tested against, in `tests/state/<cli>.json`.
-- **Keeps:** each screen reader uses logical lines. A soft wrap joins rows and a line break separates them.
-  Only the transcript, background correction and turn error readers require a matching `input` type.
+- **Owns:** the mechanisms and patterns in `status` and the examples in `tests/state/<cli>.json`.
+  [State boundaries](../../../framework/crates/rules/src/state/) locate the text needed by the
+  transcript, background correction and turn error readers independently of delivery.
+- **Keeps:** each reading uses logical lines. A soft wrap joins rows and a line break separates them.
   The message input and startup text can be found on a line that began above the screen.
   Its working, sign-in and permission cues require whole lines.
   `Page::matched` joins rows when text wraps at word boundaries. The reader uses it to match sign-in and
-  approval cues when determining the CLI's state.
+  approval cues when determining the CLI's state and to check patterns in `waits`.
 - **Never does:** keep anything between readings, read the CLI's own reports, or write terminal input.
 - **Interface:**
   - `read_state(rule, view) -> Option<ScreenState>`, where `ScreenState` is `Working`, `Idle`, `Blocked(BlockKind)` or `Error(words)`. The daemon's agent state calls it on each complete frame, but only while the selected evidence calls for a screen reading and never while the CLI is drawing a synchronized update. It is None when the rule has no `status` section, or when the screen shows nothing that section recognizes.
+  - `still_starting(rule, view)` returns `true` if the frame shows that the CLI is still starting. This blocks
+    message delivery regardless of the state the CLI reports (MSG-28). It returns `true` if the latest notice
+    on the screen for any tool in `provisioning` indicates that the download is still in progress, even if the CLI
+    reports Idle.
   - The `status` mechanisms:
     - `composer` (Devin, Grok Build, Kiro and Qoder) first finds the input's edge, for state only (MSG-48). `input_edge` finds it the same way for every CLI. With `framed`, as Devin and Grok Build have it, it is the lowest line that shows a frame's upper or lower edge and nothing else (`Page::frame_edge`), so Grok Build's margin of one or two columns, its rounded or square corners and Devin's title in the upper rule make no difference. Without it, as for Kiro and Qoder, it is the line with a prompt sign (`Page::prompt_sign`) that the cursor stands right of, on that line or on one that goes on from it. Both hide the cursor and keep it in their input. Kiro's rows of rules frame its notice that all tools are trusted, not its input. A `starting` line anywhere means that no input shows yet: Grok Build's shortcut to resume a session and its session spinner, Kiro's input while it initializes, Qoder's `Resuming session...`. Neither does one show over a dialog control. A working line on the edge or anywhere above it reads as `Working`: Kiro says in its empty input that it works, also once its answer has taken the place of its `Thinking...` line, and Grok Build 1.0.104 draws its `Help improve Grok` notice and the messages it has queued between the two, and otherwise the screen reads as `Idle`. Where no input shows, a sign-in or approval cue anywhere on the screen reads as `Blocked`. Native reports take precedence once received.
     - `turn_error` (OpenCode, over its input box): when a turn's model call failed, the error stands just over that turn's summary. It reads as `Error` with the CLI's words. A turn that produced words shows a rate in its summary, so it never reads as an error.
@@ -744,8 +766,8 @@ of hooks.
 ### Change guide
 
 - **A new CLI or a changed one.** Follow "Adding a CLI" in [How it works](#how-it-works). A CLI's recorded screens for
-  the state readers are in `framework/crates/rules/tests/state/<cli>.json`; input readers are tested in
-  `framework/crates/rules/tests/input.rs`.
+  the state readers are in `framework/crates/rules/tests/state/<cli>.json`.
+  Dialog and message box evidence are tested in `tests/dialogs.rs` and `tests/input_box.rs` in the same crate.
 - **Tests.** `cargo test --locked -p facade-rules` from `framework/`, at least `--test input` and `--test state`; the
   tests read every rule file. A change to launch composition also runs the scenarios that start the test CLI, and a
   change that affects a real CLI needs real-CLI acceptance as [acceptance](../quality/acceptance.md) describes.
@@ -758,7 +780,7 @@ Read the code in this order:
 1. `lib.rs`: `Rule`, `find`, and the checks.
 2. `compose.rs` puts the whole command line in order in `start_managed_launch_command`.
 3. `wiring/mod.rs`, then `wiring/run_tools.rs`: what each CLI is given for a run.
-4. `input/mod.rs`: `read_draft`; then `input/paste.rs`: `is_own_draft`, which the typist relies on.
+4. `dialogs.rs` for `read_wait` and `input_box.rs` for `Shape` and `new_symbol`.
 5. `args.rs`: `Reader`, then `problems`.
 
 ### Pitfalls

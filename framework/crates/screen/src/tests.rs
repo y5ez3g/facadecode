@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn msg_33_a_paused_paste_mode_survives_replay_until_reopened_or_a_new_run() {
+    let mut screen = Screen::new(20, 5, 100);
+    screen.feed(b"\x1b[?2004l");
+    assert!(!screen.paste_suspended());
+    screen.feed(b"\x1b[?25;20");
+    screen.feed(b"04h\x1b[?2004l");
+    assert!(screen.paste_suspended());
+    let mut copy = Screen::new(20, 5, 100);
+    copy.feed(&screen.redraw_with_all_scrollback());
+    assert!(copy.paste_suspended());
+    assert!(!copy.bracketed_paste());
+    copy.feed(b"\x1b[?2004h");
+    assert!(!copy.paste_suspended());
+    assert!(copy.bracketed_paste());
+    copy.feed(&copy.reset_for_restart());
+    assert!(!copy.paste_suspended());
+    assert!(!copy.bracketed_paste());
+}
+
+#[test]
 fn reads_text_and_redraws_it_identically() {
     let mut screen = Screen::new(20, 5, 100);
     screen.feed(
@@ -220,7 +240,7 @@ fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
     screen.feed_observing(
         b"gh\x1b[?2026hij\x1b[?2026lkl",
         Some(&mut |event| {
-            if let InputEvent::Frame(screen, _, _) = event {
+            if let InputEvent::Frame(screen, _) = event {
                 frames.push(
                     (0..12)
                         .filter(|&column| screen.frame_printed_cell(0, column))
@@ -236,16 +256,12 @@ fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
 fn input_frames_and_reports_keep_their_output_order() {
     let mut screen = Screen::new(40, 5, 0);
     let mut observed = Vec::new();
-    let mut ends = Vec::new();
     let mut observe = |event: InputEvent<'_>| match event {
         InputEvent::Status { .. } => observed.push(String::from("status")),
-        InputEvent::Frame(screen, CursorRowWrites::Current, end) => {
-            observed.push(screen.text(1).join("\n"));
-            ends.push(end);
+        InputEvent::Frame(screen, CursorRowWrites::Current) => {
+            observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _, _)
-        | InputEvent::TimedOutUpdateClosed(_, _)
-        | InputEvent::PositionedHiddenCursor(_, _) => {}
+        InputEvent::Frame(_, _) => {}
     };
     let parsed = screen.feed_observing(
         b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
@@ -254,14 +270,6 @@ fn input_frames_and_reports_keep_their_output_order() {
     );
     assert!(parsed.cursor_row_cells_written);
     assert_eq!(observed, ["old", "status", "draft", "empty"]);
-    assert_eq!(
-        ends,
-        [
-            FrameEnd::OutputBoundary,
-            FrameEnd::SynchronizedUpdate,
-            FrameEnd::SynchronizedUpdate,
-        ]
-    );
 }
 
 #[test]
@@ -270,12 +278,10 @@ fn only_completed_frames_can_follow_a_report() {
     let mut observed = Vec::new();
     let mut observe = |event: InputEvent<'_>| match event {
         InputEvent::Status { .. } => observed.push(String::from("status")),
-        InputEvent::Frame(screen, CursorRowWrites::Current, _) => {
+        InputEvent::Frame(screen, CursorRowWrites::Current) => {
             observed.push(screen.text(1).join("\n"))
         }
-        InputEvent::Frame(_, _, _)
-        | InputEvent::TimedOutUpdateClosed(_, _)
-        | InputEvent::PositionedHiddenCursor(_, _) => {}
+        InputEvent::Frame(_, _) => {}
     };
     let parsed = screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
     assert!(
@@ -301,7 +307,7 @@ fn a_cursor_restored_after_sync_retains_the_frames_writes_across_reads() {
             let parsed = screen.feed_observing(
                 chunk,
                 Some(&mut |event| {
-                    if let InputEvent::Frame(screen, CursorRowWrites::Current, _) = event
+                    if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
                         && screen.view().cursor_visible
                     {
                         assert_eq!(screen.cursor(), (6, 1));
@@ -318,33 +324,6 @@ fn a_cursor_restored_after_sync_retains_the_frames_writes_across_reads() {
 }
 
 #[test]
-fn focus_out_keeps_frame_writes_when_the_cursor_is_positioned_after_sync() {
-    // Unfocused Copilot closes the update and positions the caret without issuing DECTCEM.
-    let output = b"\x1b[?2026h\x1b[2;1Heditor\x1b[4;1Hfooter\x1b[?2026l\x1b[2;7H";
-    for split in 0..=output.len() {
-        let mut screen = Screen::new(20, 5, 0);
-        screen.feed(b"\x1b[?25l");
-        let mut positioned = 0;
-        for chunk in [&output[..split], &output[split..]] {
-            screen.feed_observing(
-                chunk,
-                Some(&mut |event| {
-                    if let InputEvent::PositionedHiddenCursor(screen, CursorRowWrites::Current) =
-                        event
-                    {
-                        assert_eq!(screen.cursor(), (6, 1));
-                        assert!(!screen.view().cursor_visible);
-                        assert!(screen.frame_printed_cell(1, 0));
-                        positioned += 1;
-                    }
-                }),
-            );
-        }
-        assert_eq!(positioned, 1, "output split at {split}");
-    }
-}
-
-#[test]
 fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     let frame = b"\x1b[?2026h\x1b[?25l\x1b[2;1Heditor\x1b[4;1H\x1b[?2026l";
     let restore = b"\x1b[2;7H\x1b[?25h";
@@ -355,8 +334,7 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
     ] {
         let mut screen = Screen::new(20, 5, 0);
         let mut observe = |event: InputEvent<'_>| {
-            if let InputEvent::Frame(screen, _, _) | InputEvent::PositionedHiddenCursor(screen, _) =
-                event
+            if let InputEvent::Frame(screen, _) = event
                 && screen.cursor() == (6, 1)
             {
                 assert!(!screen.frame_printed_cell(1, 0));
@@ -372,19 +350,13 @@ fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
 }
 
 #[test]
-fn timed_out_submission_rows_belong_only_to_the_same_native_close() {
+fn rows_of_a_timed_out_update_never_count_as_a_frame() {
     for boundary in ["none", "new frame", "input", "reset", "resize"] {
         let mut screen = Screen::new(20, 5, 0);
-        let closed = std::cell::Cell::new(0);
-        let mut observe = |event: InputEvent<'_>| match event {
-            InputEvent::TimedOutUpdateClosed(screen, CursorRowWrites::Current) => {
-                assert_eq!(screen.cursor(), (0, 1));
-                closed.set(closed.get() + 1);
+        let mut observe = |event: InputEvent<'_>| {
+            if let InputEvent::Frame(_, writes) = event {
+                assert!(writes != CursorRowWrites::Current, "{boundary}");
             }
-            InputEvent::Frame(_, CursorRowWrites::Current, _) => {
-                panic!("carried rows cannot count as a regular frame")
-            }
-            _ => {}
         };
         screen.feed_observing(
             b"\x1b[?2026h\x1b[?25l\x1b[2;1H\x1b[2K\x1b[4;1H",
@@ -392,7 +364,6 @@ fn timed_out_submission_rows_belong_only_to_the_same_native_close() {
         );
         screen.end_synchronized_update_retaining_input();
         screen.feed_observing(b"\x1b[2;1H\x1b[?25h", Some(&mut observe));
-        assert_eq!(closed.get(), 0, "the native update has not closed");
         match boundary {
             "new frame" => {
                 screen.feed_observing(b"\x1b[?2026h", Some(&mut observe));
@@ -405,7 +376,6 @@ fn timed_out_submission_rows_belong_only_to_the_same_native_close() {
             _ => {}
         }
         screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
-        assert_eq!(closed.get(), usize::from(boundary == "none"), "{boundary}");
     }
 }
 
@@ -498,50 +468,16 @@ fn an_update_with_nothing_in_it_holds_no_frame_back() {
 }
 
 #[test]
-fn paint_observation_begins_after_any_open_frame() {
+fn term_57_only_the_terminal_can_close_a_timed_out_frame_for_delivery() {
     let mut screen = Screen::new(20, 5, 0);
-    screen.feed(b"\x1b[?2026hold");
-    screen.observe_paint(true);
-    screen.feed(b"\x1b[?2026l");
-    assert!(!screen.has_painted(0, 0..3));
-
-    screen.feed(b"\x1b[?2026h\rnew");
-    assert!(!screen.has_painted(0, 0..3));
+    screen.feed(b"\x1b[?2026hvisible");
     screen.end_synchronized_update();
-    assert!(!screen.has_painted(0, 0..3));
-
-    screen.feed(b"\x1b[?2026h\rnew\x1b[?2026l");
-    assert!(screen.has_painted(0, 0..3));
-    assert!(!screen.has_painted(1, 0..1));
-}
-
-/// TERM-57: ending an update at its timeout takes no paint from earlier frames, and what it held
-/// back counts once the CLI closes it, but not if the CLI begins another update first.
-#[test]
-fn term_57_a_timed_out_update_s_paint_counts_once_closed_and_takes_no_earlier_paint() {
-    for closed in [true, false] {
-        let mut screen = Screen::new(20, 5, 0);
-        screen.observe_paint(true);
-        screen.feed(b"\x1b[?2026hhead\x1b[?2026l");
-        screen.feed(b"\x1b[?2026h\r\nheld");
-        screen.end_synchronized_update();
-        assert!(screen.has_painted(0, 0..4), "an earlier frame");
-        assert!(!screen.has_painted(1, 0..4), "not closed yet");
-        assert_eq!(screen.painted_at(1, 0), None, "not closed yet");
-        screen.feed(b"\r\nlate");
-        assert!(
-            screen.has_painted(2, 0..4),
-            "written after the update ended"
-        );
-        let next: &[u8] = match closed {
-            true => b"\x1b[?2026l",
-            false => b"\x1b[?2026h\x1b[?2026l\x1b[?2026l",
-        };
-        screen.feed(next);
-        assert!(screen.has_painted(0, 0..4), "closed {closed}");
-        assert_eq!(screen.has_painted(1, 0..4), closed);
-        assert!(screen.has_painted(2, 0..4), "closed {closed}");
-    }
+    assert_eq!(screen.text(5), vec!["visible"]);
+    assert!(screen.awaiting_sync_end());
+    screen.feed(b"more");
+    assert!(screen.awaiting_sync_end());
+    screen.feed(b"\x1b[?2026l");
+    assert!(!screen.awaiting_sync_end());
 }
 
 #[test]
@@ -549,7 +485,6 @@ fn a_new_synchronized_frame_survives_the_old_frame_ending_in_the_same_read() {
     for split in [true, false] {
         let mut screen = Screen::new(20, 5, 0);
         screen.feed(b"> hello\x1b[?2026h\x1b7\x1b[3;1H*\x1b8");
-        screen.observe_paint(true);
         let close = b"\x1b[?2026l";
         let frame = b"\x1b[?2026h\r\x1b[K> hel\x1b[?2026l";
         if split {
@@ -560,11 +495,8 @@ fn a_new_synchronized_frame_survives_the_old_frame_ending_in_the_same_read() {
         }
         assert_eq!(screen.view().cursor, (5, 0));
         assert_eq!(screen.view().rows[2][0].text(), "*");
-        assert!(
-            screen.has_painted(0, 2..5),
-            "split before the new frame: {split}"
-        );
-        assert!(!screen.has_painted(2, 0..1), "the old frame is excluded");
+        assert!(screen.text(5)[0].starts_with("> hel"));
+        assert!(!screen.awaiting_sync_end());
     }
 }
 

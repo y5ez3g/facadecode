@@ -14,8 +14,9 @@ use facade_base::{
     },
     model::terminal::{display_line, display_name},
 };
-use facade_rules::{Rule, ScreenState, StateRule};
-use facade_screen::{BlockKind, ReportedState, Screen, StatusEvent, StatusReport};
+use facade_rules::input_box::Shape;
+use facade_rules::{Rule, ScreenState, StateRule, wait_kind};
+use facade_screen::{ReportedState, Screen, StatusEvent, StatusReport};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
@@ -55,9 +56,23 @@ pub(crate) struct Kept {
     /// so a live initializer of this run then counts as listed, as after daemon replacement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tools_listed: bool,
+    /// MSG-41. The box of the last message delivered, for a replacement daemon (MSG-33). A
+    /// damaged one counts as none.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    input_box: serde_json::Value,
 }
 
 impl Kept {
+    /// MSG-41. The box a replaced daemon stored, if it reads as one.
+    pub(crate) fn input_box(&self) -> Option<Shape> {
+        Shape::deserialize(&self.input_box).ok()
+    }
+
+    /// MSG-41. Keeps the box for a replacement daemon.
+    pub(crate) fn keep_input_box(&mut self, shape: Option<&Shape>) {
+        self.input_box = shape.map_or(serde_json::Value::Null, |shape| serde_json::json!(shape));
+    }
+
     /// Initial facts for a run, before its CLI has drawn or reported anything.
     pub(crate) fn new_run(tools: ToolsGiven) -> Kept {
         Self {
@@ -414,6 +429,10 @@ impl StateTracker {
         None
     }
 
+    pub(super) fn native_working(&self) -> bool {
+        self.uses_native_reports() && matches!(self.evidence.base, Some(EvidenceState::Working))
+    }
+
     pub(super) fn uses_native_reports(&self) -> bool {
         self.end.is_none() && matches!(self.evidence.source, Source::Reports)
     }
@@ -498,6 +517,18 @@ impl StateTracker {
         self.answers_ask() && self.native_wait() == Some(WaitKind::Question)
     }
 
+    /// MSG-48. A question that reports no answer needs a new transcript frame.
+    /// Printing a distant cell or just restoring the caret cannot end the wait.
+    pub(super) fn answer_redrawn(&self, screen: &Screen) -> bool {
+        let Some(StateRule::FrameTranscript(rule)) = self.evidence.rule else {
+            return false;
+        };
+        super::with_screen_view(screen, |view| rule.answer_rows(view)).is_some_and(|rows| {
+            rows.into_iter()
+                .all(|row| screen.frame_row_writes(row) == facade_screen::CursorRowWrites::Current)
+        })
+    }
+
     /// Takes a complete frame in output order. A redrawn composer can settle the report as done,
     /// which is kept with the run's other status evidence.
     pub(super) fn observe_question_composer(&mut self, redrawn: bool) -> bool {
@@ -514,6 +545,18 @@ impl StateTracker {
     /// Startup deadline, suspended until the CLI's current question is answered.
     pub(crate) fn start_bound(&self) -> Option<Instant> {
         (!self.question.pauses_start).then(|| self.native_startup.deadline())
+    }
+
+    /// MSG-28. Whether the CLI is starting: within its start window it has shown or reported no
+    /// state. Whether Facade Framework's tools have connected does not count.
+    pub(super) fn cli_starting(&self, now: Instant) -> bool {
+        !self.evidence.shown && self.start_bound().is_none_or(|deadline| now < deadline)
+    }
+
+    /// Tests: the CLI has shown a state, as a running CLI a test drives has.
+    #[cfg(test)]
+    pub(super) fn shown_for_test(&mut self) {
+        self.evidence.shown = true;
     }
 
     /// START-44, START-46: retains new terminal output only while startup can use it.
@@ -574,13 +617,6 @@ impl StateTracker {
                 }
                 _ => false,
             }
-    }
-
-    /// Whether the native startup allows the Typist to take the first prompt.
-    pub(super) fn native_prompt_ready(&self, not_ready: bool) -> bool {
-        (self.evidence.shown || not_ready)
-            && self.question.kind.is_none()
-            && !matches!(self.evidence.current(), Some(EvidenceState::Blocked { .. }))
     }
 
     /// Restarts the tool connection allowance after daemon recovery.
@@ -1008,14 +1044,6 @@ fn reported(report: StatusReport) -> Option<EvidenceState> {
     }
 }
 
-fn wait_kind(kind: BlockKind) -> WaitKind {
-    match kind {
-        BlockKind::Auth => WaitKind::Auth,
-        BlockKind::Question => WaitKind::Question,
-        BlockKind::Permission => WaitKind::Permission,
-    }
-}
-
 /// Returns the facts file within an agent's screen folder.
 pub(crate) fn state_file(screen: &Path) -> PathBuf {
     screen.join("state")
@@ -1093,7 +1121,7 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 mod tests {
     use crate::agent::{FIRST_RUN, START_TIMEOUT, STATE_HOLD, ToolsStage};
     use crate::{HUMAN, Sender};
-    use facade_screen::Screen;
+    use facade_screen::{BlockKind, Screen};
 
     /// Grok Build's rule: its MCP client replaces its first connection as it opens the session,
     /// and its sign-in screen offers to continue signed out, which these tests use.
@@ -1896,6 +1924,29 @@ mod tests {
         agent.startup_wrote(at(41), 1_024);
         assert_eq!(agent.advance_startup(at(41), false, || None), None);
         assert_eq!(state(&mut agent, at(41)).0, ManagedAgentState::Error);
+    }
+
+    /// MSG-28. A CLI is starting for delivery until it shows or reports a state, at most until its
+    /// start window ends, whether or not the tools it was given have connected.
+    #[test]
+    fn msg_28_a_cli_is_starting_until_it_shows_a_state_whatever_its_tools() {
+        let start = Instant::now();
+        let mut agent = tracker(Some("codex"), start);
+        agent.restarted(start, ToolsGiven::Injected);
+        let soon = start + Duration::from_secs(1);
+        assert!(agent.cli_starting(soon));
+        agent.take(vec![report("state=idle")]);
+        assert_eq!(
+            agent.read(soon, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
+        assert_eq!(state(&mut agent, soon).0, ManagedAgentState::Starting);
+        assert!(!agent.cli_starting(soon));
+        // A CLI that shows nothing is starting only until its start window ends.
+        let mut silent = tracker(Some("codex"), start);
+        silent.restarted(start, ToolsGiven::Injected);
+        assert!(silent.cli_starting(start + START_TIMEOUT - Duration::from_millis(1)));
+        assert!(!silent.cli_starting(start + START_TIMEOUT));
     }
 
     /// START-44, START-46: the verified relay can justify a silent Codex resume.

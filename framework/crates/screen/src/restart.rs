@@ -55,9 +55,10 @@ const FRESH_MODES: [&[u8]; 30] = [
 ];
 
 impl Screen {
-    /// Output that closes what the last CLI left open: first a synchronized update, then the
-    /// alternate screen. It goes before [`Screen::reset_for_restart`]. Anything half-written
-    /// ends at the first escape: a cut character is replaced, a string ends.
+    /// Output that closes what the last CLI left open: first a synchronized update still holding
+    /// the display back, then the alternate screen. An update whose display timed out gets no
+    /// closing sequence (TERM-57). It goes before [`Screen::reset_for_restart`]. Anything
+    /// half-written ends at the first escape: a cut character is replaced, a string ends.
     pub fn leave_for_restart(&self) -> Vec<u8> {
         let open_update = self.synchronized_update_deadline().is_some();
         let parts: [(bool, &[u8]); 2] = [
@@ -198,6 +199,27 @@ mod tests {
             assert_eq!(modes(&screen), modes(&fresh), "{tail:?}");
             assert_eq!(contents(&screen), contents(&fresh), "{tail:?}");
         }
+    }
+
+    /// TERM-57. The run ended within an update whose display had timed out. The next run may draw
+    /// without synchronized updates, and its frames must not wait for the old update to close.
+    #[test]
+    fn term_57_a_restart_forgets_an_update_that_timed_out() {
+        let mut screen = Screen::new(20, 6, 100);
+        screen.feed(b"\x1b[?2026hhalf a frame");
+        screen.end_synchronized_update();
+        assert!(screen.awaiting_sync_end());
+        assert!(
+            screen.leave_for_restart().is_empty(),
+            "viewers get no closing sequence"
+        );
+        restart(&mut screen);
+        assert!(!screen.awaiting_sync_end());
+        screen.feed(b"plain frame");
+        assert!(!screen.awaiting_sync_end());
+        screen.feed(b"\x1b[?2026hnew frame");
+        screen.end_synchronized_update();
+        assert!(screen.awaiting_sync_end(), "the new run's own update");
     }
 
     /// Mouse report modes replace one another, so each is checked alone.

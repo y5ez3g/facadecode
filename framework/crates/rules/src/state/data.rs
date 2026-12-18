@@ -1,5 +1,5 @@
 //! Data used to read the state of a CLI (MSG-48).
-use crate::{InputRule, Pattern};
+use crate::Pattern;
 use serde::Deserialize;
 
 /// How Facade Framework reads the CLI's state from its screen or a report's words.
@@ -27,6 +27,19 @@ pub enum StateRule {
     TurnError(Box<TurnError>),
 }
 
+/// The notices the CLI displays when it downloads a particular tool. They remain in the
+/// conversation (MSG-28).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provisioning {
+    /// The notice that appears in dim text when the download starts.
+    pub downloading: String,
+    /// The opening words of the notice that confirms installation.
+    pub installed: String,
+    /// The opening words of the notice that reports a failed download.
+    pub failed: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ComposerStatus {
@@ -51,6 +64,9 @@ pub struct ComposerStatus {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TurnError {
+    pub corner: String,
+    pub edge: String,
+    pub bar: String,
     /// The line that begins the error; its one capture starts the error's words.
     pub error: Pattern,
     /// The summary under a turn that produced nothing (one that produced words shows a rate).
@@ -60,6 +76,10 @@ pub struct TurnError {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrameTranscript {
+    pub upper: Pattern,
+    pub lower: Pattern,
+    pub prompt: String,
+    pub gap: String,
     /// The one line under the frame, which completes it.
     pub footer: Pattern,
     /// The line above the frame while a turn goes on, whole or cut short after its time. A line
@@ -95,6 +115,8 @@ pub struct FrameTranscript {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BackgroundCorrection {
+    pub model_line: Pattern,
+    pub prompt: String,
     /// A line the CLI may draw under its model line.
     pub hints: Pattern,
     /// The dim line above the prompt that counts the commands running in the background; its one
@@ -115,10 +137,7 @@ pub struct BackgroundReport {
 }
 
 impl FrameTranscript {
-    pub(crate) fn check(&self, input: &InputRule) -> Result<(), String> {
-        if !matches!(input, InputRule::Frame(_)) {
-            return Err("status frame_transcript reads around an input frame".into());
-        }
+    pub(crate) fn check(&self) -> Result<(), String> {
         let mut marks = self
             .idle_marks
             .iter()
@@ -133,10 +152,7 @@ impl FrameTranscript {
 }
 
 impl BackgroundCorrection {
-    pub(crate) fn check(&self, input: &InputRule) -> Result<(), String> {
-        if !matches!(input, InputRule::Prompt(_)) {
-            return Err("status background_correction reads above an input prompt".into());
-        }
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.background.captures_len() != 2 {
             return Err("status background must have exactly one capture, the count".into());
         }
@@ -153,10 +169,7 @@ impl BackgroundCorrection {
 }
 
 impl TurnError {
-    pub(crate) fn check(&self, input: &InputRule) -> Result<(), String> {
-        if !matches!(input, InputRule::Box(_)) {
-            return Err("status turn_error reads above an input box".into());
-        }
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.error.captures_len() != 2 {
             return Err(
                 "status error must have exactly one capture, the start of the error's words".into(),

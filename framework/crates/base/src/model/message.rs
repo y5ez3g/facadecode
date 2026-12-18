@@ -486,7 +486,8 @@ pub struct Delivery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<DeliveryFailure>,
     /// What Facade Framework saw of the recipient's input: why it could not recognize the input,
-    /// or what the input showed after Enter. Omitted when there is nothing to add.
+    /// or what the input showed after Enter. The current daemon omits it; a delivery an earlier
+    /// daemon settled keeps its value (MSG-54).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<DeliverySeen>,
     /// How much of the message reached the recipient's terminal.

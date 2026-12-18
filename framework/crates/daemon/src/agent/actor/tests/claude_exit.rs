@@ -36,7 +36,7 @@ async fn replay(actor: &mut Actor, cli: &mut TestCli, records: &[&[u8]]) {
     for &record in records {
         let event = actor.terminal.replay_read(record);
         actor.take_terminal(event);
-        read_queued_probe_input(actor, cli).await;
+        read_queued_input(actor, cli).await;
         actor.release_held();
         if actor.state_changed {
             actor.publish_state();
@@ -103,7 +103,7 @@ async fn facade_types(
     let mut written = Vec::new();
     for _ in 0..400 {
         actor.type_next();
-        written.extend(read_queued_probe_input(actor, cli).await);
+        written.extend(read_queued_input(actor, cli).await);
         if answer.try_recv().is_ok() {
             break;
         }

@@ -54,24 +54,12 @@ request sent with a reply wait carries a `cN@machine` address. A plain command-l
 Its record number is available in the inbox (MSG-11).
 
 The daemon writes the fixed 0.0.2 heading and records the existing value 2 alongside the paste number.
-Recovery uses that value to match a draft. It also recognizes pastes
-recorded by 0.0.3 under value 3, and the two older spellings for unmarked pastes. Older or revoked
-observations provide no authority to press a key. A Claude draft
-from an older run can show a typed header prefix before its
-paste placeholder. The recovery reader recognizes the prefix and matching placeholder as one
-draft for comparison with the saved proof.
-
-Recovery requires a matching digest of the full draft the original typist saw after writing it.
-The digest includes the logical text in Unicode NFC, the placeholder number where shown, and
-the caret's byte offset in that text. Reads also recognize existing v7 raw-byte proofs. Moving or
-rewrapping the box preserves the proof. Final horizontal padding maps to a single caret position
-at the end of the text. A matching draft may be submitted within its original deadline. The actor revokes the
-observation before allowing other input to write.
-
-The delivery receipt settles on its original deadline and graces, and nothing erases the paste
-(MSG-37). A restart does not take up a paste whose delivery had been reported. The local
-`paste_draft` blob holds the 32-byte digest. A longer value, which 0.0.5 wrote for a draft it had
-begun to erase, is no observation.
+That value is retained for older daemons. A running recipient's unfinished paste is settled as
+unconfirmed at restart. No key is sent, even for a full match in the terminal. The screen log
+has no record of keystrokes. A matching transcript could sit above someone's draft (MSG-41).
+Messages not yet pasted keep their deadline and graces. Text left by a crash may go with a
+later message (MSG-37). The nullable `paste_draft` column stays in the database. New pastes
+leave it null. Recovery ignores it.
 
 An explicit inbox-only send returns after storage commits, and delivery continues on its background deadline.
 For a send from an authenticated agent, the original admission stores `notify_failure` with the sender and

@@ -1358,11 +1358,7 @@ fn a_newer_build_s_status_reports_the_running_service_without_upgrading_it() {
 #[test]
 fn a_newer_build_s_command_takes_over_while_agents_run() {
     let home = TestHome::new("takeover");
-    // A daemon that asked a CLI to redraw would pause here.
-    home.start_facade_with(&[
-        ("FACADE_TEST_TRIAL_MS", "10000"),
-        ("FACADE_TEST_PAUSE_AT", "inside-nudge"),
-    ]);
+    home.start_facade_with(&[("FACADE_TEST_TRIAL_MS", "10000")]);
     let (w1, w2) = (home.start_fake("w1"), home.start_fake("w2"));
     let (before, daemon) = (keeper(&home), home.daemon_pid().unwrap());
     // A build older than the one before, unchanged for an hour.
@@ -1440,10 +1436,6 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
         Some(daemon as i64),
         "a new daemon serves"
     );
-    assert!(
-        !home.path.join("framework/paused-at-inside-nudge").exists(),
-        "the new daemon asked a CLI to redraw after a clean handover"
-    );
     assert!(alive(&w1.process) && alive(&w2.process), "the CLIs run on");
     type_raw(&mut connect(&home), "w1", "after the takeover\r");
     assert!(
@@ -1465,24 +1457,15 @@ fn a_newer_build_s_command_takes_over_while_agents_run() {
         "{}",
         home.keeper_log()
     );
-    // A crash now recovers each screen from the log both daemons wrote, as it was.
+    // A crash now recovers each screen from the log both daemons wrote, as it was (MSG-43).
     let shown = home.screen("w1");
     let crashed = home.kill_daemon();
     home.wait_for_daemon_after(crashed, secs(20))
         .expect("the keeper starts the daemon again");
-    // After a crash the CLI is asked to redraw, narrowed by a column for a moment: the clean end's
-    // note served the daemon after it alone.
     assert!(
         wait_until(secs(10), || home.screen("w1") == shown),
         "{}\n{shown}",
         home.screen("w1")
-    );
-    assert!(
-        wait_until(secs(10), || home
-            .path
-            .join("framework/paused-at-inside-nudge")
-            .exists()),
-        "the CLI was not asked to redraw after a crash"
     );
     // Healthy, the new build keeps the one before it, and an older one goes.
     assert!(
@@ -1812,8 +1795,7 @@ fn start_asking_from_its_screen(home: &TestHome, name: &str) {
 }
 
 /// An agent whose CLI asks from its screen still waits for the person after a newer Facade Framework takes
-/// over: the next daemon asks no CLI to redraw after a clean end, so it reads the screen it
-/// recovered at once.
+/// over: the next daemon asks no CLI to redraw, and reads the screen it recovered at once.
 #[test]
 fn an_agent_asking_from_its_screen_still_waits_for_the_person_after_a_takeover() {
     let home = TestHome::new("askstakeover");
@@ -1845,8 +1827,8 @@ fn an_agent_asking_from_its_screen_still_waits_for_the_person_after_a_takeover()
     );
 }
 
-/// The same after a crash: the next daemon asks the CLI to redraw, and reads the screen it redraws,
-/// which still asks.
+/// MSG-43. The same after a crash: the next daemon asks no CLI to redraw either, and reads the
+/// screen its log replays, which still asks.
 #[test]
 fn an_agent_asking_from_its_screen_still_waits_for_the_person_after_a_crash() {
     let home = TestHome::new("askscrash");
@@ -2211,7 +2193,7 @@ fn sends_waiting_through_a_takeover_are_typed_once_and_answered() {
         ended < 2500,
         "the old daemon ended {ended} ms after handing over"
     );
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
+    home.release_recovered_draft("worker", "my draft");
     let answered = boss
         .answer(tool, secs(30))
         .expect("the tool's call is answered");
@@ -3202,7 +3184,14 @@ fn a_remote_relay_send_keeps_its_receipt_through_handover() {
     let _connections = connect_relay_peer(&local, &remote);
     let sender = local.start_named_fake("sender", &[]);
     let worker = remote.start_named_fake("worker", &[]);
-    remote.run_facade_ok(&["type", &worker.address, "hold the remote delivery"]);
+    // MSG-29, MSG-33. A first message stores the box, so that the next waits for the draft to go,
+    // however long that takes. Without a stored box it would probe once, and never again.
+    remote.run_facade_ok(&["send", &worker.address, "store the box", "-w"]);
+    type_raw(
+        &mut connect(&remote),
+        &worker.address,
+        "hold the remote delivery",
+    );
     assert!(wait_until(secs(8), || remote
         .screen(&worker.address)
         .contains("❯ hold the remote delivery")));
@@ -3242,7 +3231,7 @@ fn a_remote_relay_send_keeps_its_receipt_through_handover() {
     let upgraded = local.command(&program).arg("list").output().unwrap();
     assert!(upgraded.status.success(), "{}", stderr(&upgraded));
     assert_eq!(local.hello_result().unwrap()["build"], replacement);
-    remote.run_facade_ok(&["type", &worker.address, "--key", "Ctrl+C"]);
+    remote.erase_typed(&worker.address, "hold the remote delivery");
     assert!(wait_until(secs(10), || remote
         .submitted_messages()
         .iter()
@@ -3402,7 +3391,7 @@ fn relay_replays_sends_in_order() {
     for receipt in &received {
         assert_eq!(receipt["status"], "success", "{receipt}");
     }
-    home.run_facade_ok(&["type", "target", "--key", "Ctrl+C"]);
+    home.release_recovered_draft("target", "keep all delivery waiting");
     assert!(wait_until(secs(10), || home.submitted_messages().len() == 2));
     let received: Vec<_> = home
         .submitted_messages()
@@ -3416,16 +3405,17 @@ fn relay_replays_sends_in_order() {
     );
 }
 
-/// Messages sent without pause through facade-mcp and `facade send` while a newer Facade Framework takes over
-/// are all answered and typed once each. One agent holds a draft, and a message to it from each way
-/// of sending waits through the takeover. Every CLI and the keeper keep their processes, and a new
-/// daemon serves. The longest wait between two deliveries of the messages sent without pause, the
-/// takeover's pause, stays under 8 seconds: the old daemon hands over within 4.8 seconds (its
-/// drain, 3, its agents going quiet, 0.5 twice, its connections' `closing`, 0.3, and the attached
-/// terminals' last keys, 0.5), the keeper starts the new one after 0.5 seconds, and the new daemon
-/// gets 2.7 seconds to load its 100 agents and deliver again, where it takes under a second on a
-/// fast machine and on Linux with half a CPU. Both builds' programs are copies, as release builds
-/// install them.
+/// Messages sent without pause through facade-mcp and `facade send` while a newer Facade Framework
+/// takes over are all answered and typed once each. One agent holds a draft, and a message to it
+/// from each way of sending waits through the takeover. After the draft is cleared, the typist
+/// submits each waiting message exactly once, even without a stored box for that agent (MSG-33).
+/// Every CLI and the keeper keep their processes, and a new daemon serves. The longest wait between
+/// two deliveries of the messages sent without pause, the takeover's pause, stays under 8 seconds:
+/// the old daemon hands over within 4.8 seconds (its drain, 3, its agents going quiet, 0.5 twice,
+/// its connections' `closing`, 0.3, and the attached terminals' last keys, 0.5), the keeper starts
+/// the new one after 0.5 seconds, and the new daemon gets 2.7 seconds to load its 100 agents and
+/// deliver again, where it takes under a second on a fast machine and on Linux with half a CPU.
+/// Both builds' programs are copies, as release builds install them.
 #[test]
 fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     const AGENTS: usize = 100;
@@ -3555,8 +3545,8 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     assert!(failed.is_empty(), "{failed:?}");
     let failed: Vec<_> = by_command.iter().filter(|(_, ok, _)| !ok).collect();
     assert!(failed.is_empty(), "{failed:?}");
-    // The draft goes, and the messages that waited through the takeover are answered and typed.
-    home.run_facade_ok(&["type", &held, "--key", "Ctrl+C"]);
+    // Ctrl+C clears the draft so both waiting messages and the next one can go through.
+    home.release_recovered_draft(&held, "my draft");
     let answered = waiting_tool
         .answer(waiting_call, secs(30))
         .expect("the waiting tool call is answered");
@@ -3566,6 +3556,13 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
     );
     let sent = waiting_command.wait_with_output().unwrap();
     assert!(sent.status.success(), "{}{}", stdout(&sent), stderr(&sent));
+    let resent = home.run_facade(&["send", &held, "after the draft", "-w"]);
+    assert!(
+        resent.status.success(),
+        "{}{}",
+        stdout(&resent),
+        stderr(&resent)
+    );
     let read_log = || -> Vec<facade_scenarios::serde_json::Value> {
         std::fs::read_to_string(&home.fake_log)
             .unwrap()
@@ -3582,7 +3579,6 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             })
             .count()
     };
-    // Messages waiting together go in one paste.
     let waited = |text: &str| {
         read_log()
             .iter()
@@ -3594,11 +3590,24 @@ fn messages_sent_through_a_takeover_arrive_once_each_after_a_short_pause() {
             .sum::<usize>()
     };
     assert!(
-        wait_until(secs(10), || waited("waiting by the tool") == 1
-            && waited("waiting by the command") == 1),
+        wait_until(secs(10), || waited("after the draft") == 1),
         "{:?}",
         home.submitted_messages()
     );
+    assert_eq!(
+        (
+            waited("waiting by the tool"),
+            waited("waiting by the command")
+        ),
+        (1, 1),
+        "{:?}",
+        home.submitted_messages()
+    );
+    // The tool receipts above confirm admission. Wait for terminal delivery before counting.
+    assert!(wait_until(secs(10), || {
+        let log = read_log();
+        by_tool.iter().all(|(text, _)| typed(&log, text) > 0)
+    }));
     let log = read_log();
     for text in by_tool
         .iter()

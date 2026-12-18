@@ -41,40 +41,38 @@ fn replay(actor: &mut Actor, record: Option<&[u8]>) {
     }
 }
 
-// MSG-31. Output above Devin's input moves it between the probe's Backspace and the redraw that
-// brings its hint back: the hint on its new row proves the input empty, and the message goes in.
 #[tokio::test]
-async fn devin_probe_follows_its_hint_to_another_row_after_the_backspace() {
+async fn msg_33_devin_startup_redraws_do_not_trigger_a_probe() {
     let records = journal();
     let home = crate::test_folder::TestFolder::new("devin-moved-probe");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 200, 50).await;
     for record in &records[..=IDLE] {
         replay(&mut actor, *record);
-        read_queued_probe_input(&mut actor, &mut cli).await;
+        read_queued_input(&mut actor, &mut cli).await;
     }
-    let idle = actor.read_screen_input();
-    assert!(idle.unsure, "{:?}", idle.info);
-    let _settled = queue_a_message(
+    assert!(records[ECHO].is_some());
+    for record in &records[IDLE + 1..=BACK] {
+        replay(&mut actor, *record);
+        actor.type_next();
+        assert!(actor.pending_delivery.is_none());
+        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
+    }
+    let settled = queue_a_message(
         &mut actor,
         &messages,
-        Instant::now() + Duration::from_secs(60),
+        Instant::now() + Duration::from_secs(20),
     );
-    actor.type_next();
-    assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b" ");
-    replay(&mut actor, records[ECHO]);
-    assert!(actor.typist.probe_is_erasing(), "the echo shows the space");
-    assert_eq!(read_queued_probe_input(&mut actor, &mut cli).await, b"\x7f");
-    for record in &records[ECHO + 1..=BACK] {
-        replay(&mut actor, *record);
-    }
-    let back = actor.read_screen_input();
-    assert!(back.unsure, "{:?}", back.info);
-    assert_ne!(
-        back.line.map(|line| line.row),
-        idle.line.map(|line| line.row)
-    );
-    actor.type_next();
-    assert!(!actor.typist.probe_is_erasing(), "the probe is over");
-    assert!(pending_delivery_bytes(&actor) > 0, "the paste follows");
+    // The first character goes once the input was still for 200 ms (MSG-33).
+    until_offered(&mut actor).await;
+    let header = actor
+        .pending_delivery
+        .as_ref()
+        .expect("first character")
+        .write
+        .clone();
+    assert!(header == b"a" || header == b"\x1b[200~a\x1b[201~");
+    issue_delivery(&mut actor).await;
+    expect_cli_input(&mut cli, &header);
+    assert!(settled.borrow().is_none());
 }

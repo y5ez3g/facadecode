@@ -29,14 +29,10 @@ pub(crate) enum Mark {
     BeginSync,
     /// The end of a synchronized frame, where a reader can inspect the applied screen.
     EndSync,
-    /// The CLI placed its cursor immediately after a synchronized update.
-    CursorPositioned,
     /// The CLI placed and showed its cursor immediately after a synchronized update.
     CursorRestored,
     /// Output after a synchronized update did not restore its cursor.
     DiscardCursorRestore,
-    /// An unfinished unit left by an earlier read has finished.
-    CarriedUnitEnd,
     /// The CLI switched between the main and the alternate screen.
     SwitchScreen,
     /// `ESC c`: a full reset.
@@ -70,7 +66,6 @@ impl CursorRestore {
                     if end as i64 - sequence.len() as i64 == start
                         && absolute_cursor_position(sequence) =>
                 {
-                    marks.push((end, None, Mark::CursorPositioned));
                     self.next = Some((CursorRestoreStep::Reveal, end as i64));
                 }
                 (CursorRestoreStep::Reveal, Piece::Csi(sequence))
@@ -126,6 +121,8 @@ pub(crate) struct Filtered {
     pub(crate) sync_ended_at: Option<usize>,
     /// Where a carried character or control sequence ended.
     pub(crate) carried_unit_ended_at: Option<usize>,
+    /// Whether a new run starts in this output.
+    pub(crate) restarted: bool,
 }
 
 /// Splits `bytes` into what viewers get and where the screen must look, and follows the modes in
@@ -161,7 +158,9 @@ pub(crate) fn filter(
             }
         }
         if matches!(piece, Piece::String(bytes) if bytes == TITLE_NEGOTIATION_RESET) {
+            modes.used_paste = false;
             *title_negotiation = TitleNegotiation::Unasked;
+            filtered.restarted = true;
             return;
         }
         let (mut bytes, mark) = read_piece(&piece, modes, rows);
@@ -212,14 +211,6 @@ pub(crate) fn filter(
     filtered.carried_unit_ended_at = carried_unit_ended_at;
     if watch_frames {
         cursor_restore.finish_read(bytes.len(), splitter, &mut filtered.marks);
-    }
-    if watch_frames && let Some(at) = carried_unit_ended_at {
-        let index = filtered
-            .marks
-            .partition_point(|(position, _, _)| *position <= at);
-        filtered
-            .marks
-            .insert(index, (at, None, Mark::CarriedUnitEnd));
     }
     filtered
 }
@@ -358,10 +349,11 @@ impl Csi {
         }
         match (self.marker, self.last) {
             (Some(b'?'), b'h' | b'l') => {
-                let switches = self
-                    .fields()
-                    .flatten()
-                    .any(|mode| [47, 1047, 1049].contains(&mode));
+                let mut switches = false;
+                for mode in self.fields().flatten() {
+                    switches |= matches!(mode, 47 | 1047 | 1049);
+                    modes.used_paste |= mode == 2004 && self.last == b'h';
+                }
                 if !switches {
                     return None;
                 }

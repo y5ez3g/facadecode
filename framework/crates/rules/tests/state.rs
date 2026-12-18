@@ -7,7 +7,7 @@
 mod catalog;
 mod recorded;
 
-use facade_rules::{ScreenState, StateRule, find, read_state, rules};
+use facade_rules::{ScreenState, StateRule, find, read_state, read_wait, rules, still_starting};
 
 /// How a recording writes `state`.
 fn written(state: Option<ScreenState>) -> String {
@@ -557,6 +557,20 @@ fn msg_48_grok_is_idle_at_both_terminal_heights() {
     }
 }
 
+/// MSG-59. A visible cursor on the lower part of a wrapped control parts the two, for the state
+/// around the input as for the wait.
+#[test]
+fn msg_59_a_control_parted_by_the_cursor_leaves_the_input_idle() {
+    let rule = find("kiro-cli").unwrap().unwrap();
+    for (cursor, state) in [("", Some(ScreenState::Idle)), ("\x1b[?25l", None)] {
+        let mut screen = facade_screen::Screen::new(80, 12, 0);
+        screen.feed(format!("> One\r\n  esc to cancel · ↵\r\n  to select{cursor}").as_bytes());
+        let view = screen.view();
+        assert_eq!(read_state(rule, &view), state, "{cursor:?}");
+        assert_eq!(read_wait(Some(rule), &view).is_none(), state.is_some());
+    }
+}
+
 /// MSG-48. Devin 3000.15.14 also uses its input prompt in the transcript.
 #[test]
 fn msg_48_devin_history_alone_does_not_mean_idle() {
@@ -582,5 +596,72 @@ fn msg_48_devin_works_with_or_without_a_count_after_its_hint() {
         let input = format!("{border}\r\n❭ Guide Devin while it works\r\n{border}");
         screen.feed(format!("{line}\r\n{input}").as_bytes());
         assert_eq!(written(read_state(rule, &screen.view())), state, "{line}");
+    }
+}
+
+/// Whether Pi still starts on a screen `cols` wide that shows `notices`, each as Pi draws it but
+/// for `\x1b[22m`, which ends the dim text, over its message input.
+fn pi_starts(cols: u16, notices: &[&str]) -> bool {
+    let mut screen = facade_screen::Screen::new(cols, 24, 0);
+    for notice in notices {
+        screen.feed(format!(" \x1b[2m{notice}\x1b[0m\r\n").as_bytes());
+    }
+    let rule = "─".repeat(cols.into());
+    screen.feed(format!("\x1b[20;1H\x1b[2m{rule}\r\n\x1b[0m\r\n\x1b[2m{rule}").as_bytes());
+    still_starting(find("pi").unwrap().unwrap(), &screen.view())
+}
+
+/// MSG-28. Recorded from Pi 1.5.1, which reports Idle while it downloads fd and puts the line
+/// back into its input on an Enter.
+#[test]
+fn msg_28_pi_still_starts_while_it_downloads_its_tools() {
+    for (label, expected) in [
+        ("pi-1.5.1/provisioning", true),
+        ("pi-1.5.1/provisioning-draft", true),
+        ("pi-1.5.1/provisioned-draft", false),
+    ] {
+        let view = recorded::view_of(&labeled("pi", label));
+        let pi = find("pi").unwrap().unwrap();
+        assert_eq!(still_starting(pi, &view), expected, "{label}");
+    }
+}
+
+/// MSG-28. The last notice for each tool counts, also where a narrow terminal wraps it.
+#[test]
+fn msg_28_each_tool_counts_until_its_last_notice_ends_it() {
+    let mut notices = vec![
+        "fd not found. Downloading...",
+        "ripgrep not found. Down",
+        "loading...",
+        "fd installed to",
+        "/private/tmp/tools/bin/fd",
+    ];
+    assert!(pi_starts(80, &notices), "ripgrep is still on its way");
+    notices.push("\x1b[22mWarning: Failed to down");
+    notices.push("\x1b[22mload ripgrep: unavailable");
+    assert!(!pi_starts(80, &notices), "a download that failed has ended");
+    notices.push("fd not found. Downloading...");
+    assert!(pi_starts(80, &notices), "fd again");
+
+    let (missing, installed) = (notices[0], "fd installed to /private/tmp/tools/bin/fd");
+    assert!(pi_starts(12, &[missing]), "wrapped by the terminal");
+    assert!(!pi_starts(12, &[missing, installed]));
+    for split in 1..installed.len() {
+        let (first, rest) = installed.split_at(split);
+        let notices = [missing, first.trim_end(), rest.trim_start()];
+        assert!(!pi_starts(60, &notices), "{notices:?}");
+    }
+}
+
+/// MSG-28. An answer or a message that quotes the notice does not hold later messages.
+#[test]
+fn msg_28_the_notice_quoted_in_the_conversation_starts_nothing() {
+    for quoted in [
+        "\x1b[22mfd not found. Downloading...",
+        "It said: fd not found. Downloading...",
+        " fd not found. Downloading...",
+        "fd not found. Install it first.",
+    ] {
+        assert!(!pi_starts(80, &[quoted]), "{quoted}");
     }
 }
