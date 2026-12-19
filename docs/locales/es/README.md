@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Un marco de colaboración entre agentes de alto rendimiento con un panel de agentes minimalista para IDE.**
+**Un framework de alto rendimiento para la colaboración entre agentes, con un panel de agentes minimalista para IDE.**
 
 [![Sitio web](https://img.shields.io/badge/Sitio%20web-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/es/)
 [![Instalaciones en VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -14,35 +14,35 @@
 
 </div>
 
-![Facade Code en VS Code con Lead y Scout anclados y una terminal de Claude Code junto a la lista de agentes.](../../../docs/assets/readme/facade-code-hero.png)
+![Facade Code en VS Code con Lead y Scout anclados y un terminal de Claude Code abierto junto a la lista de agentes.](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 
-**Un marco de colaboración entre agentes de alto rendimiento, creado en Rust.** Optimizado para ejecutar muchos agentes y mantener el flujo de mensajes.
+**Un framework de alto rendimiento para la colaboración entre agentes, escrito en Rust.** Optimizado para ejecutar muchos agentes y mantener un flujo continuo de mensajes.
 
-Uso cotidiano: **44 MB** de memoria máxima del Framework con 10 agentes. Prueba de estrés: **100+ agentes en una sola computadora portátil**, estable con carga sostenida de mensajes.
+En el uso diario con 10 agentes, el consumo máximo de memoria de Facade Framework es de **44 MB**. En la prueba de estrés con **más de 100 agentes en una sola computadora portátil**, el framework se mantuvo estable bajo una carga sostenida de mensajes.
 
-Los agentes pueden operar a otros agentes igual que usted (Agent Use). Inicie agentes, envíe mensajes, lea pantallas, escriba en terminales y más. Por dentro, CLI como Claude Code y Codex se ejecutan en sus propios PTY, con los controles de agentes y terminales expuestos mediante MCP.
+Los agentes pueden controlar a otros agentes igual que usted (Agent Use). Por ejemplo, pueden iniciar agentes, enviar mensajes, leer el contenido de las pantallas y escribir en los terminales. Internamente, las CLI como Claude Code y Codex se ejecutan cada una en su propio PTY. Los controles para gestionar agentes y terminales están disponibles a través de MCP.
 
-Conecte sus máquinas en un solo clúster de agentes distribuido (Agent Mesh). Cada máquina ejecuta su propia instancia de Facade Framework, así que cualquier nodo puede administrar agentes en todo el clúster. El enrutamiento por varios saltos por SSH los conecta, sin un controlador central.
+Conecte sus máquinas en un solo clúster de agentes distribuido (Agent Mesh). Cada máquina ejecuta su propia instancia de Facade Framework, así que cualquier nodo puede administrar agentes en todo el clúster. Las máquinas se conectan mediante enrutamiento multisalto por SSH, sin un controlador central.
 
-👉 [Instalar y empezar](https://facadecode.com/es/docs/install/) · [Rendimiento](https://facadecode.com/es/docs/performance/)
+👉 [Instalación e inicio rápido](https://facadecode.com/es/docs/install/) · [Rendimiento](https://facadecode.com/es/docs/performance/)
 
 ## Facade Extension
 
-**Un panel de agentes minimalista para su IDE.** La Facade Extension añade el Agent Panel, donde puede lanzar agentes y abrir sus terminales junto a sus archivos. Funciona con Facade Framework, que se instala automáticamente con la extensión.
+**Un panel de agentes minimalista para su IDE.** Facade Extension añade el Agent Panel, desde el que puede iniciar agentes y abrir el terminal de cada uno junto a sus archivos. La extensión se basa en Facade Framework, que se instala automáticamente con ella.
 
 👉 Instálela desde [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) u [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Integración de aplicaciones
 
-**Diseñado para integrarse con las aplicaciones que ya usa.** Facade Framework ocupa unos **10 MB** de descarga y se integra fácilmente con cualquier aplicación compatible con MCP. Planifique en su aplicación de escritorio y ejecute el equipo localmente, manténgalo en un servidor y diríjalo desde su teléfono, o ejecútelo dentro de la computadora en la nube de Grok Bot.
+**Diseñado para integrarse con las aplicaciones que ya usa.** La descarga de Facade Framework tiene un tamaño aproximado de **10 MB**. El framework se integra fácilmente con cualquier aplicación compatible con MCP. Puede planificar el trabajo en su aplicación de escritorio y ejecutar el equipo de agentes en su máquina local, mantenerlo en ejecución en un servidor y dirigirlo desde su teléfono o ejecutarlo en la computadora en la nube de Grok Bot.
 
 👉 [Guía de integración](https://facadecode.com/es/docs/integrations/)
 
 ## Comentarios y contribuciones
 
-**Comparta sus comentarios.** Informe de errores y sugiera funcionalidades en [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
+**Comparta sus comentarios.** Reporte errores y sugiera funcionalidades en [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
 **Contribuya.** Ayude a mejorar el código, la documentación o las integraciones. Empiece con la [guía de contribución](../../../CONTRIBUTING.md).
 
@@ -82,4 +82,4 @@ Conecte sus máquinas en un solo clúster de agentes distribuido (Agent Mesh). C
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code es un producto independiente y no está afiliado, respaldado ni patrocinado por los proveedores de las herramientas de terceros mostradas. Todas las marcas comerciales y logotipos de terceros pertenecen a sus respectivos propietarios.</sub>
+<sub>Facade Code es un producto independiente. No está afiliado a los proveedores de las herramientas de terceros que se muestran aquí ni cuenta con su respaldo o patrocinio. Todas las marcas comerciales y todos los logotipos de terceros pertenecen a sus respectivos propietarios.</sub>

@@ -4,11 +4,11 @@
 
 # Facade Code
 
-**Um framework de colaboração entre agentes de alto desempenho com um painel de agentes minimalista para IDEs.**
+**Um framework de alto desempenho para colaboração entre agentes, com um painel de agentes minimalista para IDEs.**
 
 [![Website](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/pt-br/)
 [![Instalações no VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX downloads](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
+[![Downloads no Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · **Português (Brasil)** · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
@@ -18,25 +18,25 @@
 
 ## Facade Framework
 
-**Um framework de colaboração entre agentes de alto desempenho, criado em Rust.** Otimizado para executar muitos agentes e manter as mensagens fluindo.
+**Um framework de alto desempenho para colaboração entre agentes, feito em Rust.** Otimizado para executar muitos agentes e manter as mensagens fluindo.
 
-Uso diário: **44 MB** de pico de memória do Framework com 10 agentes. Teste de estresse: **100+ agentes em um único laptop**, estável sob carga sustentada de mensagens.
+No uso diário com 10 agentes, o pico de uso de memória do Facade Framework é de **44 MB**. No teste de estresse com **mais de 100 agentes em um único notebook**, o framework se manteve estável sob carga contínua de mensagens.
 
-Os agentes podem operar outros agentes exatamente como você (Agent Use). Iniciar agentes, enviar mensagens, ler telas, digitar em terminais e muito mais. Por baixo, CLIs como Claude Code e Codex rodam em seus próprios PTYs, com controles de agentes e terminais expostos via MCP.
+Os agentes podem controlar outros agentes da mesma forma que você (Agent Use). Por exemplo, podem iniciar agentes, enviar mensagens, ler o conteúdo das telas e digitar nos terminais. Internamente, CLIs como Claude Code e Codex rodam cada uma em seu próprio PTY. O MCP dá acesso aos controles dos agentes e dos terminais.
 
-Conecte suas máquinas em um único cluster de agentes distribuído (Agent Mesh). Cada máquina executa seu próprio Facade Framework, então qualquer nó pode gerenciar agentes em todo o cluster. O roteamento multi-hop via SSH conecta tudo, sem controlador central.
+Conecte suas máquinas em um único cluster de agentes distribuído (Agent Mesh). Cada máquina executa seu próprio Facade Framework, então qualquer nó pode gerenciar agentes em todo o cluster. As máquinas se conectam por roteamento multi-hop via SSH, sem controlador central.
 
-👉 [Instalar e início rápido](https://facadecode.com/pt-br/docs/install/) · [Desempenho](https://facadecode.com/pt-br/docs/performance/)
+👉 [Instalação e início rápido](https://facadecode.com/pt-br/docs/install/) · [Desempenho](https://facadecode.com/pt-br/docs/performance/)
 
 ## Facade Extension
 
-**Um painel de agentes minimalista para a sua IDE.** A Facade Extension adiciona o Agent Panel, onde você pode lançar agentes e abrir seus terminais ao lado dos seus arquivos. Tudo com o Facade Framework, que é instalado automaticamente com a extensão.
+**Um painel de agentes minimalista para a sua IDE.** A Facade Extension adiciona o Agent Panel, onde você pode iniciar agentes e abrir os terminais deles ao lado dos seus arquivos. A extensão funciona com base no Facade Framework, que é instalado automaticamente junto com ela.
 
 👉 Instale do [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou do [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Integração com aplicativos
 
-**Criado para se integrar com os aplicativos que você já usa.** O Facade Framework tem cerca de **10 MB** para baixar e é fácil de integrar a qualquer aplicativo com suporte a MCP. Planeje no seu aplicativo desktop e execute o time localmente, mantenha-o em um servidor e direcione-o pelo celular, ou execute-o dentro do computador na nuvem do Grok Bot.
+**Feito para se integrar aos aplicativos que você já usa.** O download do Facade Framework tem cerca de **10 MB**. O framework se integra facilmente a qualquer aplicativo com suporte a MCP. Você pode planejar o trabalho no aplicativo para desktop e executar a equipe de agentes localmente, mantê-la em execução em um servidor e comandá-la pelo celular ou executá-la no computador em nuvem do Grok Bot.
 
 👉 [Guia de integração](https://facadecode.com/pt-br/docs/integrations/)
 
@@ -82,4 +82,4 @@ Conecte suas máquinas em um único cluster de agentes distribuído (Agent Mesh)
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>O Facade Code é um produto independente e não é afiliado, endossado ou patrocinado pelos provedores das ferramentas de terceiros exibidas. Todas as marcas registradas e logotipos de terceiros pertencem aos seus respectivos proprietários.</sub>
+<sub>O Facade Code é um produto independente. Não tem vínculo com os fornecedores das ferramentas de terceiros apresentadas nem recebe endosso ou patrocínio deles. Todas as marcas e todos os logotipos de terceiros pertencem aos respectivos proprietários.</sub>

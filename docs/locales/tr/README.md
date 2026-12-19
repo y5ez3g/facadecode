@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**IDE'ler için minimalist bir aracı paneline sahip, yüksek performanslı bir aracı iş birliği çerçevesi.**
+**Aracıların iş birliği yapmasını sağlayan, IDE'ler için minimalist bir aracı paneline sahip yüksek performanslı bir çerçeve.**
 
 [![Web Sitesi](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/tr/)
 [![VS Code Marketplace yükleme sayısı](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -14,35 +14,35 @@
 
 </div>
 
-![VS Code’daki Facade Code panelinde Lead ve Scout, ajan listesinin en üstüne sabitlenmiş. Sağda Claude Code terminali açık.](../../../docs/assets/readme/facade-code-hero.png)
+![VS Code’daki Facade Code panelinde Lead ve Scout aracı listesinde sabitlenmiş. Listenin yanında Claude Code terminali açık.](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 
-**Rust ile üretilmiş, yüksek performanslı bir aracı iş birliği çerçevesi.** Çok sayıda aracı çalıştırmak ve mesaj akışını sürdürmek için optimize edilmiştir.
+**Aracılar arasında iş birliği sağlamak için Rust ile geliştirilmiş yüksek performanslı bir çerçeve.** Çok sayıda aracıyı çalıştırmak ve mesaj akışını sürdürmek için optimize edilmiştir.
 
-Günlük kullanım: 10 aracıyla **44 MB** tepe Framework belleği. Stres testi: **tek bir dizüstü bilgisayarda 100+ aracı**, sürekli mesajlaşma yükü altında kararlı.
+Günlük kullanım: 10 aracıyla Framework'ün en yüksek bellek kullanımı **44 MB**. Stres testi: **tek bir dizüstü bilgisayarda 100+ aracı**, sürekli mesajlaşma yükü altında kararlı çalışır.
 
-Aracılar diğer aracıları tıpkı sizin gibi çalıştırabilir (Agent Use). Aracıları başlatın, mesajlar gönderin, ekranları okuyun, terminallere metin yazın ve daha fazlasını yapın. Arka planda Claude Code ve Codex gibi CLI'lar kendi PTY'lerinde çalışır; aracı ve terminal denetimleri MCP aracılığıyla açılır.
+Aracılar diğer aracıları tıpkı sizin gibi kullanabilir (Agent Use): aracı başlatabilir, mesaj gönderebilir, ekranları okuyabilir, terminallere yazabilir ve daha fazlasını yapabilirler. Arka planda Claude Code ve Codex gibi CLI'lar kendi PTY'lerinde çalışır; aracı ve terminal denetimleri MCP üzerinden sunulur.
 
-Makinelerinizi tek bir dağıtık aracı kümesinde birleştirin (Agent Mesh). Her makine kendi Facade Framework'ünü çalıştırır; böylece her düğüm küme genelinde aracıları yönetebilir. SSH üzerinden çok atlamalı yönlendirme onları bağlar; merkezi denetleyici yoktur.
+Makinelerinizi tek bir dağıtık aracı kümesinde birleştirin (Agent Mesh). Her makine kendi Facade Framework örneğini çalıştırır. Böylece her düğüm küme genelindeki aracıları yönetebilir. Makineler SSH üzerinden çok atlamalı yönlendirmeyle birbirine bağlanır. Merkezi bir denetleyici yoktur.
 
 👉 [Yükleme ve Hızlı Başlangıç](https://facadecode.com/tr/docs/install/) · [Performans](https://facadecode.com/tr/docs/performance/)
 
 ## Facade Extension
 
-**IDE'niz için minimalist bir aracı paneli.** Facade Extension, Agent Panel'i ekler; burada aracıları başlatabilir ve terminallerini dosyalarınızın yanında açabilirsiniz. Uzantıyla birlikte otomatik olarak yüklenen Facade Framework tarafından desteklenir.
+**IDE'niz için minimalist bir aracı paneli.** Facade Extension, Agent Panel'i ekler; burada aracıları başlatabilir ve terminallerini dosyalarınızın yanında açabilirsiniz. Uzantı, kendisiyle birlikte otomatik olarak yüklenen Facade Framework üzerinde çalışır.
 
 👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) veya [Open VSX](https://open-vsx.org/extension/facade/facadecode) üzerinden yükleyin.
 
 ## Uygulama Entegrasyonu
 
-**Zaten kullandığınız uygulamalarla entegre olacak şekilde üretildi.** Facade Framework'ün indirilmesi yaklaşık **10 MB**'tır ve MCP'yi destekleyen her uygulamayla entegrasyonu kolaydır. Planınızı masaüstü uygulamanızda yapın ve ekibi yerelde çalıştırın, sunucuda tutun ve telefonunuzdan yönetin veya Grok Bot'un bulut bilgisayarında çalıştırın.
+**Zaten kullandığınız uygulamalarla entegre olacak şekilde tasarlandı.** Facade Framework'ün indirme boyutu yaklaşık **10 MB**. Facade Framework, MCP'yi destekleyen her uygulamayla kolayca entegre edilebilir. Planınızı masaüstü uygulamanızda yapıp ekibi yerelde çalıştırabilir, ekibi bir sunucuda tutup telefonunuzdan yönetebilir veya Grok Bot'un bulut bilgisayarında çalıştırabilirsiniz.
 
 👉 [Entegrasyon Kılavuzu](https://facadecode.com/tr/docs/integrations/)
 
 ## Geri Bildirim ve Katkılar
 
-**Geri bildiriminizi paylaşın.** Hataları bildirin ve özellikler önerin: [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
+**Geri bildiriminizi paylaşın.** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) üzerinden hataları bildirin ve özellik önerilerinde bulunun.
 
 **Katkıda bulunun.** Kodu, belgeleri veya entegrasyonları iyileştirmeye yardım edin. [Katkıda bulunma kılavuzu](../../../CONTRIBUTING.md) ile başlayın.
 
@@ -75,11 +75,11 @@ Makinelerinizi tek bir dağıtık aracı kümesinde birleştirin (Agent Mesh). H
 </p>
 
 <p>
-<strong>Test Edilen MCP uygulamaları:</strong>
+<strong>Test Edilen MCP Uygulamaları:</strong>
 <a href="https://claude.ai/download"><img src="../../../extension/media/agents/claude.svg" alt="" width="18" height="18">&nbsp;Claude&nbsp;Desktop</a> ·
 <a href="https://openai.com/codex/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/codex-dark.svg"><img src="../../../extension/media/agents/codex-light.svg" alt="" width="18" height="18"></picture>&nbsp;Codex&nbsp;Desktop</a> ·
 <a href="https://antigravity.google/"><img src="../../../extension/media/agents/antigravity.png" alt="" width="18" height="18">&nbsp;Antigravity</a> ·
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code bağımsız bir üründür; gösterilen üçüncü taraf araçların sağlayıcılarıyla bağlantılı değildir, onlar tarafından onaylanmamıştır, sponsor olunmamıştır veya desteklenmemektedir. Tüm üçüncü taraf ticari markaları ve logoları ilgili sahiplerine aittir.</sub>
+<sub>Facade Code bağımsız bir üründür. Burada gösterilen üçüncü taraf araçların sağlayıcılarıyla bağlantısı yoktur ve bu sağlayıcılardan onay veya sponsorluk almamıştır. Üçüncü tarafların tüm ticari markaları ve logoları ilgili sahiplerine aittir.</sub>
