@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Un framework de collaboration entre agents haute performance, avec un panneau d’agents minimaliste pour les IDE.**
+**Un framework haute performance pour la collaboration entre agents, avec un panneau d’agents minimaliste pour les IDE.**
 
 [![Site web](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/fr/)
 [![Installations sur VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -18,25 +18,25 @@
 
 ## Facade Framework
 
-**Un framework de collaboration entre agents haute performance, développé en Rust.** Optimisé pour exécuter de nombreux agents et assurer la circulation des messages.
+**Un framework haute performance pour la collaboration entre agents, écrit en Rust.** Optimisé pour faire tourner de nombreux agents et faire circuler les messages sans accroc.
 
-Usage quotidien : **44 MB** de mémoire Framework au pic avec 10 agents. Test de charge : **100+ agents sur un seul ordinateur portable**, stable sous une charge de messagerie soutenue.
+Au quotidien : pic mémoire de **44 Mo** pour Framework avec 10 agents. Test de charge : **plus de 100 agents sur un seul ordinateur portable**, stable sous une charge de messages soutenue.
 
-Les agents peuvent piloter d’autres agents exactement comme vous le faites (Agent Use). Démarrez des agents, envoyez des messages, lisez les écrans, saisissez du texte dans des terminaux, et ainsi de suite. Sous le capot, des CLI comme Claude Code et Codex s’exécutent dans leurs propres PTY, avec les commandes d’agents et de terminaux exposées via MCP.
+Les agents peuvent piloter d’autres agents, exactement comme vous (Agent Use) : démarrer des agents, envoyer des messages, lire les écrans, saisir du texte dans les terminaux, et plus encore. Sous le capot, les CLI comme Claude Code et Codex s’exécutent chacune dans son propre PTY, et les commandes des agents et des terminaux sont exposées via MCP.
 
-Connectez vos machines en un cluster d’agents distribué (Agent Mesh). Chaque machine exécute sa propre instance de Facade Framework, donc n’importe quel nœud peut gérer les agents dans tout le cluster. Le routage à sauts multiples via SSH les relie, sans contrôleur central.
+Reliez vos machines en un seul cluster d’agents distribué (Agent Mesh). Chaque machine exécute sa propre instance de Facade Framework, si bien que n’importe quel nœud peut gérer les agents de tout le cluster. Les machines sont reliées par un routage multi-sauts via SSH, sans contrôleur central.
 
 👉 [Installation et démarrage rapide](https://facadecode.com/fr/docs/install/) · [Performances](https://facadecode.com/fr/docs/performance/)
 
 ## Facade Extension
 
-**Un panneau d’agents minimaliste pour votre IDE.** Facade Extension ajoute Agent Panel, où vous pouvez lancer des agents et ouvrir leurs terminaux à côté de vos fichiers. Il repose sur Facade Framework, installé automatiquement avec l’extension.
+**Un panneau d’agents minimaliste pour votre IDE.** Facade Extension ajoute l’Agent Panel, où vous pouvez lancer des agents et ouvrir leurs terminaux à côté de vos fichiers. Elle repose sur Facade Framework, installé automatiquement avec l’extension.
 
 👉 Installez-la depuis le [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Intégration aux applications
 
-**Conçu pour s’intégrer aux applications que vous utilisez déjà.** Facade Framework pèse environ **10 MB** à télécharger et s’intègre facilement à toute application compatible avec MCP. Planifiez dans votre application de bureau et exécutez l’équipe en local, gardez-le sur un serveur et pilotez-le depuis votre téléphone, ou exécutez-le dans l’ordinateur cloud de Grok Bot.
+**Conçu pour s’intégrer aux applications que vous utilisez déjà.** Facade Framework pèse environ **10 Mo** à télécharger et s’intègre facilement à toute application compatible avec MCP. Planifiez dans votre application de bureau et faites tourner l’équipe en local, hébergez-la sur un serveur et pilotez-la depuis votre téléphone, ou faites-la tourner dans l’ordinateur cloud de Grok Bot.
 
 👉 [Guide d’intégration](https://facadecode.com/fr/docs/integrations/)
 

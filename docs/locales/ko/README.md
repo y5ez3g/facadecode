@@ -20,31 +20,31 @@
 
 **Rust로 구축한 고성능 에이전트 협업 프레임워크입니다.** 많은 에이전트를 실행하고 메시지를 원활하게 전달하도록 최적화했습니다.
 
-일상적 사용: 에이전트 10개 기준 Framework 피크 메모리 **44 MB**. 스트레스 테스트: **노트북 한 대에서 에이전트 100개 이상**, 지속적인 메시징 부하에서도 안정적입니다.
+일상 사용: 에이전트 10개 기준 Framework 피크 메모리 **44 MB**. 스트레스 테스트: **노트북 한 대에서 에이전트 100개 이상**, 메시지 부하가 계속되는 상황에서도 안정적으로 동작합니다.
 
-에이전트는 사용자와 마찬가지로 다른 에이전트를 조작할 수 있습니다(Agent Use). 에이전트를 시작하고, 메시지를 보내고, 화면을 읽고, 터미널에 입력하는 등 다양한 작업을 수행합니다. 내부적으로 Claude Code, Codex 같은 CLI는 각자 PTY에서 실행되며, 에이전트와 터미널 컨트롤은 MCP를 통해 노출됩니다.
+에이전트는 사용자처럼 다른 에이전트를 조작할 수 있습니다(Agent Use). 에이전트 시작, 메시지 전송, 화면 읽기, 터미널 입력 등 다양한 작업을 할 수 있습니다. 내부적으로 Claude Code, Codex 같은 CLI는 각자의 PTY에서 실행되며, 에이전트와 터미널 제어 기능은 MCP로 제공됩니다.
 
-머신을 하나의 분산 에이전트 클러스터로 연결하세요(Agent Mesh). 각 머신은 자체 Facade Framework를 실행하므로 어떤 노드든 클러스터 전반의 에이전트를 관리할 수 있습니다. SSH 다중 홉 라우팅이 연결하며 중앙 컨트롤러는 없습니다.
+여러 머신을 하나의 분산 에이전트 클러스터로 연결하세요(Agent Mesh). 각 머신이 자체 Facade Framework를 실행하므로 어느 노드에서든 클러스터 전체의 에이전트를 관리할 수 있습니다. 머신끼리는 SSH 멀티홉 라우팅으로 연결되며, 중앙 컨트롤러가 필요 없습니다.
 
 👉 [설치 및 빠른 시작](https://facadecode.com/ko/docs/install/) · [성능](https://facadecode.com/ko/docs/performance/)
 
 ## Facade Extension
 
-**IDE용 미니멀 에이전트 패널입니다.** Facade Extension은 Agent Panel을 추가합니다. 파일 옆에서 에이전트를 실행하고 터미널을 열 수 있습니다. 확장과 함께 자동으로 설치되는 Facade Framework가 지원합니다.
+**IDE용 미니멀 에이전트 패널입니다.** Facade Extension은 Agent Panel을 추가합니다. 여기서 에이전트를 시작하고 파일 옆에 터미널을 열 수 있습니다. 확장과 함께 자동으로 설치되는 Facade Framework를 기반으로 동작합니다.
 
 👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)나 [Open VSX](https://open-vsx.org/extension/facade/facadecode)에서 설치하세요.
 
 ## 앱 통합
 
-**이미 사용하는 앱과 통합하도록 설계되었습니다.** Facade Framework 다운로드 크기는 약 **10 MB**이며 MCP를 지원하는 어떤 앱과도 쉽게 통합할 수 있습니다. 데스크톱 앱에서 계획을 세우고 로컬에서 팀을 실행하거나, 서버에 팀을 두고 휴대폰으로 지휘하거나, Grok Bot 클라우드 컴퓨터 안에서 실행하세요.
+**이미 사용하는 앱과 통합되도록 설계되었습니다.** Facade Framework는 다운로드 크기가 약 **10 MB**이고, MCP를 지원하는 앱이라면 어디든 쉽게 통합할 수 있습니다. 데스크톱 앱에서 계획을 세우고 로컬에서 팀을 실행하거나, 서버에 팀을 두고 휴대폰으로 지휘하거나, Grok Bot의 클라우드 컴퓨터 안에서 실행할 수 있습니다.
 
 👉 [통합 가이드](https://facadecode.com/ko/docs/integrations/)
 
 ## 피드백 및 기여
 
-**피드백을 공유하세요.** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues)에 버그를 신고하고 기능을 제안하세요.
+**피드백을 보내 주세요.** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues)에서 버그를 신고하고 기능을 제안할 수 있습니다.
 
-**기여하세요.** 코드, 문서, 통합 개선에 도움을 주세요. [기여 가이드](../../../CONTRIBUTING.md)부터 시작하세요.
+**기여하기.** 코드, 문서, 통합 기능 개선에 참여해 주세요. 먼저 [기여 가이드](../../../CONTRIBUTING.md)를 읽어 보세요.
 
 ## 호환성
 

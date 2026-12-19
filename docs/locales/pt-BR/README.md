@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Um framework de colaboração entre agentes de alto desempenho com um painel de agentes minimalista para IDEs.**
+**Um framework de alto desempenho para colaboração entre agentes, com um painel de agentes minimalista para IDEs.**
 
 [![Website](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/pt-br/)
 [![Instalações no VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -18,25 +18,25 @@
 
 ## Facade Framework
 
-**Um framework de colaboração entre agentes de alto desempenho, criado em Rust.** Otimizado para executar muitos agentes e manter as mensagens fluindo.
+**Um framework de alto desempenho para colaboração entre agentes, feito em Rust.** Otimizado para executar muitos agentes e manter as mensagens fluindo.
 
-Uso diário: **44 MB** de pico de memória do Framework com 10 agentes. Teste de estresse: **100+ agentes em um único laptop**, estável sob carga sustentada de mensagens.
+Uso diário: **44 MB** de pico de memória do Framework com 10 agentes. Teste de estresse: **mais de 100 agentes em um único notebook**, estável sob carga contínua de mensagens.
 
-Os agentes podem operar outros agentes exatamente como você (Agent Use). Iniciar agentes, enviar mensagens, ler telas, digitar em terminais e muito mais. Por baixo, CLIs como Claude Code e Codex rodam em seus próprios PTYs, com controles de agentes e terminais expostos via MCP.
+Os agentes podem operar outros agentes exatamente como você (Agent Use): iniciar agentes, enviar mensagens, ler telas, digitar em terminais e muito mais. Por baixo dos panos, CLIs como Claude Code e Codex rodam cada uma em seu próprio PTY, com os controles de agentes e terminais expostos via MCP.
 
-Conecte suas máquinas em um único cluster de agentes distribuído (Agent Mesh). Cada máquina executa seu próprio Facade Framework, então qualquer nó pode gerenciar agentes em todo o cluster. O roteamento multi-hop via SSH conecta tudo, sem controlador central.
+Conecte suas máquinas em um único cluster de agentes distribuído (Agent Mesh). Cada máquina executa seu próprio Facade Framework, então qualquer nó pode gerenciar agentes em todo o cluster. As máquinas se conectam por roteamento multi-hop via SSH, sem controlador central.
 
 👉 [Instalar e início rápido](https://facadecode.com/pt-br/docs/install/) · [Desempenho](https://facadecode.com/pt-br/docs/performance/)
 
 ## Facade Extension
 
-**Um painel de agentes minimalista para a sua IDE.** A Facade Extension adiciona o Agent Panel, onde você pode lançar agentes e abrir seus terminais ao lado dos seus arquivos. Tudo com o Facade Framework, que é instalado automaticamente com a extensão.
+**Um painel de agentes minimalista para a sua IDE.** A Facade Extension adiciona o Agent Panel, onde você pode iniciar agentes e abrir os terminais deles ao lado dos seus arquivos. Ela é movida pelo Facade Framework, que é instalado automaticamente com a extensão.
 
 👉 Instale do [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) ou do [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Integração com aplicativos
 
-**Criado para se integrar com os aplicativos que você já usa.** O Facade Framework tem cerca de **10 MB** para baixar e é fácil de integrar a qualquer aplicativo com suporte a MCP. Planeje no seu aplicativo desktop e execute o time localmente, mantenha-o em um servidor e direcione-o pelo celular, ou execute-o dentro do computador na nuvem do Grok Bot.
+**Feito para se integrar aos aplicativos que você já usa.** O download do Facade Framework tem cerca de **10 MB**, e ele é fácil de integrar a qualquer aplicativo com suporte a MCP. Planeje no seu aplicativo desktop e rode o time localmente, deixe-o em um servidor e comande-o pelo celular, ou rode-o dentro do computador na nuvem do Grok Bot.
 
 👉 [Guia de integração](https://facadecode.com/pt-br/docs/integrations/)
 

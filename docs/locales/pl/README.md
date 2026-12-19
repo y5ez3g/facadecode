@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Wydajny framework współpracy agentów z minimalistycznym panelem agentów dla IDE.**
+**Wysokowydajny framework do współpracy agentów z minimalistycznym panelem agentów dla IDE.**
 
 [![Witryna](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/pl/)
 [![Instalacje z VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -18,25 +18,25 @@
 
 ## Facade Framework
 
-**Wydajny framework współpracy agentów, zbudowany w Rust.** Zoptymalizowany pod uruchamianie wielu agentów i sprawny przepływ wiadomości.
+**Wysokowydajny framework do współpracy agentów, napisany w Rust.** Zoptymalizowany pod kątem uruchamiania wielu agentów i płynnego przepływu wiadomości.
 
-Codzienne użycie: szczytowe zużycie pamięci frameworka **44 MB** przy 10 agentach. Test obciążeniowy: **100+ agentów na jednym laptopie**, stabilne przy długotrwałym obciążeniu wiadomościami.
+Na co dzień: szczytowe zużycie pamięci przez Framework to **44 MB** przy 10 agentach. Test obciążeniowy: **ponad 100 agentów na jednym laptopie**, stabilna praca przy długotrwałym obciążeniu wiadomościami.
 
-Agenci mogą obsługiwać innych agentów tak jak ty (Agent Use). Uruchamiaj agentów, wysyłaj wiadomości, odczytuj ekrany, wpisuj tekst do terminali i nie tylko. Pod maską CLI, takie jak Claude Code i Codex, działają we własnych PTY, a sterowanie agentami i terminalami jest wystawione przez MCP.
+Agenci mogą obsługiwać innych agentów tak samo jak ty (Agent Use): uruchamiać agentów, wysyłać wiadomości, odczytywać ekrany, wpisywać tekst w terminalach i nie tylko. Pod maską CLI, takie jak Claude Code i Codex, działają we własnych PTY, a sterowanie agentami i terminalami jest udostępniane przez MCP.
 
-Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda maszyna uruchamia własny Facade Framework, więc każdy węzeł może zarządzać agentami w całym klastrze. Routing wielohopowy przez SSH łączy je, bez centralnego kontrolera.
+Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda maszyna uruchamia własny Facade Framework, więc każdy węzeł może zarządzać agentami w całym klastrze. Maszyny łączą się przez SSH z routingiem wieloskokowym (multi-hop), bez centralnego kontrolera.
 
 👉 [Instalacja i szybki start](https://facadecode.com/pl/docs/install/) · [Wydajność](https://facadecode.com/pl/docs/performance/)
 
 ## Facade Extension
 
-**Minimalistyczny panel agentów dla twojego IDE.** Facade Extension dodaje Agent Panel, w którym możesz uruchamiać agentów i otwierać ich terminale obok swoich plików. Jest napędzane przez Facade Framework, który jest instalowany automatycznie wraz z rozszerzeniem.
+**Minimalistyczny panel agentów dla twojego IDE.** Facade Extension dodaje Agent Panel, w którym możesz uruchamiać agentów i otwierać ich terminale obok swoich plików. Rozszerzenie działa w oparciu o Facade Framework, instalowany automatycznie razem z nim.
 
 👉 Zainstaluj z [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) lub [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Integracja z aplikacjami
 
-**Zbudowane tak, aby integrować się z aplikacjami, których już używasz.** Facade Framework ma około **10 MB** pobierania i łatwo integruje się z każdą aplikacją obsługującą MCP. Planuj w aplikacji desktopowej i uruchamiaj zespół lokalnie, trzymaj go na serwerze i kieruj nim z telefonu albo uruchom go wewnątrz maszyny w chmurze Grok Bot.
+**Stworzone do integracji z aplikacjami, których już używasz.** Facade Framework to około **10 MB** do pobrania i łatwo integruje się z każdą aplikacją obsługującą MCP. Planuj w aplikacji desktopowej i uruchamiaj zespół lokalnie, trzymaj go na serwerze i kieruj nim z telefonu albo uruchom go w komputerze w chmurze Grok Bot.
 
 👉 [Przewodnik integracji](https://facadecode.com/pl/docs/integrations/)
 
@@ -44,7 +44,7 @@ Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda
 
 **Podziel się opinią.** Zgłaszaj błędy i proponuj funkcje w [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Wnieś wkład.** Pomóż poprawić kod, dokumentację lub integracje. Zacznij od [przewodnika wnoszenia wkładu](../../../CONTRIBUTING.md).
+**Wnieś wkład.** Pomóż ulepszyć kod, dokumentację lub integracje. Zacznij od [przewodnika dla współtwórców](../../../CONTRIBUTING.md).
 
 ## Zgodność
 
@@ -82,4 +82,4 @@ Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code jest niezależnym produktem i nie jest powiązany, wspierany ani sponsorowany przez dostawców prezentowanych narzędzi innych firm. Wszystkie znaki towarowe i logo innych firm należą do ich odpowiednich właścicieli.</sub>
+<sub>Facade Code jest niezależnym produktem i nie jest powiązany z dostawcami prezentowanych narzędzi innych firm ani przez nich wspierany czy sponsorowany. Wszystkie znaki towarowe i logo innych firm należą do ich odpowiednich właścicieli.</sub>

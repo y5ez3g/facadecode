@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**專為 IDE 打造的高效能 agent 協作框架，配備極簡的 agent 面板。**
+**高效能 agent 協作框架，搭配專為 IDE 打造的極簡 agent 面板。**
 
 [![官網](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/zh-tw/)
 [![VS Code Marketplace 安裝次數](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -22,7 +22,7 @@
 
 日常使用：執行 10 個 agent 時，Framework 記憶體峰值為 **44 MB**。壓力測試：**單台筆電執行 100 多個 agent**，在持續訊息負載下依然穩定。
 
-Agent 可以像你一樣操作其他 agent（Agent Use）：啟動 agent、傳送訊息、讀取畫面、在終端機中輸入文字等。在底層，Claude Code、Codex 等 CLI 會在各自的 PTY 中執行，並透過 MCP 開放 agent 與終端機的控制功能。
+Agent 可以像你一樣操作其他 agent（Agent Use）：啟動 agent、傳送訊息、讀取畫面、在終端機中輸入文字等。在底層，Claude Code、Codex 等 CLI 會在各自的 PTY 中執行，並透過 MCP 提供 agent 與終端機的控制功能。
 
 將多台機器串連成一個分散式 agent 叢集（Agent Mesh）。每台機器各自執行 Facade Framework，因此任何節點都能管理整個叢集裡的 agent。各機器透過 SSH 以多跳路由互連，不需要中央控制器。
 
@@ -36,13 +36,13 @@ Agent 可以像你一樣操作其他 agent（Agent Use）：啟動 agent、傳�
 
 ## 應用程式整合
 
-**專為整合你現有的應用程式而打造。** Facade Framework 下載大小約 **10 MB**，可輕鬆整合到任何支援 MCP 的應用程式。在桌面應用程式中規劃並在本機執行團隊、讓團隊持續在伺服器上運作並從手機指揮，或在 Grok Bot 的雲端電腦裡執行。
+**專為與你常用的應用程式整合而打造。** Facade Framework 下載大小約 **10 MB**，可輕鬆整合到任何支援 MCP 的應用程式。你可以在桌面應用程式中規劃、讓團隊在本機執行；也可以讓團隊持續在伺服器上運作，從手機指揮；或在 Grok Bot 的雲端電腦裡執行。
 
 👉 [整合指南](https://facadecode.com/zh-tw/docs/integrations/)
 
 ## 意見回饋與貢獻
 
-**提供意見回饋。** 在 [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) 回報錯誤或建議功能。
+**提供意見回饋。** 在 [GitHub Issues](https://github.com/y5ez3g/facadecode/issues) 回報錯誤或提出功能建議。
 
 **參與貢獻。** 協助改善程式碼、文件或整合功能。請先閱讀[貢獻指南](../../../CONTRIBUTING.md)。
 

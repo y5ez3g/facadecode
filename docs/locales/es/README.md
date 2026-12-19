@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Un marco de colaboración entre agentes de alto rendimiento con un panel de agentes minimalista para IDE.**
+**Un framework de alto rendimiento para la colaboración entre agentes, con un panel de agentes minimalista para IDE.**
 
 [![Sitio web](https://img.shields.io/badge/Sitio%20web-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/es/)
 [![Instalaciones en VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -18,31 +18,31 @@
 
 ## Facade Framework
 
-**Un marco de colaboración entre agentes de alto rendimiento, creado en Rust.** Optimizado para ejecutar muchos agentes y mantener el flujo de mensajes.
+**Un framework de alto rendimiento para la colaboración entre agentes, escrito en Rust.** Optimizado para ejecutar muchos agentes y mantener los mensajes fluyendo sin interrupciones.
 
-Uso cotidiano: **44 MB** de memoria máxima del Framework con 10 agentes. Prueba de estrés: **100+ agentes en una sola computadora portátil**, estable con carga sostenida de mensajes.
+En el día a día: **44 MB** de memoria máxima de Framework con 10 agentes. Prueba de estrés: **más de 100 agentes en una sola computadora portátil**, estable bajo una carga sostenida de mensajes.
 
-Los agentes pueden operar a otros agentes igual que usted (Agent Use). Inicie agentes, envíe mensajes, lea pantallas, escriba en terminales y más. Por dentro, CLI como Claude Code y Codex se ejecutan en sus propios PTY, con los controles de agentes y terminales expuestos mediante MCP.
+Los agentes pueden operar a otros agentes igual que usted (Agent Use): iniciar agentes, enviar mensajes, leer pantallas, escribir en terminales y mucho más. Internamente, las CLI como Claude Code y Codex se ejecutan cada una en su propio PTY, y los controles de agentes y terminales se exponen mediante MCP.
 
-Conecte sus máquinas en un solo clúster de agentes distribuido (Agent Mesh). Cada máquina ejecuta su propia instancia de Facade Framework, así que cualquier nodo puede administrar agentes en todo el clúster. El enrutamiento por varios saltos por SSH los conecta, sin un controlador central.
+Conecte sus máquinas en un solo clúster de agentes distribuido (Agent Mesh). Cada máquina ejecuta su propia instancia de Facade Framework, así que cualquier nodo puede administrar agentes en todo el clúster. Las máquinas se conectan mediante enrutamiento multisalto por SSH, sin un controlador central.
 
 👉 [Instalar y empezar](https://facadecode.com/es/docs/install/) · [Rendimiento](https://facadecode.com/es/docs/performance/)
 
 ## Facade Extension
 
-**Un panel de agentes minimalista para su IDE.** La Facade Extension añade el Agent Panel, donde puede lanzar agentes y abrir sus terminales junto a sus archivos. Funciona con Facade Framework, que se instala automáticamente con la extensión.
+**Un panel de agentes minimalista para su IDE.** La Facade Extension añade el Agent Panel, donde puede lanzar agentes y abrir sus terminales junto a sus archivos. Se basa en Facade Framework, que se instala automáticamente con la extensión.
 
 👉 Instálela desde [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) u [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Integración de aplicaciones
 
-**Diseñado para integrarse con las aplicaciones que ya usa.** Facade Framework ocupa unos **10 MB** de descarga y se integra fácilmente con cualquier aplicación compatible con MCP. Planifique en su aplicación de escritorio y ejecute el equipo localmente, manténgalo en un servidor y diríjalo desde su teléfono, o ejecútelo dentro de la computadora en la nube de Grok Bot.
+**Diseñado para integrarse con las aplicaciones que ya usa.** Facade Framework ocupa unos **10 MB** de descarga y se integra fácilmente con cualquier aplicación compatible con MCP. Planifique en su aplicación de escritorio y ejecute el equipo localmente, déjelo funcionando en un servidor y diríjalo desde su teléfono, o ejecútelo dentro de la computadora en la nube de Grok Bot.
 
 👉 [Guía de integración](https://facadecode.com/es/docs/integrations/)
 
 ## Comentarios y contribuciones
 
-**Comparta sus comentarios.** Informe de errores y sugiera funcionalidades en [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
+**Comparta sus comentarios.** Reporte errores y sugiera funcionalidades en [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
 **Contribuya.** Ayude a mejorar el código, la documentación o las integraciones. Empiece con la [guía de contribución](../../../CONTRIBUTING.md).
 

@@ -20,23 +20,23 @@
 
 **Framework cộng tác đa agent hiệu năng cao, được xây dựng bằng Rust.** Được tối ưu để chạy nhiều agent và giữ tin nhắn lưu thông liên tục.
 
-Sử dụng hằng ngày: bộ nhớ Framework đỉnh điểm **44 MB** với 10 agent. Kiểm thử áp lực: **100+ agent trên một laptop duy nhất**, ổn định khi chịu tải nhắn tin liên tục.
+Sử dụng hằng ngày: bộ nhớ đỉnh của Framework là **44 MB** với 10 agent. Kiểm thử áp lực: **100+ agent trên một laptop**, vẫn ổn định khi tải tin nhắn kéo dài liên tục.
 
-Agent có thể thao tác với agent khác hệt như bạn (Agent Use). Khởi chạy agent, gửi tin nhắn, đọc màn hình, nhập vào terminal, và hơn thế nữa. Bên dưới lớp vỏ, các CLI như Claude Code và Codex chạy trong PTY riêng của chúng, với các điều khiển agent và terminal được cung cấp qua MCP.
+Agent có thể thao tác với agent khác hệt như bạn (Agent Use): khởi chạy agent, gửi tin nhắn, đọc màn hình, nhập vào terminal và nhiều hơn nữa. Bên dưới, các CLI như Claude Code và Codex chạy trong PTY riêng, còn các điều khiển agent và terminal được cung cấp qua MCP.
 
-Kết nối các máy của bạn thành một cụm agent phân tán duy nhất (Agent Mesh). Mỗi máy chạy Facade Framework riêng, nên mọi nút đều có thể quản lý agent trên toàn cụm. Định tuyến nhiều chặng qua SSH kết nối chúng, không có bộ điều khiển trung tâm.
+Kết nối các máy của bạn thành một cụm agent phân tán duy nhất (Agent Mesh). Mỗi máy chạy Facade Framework riêng, nên mọi nút đều có thể quản lý agent trên toàn cụm. Các máy kết nối với nhau qua SSH bằng định tuyến nhiều chặng, không cần bộ điều khiển trung tâm.
 
 👉 [Cài đặt & Hướng dẫn nhanh](https://facadecode.com/vi/docs/install/) · [Hiệu năng](https://facadecode.com/vi/docs/performance/)
 
 ## Facade Extension
 
-**Agent Panel tối giản cho IDE của bạn.** Facade Extension thêm Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của chúng ngay bên cạnh các tệp của mình. Nó được phát triển trên Facade Framework, được cài đặt tự động cùng tiện ích mở rộng.
+**Agent Panel tối giản cho IDE của bạn.** Facade Extension thêm Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của chúng ngay bên cạnh các tệp của mình. Tiện ích chạy trên nền Facade Framework, được cài đặt tự động cùng tiện ích mở rộng.
 
 👉 Cài đặt từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Tích hợp ứng dụng
 
-**Được xây dựng để tích hợp với các ứng dụng bạn đã dùng.** Facade Framework có dung lượng khoảng **10 MB** để tải xuống và dễ tích hợp với mọi ứng dụng hỗ trợ MCP. Hãy lập kế hoạch trong ứng dụng máy tính để bàn của bạn và chạy đội ngũ cục bộ, giữ nó trên máy chủ và chỉ đạo nó từ điện thoại, hoặc chạy nó bên trong máy tính đám mây của Grok Bot.
+**Được thiết kế để tích hợp với các ứng dụng bạn đang dùng.** Facade Framework có dung lượng tải xuống khoảng **10 MB** và dễ tích hợp với mọi ứng dụng hỗ trợ MCP. Bạn có thể lập kế hoạch trong ứng dụng máy tính và chạy đội ngũ ngay trên máy, để đội ngũ chạy trên máy chủ và điều khiển từ điện thoại, hoặc chạy nó bên trong máy tính đám mây của Grok Bot.
 
 👉 [Hướng dẫn tích hợp](https://facadecode.com/vi/docs/integrations/)
 
@@ -44,7 +44,7 @@ Kết nối các máy của bạn thành một cụm agent phân tán duy nhất
 
 **Chia sẻ phản hồi.** Hãy báo cáo lỗi và đề xuất tính năng trong [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Đóng góp.** Hãy giúp cải thiện mã nguồn, tài liệu hoặc tích hợp. Hãy bắt đầu với [hướng dẫn đóng góp](../../../CONTRIBUTING.md).
+**Đóng góp.** Hãy giúp cải thiện mã nguồn, tài liệu hoặc các tích hợp. Bắt đầu với [hướng dẫn đóng góp](../../../CONTRIBUTING.md).
 
 ## Tương thích
 
@@ -82,4 +82,4 @@ Kết nối các máy của bạn thành một cụm agent phân tán duy nhất
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code là một sản phẩm độc lập và không liên kết với, được xác nhận bởi, hoặc được tài trợ bởi các nhà cung cấp công cụ bên thứ ba được hiển thị. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>
+<sub>Facade Code là một sản phẩm độc lập, không liên kết với các nhà cung cấp công cụ bên thứ ba được hiển thị và cũng không được họ xác nhận hay tài trợ. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>
