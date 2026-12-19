@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**IDE'ler için modern bir aracı paneline sahip, yüksek performanslı bir aracı iş birliği çerçevesi.**
+**IDE'ler için minimalist bir aracı paneline sahip, yüksek performanslı bir aracı iş birliği çerçevesi.**
 
 [![Web Sitesi](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/tr/)
 [![VS Code Marketplace yükleme sayısı](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@ Makinelerinizi tek bir dağıtık aracı kümesinde birleştirin (Agent Mesh). H
 
 ## Facade Extension
 
-**IDE'niz için modern bir aracı paneli.** Facade Extension, Agent Panel'i ekler; burada aracıları başlatabilir ve terminallerini dosyalarınızın yanında açabilirsiniz. Uzantıyla birlikte otomatik olarak yüklenen Facade Framework tarafından desteklenir.
+**IDE'niz için minimalist bir aracı paneli.** Facade Extension, Agent Panel'i ekler; burada aracıları başlatabilir ve terminallerini dosyalarınızın yanında açabilirsiniz. Uzantıyla birlikte otomatik olarak yüklenen Facade Framework tarafından desteklenir.
 
 👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) veya [Open VSX](https://open-vsx.org/extension/facade/facadecode) üzerinden yükleyin.
 

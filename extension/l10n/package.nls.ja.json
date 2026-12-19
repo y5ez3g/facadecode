@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code: モダンなエージェントパネル",
+	"displayName": "Facade Code: ミニマルなエージェントパネル",
 	"description": "Claude Code、Codex などのコーディングエージェントを、ファイルと並べてターミナルで実行できます。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",

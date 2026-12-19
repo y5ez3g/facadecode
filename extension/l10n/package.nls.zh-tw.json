@@ -1,5 +1,5 @@
 {
-	"displayName": "Facade Code：你的現代化 Agent 面板",
+	"displayName": "Facade Code：你的極簡 Agent 面板",
 	"description": "在檔案旁的終端機中執行 Claude Code、Codex 及其他程式設計 Agent。",
 	"view.container": "Facade Code",
 	"command.category": "Facade Code",

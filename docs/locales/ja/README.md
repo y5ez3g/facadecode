@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**IDE 向けのモダンなエージェントパネルを備えた、高性能なエージェント連携フレームワークです。**
+**IDE 向けのミニマルなエージェントパネルを備えた、高性能なエージェント連携フレームワークです。**
 
 [![ウェブサイト](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/ja/)
 [![VS Code Marketplace のインストール数](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@
 
 ## Facade Extension
 
-**IDE 向けのモダンなエージェントパネルです。** Facade Extension は Agent Panel を追加し、ファイルの横でエージェントを起動したり、ターミナルを開いたりできます。基盤となる Facade Framework は拡張機能と一緒に自動でインストールされます。
+**IDE 向けのミニマルなエージェントパネルです。** Facade Extension は Agent Panel を追加し、ファイルの横でエージェントを起動したり、ターミナルを開いたりできます。基盤となる Facade Framework は拡張機能と一緒に自動でインストールされます。
 
 👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) または [Open VSX](https://open-vsx.org/extension/facade/facadecode) からインストールしてください。
 

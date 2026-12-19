@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Высокопроизводительный фреймворк совместной работы агентов с современной панелью агентов для IDE.**
+**Высокопроизводительный фреймворк совместной работы агентов с минималистичной панелью агентов для IDE.**
 
 [![Сайт](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/ru/)
 [![Установки из VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@
 
 ## Facade Extension
 
-**Современная панель агентов для вашей IDE.** Facade Extension добавляет Agent Panel, где вы можете запускать агентов и открывать их терминалы рядом с файлами. Работает на Facade Framework, который устанавливается автоматически вместе с расширением.
+**Минималистичная панель агентов для вашей IDE.** Facade Extension добавляет Agent Panel, где вы можете запускать агентов и открывать их терминалы рядом с файлами. Работает на Facade Framework, который устанавливается автоматически вместе с расширением.
 
 👉 Установите из [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) или [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 

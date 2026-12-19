@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Ein leistungsstarkes Framework zur Agentenkollaboration mit einem modernen Agenten-Panel für IDEs.**
+**Ein leistungsstarkes Framework zur Agentenkollaboration mit einem minimalistischen Agenten-Panel für IDEs.**
 
 [![Website](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/de/)
 [![Installationen im VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@ Verbinden Sie Ihre Rechner zu einem verteilten Agentencluster (Agent Mesh). Jede
 
 ## Facade Extension
 
-**Ein modernes Agenten-Panel für Ihre IDE.** Die Facade Extension fügt das Agent Panel hinzu, in dem Sie Agenten starten und ihre Terminals neben Ihren Dateien öffnen können. Sie wird von Facade Framework angetrieben, das mit der Erweiterung automatisch installiert wird.
+**Ein minimalistisches Agenten-Panel für Ihre IDE.** Die Facade Extension fügt das Agent Panel hinzu, in dem Sie Agenten starten und ihre Terminals neben Ihren Dateien öffnen können. Sie wird von Facade Framework angetrieben, das mit der Erweiterung automatisch installiert wird.
 
 👉 Installieren aus dem [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) oder [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 

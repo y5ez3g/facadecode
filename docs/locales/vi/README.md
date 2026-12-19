@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Framework cộng tác đa agent hiệu năng cao với Agent Panel hiện đại cho IDE.**
+**Framework cộng tác đa agent hiệu năng cao với Agent Panel tối giản cho IDE.**
 
 [![Trang web](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/vi/)
 [![Lượt cài đặt từ VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@ Kết nối các máy của bạn thành một cụm agent phân tán duy nhất
 
 ## Facade Extension
 
-**Agent Panel hiện đại cho IDE của bạn.** Facade Extension thêm Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của chúng ngay bên cạnh các tệp của mình. Nó được phát triển trên Facade Framework, được cài đặt tự động cùng tiện ích mở rộng.
+**Agent Panel tối giản cho IDE của bạn.** Facade Extension thêm Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của chúng ngay bên cạnh các tệp của mình. Nó được phát triển trên Facade Framework, được cài đặt tự động cùng tiện ích mở rộng.
 
 👉 Cài đặt từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 

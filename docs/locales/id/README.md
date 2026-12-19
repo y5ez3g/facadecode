@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Framework kolaborasi agen berperforma tinggi dengan panel agen modern untuk IDE.**
+**Framework kolaborasi agen berperforma tinggi dengan panel agen minimalis untuk IDE.**
 
 [![Situs web](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/id/)
 [![Jumlah instalasi di VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@ Hubungkan mesin Anda menjadi satu klaster agen terdistribusi (Agent Mesh). Setia
 
 ## Facade Extension
 
-**Panel agen modern untuk IDE Anda.** Facade Extension menambahkan Agent Panel, tempat Anda dapat meluncurkan agen dan membuka terminal mereka di samping berkas Anda. Ia didukung oleh Facade Framework, yang dipasang otomatis bersama ekstensi.
+**Panel agen minimalis untuk IDE Anda.** Facade Extension menambahkan Agent Panel, tempat Anda dapat meluncurkan agen dan membuka terminal mereka di samping berkas Anda. Ia didukung oleh Facade Framework, yang dipasang otomatis bersama ekstensi.
 
 👉 Pasang dari [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) atau [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
