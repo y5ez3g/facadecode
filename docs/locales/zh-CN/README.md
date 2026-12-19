@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**高性能 agent 协作框架，搭配面向 IDE 的极简 agent 面板。**
+**面向 agent 协作的高性能框架，搭配适用于 IDE 的极简 agent 面板。**
 
 [![官网](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/zh-cn/)
 [![VS Code Marketplace 安装量](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -14,29 +14,29 @@
 
 </div>
 
-![VS Code 中的 Facade Code 面板置顶了 Lead 和 Scout，右侧打开了 Claude Code 终端。](../../../docs/assets/readme/facade-code-hero.png)
+![VS Code 中的 Facade Code。Lead 和 Scout 已固定在 agent 列表中，列表旁打开了 Claude Code 终端。](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 
-**基于 Rust 构建的高性能 agent 协作框架。** 专为同时运行大量 agent、保持消息畅通而优化。
+**面向 agent 协作的高性能框架，使用 Rust 编写。** 经过优化，可同时运行大量 agent，并保持消息收发顺畅。
 
-日常使用：10 个 agent 时，Framework 峰值内存为 **44 MB**。压力测试：**一台笔记本上运行 100 多个 agent**，在持续的消息负载下依然稳定。
+日常运行 10 个 agent 时，Facade Framework 的内存占用峰值为 **44 MB**。在压力测试中，**一台笔记本电脑上运行着 100 多个 agent**，框架在持续的消息负载下仍能稳定运行。
 
-Agent 可以像你一样操作其他 agent（Agent Use）：启动 agent、发送消息、读取屏幕、在终端里输入等等。在底层，Claude Code、Codex 等 CLI 各自运行在独立的 PTY 中，agent 和终端的控制能力通过 MCP 提供。
+Agent 可以像你一样操作其他 agent（Agent Use），例如启动 agent、发送消息、读取屏幕内容、在终端中输入文字等。Claude Code、Codex 等 CLI 各自在独立的 PTY 中运行，Facade Framework 通过 MCP 提供控制 agent 和终端的接口。
 
-把你的多台机器连成一个分布式 agent 集群（Agent Mesh）。每台机器各自运行 Facade Framework，因此任何一个节点都能管理整个集群里的 agent。机器之间通过 SSH 多跳路由互联，无需中心控制节点。
+把你的机器连成一个分布式 agent 集群（Agent Mesh）。每台机器都运行自己的 Facade Framework 实例，因此任一节点都能管理整个集群中的 agent。各台机器通过 SSH 多跳路由互联，集群中没有中央控制器。
 
 👉 [安装与快速开始](https://facadecode.com/zh-cn/docs/install/) · [性能](https://facadecode.com/zh-cn/docs/performance/)
 
 ## Facade Extension
 
-**面向 IDE 的极简 agent 面板。** Facade Extension 提供 Agent Panel，你可以在这里启动 agent，并在项目文件旁打开它们的终端。它由 Facade Framework 驱动，安装扩展时会自动一并安装。
+**为你的 IDE 打造的极简 agent 面板。** Facade Extension 添加了 Agent Panel，你可以在面板中启动 agent，并在文件旁打开对应的终端。扩展由 Facade Framework 驱动，后者会随扩展自动安装。
 
 👉 从 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) 或 [Open VSX](https://open-vsx.org/extension/facade/facadecode) 安装。
 
 ## 应用集成
 
-**专为与你常用的应用集成而设计。** Facade Framework 下载约 **10 MB**，可以轻松集成到任何支持 MCP 的应用中。你可以在桌面应用里做计划、让团队在本机运行；也可以把团队放在服务器上，用手机远程指挥；还可以让它在 Grok Bot 的云电脑里运行。
+**专为与你正在使用的应用集成而设计。** Facade Framework 的下载大小约为 **10 MB**。你可以轻松地将它集成到任何支持 MCP 的应用中。在桌面应用中制定计划后，你可以让 agent 团队在本机运行。你也可以让团队在服务器上持续运行，用手机指挥，或让团队在 Grok Bot 的云电脑上运行。
 
 👉 [集成指南](https://facadecode.com/zh-cn/docs/integrations/)
 
@@ -82,4 +82,4 @@ Agent 可以像你一样操作其他 agent（Agent Use）：启动 agent、发�
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code 是独立产品，与文中所列第三方工具的提供方没有任何关联，也未获得其认可或赞助。所有第三方商标和标志均归各自所有者所有。</sub>
+<sub>Facade Code 是一款独立产品，与本页所列第三方工具的提供商没有关联，也未获得这些提供商的认可或赞助。所有第三方商标和徽标均归各自所有者所有。</sub>

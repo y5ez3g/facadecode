@@ -20,9 +20,9 @@
 
 **Un framework haute performance pour la collaboration entre agents, écrit en Rust.** Optimisé pour faire tourner de nombreux agents et faire circuler les messages sans accroc.
 
-Au quotidien : pic mémoire de **44 Mo** pour Framework avec 10 agents. Test de charge : **plus de 100 agents sur un seul ordinateur portable**, stable sous une charge de messages soutenue.
+Au quotidien, avec 10 agents, la consommation de mémoire de Facade Framework atteint au maximum **44 Mo**. Lors du test de stress, le framework est resté stable avec **plus de 100 agents sur un seul ordinateur portable**, malgré un flux soutenu de messages.
 
-Les agents peuvent piloter d’autres agents, exactement comme vous (Agent Use) : démarrer des agents, envoyer des messages, lire les écrans, saisir du texte dans les terminaux, et plus encore. Sous le capot, les CLI comme Claude Code et Codex s’exécutent chacune dans son propre PTY, et les commandes des agents et des terminaux sont exposées via MCP.
+Les agents peuvent piloter d’autres agents exactement comme vous (Agent Use). Ils peuvent notamment démarrer des agents, envoyer des messages, lire le contenu des écrans et saisir du texte dans les terminaux. En interne, les CLI comme Claude Code et Codex s’exécutent chacune dans son propre PTY. Les commandes qui permettent de piloter les agents et les terminaux sont accessibles via MCP.
 
 Reliez vos machines en un seul cluster d’agents distribué (Agent Mesh). Chaque machine exécute sa propre instance de Facade Framework, si bien que n’importe quel nœud peut gérer les agents de tout le cluster. Les machines sont reliées par un routage multi-sauts via SSH, sans contrôleur central.
 
@@ -36,7 +36,7 @@ Reliez vos machines en un seul cluster d’agents distribué (Agent Mesh). Chaqu
 
 ## Intégration aux applications
 
-**Conçu pour s’intégrer aux applications que vous utilisez déjà.** Facade Framework pèse environ **10 Mo** à télécharger et s’intègre facilement à toute application compatible avec MCP. Planifiez dans votre application de bureau et faites tourner l’équipe en local, hébergez-la sur un serveur et pilotez-la depuis votre téléphone, ou faites-la tourner dans l’ordinateur cloud de Grok Bot.
+**Conçu pour s’intégrer aux applications que vous utilisez déjà.** Le téléchargement de Facade Framework représente environ **10 Mo**. Le framework s’intègre facilement à toute application compatible avec MCP. Vous pouvez planifier le travail dans votre application de bureau et faire tourner l’équipe d’agents en local, l’héberger sur un serveur et la piloter depuis votre téléphone ou la faire tourner sur l’ordinateur cloud de Grok Bot.
 
 👉 [Guide d’intégration](https://facadecode.com/fr/docs/integrations/)
 
@@ -82,4 +82,4 @@ Reliez vos machines en un seul cluster d’agents distribué (Agent Mesh). Chaqu
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code est un produit indépendant et n’est ni affilié, ni approuvé, ni sponsorisé par les fournisseurs des outils tiers présentés. Toutes les marques déposées et tous les logos de tiers appartiennent à leurs propriétaires respectifs.</sub>
+<sub>Facade Code est un produit indépendant. Il n’est affilié à aucun des fournisseurs des outils tiers présentés et ne bénéficie ni de leur aval ni de leur parrainage. Toutes les marques et tous les logos de tiers appartiennent à leurs propriétaires respectifs.</sub>

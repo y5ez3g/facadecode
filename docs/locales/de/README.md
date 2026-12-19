@@ -14,7 +14,7 @@
 
 </div>
 
-![Facade Code in VS Code mit den angehefteten Agenten Lead und Scout und einem Claude Code-Terminal neben der Agentenliste.](../../../docs/assets/readme/facade-code-hero.png)
+![Facade Code in VS Code. Lead und Scout sind angeheftet. Neben der Agentenliste ist ein Terminal von Claude Code geöffnet.](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 
@@ -22,21 +22,21 @@
 
 Im Alltag: **44 MB** maximaler Speicherverbrauch des Frameworks bei 10 Agenten. Stresstest: **100+ Agenten auf einem einzigen Laptop**, stabil auch unter anhaltender Nachrichtenlast.
 
-Agenten können andere Agenten genauso bedienen wie Sie (Agent Use): Agenten starten, Nachrichten senden, Bildschirme lesen, in Terminals tippen und mehr. Unter der Haube laufen CLIs wie Claude Code und Codex jeweils in einem eigenen PTY; die Steuerung von Agenten und Terminals ist über MCP verfügbar.
+Agenten können andere Agenten genauso steuern wie Sie (Agent Use) und dabei zum Beispiel Agenten starten, Nachrichten senden, Bildschirminhalte auslesen und Text in Terminals eingeben. Intern laufen CLIs wie Claude Code und Codex jeweils in einem eigenen PTY. Über MCP lassen sich Agenten und Terminals steuern.
 
-Verbinden Sie Ihre Rechner zu einem verteilten Agentencluster (Agent Mesh). Auf jedem Rechner läuft ein eigenes Facade Framework, sodass jeder Knoten Agenten im gesamten Cluster verwalten kann. Die Rechner sind per Multi-Hop-Routing über SSH verbunden, ganz ohne zentralen Controller.
+Verbinden Sie Ihre Maschinen zu einem verteilten Agentencluster (Agent Mesh). Auf jeder Maschine läuft eine eigene Instanz von Facade Framework. So kann jeder Knoten Agenten im gesamten Cluster verwalten. Multi-Hop-Routing über SSH verbindet die Maschinen ohne zentralen Controller.
 
-👉 [Installieren & Schnellstart](https://facadecode.com/de/docs/install/) · [Leistung](https://facadecode.com/de/docs/performance/)
+👉 [Installation & Schnellstart](https://facadecode.com/de/docs/install/) · [Leistung](https://facadecode.com/de/docs/performance/)
 
 ## Facade Extension
 
 **Ein minimalistisches Agenten-Panel für Ihre IDE.** Die Facade Extension fügt das Agent Panel hinzu, in dem Sie Agenten starten und ihre Terminals neben Ihren Dateien öffnen können. Sie basiert auf Facade Framework, das automatisch mit der Erweiterung installiert wird.
 
-👉 Installieren aus dem [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) oder [Open VSX](https://open-vsx.org/extension/facade/facadecode).
+👉 Installieren Sie die Erweiterung über den [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) oder über [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## App-Integration
 
-**Gemacht für die Integration in die Apps, die Sie bereits nutzen.** Facade Framework ist ein Download von etwa **10 MB** und lässt sich leicht in jede App integrieren, die MCP unterstützt. Planen Sie in Ihrer Desktop-App und lassen Sie das Team lokal arbeiten, betreiben Sie es auf einem Server und steuern Sie es vom Smartphone aus, oder lassen Sie es im Cloud-Computer von Grok Bot laufen.
+**Für die Integration in die Apps entwickelt, die Sie bereits nutzen.** Der Download von Facade Framework ist etwa **10 MB** groß. Das Framework lässt sich leicht in jede App integrieren, die MCP unterstützt. Planen Sie in Ihrer Desktop-App und lassen Sie das Team lokal arbeiten. Sie können das Team auch auf einem Server betreiben und vom Smartphone aus steuern oder es auf dem Cloud-Computer von Grok Bot laufen lassen.
 
 👉 [Integrationsanleitung](https://facadecode.com/de/docs/integrations/)
 
@@ -82,4 +82,4 @@ Verbinden Sie Ihre Rechner zu einem verteilten Agentencluster (Agent Mesh). Auf 
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code ist ein unabhängiges Produkt und steht in keiner Verbindung zu den Anbietern der gezeigten Drittanbieter-Tools; es wird von ihnen weder unterstützt noch gesponsert. Alle Marken und Logos Dritter gehören ihren jeweiligen Eigentümern.</sub>
+<sub>Facade Code ist ein unabhängiges Produkt. Es steht in keiner Verbindung zu den Anbietern der hier gezeigten externen Tools und wird von ihnen weder empfohlen noch gesponsert. Alle Marken und Logos Dritter gehören ihren jeweiligen Eigentümern.</sub>

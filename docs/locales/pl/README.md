@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**Wysokowydajny framework do współpracy agentów z minimalistycznym panelem agentów dla IDE.**
+**Wysokowydajny framework do współpracy między agentami, wyposażony w minimalistyczny panel agentów dla IDE.**
 
 [![Witryna](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/pl/)
 [![Instalacje z VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -18,11 +18,11 @@
 
 ## Facade Framework
 
-**Wysokowydajny framework do współpracy agentów, napisany w Rust.** Zoptymalizowany pod kątem uruchamiania wielu agentów i płynnego przepływu wiadomości.
+**Wysokowydajny framework do współpracy agentów, napisany w języku Rust.** Zoptymalizowany pod kątem uruchamiania wielu agentów i płynnego przepływu wiadomości.
 
-Na co dzień: szczytowe zużycie pamięci przez Framework to **44 MB** przy 10 agentach. Test obciążeniowy: **ponad 100 agentów na jednym laptopie**, stabilna praca przy długotrwałym obciążeniu wiadomościami.
+Przy codziennym korzystaniu z 10 agentów szczytowe zużycie pamięci przez Facade Framework wynosi **44 MB**. W teście przeciążeniowym **ponad 100 agentów na jednym laptopie** działało stabilnie nawet przy ciągłej wymianie wiadomości.
 
-Agenci mogą obsługiwać innych agentów tak samo jak ty (Agent Use): uruchamiać agentów, wysyłać wiadomości, odczytywać ekrany, wpisywać tekst w terminalach i nie tylko. Pod maską CLI, takie jak Claude Code i Codex, działają we własnych PTY, a sterowanie agentami i terminalami jest udostępniane przez MCP.
+Agenci mogą sterować innymi agentami tak samo jak ty (Agent Use). Mogą na przykład uruchamiać agentów, wysyłać wiadomości, odczytywać zawartość ekranów i wpisywać tekst w terminalach. Każdy z interfejsów CLI, takich jak Claude Code i Codex, działa we własnym PTY. Agentami i terminalami można sterować przez MCP.
 
 Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda maszyna uruchamia własny Facade Framework, więc każdy węzeł może zarządzać agentami w całym klastrze. Maszyny łączą się przez SSH z routingiem wieloskokowym (multi-hop), bez centralnego kontrolera.
 
@@ -36,15 +36,15 @@ Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda
 
 ## Integracja z aplikacjami
 
-**Stworzone do integracji z aplikacjami, których już używasz.** Facade Framework to około **10 MB** do pobrania i łatwo integruje się z każdą aplikacją obsługującą MCP. Planuj w aplikacji desktopowej i uruchamiaj zespół lokalnie, trzymaj go na serwerze i kieruj nim z telefonu albo uruchom go w komputerze w chmurze Grok Bot.
+**Facade Framework powstał z myślą o integracji z aplikacjami, których już używasz.** Do pobrania jest około **10 MB**. Framework łatwo połączysz z każdą aplikacją obsługującą MCP. Możesz zaplanować pracę w aplikacji desktopowej i uruchomić zespół agentów lokalnie. Możesz też pozostawić zespół na serwerze i kierować nim z telefonu albo uruchomić go na komputerze w chmurze usługi Grok Bot.
 
-👉 [Przewodnik integracji](https://facadecode.com/pl/docs/integrations/)
+👉 [Przewodnik po integracji](https://facadecode.com/pl/docs/integrations/)
 
-## Opinie i wkład
+## Opinie i współtworzenie projektu
 
 **Podziel się opinią.** Zgłaszaj błędy i proponuj funkcje w [GitHub Issues](https://github.com/y5ez3g/facadecode/issues).
 
-**Wnieś wkład.** Pomóż ulepszyć kod, dokumentację lub integracje. Zacznij od [przewodnika dla współtwórców](../../../CONTRIBUTING.md).
+**Współtwórz projekt.** Pomóż ulepszyć kod, dokumentację lub integracje. Zacznij od [przewodnika dla współtwórców](../../../CONTRIBUTING.md).
 
 ## Zgodność
 
@@ -82,4 +82,4 @@ Połącz swoje maszyny w jeden rozproszony klaster agentów (Agent Mesh). Każda
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code jest niezależnym produktem i nie jest powiązany z dostawcami prezentowanych narzędzi innych firm ani przez nich wspierany czy sponsorowany. Wszystkie znaki towarowe i logo innych firm należą do ich odpowiednich właścicieli.</sub>
+<sub>Facade Code jest niezależnym produktem. Nie jest powiązany z dostawcami przedstawionych tu narzędzi innych firm. Dostawcy ci nie rekomendują ani nie sponsorują produktu Facade Code. Wszystkie znaki towarowe i logo innych firm należą do ich właścicieli.</sub>

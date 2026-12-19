@@ -8,7 +8,7 @@
 
 [![웹사이트](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/ko/)
 [![VS Code Marketplace 설치 수](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Open VSX 다운로드](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
+[![Open VSX 다운로드 수](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · **한국어** · [Türkçe](../tr/README.md) · [Tiếng Việt](../vi/README.md) · [Polski](../pl/README.md)
 
@@ -20,23 +20,23 @@
 
 **Rust로 구축한 고성능 에이전트 협업 프레임워크입니다.** 많은 에이전트를 실행하고 메시지를 원활하게 전달하도록 최적화했습니다.
 
-일상 사용: 에이전트 10개 기준 Framework 피크 메모리 **44 MB**. 스트레스 테스트: **노트북 한 대에서 에이전트 100개 이상**, 메시지 부하가 계속되는 상황에서도 안정적으로 동작합니다.
+평소 에이전트 10개를 실행할 때 Facade Framework의 최대 메모리 사용량은 **44 MB**입니다. 스트레스 테스트에서는 **노트북 한 대에서 에이전트 100개 이상**을 실행했습니다. 메시지 송수신 부하가 지속돼도 Facade Framework는 안정적으로 동작했습니다.
 
 에이전트는 사용자처럼 다른 에이전트를 조작할 수 있습니다(Agent Use). 에이전트 시작, 메시지 전송, 화면 읽기, 터미널 입력 등 다양한 작업을 할 수 있습니다. 내부적으로 Claude Code, Codex 같은 CLI는 각자의 PTY에서 실행되며, 에이전트와 터미널 제어 기능은 MCP로 제공됩니다.
 
-여러 머신을 하나의 분산 에이전트 클러스터로 연결하세요(Agent Mesh). 각 머신이 자체 Facade Framework를 실행하므로 어느 노드에서든 클러스터 전체의 에이전트를 관리할 수 있습니다. 머신끼리는 SSH 멀티홉 라우팅으로 연결되며, 중앙 컨트롤러가 필요 없습니다.
+여러 머신을 하나의 분산 에이전트 클러스터로 연결하세요(Agent Mesh). 각 머신이 자체 Facade Framework를 실행하므로 어느 노드에서든 클러스터 전체의 에이전트를 관리할 수 있습니다. 머신끼리는 SSH 멀티홉 라우팅으로 연결되며, 중앙 컨트롤러는 없습니다.
 
 👉 [설치 및 빠른 시작](https://facadecode.com/ko/docs/install/) · [성능](https://facadecode.com/ko/docs/performance/)
 
 ## Facade Extension
 
-**IDE용 미니멀 에이전트 패널입니다.** Facade Extension은 Agent Panel을 추가합니다. 여기서 에이전트를 시작하고 파일 옆에 터미널을 열 수 있습니다. 확장과 함께 자동으로 설치되는 Facade Framework를 기반으로 동작합니다.
+**IDE용 미니멀 에이전트 패널입니다.** Facade Extension은 Agent Panel을 추가합니다. 이 패널에서 에이전트를 시작하고 해당 에이전트의 터미널을 파일 옆에 열 수 있습니다. 확장과 함께 자동으로 설치되는 Facade Framework를 기반으로 동작합니다.
 
 👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)나 [Open VSX](https://open-vsx.org/extension/facade/facadecode)에서 설치하세요.
 
 ## 앱 통합
 
-**이미 사용하는 앱과 통합되도록 설계되었습니다.** Facade Framework는 다운로드 크기가 약 **10 MB**이고, MCP를 지원하는 앱이라면 어디든 쉽게 통합할 수 있습니다. 데스크톱 앱에서 계획을 세우고 로컬에서 팀을 실행하거나, 서버에 팀을 두고 휴대폰으로 지휘하거나, Grok Bot의 클라우드 컴퓨터 안에서 실행할 수 있습니다.
+**이미 사용 중인 앱과 통합되도록 설계되었습니다.** Facade Framework는 다운로드 크기가 약 **10 MB**이며, MCP를 지원하는 어떤 앱과도 쉽게 통합할 수 있습니다. 데스크톱 앱에서 계획을 세우고 로컬에서 에이전트 팀을 실행할 수 있습니다. 서버에서 팀을 실행해 두고 휴대폰으로 지시를 내리거나 Grok Bot의 클라우드 컴퓨터에서 팀을 실행할 수도 있습니다.
 
 👉 [통합 가이드](https://facadecode.com/ko/docs/integrations/)
 
@@ -44,7 +44,7 @@
 
 **피드백을 보내 주세요.** [GitHub Issues](https://github.com/y5ez3g/facadecode/issues)에서 버그를 신고하고 기능을 제안할 수 있습니다.
 
-**기여하기.** 코드, 문서, 통합 기능 개선에 참여해 주세요. 먼저 [기여 가이드](../../../CONTRIBUTING.md)를 읽어 보세요.
+**프로젝트에 기여해 주세요.** 코드나 문서, 통합 기능을 개선하는 일에 참여할 수 있습니다. 먼저 [기여 가이드](../../../CONTRIBUTING.md)를 읽어 보세요.
 
 ## 호환성
 
@@ -82,4 +82,4 @@
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code는 독립적인 제품이며 표시된 타사 도구 제공업체와 제휴, 보증 또는 후원 관계가 아닙니다. 모든 타사 상표 및 로고는 각각의 소유자에게 속합니다.</sub>
+<sub>Facade Code는 독립적인 제품으로, 여기에 소개된 타사 도구의 제공업체와 제휴 관계가 없으며 해당 업체의 추천이나 후원을 받지 않습니다. 모든 타사 상표와 로고는 각 소유자에게 귀속됩니다.</sub>

@@ -4,39 +4,39 @@
 
 # Facade Code
 
-**Framework cộng tác đa agent hiệu năng cao với Agent Panel tối giản cho IDE.**
+**Framework hiệu năng cao giúp các agent cộng tác với nhau, đi kèm Agent Panel tối giản cho IDE.**
 
 [![Trang web](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/vi/)
 [![Lượt cài đặt từ VS Code Marketplace](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
-[![Tải xuống trên Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
+[![Lượt tải xuống từ Open VSX](https://img.shields.io/open-vsx/dt/facade/facadecode?label=Open%20VSX&labelColor=555555&color=5B21B6&style=flat)](https://open-vsx.org/extension/facade/facadecode)
 
 [English](../../../README.md) · [简体中文](../zh-CN/README.md) · [繁體中文](../zh-TW/README.md) · [Português (Brasil)](../pt-BR/README.md) · [Español](../es/README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [日本語](../ja/README.md) · [Bahasa Indonesia](../id/README.md) · [Français](../fr/README.md) · [한국어](../ko/README.md) · [Türkçe](../tr/README.md) · **Tiếng Việt** · [Polski](../pl/README.md)
 
 </div>
 
-![Facade Code trong VS Code với Lead và Scout được ghim ở đầu danh sách agent và cửa sổ dòng lệnh Claude Code mở bên cạnh.](../../../docs/assets/readme/facade-code-hero.png)
+![Facade Code trong VS Code. Lead và Scout được ghim trong danh sách agent. Terminal Claude Code đang mở bên cạnh danh sách này.](../../../docs/assets/readme/facade-code-hero.png)
 
 ## Facade Framework
 
-**Framework cộng tác đa agent hiệu năng cao, được xây dựng bằng Rust.** Được tối ưu để chạy nhiều agent và giữ tin nhắn lưu thông liên tục.
+**Framework hiệu năng cao viết bằng Rust, giúp các agent cộng tác với nhau.** Framework được tối ưu hóa để chạy nhiều agent cùng lúc và giúp các agent trao đổi tin nhắn thông suốt.
 
-Sử dụng hằng ngày: bộ nhớ đỉnh của Framework là **44 MB** với 10 agent. Kiểm thử áp lực: **100+ agent trên một laptop**, vẫn ổn định khi tải tin nhắn kéo dài liên tục.
+Khi chạy 10 agent trong điều kiện sử dụng hằng ngày, Facade Framework dùng tối đa **44 MB** bộ nhớ. Trong bài kiểm thử sức chịu tải với **100+ agent trên một máy tính xách tay**, Facade Framework vẫn hoạt động ổn định khi các agent liên tục gửi và nhận tin nhắn.
 
-Agent có thể thao tác với agent khác hệt như bạn (Agent Use): khởi chạy agent, gửi tin nhắn, đọc màn hình, nhập vào terminal và nhiều hơn nữa. Bên dưới, các CLI như Claude Code và Codex chạy trong PTY riêng, còn các điều khiển agent và terminal được cung cấp qua MCP.
+Agent có thể điều khiển các agent khác giống như bạn (Agent Use). Ví dụ, agent có thể khởi chạy agent khác, gửi tin nhắn, đọc nội dung màn hình và nhập văn bản vào terminal. Mỗi CLI, chẳng hạn như Claude Code hay Codex, chạy trong một PTY riêng. Các chức năng điều khiển agent và terminal được cung cấp qua MCP.
 
-Kết nối các máy của bạn thành một cụm agent phân tán duy nhất (Agent Mesh). Mỗi máy chạy Facade Framework riêng, nên mọi nút đều có thể quản lý agent trên toàn cụm. Các máy kết nối với nhau qua SSH bằng định tuyến nhiều chặng, không cần bộ điều khiển trung tâm.
+Kết nối các máy của bạn thành một cụm agent phân tán duy nhất (Agent Mesh). Mỗi máy chạy Facade Framework riêng, nên mọi nút đều có thể quản lý agent trên toàn cụm. Các máy kết nối với nhau qua SSH bằng định tuyến nhiều chặng, không có bộ điều khiển trung tâm.
 
 👉 [Cài đặt & Hướng dẫn nhanh](https://facadecode.com/vi/docs/install/) · [Hiệu năng](https://facadecode.com/vi/docs/performance/)
 
 ## Facade Extension
 
-**Agent Panel tối giản cho IDE của bạn.** Facade Extension thêm Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của chúng ngay bên cạnh các tệp của mình. Tiện ích chạy trên nền Facade Framework, được cài đặt tự động cùng tiện ích mở rộng.
+**Agent Panel tối giản cho IDE của bạn.** Facade Extension bổ sung Agent Panel, nơi bạn có thể khởi chạy agent và mở terminal của từng agent bên cạnh các tệp của mình. Tiện ích mở rộng này hoạt động dựa trên Facade Framework. Facade Framework được cài đặt tự động cùng với tiện ích mở rộng.
 
 👉 Cài đặt từ [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) hoặc [Open VSX](https://open-vsx.org/extension/facade/facadecode).
 
 ## Tích hợp ứng dụng
 
-**Được thiết kế để tích hợp với các ứng dụng bạn đang dùng.** Facade Framework có dung lượng tải xuống khoảng **10 MB** và dễ tích hợp với mọi ứng dụng hỗ trợ MCP. Bạn có thể lập kế hoạch trong ứng dụng máy tính và chạy đội ngũ ngay trên máy, để đội ngũ chạy trên máy chủ và điều khiển từ điện thoại, hoặc chạy nó bên trong máy tính đám mây của Grok Bot.
+**Được thiết kế để tích hợp với các ứng dụng bạn đang dùng.** Facade Framework có dung lượng tải xuống khoảng **10 MB** và dễ tích hợp với mọi ứng dụng hỗ trợ MCP. Bạn có thể lập kế hoạch trong ứng dụng trên máy tính và chạy nhóm agent ngay trên máy của mình. Bạn cũng có thể để nhóm chạy trên máy chủ và điều khiển nhóm từ điện thoại hoặc chạy nhóm trên máy tính đám mây của Grok Bot.
 
 👉 [Hướng dẫn tích hợp](https://facadecode.com/vi/docs/integrations/)
 
@@ -82,4 +82,4 @@ Kết nối các máy của bạn thành một cụm agent phân tán duy nhất
 <a href="https://grok.com/"><picture><source media="(prefers-color-scheme: dark)" srcset="../../../extension/media/agents/grok-dark.svg"><img src="../../../extension/media/agents/grok-light.svg" alt="" width="18" height="18"></picture>&nbsp;Grok&nbsp;Bot</a>
 </p>
 
-<sub>Facade Code là một sản phẩm độc lập, không liên kết với các nhà cung cấp công cụ bên thứ ba được hiển thị và cũng không được họ xác nhận hay tài trợ. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>
+<sub>Facade Code là sản phẩm độc lập, không có quan hệ liên kết với các nhà cung cấp công cụ của bên thứ ba nêu trên và không được các nhà cung cấp này bảo chứng hay tài trợ. Tất cả các nhãn hiệu và logo của bên thứ ba đều thuộc về chủ sở hữu tương ứng.</sub>
