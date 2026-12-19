@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**專為 IDE 打造的高效能 agent 協作框架，配備現代化的 agent 面板。**
+**專為 IDE 打造的高效能 agent 協作框架，配備極簡的 agent 面板。**
 
 [![官網](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/zh-tw/)
 [![VS Code Marketplace 安裝次數](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@ Agent 可以像你一樣操作其他 agent（Agent Use）：啟動 agent、傳�
 
 ## Facade Extension
 
-**為你的 IDE 帶來現代化的 agent 面板。** Facade Extension 會加入 Agent Panel，讓你啟動 agent，並在檔案旁開啟它們的終端機。底層由 Facade Framework 驅動，安裝擴充功能時會自動一併安裝。
+**為你的 IDE 帶來極簡的 agent 面板。** Facade Extension 會加入 Agent Panel，讓你啟動 agent，並在檔案旁開啟它們的終端機。底層由 Facade Framework 驅動，安裝擴充功能時會自動一併安裝。
 
 👉 從 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode) 或 [Open VSX](https://open-vsx.org/extension/facade/facadecode) 安裝。
 

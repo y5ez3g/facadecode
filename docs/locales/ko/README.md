@@ -4,7 +4,7 @@
 
 # Facade Code
 
-**IDE용 모던 에이전트 패널을 갖춘 고성능 에이전트 협업 프레임워크입니다.**
+**IDE용 미니멀 에이전트 패널을 갖춘 고성능 에이전트 협업 프레임워크입니다.**
 
 [![웹사이트](https://img.shields.io/badge/Website-%E2%86%97-C74620?style=flat&labelColor=555555)](https://facadecode.com/ko/)
 [![VS Code Marketplace 설치 수](https://vsmarketplacebadges.dev/installs-short/facade.facadecode.svg?label=VS%20Code%20Marketplace&labelColor=555555&color=0550AE&style=flat)](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)
@@ -30,7 +30,7 @@
 
 ## Facade Extension
 
-**IDE용 모던 에이전트 패널입니다.** Facade Extension은 Agent Panel을 추가합니다. 파일 옆에서 에이전트를 실행하고 터미널을 열 수 있습니다. 확장과 함께 자동으로 설치되는 Facade Framework가 지원합니다.
+**IDE용 미니멀 에이전트 패널입니다.** Facade Extension은 Agent Panel을 추가합니다. 파일 옆에서 에이전트를 실행하고 터미널을 열 수 있습니다. 확장과 함께 자동으로 설치되는 Facade Framework가 지원합니다.
 
 👉 [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=facade.facadecode)나 [Open VSX](https://open-vsx.org/extension/facade/facadecode)에서 설치하세요.
 
