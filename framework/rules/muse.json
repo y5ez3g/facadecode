@@ -26,7 +26,13 @@
 				"hint": { "pattern": "^ {2}↑↓ move · enter save · esc go back$" }
 			},
 			{ "selected": "^ {2}Choose model$", "hint": { "pattern": "^ {2}↑↓ move · enter confirm · esc go back$", "within": 7 } }
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^↑↓ move · enter (?:confirm|save) · esc go back$",
+				"^(?:use|press) up/down or 1/2, then enter\\. esc (?:quits?|exits?)\\.?$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

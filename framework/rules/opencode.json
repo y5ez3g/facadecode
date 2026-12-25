@@ -13,7 +13,17 @@
 		"narrow_below": 44,
 		"placeholder": "^Ask anything… \"",
 		"interaction_footer": "^Shell$",
-		"menus": [{ "selected": "^ *┃ {2}△ Permission required *$" }, { "selected": "^ +\\S.*? {2,}esc(?: *$| {2,}\\S)" }]
+		"menus": [{ "selected": "^ *┃ {2}△ Permission required *$" }, { "selected": "^ +\\S.*? {2,}esc(?: *$| {2,}\\S)" }],
+		"dialogs": {
+			"controls": [
+				"^┃  +shell(?: {2,}\\S.*)?$",
+				"^┃  +allow once +always allow +reject +ctrl\\+f fullscreen +⇆ select +enter confirm(?: {2,}\\S.*)?$",
+				"^(?:open editor {2,}ctrl\\+x e|view all integrations ctrl\\+a)$"
+			],
+			"search_or_sign_in": [
+				"^[│┃] +(?:(?:view|show) all integrations|(?:connect|add) an integration) ctrl\\+a(?:  +[a-z]+ ctrl\\+f)?$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

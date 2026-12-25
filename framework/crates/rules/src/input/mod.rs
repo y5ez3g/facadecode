@@ -658,6 +658,20 @@ fn read_box_in_frame(
         screen.scrollbars.clone_from(scrollbars);
     }
     let mut reading = screen.read(rule, view, untouched_input);
+    // MSG-30, MSG-59. Let the reader recover even a clipped draft before looking for controls.
+    if reading.state == InputState::Unknown
+        && reading.line.is_none()
+        && reading.paste_tail.is_none()
+        && !reading.unsure
+        && matches!(reading.cause, None | Some(UnknownCause::NoCursor))
+        && let Some(row) = rule.dialogs().anchor(&screen.lines)
+    {
+        let why = reading.evidence;
+        reading = interaction(
+            format!("{why}; the CLI shows a menu at row {}", row + 1),
+            row..row + 1,
+        );
+    }
     let cursor = screen.cursor;
     if screen.cursor_inferred {
         reading.unsure = false;

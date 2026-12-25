@@ -48,7 +48,16 @@
 			"selected": "^  2\\. No, never ask me again$",
 			"next": "^Current selection: 3\\. No, ask me next time \\(Esc\\)$",
 			"hint": { "pattern": "^↑/↓ to navigate · enter to select · esc to cancel$", "within": 3 }
-		}]
+		}],
+		"dialogs": {
+			"controls": [
+				"^(?:ctrl\\+x → m manage · )?enter to select · esc to cancel$",
+				"^(?:│ +)?↑/↓ to navigate · (?:pgup/pgdn to scroll · )?enter to select · esc to cancel(?: +│)?$",
+				"^(?:.+ · )?shell(?: · .+| {2,}\\S.*)$",
+				"^.+ · (?:shell|esc exit shell mode(?: {2,}\\S.*)?)$",
+				"^(?:● [^·]+ · )?↑/↓ (?:to )?(?:navigate|move|select|choose) · (?:←/→ [a-z ]+ · )?shift\\+tab(?: [^·]+)?(?: ·(?: (?:ctrl\\+[a-z]|enter|esc)(?: [^·]+)?)?)*$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

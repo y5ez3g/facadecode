@@ -26,6 +26,10 @@
 		"menus": [
 			{ "selected": "^\\s*Trust this workspace\\?$" },
 			{
+				"selected": "^ +(?:❯ )?Trust,(?: continue)?$",
+				"hint": { "pattern": "^ +(?:❯ )?Don't trust,(?: exit)?$", "within": 2 }
+			},
+			{
 				"selected": "^\\s*❯ (?:Trust, continue|Don't trust, exit)$",
 				"hint": { "pattern": "^\\s*esc to exit · ↑↓ to navigate · ↵ to select$", "within": 3 }
 			},
@@ -41,7 +45,17 @@
 				"selected": "^ {2}You are not logged in\\. Login now\\?$",
 				"hint": { "pattern": "^❯ (?:Yes|No)$", "within": 2 }
 			}
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^esc to (?:cancel|go back|exit) · ↑↓ to navigate · ↵(?: to select(?: · ↑ at top for controls(?: · tab to switch panels)?)?)?$",
+				"^esc to cancel · ↵ to select$",
+				"^←→ to switch controls(?: · (?:↑↓ to navigate|↵ to select|esc to close|tab to switch panels))*$"
+			],
+			"search_or_sign_in": [
+				"^you are not logged in\\. (?:login|sign in) now\\?$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

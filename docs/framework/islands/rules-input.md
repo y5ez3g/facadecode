@@ -53,7 +53,11 @@ Reads a CLI's input box from its screen, tells a pasted message's own draft from
   - Menu patterns match logical lines. Terminal-wrapped rows are joined before matching, and
     regular expressions see the lines without trailing ASCII spaces. Patterns for exact text
     can also account for continuation indentation the CLI draws itself. Leading columns,
-    adjacency and hint ranges distinguish native menus from composer text.
+    adjacency and hint ranges distinguish native menus from composer text. When the reader cannot locate
+    the input or a native menu, it checks [the rule's dialog controls and notices](rules.md#dialogs) before returning
+    unknown input (MSG-30, MSG-59). A match uses the row of those instructions as its redraw anchor.
+    This includes Shell mode, search and question controls. A known draft still takes precedence.
+    The list need not repeat a login, approval or question already identified by kind.
   - Claude's theme chooser shows its heading, the `/theme` help and a selected native theme.
     Its Select model menu shows the heading and the footer for using the model in this session,
     saving the choice or cancelling.

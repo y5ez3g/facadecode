@@ -29,8 +29,8 @@
 				"wait_kind": "question"
 			},
 			{
-				"selected": "^ +Do you trust the contents of this directory\\?$",
-				"hint": { "pattern": "^ +Yes, proceed +y$", "within": 10 },
+				"selected": "^ +Yes, proceed +y$",
+				"next": "^ +No, quit +n$",
 				"wait_kind": "permission"
 			},
 			{

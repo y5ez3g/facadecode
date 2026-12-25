@@ -11,6 +11,7 @@ pub mod args;
 mod command_line;
 mod compose;
 mod config_dirs;
+mod dialogs;
 mod formats;
 mod input;
 mod sessions;
@@ -30,11 +31,14 @@ use regex::Regex;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
+use dialogs::Dialogs;
+
 pub use command_line::{Choices, TrustQuestion, YoloRule, entries};
 pub use compose::{
     CommandLine, LaunchChecks, LaunchOrigin, LaunchPolicy, resume_managed_launch_command,
     start_managed_launch_command,
 };
+pub use dialogs::dialog_row;
 pub use formats::shell_word;
 pub use input::{
     BoxReading, CaretBelow, InputLine, LineCell, PasteDisclosure, PasteDrawing, Pasted,
@@ -636,6 +640,9 @@ pub enum InputRule {
         plain_hints: bool,
         #[serde(default)]
         menus: Vec<Menu>,
+        /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+        #[serde(default)]
+        dialogs: Dialogs,
     },
 }
 
@@ -698,6 +705,9 @@ pub struct Frame {
     #[serde(default)]
     pub(crate) notice: Option<FrameNotice>,
     pub menus: Vec<Menu>,
+    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+    #[serde(default)]
+    pub(crate) dialogs: Dialogs,
 }
 
 /// The sides of a frame: `left` in the column where the upper rule starts and `right` in the one
@@ -738,6 +748,9 @@ pub struct Prompt {
     #[serde(default)]
     pub wrap_margin: Option<usize>,
     pub menus: Vec<Menu>,
+    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+    #[serde(default)]
+    pub(crate) dialogs: Dialogs,
 }
 
 #[derive(Debug, Deserialize)]
@@ -772,6 +785,9 @@ pub struct Editor {
     #[serde(default)]
     pub(crate) question: Option<Question>,
     pub menus: Vec<Menu>,
+    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+    #[serde(default)]
+    pub(crate) dialogs: Dialogs,
 }
 
 /// A question the CLI asks with an editor of its own, in place of its input: a rule, the question,
@@ -944,6 +960,9 @@ pub struct BoxInput {
     #[serde(default)]
     pub(crate) interaction_footer: Option<Pattern>,
     pub menus: Vec<Menu>,
+    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+    #[serde(default)]
+    pub(crate) dialogs: Dialogs,
 }
 
 /// How Facade Framework reads the CLI's state from its screen or a report's words.
@@ -1533,6 +1552,17 @@ impl InputRule {
     /// The menus and questions the CLI draws in place of its input.
     pub fn menus(&self) -> &[Menu] {
         self.layout().1
+    }
+
+    /// The keyboard instructions and notices of the CLI's other dialogs (MSG-59).
+    pub(crate) fn dialogs(&self) -> &Dialogs {
+        match self {
+            InputRule::Frame(Frame { dialogs, .. })
+            | InputRule::Prompt(Prompt { dialogs, .. })
+            | InputRule::Editor(Editor { dialogs, .. })
+            | InputRule::Box(BoxInput { dialogs, .. })
+            | InputRule::PromptRow { dialogs, .. } => dialogs,
+        }
     }
 
     /// The mechanism's name in the protocol.

@@ -45,7 +45,12 @@
 				"hint": { "pattern": "^│ (?:⏎/→ models · ↑/↓ providers|⏎ assign roles · ↑/↓ models · ← providers) · type to search(?: · (?:⌥←/⌥→|Alt\\+←/Alt\\+→) kind · ⎋ close|[^│]*…) +│$", "within": 28 }
 			},
 			{ "selected": "^ *(?:↑/↓ select · ⏎ confirm · ⎋ skip · (?:⌃C|Ctrl\\+C)|Up/Down select · Enter confirm · Esc skip · Ctrl\\+C|↑/↓ select · \\x{F0311} confirm · \\x{F12B7} skip · (?:\\x{F0634} C|Ctrl\\+C)) exit setup *$" }
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^│ +⏎(?:/→)? [a-z ]+ · ↑/↓ [a-z]+(?: · ← [a-z]+)? · type to (?:search|filter) · (?:⌥←/⌥→|alt\\+←/alt\\+→) [a-z]+ · ⎋ [a-z]+ +│$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

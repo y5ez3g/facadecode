@@ -1275,7 +1275,7 @@ impl FakeCli {
             // A question and its menu, Antigravity's under its look, where the input was; no
             // cursor, as no input shows.
             let (selected, other, hint) = if self.agy {
-                (" > Yes", "   No", "   ↑/↓ Navigate · Enter to select")
+                (" > Yes", "   No", "   ↑/↓ Navigate · enter Select")
             } else {
                 ("❯ 1. Yes", "  2. No", "  Enter to select")
             };

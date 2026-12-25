@@ -36,7 +36,12 @@
 			},
 			{ "selected": "^ *[›>] +[0-9]+\\.? +\\S", "next": "^ +[0-9]+\\.? +\\S" },
 			{ "selected": "^ *[○●] /\\S", "next": "^ +/\\S" }
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^↑↓ select · (?:(?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · )?↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

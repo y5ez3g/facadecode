@@ -64,6 +64,24 @@ writes to the isolated home directory, or if the run leaves a process behind. Se
 [Framework testing](docs/framework/quality/testing.md#commands) for other checks, including the per-commit build check
 and the stress test.
 
+#### Adding a dialog
+
+1. Add a JSON recording to [tests/dialogs](framework/crates/rules/tests/dialogs/). Copy the fields from
+   [an example](framework/crates/rules/tests/dialogs/claude-2.1.348-chrome-120x30.json).
+   Keep the terminal size and encode the CLI's UTF-8 output from startup through the last complete draw
+   as the JSON string `output`. Remove private data without moving columns. Set `hold` to `true` for a
+   dialog and `false` for an ordinary screen. The test replays the output in a fresh terminal.
+2. Add a case-insensitive Rust regular expression to `input.dialogs` in `framework/rules/<cli>.json`.
+   Match a whole row. Use `controls` for key hints and `search_or_sign_in` for search and
+   sign-in notices. Both count in the last six nonblank rows.
+   Replay checks the rule's patterns on their own, then the input reader. The reader checks them
+   only when it finds neither an input nor a native menu. A match can hold delivery, change its
+   failure reason, show Waiting for you and pause startup (MSG-30, MSG-48, MSG-59, START-45).
+   Include an ordinary screen to guard against false matches.
+3. From `framework/` run `scripts/test-all.sh target/dialogs.log -- --locked -p facade-rules --test dialogs`,
+   then the [rules tests](docs/framework/quality/testing.md#commands). Failures appear in `target/dialogs.log.full` and
+   `target/dialogs.log.stderr`.
+
 ### Facade Extension
 
 Install Node 24, the version `extension/.nvmrc` names.

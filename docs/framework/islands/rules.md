@@ -8,7 +8,7 @@ and how Facade Framework's tools and hooks enter it. The daemon and `facade` ask
 `facade-rules`, folder `framework/crates/rules/`, rule
 files in `framework/rules/`. It is a library; it starts no program.
 
-This page covers the layer and four of its children. The input child, the largest, has its own page:
+This page covers the layer and five of its children. The input child, the largest, has its own page:
 [rules: input](rules-input.md).
 
 ```mermaid
@@ -19,6 +19,7 @@ flowchart LR
     L --> W["wiring"]
     L --> SE["sessions"]
     L --> I["input"]
+    I --> B["dialogs"]
     L --> ST["state"]
     CL --> D["daemon: launch, resume"]
     W --> D
@@ -69,6 +70,7 @@ It never does these:
 | Child | Owns | Page |
 | --- | --- | --- |
 | `command_line` | The rule's `yolo` and `choices` sections, `${session_id}` and the `clis` entries of `facade.json` | [command_line](#command_line) |
+| `dialogs` | Each CLI's keyboard instructions that identify a menu or question | [dialogs](#dialogs) |
 | `input` | Reading the input box, telling a message's own draft, judging a probe | [rules: input](rules-input.md) |
 | `state` | Reading a CLI's state from its screen or a report's words | [state](#state) |
 | `sessions` | The run's session file, session variables and saved-session history | [sessions](#sessions) |
@@ -357,6 +359,19 @@ adds, the model and effort, the session a resume names, and the `clis` entries o
     `Kind::rule()` gives the rule a built-in type runs by. `PROGRAM_TYPE` is `"custom"`.
   - To daemon (`agent/readiness.rs`): `TrustQuestion`, through `rule.yolo.question`. It is the
     screen question that a CLI with no other way to trust the folder shows, and Facade Framework answers it.
+
+### dialogs
+
+- A rule file's `input.dialogs` lists the CLI's own dialog controls and notices.
+  Each case-insensitive expression matches a whole visible row after trimming spaces.
+- When the input and native menu checks find neither, `read_box_in_frame` asks `Dialogs::anchor`
+  for a matching row. Check `controls` and `search_or_sign_in` in the last six nonblank
+  rows. The lowest matching row anchors the redraw check.
+  The match holds delivery and can set the failure reason (MSG-30, MSG-59). It can also show
+  Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait kinds take
+  precedence. The patterns cannot choose a response or authorize a write.
+- [Recordings](../../../framework/crates/rules/tests/dialogs/) include both dialogs and ordinary screens.
+  See [Adding a dialog](../../../CONTRIBUTING.md#adding-a-dialog).
 
 ### state
 

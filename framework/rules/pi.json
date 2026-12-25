@@ -28,7 +28,17 @@
 			{ "selected": "^ ?→ +\\S", "next": "^ {2,4}\\S", "hint": { "pattern": "[Ee]scape/[Cc]trl\\+[Cc]", "within": 40 } },
 			{ "selected": "^ +No matching models$", "hint": { "pattern": "Escape/Ctrl\\+C to cancel$", "within": 6 } },
 			{ "selected": "^Warning: (?:Global|Project) hooks/ directory found\\. Hooks have been renamed to extensions\\.$", "hint": { "pattern": "^Press any key to continue\\.\\.\\.$", "within": 10 } }
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^enter to select · (?:ctrl\\+s to set as default · )?escape/ctrl\\+c to cancel$",
+				"^↑↓ navigate +enter select +escape/ctrl\\+c cancel$",
+				"^enter (?:submit|send) +(?:shift\\+enter/ctrl\\+j [a-z ]+ +)?escape/ctrl\\+c (?:cancel|back)(?: +ctrl\\+g [a-z ]+)?$"
+			],
+			"search_or_sign_in": [
+				"^(?:ctrl\\+s sort · ctrl\\+n [a-z]+ · ctrl\\+d delete(?: · ctrl\\+[a-z] .*)?|shift\\+tab cycles thinking levels(?: in-session)?)$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

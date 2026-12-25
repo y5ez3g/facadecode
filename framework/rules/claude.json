@@ -64,7 +64,15 @@
 					"pattern": "^ {2}s to use this session only · Enter to save · Esc to cancel$"
 				}
 			}
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^enter to confirm · esc to (?:cancel|reject|keep browser tools off)$",
+				"^s to use this session only · enter to save · esc to cancel$",
+				"^esc to cancel · tab to amend$",
+				"^! for shell mode(?: {2,}\\S.*)?$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

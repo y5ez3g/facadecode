@@ -55,7 +55,14 @@
 				"selected": "^ {2}Update available · \\S+ → \\S+$",
 				"hint": { "pattern": "^ {2}enter continue · esc skip$", "within": 16 }
 			}
-		]
+		],
+		"dialogs": {
+			"controls": [
+				"^enter (?:select|continue) · esc (?:back|skip)(?: · (?:⌃c|ctrl\\+c) quit)?$",
+				"^press enter to confirm or esc to cancel$",
+				"^(?:reverse-i-search:(?: .*)?|type to find · [a-z ]+ · esc cancel)$"
+			]
+		}
 	},
 	"paste": {
 		"bracketed": true,

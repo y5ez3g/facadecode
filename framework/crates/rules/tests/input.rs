@@ -365,6 +365,52 @@ fn claude_focus_out_keeps_the_complete_input_frame_readable() {
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
 }
 
+// MSG-30, MSG-59. Keep the cursor hidden as it is when focus leaves a complete frame.
+fn unfocused_frame(above: &str, draft: &str, footer: &str) -> facade_rules::BoxReading {
+    let input = &find("claude").unwrap().unwrap().input;
+    let mut screen = Screen::new(120, 30, 0);
+    let border = "─".repeat(120);
+    screen.feed(
+        format!("\x1b[?25l{above}\r\n{border}\r\n❯\u{a0}{draft}\r\n{border}\r\n{footer}\x1b[3;3H")
+            .as_bytes(),
+    );
+    read_box_for_screen(input, &screen, false)
+}
+
+#[test]
+fn msg_30_focus_out_keeps_the_input_below_quoted_controls() {
+    let read = unfocused_frame("Enter to confirm · Esc to cancel", "", "");
+    assert_eq!(read.info.state, InputState::Usable);
+}
+
+#[test]
+fn msg_30_quoted_controls_do_not_hide_the_message_echo() {
+    let paste = &find("claude").unwrap().unwrap().paste;
+    for text in [
+        "Explain Enter to confirm · Esc to cancel",
+        "Explain\nEnter to confirm · Esc to cancel",
+    ] {
+        let read = unfocused_frame("", &text.replace('\n', "\r\n  "), "");
+        assert_eq!(read.info.state, InputState::Draft);
+        assert!(
+            read.matches_delivery_draft(paste, text, false),
+            "{text:?}: {:?}",
+            read.draft
+        );
+    }
+}
+
+#[test]
+fn msg_30_dialog_controls_do_not_mask_a_login_notice() {
+    let read = unfocused_frame(
+        "",
+        "Explain\r\n  Enter to confirm · Esc to cancel",
+        "Not logged in · run /login",
+    );
+    assert_eq!(read.info.state, InputState::Interaction);
+    assert_eq!(read.wait_kind, Some(WaitKind::Auth));
+}
+
 #[test]
 fn native_login_menus_report_what_the_cli_is_waiting_for() {
     for (cli, screen_text) in [
@@ -993,10 +1039,16 @@ fn copilot_focus_out_keeps_the_empty_editor_usable() {
     );
 
     screen.feed(" \x1b[15;1H\x1b[2K\x1b[16;1H\x1b[2K\x1b[24;1H\x1b[2K Interactive · Allow All · Shell\x1b[22;3H".as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
 
     screen.feed(" \x1b[24;1H\x1b[2K ● Working ctrl+c interrupt · Shell\x1b[22;3H".as_bytes());
-    assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
+    assert_eq!(
+        read_input(input, &screen.view()).state,
+        InputState::Interaction
+    );
 
     screen.feed(" \x1b[24;1H\x1b[2K Interactive · Allow All\x1b[21;1H\x1b[2K\x1b[22;3H".as_bytes());
     assert_eq!(read_input(input, &screen.view()).state, InputState::Unknown);
@@ -1004,7 +1056,7 @@ fn copilot_focus_out_keeps_the_empty_editor_usable() {
 
 /// Copilot's footer can name a mode whose editor is not its ordinary input, which its rule lists in
 /// `other_modes`: its shell mode, said as `Shell` or `esc exit shell mode`, and its limited
-/// Autopilot. A message never goes into that editor.
+/// Autopilot. A message never goes into that editor. Its shell mode reads as a dialog (MSG-59).
 #[test]
 fn copilot_s_other_modes_keep_messages_out_of_its_editor() {
     let input = &find("copilot").unwrap().unwrap().input;
@@ -1016,10 +1068,14 @@ fn copilot_s_other_modes_keep_messages_out_of_its_editor() {
         read_input(input, &screen.view()).state
     };
     assert_eq!(read(" Interactive · Allow All"), InputState::Usable);
-    for mode in ["Shell", "Autopilot (limited)", "esc exit shell mode"] {
+    for (mode, state) in [
+        ("Shell", InputState::Interaction),
+        ("Autopilot (limited)", InputState::Unknown),
+        ("esc exit shell mode", InputState::Interaction),
+    ] {
         assert_eq!(
             read(&format!(" Interactive · Allow All · {mode}")),
-            InputState::Unknown,
+            state,
             "{mode}"
         );
     }
@@ -1051,10 +1107,11 @@ fn copilot_reads_working_editor_footers_with_scaled_sizes_or_executing() {
         " ● Cancelling",
         " ● Working · 1.3 KiB",
         " ● Working · 1.3 things ctrl+c interrupt",
-        " ● Working · 1.3 KiB ctrl+c interrupt · Shell",
     ] {
         assert_eq!(read(footer, ""), InputState::Unknown, "{footer}");
     }
+    let shell = " ● Working · 1.3 KiB ctrl+c interrupt · Shell";
+    assert_eq!(read(shell, ""), InputState::Interaction);
 }
 
 #[test]
@@ -1898,13 +1955,14 @@ fn copilot_reads_its_footer_when_a_narrow_terminal_leaves_one_space_before_the_m
     }
     // Made from the recorded Allow All footer, not recorded.
     for (cols, footer) in [
-        (40, " Interactive · Allow All · Shell"),
         (48, " Interactive · Allow All · Autopilot (limited)"),
         (40, " Interactive · Allow"),
         (48, " Interactive · Allow Allowed Copilot Fusion"),
     ] {
         assert_eq!(read(cols, footer), InputState::Unknown, "{footer}");
     }
+    let shell = " Interactive · Allow All · Shell";
+    assert_eq!(read(40, shell), InputState::Interaction);
 }
 
 /// MSG-53, MSG-29. Once Copilot Fusion has picked a model, Copilot 1.0.121 names it after
@@ -1949,12 +2007,14 @@ fn copilot_reads_its_footer_after_copilot_fusion_picks_a_model() {
         InputState::Usable
     );
     // Made from the recorded footer, not recorded: modes that take no message.
-    for footer in [
-        " Shell               Copilot Fusion → …",
-        " Autopilot (limited) Copilot Fusion → …",
-    ] {
-        assert_eq!(read(footer), InputState::Unknown, "{footer}");
-    }
+    assert_eq!(
+        read(" Shell               Copilot Fusion → …"),
+        InputState::Interaction
+    );
+    assert_eq!(
+        read(" Autopilot (limited) Copilot Fusion → …"),
+        InputState::Unknown
+    );
 }
 
 /// MSG-53. While an update waits for the next launch, Copilot 1.0.119 starts its footer with
@@ -1998,15 +2058,14 @@ fn msg_53_copilot_reads_its_empty_editor_under_an_update_notice() {
     }
     // Made from the recorded footers, not recorded: Shell mode, which takes no message, as
     // `copilot-1.0.121-macos-120/shell` names it, and a cut permission.
-    for rest in [
-        " ← open sidebar · Shell · Allow All · / commands",
-        " ← open sidebar · Interactive · Allow",
+    for (rest, state) in [
+        (
+            " ← open sidebar · Shell · Allow All · / commands",
+            InputState::Interaction,
+        ),
+        (" ← open sidebar · Interactive · Allow", InputState::Unknown),
     ] {
-        assert_eq!(
-            read(&format!("{notice}{rest}")),
-            InputState::Unknown,
-            "{rest}"
-        );
+        assert_eq!(read(&format!("{notice}{rest}")), state, "{rest}");
     }
 }
 
@@ -3373,6 +3432,36 @@ fn a_message_is_its_own_draft_in_an_input_a_small_window_cuts() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// MSG-30, MSG-59. A clipped draft can quote a whole row of menu instructions.
+#[test]
+fn msg_30_a_clipped_draft_can_quote_menu_controls() {
+    let mut wrong = Vec::new();
+    for (label, row) in [
+        ("codex-0.170.0-8rows/pasted-6-lines", 5),
+        ("codex-0.170.0-30cols-10rows/pasted-6-lines", 7),
+        ("codex-0.170.0-6rows/pasted-3-lines", 2),
+    ] {
+        let mut screen = screen_of("codex", label);
+        let paste = screen["paste"].as_str().unwrap().to_owned();
+        let line = screen["rows"][row]["cells"]
+            .as_str()
+            .unwrap()
+            .trim()
+            .to_owned();
+        for controls in ["↑↓ select · ↵ confirm", "enter select · esc back"] {
+            // Change the penultimate line, leaving the cursor on the last line.
+            let text = paste.replace(&line, controls);
+            assert!(text.lines().any(|s| s == controls));
+            screen["rows"][row]["cells"] = format!("  {controls}").into();
+            let (own, read) = shows_own("codex", &view_of(&screen), &text);
+            if !own {
+                wrong.push(format!("{label} {controls}: {read}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Codex keeps its model line under its popups and pickers in a small window, and draws them over its
 /// input or in its place: they never read as an empty input, nor as any message's draft but for one
 /// typed under them. Without a cursor, a picker reads as no input.
@@ -3646,11 +3735,6 @@ fn an_unknown_input_says_why() {
         ("codex", "codex-0.166.0/selection", UnknownCause::NoCursor),
         ("muse", "muse-1.4.20/at-start", UnknownCause::HintOrDraft),
         (
-            "codex",
-            "codex-0.166.0/transcript-search",
-            UnknownCause::Layout,
-        ),
-        (
             "opencode",
             "opencode-2.2.4-40cols-15rows/empty",
             UnknownCause::Layout,
@@ -3666,6 +3750,15 @@ fn an_unknown_input_says_why() {
             read.info.evidence
         );
     }
+    // MSG-30. Without the keyboard hint, a bare Find label still leaves the layout unknown.
+    let mut search = screen_of("codex", "codex-0.166.0/transcript-search");
+    let hint = search["rows"].as_array_mut().unwrap().last_mut().unwrap();
+    assert!(hint["cells"].as_str().unwrap().contains("Type to find"));
+    *hint = serde_json::json!({ "cells": "" });
+    let codex = find("codex").unwrap().unwrap();
+    let read = read_box(&codex.input, &view_of(&search));
+    assert_eq!(read.info.state, InputState::Unknown);
+    assert_eq!(read.unknown_cause, Some(UnknownCause::Layout));
     let rule = find("codex").unwrap().unwrap();
     let mut screen = Screen::new(80, 31, 0);
     screen.feed("\x1b[27;1H› \x1b[29;1H  model · /fixture\x1b[27;3H".as_bytes());
