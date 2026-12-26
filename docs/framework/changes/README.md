@@ -28,6 +28,7 @@ paths in `.github/`, `ci/`, `docs/` and `extension/`, which are relative to the 
 | 0.0.5 | [0.0.5.md](0.0.5.md) | In development |
 | 0.1.0 | [0.1.0.md](0.1.0.md) | In development |
 | 0.1.1 | [0.1.1.md](0.1.1.md) | In development |
+| 0.1.2 | [0.1.2.md](0.1.2.md) | In development |
 | — | [backlog.md](backlog.md) | Work on branches with no target release |
 
 The records for 0.0.1 to 0.0.3, FW-163 to FW-192 and the items left in `backlog.md` were reconstructed from the Git
