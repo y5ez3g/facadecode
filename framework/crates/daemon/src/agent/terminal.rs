@@ -1213,10 +1213,10 @@ mod tests {
     /// record, which is not finished, before the keys after it.
     #[tokio::test]
     async fn msg_37_omp_s_paste_cut_inside_a_record_closes_with_key_records() {
-        let rule = facade_rules::find("omp").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("omp"));
         let (messages, _) = crate::messages::tests::messages();
-        let mut typist = Typist::new(Some(rule), None, messages.delivery_handle());
-        typist.set_typing(facade_rules::key_records_typing_on(rule, true));
+        let mut typist = Typist::new(program, None, messages.delivery_handle());
+        typist.set_typing(facade_kernel::typing::key_records(program.unwrap(), true));
         let end = typist.paste_closer();
         let paste = key_down_records(&format!("\x1b[200~{}\x1b[201~", "字".repeat(300)));
         let n = chunk(&paste).len();

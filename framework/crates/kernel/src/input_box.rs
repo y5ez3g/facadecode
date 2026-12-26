@@ -26,7 +26,7 @@ const MATCH_PERCENT: usize = 50;
 /// A run of this many visible characters from the message prevents the reader from treating the box
 /// as clear unless its text exactly matches the text saved before the first symbol (MSG-35).
 ///
-/// All CLIs use this threshold. In the rules crate, `tests/limits.rs` checks that after delivery
+/// All CLIs use this threshold. In the drivers crate, `tests/limits.rs` checks that after delivery
 /// the recorded input box contains no run of this length or longer from the message.
 pub const MESSAGE_RUN_LENGTH: usize = 8;
 

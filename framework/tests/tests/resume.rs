@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Output, Stdio};
 
+use facade_kernel::environment;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -513,7 +514,9 @@ fn the_session_hook_accepts_the_old_skill_flag_and_records_the_session() {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if background {
-            command.env(facade_rules::hook::BACKGROUND_JOB_VARIABLE, home.folder());
+            for name in environment::background_job_variables(facade_drivers::catalog()) {
+                command.env(name, home.folder());
+            }
         }
         let mut child = command.spawn().unwrap();
         let written = child.stdin.take().unwrap().write_all(

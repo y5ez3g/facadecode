@@ -1612,7 +1612,7 @@ fn a_muse_code_run_gets_its_server_by_c_unless_its_project_names_one() {
         .as_array()
         .expect("the managed relay arguments");
     assert_eq!(args.len(), 2);
-    assert_eq!(args[0], facade_rules::RUN_CREDENTIAL_ARG);
+    assert_eq!(args[0], facade_kernel::mcp::RUN_CREDENTIAL_ARG);
     assert!(
         args[1]
             .as_str()
@@ -1708,8 +1708,9 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
     let private_root = |name: &str| {
         let address = row(name)["address"].as_str().unwrap().to_owned();
         let (id, _) = address.split_once('@').unwrap();
-        let run = facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap();
-        run.join(facade_rules::AGY_PLUGIN_ROOT)
+        let run =
+            facade_kernel::session::run_folder(&home.path.join("framework/runs"), id).unwrap();
+        run.join(AGY_PLUGIN_ROOT)
     };
     let workspace = home.project.join(".agents");
     let plugin = home.project.join(".agents/plugins/facade");
@@ -1763,7 +1764,7 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         let script = powershell_script(&line).expect("the plugin's launcher script");
         assert!(script.contains(&launcher), "the plugin names the launcher");
         assert!(
-            script.contains(facade_rules::RUN_CREDENTIAL_ARG),
+            script.contains(facade_kernel::mcp::RUN_CREDENTIAL_ARG),
             "{script}"
         );
     }
@@ -1775,7 +1776,7 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
             entry["args"][1]
                 .as_str()
                 .unwrap()
-                .contains(facade_rules::RUN_CREDENTIAL_ARG)
+                .contains(facade_kernel::mcp::RUN_CREDENTIAL_ARG)
         );
     }
     let hooks: Value =
@@ -1847,8 +1848,7 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
 
     // A `facade` plugin of another installation stays as it is, and the run skips it.
     std::fs::create_dir_all(&plugin).unwrap();
-    let other = facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade");
-    for (name, text) in &other {
+    for (name, text) in AGY_PLUGIN_0_0_1 {
         std::fs::write(plugin.join(name), text).unwrap();
     }
     start("busy");
@@ -1902,10 +1902,10 @@ fn an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_first_tur
         wait_until(secs(10), || !root.exists()),
         "the run's private plugin goes with the run"
     );
-    for (name, text) in &other {
+    for (name, text) in AGY_PLUGIN_0_0_1 {
         assert_eq!(
             std::fs::read_to_string(plugin.join(name)).unwrap(),
-            *text,
+            text,
             "{name}"
         );
     }
@@ -3519,11 +3519,11 @@ fn each_cli_s_guest_server_responds_as_recorded(through: Through) {
         values: Vec::new(),
     };
     // Guest discovery uses the machine's login environment. Enable only the fixture CLI.
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .expect("the built-in CLI rules")
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .filter(|rule| rule.cli != "fake")
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .filter(|cli| cli.name() != "fake")
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let settings = json!({ "names": [], "clis": clis }).to_string();
 

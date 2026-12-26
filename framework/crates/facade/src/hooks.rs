@@ -1,6 +1,6 @@
 //! `facade hook …`: what a CLI's hooks run. A hook reads its input from standard input, at most
 //! 1 MiB and for at most one second, prints its output in the format of the CLI it names, as
-//! `facade_rules::hook` gives it, and never stands in the CLI's way: it exits 0 whatever happens.
+//! `facade_kernel::session` gives it, and never stands in the CLI's way: it exits 0 whatever happens.
 //!
 //! Hooks of a run Facade Framework started:
 //!
@@ -28,7 +28,10 @@ use std::time::Duration;
 
 use facade_base::process::ProcessIdentity;
 use facade_base::{paths, unix_process};
-use facade_rules::hook;
+use facade_kernel::catalog::{Catalog, Cli};
+use facade_kernel::environment;
+use facade_kernel::launch::INSTRUCTIONS_FILE;
+use facade_kernel::session::{self, Reported, RunStart, SessionChange};
 use serde_json::Value;
 
 /// The most hook input read.
@@ -88,23 +91,25 @@ pub(crate) fn run(event: HookEvent, agent: Option<&str>) {
     match event {
         HookEvent::SessionStart { file, cli, .. } => {
             if cli.is_none() || file.is_none() {
-                report_run_session(
-                    file.as_deref(),
-                    agent,
-                    cli.as_deref(),
-                    facade_rules::session_from_hook,
-                )
+                report_run_session(file.as_deref(), agent, cli.as_deref(), |input| {
+                    session::session_from_hook(Catalog::installed(), input)
+                })
             }
         }
         HookEvent::SessionPrompt { file, cli } => {
             report_run_session(Some(&file), agent, None, |input| {
-                facade_rules::session_from_prompt(&cli, input).map(Some)
+                session::session_from_prompt(built_in(&cli)?, input).map(Some)
             })
         }
         HookEvent::Title { file, command } => retitle(&file, command.as_deref()),
         HookEvent::Instructions { cli } => print_run_start(&cli, agent),
         HookEvent::Approve { cli } => print_approval(&cli),
     }
+}
+
+/// The CLI a hook names. None where this build has no such CLI.
+fn built_in(cli: &str) -> Option<&'static Cli> {
+    Catalog::installed().get(cli).ok().flatten()
 }
 
 /// LIFE-48: an inherited agent hint only selects a candidate. The nearest native CLI must be
@@ -126,18 +131,18 @@ fn session_hook_is_current_run(cli: &str, agent: Option<&str>) -> bool {
         child = parent.clone();
         Some((parent, image))
     });
-    nearest_session_process_is_run(cli, &expected, &image, parents)
+    nearest_session_process_is_run(built_in(cli), &expected, &image, parents)
 }
 
 fn nearest_session_process_is_run(
-    cli: &str,
+    cli: Option<&Cli>,
     expected: &ProcessIdentity,
     managed_image: &Path,
     parents: impl IntoIterator<Item = (ProcessIdentity, Option<PathBuf>)>,
 ) -> bool {
     for (process, image) in parents {
         let Some(image) = image else { return false };
-        if hook::is_session_hook_process(cli, &image, managed_image) {
+        if cli.is_some_and(|cli| session::is_hook_process(cli, &image, managed_image)) {
             return process == *expected;
         }
     }
@@ -149,7 +154,7 @@ fn report_run_session(
     file: Option<&Path>,
     agent: Option<&str>,
     cli: Option<&str>,
-    report: impl FnOnce(&[u8]) -> Option<Option<facade_rules::Reported>>,
+    report: impl FnOnce(&[u8]) -> Option<Option<Reported>>,
 ) {
     if in_background_job() {
         return;
@@ -177,10 +182,12 @@ fn report_run_session(
 /// same input to the person's own title command `command`.
 fn retitle(file: &Path, command: Option<&str>) {
     let input = read_input().unwrap_or_default();
-    if let Some(folder) = session_folder(file)
-        && let Some(reported) = facade_rules::session_from_title(&input)
-    {
-        write_own_session(&folder, reported.as_ref());
+    if let Some(folder) = session_folder(file) {
+        match session::title_hook(Catalog::installed(), &input) {
+            SessionChange::Ignore => {}
+            SessionChange::Clear => write_own_session(&folder, None),
+            SessionChange::Set(reported) => write_own_session(&folder, Some(&reported)),
+        }
     }
     if let Some(command) = command.filter(|command| !command.is_empty()) {
         pipe_to_shell(command, &input);
@@ -202,7 +209,7 @@ fn private_run_folder(runs: &Path, agent: &str) -> Option<PathBuf> {
     if digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
         return None;
     }
-    let folder = facade_rules::run_folder(runs, agent)?;
+    let folder = session::run_folder(runs, agent)?;
     (folder.canonicalize().ok()? == folder).then_some(folder)
 }
 
@@ -213,7 +220,7 @@ fn agent_run_folder(agent: Option<&str>) -> Option<PathBuf> {
 
 /// Resolves the parent of an absolute session file to the agent's private run folder.
 fn session_folder(file: &Path) -> Option<PathBuf> {
-    if !file.is_absolute() || file.file_name() != Some(OsStr::new(facade_rules::SESSION_FILE)) {
+    if !file.is_absolute() || file.file_name() != Some(OsStr::new(session::SESSION_FILE)) {
         return None;
     }
     let runs = runs_root()?;
@@ -223,12 +230,16 @@ fn session_folder(file: &Path) -> Option<PathBuf> {
 }
 
 /// Records a session the CLI chose for this run, or clears its file when the CLI chose none.
-fn write_own_session(folder: &Path, reported: Option<&facade_rules::Reported>) {
-    if reported
-        .is_none_or(|session| hook::is_run_own_session(&crate::launch_environment().0, &session.id))
-    {
-        let file = folder.join(facade_rules::SESSION_FILE);
-        let _ = facade_rules::write_session_file(&file, reported);
+fn write_own_session(folder: &Path, reported: Option<&Reported>) {
+    if reported.is_none_or(|reported| {
+        session::owns_session(
+            Catalog::installed(),
+            &crate::launch_environment().0,
+            &reported.id,
+        )
+    }) {
+        let file = folder.join(session::SESSION_FILE);
+        let _ = session::write_session_file(&file, reported);
     }
 }
 
@@ -236,7 +247,7 @@ fn write_own_session(folder: &Path, reported: Option<&facade_rules::Reported>) {
 /// `input` on its standard input and the hook's standard output and error as its own, and waits
 /// for it.
 fn pipe_to_shell(command: &str, input: &[u8]) {
-    let words = facade_rules::hook::title_command(command);
+    let words = session::title_command(command);
     let Some((program, arguments)) = words.split_first() else {
         return;
     };
@@ -256,25 +267,28 @@ fn pipe_to_shell(command: &str, input: &[u8]) {
 /// format.
 fn print_run_start(cli: &str, agent: Option<&str>) {
     let input = read_json();
-    let instructions = agent_run_folder(agent).and_then(|folder| {
-        std::fs::read_to_string(folder.join(facade_rules::INSTRUCTIONS_FILE)).ok()
-    });
-    let own_session = facade_rules::session_variable(cli).and_then(|name| std::env::var(name).ok());
-    let start = hook::RunStart::new(
-        input.as_ref(),
-        own_session.as_deref(),
-        instructions.as_deref(),
-    );
-    if let Some(output) = hook::run_start_output(cli, &start) {
+    let instructions = agent_run_folder(agent)
+        .and_then(|folder| std::fs::read_to_string(folder.join(INSTRUCTIONS_FILE)).ok());
+    let Some(cli) = built_in(cli) else { return };
+    let own_session =
+        environment::own_session_variable(cli).and_then(|name| std::env::var(name).ok());
+    let start = RunStart {
+        input: input.as_ref(),
+        own_session: own_session.as_deref(),
+        instructions: instructions.as_deref(),
+    };
+    if let Some(output) = session::run_start_reply(cli, &start) {
         print_or_end!("{output}");
     }
 }
 
 /// `approve <cli>`: prints the approval of a call of one of Facade Framework's own tools.
 fn print_approval(cli: &str) {
-    let server = std::env::var(hook::MUSE_SERVER_VARIABLE).ok();
+    let Some(cli) = built_in(cli) else { return };
+    let server =
+        environment::approval_server_variable(cli).and_then(|name| std::env::var(name).ok());
     if let Some(output) =
-        read_json().and_then(|input| hook::approval_output(cli, &input, server.as_deref()))
+        read_json().and_then(|input| session::approval_reply(cli, &input, server.as_deref()))
     {
         print_or_end!("{output}");
     }
@@ -282,7 +296,8 @@ fn print_approval(cli: &str) {
 
 /// Whether the hook runs in a background job of its session.
 fn in_background_job() -> bool {
-    std::env::var_os(hook::BACKGROUND_JOB_VARIABLE).is_some_and(|dir| !dir.is_empty())
+    environment::background_job_variables(Catalog::installed())
+        .any(|name| std::env::var_os(name).is_some_and(|dir| !dir.is_empty()))
 }
 
 /// The hook's input as JSON, or None where it is not.
@@ -314,6 +329,7 @@ mod tests {
             pid: 20,
             birth: "old".into(),
         };
+        let grok = facade_drivers::catalog().get("grok").unwrap();
         let image = Path::new("/tools/grok");
         let parent = |pid, birth: &str, executable: Option<&str>| {
             (
@@ -325,7 +341,7 @@ mod tests {
             )
         };
         assert!(nearest_session_process_is_run(
-            "grok",
+            grok,
             &managed,
             image,
             [
@@ -335,7 +351,7 @@ mod tests {
         ));
         // A nested CLI from another installation still terminates the search.
         assert!(!nearest_session_process_is_run(
-            "grok",
+            grok,
             &managed,
             image,
             [
@@ -344,13 +360,13 @@ mod tests {
             ]
         ));
         assert!(!nearest_session_process_is_run(
-            "grok",
+            grok,
             &managed,
             image,
             [parent(20, "reused", Some("/tools/grok")),]
         ));
         assert!(!nearest_session_process_is_run(
-            "grok",
+            grok,
             &managed,
             image,
             [
@@ -358,9 +374,9 @@ mod tests {
                 parent(20, "old", Some("/tools/grok")),
             ]
         ));
-        assert!(!nearest_session_process_is_run("grok", &managed, image, []));
+        assert!(!nearest_session_process_is_run(grok, &managed, image, []));
         assert!(!nearest_session_process_is_run(
-            "unknown",
+            None,
             &managed,
             image,
             [parent(20, "old", Some("/tools/grok")),]
@@ -368,7 +384,7 @@ mod tests {
         // A configured executable is also a CLI root, including nested copies.
         let custom = Path::new("/tools/facade-fakecli");
         assert!(!nearest_session_process_is_run(
-            "grok",
+            grok,
             &managed,
             custom,
             [

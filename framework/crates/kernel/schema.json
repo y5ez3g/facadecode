@@ -37,7 +37,7 @@
     "own": {
       "type": "object",
       "additionalProperties": true,
-      "description": "Fields specific to this CLI. The `Driver` struct in\n`framework/crates/rules/src/<cli>/mod.rs` defines and documents them. The driver rejects\nunknown fields and reports missing required fields.",
+      "description": "Fields specific to this CLI. The `Driver` struct in\n`framework/crates/drivers/src/<cli>/mod.rs` defines and documents them. The driver rejects\nunknown fields and reports missing required fields.",
       "default": null
     }
   },

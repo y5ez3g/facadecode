@@ -41,9 +41,9 @@ fn input(event: &str, session: &str, more: Value) -> String {
 
 /// The session file of agent `id`'s run, which Facade Framework names in its CLI's session-start hook.
 fn session_file(home: &TestHome, id: &str) -> PathBuf {
-    facade_rules::run_folder(&home.path.join("framework/runs"), id)
+    facade_kernel::session::run_folder(&home.path.join("framework/runs"), id)
         .expect("the agent has one run")
-        .join(facade_rules::SESSION_FILE)
+        .join(facade_kernel::session::SESSION_FILE)
 }
 
 /// The session the daemon has recorded for this agent.

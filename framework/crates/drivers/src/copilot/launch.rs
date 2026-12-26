@@ -1,0 +1,319 @@
+//! A Copilot run gets its MCP override from a file of the run's that a late argument names, its
+//! instructions from a folder of the run's, and its session report from a plugin of the run's. A
+//! child's environment loses the instructions folder.
+//!
+//! The person's options and Copilot's settings can turn off a server named `facade`, the name of
+//! the run's server; the run's launch notes then say so.
+
+use std::path::Path;
+
+use facade_base::model::error::ErrorBody;
+use facade_base::system::{env_var, remove_env_var, set_env_var};
+use facade_kernel::catalog::{Env, Profile};
+use facade_kernel::config::{powershell_word, read_config, shell_word};
+use facade_kernel::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::mcp::{Relay, SERVER, stdio_entry};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::{Driver, config_dir};
+
+/// The run's MCP override, which a late argument names.
+const MCP_CONFIG: &str = "copilot-mcp.json";
+/// The plugin that reports the run's session.
+const PLUGIN: &str = "copilot-session";
+const INSTRUCTIONS_DIR: &str = "copilot-instructions";
+const INSTRUCTIONS_DIRS_ENV: &str = "COPILOT_CUSTOM_INSTRUCTIONS_DIRS";
+
+impl Launch for Driver {
+    fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        if let Some(relay) = plan.give_tools(run, Ok) {
+            add_tools(plan, run, &relay);
+        }
+        if let Some(file) = run.session_file {
+            report(plan, run, file);
+        }
+        Ok(())
+    }
+
+    fn leave_run(&self, _: &Profile, env: &mut Env, _: bool) {
+        drop_instructions(env);
+    }
+}
+
+/// Copilot's highest-priority MCP override names Facade Framework's server for the run, so it wins over a
+/// `facade` server in any other source. Its tools stay loaded: when Copilot defers them behind tool search,
+/// a later turn's search no longer lists the tools an earlier turn loaded, and the model says it has no
+/// `send_message`. START-5, START-34: Copilot reads the managed instructions from the run's
+/// private custom instructions directory.
+fn add_tools(plan: &mut LaunchPlan, run: &Run, relay: &Relay) {
+    let mut entry = stdio_entry(&relay.entry());
+    entry["type"] = json!("local");
+    entry["tools"] = json!(["*"]);
+    entry["deferTools"] = json!("never");
+    let config = json!({ "mcpServers": { SERVER: entry } });
+    let folder = run.folder.join(INSTRUCTIONS_DIR);
+    let dirs = match env_var(run.env, INSTRUCTIONS_DIRS_ENV) {
+        Some(dirs) => format!("{dirs},{}", folder.display()),
+        None => folder.to_string_lossy().into_owned(),
+    };
+    plan.args.tools.push(format!("--allow-tool={SERVER}"));
+    let file = run.folder.join(MCP_CONFIG);
+    let late = format!("--additional-mcp-config=@{}", file.display());
+    plan.args.late.push(late);
+    plan.env.own.insert(INSTRUCTIONS_DIRS_ENV.into(), dirs);
+    plan.add_file(
+        FilePart::Tools,
+        (MCP_CONFIG.into(), format!("{config:#}\n")),
+    );
+    plan.add_file(
+        FilePart::Tools,
+        (
+            format!("{INSTRUCTIONS_DIR}/.github/instructions/facade.instructions.md"),
+            relay.instructions.to_owned(),
+        ),
+    );
+    if let Some(notice) = notice(run) {
+        plan.note(NoteAt::Warning, notice);
+    }
+}
+
+/// START-57: Removes the source run's instructions directory from a child's environment.
+fn drop_instructions(env: &mut Env) {
+    let (Some(home), Some(agent), Some(dirs)) = (
+        env_var(env, "FACADE_HOME"),
+        env_var(env, "FACADE_AGENT"),
+        env_var(env, INSTRUCTIONS_DIRS_ENV),
+    ) else {
+        return;
+    };
+    let runs = Path::new(home).join("framework/runs").join(agent);
+    let kept: Vec<_> = dirs
+        .split(',')
+        .filter(|dir| {
+            let dir = Path::new(dir);
+            !(dir.ends_with(INSTRUCTIONS_DIR)
+                && dir.parent().and_then(Path::parent) == Some(runs.as_path()))
+        })
+        .collect();
+    let value = (!kept.is_empty()).then(|| kept.join(","));
+    if value.as_deref() == Some(dirs) {
+        return;
+    }
+    match value {
+        Some(value) => set_env_var(env, INSTRUCTIONS_DIRS_ENV, value),
+        None => remove_env_var(env, INSTRUCTIONS_DIRS_ENV),
+    }
+}
+
+/// Adds the plugin whose session-start hook reports the session to `file`.
+fn report(plan: &mut LaunchPlan, run: &Run, file: &Path) {
+    let plugin = run.folder.join(PLUGIN);
+    let manifest = json!({ "name": "facade-code-session", "version": "1.0.0" });
+    let file = file.to_string_lossy();
+    let bash = format!(
+        "exec {} hook session-start {}",
+        shell_word(run.facade),
+        shell_word(&file),
+    );
+    let powershell = format!(
+        "& {} 'hook' 'session-start' {}; exit $LASTEXITCODE",
+        powershell_word(run.facade),
+        powershell_word(&file),
+    );
+    let hooks = json!({
+        "version": 1,
+        "hooks": {
+            "SessionStart": [{
+                "type": "command",
+                "bash": bash,
+                "powershell": powershell,
+                "timeoutSec": 10
+            }]
+        }
+    });
+    plan.args
+        .tools
+        .push(format!("--plugin-dir={}", plugin.display()));
+    plan.add_file(
+        FilePart::Report,
+        (
+            format!("{PLUGIN}/.plugin/plugin.json"),
+            format!("{manifest:#}\n"),
+        ),
+    );
+    plan.add_file(
+        FilePart::Report,
+        (format!("{PLUGIN}/hooks/hooks.json"), format!("{hooks:#}\n")),
+    );
+    plan.captures = true;
+}
+
+/// The launch note where the person's options or Copilot's settings turn off a server named
+/// `facade`.
+fn notice(run: &Run) -> Option<&'static str> {
+    let (grammar, words) = (run.profile().arguments(), run.words);
+    let names_facade = |option| {
+        grammar
+            .found(words, option)
+            .iter()
+            .any(|found| found.value.as_deref() == Some(SERVER))
+    };
+    if names_facade("--disable-mcp-server") {
+        return Some("GitHub Copilot CLI's facade MCP server is disabled by --disable-mcp-server.");
+    }
+    if names_facade("--enable-mcp-server") {
+        return None;
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct McpSettings {
+        disabled_mcp_servers: Vec<String>,
+        #[serde(default)]
+        enabled_mcp_servers: Vec<String>,
+    }
+    let path = config_dir(grammar, run.cwd, run.env, words)?.join("settings.json");
+    let settings: McpSettings = serde_json::from_value(read_config(&path)?).ok()?;
+    let lists_facade = |servers: &[String]| servers.iter().any(|name| name == SERVER);
+    (lists_facade(&settings.disabled_mcp_servers) && !lists_facade(&settings.enabled_mcp_servers))
+        .then_some("GitHub Copilot CLI's facade MCP server is disabled in its settings.json.")
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_kernel::mcp::instructs_by_hook;
+    use serde_json::Value;
+
+    use crate::arguments::{refused, second_values_refused};
+    use crate::checks::{adds_to_environment, describes};
+    use crate::composed::facade_server;
+    use crate::launches::{cli, in_run, launch, launch_in, scratch, write};
+    use crate::starts::given_tools;
+
+    /// START-18. The tools are part of its start.
+    #[test]
+    fn a_start_is_given_the_tools() {
+        let tools = given_tools("copilot");
+        assert!(tools.given(), "{tools:?}");
+    }
+
+    /// A selected plugin that is neither installed nor in a local directory marketplace is not on the
+    /// machine: a Copilot run in a folder whose Claude settings select one is given the tools.
+    #[test]
+    fn copilot_is_given_the_tools_beside_a_selected_plugin_that_is_not_on_the_machine() {
+        let root = scratch("copilotremoteplugin");
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        write(
+            cwd.join(".claude/settings.json"),
+            r#"{
+            "enabledPlugins": { "codex@openai-codex": true },
+            "extraKnownMarketplaces": {
+                "openai-codex": { "source": { "source": "github", "repo": "openai/codex-plugin-cc" } }
+            }
+        }"#,
+        );
+        let launch = launch_in(&cwd, "copilot", &[], &[("HOME", home.to_str().unwrap())]);
+        assert_eq!(launch.tools, facade_server(), "{:?}", launch.tools);
+    }
+
+    /// Copilot 1.0.116 defers MCP tools behind tool search once a run has more than 30 tools, and a later
+    /// turn's search no longer lists the tools an earlier turn loaded. Facade's tools stay loaded.
+    #[test]
+    fn copilot_keeps_facade_tools_out_of_tool_search() {
+        let root = scratch("copilot-defer");
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        let launch = launch_in(&cwd, "copilot", &[], &[("HOME", home.to_str().unwrap())]);
+        let (_, text) = launch
+            .files
+            .iter()
+            .find(|(file, _)| file == "copilot-mcp.json")
+            .unwrap();
+        let config = serde_json::from_str::<Value>(text).unwrap();
+        assert_eq!(config["mcpServers"]["facade"]["deferTools"], "never");
+        assert_eq!(launch.tools, facade_server());
+    }
+
+    /// START-5, START-34: Copilot reads the managed text from a run-private custom instruction file.
+    #[test]
+    fn copilot_adds_run_instructions_beside_the_person_s_instructions() {
+        let launch = launch(
+            "copilot",
+            &["--allow-all-mcp-server-instructions"],
+            &[("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", "/person,/project")],
+        );
+        let filename = "copilot-instructions/.github/instructions/facade.instructions.md";
+        assert_eq!(
+            launch.files.iter().find(|(name, _)| name == filename),
+            Some(&(filename.into(), "You are Facade agent #a3.".into()))
+        );
+        assert!(launch.entries.tools.is_none());
+        assert_eq!(
+            launch.env.own["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
+            format!("/person,/project,{}", in_run("copilot-instructions")),
+        );
+    }
+
+    /// SET-11: each option Copilot's help writes with `[<tools>...]` takes every argument up to the
+    /// next option, as Copilot reads it, so an entry written as the help shows is no problem. A
+    /// value after `=` is the option's only one, and an option the help gives one value, as
+    /// `--add-dir`, takes one.
+    #[test]
+    fn copilot_s_list_options_take_every_value_up_to_the_next_option() {
+        let lists = [
+            "--allow-tool",
+            "--allow-url",
+            "--available-tools",
+            "--deny-tool",
+            "--deny-url",
+            "--excluded-tools",
+            "--secret-env-vars",
+        ];
+        assert_eq!(second_values_refused("copilot", &lists), [""; 0]);
+        assert_eq!(
+            refused(
+                "copilot",
+                &["--excluded-tools=web_fetch", "session_history"]
+            ),
+            ["1:positional"]
+        );
+        assert_eq!(
+            refused("copilot", &["--add-dir", "/a", "/b"]),
+            ["2:positional"]
+        );
+    }
+
+    /// What a launch added to its CLI's environment comes out again, and what the person set
+    /// stays.
+    #[test]
+    fn what_a_launch_added_to_the_environment_comes_out_again() {
+        assert!(adds_to_environment("copilot", &[("PATH", "/bin")]));
+        let person = [("COPILOT_CUSTOM_INSTRUCTIONS_DIRS", "/person,/project")];
+        assert!(adds_to_environment("copilot", &person));
+    }
+
+    /// The launch notes say what gives the run the tools and reports its session.
+    #[test]
+    fn the_notes_describe_the_launch() {
+        for launch in describes(
+            "copilot",
+            "--additional-mcp-config",
+            Some("copilot-mcp.json"),
+            &[
+                "Added --additional-mcp-config.",
+                "SessionStart",
+                "Configured the facade MCP server",
+                "Set COPILOT_CUSTOM_INSTRUCTIONS_DIRS to load Facade Framework instructions for managed agents from this run's private folder.",
+            ],
+        ) {
+            assert_eq!(launch.tools, facade_server());
+            let option = "--allow-all-mcp-server-instructions";
+            assert!(!launch.command.iter().any(|arg| arg == option));
+        }
+    }
+
+    #[test]
+    fn a_hook_gives_the_run_its_instructions() {
+        assert!(instructs_by_hook(cli("copilot")));
+    }
+}

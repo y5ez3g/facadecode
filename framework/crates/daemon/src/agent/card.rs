@@ -4,10 +4,11 @@
 //! the person's Enter. The person's keys only tell when a line starts and ends: what they hold is
 //! not read.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use facade_rules::input_box::{CardRead, Shape};
-use facade_screen::ScreenView;
+use facade_kernel::input_box::{CardRead, Shape};
+use facade_kernel::reading::Frame;
 use tokio::time::Instant;
 
 use super::person::{SinceEnter, TypedLine};
@@ -93,7 +94,7 @@ pub(super) struct CardReader {
     learned: Option<Shape>,
     /// MSG-61. The complete frame the line's first key went on after, until a frame shows the box
     /// it went into, the line ends, also after its Enter, or `LEARN_WITHIN` after the key.
-    before: Option<(ScreenView, Instant)>,
+    before: Option<(Arc<Frame>, Instant)>,
     /// MSG-58. What the box showed before the line's first key, and whether its start was off the
     /// screen.
     base: Option<(String, bool)>,
@@ -125,7 +126,7 @@ impl CardReader {
     /// a question, as it goes on to the CLI: what the box shows now is the line's base. `before` is
     /// the complete frame on the screen as the key goes on, to learn the box from where the reader
     /// has yet to learn one and no message stored one.
-    pub(super) fn start(&mut self, before: Option<ScreenView>) {
+    pub(super) fn start(&mut self, before: Option<Arc<Frame>>) {
         self.started = true;
         self.base = self.shown.read.clone();
         self.before = before.map(|view| (view, Instant::now() + LEARN_WITHIN));
@@ -163,7 +164,7 @@ impl CardReader {
     pub(super) fn frame(
         &mut self,
         stored: Option<&Shape>,
-        view: &ScreenView,
+        view: &Frame,
         line: Option<&mut TypedLine>,
         question: bool,
     ) -> Showed {
@@ -199,7 +200,7 @@ impl CardReader {
                 self.shown.see(None);
                 Showed::Empty
             }
-            CardRead::Line(text, cut) => {
+            CardRead::Line { text, cut } => {
                 self.shown.see(Some((text, cut)));
                 if let Some(line) = line.filter(|line| line.since == SinceEnter::Drawing)
                     && let Some(draft) = self.shown.line_since(&self.base)

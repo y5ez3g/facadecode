@@ -18,6 +18,7 @@ use facade_base::api_v1::Size;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::DeliveryFailure;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
+use facade_base::system::{SYSTEM, System};
 use facade_base::unix_process;
 use facade_base::{
     model::agent::{
@@ -25,13 +26,16 @@ use facade_base::{
     },
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputState},
 };
-use facade_rules::Rule;
+use facade_kernel::catalog::Cli;
+use facade_kernel::reading;
+use facade_kernel::typing;
 use facade_screen::{CursorRowWrites, InputEvent, ParsedOutput, StatusEvent, TerminalColors};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::card::{CardReader, Showed};
+use super::frames::Frames;
 use super::glyph::Glyph;
 use super::person::{
     ComposerKey, ENTER_DRAWN_AFTER, ENTER_READ_AGAIN, HeldEnter, KeyOffset, PersonInput,
@@ -45,9 +49,7 @@ use super::terminal::{
     CheckedInput, DeliveryInput, MAX_READ_BYTES, Terminal, TerminalEvent, TerminalWait,
 };
 use super::typist::input_gate::InputGate;
-use super::typist::{
-    BoxWrites, DeliveryWrite, InputObservation, MessageTyping, Modes, Typing, Typist,
-};
+use super::typist::{BoxWrites, DeliveryWrite, InputObservation, MessageTyping, Typing, Typist};
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
     ActorStart, AgentCommand, FIRST_RUN, Input, InputRejection, Inspection, MAX_INPUT_BYTES,
@@ -138,10 +140,8 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         state,
         ..
     } = start;
-    // The agent reads its CLI by the rule this build has under the rule's name.
-    let rule: Option<&'static Rule> = rule
-        .as_deref()
-        .and_then(|name| facade_rules::find(name).ok().flatten());
+    // The agent reads its CLI by what this build has under the rule's name.
+    let cli = crate::catalog::cli(rule.as_deref());
     if let ScreenStart::Recovered { log: Some(log), .. } = &screen {
         links.shared.record.lock().unwrap().title = log.recovered_title.clone();
     }
@@ -156,13 +156,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
             } => Some(screen.as_ref()),
             _ => None,
         };
-        StateTracker::new(
-            rule,
-            state.started,
-            state.kept,
-            info.exit.as_ref(),
-            replayed,
-        )
+        StateTracker::new(cli, state.started, state.kept, info.exit.as_ref(), replayed)
     };
     if recovered {
         tracker.recovered(Instant::now());
@@ -181,8 +175,8 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         tools_config: state.tools_config,
         trust_note: state.trust_note,
         input_gate,
-        glyph: Glyph::new(rule.and_then(|rule| rule.status_glyph.as_ref())),
-        narrow_selector: rule.is_some_and(facade_rules::narrows_selector),
+        glyph: Glyph::new(cli),
+        narrow_selector: super::narrows_selector(rule.as_deref()),
         glyph_at: None,
         facts: state.file,
         kept: None,
@@ -201,13 +195,13 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         deliveries: deliveries.clone(),
         screen_status_at: None,
         typist: Typist::new(
-            rule,
-            rule.and_then(facade_rules::console_typing),
+            cli,
+            cli.and_then(|cli| typing::console(cli, SYSTEM == System::Windows)),
             deliveries,
         )
         .with_stored(input_box),
         viewers: Viewers::new(),
-        readiness: Readiness::new(rule, &info.agent_id),
+        readiness: Readiness::new(cli, &info.agent_id),
         ready_at: None,
         person,
         escape_may_edit: false,
@@ -216,7 +210,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         submitting: VecDeque::new(),
         held: VecDeque::new(),
         ordered_input: false,
-        input_rule: rule,
+        cli,
         captures,
         launch_command,
         undrawn: None,
@@ -329,7 +323,7 @@ struct Actor {
     held: VecDeque<HeldInput>,
     /// Keep the held FIFO ordered through a sequence and the input it held back.
     ordered_input: bool,
-    input_rule: Option<&'static Rule>,
+    cli: Option<&'static Cli>,
     /// Whether the running CLI reports its session.
     captures: bool,
     launch_command: Option<String>,
@@ -623,6 +617,7 @@ impl Actor {
         if self.screen_unneeded() {
             self.screen_mut().let_go().await;
         }
+        self.screen_mut().rest_frame();
     }
 
     /// Releases the first prompt after tools settle or while a live initializer awaits discovery.
@@ -1316,8 +1311,8 @@ impl Actor {
                 self.typist.tool_write_issued(offset);
                 // MSG-58. A start's own keys end the person's line so far.
                 self.card.end_line();
-                self.readiness
-                    .tool_write_issued(self.screen.as_ref().expect("attached").screen());
+                let frame = self.screen().frame();
+                self.readiness.tool_write_issued(&frame);
                 if wrote {
                     self.wrote_input();
                 }
@@ -1400,11 +1395,11 @@ impl Actor {
     /// MSG-33. The typist reads the frame a read of the CLI's output ended in, once a read: what
     /// the CLI drew and replaced within one read is no change.
     fn observe_input_view(&mut self, at: Instant) {
-        let screen = self
+        let logged = self
             .screen
             .as_ref()
-            .expect("the screen exists while the actor runs")
-            .screen();
+            .expect("the screen exists while the actor runs");
+        let screen = logged.screen();
         if !self.typist.reads_input() {
             // The next message looks at the screen afresh.
             self.typist.forget_view();
@@ -1417,7 +1412,7 @@ impl Actor {
             self.typist.question_showed();
         }
         let drawn = self.drawn_at.unwrap_or(at);
-        self.typist.observe_view(screen.view(), at, drawn);
+        self.typist.observe_view(logged.frame(), at, drawn);
     }
 
     fn apply_output(&mut self) {
@@ -1632,7 +1627,7 @@ impl Actor {
 
     /// Applies reports and complete frames in the order the CLI emitted them.
     fn feed_cli_output(&mut self, output: &[u8]) -> (ParsedOutput, bool) {
-        let (rule, ended) = (self.input_rule, self.ended());
+        let (cli, ended) = (self.cli, self.ended());
         let after_paste = self.terminal.output_follows_paste();
         let position = self.terminal.output_position();
         let read_start = self.terminal.output_read_start();
@@ -1652,7 +1647,7 @@ impl Actor {
             &mut self.terminal,
         );
         let mut drew_input = None;
-        let mut observe = |event: InputEvent<'_>| match event {
+        let mut observe = |event: InputEvent<'_>, frames: &Frames| match event {
             InputEvent::Status {
                 event,
                 start,
@@ -1688,10 +1683,12 @@ impl Actor {
                     let frame_closed = screen.synchronized_update_deadline().is_none();
                     let frame_follows_write = screen.frame_follows_input_boundary();
                     let complete = frame_closed && frame_follows_write;
-                    let reading = Reading::at(rule, ended, None, screen, keys);
+                    let frame = frames.of(screen);
+                    let reading = Reading::at(cli, ended, None, &frame, keys);
                     let redrawn = complete
                         && screen.output_frame_complete()
-                        && (!state.watches_question_composer() || state.answer_redrawn(screen));
+                        && (!state.watches_question_composer()
+                            || state.answer_redrawn(screen, &frame));
                     let writes = terminal_writes;
                     let input_written = writes == CursorRowWrites::Current;
                     *drew_input.get_or_insert(false) |= input_written;
@@ -1734,11 +1731,16 @@ impl Actor {
                 if whole && card.reads(typist.stored.is_some(), typed_line.is_some()) {
                     let question = gate.blocked()
                         || state.native_wait().is_some()
-                        || Reading::at(rule, ended, None, screen, keys).info.state
+                        || Reading::at(cli, ended, None, &frames.of(screen), keys)
+                            .info
+                            .state
                             == InputState::Interaction;
-                    showed = super::with_screen_view(screen, |view| {
-                        card.frame(typist.stored.as_ref(), view, typed_line.as_mut(), question)
-                    });
+                    showed = card.frame(
+                        typist.stored.as_ref(),
+                        &frames.of(screen),
+                        typed_line.as_mut(),
+                        question,
+                    );
                 }
                 if !quiet && typed_line.is_some() && whole {
                     let said =
@@ -1783,7 +1785,7 @@ impl Actor {
         self.queue_replies(fed.query_replies);
         self.state_changed |= !fed.status.is_empty();
         let reads_screen = self.state.reads_screen();
-        if reads_screen || self.input_rule.is_some() {
+        if reads_screen || self.cli.is_some() {
             self.screen_status_at.get_or_insert_with(|| {
                 facade_base::perf_mark!("c4.status.armed", self.id);
                 Instant::now() + SCREEN_STATUS_DELAY
@@ -1912,7 +1914,8 @@ impl Actor {
                 .delivery_frame_precedes_edit(self.terminal.output_position());
         let fed = self.screen_mut().end_synchronized_update(for_submission);
         self.observe_input_view(Instant::now());
-        let screen = self.screen.as_ref().expect("attached").screen();
+        let logged = self.screen.as_ref().expect("attached");
+        let screen = logged.screen();
         let frame_complete = !screen.has_unfinished_unit();
         let reading = self.read_screen_input();
         let menu_redrawn = frame_follows_write && frame_complete;
@@ -1973,14 +1976,12 @@ impl Actor {
                 .reads(self.typist.stored.is_some(), self.typed_line.is_some())
         {
             let question = self.answering(Some(reading.info.state));
-            showed = super::with_screen_view(screen, |view| {
-                self.card.frame(
-                    self.typist.stored.as_ref(),
-                    view,
-                    self.typed_line.as_mut(),
-                    question,
-                )
-            });
+            showed = self.card.frame(
+                self.typist.stored.as_ref(),
+                &logged.frame(),
+                self.typed_line.as_mut(),
+                question,
+            );
         }
         if whole && !self.quiet {
             self.state_changed |= Self::follow_typed_line(
@@ -2096,11 +2097,7 @@ impl Actor {
         }
         (self.exit_sent, self.drain_deadline) = (true, None);
         self.links.settled.send_replace(true);
-        let screen = self
-            .screen
-            .as_ref()
-            .expect("the screen exists while the actor runs");
-        self.viewers.send_exit(screen.screen(), &exit);
+        self.viewers.send_exit(&exit);
         self.admit_viewers();
     }
 
@@ -2181,10 +2178,10 @@ impl Actor {
                 self.undrawn
             };
         Reading::at(
-            self.input_rule,
+            self.cli,
             self.ended(),
             pending,
-            screen,
+            &self.screen().frame(),
             &self.person.text,
         )
     }
@@ -2239,14 +2236,14 @@ impl Actor {
             .expect("the screen exists while the actor runs");
         let written = self.terminal.input_through();
         let queued = written + self.terminal.queued() as u64;
-        let modes = Modes {
+        let modes = typing::Modes {
             bracketed_paste: screen.screen().bracketed_paste(),
             application_cursor_keys: screen.screen().application_cursor_keys(),
         };
         // MSG-33. A message begins reading the input with the frame the last read ended in.
         if ready && self.typist.reads_input() && !self.typist.has_view() {
             let drawn = self.drawn_at.unwrap_or(now);
-            self.typist.observe_view(screen.screen().view(), now, drawn);
+            self.typist.observe_view(screen.frame(), now, drawn);
         }
         self.typist.native_working = self.state.native_working();
         let pasting = self.typist.pasting();
@@ -2347,9 +2344,7 @@ impl Actor {
         self.readiness.holds_delivery()
             || self.start_prompt_bytes.is_some()
             || (!self.recovered && self.state.cli_starting(Instant::now()))
-            || (self.input_rule).is_some_and(|rule| {
-                facade_rules::still_starting(rule, &self.screen().screen().view())
-            })
+            || (self.cli).is_some_and(|cli| reading::still_starting(cli, &self.screen().frame()))
     }
 
     /// Whether the screen shows a complete frame drawn by the CLI, outside an update, with no
@@ -2401,10 +2396,9 @@ impl Actor {
         if !self.terminal_ready() {
             return false;
         }
-        let screen = self.screen().screen();
         let reading = self.read_screen_input();
         self.readiness.tool_write_matches(
-            screen,
+            &self.screen().frame(),
             reading.info.state,
             !self.input_gate.blocks_delivery() && !self.state.works(),
         )
@@ -2463,12 +2457,12 @@ impl Actor {
         let screen = self
             .screen
             .as_ref()
-            .expect("the screen exists while the actor runs")
-            .screen();
+            .expect("the screen exists while the actor runs");
+        let (screen, frame) = (screen.screen(), screen.frame());
         let asking = native_wait
             || (screen.output_frame_complete()
                 && reading.info.state == InputState::Interaction
-                && !self.readiness.in_tool_panel(screen));
+                && !self.readiness.in_tool_panel(&frame));
         if asking && self.readiness.interrupt_tools_for_question() {
             let revoked = self.pending_tool_write.take().is_some();
             self.typist.withdraw_tool_writes(revoked, |_| true);
@@ -2487,6 +2481,7 @@ impl Actor {
         };
         let view = StartView {
             screen,
+            frame: &frame,
             input,
             works: self.state.works(),
             start_bound: if native_wait {
@@ -2721,7 +2716,7 @@ impl Actor {
                     startup_menu_keys: false,
                 });
             }
-            if self.input_rule.is_some() {
+            if self.cli.is_some() {
                 keys.pop();
                 hold_enter = true;
             }
@@ -2842,14 +2837,14 @@ impl Actor {
             || self.whole_frame() && self.read_screen_input().info.state == InputState::Interaction
     }
 
-    // MSG-41. The question still owns Enter until the ordinary screen returns.
+    // MSG-30. The question still owns Enter until the ordinary screen returns.
     fn answering(&self, state: Option<InputState>) -> bool {
         self.input_gate.blocked()
             || self.state.native_wait().is_some()
             || state == Some(InputState::Interaction)
     }
 
-    // MSG-29, MSG-39, MSG-41. Only external input edits this line. A question
+    // MSG-29, MSG-30, MSG-39. Only external input edits this line. A question
     // owns its answer even while the application redraws the ordinary screen.
     fn external_keys(&mut self, keys: impl IntoIterator<Item = ComposerKey>, from: KeysFrom) {
         let mut keys = keys.into_iter().peekable();
@@ -2893,8 +2888,7 @@ impl Actor {
                         let screen = self.screen().screen();
                         let whole = !screen.is_drawing() && !screen.awaiting_sync_end();
                         let learns = self.card.learns() && self.typist.stored.is_none();
-                        let before = (whole && learns)
-                            .then(|| super::with_screen_view(screen, |view| view.clone()));
+                        let before = (whole && learns).then(|| self.screen().frame());
                         self.card.start(before);
                     }
                 }
@@ -2910,7 +2904,7 @@ impl Actor {
         keys: impl IntoIterator<Item = ComposerKey>,
         from: KeysFrom,
     ) {
-        if !bytes.is_empty() && self.input_rule.is_some() {
+        if !bytes.is_empty() && self.cli.is_some() {
             self.external_keys(keys, from);
         }
         self.terminal.push_input(bytes);
@@ -3070,7 +3064,8 @@ impl Actor {
     /// MSG-60. Reads the message box of the frame on the screen, if it is complete and no
     /// synchronized update may still change it.
     fn card_follow_frame(&mut self, question: bool) {
-        let screen = self.screen.as_ref().expect("attached").screen();
+        let logged = self.screen.as_ref().expect("attached");
+        let screen = logged.screen();
         if screen.is_drawing()
             || screen.awaiting_sync_end()
             || !self
@@ -3079,14 +3074,12 @@ impl Actor {
         {
             return;
         }
-        super::with_screen_view(screen, |view| {
-            self.card.frame(
-                self.typist.stored.as_ref(),
-                view,
-                self.typed_line.as_mut(),
-                question,
-            )
-        });
+        self.card.frame(
+            self.typist.stored.as_ref(),
+            &logged.frame(),
+            self.typed_line.as_mut(),
+            question,
+        );
     }
 
     /// Lets Enter go when the preceding input was drawn, or when its hold expires.
@@ -3193,14 +3186,11 @@ impl Actor {
             return;
         }
         facade_base::perf_mark!("c4.status.read", self.id);
-        let screen = self
-            .screen
-            .as_ref()
-            .expect("the screen exists while the actor runs");
-        self.state.observe(screen.screen());
+        let frame = self.screen().frame();
+        self.state.observe(&frame);
         let input = self.read_screen_input();
         let wait = (input.info.state == InputState::Interaction
-            && !self.readiness.in_tool_panel(screen.screen()))
+            && !self.readiness.in_tool_panel(&frame))
         .then_some(input.wait_kind.unwrap_or(WaitKind::Unknown));
         let now = Instant::now();
         let prior_bound = self.state.start_bound();
@@ -3509,7 +3499,7 @@ mod tests {
 
     use facade_base::model::message::{DeliveryStatus, TextWritten};
     use facade_base::terminal::{TestCli, test_terminal};
-    use facade_rules::input_box::{Shape, new_symbol};
+    use facade_kernel::input_box::{Shape, new_symbol};
 
     use super::*;
     use crate::agent::tests::{claude_trust_frame, plain_claude_frame, record};
@@ -3672,7 +3662,9 @@ mod tests {
          perf-busy-25-11\ncount from 1 to 300, one number per line, no tools";
 
     fn muse_windows_output() -> Vec<&'static [u8]> {
-        recorded_output(include_bytes!("muse-1.4.25-win32-delivery.log"))
+        recorded_output(include_bytes!(
+            "../../../drivers/tests/cases/muse/agent/muse-1.4.25-win32-delivery.log"
+        ))
     }
 
     /// The output records of a screen log, in order.
@@ -3758,16 +3750,16 @@ mod tests {
         text: &str,
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "muse", 120, 30).await;
-        let rule = facade_rules::find("muse").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("muse"));
         // Use Muse's Windows console settings on every host playing the recorded output.
-        let console = facade_rules::ConsoleTyping {
+        let console = facade_kernel::typing::ConsoleTyping {
             per_char: Duration::from_millis(1),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
             burst_end_key: None,
             key_records: false,
         };
-        actor.typist = Typist::new(Some(rule), Some(console), messages.delivery_handle());
+        actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
         // The earlier startup records negotiate terminal modes. Begin with the empty composer.
         replay_muse_output(&mut actor, &mut cli, &frames[6..24]).await;
         let (kept, settled) = post_new(messages, message(0, "a1"));
@@ -3813,17 +3805,17 @@ mod tests {
         text: &str,
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
-        let rule = facade_rules::find("codex").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("codex"));
         // Codex's Windows console settings, on every host playing the recorded output, without the
         // key that ends a paste burst, as recorded.
-        let console = facade_rules::ConsoleTyping {
+        let console = facade_kernel::typing::ConsoleTyping {
             per_char: Duration::from_millis(3),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
             burst_end_key: None,
             key_records: false,
         };
-        actor.typist = Typist::new(Some(rule), Some(console), messages.delivery_handle());
+        actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
         replay_muse_output(&mut actor, &mut cli, &frames[..107]).await;
         // Codex asked for the terminal's device attributes as it started; the answer went first.
         expect_cli_input(&mut cli, b"\x1b[?6c");
@@ -3866,7 +3858,9 @@ mod tests {
         let (keep_clock, blocked) = hold_clock();
         let home = crate::test_folder::TestFolder::new("actor-codex-line-break");
         let (messages, _) = messages();
-        let frames = recorded_output(include_bytes!("codex-0.174.0-win32-line-break.log"));
+        let frames = recorded_output(include_bytes!(
+            "../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
+        ));
         assert_eq!(frames.len(), 116);
         let deadline = Instant::now() + Duration::from_secs(30);
         let (mut actor, mut cli, settled) =
@@ -4001,7 +3995,9 @@ mod tests {
     async fn msg_33_a_message_that_ends_in_line_breaks_is_submitted_on_windows() {
         let (keep_clock, blocked) = hold_clock();
         let muse = muse_windows_output();
-        let codex = recorded_output(include_bytes!("codex-0.174.0-win32-line-break.log"));
+        let codex = recorded_output(include_bytes!(
+            "../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
+        ));
         for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
             let home = crate::test_folder::TestFolder::new("actor-muse-final-line-break");
             let (posts, _) = messages();
@@ -4040,8 +4036,8 @@ mod tests {
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, cli_name, 60, 40).await;
         actor.typist = Typist::new(
-            Some(facade_rules::find(cli_name).unwrap().unwrap()),
-            Some(facade_rules::ConsoleTyping {
+            Some(crate::catalog::cli(Some(cli_name)).unwrap()),
+            Some(facade_kernel::typing::ConsoleTyping {
                 per_char: Duration::from_millis(3),
                 records_above_bmp: true,
                 line_break: Some(line_break),
@@ -4095,7 +4091,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn msg_34_a_message_that_fills_its_last_row_is_submitted_on_windows() {
         let (keep_clock, blocked) = hold_clock();
-        let codex = recorded_output(include_bytes!("codex-0.174.0-win32-full-row.log"));
+        let codex = recorded_output(include_bytes!(
+            "../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-full-row.log"
+        ));
         assert_eq!(codex.len(), 432);
         for ending in ["", "\n"] {
             let text = format!(
@@ -4105,7 +4103,9 @@ mod tests {
             let shift_enter = facade_base::terminal::KeyRecord::SHIFT_ENTER;
             enter_goes_after_a_full_last_row("codex", shift_enter, &codex, 419, text).await;
         }
-        let grok = recorded_output(include_bytes!("grok-win32-full-row.log"));
+        let grok = recorded_output(include_bytes!(
+            "../../../drivers/tests/cases/grok/agent/grok-win32-full-row.log"
+        ));
         assert_eq!(grok.len(), 104);
         for (frames, begins, number, letters) in [(&grok[..76], 74, 7, 40), (&grok[..], 103, 8, 41)]
         {
@@ -4631,9 +4631,9 @@ mod tests {
     /// Stores the box the plain Claude frame shows, as a delivered message does (MSG-41).
     fn store_box(actor: &mut Actor) {
         draw_input(actor, "");
-        let before = actor.screen().screen().view();
+        let before = actor.screen().frame();
         draw_input(actor, "a");
-        let now = actor.screen().screen().view();
+        let now = actor.screen().frame();
         let (row, cell) = new_symbol(&before, &now, "a").expect("the symbol shows");
         actor.typist.stored = Some(Shape::learn(&now, row, cell));
         draw_input(actor, "");
@@ -4875,7 +4875,8 @@ mod tests {
             ("pi", "pi-1.4.0-24cols/question-empty", 24),
             ("copilot", "copilot-1.0.121-macos-40/folder-trust", 40),
         ] {
-            let data = std::fs::read(format!("../rules/tests/input/{rule}.json")).unwrap();
+            let data =
+                std::fs::read(format!("../drivers/tests/cases/{rule}/input/{rule}.json")).unwrap();
             let cases: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
             let case = cases.iter().find(|c| c["label"] == label).unwrap();
             let rows = case["rows"].as_array().unwrap();
@@ -5370,7 +5371,7 @@ mod tests {
     #[tokio::test]
     async fn start_13_focus_reports_do_not_cancel_authorized_trust() {
         let recording: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../rules/tests/dialogs/copilot-1.0.125-trust-129x16.json"
+            "../../../drivers/tests/cases/copilot/dialogs/copilot-1.0.125-trust-129x16.json"
         ))
         .unwrap();
         let full = recording["output"].as_str().unwrap().as_bytes();
@@ -5555,9 +5556,9 @@ mod tests {
         // Codex's paste burst (MSG-33).
         send_body(&mut actor, &mut cli, &frame("a")).await;
         let mut paste = BODY.to_vec();
-        let codex = facade_rules::find("codex").unwrap().unwrap();
-        if let Some(key) =
-            facade_rules::console_typing(codex).and_then(|console| console.burst_end_key)
+        let codex = crate::catalog::cli(Some("codex")).unwrap();
+        if let Some(key) = typing::console(codex, SYSTEM == System::Windows)
+            .and_then(|console| console.burst_end_key)
         {
             key.write_press(&mut paste);
         }
@@ -5592,10 +5593,12 @@ mod tests {
         assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
     }
 
-    const CODEX_WINDOWS_M47: &[u8] =
-        include_bytes!("../../../rules/tests/input/codex-0.171.0-win32-m47-paste.log");
-    const CODEX_WINDOWS_M40: &[u8] =
-        include_bytes!("../../../rules/tests/input/codex-0.171.0-win32-m40-paste.log");
+    const CODEX_WINDOWS_M47: &[u8] = include_bytes!(
+        "../../../drivers/tests/cases/codex/input/codex-0.171.0-win32-m47-paste.log"
+    );
+    const CODEX_WINDOWS_M40: &[u8] = include_bytes!(
+        "../../../drivers/tests/cases/codex/input/codex-0.171.0-win32-m40-paste.log"
+    );
     const CODEX_WINDOWS_M47_TEXT: &str = "📨 Message m47 from command line · no reply address: answer in your terminal\nperf-busy-25-16\ncount from 1 to 300, one number per line, no tools";
     const CODEX_WINDOWS_M40_TEXT: &str = "📨 Message m40 from command line · no reply address: answer in your terminal\nperf-busy-25-4\ncount from 1 to 300, one number per line, no tools";
     const CODEX_WINDOWS_COMPOSER: &str = "\x1b[25;1H\x1b[2K\x1b[26;1H\x1b[2K\x1b[27;1H\x1b[2K› \x1b[2mAsk Codex to do anything\x1b[0m\x1b[29;3HGPT-6-Luna low · ~\x1b[30;95H⚠ 2 warnings · f2 to view\x1b[27;3H";
@@ -5607,11 +5610,11 @@ mod tests {
         let delivery_time = Duration::from_secs(30);
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(home, &messages, "codex", 120, 30).await;
-        let rule = facade_rules::find("codex").unwrap().unwrap();
-        let console = rule.console.as_ref().unwrap();
+        let program = crate::catalog::cli(Some("codex"));
+        let console = &typing::rule(program.unwrap()).windows;
         actor.typist = Typist::new(
-            Some(rule),
-            Some(facade_rules::ConsoleTyping {
+            program,
+            Some(facade_kernel::typing::ConsoleTyping {
                 per_char: Duration::from_millis(console.per_char_ms),
                 records_above_bmp: console.records_above_bmp,
                 line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
@@ -6541,10 +6544,10 @@ mod tests {
         let home = crate::test_folder::TestFolder::new("actor-muse-old-box-row-write");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        let rule = facade_rules::find("muse").unwrap().unwrap();
-        actor.input_rule = Some(rule);
-        actor.state = StateTracker::new(Some(rule), Instant::now(), Kept::default(), None, None);
-        actor.typist = Typist::new(Some(rule), None, messages.delivery_handle());
+        let program = crate::catalog::cli(Some("muse"));
+        actor.cli = program;
+        actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
+        actor.typist = Typist::new(program, None, messages.delivery_handle());
         let composer = plain_claude_frame("", "");
         read_output(&mut actor, &mut cli, composer.as_bytes()).await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
@@ -6585,11 +6588,11 @@ mod tests {
         let before = crate::test_folder::TestFolder::new("actor-muse-before-handover");
         let after = crate::test_folder::TestFolder::new("actor-muse-after-handover");
         let (messages, _) = messages();
-        let rule = facade_rules::find("muse").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("muse"));
         let composer = plain_claude_frame("", "");
         let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
-        old.input_rule = Some(rule);
-        old.state = StateTracker::new(Some(rule), Instant::now(), Kept::default(), None, None);
+        old.cli = program;
+        old.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
         read_output(&mut old, &mut cli, BLOCKED).await;
         read_output(&mut old, &mut cli, composer.as_bytes()).await;
         assert_eq!(old.state.native_wait(), None);
@@ -6600,9 +6603,9 @@ mod tests {
         let (mut new, mut cli) = actor_with_cli(&after, messages.delivery_handle()).await;
         let mut screen = facade_screen::Screen::new(80, 24, 0);
         screen.feed(composer.as_bytes());
-        new.input_rule = Some(rule);
-        new.state = StateTracker::new(Some(rule), Instant::now(), kept, None, Some(&screen));
-        new.typist = Typist::new(Some(rule), None, messages.delivery_handle());
+        new.cli = program;
+        new.state = StateTracker::new(program, Instant::now(), kept, None, Some(&screen));
+        new.typist = Typist::new(program, None, messages.delivery_handle());
         new.input_gate.report(new.state.native_wait());
         new.recovered = true;
         new.screen_start = Some(ScreenStart::Recovered {
@@ -6678,11 +6681,11 @@ mod tests {
         let before = crate::test_folder::TestFolder::new(&format!("actor-muse-replay-{case}-old"));
         let after = crate::test_folder::TestFolder::new(&format!("actor-muse-replay-{case}-new"));
         let (messages, _) = messages();
-        let rule = facade_rules::find("muse").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("muse"));
         let composer = plain_claude_frame("", "");
         let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
-        old.input_rule = Some(rule);
-        old.state = StateTracker::new(Some(rule), Instant::now(), Kept::default(), None, None);
+        old.cli = program;
+        old.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
         for bytes in recorded_output {
             read_output(&mut old, &mut cli, bytes).await;
         }
@@ -6703,15 +6706,9 @@ mod tests {
         drop(cli);
 
         let (mut new, mut cli) = actor_with_cli(&after, messages.delivery_handle()).await;
-        new.input_rule = Some(rule);
-        new.state = StateTracker::new(
-            Some(rule),
-            Instant::now(),
-            kept,
-            None,
-            Some(&replayed.screen),
-        );
-        new.typist = Typist::new(Some(rule), None, messages.delivery_handle());
+        new.cli = program;
+        new.state = StateTracker::new(program, Instant::now(), kept, None, Some(&replayed.screen));
+        new.typist = Typist::new(program, None, messages.delivery_handle());
         new.input_gate.report(new.state.native_wait());
         new.recovered = true;
         new.screen_start = Some(ScreenStart::Recovered {
@@ -6753,10 +6750,10 @@ mod tests {
         let home = crate::test_folder::TestFolder::new("actor-answered-question-delivery");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        let rule = facade_rules::find("muse").unwrap().unwrap();
-        actor.input_rule = Some(rule);
-        actor.state = StateTracker::new(Some(rule), Instant::now(), Kept::default(), None, None);
-        actor.typist = Typist::new(Some(rule), None, messages.delivery_handle());
+        let program = crate::catalog::cli(Some("muse"));
+        actor.cli = program;
+        actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
+        actor.typist = Typist::new(program, None, messages.delivery_handle());
 
         let border = "─".repeat(80);
         let composer = format!("\x1b[2J\x1b[H{border}\r\n❯ \r\n{border}\x1b[2;3H");
@@ -7176,7 +7173,8 @@ mod tests {
     }
 
     fn omp_recorded_probe_frames() -> [&'static [u8]; 3] {
-        let mut frames = include_bytes!("typist/omp-load.log").split(|&byte| byte == b'\n');
+        let mut frames = include_bytes!("../../../drivers/tests/cases/omp/agent/omp-load.log")
+            .split(|&byte| byte == b'\n');
         [
             frames.next().unwrap(),
             frames.next().unwrap(),
@@ -7191,7 +7189,10 @@ mod tests {
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
         for frame in omp_recorded_probe_frames()
             .into_iter()
-            .chain([include_bytes!("actor/tests/omp-soak-prediction.log").as_slice()])
+            .chain([include_bytes!(
+                "../../../drivers/tests/cases/omp/agent/omp-soak-prediction.log"
+            )
+            .as_slice()])
         {
             read_output(&mut actor, &mut cli, frame).await;
             actor.type_next();
@@ -7210,10 +7211,10 @@ mod tests {
         let home = crate::test_folder::TestFolder::new("actor-omp-expires-in-record");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
-        let rule = facade_rules::find("omp").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("omp"));
         actor
             .typist
-            .set_typing(facade_rules::key_records_typing_on(rule, true));
+            .set_typing(typing::key_records(program.unwrap(), true));
         draw_input(&mut actor, "");
         let content = format!(
             "{}🙂{}🙂{}",
@@ -7337,10 +7338,10 @@ mod tests {
 
     async fn actor_readying_tools(folder: &Path, deliveries: DeliveryHandle) -> (Actor, TestCli) {
         let (mut actor, mut cli) = actor_with_cli(folder, deliveries.clone()).await;
-        let rule = facade_rules::find("agy").unwrap().unwrap();
-        actor.input_rule = Some(rule);
-        actor.typist = Typist::new(Some(rule), None, deliveries);
-        actor.readiness = Readiness::new(Some(rule), &actor.id);
+        let program = crate::catalog::cli(Some("agy"));
+        actor.cli = program;
+        actor.typist = Typist::new(program, None, deliveries);
+        actor.readiness = Readiness::new(program, &actor.id);
         actor
             .readiness
             .begin(actor.state.started(), crate::ToolsGiven::Injected, false);
@@ -7404,18 +7405,18 @@ mod tests {
         let (messages, _) = messages();
         let deliveries = messages.delivery_handle();
         let (mut actor, _cli) = actor_with_cli(&home, deliveries.clone()).await;
-        let rule = facade_rules::find("agy").unwrap().unwrap();
+        let program = crate::catalog::cli(Some("agy"));
         let started = Instant::now();
-        actor.input_rule = Some(rule);
+        actor.cli = program;
         actor.state = StateTracker::new(
-            Some(rule),
+            program,
             started,
             Kept::new_run(crate::ToolsGiven::Injected),
             None,
             None,
         );
-        actor.typist = Typist::new(Some(rule), None, deliveries);
-        actor.readiness = Readiness::new(Some(rule), &actor.id);
+        actor.typist = Typist::new(program, None, deliveries);
+        actor.readiness = Readiness::new(program, &actor.id);
         actor.ready_at = actor
             .readiness
             .begin(started, crate::ToolsGiven::Injected, false);
@@ -8544,9 +8545,9 @@ mod tests {
         let folder = crate::test_folder::TestFolder::new("actor-startup-passive-focus");
         let (messages, _) = messages();
         let (mut actor, _cli) = actor_with_cli(&folder, messages.delivery_handle()).await;
-        let rule = facade_rules::find("agy").unwrap().unwrap();
-        actor.input_rule = Some(rule);
-        actor.readiness = Readiness::new(Some(rule), &actor.id);
+        let program = crate::catalog::cli(Some("agy"));
+        actor.cli = program;
+        actor.readiness = Readiness::new(program, &actor.id);
         actor.ready_at = actor
             .readiness
             .begin(Instant::now(), crate::ToolsGiven::Injected, false);

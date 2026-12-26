@@ -37,6 +37,7 @@ mod server;
 mod windows;
 
 mod api;
+mod catalog;
 mod command_line;
 mod command_replies;
 mod delivery;
@@ -736,8 +737,8 @@ async fn start_and_serve(
         daemon.settle_exit(agent.id().to_string(), exit, agent);
     }
     daemon.expire_agents(&kept_since(SystemTime::now())).await;
-    // A plugin or project entry whose runs ended while no daemon ran goes now.
-    daemon.runs.let_go_of_unused_plugins();
+    // What an earlier version placed, or a project entry, whose runs ended while no daemon ran goes now.
+    daemon.runs.release_unused_project_files();
     daemon.runs.serve_keeper();
     if let Some(results) = daemon.messages.take_results() {
         tokio::spawn(delivery::deliver_results(daemon.clone(), results));

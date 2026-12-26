@@ -455,8 +455,9 @@ fn commands_resolve_agent_ids_numbers_and_names() {
 #[test]
 fn no_real_cli_can_start_in_a_test() {
     // Check the IDs before using them as shell words. Include the retired command (START-35).
-    facade_rules::rules().expect("valid CLI names");
-    let clis = facade_rules::shipping_clis()
+    assert_eq!(facade_drivers::catalog().broken(), []);
+    let clis = facade_drivers::catalog()
+        .shipping()
         .chain(["agent"])
         .collect::<Vec<_>>()
         .join(" ");
@@ -683,7 +684,7 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         );
     }
     let args: Vec<String> = serde_json::from_slice(&std::fs::read(args_file).unwrap()).unwrap();
-    let run = facade_rules::run_folder(&home.path.join("framework/runs"), &agent.id)
+    let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), &agent.id)
         .expect("the fake CLI has one run directory");
     let config_file = run.join("mcp.json");
     assert!(

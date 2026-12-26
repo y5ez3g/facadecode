@@ -1,12 +1,13 @@
 //! MSG-33. Compares the box at the terminal's cursor across two frames. Even without a stored box,
 //! the typist can tell when the same box reads empty after a draft disappears.
 
-use facade_rules::input_box::{hint_rows, line, visible};
-use facade_screen::{ScreenView, VisibleCell};
+use facade_kernel::input_box::{hint_rows, visible};
+use facade_kernel::reading::Frame;
+use facade_screen::VisibleCell;
 
 /// MSG-33. Returns `true` if the box reads empty in `now` but did not in `before`, the frame just
 /// before the typist wrote the symbol. The box must start with the same marks in both frames.
-pub(super) fn emptied(before: &ScreenView, now: &ScreenView) -> bool {
+pub(super) fn emptied(before: &Frame, now: &Frame) -> bool {
     let Some(marks) = empty_at_cursor(now) else {
         return false;
     };
@@ -29,7 +30,7 @@ pub(super) fn emptied(before: &ScreenView, now: &ScreenView) -> bool {
 /// looking down, skip any rows that continue the hint. If there are no marks to the left of the
 /// cursor, require horizontal borders of equal length on the row immediately above the cursor's row
 /// and the first row below it that is not part of the hint.
-fn empty_at_cursor(view: &ScreenView) -> Option<String> {
+fn empty_at_cursor(view: &Frame) -> Option<String> {
     let (column, row) = view.cursor;
     let cells = view.rows.get(row).filter(|_| row > 0)?;
     let (left, right) = split_at(cells, column);
@@ -45,41 +46,40 @@ fn empty_at_cursor(view: &ScreenView) -> Option<String> {
         return None;
     }
     let next = row + 1 + hint_rows(view);
-    let (above, below) = (line(view, row - 1), line(view, next));
+    let (above, below) = (view.line(row - 1), view.line(next));
     let Some(first) = marks.chars().next() else {
-        let edges = is_edge(&above) && is_edge(&below);
+        let edges = is_edge(above) && is_edge(below);
         return (edges && above.chars().count() == below.chars().count()).then_some(marks);
     };
     // Continuation rows can repeat the box's left edge or line up with the text after a prompt.
-    let edged = |shown: &str| visible(shown).next() == Some(first);
+    let edged = |line: &str| visible(line).next() == Some(first);
     let indented = (view.rows.get(next))
         .is_some_and(|cells| text(split_at(cells, column).0).trim().is_empty());
     let bare_above = (0..row)
         .rev()
-        .map(|row| line(view, row))
-        .take_while(|shown| edged(shown))
-        .all(|shown| bare(&shown));
-    let bare_below = bare(&below) || !(edged(&below) || indented);
+        .map(|row| view.line(row))
+        .take_while(|line| edged(line))
+        .all(bare);
+    let bare_below = bare(below) || !(edged(below) || indented);
     (bare_above && bare_below).then_some(marks)
 }
 
 /// Checks whether the box in the earlier frame starts with `marks`. The search runs upward from the
 /// cursor's row and stops at the first match or the top edge of the box. With no marks to match,
 /// the cursor must lie between two horizontal edges.
-fn starts_with(view: &ScreenView, marks: &str) -> bool {
+fn starts_with(view: &Frame, marks: &str) -> bool {
     let row = view.cursor.1;
     if marks.is_empty() {
-        let edge = |row: usize| is_edge(&line(view, row));
+        let edge = |row: usize| is_edge(view.line(row));
         return (0..row).any(edge) && (row + 1..view.rows.len()).any(edge);
     }
     let starts = |row: usize| {
-        let shown = line(view, row);
-        let mut shown = visible(&shown);
+        let mut shown = visible(view.line(row));
         marks.chars().all(|mark| shown.next() == Some(mark))
     };
     (0..=row)
         .rev()
-        .find(|&row| starts(row) || is_edge(&line(view, row)))
+        .find(|&row| starts(row) || is_edge(view.line(row)))
         .is_some_and(starts)
 }
 

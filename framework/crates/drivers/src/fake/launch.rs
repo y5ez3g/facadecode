@@ -1,0 +1,120 @@
+//! What a run of the test CLI adds: an MCP config of the same stdio entry shape as an actual MCP
+//! client's, and the session hook, a command in a variable.
+
+use facade_base::model::error::ErrorBody;
+use facade_kernel::arguments::path_argument;
+use facade_kernel::launch::{FilePart, Launch, LaunchPlan, Run};
+use facade_kernel::mcp::{MCP_CONFIG, command_entry, mcp_config};
+
+use super::Driver;
+
+const HOOK: &str = "FAKECLI_SESSION_HOOK";
+
+impl Launch for Driver {
+    fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        let config = plan.give_tools(run, |relay| Ok(mcp_config(command_entry(&relay.entry()))));
+        if let Some(config) = config {
+            plan.args.tools = vec![
+                "--mcp-config".into(),
+                path_argument(&run.folder.join(MCP_CONFIG)),
+            ];
+            plan.add_file(FilePart::Tools, config);
+        }
+        if let Some(hook) = run.session_hook([]) {
+            plan.env.own.insert(HOOK.into(), hook);
+            plan.captures = true;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use facade_kernel::launch::GivenTools;
+    use facade_kernel::mcp::RUN_CREDENTIAL_ARG;
+    use serde_json::{Value, json};
+
+    use crate::checks::{ID, adds_to_environment, resumes_with};
+    use crate::composed::{facade_server, start};
+    use crate::launches::{
+        HOOK, PERSON, RUN_TOKEN, after, cli, hook, in_run, launch, report, words,
+    };
+    use crate::starts::given_tools;
+
+    /// START-18. The tools are part of its start.
+    #[test]
+    fn a_start_is_given_the_tools() {
+        let tools = given_tools("fake");
+        assert!(tools.given(), "{tools:?}");
+    }
+
+    #[test]
+    fn the_test_cli_runs_the_server_itself() {
+        let fake = launch("fake", &[], &[]);
+        assert_eq!(fake.tools, facade_server());
+        assert!(fake.uses_run_credential);
+        assert_eq!(after(&fake, "--mcp-config"), in_run("mcp.json"));
+        let (name, text) = &fake.files[0];
+        assert_eq!(name, "mcp.json");
+        let config: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            config["mcpServers"]["facade"],
+            json!({
+                "command": "/opt/facade-mcp",
+                "args": [RUN_CREDENTIAL_ARG, RUN_TOKEN],
+                "env": { "FACADE_HOME": "/home/.facade" },
+            })
+        );
+        let without = start(
+            cli("claude"),
+            &[],
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        assert!(
+            without.tools == GivenTools::NotInjected
+                && without.files.is_empty()
+                && !without.command.contains(&"--mcp-config".to_string())
+        );
+    }
+
+    /// What a launch added to its CLI's environment comes out again, and what the person set
+    /// stays.
+    #[test]
+    fn what_a_launch_added_to_the_environment_comes_out_again() {
+        assert!(adds_to_environment("fake", &[("PATH", "/bin")]));
+    }
+
+    #[test]
+    fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_words() {
+        let launch = start(
+            cli("fake"),
+            &words(&["--resume-like"]),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        assert_eq!(launch.command, words(&["facade-fakecli", "--resume-like"]));
+        assert_eq!(
+            (launch.env.own, launch.captures),
+            (
+                [("FAKECLI_SESSION_HOOK".to_string(), hook("fake"))].into(),
+                true
+            )
+        );
+        assert_eq!(
+            HOOK,
+            "'/opt/facade' hook session-start '/home/.facade/framework/runs/a3/1f/session'"
+        );
+    }
+
+    #[test]
+    fn a_resume_names_the_session_once() {
+        resumes_with("fake", &["--resume", ID]);
+    }
+}

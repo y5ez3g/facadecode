@@ -34,7 +34,7 @@ use crate::catalog::{Cli, Profile, given};
 /// input box, count all rows (MSG-33). For key hints in dialogs and hints about searching or
 /// signing in, count only rows with text (MSG-59). A wrapped key hint may start above this range.
 ///
-/// All CLIs use this limit. The rules crate checks it against recorded screens in
+/// All CLIs use this limit. The drivers crate checks it against recorded screens in
 /// `tests/limits.rs`.
 pub const BOTTOM_ROWS: usize = 6;
 

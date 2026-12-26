@@ -106,6 +106,7 @@ fn perf_process(command: &Command) -> Option<&'static str> {
 
 fn main() {
     facade_base::take_test_build();
+    facade_drivers::catalog().install();
     if std::env::var_os("FACADE_HOME").is_none_or(|home| home.is_empty()) {
         select_home(facade_base::paths::installed_facade_home());
     }
@@ -354,7 +355,16 @@ fn skip_hook_line(error: &clap::Error) -> ! {
         && let Some(output) = cli
             .as_deref()
             .and_then(std::ffi::OsStr::to_str)
-            .and_then(facade_rules::hook::empty_output)
+            .and_then(|cli| {
+                facade_kernel::catalog::Catalog::installed()
+                    .get(cli)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|cli| {
+                use facade_kernel::session::{RunStart, run_start_reply};
+                run_start_reply(cli, &RunStart::default())
+            })
     {
         println_or_end!("{output}");
     }

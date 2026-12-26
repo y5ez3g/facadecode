@@ -304,7 +304,7 @@
       "assertion": "Set a supported icon and verify it renders on the right picker entry and card. Check default inheritance and a diagnostic for an invalid icon.",
       "stage": "pr",
       "existing_tests": [
-        "framework/crates/rules/src/command_line/entries.rs:1279",
+        "framework/crates/drivers/tests/entries.rs:564",
         "extension/vscode/src/test/configuration.test.ts:253",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
@@ -516,7 +516,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2846",
-        "extension/vscode/src/test/integration/mcp.it.ts:411"
+        "extension/vscode/src/test/integration/mcp.it.ts:447"
       ],
       "test": {
         "runner": "extension-editor",
@@ -532,7 +532,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:433",
+        "extension/vscode/src/test/integration/mcp.it.ts:447",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -542,7 +542,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:335",
+        "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -552,7 +552,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:433",
+        "extension/vscode/src/test/integration/mcp.it.ts:447",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -562,7 +562,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
-        "extension/vscode/src/test/integration/mcp.it.ts:335",
+        "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -572,7 +572,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
-        "extension/vscode/src/test/integration/mcp.it.ts:335",
+        "extension/vscode/src/test/integration/mcp.it.ts:349",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -582,7 +582,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:335"
+        "extension/vscode/src/test/integration/mcp.it.ts:349"
       ]
     },
     {
@@ -591,7 +591,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:24",
-        "extension/vscode/src/test/integration/mcp.it.ts:433"
+        "extension/vscode/src/test/integration/mcp.it.ts:447"
       ]
     },
     {
@@ -600,7 +600,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:80",
-        "extension/vscode/src/test/integration/mcp.it.ts:433"
+        "extension/vscode/src/test/integration/mcp.it.ts:447"
       ]
     },
     {
@@ -610,7 +610,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:254",
-        "extension/vscode/src/test/integration/mcp.it.ts:335"
+        "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
         "runner": "extension-editor",
@@ -627,7 +627,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:1846",
-        "extension/vscode/src/test/integration/mcp.it.ts:335"
+        "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
         "runner": "extension-editor",
@@ -644,7 +644,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:500",
-        "extension/vscode/src/test/integration/mcp.it.ts:335"
+        "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
         "runner": "extension-editor",
@@ -660,7 +660,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:324",
-        "extension/vscode/src/test/integration/mcp.it.ts:709"
+        "extension/vscode/src/test/integration/mcp.it.ts:723"
       ]
     },
     {
@@ -670,7 +670,7 @@
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:167",
-        "extension/vscode/src/test/integration/mcp.it.ts:335"
+        "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
       "test": {
         "runner": "extension-editor",
@@ -732,7 +732,7 @@
       "assertion": "Accept an MCP send into the inbox while the recipient holds a draft. Verify a linked background failure notice, zero input and submissions, and withdrawal before the draft is cleared. Verify the same protection for unrecognized input.",
       "stage": "pr",
       "existing_tests": [
-        "extension/vscode/src/test/integration/mcp.it.ts:522"
+        "extension/vscode/src/test/integration/mcp.it.ts:536"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1186,7 +1186,7 @@
         "extension/vscode/src/test/integration/journey.it.ts",
         "extension/vscode/src/test/integration/framework.it.ts:141",
         "extension/vscode/src/test/integration/journey.it.ts:140",
-        "extension/vscode/src/test/integration/mcp.it.ts:252"
+        "extension/vscode/src/test/integration/journey.it.ts:285"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1578,7 +1578,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:917",
         "framework/tests/tests/configuration.rs:737",
-        "framework/crates/rules/src/command_line/entries.rs:990"
+        "framework/crates/drivers/tests/entries.rs:240"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1624,7 +1624,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:1150",
         "framework/tests/tests/configuration.rs:964",
-        "framework/crates/rules/src/command_line/entries.rs:1384"
+        "framework/crates/drivers/tests/entries.rs:650"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -1638,7 +1638,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/configuration.rs:225",
-        "framework/crates/rules/src/command_line/entries.rs:1278"
+        "framework/crates/drivers/tests/entries.rs:564"
       ]
     },
     {
@@ -2416,7 +2416,7 @@
       "assertion": "Have a remote child wait for the person and verify its creator receives a single notice naming that child and its wait kind. Refuse a notice from the wrong machine without posting it.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/states.rs:822"
+        "framework/tests/tests/states.rs:821"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3106,8 +3106,8 @@
       "existing_tests": [
         "framework/tests/tests/probes.rs:180",
         "framework/tests/tests/probes.rs",
-        "framework/crates/rules/tests/input/codex.json",
-        "framework/crates/daemon/src/agent/actor.rs:5209"
+        "framework/crates/drivers/tests/cases/codex/input/codex.json",
+        "framework/crates/daemon/src/agent/actor.rs:5210"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3440,7 +3440,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/integrations.rs:52",
-        "framework/crates/rules/src/compose/tools_tests.rs:412"
+        "framework/crates/drivers/src/claude/launch.rs:626",
+        "framework/crates/drivers/src/opencode/launch.rs:652"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3966,7 +3967,7 @@
       "existing_tests": [
         "framework/tests/tests/hooks.rs:57",
         "framework/tests/tests/resume.rs:330",
-        "framework/crates/rules/src/compose/tools_tests.rs:436"
+        "framework/crates/drivers/tests/launch/tools.rs:172"
       ],
       "test": {
         "runner": "framework-scenario",

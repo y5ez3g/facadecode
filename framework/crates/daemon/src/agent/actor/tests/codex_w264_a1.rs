@@ -1,3 +1,5 @@
+//! Checks when Codex can submit a wrapped draft and when an edit must stop submission.
+
 use super::*;
 
 /// The opening message the W264-75 run's driver sent to seat 2: one line of 633 characters, under
@@ -26,7 +28,9 @@ const DRAWN: usize = 319;
 /// daemon read when m2's deadline passed. The working folder's name and the run's token are
 /// replaced with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let records = records_of(include_bytes!("codex-w264-a1.log"));
+    let records = records_of(include_bytes!(
+        "../../../../../drivers/tests/cases/codex/agent/codex-w264-a1.log"
+    ));
     assert_eq!(records.len(), DRAWN);
     records
 }
@@ -100,15 +104,15 @@ async fn paste_numbered(
     deadline: Instant,
 ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, u64) {
     let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
-    let rule = facade_rules::find("codex").unwrap().unwrap();
-    let console = facade_rules::ConsoleTyping {
+    let program = crate::catalog::cli(Some("codex"));
+    let console = facade_kernel::typing::ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
         burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
         key_records: false,
     };
-    actor.typist = Typist::new(Some(rule), Some(console), messages.delivery_handle());
+    actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
     for record in before {
         replay(&mut actor, *record);
         read_queued_input(&mut actor, &mut cli).await;
@@ -249,22 +253,30 @@ async fn msg_34_codex_gets_no_enter_over_a_draft_a_person_edited() {
 /// Each agent had its own message number. The working folders and the runs' tokens are replaced
 /// with equal-width text, so each body is M2's.
 const SLOW_SEATS: [(&str, u32, &[u8]); 5] = [
-    ("W264-75 a42", 42, include_bytes!("codex-w264-75-a42.log")),
-    ("W264-75 a46", 46, include_bytes!("codex-w264-75-a46.log")),
+    (
+        "W264-75 a42",
+        42,
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75-a42.log"),
+    ),
+    (
+        "W264-75 a46",
+        46,
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75-a46.log"),
+    ),
     (
         "W264-75-b a42",
         42,
-        include_bytes!("codex-w264-75b-a42.log"),
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a42.log"),
     ),
     (
         "W264-75-b a49",
         50,
-        include_bytes!("codex-w264-75b-a49.log"),
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a49.log"),
     ),
     (
         "W264-75-b a74",
         54,
-        include_bytes!("codex-w264-75b-a74.log"),
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a74.log"),
     ),
 ];
 

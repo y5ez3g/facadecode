@@ -1,0 +1,173 @@
+{
+	"catalog": {
+		"cli": "codex",
+		"display_name": "Codex",
+		"order": 20,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "codex"
+	},
+	"launch": {
+		"args": ["--no-daemon"],
+		"unattended_args": ["-c", "check_for_update_on_startup=false"],
+		"arguments": {
+			"reserved": [
+				"--dangerously-bypass-approvals-and-sandbox",
+				"--yolo",
+				"--sandbox",
+				"-s",
+				"--ask-for-approval",
+				"-a",
+				"--approve-for-me",
+				"--not-so-yolo",
+				"--cd",
+				"-C",
+				"--worktree",
+				"--remote",
+				"--remote-auth-token-env",
+				"--no-daemon",
+				"--model",
+				"-m",
+				"--last"
+			],
+			"flags": [
+				"--last",
+				"--all",
+				"--include-non-interactive",
+				"--strict-config",
+				"--cloud",
+				"--oss",
+				"--approve-for-me",
+				"--dangerously-bypass-approvals-and-sandbox",
+				"--dangerously-bypass-hook-trust",
+				"--worktree",
+				"--search",
+				"--no-alt-screen",
+				"--no-daemon"
+			],
+			"attached": ["-s", "-a", "-C", "-m"],
+			"config": {
+				"options": ["-c", "--config"],
+				"reserved": [
+					"check_for_update_on_startup",
+					"projects",
+					"mcp_servers.facade",
+					"mcp_optional_startup_grace_ms",
+					"approval_policy",
+					"sandbox_mode",
+					"model",
+					"model_reasoning_effort"
+				]
+			},
+			"variadic": ["--image", "-i"],
+			"clusters": ["-C", "-a", "-c", "-i", "-m", "-p", "-s"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["-c", "model_reasoning_effort=${value_toml}"],
+			"spelling": {
+				"model": ["--model", "-m"],
+				"config": {
+					"model": "model",
+					"effort": "model_reasoning_effort",
+					"values": "toml_or_word"
+				}
+			}
+		},
+		"yolo": {
+			"work": { "args": ["--dangerously-bypass-approvals-and-sandbox"] },
+			"startup": {
+				"args": [
+					"-c",
+					"projects={ ${folder_toml} = { trust_level = \"trusted\" } }",
+					"-c",
+					"notice.model_migrations={ \"gpt-5.6-sol\" = \"gpt-6-sol\", \"gpt-5.6-terra\" = \"gpt-6-sol\", \"gpt-5.6-luna\" = \"gpt-6-luna\", \"gpt-5.5\" = \"gpt-6-sol\" }"
+				]
+			}
+		},
+		"env": {
+			"variables": [
+				{ "name": "CODEX_SESSION_ID", "roles": ["session"] },
+				{ "name": "CODEX_THREAD_ID", "roles": ["session"] },
+				{ "name": "CODEX_SANDBOX", "roles": ["run"] },
+				{ "name": "CODEX_SANDBOX_NETWORK_DISABLED", "roles": ["run"] },
+				{ "name": "CODEX_COMPANION_SESSION_ID", "roles": ["run"] },
+				{ "name": "CODEX_COMPANION_TRANSCRIPT_PATH", "roles": ["run"] }
+			]
+		},
+		"windows": { "folder_case": "ascii_lower" },
+		"notes": {
+			"keys": ["hooks", "notice.model_migrations"],
+			"permission": "tools",
+			"trust": [
+				"Configured the CLI to trust the starting folder because YOLO is on.",
+				"Set the model migration notice overrides for this run because YOLO is on."
+			]
+		}
+	},
+	"project": {},
+	"mcp": {
+		"native_relay_chain": [],
+		"session_meta_key": "sessionId",
+		"evidence": "metadata_uuid"
+	},
+	"session": {
+		"capture": "session_start",
+		"resume": ["resume", "${session_id}"],
+		"options": ["--last", "--all", "--include-non-interactive"],
+		"subcommands": ["resume", "fork"],
+		"prompt": { "words": "all" }
+	},
+	"typing": {
+		"windows": {
+			"mode": "console",
+			"drop_final_breaks": true,
+			"per_char_ms": 3,
+			"records_above_bmp": true,
+			"line_break": "shift_enter",
+			"after_paste": "right"
+		}
+	},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^(?:(?:> | {2})[1-9]\\. (?:Sign in with ChatGPT|Sign in with Device Code|Use an OpenAI API key)| {2}Sign in another way)$",
+					"hint": { "pattern": "^ {2}Press enter to continue$", "within": 18 },
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^ {2}(?:Finish signing in via your browser|Preparing device code login)$",
+					"hint": { "pattern": "^ {2}Press esc to cancel$" },
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^ {2}Paste or type your API key below\\.$",
+					"hint": { "pattern": "^ {2}Press enter to save$", "within": 12 },
+					"wait_kind": "auth"
+				},
+				{
+					"selected": "^> Set up Amazon Bedrock$",
+					"hint": { "pattern": "^ {2}Press enter to continue$", "within": 18 },
+					"wait_kind": "auth"
+				}
+			],
+			"controls": [
+				"^enter (?:select|continue) · esc (?:back|skip)(?: · (?:⌃c|ctrl\\+c) quit)?$",
+				"^press enter to confirm or esc to cancel$",
+				"^(?:reverse-i-search:(?: .*)?|type to find · [a-z ]+ · esc cancel)$",
+				"^(?:.+ )?shell mode(?: ·.*)?$"
+			]
+		},
+		"windows": { "narrow_selector": true }
+	},
+	"own": {
+		"prompt": "›",
+		"model_line": "^ {2}\\S.*? · (?:[~/]|[A-Za-z]:\\\\|(?:[A-Za-z]:?)?…\\s*$)",
+		"hints": "^(?: {2}(?:← for agents · )?\\? for shortcuts(?: {2,}\\S.*)?| {20,}\\S.*)$",
+		"background_count": "^ {2}([1-9]\\d*) background terminals? running",
+		"background_footer": "  ${count} background terminal${s} running · /ps to view · /stop to close",
+		"worked": "^ {2}Worked for (?:<1s|(?:\\d+[hms] ?)+) • \\d{1,2}:\\d{2}(?: [AP]M)?$"
+	}
+}

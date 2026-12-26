@@ -35,7 +35,7 @@ flowchart LR
 - **Boundaries.** The actor never touches the database, knows other agents, decides when a run starts or ends, or
   types into a terminal that is not Facade Framework's. Each child's own boundaries are under its "Never does".
 - **Talks to.** The daemon layer, through `AgentHandle` and `AgentCommand`; the server's screen watches, through the
-  viewer channel; messages, through `DeliveryHandle`; [screen](screen.md) and [rules](rules.md) for reading what the
+  viewer channel; messages, through `DeliveryHandle`; [screen](screen.md) and [drivers](drivers.md) for reading what the
   CLI draws.
 
 ## Reference
@@ -91,9 +91,15 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     keys: the exact line, the number of characters known to remain, or an uncertain line
     (MSG-39). A saved flag leaves the line uncertain after takeover (MSG-41).
   - Every screen change goes into the screen log before the screen takes it.
-  - Input and state readings can reuse screen-view row allocations. The daemon keeps up to four
-    reusable views, each with up to 160 KiB of storage. It refreshes a borrowed view before a read
-    and drops its cell contents before returning the storage.
+  - Each frame is read from the screen once. `LoggedScreen::frame` gives the
+    [Frame](../../../framework/crates/kernel/src/reading.rs) that the input, wait, state, card and startup readers
+    share. Within a turn of its loop the actor reads the screen again only after output, a synchronized
+    update's end or a resize (`Screen::revision`). It hands the frame to them in the order of the terminal's
+    events. The typist keeps the last frame and the one before its symbol (MSG-33), and the card the one before a line's
+    first key (MSG-61). Which rows a read wrote stays with the screen.
+  - The frames can reuse row allocations. At the end of a turn the actor lets go of a frame that no
+    reader keeps. The daemon keeps up to four reusable views, each with up to 160 KiB of storage. It
+    drops a frame's cell contents before returning the storage.
   - The actor releases an ended run's terminal engine and closes its screen log after output has
     drained and the last viewer has left. Released screens share a read-only blank screen until
     a caller needs their saved content.
@@ -172,8 +178,8 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
   - For recovery: `recover`, `recover_after_clean_end`, `saved_size`, `screen_writes`, `state_file`, `read_kept`, `instant_of`.
 
 The agent layer is `agent/mod.rs` (the interface above), `agent/actor.rs` (the task's loop),
-`agent/person.rs` (the person's keys) and `agent/card.rs` (the person's line as the message box
-shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what each child learns to the next. Its loop waits on
+`agent/person.rs` (the person's keys), `agent/frames.rs` (the frame the readers share) and
+`agent/card.rs` (the person's line as the message box shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what each child learns to the next. Its loop waits on
 commands, the terminal, tools connections and timers. Output goes from the terminal into the screen, then to
 viewers, state, readiness and the typist. Readiness hands the keys it wants pressed to a closure
 that turns them into typist calls. The typist's output goes into the terminal's input queue.
@@ -243,9 +249,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   - The daemon continues to show `Working` for two seconds after work stops unless a higher-priority
     state takes over. A turn someone asked for that ends unwatched records a completion until a
     terminal shows the agent.
-  - Under `background_report`, a `working` report with matching words becomes idle evidence.
-  - Under `background_correction`, a `working` report is narrowed to idle evidence while the screen
-    matches the rule's idle anchors. The rule applies regardless of the CLI's installed version.
+  - Claude Code's `working` report whose words name work left in the background becomes idle evidence.
+  - Codex's `working` report is narrowed to idle evidence while the screen shows a finished turn over
+    the count of commands still running. This applies regardless of the CLI's installed version.
   - Under `answers_ask` a native question can finish on a new complete transcript frame.
     The frame must write the upper border, the row after it and the lower border. Redrawing
     just the two borders leaves the question pending. The frame open when the report arrived
@@ -290,7 +296,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
     the stopper and drop it when they save the state again.
 - **Never does:** touch the terminal; change the agent's record; publish.
-- **Interface:** `new(rule, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Screen)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
+- **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
 
 #### glyph
 
@@ -325,6 +331,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
     and retries. The attempt does not count as a probe. The symbol follows the terminal's current
     bracketed paste mode, as do direct text calls. A symbol that does not show is never written
     again. Only the body uses the delivery encoding in the CLI rule (MSG-33).
+    `framework/crates/kernel/src/typing.rs` encodes every write.
   - The actor checks the input again before the terminal accepts each write. For the symbol, the
     Backspace that takes it back, the start of the body and Enter, the actor waits only for output
     available on its first attempt at that write. For messages over 4 KiB, it reads all pending
@@ -367,7 +374,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
 - **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
   `MessageTyping::{new, start_prompt}(text, number, deadline, submission)`. The actor uses
-  `new(rule, console_typing, DeliveryHandle)`, `push`, `deliver`, `deliver_first`,
+  `new(cli, console_typing, DeliveryHandle)`, `push`, `deliver`, `deliver_first`,
   `fail_prompt(prompt, reason)`, `fail_all(written, why)`, `hold_pastes()`, and
   `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, tool_start_deadline }`.
   The startup deadline accompanies the stroke that the actor will offer to the terminal.
@@ -402,7 +409,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
 unattended start or resume (MCP `start_agent`, `facade start -d`, `facade resume -d`) when the target home has
 YOLO on. On a foreground start or resume, the CLI's trust question stays for the person.
 
-The tool startup has two parts, the same for every rule with `ReadyTools`.
+The tool startup has two parts, the same for every CLI whose `reading::startup` has a `ToolsPanel`.
 
 - **Before it owns the input** it checks the command prefix on the cursor row. Person classifies complete keys,
   focus and mouse reports, key releases and standalone modifiers, and holds incomplete sequences
@@ -418,7 +425,7 @@ The tool startup has two parts, the same for every rule with `ReadyTools`.
   startup checks the prefix on a complete frame of a CLI at rest. When the startup
   finishes or yields, the actor releases held input in its accepted order.
 
-- **Owns:** the rule's `ReadyTools` and `TrustQuestion`, how far each has got, and when each wait ends.
+- **Owns:** the CLI's `ToolsPanel` and `TrustQuestion`, how far each has got, and when each wait ends.
 - **Keeps:** The startup deadline bounds the command echo and panel phases. The command must
   newly appear on the cursor row for 200 ms before Enter. The panel must show the tools ready
   before Escape. The actor reads available terminal output before each stroke and
@@ -437,7 +444,8 @@ The tool startup has two parts, the same for every rule with `ReadyTools`.
 ### Change guide
 
 - **Files.** `framework/crates/daemon/src/agent/`: `mod.rs` (the interface), `actor.rs` (the loop), `person.rs` (the
-  person's keys), `card.rs` (the person's line from the message box) and one module per child.
+  person's keys), `frames.rs` (the frame the readers share), `card.rs` (the person's line from the message box) and
+  one module per child.
 - **Tests.** `cargo test --locked -p facade-daemon` for the actor's unit tests, and the scenarios that type, deliver
   and attach (`--test reliability`, `--test prompts`, `--test attach`) from `framework/`. A change to delivery or
   typing for a real CLI needs real-CLI acceptance as [acceptance](../quality/acceptance.md) describes.

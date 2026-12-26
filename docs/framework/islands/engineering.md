@@ -215,8 +215,8 @@ The Architecture and quality Reviewer runs these from the worktree's root (ENG-5
 git grep -nE 'super::|crate::' -- <child folder or file>
 # impl Daemon: only in the daemon's layer.
 git grep -nE 'impl.*[ :]Daemon \{' -- framework/crates/daemon/src
-# CLI names outside rules: none outside tests and the texts a model reads.
-git grep -niE '"(agy|claude|codex|muse|opencode|pi)"' -- framework/crates ':!framework/crates/rules' ':!*.md'
+# CLI names outside drivers: none outside tests and the texts a model reads.
+git grep -niE '"(agy|claude|codex|muse|opencode|pi)"' -- framework/crates ':!framework/crates/drivers' ':!*.md'
 # Look for platform-specific implementation outside the platform, Keeper and Relay owners.
 git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/crates/*.rs' ':!framework/crates/base/src/platform' ':!framework/crates/keeper' ':!framework/crates/relay'
 ```

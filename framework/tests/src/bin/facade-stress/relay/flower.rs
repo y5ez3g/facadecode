@@ -214,7 +214,7 @@ impl Plan {
             })
             .collect();
         // ENG-24: only the four explicit flower entries may start a CLI in this test home.
-        for name in facade_rules::shipping_clis() {
+        for name in facade_drivers::catalog().shipping() {
             clis.insert(name.into(), json!({"enabled": false}));
         }
         json!({"yolo": true, "clis": clis})
@@ -392,9 +392,9 @@ fn cli_versions(plan: &Plan, base: &[(OsString, OsString)], root: &Path) -> Valu
                 stage(plan, &seat, 0)?;
                 let mut variables = base.to_vec();
                 variables.extend(environment(plan, &seat, 0)?);
-                let rule = facade_rules::find(cli).map_err(anyhow::Error::msg)?;
+                let known = facade_drivers::catalog().get(cli)?;
                 Ok(
-                    environment::command(Path::new(cli), rule, &variables, &seat.stage)?
+                    environment::command(Path::new(cli), known, &variables, &seat.stage)?
                         .arg("--version")
                         .stdin(Stdio::null())
                         .output()?,
@@ -1964,20 +1964,18 @@ mod tests {
         };
         let text = plan.settings().to_string();
         let settings = facade_base::settings::parse(&text, "facade.json").expect("facade.json");
-        let entries = facade_rules::entries::read(&settings);
+        let entries = facade_kernel::entries::read(facade_drivers::catalog(), &settings);
         for (cli, model) in [
             ("claude", Some("m-1")),
             ("codex", Some("m-1")),
             ("opencode", None),
             ("pi", Some("flower/m-1")),
         ] {
-            let entry = facade_rules::entries::find(&entries, &format!("flower-{cli}")).expect(cli);
+            let entry =
+                facade_kernel::entries::find(&entries, &format!("flower-{cli}")).expect(cli);
             assert!(entry.problems.is_empty(), "{cli}: {:?}", entry.problems);
             assert_eq!(
-                entry
-                    .kind
-                    .and_then(|kind| kind.rule())
-                    .map(|rule| rule.cli.as_str()),
+                entry.cli().map(facade_kernel::catalog::Cli::name),
                 Some(cli)
             );
             let options = entry.launch_options(None, None, &[]).expect(cli);

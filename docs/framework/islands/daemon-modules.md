@@ -120,7 +120,7 @@ runs, each run's terminal and exit, its files and plugin, and the session its CL
 - **Keeps:** a run keeps only its first exit, and an exit carries its run number, so an old run's
   exit never reaches a new one. A run is registered before `start` returns, before the daemon
   commits it. No lock is held while a handle, an `ExitSink` or the event sender is called.
-- **Never does:** touch the database; know an agent's actor; interpret a CLI (asks `facade_rules`);
+- **Never does:** touch the database; know an agent's actor; interpret a CLI (asks `facade_kernel`);
   end the keeper.
 - **Interface** (the daemon layer, `lib.rs`, `operations.rs`, `recovery.rs`):
   - Created once: `Runs::new(framework, Arc<Held>, UnboundedSender<RunEvent>)`.
@@ -146,7 +146,7 @@ runs, each run's terminal and exit, its files and plugin, and the session its CL
     `end_session_following(id)`, `read_session(id)`, `has_unsaved_session(id)`, `captures(id)`.
   - Recovery: `take_back(&HeldAgent) -> PtyMaster`, `register_recovered(..)`,
     `take_keeper_only(HeldAgent, KeeperOnly::{Unreadable, NoRecord})`,
-    `delete_folders_without_records(&kept)`, `let_go_of_unused_plugins(agents)`.
+    `delete_folders_without_records(&kept)`, `release_unused_project_files()`.
   - Other: `environment_of(id)` (the running CLI's environment, blocking), `busy()` (why the
     daemon may not exit), `keeper_info()`, `keeper_api_version()`.
 
@@ -200,20 +200,16 @@ The keeper connection, the run registry, and starts not yet registered.
 #### preparation
 
 A run's command line, environment, folder, plugin, workspace configuration and session following.
-`runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `plugin.rs`, `projection.rs`,
-`session.rs`).
+`runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `session.rs`).
 
-- **Owns:** composing a run's command line from its rule (`facade_rules::start_managed_launch_command`,
-  `resume_managed_launch_command`) with a fresh credential for the private relay and the managed
-  instructions. It starts the program directly where the program found on the run's `PATH` is a
-  wrapper (`facade_rules::direct_command`). It builds the run's environment from the client's by the
-  rule of `env` in
-  [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private
-  run folders `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity
-  project plugins Facade Framework 0.0.1 placed, their ownership
-  records under `framework/plugin-claims/`, and the recovered runs using those plugins; the project
-  entries shared by Devin, Grok Build and Kiro runs, and the runs using each. It keeps one session
-  follower per running run.
+- **Owns:** composing a run's command line from its profile (`facade_kernel::launch::plan`) with a fresh credential for
+  the private relay and the managed instructions. It starts the program directly where the program found on the run's
+  `PATH` is a wrapper (`facade_kernel::catalog::direct_command`). It builds the run's environment from the client's by
+  the rule of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders
+  `framework/runs/<agent>/<random>/`, with the session file and tool files; the Antigravity project plugins Facade
+  Framework 0.0.1 placed, their ownership records under `framework/plugin-claims/`, which its driver reads, and the
+  recovered runs using those plugins; the project entries shared by Devin, Grok Build and Kiro runs, and the runs using
+  each. It keeps one session follower per running run.
 - **Keeps:** an agent has at most one run folder, and a folder name is never used again; a resume
   removes the earlier folders before it creates its own. Preparation places each Antigravity run's
   plugin in the run's private folder and passes its dedicated root to Antigravity, never writing the
@@ -227,9 +223,10 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   known by its values however the file lays it out and taken out alone, so the person's other settings
   stay, also where Grok Build saved its settings to that file meanwhile (`~/.grok/config.toml`, the
   project file of a run in the home folder). Kiro uses the whole `.kiro/agents/facade.json` file and
-  owns only a write whose JSON value still matches. `projection.rs` retires per-run Kiro files
-  written by earlier builds. Rules defines each format in `ProjectEntry`. Runs are counted by the folder's real path,
-  so two spellings of one folder share one entry. An entry that cannot be added then leaves the
+  owns only a write whose JSON value still matches. The Kiro driver, in
+  `kiro-cli/mod.rs` of the drivers crate, retires per-run Kiro files
+  written by earlier builds. The kernel defines each format in `ProjectEntry`. Runs are counted by the folder's real
+  path, so two spellings of one folder share one entry. An entry that cannot be added then leaves the
   run without Facade's tools, as its launch notes say. Each insertion takes the file's bytes just
   before it as what the file gets back, so after the last run there that uses it, a file unchanged
   since Facade's latest write gets back what it held just before that write, including what a person
@@ -261,10 +258,10 @@ A run's command line, environment, folder, plugin, workspace configuration and s
 - **Never does:** touch the registry or the keeper; commit a session itself.
 - **Interface** (runs only): `Preparation::new(folders, Arc<Held>, events)`,
   `prepare(RunRequest, managed_instructions: String) -> Result<PreparedRun, ErrorBody>`,
-  `replace_folders`, `recover_plugin`, `hold_entry`, `plugin_released`, `remove_folders`,
-  `delete_folders_without_records`, `let_go_of_unused_plugins`, `follow_session`, `run_ended`,
+  `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `remove_folders`,
+  `delete_folders_without_records`, `release_unused_project_files`, `follow_session`, `run_ended`,
   `session_followed(id, deadline)`, `end_session_following`, `read_session`, `has_unsaved_session`, `captures`; the types
-  `RunFiles`, `FirstRead`. The test gate `before-plugin-let-go` is passed only when a
+  `RunFiles`, `FirstRead`. The test gate `before-placed-retire` is passed only when a
   run that used a 0.0.1 plugin lets go of it.
 
 ### records
@@ -528,7 +525,7 @@ The relay and the daemon's MCP server form Facade API v1's MCP entry point. The 
 its daemon connection with the `relay:1` handshake. MCP negotiates its own date-format
 `protocolVersion` during `initialize`. Initialization and tool discovery are available before a
 Guest is listed. The first tool call locks the identity of its connection.
-Runs generate a private, unpredictable credential for each new run and Rules put it in that launch's
+Runs generate a private, unpredictable credential for each new run and the CLI's driver puts it in that launch's
 MCP arguments. Authentication, initialization and tool discovery await that run's installation on
 the daemon runtime and verify its keeper PID, birth and run generation. A relay without a run
 credential must have the exact live parent chain declared by the installed CLI rule. Rules that

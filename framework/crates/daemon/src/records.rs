@@ -842,7 +842,7 @@ pub(crate) mod tests {
             names, DEFAULT_NAMES,
             "the template lists the built-in names in order"
         );
-        let built_ins = catalog::names(|rule| rule["test_only"] != true);
+        let built_ins = catalog::names(|rule| rule["catalog"]["test_only"] != true);
         let mut remaining = built_ins.iter();
         for member in &settings.clis {
             assert!(
@@ -851,7 +851,7 @@ pub(crate) mod tests {
                 member.key
             );
         }
-        let entries = facade_rules::entries::read(&settings);
+        let entries = facade_kernel::entries::read(crate::catalog::catalog(), &settings);
         let all: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
             all,

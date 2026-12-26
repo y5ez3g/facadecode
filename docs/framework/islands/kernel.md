@@ -4,14 +4,13 @@
 
 How Facade Framework runs a coding CLI. The kernel holds the driver interface that each CLI's driver implements and the
 algorithms every CLI shares: finding the program, composing its command and environment, wiring its tools, reading its
-sessions, encoding typed input and reading its screen. It knows no CLI by name; the [rules](rules.md) crate supplies
+sessions, encoding typed input and reading its screen. It knows no CLI by name; the [drivers](drivers.md) crate supplies
 the drivers, and `facade` installs their catalog when it starts. Crate `facade-kernel`, folder
-`framework/crates/kernel/`. It is a library; it starts no program. No other crate
-calls it yet: the daemon and `facade` use the [rules](rules.md) crate.
+`framework/crates/kernel/`. It is a library; it starts no program.
 
 ```mermaid
 flowchart LR
-    R["rules: each CLI's JSON file and Driver"] --> CAT["catalog: Catalog, Cli"]
+    R["drivers: each CLI's JSON file and Driver"] --> CAT["catalog: Catalog, Cli"]
     I["facade: installs the catalog"] --> CAT
     CAT --> L["entries, launch, arguments, project, mcp, session, history, environment, config"]
     CAT --> RD["reading, input_box, typing"]
@@ -23,7 +22,7 @@ flowchart LR
 ### What it owns
 
 - The [driver interface](../../../framework/crates/kernel/src/catalog.rs) combines five traits in `Driver`. Each
-  [driver](rules.md) implements `Program`, `Launch`, `Project`, `Session` and `Reading`. Only
+  [driver](drivers.md#a-clis-driver) implements `Program`, `Launch`, `Project`, `Session` and `Reading`. Only
   `Launch::prepare` has no default implementation.
 - `CliFile` represents the entire JSON file. `Profile` contains the eight required sections (`catalog`, `program`,
   `launch`, `project`, `mcp`, `session`, `typing` and `reading`). The optional ninth section, `own`, holds data
@@ -51,9 +50,9 @@ It never does these:
 
 | Who | What it asks the kernel | Where |
 | --- | --- | --- |
-| `facade` | Installs the rules crate's catalog when it starts; `facade hook` reads and answers a CLI's hooks | [sessions](#sessions), [wiring](#wiring) |
+| `facade` | Installs the drivers crate's catalog when it starts; `facade hook` reads and answers a CLI's hooks | [sessions](#sessions), [wiring](#wiring) |
 | The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries, project entries, saved sessions, the wait, state and message box a frame shows, and the bytes to type | [Interface](#interface) |
-| The rules crate | Each CLI's driver implements the kernel's parts, and a `Registration` names the CLI, its file and its driver | [rules](rules.md) |
+| The drivers crate | Each CLI's driver implements the kernel's parts, and a `Registration` names the CLI, its file and its driver | [drivers](drivers.md#a-clis-driver) |
 | Scenario tests | The shared names and tools, such as `session::run_folder`, `session::SESSION_FILE` and `reading::read_wait` | [sessions](#sessions) |
 
 #### Depends on
@@ -73,7 +72,7 @@ excluding `catalog`.
 
 | Layer | Child | Responsibility | Uses | Page |
 | --- | --- | --- | --- | --- |
-| Shared | `catalog` | Defines `Cli`, `Profile` and `Driver`, loads registered CLIs and handles launcher scripts and version checks | Rule types and driver traits only | [Interface](#interface), [rules](rules.md) |
+| Shared | `catalog` | Defines `Cli`, `Profile` and `Driver`, loads registered CLIs and handles launcher scripts and version checks | Rule types and driver traits only | [Interface](#interface), [drivers](drivers.md#a-clis-driver) |
 | 1 | `config` | Locates and reads CLI configuration files, merges settings and quotes shell arguments | — | [wiring](#wiring) |
 | 1 | `environment` | Filters inherited variables, sets up the run's environment and restores values for child runs | — | [sessions](#sessions), [wiring](#wiring) |
 | 1 | `reading` | Captures screen frames and interprets the CLI's screen and reports to determine its state and detect waits | — | [dialogs](#dialogs), [state](#state) |
@@ -105,7 +104,7 @@ changes it made to the CLI's environment and how to undo them for a child run.
 
 ### How it works
 
-Each built-in CLI has a JSON file and a `Driver` for what data cannot say. The rules crate registers the file and the
+Each built-in CLI has a JSON file and a `Driver` for what data cannot say. The drivers crate registers the file and the
 driver's type for each CLI, and the catalog holds them all. The kernel parses the file as a `CliFile` and checks the
 eight shared sections as a `Profile`. It builds the driver from the optional `own` section, so a driver's `self` is the
 data that only it reads: the driver defines which fields that section accepts, and the kernel knows none of them. `facade` installs the catalog before anything else; the daemon and `facade
@@ -205,14 +204,15 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
 ### Invariants
 
 - No CLI name appears in the kernel's production code, nor any long option that a rule file's `launch` or `session`
-  holds, nor `facade_rules` (ARCH-6, ENG-5).
+  holds, nor `facade_drivers`; the [boundary test](../../../framework/crates/drivers/tests/adapter_boundary.rs) checks
+  it (ARCH-6, ENG-5).
 - A CLI's JSON file is checked as it is read: unknown fields and `null` are refused, and so is an `own` section that is
   not what the CLI's driver needs, is empty, or holds a field twice. A CLI's file is read when the CLI is first asked
   for: `Catalog::get` reads only that file. `Catalog::clis` reads all the files and skips any CLI whose rule is invalid.
   Only a faulty build can contain such a rule. Each entry that uses it reports the problem (SET-9). Session hooks
   consult all the rules because any CLI can identify a background job or a session that belongs to another run. If any
   rule is invalid, the hooks cannot confirm that a session belongs to the run, so they do not save its ID. The
-  `instructions` and `approve` hooks each read one rule. The `build.rs` script in `rules` checks that `program.name`
+  `instructions` and `approve` hooks each read one rule. The `build.rs` script in `drivers` checks that `program.name`
   and `catalog.order` are each unique.
 - `schema.json` and the CLI rule format page match the Rust types: [`-p facade-kernel --lib
   the_schema`](../../../framework/crates/kernel/src/catalog.rs) compares them.
@@ -311,8 +311,8 @@ table in `facade.json`. For details on how a resume selects a session, see [sess
   The match holds delivery and can set the failure reason (MSG-30, MSG-59). It can also show
   Waiting for you (MSG-48) and pause the startup deadline (START-45). Native wait kinds take
   precedence. The patterns cannot choose a response or authorize a write.
-- The recordings in `framework/crates/rules/tests/dialogs/` include both dialogs and ordinary screens.
-  See [Adding a dialog](../../../CONTRIBUTING.md#adding-a-dialog).
+- The recordings in `framework/crates/drivers/tests/cases/<cli>/dialogs/` include both dialogs and ordinary screens.
+  See [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli).
 
 ### input_box
 
@@ -392,15 +392,15 @@ screens only. The typist supplies the frames and decides what to write.
 A box's own edges are not its text: the left text on its first row, and on every row the spaces and the left text's
 characters that are neither letters nor digits at either end, as a right border repeats the left one. Spaces, line
 feeds and presentation selectors are not visible characters. The
-[tests](../../../framework/crates/rules/tests/input_box.rs) replay recorded boxes across wraps, folds and scrolling.
+[tests](../../../framework/crates/drivers/tests/input_box.rs) replay recorded boxes across wraps, folds and scrolling.
 
 ### state
 
 Reads a CLI's screen, or its reports' words, for evidence of its state. The kernel's `Reading` holds the default,
-which reads around a composer, and `framework/crates/rules/src/<cli>/mod.rs` what a CLI does in its own way.
+which reads around a composer, and `framework/crates/drivers/src/<cli>/mod.rs` what a CLI does in its own way.
 
 - **Owns:** the mechanisms, the patterns in `reading.composer`, and the examples in
-  `framework/crates/rules/tests/state/`.
+  `framework/crates/drivers/tests/cases/<cli>/state/`.
   The readers locate the text they need independently of delivery.
 - **Keeps:** each reading uses logical lines. A soft wrap joins rows and a line break separates them.
   The message input and startup text can be found on a line that began above the screen.
@@ -643,8 +643,8 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     On `PermissionRequest`, Muse Code's driver approves calls to Facade Framework tools on the run's server. If the run
     uses an alias because another installation owns the name `facade`, the `PreToolUse` hook blocks calls to that
     installation's Facade Framework tools and directs the caller to the run's server.
-  - On launch, `framework/crates/rules/src/wiring/settings.rs` filters out old Facade guest hooks in Muse Code
-    settings (START-29). `framework/crates/rules/src/wiring/conflicts.rs` recognizes Pi's old Facade guest
+  - On launch, `framework/crates/drivers/src/muse/launch.rs` filters out old Facade guest hooks in Muse Code
+    settings (START-29). `framework/crates/drivers/src/pi/launch.rs` recognizes Pi's old Facade guest
     extension by its first line (START-32). Both leave the person's files unchanged.
 
 Grok Build takes Facade Framework's server from the project entry in `.grok/config.toml` (SEC-42,
@@ -720,8 +720,8 @@ session-start hook. Each driver handles its CLI's settings, plugins, server conf
   --lib the_schema`.
 - **What every CLI shares.** Change it here and never in a driver. Where one CLI needs it otherwise, the driver part
   gets a method with a default.
-- **Tests.** `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel` from `framework/`, then the rules
-  crate's tests, as [rules](rules.md#change-guide) says, which run the kernel with every CLI's file and recordings.
+- **Tests.** `scripts/test-all.sh target/kernel.log -- --locked -p facade-kernel` from `framework/`, then the drivers
+  crate's tests, as [drivers](drivers.md#change-guide) says, which run the kernel with every CLI's file and recordings.
 
 Read the code in this order:
 
@@ -740,6 +740,6 @@ Read the code in this order:
 
 ### Pitfalls
 
-- **One CLI's choice in shared code.** A CLI's name or one of its long options does not belong in the kernel. It
+- **One CLI's choice in shared code.** A CLI's name or one of its long options in the kernel fails the boundary test; it
   belongs in the CLI's file or driver (ARCH-6).
 - **A field without its schema.** The schema test fails until `schema.json` and the page are written again.

@@ -149,7 +149,7 @@ last line without a newline when the input ends is dropped.
 ### Interface
 
 **CLIs.** A CLI runs the launcher `framework/bin/facade-mcp` from its MCP settings. The entries Facade Framework writes come from
-the wiring in [rules](rules.md); a person can also write one by hand with only the program's path.
+the wiring in [drivers](drivers.md); a person can also write one by hand with only the program's path.
 
 Windows shared entries for Devin, Grok Build and Kiro use `--run-credential-from-env` (SEC-21,
 SEC-22, SEC-43). The relay reads and clears `FACADE_RUN_TOKEN` before opening the daemon pipe.

@@ -1359,7 +1359,7 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
     use unicode_width::UnicodeWidthStr;
 
     let real: Value = facade_scenarios::serde_json::from_str(include_str!(
-        "../../crates/rules/tests/input/grok-wrapped-message.json"
+        "../../crates/drivers/tests/cases/grok/input/grok-wrapped-message.json"
     ))
     .unwrap();
     let real = &real[0];
@@ -1663,10 +1663,12 @@ fn a_session_an_older_oh_my_pi_saved_is_listed() {
     assert!(items[0].to_string().contains("旧会话"), "{items:?}");
 }
 
-/// The extension a run gives Oh My Pi, run with Node where there is one: what it reports on each
-/// event is what Facade Framework's screen reads, and a session without a file clears the report.
+/// START-33. When Node is available, run the extension that Facade Framework gives Oh My Pi. It
+/// records the session ID and file path and clears the report on a switch to a session without a
+/// file. Standard output must stay empty during the simulated turn because Oh My Pi alone reports
+/// state to the terminal.
 #[test]
-fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
+fn oh_my_pi_s_extension_reports_its_session_and_no_state() {
     let stand = Stand::new(&OMP, "extension");
     stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1695,42 +1697,22 @@ fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
             .output()
     };
     let Ok(output) = run(
-        "emit('session_start'); emit('agent_start'); emit('tool_approval_requested');
-         emit('tool_approval_resolved');
-         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop' }] });
-         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'error' }] });",
+        "emit('session_start'); emit('session_branch'); emit('agent_start');
+         emit('tool_approval_requested'); emit('tool_approval_resolved');
+         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop' }] });",
     ) else {
         eprintln!("node is not installed: the extension is not run");
         return;
     };
     assert!(output.status.success(), "{}", stderr(&output));
-    let states: Vec<_> = facade_screen::Screen::new(80, 24, 0)
-        .feed(&output.stdout)
-        .status
-        .into_iter()
-        .map(|event| match event {
-            facade_screen::StatusEvent::Report(report) => (report.state, report.kind),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    use facade_screen::{BlockKind, ReportedState::*};
-    assert_eq!(
-        states,
-        [
-            (Some(Idle), None),
-            (Some(Working), None),
-            (Some(Blocked), Some(BlockKind::Permission)),
-            (Some(Working), None),
-            (Some(Done), None),
-            (Some(Error), None),
-        ]
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         std::fs::read_to_string(&report).unwrap(),
         format!("{FIRST}\n{}\n", saved.display())
     );
     let output = run("emit('session_switch', {}, null);").unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "");
 }
 
@@ -1865,7 +1847,12 @@ fn grok_queues_a_fold_or_a_tail_until_its_session_opens() {
         let mut env = stand.protocol_env();
         env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
         env.insert("FAKECLI_REDRAW", "1".into());
-        env.insert("FAKECLI_GROK_START_MS", "3000".into());
+        // MSG-34. The session opens after the message's Enter, which on Windows waits for each
+        // character of the text.
+        let grok = facade_drivers::catalog().get("grok").unwrap().unwrap();
+        let typing = facade_kernel::typing::console(grok, cfg!(windows));
+        let opens = secs(3) + facade_kernel::typing::console_time(typing, &text);
+        env.insert("FAKECLI_GROK_START_MS", opens.as_millis().to_string());
         connect(&stand.home).call_ok(
             "agent.start",
             json!({

@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use super::projection;
+use facade_kernel::launch;
+
+use crate::catalog::catalog;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 const AUTOMATIC_TRUST: &str = "automatic-trust";
@@ -52,10 +54,12 @@ impl RunFiles {
         private_folder(at)?;
         if let Some(session) = &self.session {
             let path = session_file(at);
-            let reported = session.as_deref().map(facade_rules::Reported::saved);
-            match facade_rules::write_session_file(&path, reported.as_ref()) {
+            let reported = session
+                .as_deref()
+                .map(facade_kernel::session::Reported::saved);
+            match facade_kernel::session::write_session_file(&path, reported.as_ref()) {
                 Ok(()) => {}
-                Err(facade_rules::WriteFailure::NotWritten(error)) => {
+                Err(facade_kernel::session::WriteFailure::NotWritten(error)) => {
                     anyhow::bail!("could not write {}: {error}", path.display());
                 }
                 Err(failure) => facade_base::log::write(
@@ -85,28 +89,8 @@ impl RunFiles {
 }
 
 pub(super) fn retire_run_files(run: &Path) {
-    if let Err(error) = projection::retire(run) {
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "could not retire the workspace file of {}: {error}",
-                run.display()
-            ),
-        );
-    }
-    let plugin = run.join(facade_rules::AGY_PLUGIN_ROOT);
-    if let Err(error) = std::fs::remove_dir_all(&plugin)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        facade_base::log::write(
-            "daemon",
-            "warn",
-            &format!(
-                "could not remove the private plugin at {}: {error}",
-                plugin.display()
-            ),
-        );
+    for error in launch::end_run(catalog(), run) {
+        facade_base::log::write("daemon", "warn", &error);
     }
 }
 
@@ -121,11 +105,11 @@ pub(super) fn is_run_folder(runs: &Path, path: &Path) -> bool {
 }
 
 pub(super) fn session_file(folder: &Path) -> PathBuf {
-    folder.join(facade_rules::SESSION_FILE)
+    folder.join(facade_kernel::session::SESSION_FILE)
 }
 
 pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
-    facade_rules::run_folder(runs, id)
+    facade_kernel::session::run_folder(runs, id)
 }
 
 /// Records a prompt that the CLI acknowledged after Facade sent the answer.

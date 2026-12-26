@@ -527,10 +527,10 @@ fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
 /// with `env` added to its environment and every other CLI off, and waits until it is idle.
 /// Returns the agent's ID.
 fn start_drawn_as_grok(home: &TestHome, name: &str, env: &[(&str, &str)]) -> String {
-    let clis: facade_scenarios::serde_json::Map<_, _> = facade_rules::rules()
-        .unwrap()
+    let clis: facade_scenarios::serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let mut settings = json!({ "clis": clis });
     let mut cli_env = json!({ "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" });

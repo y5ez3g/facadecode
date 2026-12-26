@@ -1,3 +1,5 @@
+//! Checks message delivery, withdrawal and replay of earlier results.
+
 use std::sync::Arc;
 use std::time::Duration;
 

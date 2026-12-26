@@ -1,3 +1,5 @@
+//! Checks submission when ConPTY leaves part of the Codex draft undrawn.
+
 use super::*;
 
 /// m307 as the orchestrator sent it to the smoke test's driver. Codex shows it in rows 24 to 27,
@@ -16,7 +18,8 @@ const DRAWN: usize = 7006;
 /// in the signed build ae3afa990, from its start through the frame that draws m307. The working
 /// folder's name is replaced with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let log: &'static [u8] = include_bytes!("codex-m307.log");
+    let log: &'static [u8] =
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-m307.log");
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {
@@ -58,16 +61,16 @@ async fn msg_34_codex_m307_gets_its_enter_over_letters_conpty_left_unprinted() {
     let home = crate::test_folder::TestFolder::new("codex-m307-replay");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 120, 30).await;
-    let rule = facade_rules::find("codex").unwrap().unwrap();
+    let program = crate::catalog::cli(Some("codex"));
     // Codex's Windows console typing, on every host playing the recorded output.
-    let console = facade_rules::ConsoleTyping {
+    let console = facade_kernel::typing::ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
         burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
         key_records: false,
     };
-    actor.typist = Typist::new(Some(rule), Some(console), messages.delivery_handle());
+    actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
     for record in &records[..BEFORE_PASTE] {
         replay(&mut actor, *record);
         read_queued_input(&mut actor, &mut cli).await;

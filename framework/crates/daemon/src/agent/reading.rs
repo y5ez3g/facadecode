@@ -3,7 +3,8 @@
 use super::person::KeyText;
 use facade_base::model::agent::WaitKind;
 use facade_base::model::terminal::{InputInfo, InputState};
-use facade_rules::Rule;
+use facade_kernel::catalog::Cli;
+use facade_kernel::reading::{self, Frame};
 use facade_screen::Screen;
 
 #[derive(Clone, Debug)]
@@ -14,13 +15,13 @@ pub(super) struct Reading {
 
 impl Reading {
     pub(super) fn at(
-        rule: Option<&Rule>,
+        cli: Option<&Cli>,
         ended: bool,
         undrawn: Option<&str>,
-        screen: &Screen,
+        frame: &Frame,
         keys: &KeyText,
     ) -> Self {
-        let wait_kind = super::with_screen_view(screen, |view| facade_rules::read_wait(rule, view));
+        let wait_kind = cli.and_then(|cli| reading::read_wait(cli, frame));
         let (state, evidence) = if ended {
             (InputState::Unknown, "the agent ended")
         } else if let Some(reason) = undrawn {

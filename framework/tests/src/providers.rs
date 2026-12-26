@@ -13,6 +13,26 @@ const OMP_PLUGIN: &str = "omp-facade";
 /// The session-reporting extension Oh My Pi's run names with `--extension`.
 const OMP_EXTENSION: &str = "facade-omp.mjs";
 
+/// Where Antigravity reads a plugin named `facade` in a workspace root.
+pub const AGY_PLUGIN: &str = ".agents/plugins/facade";
+/// The workspace root in an Antigravity run's private folder that holds the run's plugin.
+pub const AGY_PLUGIN_ROOT: &str = "agy-plugin";
+/// The files of the plugin Facade Framework 0.0.1 placed in an Antigravity run's project.
+pub const AGY_PLUGIN_0_0_1: [(&str, &str); 3] = [
+    (
+        "plugin.json",
+        r#"{"name":"facade","description":"Facade Code Framework 0.0.1: start agents."}"#,
+    ),
+    (
+        "mcp_config.json",
+        r#"{"mcpServers":{"facade":{"command":"old/bin/facade-mcp","args":[]}}}"#,
+    ),
+    (
+        "hooks.json",
+        r#"{"facade":{"PreInvocation":[{"type":"command","command":"old/bin/facade hook instructions agy"}]}}"#,
+    ),
+];
+
 /// A CLI the test CLI stands in for, reading what its run was given as that CLI does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Native {

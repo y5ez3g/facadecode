@@ -1,0 +1,9 @@
+[
+  {
+    "recording": "Grok 2.0.15, Linux 40×24 · wrapped Chinese · outputs 53, 55, 56",
+    "text": "📨 Message m1 from command line: 这是一句测试，请忽略。",
+    "before": "\n  ╭──────────────────────────────────╮\n  │ ❯                                │\n  ╰────────────── Grok 4.7 (medium) ─╯",
+    "first": "\n  ╭──────────────────────────────────╮\n  │ ❯ 📨                             │\n  ╰────────────── Grok 4.7 (medium) ─╯",
+    "now": "  ╭──────────────────────────────────╮\n  │ ❯ 📨 Message m1 from command     │\n  │   line: 这是一句测试，请忽略。   │\n  ╰────────────── Grok 4.7 (medium) ─╯"
+  }
+]

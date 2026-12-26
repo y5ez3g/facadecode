@@ -272,18 +272,9 @@ async fn msg_30_controls_in_the_message_being_typed_read_as_a_dialog() {
 /// typist does on Windows.
 #[tokio::test]
 async fn msg_36_opencode_takes_a_message_that_ends_in_line_breaks() {
-    let cases = std::fs::read("../rules/tests/input_box.json").unwrap();
+    let cases = std::fs::read("../drivers/tests/cases/opencode/input_box.json").unwrap();
     let cases: Vec<serde_json::Value> = serde_json::from_slice(&cases).unwrap();
-    let case = cases
-        .iter()
-        .find(|case| {
-            case["recording"]
-                .as_str()
-                .unwrap()
-                .contains("two line breaks at the end")
-        })
-        .unwrap();
-    let field = |name: &str| case[name].as_str().unwrap();
+    let field = |name: &str| cases[0][name].as_str().unwrap();
     // The cursor's row and column, counted from 1.
     let frame = |name: &str, row: u16, column: u16| {
         let rows = field(name).replace('\n', "\r\n");
@@ -484,6 +475,18 @@ async fn msg_30_oh_my_pi_reports_an_approval_above_our_draft() {
     let home = crate::test_folder::TestFolder::new("omp-approval");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
+    // MSG-33. Where the rule has the whole paste go as key-down records, as Oh My Pi's does on
+    // Windows, the CLI reads those.
+    let omp = crate::catalog::cli(Some("omp")).unwrap();
+    let records = typing::key_records(omp, SYSTEM == System::Windows).is_some();
+    let pasted = |text: &str| {
+        let paste = format!("\x1b[200~{text}\x1b[201~");
+        if records {
+            facade_base::terminal::key_down_records(&paste)
+        } else {
+            paste.into_bytes()
+        }
+    };
     let text = "📨 Message m1 from command line\nRun the tests.";
     let frame = |above: &str, draft: &str| {
         let draft = draft.replace('\n', "\r\n   ");
@@ -504,12 +507,12 @@ async fn msg_30_oh_my_pi_reports_an_approval_above_our_draft() {
     ));
     actor.type_next();
     issue_delivery(&mut actor).await;
-    expect_cli_input(&mut cli, "\x1b[200~📨\x1b[201~".as_bytes());
+    expect_cli_input(&mut cli, &pasted("📨"));
     read_output(&mut actor, &mut cli, frame("", "📨").as_bytes()).await;
     actor.type_next();
     issue_delivery(&mut actor).await;
     let body = text.trim_start_matches('📨').replace('\n', "\r");
-    expect_cli_input(&mut cli, format!("\x1b[200~{body} \x1b[201~").as_bytes());
+    expect_cli_input(&mut cli, &pasted(&format!("{body} ")));
     read_output(&mut actor, &mut cli, frame("", text).as_bytes()).await;
     advance_delivery(&mut actor, 150).await;
     let line = "─".repeat(78);
@@ -567,10 +570,10 @@ async fn msg_36_a_box_read_empty_after_the_paste_takes_no_enter() {
     assert_unconfirmed_paste(&settled, false);
 }
 
-/// A screen recorded from a CLI in `rules/tests/input/<rule>.json`, with text written at its
+/// A screen recorded from a CLI in `drivers/tests/cases/<rule>/input/<rule>.json`, with text written at its
 /// cursor.
 fn recorded(rule: &str, label: &str, draft: &str) -> String {
-    let data = std::fs::read(format!("../rules/tests/input/{rule}.json")).unwrap();
+    let data = std::fs::read(format!("../drivers/tests/cases/{rule}/input/{rule}.json")).unwrap();
     let cases: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
     let case = cases.iter().find(|c| c["label"] == label).unwrap();
     let mut frame = String::from("\x1b[?2004h\x1b[2J");
@@ -1240,14 +1243,10 @@ async fn msg_30_no_message_goes_into_a_cli_in_its_shell_mode() {
 /// refused.
 #[tokio::test]
 async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it() {
-    let rule = facade_rules::find("omp").unwrap().unwrap();
-    for encoding in [None, facade_rules::key_records_typing_on(rule, true)] {
-        let size = |text: &str| {
-            let text = text.to_owned();
-            let (call, _answer) = Typing::sequence(vec![InputStep::Text { text }]).unwrap();
-            call.most_bytes(encoding)
-        };
-        let enter = "\r".len();
+    use typing::TypedInput::{Body, Paste, Submit, Symbol};
+    let program = crate::catalog::cli(Some("omp")).unwrap();
+    for encoding in [None, typing::key_records(program, true)] {
+        let size = |input| typing::most_bytes(encoding, input);
         let used = |actor: &Actor| MAX_INPUT_BYTES - actor.room();
         let home = crate::test_folder::TestFolder::new("room-for-the-rest");
         let (messages, _) = messages();
@@ -1259,15 +1258,15 @@ async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it(
         receive_delivery(&mut actor, &messages, deadline, &format!("a{rest}"));
         // The paste ends in a space of its own.
         let body = format!("{rest} ");
-        let left = size(&body) + enter;
-        assert_eq!(used(&actor), size("a") + left);
+        let left = size(Body(&body)) + size(Submit);
+        assert_eq!(used(&actor), size(Symbol("a")) + left);
 
         issue_delivery(&mut actor).await;
         assert_eq!(actor.terminal.queued(), 0);
         assert_eq!(used(&actor), left, "the symbol alone went");
         // Typing that would fit beside an Enter alone, by half of the text that is left.
-        let letter = size("xx") - size("x");
-        let around = size("x") - letter;
+        let letter = size(Paste("xx")) - size(Paste("x"));
+        let around = size(Paste("x")) - letter;
         let letters = (MAX_INPUT_BYTES - left / 2 - around) / letter;
         let text = "x".repeat(letters);
         let (call, _answer) = Typing::sequence(vec![InputStep::Text { text }]).unwrap();
@@ -1281,7 +1280,7 @@ async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it(
         issue_delivery(&mut actor).await;
         assert!(actor.terminal.queued() > 0);
         let queued = actor.terminal.queued();
-        assert_eq!(used(&actor), queued + enter, "the terminal has it");
+        assert_eq!(used(&actor), queued + size(Submit), "the terminal has it");
     }
 }
 
@@ -1325,50 +1324,6 @@ fn read_input_so_far(actor: &Actor, cli: &mut TestCli, read: &mut u64) -> Vec<u8
     }
     *read = actor.terminal.written();
     bytes
-}
-
-/// MSG-30, MSG-59. Codex 0.180.0 on macOS asks for trust as it starts, and an Enter there would trust
-/// the folder. The agent shows Waiting for you, also once the start window has ended, and nothing is
-/// typed.
-#[tokio::test]
-async fn msg_30_no_message_goes_into_codex_s_trust_question() {
-    let recording: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../rules/tests/dialogs/codex-0.180.0-trust-125x16.json"
-    ))
-    .unwrap();
-    let home = crate::test_folder::TestFolder::new("codex-trust");
-    let (messages, _) = messages();
-    let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 125, 16).await;
-    let output = recording["output"].as_str().unwrap();
-    read_output(&mut actor, &mut cli, output.as_bytes()).await;
-    advance_delivery(&mut actor, 31_000).await;
-    actor.read_screen_status();
-    let state = actor.state.read(Instant::now(), Viewing::Unwatched).state;
-    let deadline = Instant::now() + Duration::from_secs(29);
-    let settled = queue_a_message(&mut actor, &messages, deadline);
-    let mut typed = Vec::new();
-    // The terminal's own answers to what Codex asked of it.
-    let mut read = 0;
-    read_input_so_far(&actor, &mut cli, &mut read);
-    for _ in 0..62 {
-        advance_delivery(&mut actor, 500).await;
-        if pending_delivery_bytes(&actor) > 0 {
-            issue_delivery(&mut actor).await;
-        }
-        typed.extend(read_input_so_far(&actor, &mut cli, &mut read));
-    }
-    assert_eq!(
-        (state, String::from_utf8_lossy(&typed).as_ref()),
-        (ManagedAgentState::WaitingForYou, "")
-    );
-    let receipt = settled.borrow();
-    let Some(Settled::Withdrawn(message)) = receipt.as_ref() else {
-        panic!("{receipt:?}");
-    };
-    assert_eq!(
-        message.delivery.reason,
-        Some(DeliveryFailure::InputInteraction)
-    );
 }
 
 /// What goes to the CLI while a message waits for 31 seconds, longer than its deadline, and why it
@@ -1420,9 +1375,46 @@ async fn delivery_over(
     (state, typed, reason)
 }
 
-/// A recording in `rules/tests/dialogs/`.
-fn dialog_recording(name: &str) -> String {
-    let file = format!("../rules/tests/dialogs/{name}.json");
+/// MSG-30, MSG-59. OpenCode runs what its shell mode takes as a command, so nothing is typed there. Up
+/// to 43 columns one space stands before the mode's name, and the footer says `esc shell`.
+#[tokio::test]
+async fn msg_30_no_message_goes_into_opencode_s_shell_mode_in_a_narrow_terminal() {
+    for (cols, recording) in [
+        (
+            44,
+            include_str!(
+                "../../../../../drivers/tests/cases/opencode/dialogs/opencode-2.5.1-shell-44x30.json"
+            ),
+        ),
+        (
+            43,
+            include_str!(
+                "../../../../../drivers/tests/cases/opencode/dialogs/opencode-2.5.1-shell-43x30.json"
+            ),
+        ),
+        (
+            20,
+            include_str!(
+                "../../../../../drivers/tests/cases/opencode/dialogs/opencode-2.5.1-shell-20x30.json"
+            ),
+        ),
+    ] {
+        let (state, typed, reason) = delivery_over("opencode", recording).await;
+        assert_eq!(
+            (state, typed.as_str(), reason),
+            (
+                ManagedAgentState::WaitingForYou,
+                "",
+                Some(DeliveryFailure::InputInteraction)
+            ),
+            "{cols}"
+        );
+    }
+}
+
+/// A recording in `drivers/tests/cases/<cli>/dialogs/`.
+fn dialog_recording(cli_name: &str, name: &str) -> String {
+    let file = format!("../drivers/tests/cases/{cli_name}/dialogs/{name}.json");
     std::fs::read_to_string(&file).unwrap_or_else(|err| panic!("{file}: {err}"))
 }
 
@@ -1434,6 +1426,7 @@ async fn msg_30_no_message_goes_to_a_shell_command() {
     for (cli_name, screen) in [
         ("agy", "agy-1.5.30-shell"),
         ("codex", "codex-0.180.0-shell"),
+        ("codex", "codex-0.177.4-windows-shell-warnings"),
         ("devin", "devin-3000.18.13-shell"),
         ("grok", "grok-2.0.21-shell"),
         ("kiro-cli", "kiro-cli-v3-shell"),
@@ -1446,7 +1439,8 @@ async fn msg_30_no_message_goes_to_a_shell_command() {
     ] {
         for size in ["20x30", "125x30"] {
             let name = format!("{screen}-{size}");
-            let (state, typed, reason) = delivery_over(cli_name, &dialog_recording(&name)).await;
+            let (state, typed, reason) =
+                delivery_over(cli_name, &dialog_recording(cli_name, &name)).await;
             assert_eq!(
                 (state, typed.as_str(), reason),
                 (
@@ -1469,7 +1463,7 @@ async fn msg_30_a_message_goes_once_the_person_s_command_has_ended() {
         ("omp", "omp-19.6.0-shell"),
     ] {
         let [running, ended] = ["running", "ended"].map(|what| {
-            let recording = dialog_recording(&format!("{screen}-{what}-125x30"));
+            let recording = dialog_recording(cli_name, &format!("{screen}-{what}-125x30"));
             let recording: serde_json::Value = serde_json::from_str(&recording).unwrap();
             recording["output"].as_str().unwrap().to_owned()
         });
@@ -1496,6 +1490,97 @@ async fn msg_30_a_message_goes_once_the_person_s_command_has_ended() {
         assert_eq!(
             read_input_so_far(&actor, &mut cli, &mut read),
             b"\x1b[200~a\x1b[201~",
+            "{cli_name}"
+        );
+    }
+}
+
+/// Checks that a message types nothing over the recordings of `screen` from 125 to 20 columns wide,
+/// and that the agent shows Waiting for you.
+async fn nothing_goes_into(cli_name: &str, screen: &str, widths: &[u16]) {
+    let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("../drivers/tests/cases");
+    for cols in widths {
+        let file = format!("{cli_name}/dialogs/{cli_name}-{screen}-{cols}x30.json");
+        let recording = std::fs::read_to_string(cases.join(&file)).unwrap();
+        let (state, typed, reason) = delivery_over(cli_name, &recording).await;
+        assert_eq!(
+            (state, typed.as_str(), reason),
+            (
+                ManagedAgentState::WaitingForYou,
+                "",
+                Some(DeliveryFailure::InputInteraction)
+            ),
+            "{file}"
+        );
+    }
+}
+
+/// MSG-30, MSG-59. An open model menu would take a message as keys, so nothing is typed there, however
+/// wide the terminal is. The recordings start 125 columns wide and get narrower.
+#[tokio::test]
+async fn msg_30_no_message_goes_into_a_model_menu_at_any_width() {
+    for cli_name in ["claude", "agy", "muse", "omp", "pi"] {
+        nothing_goes_into(cli_name, "model-resized", &[125, 90, 60, 43, 35, 28, 20]).await;
+    }
+}
+
+/// MSG-30, MSG-59. The same for Grok's questions and permission dialogs, where Enter would answer for
+/// the person: a permission dialog opens on "Yes".
+#[tokio::test]
+async fn msg_30_no_message_answers_a_grok_dialog_at_any_width() {
+    for screen in ["permission-resized", "question-resized"] {
+        nothing_goes_into("grok", screen, &[125, 60, 43, 35, 28, 20]).await;
+    }
+}
+
+/// MSG-30, MSG-59. The same where Claude Code, Antigravity CLI and Kiro ask before they run a tool.
+#[tokio::test]
+async fn msg_30_no_message_answers_a_request_to_run_a_tool() {
+    let widths = [125, 60, 43, 35, 28, 20];
+    nothing_goes_into("claude", "permission-resized", &widths).await;
+    nothing_goes_into("agy", "permission-resized", &widths).await;
+    nothing_goes_into("kiro-cli", "permission", &[125, 20]).await;
+}
+
+/// MSG-30, MSG-59. A CLI asks for trust as it starts, and an Enter there would trust the folder. The
+/// agent shows Waiting for you, also once the start window has ended, and nothing is typed. At 20
+/// columns the questions of Grok, Kiro and Muse Code are cut or wrapped.
+#[tokio::test]
+async fn msg_30_no_message_goes_into_a_trust_question() {
+    for (cli_name, recording) in [
+        (
+            "codex",
+            include_str!(
+                "../../../../../drivers/tests/cases/codex/dialogs/codex-0.180.0-trust-125x16.json"
+            ),
+        ),
+        (
+            "grok",
+            include_str!(
+                "../../../../../drivers/tests/cases/grok/dialogs/grok-2.0.21-trust-20x30.json"
+            ),
+        ),
+        (
+            "kiro-cli",
+            include_str!(
+                "../../../../../drivers/tests/cases/kiro-cli/dialogs/kiro-cli-v3-trust-20x30.json"
+            ),
+        ),
+        (
+            "muse",
+            include_str!(
+                "../../../../../drivers/tests/cases/muse/dialogs/muse-1.4.28-trust-20x30.json"
+            ),
+        ),
+    ] {
+        let (state, typed, reason) = delivery_over(cli_name, recording).await;
+        assert_eq!(
+            (state, typed.as_str(), reason),
+            (
+                ManagedAgentState::WaitingForYou,
+                "",
+                Some(DeliveryFailure::InputInteraction)
+            ),
             "{cli_name}"
         );
     }

@@ -147,7 +147,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use facade_scenarios::{
-    Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
+    AGY_PLUGIN, Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -1046,7 +1046,7 @@ impl FakeCli {
             .skip(1)
             .take_while(|word| word != "--")
             .collect();
-        let relative = std::path::Path::new(facade_rules::PLUGIN_FOLDER);
+        let relative = std::path::Path::new(AGY_PLUGIN);
         let folder = words
             .windows(2)
             .rev()

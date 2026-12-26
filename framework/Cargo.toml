@@ -13,7 +13,7 @@ members = [
 	"vendor/alacritty_terminal",
 	"vendor/vte",
 	"crates/screen",
-	"crates/rules",
+	"crates/drivers",
 	"crates/kernel",
 ]
 
@@ -28,7 +28,7 @@ rust-version = "1.98"
 facade-base = { path = "crates/base" }
 facade-screen = { path = "crates/screen" }
 facade-kernel = { path = "crates/kernel" }
-facade-rules = { path = "crates/rules" }
+facade-drivers = { path = "crates/drivers" }
 facade-keeper = { path = "crates/keeper" }
 facade-daemon = { path = "crates/daemon" }
 

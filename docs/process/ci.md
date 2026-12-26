@@ -118,7 +118,8 @@ that controls the real entry point, such as generated protocol copies, runtime a
 or mirror scripts and runner changes. Large or incomplete path inputs take the conservative route. Exercise
 the router with fixtures for each row and mixed changes before it can reduce any required coverage.
 
-Retain the owning checks in their defined lanes. Facade Framework PRs run `cargo fmt --check`, Clippy, the every-commit
+Retain the owning checks in their defined lanes. Facade Framework PRs run `cargo fmt --check`,
+`rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs`, Clippy, the every-commit
 build and lockfile check, and affected isolated scenarios. Wire changes run `protocol_files` and
 `guide_examples`, including byte parity of generated TypeScript. The full workspace suite and native SSH
 login smoke run daily and for affected native PRs. Facade Extension PRs run `npm run compile`, relevant `npm test`

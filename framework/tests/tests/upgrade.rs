@@ -1899,7 +1899,7 @@ fn place_0_0_1_plugin(home: &TestHome, project: &Path) -> Vec<(PathBuf, Vec<u8>)
     use sha2::{Digest, Sha256};
 
     let project = facade_base::files::real_path(project).unwrap();
-    let folder = project.join(facade_rules::PLUGIN_FOLDER);
+    let folder = project.join(AGY_PLUGIN);
     std::fs::create_dir_all(&folder).unwrap();
     let stamp = |path: &Path| {
         let metadata = std::fs::symlink_metadata(path).unwrap();
@@ -1911,17 +1911,12 @@ fn place_0_0_1_plugin(home: &TestHome, project: &Path) -> Vec<(PathBuf, Vec<u8>)
     };
     let mut files = Vec::new();
     let mut members = Vec::new();
-    for (name, mut text) in facade_rules::plugin_files("old/bin/facade-mcp", "old/bin/facade") {
-        if name == "plugin.json" {
-            text =
-                r#"{"name":"facade","description":"Facade Code Framework 0.0.1: start agents."}"#
-                    .into();
-        }
-        let file = folder.join(&name);
-        std::fs::write(&file, &text).unwrap();
-        let digest: [u8; 32] = Sha256::digest(&text).into();
+    for (name, text) in AGY_PLUGIN_0_0_1 {
+        let file = folder.join(name);
+        std::fs::write(&file, text).unwrap();
+        let digest: [u8; 32] = Sha256::digest(text).into();
         members.push(json!({ "name": name, "stamp": stamp(&file), "digest": digest }));
-        files.push((file, text.into_bytes()));
+        files.push((file, text.into()));
     }
     let claim = json!({
         "project": project, "parents": 2, "folder": stamp(&folder), "members": members,
@@ -1986,7 +1981,7 @@ fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_
             .unwrap()
             .to_owned();
         let (id, _) = address.split_once('@').unwrap();
-        facade_rules::run_folder(&home.path.join("framework/runs"), id).unwrap()
+        facade_kernel::session::run_folder(&home.path.join("framework/runs"), id).unwrap()
     };
     let unchanged = |files: &[(PathBuf, Vec<u8>)]| {
         files
@@ -1995,7 +1990,7 @@ fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_
     };
     start(old, "ada");
     // Ada's run as 0.0.1 left it: no private plugin, and the workspace plugin with its record.
-    std::fs::remove_dir_all(run_folder("ada").join(facade_rules::AGY_PLUGIN_ROOT)).unwrap();
+    std::fs::remove_dir_all(run_folder("ada").join(AGY_PLUGIN_ROOT)).unwrap();
     let original = place_0_0_1_plugin(&home, &home.project);
     let listed = home
         .command(&program)
@@ -2011,7 +2006,7 @@ fn an_antigravity_run_keeps_the_plugin_0_0_1_placed_through_a_takeover_until_it_
     assert!(unchanged(&original), "the run keeps its plugin");
     start(&program, "bea");
     assert!(unchanged(&original), "a start beside the run leaves it");
-    let private = run_folder("bea").join(facade_rules::AGY_PLUGIN_ROOT);
+    let private = run_folder("bea").join(AGY_PLUGIN_ROOT);
     assert!(
         private
             .join(".agents/plugins/facaderun/plugin.json")

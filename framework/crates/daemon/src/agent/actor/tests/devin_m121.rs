@@ -1,3 +1,5 @@
+//! Checks delivery confirmation as Devin finishes a synchronized update.
+
 use super::*;
 
 const M121: &str = "📨 Message m121 from command line · no reply address: answer in your terminal\n\
@@ -14,7 +16,8 @@ const CLOSE: usize = 173;
 /// The Windows console L50 journal of Devin 3000.15.14 (a18, signed build 31da8cb63), from its
 /// start at 120×30. The hook path's user folder is replaced with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let log: &'static [u8] = include_bytes!("devin-m121.log");
+    let log: &'static [u8] =
+        include_bytes!("../../../../../drivers/tests/cases/devin/agent/devin-m121.log");
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {

@@ -19,7 +19,7 @@ flowchart LR
 | Layer | What it proves | Where | When it runs |
 | --- | --- | --- | --- |
 | Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
-| Recorded screens | Dialog, input box and state readings against recorded screens and their variations | `framework/crates/rules/tests/state/<cli>.json`, `tests/input/`, `tests/recorded/`, `tests/input_variants.rs`, `tests/input_box.json` | The workspace suite |
+| Recorded screens | Dialog, input box and state readings against recorded screens and their variations | `framework/crates/drivers/tests/cases/<cli>/state/`, `cases/input/` and `cases/input_box.json` beside it, `framework/crates/drivers/tests/` | The workspace suite |
 | Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
 | Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
 | Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
@@ -38,13 +38,16 @@ protocol and programs only, and a failing test run again alone. The [CI policy](
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
 
-The screen cases in `framework/crates/rules/tests/input/` exercise `read_wait`.
+The screen cases in `framework/crates/drivers/tests/cases/<cli>/input/` exercise `read_wait`.
 A case holds a screen's rows, or the terminal output that draws it over the case before it.
 `input_variants.rs` also varies borders, colors, output and spacing. A changed instruction
 or one displaced by a new row can fall outside the search window. The test compares the
-exact set of missed variants with `dialog-variants.txt` and fails on a new miss or a new
-false alarm (MSG-30, MSG-59). Tests under `tests/dialogs/` replay recorded terminal output
-from a blank screen. State recognition has its own recordings in `tests/state/`.
+exact set of missed variants with `cases/dialog-variants.txt` and fails on a new miss or a new
+false alarm (MSG-30, MSG-59). `dialogs.rs` replays the terminal output recorded in `cases/dialogs/`
+from a blank screen. State recognition has its own recordings in `cases/state/`.
+The shared tests discover recordings in each CLI's folder of `tests/cases/` and read the expected results
+from the recordings. See `tests/recorded/mod.rs` for the fields. Keep CLI-specific checks in the
+CLI's folder. The daemon's agent tests replay terminal output from `cases/agent/`.
 
 Recorded screens are scrubbed before they enter the
 repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
@@ -87,6 +90,7 @@ and all targets, and checks that Cargo leaves that revision's lockfile intact.
 
 ```sh
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh
 base=$(git merge-base origin/main HEAD)
@@ -146,7 +150,8 @@ From `extension/vscode/`, run `node --test scripts/release.test.mjs` with Node 2
 The `Framework checks` workflow runs on changes to `framework/` and to the generated
 `extension/vscode/src/base/frameworkProtocol.ts` copy. It runs Clippy and the tests on macOS, Linux and Windows,
 each on arm64 and x64, using `test-all.sh` on macOS and Linux and `test-all.ps1` on Windows.
-The Linux x64 runner also runs `cargo fmt --check`, `ssh-check.sh` and `check-each-commit.sh`.
+The Linux x64 runner also runs `cargo fmt --check`, `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs`,
+`ssh-check.sh` and `check-each-commit.sh`.
 
 For Windows SEC-33, SEC-36 and DAPI-38, test the protected authorization file in an isolated
 test tree. A non-elevated daemon must report the SSH revocation failure and the exact completed
@@ -179,13 +184,13 @@ The stress test is `facade-stress`; [framework/README](../../../framework/README
 | What | Where |
 | --- | --- |
 | Unit tests | `#[cfg(test)]` modules beside the code, or a `tests.rs` child module, in `framework/crates/<crate>/src/` |
-| Crate integration tests | `framework/crates/base/tests/` (protocol files, guide examples, the daemon client, SSH homes, model text limits), `framework/crates/rules/tests/` (`input.rs`, `state.rs` and the recorded screens), `framework/crates/screen/tests/` |
+| Crate integration tests | `framework/crates/base/tests/` (protocol files, guide examples, the daemon client, SSH homes, model text limits), `framework/crates/drivers/tests/` (`input_variants.rs`, `state.rs` and the recorded screens), `framework/crates/screen/tests/` |
 | Scenario tests | `framework/tests/tests/<target>.rs`, one target per area: `agents`, `attach`, `cli`, `help`, `keeper`, `lifecycle`, `machines`, `mcp`, `messages`, `protocol`, `recovery`, `reliability`, `resume`, `upgrade` and others |
 | Scenario support | `framework/tests/src/` (homes, terminals, machines, MCP and provider helpers); golden files in `framework/tests/golden/` |
-| The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/rules/fake.json`, built into debug builds only |
+| The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/crates/drivers/src/fake/fake.json`, which the build includes when debug assertions are enabled or the `perf` feature is on |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
 
-The rules tests in `input_box.rs` and the actor tests replay recorded frames with long
+The drivers tests in `input_box.rs` and the actor tests replay recorded frames with long
 messages, scrolling, folds, repeated text and changed footers. They check where the box is,
 what it holds, where the symbol landed and whether the message left the box separately.
 The actor also exercises output arriving before a write, a human edit and the return of

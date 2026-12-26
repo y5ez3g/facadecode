@@ -70,6 +70,20 @@ async function filterAuto(): Promise<void> {
 
 
 
+/**
+ * What the agent's CLI reads after a paste that Facade Framework types: on Windows, the key its rule presses to end the CLI's paste
+ * burst, as the console turns that key into terminal input for a CLI that reads bytes (MSG-33).
+ */
+function burstEnd(): string {
+	if (process.platform !== 'win32') { return ''; }
+	const file = path.join(__dirname, '..', '..', '..', '..', '..', '..', 'framework', 'crates', 'drivers', 'src', CLI, `${CLI}.json`);
+	const rule = JSON.parse(fs.readFileSync(file, 'utf8')) as { typing?: { windows?: { after_paste?: string } } };
+	const key = rule.typing?.windows?.after_paste;
+	if (key === undefined) { return ''; }
+	assert.strictEqual(key, 'right', `the terminal input of the burst end key ${key}`);
+	return '\x1b[C';
+}
+
 interface Answer {
 	readonly result?: { readonly isError?: boolean; readonly structuredContent?: any; readonly serverInfo?: { name: string }; readonly instructions?: string; readonly tools?: { name: string }[]; readonly content?: { text: string }[] };
 }
@@ -568,7 +582,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		const inspectInput = async () => (await frameworkCall(process.env.FACADE_HOME!, 'agent.inspect', { target })).input;
 		await until('Framework to recognize the listener’s draft', async () => (await inspectInput()).state === 'draft' || undefined, 10_000);
 		const before = rawBytes();
-		assert.deepStrictEqual(before, Buffer.concat([empty, Buffer.from('\x1b[200~half-written\x1b[201~')]), 'the listener received only the controlled draft');
+		assert.deepStrictEqual(before, Buffer.concat([empty, Buffer.from(`\x1b[200~half-written\x1b[201~${burstEnd()}`)]), 'the listener received only the controlled draft');
 		const submitted = received(childAlias);
 		const sending = await script(alias, [
 			{ tool: 'send_message', arguments: { to: '$child', text: 'Blocked message.' } },

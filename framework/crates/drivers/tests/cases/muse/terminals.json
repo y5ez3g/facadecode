@@ -1,0 +1,7 @@
+{
+	"recordings": {
+		"agent/muse-1.4.25-win32-delivery.log": { "cols": 120, "rows": 30, "windows": true },
+		"state/muse-1.4.25-win32-long-answer.log": { "cols": 120, "rows": 30, "windows": true },
+		"state/muse-1.4.25-win32-thinking-summary.log": { "cols": 131, "rows": 40, "windows": true }
+	}
+}

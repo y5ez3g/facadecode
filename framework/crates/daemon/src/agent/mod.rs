@@ -10,6 +10,7 @@
 
 mod actor;
 mod card;
+mod frames;
 mod glyph;
 mod person;
 mod readiness;
@@ -39,7 +40,7 @@ use facade_base::{
     model::agent::{AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper},
     model::terminal::InputInfo,
 };
-use facade_screen::{Screen, ScreenView, TerminalColors, VisibleCell};
+use facade_screen::{Screen, TerminalColors};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -49,6 +50,7 @@ use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
+pub(crate) use frames::release_view_storage;
 pub(crate) use screen::{
     ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,
     stop_optional_checkpoints,
@@ -85,38 +87,6 @@ pub(crate) const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_G
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
 
-static VIEW_STORAGE: Mutex<Vec<ScreenView>> = Mutex::new(Vec::new());
-
-/// Releases the row storage after all managed runs have settled.
-pub(crate) fn release_view_storage() {
-    let idle = std::mem::take(&mut *VIEW_STORAGE.lock().unwrap());
-    drop(idle);
-}
-
-/// Keeps a few ordinary views' row allocations for subsequent input and state readings. A
-/// reader fills its own storage and runs without the pool lock.
-fn with_screen_view<T>(screen: &Screen, read: impl FnOnce(&mut ScreenView) -> T) -> T {
-    const RETAINED_VIEWS: usize = 4;
-    const RETAINED_VIEW_BYTES: usize = 160 * 1024;
-
-    let mut view = VIEW_STORAGE.lock().unwrap().pop().unwrap_or_default();
-    screen.refresh_view(&mut view);
-    let result = read(&mut view);
-    let bytes = view.rows.capacity() * size_of::<Vec<VisibleCell>>()
-        + view.rows.iter().map(Vec::capacity).sum::<usize>() * size_of::<VisibleCell>()
-        + view.continues.capacity();
-    if bytes <= RETAINED_VIEW_BYTES {
-        for row in &mut view.rows {
-            row.clear();
-        }
-        let mut returned = VIEW_STORAGE.lock().unwrap();
-        if returned.len() < RETAINED_VIEWS {
-            returned.push(view);
-        }
-    }
-    result
-}
-
 /// What was said to an agent, and who said it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Submission {
@@ -142,7 +112,10 @@ impl Input {
 
     /// The most bytes this input writes into the terminal, as the `console` takes them where the
     /// CLI reads console input records.
-    pub(crate) fn most_bytes(&self, console: Option<facade_rules::ConsoleTyping>) -> usize {
+    pub(crate) fn most_bytes(
+        &self,
+        console: Option<facade_kernel::typing::ConsoleTyping>,
+    ) -> usize {
         match self {
             Input::Raw(keys) => keys.len(),
             Input::Typed(typing) => typing.most_bytes(console),

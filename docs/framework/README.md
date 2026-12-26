@@ -52,7 +52,7 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | [base](islands/base.md) | Shared protocols, platform code, settings and the texts a model reads |
 | [screen](islands/screen.md) | The headless terminal behind every agent |
 | [kernel](islands/kernel.md) | What every CLI shares: how it is started, given tools and read |
-| [rules](islands/rules.md), [rules: input](islands/rules-input.md) | What Facade Framework knows of each CLI |
+| [drivers](islands/drivers.md), [terminal input](islands/terminal-input.md) | What Facade Framework knows of each CLI |
 | [keeper](islands/keeper.md) | The parent of every CLI, holding its terminal |
 | [relay](islands/relay.md) | `facade-mcp`, between a CLI's MCP client and the daemon |
 | [daemon](islands/daemon.md), [daemon: agent](islands/daemon-agent.md), [daemon: modules](islands/daemon-modules.md) | The agents, the store, messages, machines and the protocol server |
@@ -109,4 +109,4 @@ Each document has two halves under fixed headings, so a reader can jump to eithe
 Island pages put what the island owns, its boundaries and who it talks to in the Guide, and its interfaces,
 invariants, change guide and pitfalls in the Reference. Quality pages put strategy and standards in the Guide, and
 commands, where tests live and how to add one in the Reference. A document stays under 800 lines; a longer one is
-split by topic, as the daemon and rules pages are.
+split by topic, as the daemon pages are.

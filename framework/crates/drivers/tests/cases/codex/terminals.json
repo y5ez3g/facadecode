@@ -1,0 +1,27 @@
+{
+	"recordings": {
+		"agent/codex-0.173.0-linux-fast-enter.log": { "cols": 94, "rows": 45 },
+		"agent/codex-0.174.0-win32-full-row.log": { "cols": 60, "rows": 40, "windows": true },
+		"agent/codex-0.174.0-win32-line-break.log": { "cols": 120, "rows": 30, "windows": true },
+		"agent/codex-m307.log": { "cols": 120, "rows": 30 },
+		"agent/codex-w264-75-a42.log": { "cols": 120, "rows": 30 },
+		"agent/codex-w264-75-a46.log": { "cols": 120, "rows": 30 },
+		"agent/codex-w264-75b-a42.log": { "cols": 120, "rows": 30 },
+		"agent/codex-w264-75b-a49.log": { "cols": 120, "rows": 30 },
+		"agent/codex-w264-75b-a74.log": { "cols": 120, "rows": 30 },
+		"agent/codex-w264-a1.log": { "cols": 120, "rows": 30 },
+		"input/codex-0.171.0-win32-m40-paste.log": { "cols": 120, "rows": 30, "windows": true },
+		"input/codex-0.171.0-win32-m47-paste.log": { "cols": 120, "rows": 30, "windows": true },
+		"input/codex-0.174.0-win32-m122-stale.log": { "cols": 200, "rows": 50, "windows": true },
+		"input/codex-0.174.0-win32-m13-paste.log": { "cols": 166, "rows": 43, "windows": true },
+		"input/codex-0.174.0-win32-m2-timed-out.log": { "cols": 120, "rows": 30, "windows": true },
+		"input/codex-0.174.0-win32-m224-flag-letter.log": { "cols": 40, "rows": 20, "windows": true },
+		"input/codex-0.174.0-win32-m2356-full-row.log": { "cols": 40, "rows": 20, "windows": true },
+		"input/codex-0.174.0-win32-m35-split-selector.log": { "cols": 80, "rows": 24, "windows": true },
+		"input/codex-0.174.0-win32-m369-split-selector.log": { "cols": 200, "rows": 50, "windows": true },
+		"input/codex-0.174.0-win32-m6-blank-fold.log": { "cols": 40, "rows": 20, "windows": true },
+		"input/codex-0.174.0-win32-m6-paste.log": { "cols": 80, "rows": 24, "windows": true },
+		"input/codex-0.174.0-win32-m94-folded-progress.log": { "cols": 80, "rows": 24, "windows": true },
+		"input/codex-windows-folded-end.vt": { "cols": 120, "rows": 30, "windows": true }
+	}
+}

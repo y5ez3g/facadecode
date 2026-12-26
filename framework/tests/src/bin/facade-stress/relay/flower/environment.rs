@@ -105,12 +105,12 @@ pub(super) fn resolve(
 
 pub(super) fn command(
     named: &Path,
-    rule: Option<&facade_rules::Rule>,
+    cli: Option<&facade_kernel::catalog::Cli>,
     environment: &[(OsString, OsString)],
     folder: &Path,
 ) -> Result<Command> {
     let program = resolve(named, environment, folder)?;
-    let words = facade_rules::direct_command(rule, &program, &text(environment), folder);
+    let words = facade_kernel::catalog::direct_command(cli, &program, &text(environment), folder);
     let (program, args) = words.split_first().context("the flower program is empty")?;
     let mut command = Command::new(program);
     command

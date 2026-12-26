@@ -1,3 +1,5 @@
+//! Checks the agent card as Claude Code exits after manual or automatic input.
+
 use super::*;
 
 use crate::agent::viewers::viewer_channel;
@@ -6,12 +8,29 @@ use crate::agent::viewers::viewer_channel;
 /// three runs exited from Idle, and one after a turn that finished while nobody watched. The work
 /// folder's name and the session ID are replaced with neutral text of the same length.
 const EXITS: [(&str, &[u8]); 4] = [
-    ("exit-1", include_bytes!("claude-2.1.337-win32-exit-1.log")),
-    ("exit-2", include_bytes!("claude-2.1.337-win32-exit-2.log")),
-    ("exit-3", include_bytes!("claude-2.1.337-win32-exit-3.log")),
+    (
+        "exit-1",
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-1.log"
+        ),
+    ),
+    (
+        "exit-2",
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-2.log"
+        ),
+    ),
+    (
+        "exit-3",
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-3.log"
+        ),
+    ),
     (
         "exit-after-turn",
-        include_bytes!("claude-2.1.337-win32-exit-after-turn.log"),
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-after-turn.log"
+        ),
     ),
 ];
 

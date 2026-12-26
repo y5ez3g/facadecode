@@ -14,7 +14,9 @@ use crate::agent::card::CARD_CHARS;
 
 /// Devin 3000.17.16 on macOS, from its start at 108×57 until it shows its working hint after `hi`.
 /// The plan's remaining share is replaced with equal-width text.
-const DEVIN: &[u8] = include_bytes!("devin-3000.17.16-macos-fast-enter.log");
+const DEVIN: &[u8] = include_bytes!(
+    "../../../../../drivers/tests/cases/devin/agent/devin-3000.17.16-macos-fast-enter.log"
+);
 /// After this record Devin asks whether to switch its theme, and the person answers with Enter.
 const DEVIN_THEME: usize = 6;
 /// After this record the person types `hi` and presses Enter. Devin draws `hi` in the next one.
@@ -27,7 +29,9 @@ const DEVIN_SPLIT: Range<usize> = 16..18;
 /// Devin 3000.17.16 on macOS in VS Code's dark terminal, from its start at 108×57 until it shows its
 /// working hint after `say ok 6`. Devin asks whether to switch to the dark theme it detected, and the
 /// person keeps its light one. The plan's reset time is replaced with equal-width text.
-const DEVIN_LIGHT: &[u8] = include_bytes!("devin-3000.17.16-macos-light-theme.log");
+const DEVIN_LIGHT: &[u8] = include_bytes!(
+    "../../../../../drivers/tests/cases/devin/agent/devin-3000.17.16-macos-light-theme.log"
+);
 /// After this record the person presses Down to `No, keep current`.
 const DEVIN_LIGHT_ASKS: usize = 4;
 /// After this record the person presses Enter on it.
@@ -36,7 +40,9 @@ const DEVIN_LIGHT_KEPT: usize = 11;
 const DEVIN_LIGHT_TYPED: usize = 21;
 
 /// Codex 0.173.0 on Linux, from its start at 94×45 until it clears its input after `hi`.
-const CODEX: &[u8] = include_bytes!("codex-0.173.0-linux-fast-enter.log");
+const CODEX: &[u8] = include_bytes!(
+    "../../../../../drivers/tests/cases/codex/agent/codex-0.173.0-linux-fast-enter.log"
+);
 /// Codex draws the `h` in the record after `CODEX_H`, and the `i` in the record after `CODEX_I`.
 const CODEX_H: usize = 28;
 const CODEX_I: usize = 39;

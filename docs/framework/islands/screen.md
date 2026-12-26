@@ -5,7 +5,7 @@
 The headless terminal behind every agent: it takes a CLI's output and keeps the cells, scrollback
 and modes a real terminal would. Crate `facade-screen`, folder `framework/crates/screen`. It is an
 island of its own because it is pure computation that several islands share: the daemon runs one
-per agent, rules reads its views, and the scenario tests use it as a viewer's terminal.
+per agent, the kernel reads its views, and the scenario tests use it as a viewer's terminal.
 
 ```mermaid
 flowchart LR
@@ -13,7 +13,8 @@ flowchart LR
     S -->|query replies| T["the run's terminal"]
     S -->|viewer output, redraws| V["viewers: Shell Attach, VS Code"]
     S -->|status events, views| D["daemon: state, readiness, typist"]
-    S -->|ScreenView| R["rules: input and state readers"]
+    S -->|ScreenView| K["kernel: Frame, input and state readers"]
+    K --> D
 ```
 
 ### What it owns
@@ -62,9 +63,11 @@ It never does these:
 | Daemon, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `daemon/src/agent/screen/` |
 | Daemon, the agent actor | `feed_observing`, `ParsedOutput`, paint tracking, status glyph, `read`, restart output | `daemon/src/agent/actor.rs` |
 | Daemon, viewers | `redraw` | `daemon/src/agent/viewers.rs` |
-| Daemon, state and readiness | `StatusEvent`, `view` | `daemon/src/agent/state.rs`, `readiness.rs` |
+| Daemon, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `daemon/src/agent/state.rs`, `readiness.rs` |
+| Daemon, the frame its readers share | `revision` | `daemon/src/agent/frames.rs` |
+| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/reading.rs` |
 | Shell Attach | Viewport redraws, scrollback and selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
-| Rules | `ScreenView` for state and dialogs | `rules/src/state.rs`, `rules/src/dialogs.rs` |
+| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/input_box.rs`, `kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
 
 The [Interface](#interface) lists each call.
@@ -338,10 +341,10 @@ which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw
 - `StatusEvent { Asked, Report(StatusReport), Reset, ShellPrompt }`,
   `StatusReport { state: Option<ReportedState>, kind: Option<BlockKind>, text: Option<String> }`.
   `BlockKind` keeps the word OSC 7501 uses; the daemon turns it into its own `WaitKind`.
-- `view() -> ScreenView`.
+- `view() -> ScreenView`, and `revision()`, which changes whenever what a view shows can have changed.
 
-**Rules** (`rules/src/state.rs`, `rules/src/dialogs.rs`): `ScreenView { rows, cols, continues, cursor,
-cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
+**Kernel and Drivers** (`kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols, continues,
+cursor, cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
 dialogs and the CLI state on screen. Cells with equal terminal colors have the same color ID.
 `background` is absent for the default background. `output_frame_complete` checks for a
 partial sequence or a synchronized update. A display timeout can expose the partial frame
@@ -354,7 +357,7 @@ line breaks at soft wraps. It skips wide cell spacers and trims trailing spaces.
 zero-based viewport row in the observed complete frame. Writes follow their cells through
 scrolling. `Current` marks writes in a frame after
 the marked input boundary, `Earlier` marks writes in a frame that began before it, and `None`
-means the frame left the row untouched. Rules uses the row of a drawn caret when the terminal
+means the frame left the row untouched. The kernel uses the row of a drawn caret when the terminal
 cursor is elsewhere.
 
 **Scenario tests** (`framework/tests`): a `Screen` per viewer, to check what a viewer would show.

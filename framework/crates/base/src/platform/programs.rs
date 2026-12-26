@@ -241,6 +241,21 @@ pub fn launcher(program: &str) -> anyhow::Result<PathBuf> {
     Ok(Bin::here()?.0.join(file))
 }
 
+/// Whether two paths lead to one file or folder.
+pub fn same_path(first: &Path, second: &Path) -> bool {
+    first == second
+        || first
+            .canonicalize()
+            .is_ok_and(|first| second.canonicalize().is_ok_and(|second| first == second))
+}
+
+/// Whether `file` is the `facade-mcp` launcher in one of `folders` of the Facade home `home`, where
+/// launchers are copies: on Windows. On Unix they are links, which [`same_path`] follows.
+pub fn is_copied_relay(file: &Path, home: &Path, folders: &[&str]) -> bool {
+    cfg!(windows)
+        && (folders.iter()).any(|folder| same_path(file, &home.join(folder).join(PROGRAMS[1])))
+}
+
 /// Installs this build's programs, the running program and the `facade-mcp` beside it, and returns
 /// the installed `facade` for a daemon starting under its service lock. Publication follows
 /// keeper admission.

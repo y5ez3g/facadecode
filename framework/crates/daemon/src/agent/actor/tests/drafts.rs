@@ -163,7 +163,8 @@ async fn msg_29_a_key_a_prompt_above_the_input_took_lets_the_symbol_check_the_li
 /// OpenCode 2.5.1 on macOS at 125×30: its start screen, a first message there, the session it opens
 /// beside a sidebar, and a person's line with two line breaks after it. The folder is replaced with
 /// equal-width text, and most frames of the working animation are left out.
-const OPENCODE: &[u8] = include_bytes!("opencode-m8.log");
+const OPENCODE: &[u8] =
+    include_bytes!("../../../../../drivers/tests/cases/opencode/agent/opencode-m8.log");
 
 /// Where in that recording the first message's symbol shows, then its text, the session, the
 /// person's line, each line break after it, and a symbol at the start of the session's input.
@@ -294,12 +295,14 @@ struct WrappedHint {
 const WRAPPED_HINTS: [WrappedHint; 2] = [
     WrappedHint {
         cli: "kiro-cli",
-        log: include_bytes!("kiro-20-columns.log"),
+        log: include_bytes!(
+            "../../../../../drivers/tests/cases/kiro-cli/agent/kiro-20-columns.log"
+        ),
         ends: [47, 110, 112, 114, 180, 183, 185],
     },
     WrappedHint {
         cli: "qoder",
-        log: include_bytes!("qoder-20-columns.log"),
+        log: include_bytes!("../../../../../drivers/tests/cases/qoder/agent/qoder-20-columns.log"),
         ends: [26, 46, 47, 48, 79, 81, 84],
     },
 ];

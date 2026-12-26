@@ -1,7 +1,0 @@
-{
-  "cli": "agy",
-  "cols": 20,
-  "rows": 30,
-  "hold": true,
-  "output": "\u001b[?2026h\u001b[H\u001b[2J\r\u001b[33;1mAccessing workspace:\u001b[m\r\n\n\u001b[1m/private/var/folders\u001b[m\r\n\u001b[1mefghijklmnopqrstuvw0\u001b[m\r\n\u001b[1m/fcround.Sample/trus\u001b[m\r\n\nDo you trust the con\r\nthis project?\r\n\n\u001b[38;2;66;133;244mAntigravity CLI\u001b[m requ\r\npermission to read,\r\nand execute files he\r\n\n\u001b[94m> Yes, I trust this\u001b[K\u001b[m\r\n  \u001b[90mNo, exit\u001b[m\r\n\n  \u001b[94;1m\u2191/\u2193\u001b[90;22m Navigate\u001b[m\r\n  \u001b[94;1menter\u001b[90;22m Confirm\u001b[m\n\u001b[4G\u001b[33mauto\u001b[39;2m \u00b7 Gemini Neo\u001b[m\u001b[?2026l\u001b[?2026h\u001b[15;22r\r\u001b[15;1H\u001b[4T\u001b[;r\u001b[13;18r\u001b[13;1H\u001b[3T\u001b[;r\u001b[4;1H\u001b[1m/ab/abcdefghijklmnop\u001b[m\r\n\u001b[1mqrstuvw0000000/T/fcr\u001b[m\r\n\u001b[1mound.Sample/trust\u001b[m\r\n\u001b[K\nDo you trust the\r\ncontents of this\r\nproject?\u001b[K\r\n\u001b[K\n\u001b[38;2;66;133;244mAntigravity CLI\u001b[m\u001b[K\r\nrequires permission\r\nto read, edit, and\r\nexecute files here.\n\n \r\n\u001b[94mfolder\u001b[m\u001b[?2026l"
-}

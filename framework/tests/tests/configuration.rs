@@ -166,7 +166,7 @@ fn an_added_cli_of_a_built_in_s_type_starts_as_its_entry_says() {
 fn an_added_entry_of_each_built_in_s_type_runs_its_program_with_that_cli_s_rule() {
     let home = TestHome::new("configtypes");
     let fake = &test_binaries().fakecli;
-    for cli in facade_rules::shipping_clis() {
+    for cli in facade_drivers::catalog().shipping() {
         let file = args_file(&home, cli);
         let (entry, agent) = (format!("my {cli}"), format!("added-{cli}"));
         let mut clis = json!({});

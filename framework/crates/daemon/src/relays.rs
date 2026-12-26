@@ -11,15 +11,19 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use facade_base::api_v1::daemon::{self as wire, AgentKind};
-use facade_base::model::agent::{AgentRef, AgentsUpdate, ManagedAgent, is_session_id};
+use facade_base::model::agent::{AgentRef, AgentsUpdate, ManagedAgent};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessIdentity, ProcessState};
 use facade_base::{system, unix_process};
-use facade_rules::NativeRelayHost;
+use facade_kernel::catalog::Cli;
+use facade_kernel::mcp::{self as cli_mcp, NativeRelayHost};
+use facade_kernel::project;
+use facade_kernel::session;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::agent::{AgentHandle, ToolsStage};
+use crate::catalog::{self, catalog};
 use crate::delivery::missing_reply_inbox;
 use crate::guests::{GuestJoin, RelayProcess};
 use crate::lifecycle::RelayLink;
@@ -101,11 +105,7 @@ impl BoundActor {
             } else {
                 AgentKind::Guest
             },
-            receives_terminal_messages: self.run.is_some()
-                && handle
-                    .rule()
-                    .and_then(|name| facade_rules::find(name).ok().flatten())
-                    .is_some(),
+            receives_terminal_messages: self.run.is_some() && catalog::cli(handle.rule()).is_some(),
         }
     }
 
@@ -287,7 +287,7 @@ impl Daemon {
                             wire::DaemonCall::AgentSend(args) if info.guest => args
                                 .reply_to
                                 .as_ref()
-                                .zip(facade_rules::managed_cli_for_project_guest(&info.cli))
+                                .zip(project::project_host(catalog(), &info.cli))
                                 .map(|(reply, managed_cli)| {
                                     (api::project_error(missing_reply_inbox(reply)), managed_cli)
                                 }),
@@ -395,20 +395,18 @@ impl Daemon {
                             acquire: None,
                         });
                     };
-                    let (instructions, handle) = if handle
-                        .rule()
-                        .is_some_and(facade_rules::managed_instructions_from_hook)
-                    {
-                        // MCP-2, START-5: The run's own channel supplies its instructions.
-                        (Some(String::new()), handle)
-                    } else {
-                        let instructions =
-                            blocking_in_place(|| daemon.instructions_for_current_run(&info))?;
-                        let current = evidence
-                            .bound_actor()?
-                            .current(&daemon, &evidence.process)?;
-                        (Some(instructions), current.handle)
-                    };
+                    let (instructions, handle) =
+                        if catalog::cli(handle.rule()).is_some_and(cli_mcp::instructs_by_hook) {
+                            // MCP-2, START-5: The run's own channel supplies its instructions.
+                            (Some(String::new()), handle)
+                        } else {
+                            let instructions =
+                                blocking_in_place(|| daemon.instructions_for_current_run(&info))?;
+                            let current = evidence
+                                .bound_actor()?
+                                .current(&daemon, &evidence.process)?;
+                            (Some(instructions), current.handle)
+                        };
                     let acquire = deferred_tool_list(&handle).then(|| {
                         prepare_tool_presence(handle, generation, ToolsStage::Initialized)
                     });
@@ -737,13 +735,10 @@ impl Daemon {
             if info.guest || info.process != ProcessState::Running {
                 continue;
             }
-            let Some(rule) = handle
-                .rule()
-                .and_then(|name| facade_rules::find(name).ok().flatten())
-            else {
+            let Some(cli) = catalog::cli(handle.rule()) else {
                 continue;
             };
-            let Some(chain) = rule.mcp.native_relay_chain.as_deref() else {
+            let Some(chain) = cli_mcp::native_chain(cli) else {
                 continue;
             };
             ancestry.read_through(chain.len() + 1);
@@ -777,7 +772,7 @@ impl Daemon {
                 return Ok(RelayRole::AwaitingSession);
             }
             role = if version_matches
-                && native_session_matches(rule, &info, managed, &ancestry.relay, meta)?
+                && native_session_matches(cli, &info, managed, &ancestry.relay, meta)?
             {
                 RelayRole::Managed(RunIdentity {
                     agent_id: info.agent_id,
@@ -793,7 +788,7 @@ impl Daemon {
 
     /// Explains a project Guest, when it joins and when a linked reply misses its inbox, if its
     /// relay is descended from a managed run in the same project.
-    fn log_project_guest_reply(&self, evidence: &RelayEvidence, guest: &str, managed_cli: &str) {
+    fn log_project_guest_reply(&self, evidence: &RelayEvidence, guest: &str, managed_cli: &Cli) {
         let (Some(cwd), Some(home)) = (
             evidence.cwd.as_deref(),
             system::env_var(&evidence.env, "FACADE_HOME"),
@@ -803,7 +798,7 @@ impl Daemon {
         let parents = unix_process::ancestors(evidence.process.pid);
         let managed = self.agent_infos().into_iter().find(|info| {
             !info.guest
-                && info.cli == managed_cli
+                && info.cli == managed_cli.name()
                 && info.cwd == cwd
                 && info.process == ProcessState::Running
                 && info.pid.is_some_and(|pid| {
@@ -821,8 +816,7 @@ impl Daemon {
                 })
         });
         if let Some(managed) = managed
-            && let Some(why) =
-                facade_rules::project_guest_reply(managed_cli, Path::new(cwd), Path::new(home))
+            && let Some(why) = project::guest_reply(managed_cli, Path::new(cwd), Path::new(home))
         {
             log(
                 "warn",
@@ -865,7 +859,7 @@ impl Daemon {
             self.records.release_name(&name);
         }
         self.guests.register_join(&id, join);
-        if let Some(managed_cli) = facade_rules::managed_cli_for_project_guest(&info.cli) {
+        if let Some(managed_cli) = project::project_host(catalog(), &info.cli) {
             blocking_in_place(|| self.log_project_guest_reply(evidence, &id, managed_cli));
         }
         let _ = self.changes.send(AgentsUpdate::Updated {
@@ -880,76 +874,50 @@ fn native_host_matches(
     observed: &ProcessIdentity,
     managed: &ProcessIdentity,
 ) -> bool {
-    let Some(image) = unix_process::executable(observed).ok().flatten() else {
-        return false;
-    };
-    match expected {
-        NativeRelayHost::ManagedExecutable => {
-            unix_process::executable(managed).ok().flatten().as_ref() == Some(&image)
-        }
-        NativeRelayHost::Executable(name) => facade_base::programs::program_name(&image) == *name,
-    }
+    let executable = |process| unix_process::executable(process).ok().flatten();
+    cli_mcp::native_host_matches(expected, executable(observed).as_deref(), || {
+        executable(managed)
+    })
 }
 
 fn native_session_matches(
-    rule: &facade_rules::Rule,
+    cli: &Cli,
     info: &ManagedAgent,
     managed: &ProcessIdentity,
     relay: &ProcessIdentity,
     meta: Option<&Value>,
 ) -> Result<bool, ErrorBody> {
-    if rule.mcp.session_env_key.is_none() && rule.mcp.session_meta_key.is_none() {
-        return Ok(true);
-    }
-    let env = if rule.mcp.session_env_key.is_some() {
-        let Some(env) = unix_process::environment(relay).ok().flatten() else {
-            return Ok(false);
-        };
-        env
-    } else {
-        BTreeMap::new()
-    };
-    if let Some(session) = info.session.as_deref() {
-        return Ok(facade_rules::session_evidence(rule, session, &env, meta));
-    }
-    let Some(id) = rule
-        .mcp
-        .session_env_key
-        .as_deref()
-        .and_then(|key| system::env_var(&env, key))
-    else {
-        return Ok(false);
-    };
-    let Some(managed_env) = unix_process::environment(managed).ok().flatten() else {
-        return Ok(false);
-    };
-    let Some(started_at) = unix_process::started_at(managed).ok().flatten() else {
-        return Ok(false);
-    };
-    facade_rules::live_mcp_session_matches(
-        rule,
-        Path::new(&info.cwd),
-        &managed_env,
-        id,
-        managed.pid,
-        started_at,
+    cli_mcp::native_session_matches(
+        cli,
+        info.session.as_deref(),
+        || unix_process::environment(relay).ok().flatten(),
+        |session, env| cli_mcp::session_evidence(cli, session, env, meta),
+        |id| {
+            let Some(managed_env) = unix_process::environment(managed).ok().flatten() else {
+                return Ok(false);
+            };
+            let Some(started_at) = unix_process::started_at(managed).ok().flatten() else {
+                return Ok(false);
+            };
+            session::is_live(
+                cli,
+                Path::new(&info.cwd),
+                &managed_env,
+                id,
+                managed.pid,
+                started_at,
+            )
+        },
     )
 }
 
 fn legacy_run_matches(evidence: &RelayEvidence, info: &ManagedAgent) -> bool {
-    system::env_var(&evidence.env, "FACADE_AGENT") == Some(info.agent_id.as_str())
-        && evidence.guest_cli.as_deref().is_none_or(|cli| {
-            let reported = facade_rules::session_variable(cli)
-                .and_then(|key| system::env_var(&evidence.env, key))
-                .filter(|session| is_session_id(session));
-            info.cli == cli
-                && facade_rules::guest_entry_serves_run(cli)
-                && info
-                    .session
-                    .as_deref()
-                    .zip(reported)
-                    .is_none_or(|(known, given)| known == given)
-        })
+    project::legacy_run_matches(
+        &evidence.env,
+        evidence.guest_cli.as_deref(),
+        info,
+        catalog(),
+    )
 }
 
 async fn run_ended(handle: &AgentHandle, run: u64) {
@@ -960,10 +928,7 @@ async fn run_ended(handle: &AgentHandle, run: u64) {
 }
 
 fn deferred_tool_list(agent: &AgentHandle) -> bool {
-    agent
-        .rule()
-        .and_then(|name| facade_rules::find(name).ok().flatten())
-        .is_some_and(|rule| rule.mcp.deferred_tool_list)
+    catalog::cli(agent.rule()).is_some_and(cli_mcp::defers_tool_list)
 }
 
 fn prepare_tool_presence(agent: AgentHandle, run: u64, stage: ToolsStage) -> AcquirePresence {
@@ -1008,11 +973,18 @@ fn native_session_mismatch() -> ErrorBody {
 
 fn native_reconnect_required() -> ErrorBody {
     // Recovery guidance for a lost native binding (MCP-6, SEC-25).
-    ErrorBody::refused(
+    let commands: Vec<_> = (catalog().clis().iter())
+        .filter_map(|cli| {
+            cli_mcp::reconnect_hint(Some(cli))
+                .map(|command| format!("{}: {command}", cli.display_name()))
+        })
+        .collect();
+    ErrorBody::refused(format!(
         "Facade Framework restarted and no longer recognizes this MCP connection. Reload its MCP \
-         server in the CLI (Qoder: /mcp reload), or restart the agent with 'facade stop AGENT' \
-         and 'facade resume -d AGENT'.",
-    )
+         server in the CLI ({}), or restart the agent with 'facade stop AGENT' and 'facade \
+         resume -d AGENT'.",
+        commands.join(", ")
+    ))
 }
 
 /// The refusal of a tool call from a relay whose run credential matches no run (SEC-19), logged

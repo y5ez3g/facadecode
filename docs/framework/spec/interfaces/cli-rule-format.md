@@ -2,7 +2,7 @@
 
 # CLI rule format
 
-Each built-in CLI has one JSON file, `framework/crates/rules/src/<cli>/<cli>.json`. Every file has the first eight of these sections, in this order, and an empty one is `{}`. The last, `own`, is there only where the CLI's driver reads data of its own. A field that has its default is left out. An unknown field and `null` are errors. The JSON Schema is `framework/crates/kernel/schema.json`.
+Each built-in CLI has one JSON file, `framework/crates/drivers/src/<cli>/<cli>.json`. Every file has the first eight of these sections, in this order, and an empty one is `{}`. The last, `own`, is there only where the CLI's driver reads data of its own. A field that has its default is left out. An unknown field and `null` are errors. The JSON Schema is `framework/crates/kernel/schema.json`.
 
 ## `catalog`
 
@@ -208,7 +208,7 @@ How the CLI's screen and reports are read.
 
 ## `own`
 
-Fields specific to this CLI. The `Driver` struct in `framework/crates/rules/src/<cli>/mod.rs` defines and documents them. The driver rejects unknown fields and reports missing required fields.
+Fields specific to this CLI. The `Driver` struct in `framework/crates/drivers/src/<cli>/mod.rs` defines and documents them. The driver rejects unknown fields and reports missing required fields.
 
 ## Words
 

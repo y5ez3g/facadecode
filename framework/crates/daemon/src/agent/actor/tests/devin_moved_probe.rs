@@ -1,3 +1,5 @@
+//! Checks that Devin's startup redraws do not trigger an input probe.
+
 use super::*;
 
 /// Devin's idle frame before the probe, the probe space's echo, and the last frame: a late startup
@@ -10,7 +12,8 @@ const BACK: usize = 29;
 /// 200×50. The test folder, the hook's path and the account's plan are replaced with equal-width
 /// text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let log: &'static [u8] = include_bytes!("devin-moved-probe.log");
+    let log: &'static [u8] =
+        include_bytes!("../../../../../drivers/tests/cases/devin/agent/devin-moved-probe.log");
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {

@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use facade_base::model::terminal::InputState;
-use facade_rules::input_box::visible;
-use facade_rules::{Pattern, ReadyTools, Rule, TrustQuestion};
+use facade_kernel::catalog::Cli;
+use facade_kernel::input_box::visible;
+use facade_kernel::reading::{self, Frame, Pattern, ToolsPanel, TrustQuestion};
 use facade_screen::Screen;
 use tokio::time::Instant;
 
@@ -28,6 +29,8 @@ pub(crate) enum Press {
 /// What one step of a run's start sees.
 pub(crate) struct StartView<'a> {
     pub(crate) screen: &'a Screen,
+    /// What the screen shows, as every reader of this step sees it.
+    pub(crate) frame: &'a Frame,
     /// The input as the rule reads the screen now.
     pub(crate) input: InputState,
     /// The CLI works on a turn.
@@ -55,19 +58,20 @@ pub(crate) struct StartStep {
 /// What a run's start does first: readying its CLI's tools and answering its trust question when allowed.
 pub(crate) struct Readiness {
     agent_id: String,
-    ready_tools: Option<&'static ReadyTools>,
+    panel: Option<&'static ToolsPanel>,
     question: Option<&'static TrustQuestion>,
     tools: Option<ToolStart>,
     trust: Option<TrustStart>,
 }
 
 impl Readiness {
-    /// Keeps the rule's start instructions for this agent; does not press keys.
-    pub(crate) fn new(rule: Option<&'static Rule>, agent_id: &str) -> Readiness {
+    /// Keeps the CLI's start instructions for this agent; does not press keys.
+    pub(crate) fn new(cli: Option<&'static Cli>, agent_id: &str) -> Readiness {
+        let startup = cli.map(reading::startup);
         Readiness {
             agent_id: agent_id.into(),
-            ready_tools: rule.and_then(|rule| rule.ready_tools.as_ref()),
-            question: rule.and_then(|rule| rule.yolo.question.as_ref()),
+            panel: startup.and_then(|startup| startup.tools.as_ref()),
+            question: startup.and_then(|startup| startup.trust.as_ref()),
             tools: None,
             trust: None,
         }
@@ -84,8 +88,8 @@ impl Readiness {
         self.end();
         let deadline = started + START_TIMEOUT;
         if tools == ToolsGiven::Injected {
-            self.tools = self.ready_tools.map(|rule| ToolStart {
-                rule,
+            self.tools = self.panel.map(|panel| ToolStart {
+                panel,
                 phase: ToolPhase::Input,
                 deadline,
                 issued: false,
@@ -94,8 +98,8 @@ impl Readiness {
             });
         }
         if allow_auto_trust {
-            self.trust = self.question.map(|rule| TrustStart {
-                rule,
+            self.trust = self.question.map(|question| TrustStart {
+                question,
                 phase: TrustPhase::Question,
                 deadline,
             });
@@ -158,7 +162,7 @@ impl Readiness {
     /// Validates the pending stroke against the actor's current complete frame.
     pub(super) fn tool_write_matches(
         &self,
-        screen: &Screen,
+        frame: &Frame,
         input: InputState,
         composer_allowed: bool,
     ) -> bool {
@@ -167,22 +171,22 @@ impl Readiness {
         };
         match tools.phase {
             ToolPhase::Text => {
-                composer_allowed && input == InputState::Usable && tools.can_type(screen)
+                composer_allowed && input == InputState::Usable && tools.can_type(frame)
             }
             ToolPhase::Panel => {
-                composer_allowed && input == InputState::Usable && tools.echoed(screen)
+                composer_allowed && input == InputState::Usable && tools.echoed(frame)
             }
-            ToolPhase::Drain => tools.ready_panel(screen),
+            ToolPhase::Drain => tools.ready_panel(frame),
             _ => false,
         }
     }
 
     /// Whether the visible panel is one the start has opened and is still observing.
-    pub(super) fn in_tool_panel(&self, screen: &Screen) -> bool {
+    pub(super) fn in_tool_panel(&self, frame: &Frame) -> bool {
         self.tools.as_ref().is_some_and(|tools| {
             (matches!(tools.phase, ToolPhase::Drain)
                 || (matches!(tools.phase, ToolPhase::Panel) && tools.issued))
-                && shows(screen, &tools.rule.opened)
+                && shows(frame, &tools.panel.opened)
         })
     }
 
@@ -205,7 +209,7 @@ impl Readiness {
         {
             reason.push_str(&format!(
                 ", and some or all of {} may remain in its input",
-                tools.rule.text
+                tools.panel.text
             ));
         }
         facade_base::log::write(
@@ -221,11 +225,11 @@ impl Readiness {
     }
 
     /// The system took the current startup stroke. It must drain in terminal order.
-    pub(super) fn tool_write_issued(&mut self, screen: &Screen) {
+    pub(super) fn tool_write_issued(&mut self, frame: &Frame) {
         if let Some(tools) = &mut self.tools {
             tools.issued = true;
             if matches!(tools.phase, ToolPhase::Text) {
-                tools.before = Some(command_row(screen, false));
+                tools.before = Some(command_row(frame, false));
             }
         }
     }
@@ -282,9 +286,19 @@ impl Readiness {
     }
 }
 
-// Text echo and panel readiness share the startup deadline. The close drains through its receipt.
+/// Opens the CLI's MCP panel during startup to check that Facade Framework's server is ready before
+/// the first turn (START-47).
+///
+/// The command must produce a fresh `typed` match on the cursor row for `QUIET` before Enter. A
+/// completion or an old command elsewhere is insufficient. The echo and panel share the startup
+/// deadline. Send the close key only when the same complete frame matches both `opened` and
+/// `ready`.
+///
+/// The pause starts when the terminal finishes writing the close key. Even after a timeout, if the
+/// daemon has tried to type the command, hold messages while the frame is incomplete, a dialog or
+/// the panel is visible, or the cursor row still contains the command.
 struct ToolStart {
-    rule: &'static ReadyTools,
+    panel: &'static ToolsPanel,
     phase: ToolPhase,
     deadline: Instant,
     /// Whether the system has already taken the most recent stroke.
@@ -384,7 +398,7 @@ impl ToolStart {
     ) -> Option<Result<String, String>> {
         let input = if !view.screen.output_frame_complete() {
             InputState::Unknown
-        } else if view.input == InputState::Usable && !self.can_type(view.screen) {
+        } else if view.input == InputState::Usable && !self.can_type(view.frame) {
             InputState::Draft
         } else {
             view.input
@@ -414,7 +428,7 @@ impl ToolStart {
                 "its input first showed empty at the startup deadline".into()
             }
             InputState::Usable => match press(Press::ToolCommand {
-                text: self.rule.text.clone(),
+                text: self.panel.text.clone(),
                 deadline,
             }) {
                 Ok(()) => {
@@ -439,7 +453,7 @@ impl ToolStart {
             if !view.typing
                 && view.screen.output_frame_complete()
                 && view.input == InputState::Usable
-                && self.echoed(view.screen)
+                && self.echoed(view.frame)
             {
                 if now < *self.echo_at.get_or_insert(now) + QUIET {
                     return None;
@@ -462,36 +476,36 @@ impl ToolStart {
 
     // START-47. The command has its own insertion site. An identical item in
     // a completion list can neither authorize Enter nor hide the real echo.
-    fn can_type(&self, screen: &Screen) -> bool {
-        let mut prefix = command_row(screen, true);
-        prefix.push_str(&self.rule.text);
-        self.rule.typed.is_match(&prefix)
+    fn can_type(&self, frame: &Frame) -> bool {
+        let mut prefix = command_row(frame, true);
+        prefix.push_str(&self.panel.text);
+        self.panel.typed.is_match(&prefix)
     }
 
-    fn echoed(&self, screen: &Screen) -> bool {
-        let row = command_row(screen, false);
-        self.rule.typed.is_match(row.trim_end())
+    fn echoed(&self, frame: &Frame) -> bool {
+        let row = command_row(frame, false);
+        self.panel.typed.is_match(row.trim_end())
             && self
                 .before
                 .as_ref()
-                .is_some_and(|before| typed_over(before, &row, &self.rule.text))
+                .is_some_and(|before| typed_over(before, &row, &self.panel.text))
     }
 
     fn remains(&self, view: &StartView<'_>) -> bool {
         self.before.is_some()
             && (!view.screen.output_frame_complete()
                 || view.input == InputState::Interaction
-                || shows(view.screen, &self.rule.opened)
-                || command_row(view.screen, false).contains(&self.rule.text))
+                || shows(view.frame, &self.panel.opened)
+                || command_row(view.frame, false).contains(&self.panel.text))
     }
 
-    fn ready_panel(&self, screen: &Screen) -> bool {
-        shows(screen, &self.rule.opened) && shows(screen, &self.rule.ready)
+    fn ready_panel(&self, frame: &Frame) -> bool {
+        shows(frame, &self.panel.opened) && shows(frame, &self.panel.ready)
     }
 
     fn unsubmitted_command(&mut self) -> String {
         self.phase = ToolPhase::Done;
-        let text = &self.rule.text;
+        let text = &self.panel.text;
         let mut reason = format!("the startup deadline passed before {text} was submitted");
         if self.before.is_some() {
             reason.push_str(&format!(
@@ -516,12 +530,12 @@ impl ToolStart {
                 "its panel did not show its tools ready by the startup deadline".into(),
             ));
         }
-        if view.typing || !view.screen.output_frame_complete() || !self.ready_panel(view.screen) {
+        if view.typing || !view.screen.output_frame_complete() || !self.ready_panel(view.frame) {
             return None;
         }
         Some(Ok(
             match press(Press::ToolKey {
-                key: self.rule.close.clone(),
+                key: self.panel.close.clone(),
                 deadline: self.deadline,
             }) {
                 Ok(()) => {
@@ -554,21 +568,20 @@ fn typed_over(before: &str, row: &str, text: &str) -> bool {
     !rest.contains(&text) && (right.is_empty() || rest == right)
 }
 
-fn command_row(screen: &Screen, prefix: bool) -> String {
-    super::with_screen_view(screen, |view| {
-        let (col, row) = view.cursor;
-        view.rows
-            .get(row)
-            .into_iter()
-            .flatten()
-            .take(if prefix { col } else { usize::MAX })
-            .map(|cell| cell.text())
-            .collect()
-    })
+fn command_row(frame: &Frame, prefix: bool) -> String {
+    let (col, row) = frame.cursor;
+    frame
+        .rows
+        .get(row)
+        .into_iter()
+        .flatten()
+        .take(if prefix { col } else { usize::MAX })
+        .map(|cell| cell.text())
+        .collect()
 }
 
 struct TrustStart {
-    rule: &'static TrustQuestion,
+    question: &'static TrustQuestion,
     phase: TrustPhase,
     deadline: Instant,
 }
@@ -606,7 +619,7 @@ impl TrustStart {
             }
             return false;
         }
-        let shown = shows(view.screen, &self.rule.shown);
+        let shown = shows(view.frame, &self.question.shown);
         if let TrustPhase::Answer {
             ref mut absent_since,
         } = self.phase
@@ -632,10 +645,10 @@ impl TrustStart {
             }
             return false;
         }
-        let asked = shown && shows(view.screen, &self.rule.answer);
-        let selected = asked && shows(view.screen, &self.rule.selected);
+        let asked = shown && shows(view.frame, &self.question.answer);
+        let selected = asked && shows(view.frame, &self.question.selected);
         if selected && now >= still_at(now, view) {
-            match press(Press::Keys(vec![self.rule.confirm.clone()])) {
+            match press(Press::Keys(vec![self.question.confirm.clone()])) {
                 Ok(()) => {
                     self.phase = TrustPhase::Answer { absent_since: None };
                     self.deadline = now + ANSWER_TIMEOUT;
@@ -647,7 +660,7 @@ impl TrustStart {
         match self.phase {
             TrustPhase::Question => {
                 if asked && now >= still_at(now, view) {
-                    match press(Press::Keys(self.rule.keys.clone())) {
+                    match press(Press::Keys(self.question.keys.clone())) {
                         Ok(()) => {
                             self.phase = TrustPhase::Selection;
                             self.deadline = now + SELECTION_TIMEOUT;
@@ -694,13 +707,8 @@ fn bounded(view: &StartView<'_>, deadline: Instant) -> Instant {
         .map_or(deadline, |bound| deadline.min(bound))
 }
 
-fn shows(screen: &Screen, pattern: &Pattern) -> bool {
-    super::with_screen_view(screen, |view| {
-        view.rows.iter().any(|row| {
-            let text: String = row.iter().map(|cell| cell.text()).collect();
-            pattern.is_match(text.trim_end())
-        })
-    })
+fn shows(frame: &Frame, pattern: &Pattern) -> bool {
+    (frame.lines().iter()).any(|line| pattern.is_match(line.trim_end()))
 }
 
 #[cfg(test)]
@@ -710,15 +718,15 @@ mod tests {
     #[test]
     fn start_13_a_split_read_cannot_end_the_trust_watch() {
         let sample: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../rules/tests/dialogs/copilot-1.0.125-trust-129x16.json"
+            "../../../drivers/tests/cases/copilot/dialogs/copilot-1.0.125-trust-129x16.json"
         ))
         .unwrap();
         let bytes = sample["output"].as_str().unwrap().as_bytes();
-        let rule = facade_rules::find("copilot").unwrap();
+        let cli = crate::catalog::cli(Some("copilot"));
         for cut in 0..=bytes.len() {
             let mut screen = Screen::new(129, 16, 0);
             let now = Instant::now();
-            let mut readiness = Readiness::new(rule, "a1");
+            let mut readiness = Readiness::new(cli, "a1");
             readiness.begin(now, ToolsGiven::Injected, true);
             let mut keys = Vec::new();
             for (chunk, delay) in [
@@ -731,14 +739,15 @@ mod tests {
                 }
                 screen.feed(chunk);
                 let input = super::super::reading::Reading::at(
-                    rule,
+                    cli,
                     false,
                     None,
-                    &screen,
+                    &screen.view().into(),
                     &Default::default(),
                 );
                 let view = StartView {
                     screen: &screen,
+                    frame: &screen.view().into(),
                     input: input.info.state,
                     works: false,
                     start_bound: None,
@@ -757,7 +766,7 @@ mod tests {
 
     #[test]
     fn copilot_startup_confirms_only_the_selected_one_time_trust() {
-        let rule = facade_rules::find("copilot").unwrap();
+        let cli = crate::catalog::cli(Some("copilot"));
         for (allowed, selected, expected) in [(true, 1, 1), (true, 2, 0), (false, 1, 0)] {
             let mut screen = Screen::new(120, 30, 0);
             let first = if selected == 1 { '❯' } else { ' ' };
@@ -772,10 +781,11 @@ mod tests {
                 .as_bytes(),
             );
             let now = Instant::now();
-            let mut readiness = Readiness::new(rule, "a1");
+            let mut readiness = Readiness::new(cli, "a1");
             readiness.begin(now, ToolsGiven::Injected, allowed);
             let view = StartView {
                 screen: &screen,
+                frame: &screen.view().into(),
                 input: InputState::Interaction,
                 works: false,
                 start_bound: None,
@@ -797,6 +807,7 @@ mod tests {
             let settled = Screen::new(120, 30, 0);
             let view = StartView {
                 screen: &settled,
+                frame: &settled.view().into(),
                 input: InputState::Usable,
                 ..view
             };
@@ -819,15 +830,16 @@ mod tests {
     #[test]
     fn a_composer_after_a_question_uses_the_resumed_startup_bound() {
         let started = Instant::now();
-        let rule = facade_rules::find("agy").unwrap();
+        let cli = crate::catalog::cli(Some("agy"));
         let mut screen = Screen::new(80, 24, 0);
         screen.feed(b"> ");
         for delay in [Duration::from_secs(1), START_TIMEOUT * 2] {
             let answered = started + delay;
-            let mut readiness = Readiness::new(rule, "a1");
+            let mut readiness = Readiness::new(cli, "a1");
             readiness.begin(started, ToolsGiven::Injected, false);
             let mut view = StartView {
                 screen: &screen,
+                frame: &screen.view().into(),
                 input: InputState::Usable,
                 works: false,
                 start_bound: None,
@@ -878,8 +890,8 @@ mod tests {
 
     #[test]
     fn start_47_only_a_new_stable_command_echo_authorizes_enter() {
-        let rule = facade_rules::find("agy").unwrap();
-        let mut readiness = Readiness::new(rule, "a1");
+        let cli = crate::catalog::cli(Some("agy"));
+        let mut readiness = Readiness::new(cli, "a1");
         let mut screen = Screen::new(80, 24, 0);
         let start = Instant::now();
         readiness.begin(start, ToolsGiven::Injected, false);
@@ -889,6 +901,7 @@ mod tests {
             let mut stroke = None;
             let view = StartView {
                 screen: &screen,
+                frame: &screen.view().into(),
                 input: InputState::Usable,
                 works: false,
                 start_bound: Some(start + START_TIMEOUT),
@@ -905,7 +918,7 @@ mod tests {
                 Ok(())
             });
             if stroke.is_some() {
-                readiness.tool_write_issued(&screen);
+                readiness.tool_write_issued(&screen.view().into());
                 readiness.tool_write_arrived(now);
             }
             stroke
@@ -926,9 +939,9 @@ mod tests {
 
     #[test]
     fn a_late_tool_panel_keeps_the_persons_keys_until_it_is_ready_or_the_start_ends() {
-        let rule = facade_rules::find("agy").unwrap();
+        let cli = crate::catalog::cli(Some("agy"));
         for (echoes, finishes) in [(true, true), (true, false), (false, false)] {
-            let mut readiness = Readiness::new(rule, "a1");
+            let mut readiness = Readiness::new(cli, "a1");
             let mut screen = Screen::new(80, 24, 0);
             let mut presses = Vec::new();
             let started = Instant::now();
@@ -938,6 +951,7 @@ mod tests {
                 let now = started + Duration::from_secs(elapsed);
                 let view = StartView {
                     screen: &screen,
+                    frame: &screen.view().into(),
                     input,
                     works: false,
                     start_bound: (input != InputState::Interaction)
@@ -961,7 +975,7 @@ mod tests {
                     Ok(())
                 });
                 if presses.len() != before {
-                    readiness.tool_write_issued(&screen);
+                    readiness.tool_write_issued(&screen.view().into());
                     readiness.tool_write_arrived(now);
                 }
                 (result, readiness.holds_input(input))

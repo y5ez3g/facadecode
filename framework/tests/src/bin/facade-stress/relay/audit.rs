@@ -94,7 +94,8 @@ impl NativeSession {
 
     pub fn in_stage(stage: &Path, reader: &Reader, agent: &str) -> Result<Self> {
         let (cli, session) = reader.native_session(agent)?;
-        let id = facade_rules::parse_session_id(&session).context("no native session ID")?;
+        let id = facade_kernel::session::registered_id(facade_drivers::catalog(), &session)
+            .context("no native session ID")?;
         let dir = match cli.as_str() {
             "opencode" => {
                 let file = within(stage, &stage.join("opencode/data/opencode/opencode.db"))?;

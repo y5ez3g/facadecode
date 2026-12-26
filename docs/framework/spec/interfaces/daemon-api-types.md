@@ -477,7 +477,7 @@ guide says.
 | | `target` | `AgentTarget` | yes |  |
 | | `lines` | `number` | no |  |
 | <a id="screenbuffer"></a>`ScreenBuffer` | | `'normal' \| 'alternate'` | | The screen buffer a CLI shows. |
-| <a id="screenchange"></a>`ScreenChange` | | `{ readonly kind: 'output'; readonly data: string } \| { readonly kind: 'redraw'; readonly size: Size; readonly data: string } \| { readonly kind: 'activity'; readonly working: boolean } \| { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number; readonly resume_hint?: string } \| { readonly kind: 'removed' }` | |  |
+| <a id="screenchange"></a>`ScreenChange` | | `{ readonly kind: 'output'; readonly data: string } \| { readonly kind: 'redraw'; readonly size: Size; readonly data: string } \| { readonly kind: 'activity'; readonly working: boolean } \| { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number } \| { readonly kind: 'removed' }` | |  |
 | <a id="screensnapshot"></a>`ScreenSnapshot` | | object | |  |
 | | `reference` | `AgentRef` | yes |  |
 | | `address` | `string` | yes |  |
@@ -486,7 +486,6 @@ guide says.
 | | `name` | `string` | no |  |
 | | `exit` | `ProcessExit` | no |  |
 | | `exit_status` | `number` | no |  |
-| | `resume_hint` | `string` | no |  |
 | | `process` | `ProcessState` | no |  |
 | | `working` | `boolean` | no |  |
 | | `narrow_selector` | `boolean` | no | TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two letters in one cell. A client that draws from `redraw` and the output after it with a screen of its own counts the same way. |

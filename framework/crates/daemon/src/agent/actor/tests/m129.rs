@@ -1,3 +1,5 @@
+//! Checks when OpenCode confirms a folded paste and releases the next message.
+
 use super::*;
 
 const M129: &str = "📨 Message m129 from command line · no reply address: answer in your terminal\n\
@@ -7,9 +9,10 @@ const END_SYNC: &[u8] = b"\x1b[?2026l";
 /// The signed Windows L50 journal through m129's first submitted frame, starting at its blank
 /// 120×30 checkpoint. The workspace label is replaced with equal-width text.
 fn journal() -> [Option<&'static [u8]>; 27] {
-    let mut bytes = include_bytes!("opencode-m129.log")
-        .strip_prefix(b"facade screen log\n")
-        .unwrap();
+    let mut bytes =
+        include_bytes!("../../../../../drivers/tests/cases/opencode/agent/opencode-m129.log")
+            .strip_prefix(b"facade screen log\n")
+            .unwrap();
     let records = std::array::from_fn(|_| {
         let (head, tail) = bytes.split_at(bytes.iter().position(|&byte| byte == b'\n').unwrap());
         bytes = &tail[1..];

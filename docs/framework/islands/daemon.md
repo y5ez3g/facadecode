@@ -46,7 +46,7 @@ flowchart LR
   records.
 - The keeper owns the CLI processes; the daemon holds a copy of each terminal and asks the keeper to start, stop and
   sync runs.
-- [Rules](rules.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
+- [Drivers](drivers.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
 - The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
   is missing (SET-2).
 - Only the daemon writes and prunes `framework/logs/daemon.log` and writes and migrates `framework/facade.db`.
@@ -68,8 +68,10 @@ flowchart LR
 - [Base](base.md) for protocol types and framing, addresses, paths, settings, process identity,
   file permissions, service locks, the login shell and the files it reads, and the instructions
   given to models.
-- [Screen](screen.md) for the terminal grid and [Rules](rules.md) for launches, input, state,
-  private tool configuration and the CLI's saved sessions.
+- [Screen](screen.md) for the terminal grid, and the kernel (`framework/crates/kernel/`) for launches,
+  input, state, private tool configuration and the CLI's saved sessions. The `facade` program installs the
+  catalog of [Drivers](drivers.md), and the daemon reaches it through the kernel. Only the daemon's tests depend
+  directly on the drivers crate.
 
 ### Children
 
@@ -102,7 +104,7 @@ flowchart LR
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
+| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use the kernel's `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
 | `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates

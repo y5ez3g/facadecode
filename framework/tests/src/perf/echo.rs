@@ -138,7 +138,8 @@ pub struct EchoProbe {
 impl EchoProbe {
     /// Opens `facade attach` and waits for the CLI to display its empty input.
     pub fn spawn(command: &mut Command, cli: &str, cols: u16, rows: u16) -> io::Result<Self> {
-        let rule = facade_rules::find(cli)
+        let cli = facade_drivers::catalog()
+            .get(cli)
             .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other(format!("no input rule for {cli}")))?;
         let observed = Arc::new((Mutex::new(Observations::default()), Condvar::new()));
@@ -162,8 +163,7 @@ impl EchoProbe {
                     {
                         return None;
                     }
-                    let view = screen.view();
-                    if facade_rules::read_wait(Some(rule), &view).is_some() {
+                    if facade_kernel::reading::read_wait(cli, &screen.view().into()).is_some() {
                         return None;
                     }
                     let shown = screen.visible_text();

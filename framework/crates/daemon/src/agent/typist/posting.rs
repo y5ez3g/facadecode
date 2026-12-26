@@ -2,10 +2,10 @@
 //! symbol showed in an empty box, then one Enter once the paste showed and the box stood still.
 //! Only a receipt advances a delivery to its next write.
 
-use facade_rules::input_box::{
+use facade_kernel::input_box::{
     self, Content, Landing, Shape, new_symbol, plain_landing, text_on_other_rows,
 };
-use facade_screen::ScreenView;
+use facade_kernel::reading::Frame;
 
 use super::*;
 
@@ -112,7 +112,7 @@ impl Watch {
 #[derive(Default)]
 pub(super) struct Posting {
     /// The screen when the symbol was written.
-    before: Option<ScreenView>,
+    before: Option<Arc<Frame>>,
     /// Where the symbol showed, once a Backspace went to take it back.
     pub(super) taken_back: Option<(usize, usize)>,
     /// Whether the symbol landed beside text, a prerequisite for another probe (MSG-33).
@@ -142,7 +142,7 @@ impl Typist {
     /// where no box shows; after the symbol, its row and the box; after the paste, the box the
     /// symbol showed in, or every row above the end of the paste where the box's top left the
     /// screen. The rows right above and below a box are not watched: a CLI can animate them.
-    fn watched(&self, view: &ScreenView) -> Vec<usize> {
+    fn watched(&self, view: &Frame) -> Vec<usize> {
         let cursor = view.cursor.1;
         let rows_of =
             |shape: Option<&Shape>| Some(shape?.find(view)?.rows().collect::<Vec<usize>>());
@@ -175,14 +175,14 @@ impl Typist {
     /// rows it watches have been still since then.
     pub(in crate::agent) fn observe_view(
         &mut self,
-        view: ScreenView,
+        view: Arc<Frame>,
         now: Instant,
         drawn: Instant,
     ) {
         let rows: Vec<(usize, String)> = self
             .watched(&view)
             .into_iter()
-            .map(|row| (row, input_box::line(&view, row)))
+            .map(|row| (row, view.line(row).to_owned()))
             .collect();
         let first = self.view.is_none();
         if self.watch.now().is_none_or(|now| now.rows != rows) {
@@ -208,7 +208,7 @@ impl Typist {
             let rows = self
                 .watched(&view)
                 .into_iter()
-                .map(|row| (row, input_box::line(&view, row)))
+                .map(|row| (row, view.line(row).to_owned()))
                 .collect();
             // What other rows showed before says nothing of these.
             if let Some(now) = self.watch.shown.pop() {
@@ -306,7 +306,7 @@ impl Typist {
     /// Returns the result of `Shape::content` if `view` shows the stored box. Otherwise, returns
     /// `Some(Content::Text)` if the cursor is visible and `text_on_other_rows` finds draft text in
     /// the same box. Returns `None` if neither check determines what the box holds.
-    fn content(&self, view: &ScreenView) -> Option<Content> {
+    fn content(&self, view: &Frame) -> Option<Content> {
         let stored = self.stored.as_ref();
         let shown = stored.and_then(|shape| Some(shape.content(view, &shape.find(view)?)));
         shown.or_else(|| {
@@ -319,8 +319,8 @@ impl Typist {
     /// MSG-33. Checks whether the box reads empty in `view` but did not in `before`, the frame just
     /// before the typist wrote the symbol. The stored box can show that the draft is gone even when
     /// the cursor is outside it.
-    fn emptied(&self, before: &ScreenView, view: &ScreenView) -> bool {
-        let reads_empty = |view: &ScreenView| self.content(view) == Some(Content::Empty);
+    fn emptied(&self, before: &Frame, view: &Frame) -> bool {
+        let reads_empty = |view: &Frame| self.content(view) == Some(Content::Empty);
         plain_box::emptied(before, view) || (reads_empty(view) && !reads_empty(before))
     }
 
@@ -396,13 +396,7 @@ impl Typist {
                 }
                 batch.trace("c1.typist.header", 0);
                 batch.posting.before = self.view.clone();
-                let mut bytes = Vec::new();
-                write_paste_text(
-                    split(&batch.text).0,
-                    modes.bracketed_paste,
-                    self.typing,
-                    &mut bytes,
-                );
+                let bytes = self.encoded(TypedInput::Symbol(split(&batch.text).0), modes);
                 self.batch = Some(batch);
                 Step::delivery(bytes, DeliveryWrite::Paste, Some(deadline))
             }
@@ -476,12 +470,11 @@ impl Typist {
             self.batch = Some(batch);
             return Step::wait(Some(deadline.min(now + READ_INTERVAL)));
         }
-        let mut bytes = Vec::new();
         if landing == Landing::Empty {
             let shape = Shape::learn(view, spot.0, spot.1);
             batch.posting.hint = shape.hint(before);
             batch.posting.learned = Some(shape);
-            write_paste(body, true, self.typing, &mut bytes);
+            let bytes = self.encoded(TypedInput::Body(body), Modes::default());
             self.batch = Some(batch);
             return Step::delivery(bytes, DeliveryWrite::Body, Some(deadline));
         }
@@ -492,7 +485,7 @@ impl Typist {
         } else {
             Seen::Unknown
         };
-        Key::Backspace.write(false, &mut bytes);
+        let bytes = self.encoded(TypedInput::Retract, Modes::default());
         self.batch = Some(batch);
         Step::delivery(bytes, DeliveryWrite::Retract(spot), Some(deadline))
     }

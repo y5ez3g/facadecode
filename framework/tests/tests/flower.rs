@@ -766,7 +766,7 @@ fn run_two_sites(guarded: Option<usize>) -> (Value, [TestHome; 2]) {
         "env": {"FAKECLI_FLOWER": "1", "FAKECLI_STATUS": "1",
             "FAKECLI_FLOWER_ORDERED": "1", "FAKECLI_TURN_MS": "150"}});
     let mut settings = serde_json::Map::new();
-    for name in facade_rules::shipping_clis() {
+    for name in facade_drivers::catalog().shipping() {
         settings.insert(name.into(), json!({"enabled": false}));
     }
     for cli in ["claude", "codex", "opencode", "pi"] {
@@ -1102,7 +1102,7 @@ fn flower_suite_reports_and_cleans_services_when_host_validation_fails() {
         "facade",
         &format!(
             "#!/bin/sh\nif [ \"$1\" = --version ]; then exit 7; fi\nexec {} \"$@\"\n",
-            facade_rules::shell_word(&bins.facade.to_string_lossy()),
+            facade_kernel::config::shell_word(&bins.facade.to_string_lossy()),
         ),
     );
     facade_scenarios::install_program(&package, "facade-mcp", &bins.mcp);

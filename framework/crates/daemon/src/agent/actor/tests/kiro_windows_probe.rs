@@ -1,3 +1,5 @@
+//! Checks that Kiro's startup redraws on Windows do not trigger an input probe.
+
 use super::*;
 
 /// Kiro's last idle frame before the probe, the probe space's echo, and Kiro's cursor move after
@@ -10,7 +12,8 @@ const CURSOR_MOVE: usize = 759;
 /// the two reads after the probe space's echo, each read with its original boundary. The test
 /// folder in its status bar is replaced with equal-width text.
 fn journal() -> Vec<&'static [u8]> {
-    let log: &'static [u8] = include_bytes!("kiro-windows-probe.log");
+    let log: &'static [u8] =
+        include_bytes!("../../../../../drivers/tests/cases/kiro-cli/agent/kiro-windows-probe.log");
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {

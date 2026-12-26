@@ -1,3 +1,5 @@
+//! Checks that a partial redraw after Enter cannot trigger a second paste in Claude Code.
+
 use super::*;
 
 const M373: &str = "📨 Message m373 from flower-1a250d49ac5-5026-seat-063 (a84@build-test-machine)\n\
@@ -7,7 +9,8 @@ const M373: &str = "📨 Message m373 from flower-1a250d49ac5-5026-seat-063 (a84
 /// a 120×30 terminal. The fourth after the draft ends at the pseudo-terminal's 1024 bytes, with
 /// the cursor still behind the hint that the next read parks it before. The host name is replaced
 /// with text of the same width.
-const RECORDED: &[u8] = include_bytes!("claude-queued-m373.log");
+const RECORDED: &[u8] =
+    include_bytes!("../../../../../drivers/tests/cases/claude/agent/claude-queued-m373.log");
 
 /// The read that ends inside the frame.
 const HALF_FRAME: usize = 4;

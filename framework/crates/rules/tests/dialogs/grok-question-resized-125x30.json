@@ -1,8 +1,0 @@
-{
-  "cli": "grok",
-  "cols": 125,
-  "rows": 30,
-  "hold": true,
-  "dialogs": false,
-  "output": "\u001b[?25l\r\n  main /p/v/f/c/l/T/fcround.Sample/work                                                            17k / 256k \u2502 [Dashboard]\r\n\r\n\r\n     \u276f \u8bf7\u7528\u4f60\u7684\u63d0\u95ee\u5de5\u5177\u95ee\u6211\u4e00\u4e2a\u9009\u62e9\u9898\uff1a\u559c\u6b22\u7ea2\u8272\u8fd8\u662f\u84dd\u8272\uff1f\u53ea\u63d0\u95ee\uff0c\u4e0d\u505a\u522b\u7684\u3002                                       7:26 AM\r\n\r\n\r\n     \u25c6 Thought for 1.2s\r\n\r\n     \u6309\u4f60\u7684\u8981\u6c42\uff0c\u53ea\u63d0\u8fd9\u4e00\u4e2a\u9009\u62e9\u9898\u3002                                                                               7:26 AM\r\n\r\n     \u25c6 Ask \u559c\u6b22\u7ea2\u8272\u8fd8\u662f\u84dd\u8272\uff1f\r\n\r\n\r\n\r\n   \u25c6 Waiting for answers: \u559c\u6b22\u7ea2\u8272\u8fd8\u662f\u84dd\u8272\uff1f\u2026                                                            2.8s \u21e317.4k [stop]\r\n\r\n  \u2503\r\n  \u2503  \u559c\u6b22\u7ea2\u8272\u8fd8\u662f\u84dd\u8272\uff1f\r\n  \u2503\r\n  \u2503\r\n  \u2503  1 (\u25cb) \u7ea2\u8272\r\n  \u2503  2 (\u25cb) \u84dd\u8272\r\n  \u2503  z (\u25cb) Type your answer here\r\n  \u2503\r\n  \u2503  \u2191/\u2193 navigate \u00b7 y copy                                                                                 Enter:submit\r\n  \u2503\r\n\r\n  Tab:next answer  \u2502  Esc:scrollback  \u2502  Shift+x:dismiss  \u2502  Ctrl+e:expand thinking                               [unified]\r\n"
-}

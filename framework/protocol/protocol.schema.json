@@ -6020,9 +6020,6 @@
             "exit_status": {
               "type": "integer",
               "format": "int32"
-            },
-            "resume_hint": {
-              "type": "string"
             }
           },
           "required": [
@@ -6068,9 +6065,6 @@
         "exit_status": {
           "type": "integer",
           "format": "int32"
-        },
-        "resume_hint": {
-          "type": "string"
         },
         "process": {
           "$ref": "#/$defs/ProcessState"

@@ -146,7 +146,7 @@ Remove-Item -LiteralPath $env:FACADE_HOME -Recurse -Force
 | `crates/base` | `facade-base` | What every part shares: both protocols and their framing, the daemon client, what Facade Framework asks of the operating system, the settings file, and the texts a model reads |
 | `crates/screen` | `facade-screen` | A headless terminal for one agent: its screen and scrollback, replies to terminal queries, and full redraws |
 | `crates/kernel` | `facade-kernel` | The driver interface and shared logic for starting and resuming CLIs, configuring tools, managing sessions, encoding input and reading the screen. The kernel names no CLI |
-| `crates/rules` | `facade-rules` | What Facade Framework knows of each CLI: how it starts and resumes, how the screen shows dialogs and state, its session files, and Facade Framework's way into it |
+| `crates/drivers` | `facade-drivers` | What Facade Framework knows of each CLI: how it starts and resumes, how the screen shows dialogs and state, its session files, and Facade Framework's way into it |
 | `crates/keeper` | `facade-keeper` | `facade keeper`: the parent of every CLI. It holds each terminal so the terminal outlives a daemon, and keeps a daemon running |
 | `crates/relay` | `facade-relay` | `facade-mcp`: passes each MCP line between a CLI and the daemon |
 | `crates/daemon` | `facade-daemon` | `facade daemon`: the agents, their screens, state and messages, windows and guests, the store, and the protocol server |
@@ -156,11 +156,11 @@ Remove-Item -LiteralPath $env:FACADE_HOME -Recurse -Force
 | `vendor/vte` | `vte` | The terminal emulator's parser, with the changes [vendor/README.md](vendor/README.md) lists |
 | `vendor/conpty` | — | Microsoft's ConPTY package for Windows, `conpty.dll` and `OpenConsole.exe`, which every Windows build carries |
 | `protocol` | — | The daemon and keeper protocols, generated from `crates/base` by its test `protocol_files.rs`: do not edit |
-| `rules` | — | One rule file for each CLI |
 | `scripts` | — | The full test run, the check for leftover processes, the check of each commit, and the check that agents outlive an SSH login |
 
-The crates depend in one direction: base and screen, then kernel and rules, then keeper and daemon, then facade. The
-relay depends on no other Facade Framework crate.
+Production dependencies point from higher layers to lower ones. The base and screen crates form the lowest layer,
+followed by kernel, then drivers, keeper and daemon, with facade at the top. The daemon uses the drivers crate only in
+its tests. The relay depends on no other Facade Framework crate.
 
 ## Read next
 

@@ -1,0 +1,1041 @@
+//! What a run adds to Codex's configuration: its server and its session hook, in overrides on the
+//! command line. Codex takes its other options as they are given.
+//! If Codex's merged configuration disables the `facade` server or the driver cannot identify
+//! it as a Facade Framework server, the launch continues without Facade Framework tools.
+
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::Path;
+
+use facade_base::files::real_path;
+use facade_base::model::error::ErrorBody;
+use facade_base::system::{SYSTEM, System};
+use facade_kernel::arguments::{ArgsGrammar, ChoiceValue, without_spans};
+use facade_kernel::config::{folder_named, home, inline_toml, read_toml_config, toml_string};
+use facade_kernel::launch::{Launch, LaunchPlan, Run, toml_folder};
+use facade_kernel::mcp::{
+    CALL_SECONDS, LEFT_AS_IT_IS, SERVER, ServerEntry, foreign_server, is_server_program,
+};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use super::Driver;
+
+impl Launch for Driver {
+    fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        let tools = plan.give_tools(run, |relay| match refusal(run) {
+            Some(reason) => Err(reason),
+            None => server_overrides(&relay.entry()),
+        });
+        plan.args.tools = tools.unwrap_or_default();
+        let grammar = run.profile().arguments();
+        if let Some(hook) = run.session_hook([])
+            && let Some((args, words)) = hooks(grammar, &plan.args.words, &hook, SYSTEM)
+        {
+            plan.args.report = args;
+            plan.args.words = words;
+            plan.captures = true;
+        }
+        Ok(())
+    }
+}
+
+/// `-c` overrides with the server, its tools approved in advance, and a 10-second server startup
+/// grace period for the first model request.
+fn server_overrides(entry: &ServerEntry) -> Result<Vec<String>, String> {
+    let overrides = server_table(entry)?
+        .into_iter()
+        .map(|(key, value)| format!("mcp_servers.{SERVER}.{key}={value}"))
+        .chain(["mcp_optional_startup_grace_ms=10000".to_string()]);
+    Ok(overrides
+        .flat_map(|value| ["-c".to_string(), value])
+        .collect())
+}
+
+/// Keys and inline TOML values for a server table with its tools approved.
+fn server_table(entry: &ServerEntry) -> Result<Vec<(&'static str, String)>, String> {
+    let env = (entry.env.iter())
+        .map(|(name, value)| (name.to_string(), toml::Value::String(value.to_string())))
+        .collect();
+    let env = inline_toml(&toml::Value::Table(env))
+        .ok_or("the server's environment variables cannot be written as TOML")?;
+    let args = entry
+        .args
+        .iter()
+        .map(|arg| toml::Value::String(arg.clone()))
+        .collect();
+    let args = inline_toml(&toml::Value::Array(args))
+        .ok_or("the server's arguments cannot be written as TOML")?;
+    Ok(vec![
+        ("command", toml_string(entry.program)),
+        ("args", args),
+        ("env", env),
+        ("startup_timeout_sec", "30".into()),
+        ("tool_timeout_sec", CALL_SECONDS.to_string()),
+        ("default_tools_approval_mode", "\"approve\"".into()),
+    ])
+}
+
+/// Codex reads `-c hooks=...` and `-c hooks.<key>=...` overrides into one layer, and trusts a hook
+/// in it only where the layer's `state` holds the SHA-256 of the hook's definition at its group's
+/// place. The person's hook overrides are merged into one `hooks` table with Facade Framework's group added
+/// last to `SessionStart`, and its trust recorded, so every other hook keeps its own. Gives the
+/// arguments, and the words that are left.
+fn hooks(
+    grammar: &ArgsGrammar,
+    words: &[String],
+    hook: &str,
+    system: System,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let mut hooks = toml::Table::new();
+    let mut taken = Vec::new();
+    // Read as Codex reads them: `-chooks=` and `--config=hooks=` too, and never another option's
+    // value.
+    let overrides = grammar.overrides(words)?.into_iter();
+    for given in overrides.filter(|given| given.key == "hooks" || given.key.starts_with("hooks.")) {
+        let parsed: toml::Table =
+            toml::from_str(&format!("value={}", given.value.as_deref()?)).ok()?;
+        let value = parsed.get("value")?.clone();
+        match given.key.strip_prefix("hooks.") {
+            Some(path) => set_path(&mut hooks, path, value)?,
+            None => hooks = value.as_table()?.clone(),
+        }
+        taken.push((given.index, given.span));
+    }
+    let mut groups = match hooks.remove("SessionStart") {
+        Some(toml::Value::Array(groups)) => groups,
+        Some(_) => return None,
+        None => Vec::new(),
+    };
+    let mut state = match hooks.remove("state") {
+        Some(toml::Value::Table(state)) => state,
+        _ => toml::Table::new(),
+    };
+    // Codex hashes the definition as it reads it, in this form.
+    let definition = json!({
+        "event_name": "session_start",
+        "hooks": [{ "async": false, "command": hook, "timeout": 5, "type": "command" }],
+    });
+    let digest = Sha256::digest(definition.to_string().as_bytes());
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut trust = toml::Table::new();
+    trust.insert("enabled".into(), toml::Value::Boolean(true));
+    trust.insert(
+        "trusted_hash".into(),
+        toml::Value::String(format!("sha256:{hex}")),
+    );
+    // Codex uses a synthetic path rooted at a literal C:\ on Windows, whatever the run's drive.
+    let source = match system {
+        System::Unix => "/<session-flags>/config.toml",
+        System::Windows => r"C:\<session-flags>\config.toml",
+    };
+    let place = format!("{source}:session_start:{}:0", groups.len());
+    state.insert(place, toml::Value::Table(trust));
+    let mut ours = toml::Table::new();
+    ours.insert("type".into(), "command".into());
+    ours.insert("command".into(), hook.into());
+    ours.insert("timeout".into(), toml::Value::Integer(5));
+    let mut group = toml::Table::new();
+    group.insert(
+        "hooks".into(),
+        toml::Value::Array(vec![toml::Value::Table(ours)]),
+    );
+    groups.push(group.into());
+    hooks.insert("SessionStart".into(), groups.into());
+    hooks.insert("state".into(), state.into());
+    let inline = inline_toml(&hooks.into())?;
+    Some((
+        vec!["-c".into(), format!("hooks={inline}")],
+        without_spans(words, taken.iter().copied()),
+    ))
+}
+
+/// Sets `value` at a dotted `path` in `table`, replacing anything on the way that is not a table.
+/// None for a path with quotes or an empty key, which Facade Framework does not read.
+fn set_path(table: &mut toml::Table, path: &str, value: toml::Value) -> Option<()> {
+    let keys: Vec<&str> = path.split('.').map(str::trim).collect();
+    if keys
+        .iter()
+        .any(|key| key.is_empty() || key.contains(['"', '\'']))
+    {
+        return None;
+    }
+    let (last, parents) = keys.split_last()?;
+    let mut at = table;
+    for key in parents {
+        let next = at.entry(*key).or_insert_with(|| toml::Table::new().into());
+        if !next.is_table() {
+            *next = toml::Table::new().into();
+        }
+        at = next.as_table_mut()?;
+    }
+    at.insert(last.to_string(), value);
+    Some(())
+}
+
+/// Codex merges a named MCP table field by field, layer over layer: its configuration, the
+/// selected profile, then each `.codex/config.toml` from the project's root down to the folder it
+/// starts in, where the project is trusted. Its project root is the nearest Git checkout.
+fn refusal(run: &Run) -> Option<String> {
+    let (cwd, environment) = (run.cwd, run.env);
+    let case = run.profile().launch.windows.folder_case;
+    let folder = folder_named(environment, "CODEX_HOME")
+        .or_else(|| home(environment).map(|home| home.join(".codex")))?;
+    let profile = run
+        .profile()
+        .arguments()
+        .choice_value(run.words, &["--profile".into(), "-p".into()], None)
+        .and_then(|value| {
+            let ChoiceValue::Option(name) = value else {
+                return None;
+            };
+            (Path::new(&name).file_name()? == OsStr::new(&name))
+                .then(|| folder.join(format!("{name}.config.toml")))
+        });
+    let resolved_home = real_path(&folder).ok();
+    let base_file = folder.join("config.toml");
+    let configs: Vec<_> = std::iter::once(base_file.clone())
+        .chain(profile)
+        .filter_map(|file| Some((read_toml_config(&file)?, file)))
+        .collect();
+    let root = cwd.ancestors().find(|dir| git_checkout(dir)).unwrap_or(cwd);
+    // The run trusts its startup folder itself; else a folder's own entry decides, then the root's.
+    let trust = |dir: &Path| {
+        if run.startup_folder() == Some(dir) {
+            return Some("trusted");
+        }
+        real_path(dir)
+            .ok()
+            .as_deref()
+            .into_iter()
+            .chain([dir])
+            .find_map(|path| {
+                let key = toml_folder(&path.to_string_lossy(), case);
+                configs.iter().rev().find_map(|(config, _)| {
+                    let projects = config.get("projects")?.as_table()?;
+                    let project = projects.get(&key).or_else(|| {
+                        projects.iter().find_map(|(name, entry)| {
+                            (toml_folder(name, case) == key).then_some(entry)
+                        })
+                    })?;
+                    project.get("trust_level")?.as_str()
+                })
+            })
+    };
+    let root_trust = trust(root);
+    let mut projects = Vec::new();
+    for dir in cwd.ancestors().take_while(|dir| dir.starts_with(root)) {
+        if trust(dir).or(root_trust) != Some("trusted") {
+            continue;
+        }
+        let dot_codex = dir.join(".codex");
+        if dot_codex == folder
+            || resolved_home
+                .as_ref()
+                .is_some_and(|home| real_path(&dot_codex).is_ok_and(|path| &path == home))
+        {
+            continue;
+        }
+        let file = dot_codex.join("config.toml");
+        if let Some(config) = read_toml_config(&file) {
+            projects.push((config, file));
+        }
+    }
+    let user_layers = configs.iter();
+    let project_layers = projects.iter().rev();
+    let layers = user_layers
+        .chain(project_layers)
+        .map(|(config, file)| (config, file.as_path()));
+    refusal_in(&base_file, layers)
+}
+
+/// Why the server that `layers` merge into is not Facade's, or is turned off.
+fn refusal_in<'a>(
+    base_file: &Path,
+    layers: impl Iterator<Item = (&'a toml::Table, &'a Path)>,
+) -> Option<String> {
+    let mut source = None;
+    let mut fields = None::<BTreeMap<_, _>>;
+    for (config, file) in layers {
+        let Some(servers) = config.get("mcp_servers") else {
+            continue;
+        };
+        let Some(servers) = servers.as_table() else {
+            source = None;
+            fields = None;
+            continue;
+        };
+        let Some(entry) = servers.get(SERVER) else {
+            continue;
+        };
+        let Some(table) = entry.as_table() else {
+            source = Some(file);
+            fields = None;
+            continue;
+        };
+        if fields.is_none() {
+            source = Some(file);
+        }
+        // An upper command or enabled flag replaces that field. An omitted URL stays in effect.
+        fields.get_or_insert_with(BTreeMap::new).extend(
+            table
+                .iter()
+                .map(|(key, value)| (key.as_str(), (file, value))),
+        );
+    }
+    let source = source?;
+    let Some(fields) = fields else {
+        return Some(foreign_server(source.display()));
+    };
+    let foreign = fields.get("url").or_else(|| {
+        fields
+            .get("command")
+            .filter(|(_, value)| !is_server_program(value.as_str()))
+    });
+    if let Some((file, _)) = foreign {
+        return Some(foreign_server(file.display()));
+    }
+    if source == base_file && !fields.contains_key("command") {
+        return Some(foreign_server(source.display()));
+    }
+    fields
+        .get("enabled")
+        .filter(|(_, value)| value.as_bool() == Some(false))
+        .map(|(file, _)| {
+            format!(
+                "{} disables the {SERVER} server. {LEFT_AS_IT_IS}",
+                file.display()
+            )
+        })
+}
+
+/// Whether `dir` holds a Git checkout: a `.git` folder with its `HEAD`, or a linked worktree's
+/// `.git` file.
+fn git_checkout(dir: &Path) -> bool {
+    let git = dir.join(".git");
+    if git.is_dir() {
+        git.join("HEAD").exists()
+    } else {
+        git.exists()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_kernel::config::shell_word;
+    use facade_kernel::environment::RunVariables;
+    use facade_kernel::launch::{CommandLine, GivenTools};
+    use facade_kernel::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::project::ProjectEntries;
+    use facade_kernel::session::{encoded_powershell_words, shell_words};
+
+    use super::*;
+    use crate::arguments::{choice_args, chosen, refused};
+    use crate::checks::{
+        ID, OwnServer, adds_to_environment, describes, noted_values, resumes_the_recorded_session,
+        yolo_adds,
+    };
+    use crate::composed::{SessionReport, facade_server, resume, start};
+    use crate::launches::{
+        PERSON, RUN_TOKEN, by_system, cli, cli as rule, hook, launch, launch_in, report, scratch,
+        words, write,
+    };
+    use crate::starts::given_tools;
+
+    /// START-18. The tools are part of its start.
+    #[test]
+    fn a_start_is_given_the_tools() {
+        let tools = given_tools("codex");
+        assert!(tools.given(), "{tools:?}");
+    }
+
+    #[test]
+    fn the_hook_trust_names_its_session_flags_layer_on_each_system() {
+        let codex = crate::catalog().get("codex").unwrap().unwrap();
+        for (system, key) in [
+            (
+                System::Unix,
+                "/<session-flags>/config.toml:session_start:0:0",
+            ),
+            (
+                System::Windows,
+                r"C:\<session-flags>\config.toml:session_start:0:0",
+            ),
+        ] {
+            let (args, _) = hooks(
+                codex.profile().arguments(),
+                &[],
+                "facade hook session-start session",
+                system,
+            )
+            .unwrap();
+            let parsed: toml::Table = toml::from_str(&args[1]).unwrap();
+            let state = parsed["hooks"]["state"].as_table().unwrap();
+            assert_eq!(state.keys().map(String::as_str).collect::<Vec<_>>(), [key]);
+            assert_eq!(state[key]["enabled"].as_bool(), Some(true));
+        }
+    }
+
+    /// Codex's own hash of a hook definition, written out by hand.
+    fn trusted(hook: &str) -> String {
+        let definition = format!(
+            r#"{{"event_name":"session_start","hooks":[{{"async":false,"command":{},"timeout":5,"type":"command"}}]}}"#,
+            json!(hook)
+        );
+        format!(
+            "sha256:{}",
+            Sha256::digest(definition.as_bytes())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        )
+    }
+
+    fn codex_table(launch: &CommandLine) -> toml::Table {
+        let at = launch
+            .command
+            .iter()
+            .position(|word| word.starts_with("hooks="))
+            .expect("a hooks override");
+        assert_eq!(launch.command[at - 1], "-c");
+        toml::from_str::<toml::Table>(&launch.command[at].replacen("hooks=", "hooks = ", 1))
+            .unwrap()["hooks"]
+            .as_table()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn codex_trusts_its_session_start_hook_by_the_hash_at_its_group_s_place() {
+        let launch = start(
+            rule("codex"),
+            &words(&["--model", "gpt-6"]),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        assert_eq!(launch.command[..2], words(&["codex", "--no-daemon"]));
+        assert_eq!(launch.command[4..], words(&["--model", "gpt-6"]));
+        let hooks = codex_table(&launch);
+        assert_eq!(
+            hooks.keys().collect::<Vec<_>>(),
+            ["SessionStart", "state"],
+            "only a session-start hook is added"
+        );
+        let group = &hooks["SessionStart"].as_array().unwrap()[0]["hooks"][0];
+        assert_eq!(
+            (
+                group["command"].as_str(),
+                group["timeout"].as_integer(),
+                group["type"].as_str()
+            ),
+            (Some(hook("codex").as_str()), Some(5), Some("command"))
+        );
+        let key = by_system(
+            "/<session-flags>/config.toml:session_start:0:0",
+            r"C:\<session-flags>\config.toml:session_start:0:0",
+        );
+        let trust = &hooks["state"][&key];
+        assert_eq!(
+            (trust["enabled"].as_bool(), trust["trusted_hash"].as_str()),
+            (Some(true), Some(trusted(&hook("codex")).as_str()))
+        );
+    }
+
+    #[test]
+    fn codex_merges_the_person_s_hook_overrides_and_keeps_every_other_word_in_order() {
+        let given = words(&[
+            "-c",
+            "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"mine\"}]}]",
+            "--model",
+            "gpt-6",
+            "--config=hooks.Stop=[{hooks=[{type=\"command\",command=\"stop\"}]}]",
+            "-chooks.state.\"x\"=1",
+            "-c",
+            "model_reasoning_effort=\"high\"",
+            "--",
+            "-c",
+            "hooks={}",
+        ]);
+        let launch = start(
+            rule("codex"),
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        assert!(
+            !launch.captures,
+            "a quoted key is not read, so nothing is taken"
+        );
+        assert_eq!(launch.command[2..], given[..]);
+        let given: Vec<String> = given
+            .into_iter()
+            .filter(|word| !word.contains("\"x\""))
+            .collect();
+        let launch = start(
+            rule("codex"),
+            &given,
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        assert!(launch.captures);
+        assert_eq!(
+            launch.command[4..],
+            words(&[
+                "--model",
+                "gpt-6",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+                "--",
+                "-c",
+                "hooks={}"
+            ])
+        );
+        let hooks = codex_table(&launch);
+        let groups = hooks["SessionStart"].as_array().unwrap();
+        assert_eq!(
+            groups[0]["hooks"][0]["command"].as_str(),
+            Some("mine"),
+            "the person's group stays first"
+        );
+        assert_eq!(
+            groups[1]["hooks"][0]["command"].as_str(),
+            Some(hook("codex").as_str())
+        );
+        assert_eq!(
+            hooks["Stop"].as_array().unwrap()[0]["hooks"][0]["command"].as_str(),
+            Some("stop")
+        );
+        let key = by_system(
+            "/<session-flags>/config.toml:session_start:1:0",
+            r"C:\<session-flags>\config.toml:session_start:1:0",
+        );
+        let trust = &hooks["state"][&key];
+        assert_eq!(
+            trust["trusted_hash"].as_str(),
+            Some(trusted(&hook("codex")).as_str()),
+            "Facade Framework's group is trusted at its own place"
+        );
+        assert!(
+            hooks["state"]
+                .get(by_system(
+                    "/<session-flags>/config.toml:session_start:0:0",
+                    r"C:\<session-flags>\config.toml:session_start:0:0",
+                ))
+                .is_none(),
+            "the person's group is not trusted by Facade Framework"
+        );
+    }
+
+    #[test]
+    fn codex_hook_settings_facade_cannot_read_start_unchanged_without_a_hook() {
+        for given in [
+            words(&["-c", "hooks=[1]"]),
+            words(&["-c", "hooks.SessionStart={a=1}"]),
+            words(&["-c", "hooks.SessionStart=[{"]),
+            words(&["-c", "hooks"]),
+            words(&["-c", "hooks.at=1979-05-27T07:32:00Z"]),
+            words(&["-c"]),
+        ] {
+            let launch = start(
+                rule("codex"),
+                &given,
+                Some(&report()),
+                None,
+                &BTreeMap::new(),
+                PERSON,
+            );
+            assert!(!launch.captures, "{given:?}");
+            assert_eq!(
+                launch.command[2..],
+                given[..],
+                "the person's words stay as they were"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hook_command_s_text_stays_one_word_and_one_toml_string() {
+        assert_eq!(shell_word("/a b/it's"), "'/a b/it'\\''s'");
+        let report = SessionReport {
+            facade: "/x\\\"y\n\u{1}",
+            file: Path::new("/s"),
+            cwd: Path::new("/"),
+        };
+        // This path exercises quoting for POSIX hooks.
+        if SYSTEM == System::Windows {
+            return;
+        }
+        let hooks = codex_table(&start(
+            rule("codex"),
+            &[],
+            Some(&report),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        ));
+        assert_eq!(
+            hooks["SessionStart"][0]["hooks"][0]["command"].as_str(),
+            Some(format!("{} hook session-start '/s'", shell_word(report.facade)).as_str())
+        );
+        assert_eq!(
+            facade_kernel::config::inline_toml(&toml::Value::Float(1.0)).unwrap(),
+            "1.0",
+            "a float stays a float"
+        );
+    }
+
+    #[test]
+    fn codex_gets_overrides_with_its_tools_approved_and_a_longer_wait_for_the_server() {
+        let launch = launch("codex", &["fix it"], &[]);
+        let overrides: Vec<&str> = launch
+            .command
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at > 0 && launch.command[at - 1] == "-c")
+            .map(|(_, word)| word.as_str())
+            .collect();
+        assert!(
+            overrides.contains(&r#"mcp_servers.facade.command="/opt/facade-mcp""#),
+            "{overrides:?}"
+        );
+        assert!(
+            overrides.contains(&r#"mcp_servers.facade.env={"FACADE_HOME"="/home/.facade"}"#),
+            "{overrides:?}"
+        );
+        let relay_args =
+            format!(r#"mcp_servers.facade.args=["{RUN_CREDENTIAL_ARG}","{RUN_TOKEN}"]"#);
+        for wanted in [
+            relay_args.as_str(),
+            "mcp_servers.facade.tool_timeout_sec=3660",
+            r#"mcp_servers.facade.default_tools_approval_mode="approve""#,
+            "mcp_optional_startup_grace_ms=10000",
+        ] {
+            assert!(overrides.contains(&wanted), "{wanted} in {overrides:?}");
+        }
+        assert_eq!(launch.command.last().map(String::as_str), Some("fix it"));
+    }
+
+    #[test]
+    fn codex_s_session_hook_only_reports_the_session() {
+        let hooks = |launch: &CommandLine| {
+            let setting = launch
+                .command
+                .iter()
+                .find(|word| word.starts_with("hooks="))
+                .cloned()
+                .unwrap_or_default();
+            let table: toml::Table = toml::from_str(&setting).unwrap();
+            let command = table["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
+            encoded_powershell_words(command)
+                .or_else(|| shell_words(command))
+                .unwrap()
+        };
+        let codex = launch("codex", &["fix it"], &[]);
+        let without_tools = start(
+            cli("codex"),
+            &words(&["fix it"]),
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        let session_start = words(&[
+            "/opt/facade",
+            "hook",
+            "session-start",
+            "/home/.facade/framework/runs/a3/1f/session",
+        ]);
+        assert_eq!(hooks(&codex), session_start);
+        assert_eq!(hooks(&without_tools), session_start);
+    }
+
+    /// An option Facade Framework sets or decides is refused in every spelling the CLI takes:
+    /// alone with its value, after `=`, a short one with its value attached, an alias.
+    #[test]
+    fn an_option_facade_sets_or_decides_is_refused_in_every_spelling_its_cli_takes() {
+        assert_eq!(refused("codex", &["--yolo"]), ["0:--yolo"]);
+        assert_eq!(
+            refused("codex", &["--sandbox", "read-only", "--search"]),
+            ["0:--sandbox"]
+        );
+        assert_eq!(refused("codex", &["--sandbox=read-only"]), ["0:--sandbox"]);
+        assert_eq!(refused("codex", &["-s", "danger-full-access"]), ["0:-s"]);
+        assert_eq!(refused("codex", &["-sread-only"]), ["0:-s"]);
+        assert_eq!(
+            refused("codex", &["-m", "gpt-5", "--model=gpt-5", "-mgpt-5"]),
+            ["0:-m", "2:--model", "3:-m"]
+        );
+        assert_eq!(
+            refused(
+                "codex",
+                &["--not-so-yolo", "--approve-for-me", "-C", "/elsewhere"]
+            ),
+            ["0:--not-so-yolo", "1:--approve-for-me", "2:-C"]
+        );
+    }
+
+    /// Each option in a run of short ones is checked, up to one that takes the rest as its value.
+    /// The last choice of a model among them wins, in any spelling.
+    #[test]
+    fn runs_of_short_options_are_read_as_their_cli_reads_them() {
+        assert_eq!(refused("codex", &["-xs", "read-only"]), ["0:-s"]);
+        assert!(refused("codex", &["-pwork", "-pmy-model"]).is_empty());
+        let grammar = cli("codex").profile().arguments();
+        let options = ["--model", "-m"].map(String::from);
+        let args = [
+            "-mgpt-first",
+            "-xm",
+            "gpt-saved",
+            "-c",
+            "model=\"gpt-config\"",
+        ]
+        .map(String::from);
+        assert!(matches!(
+            grammar.choice_value(&args, &options, Some("model")),
+            Some(ChoiceValue::Option(value)) if value == "gpt-saved"
+        ));
+        let config = ["-c", "model=\"gpt-config\""].map(String::from);
+        assert!(matches!(
+            grammar.choice_value(&config, &options, Some("model")),
+            Some(ChoiceValue::Override(value)) if value == "\"gpt-config\""
+        ));
+    }
+
+    /// A configuration override is refused where its key is one Facade Framework sets, the parent
+    /// of one or below one - in either option and either spelling, its key quoted or not; another
+    /// key is the person's.
+    #[test]
+    fn a_configuration_override_of_a_key_facade_sets_is_refused() {
+        assert_eq!(refused("codex", &["-c", r#"model="gpt-5""#]), ["0:model"]);
+        assert_eq!(
+            refused("codex", &["--config=model_reasoning_effort=high"]),
+            ["0:model_reasoning_effort"]
+        );
+        assert_eq!(
+            refused("codex", &["-csandbox_mode=read-only"]),
+            ["0:sandbox_mode"]
+        );
+        assert_eq!(
+            refused(
+                "codex",
+                &["-c", r#"projects."/repo".trust_level="trusted""#]
+            ),
+            [r#"0:projects."/repo".trust_level"#]
+        );
+        assert_eq!(
+            refused("codex", &["-c", "mcp_servers={}"]),
+            ["0:mcp_servers"]
+        );
+        assert_eq!(
+            refused("codex", &["-c", r#"mcp_servers."facade".command="x""#]),
+            [r#"0:mcp_servers."facade".command"#]
+        );
+        let theirs = [
+            "-c",
+            r#"model_provider="qwen""#,
+            "-c",
+            r#"mcp_servers.other.command="x""#,
+            "--config",
+            r#"model_providers.qwen.base_url="https://example.com""#,
+        ];
+        assert!(refused("codex", &theirs).is_empty());
+    }
+
+    /// An argument that is no option's value is a task, a file or a folder to the CLI, refused -
+    /// the end of the options, Facade Framework's to place, and every one after it too; an option
+    /// Facade Framework does not know takes the next argument as its value, and a list option
+    /// every one up to the next option.
+    #[test]
+    fn an_argument_that_is_no_option_s_value_is_refused() {
+        assert_eq!(refused("codex", &["fix the bug"]), ["0:positional"]);
+        assert!(refused("codex", &["--a-later-option", "resume"]).is_empty());
+        assert_eq!(refused("codex", &["--search", "resume"]), ["1:positional"]);
+        assert_eq!(
+            refused("codex", &["--profile", "resume", "more"]),
+            ["2:positional"]
+        );
+        assert_eq!(
+            refused("codex", &["-", "--", "--search", "x"]),
+            ["0:positional", "1:--", "2:positional", "3:positional"]
+        );
+        assert!(refused("codex", &["--image", "a.png", "b.png"]).is_empty());
+    }
+
+    /// A refused argument is said by its place and option or key, never a value that may be a secret.
+    #[test]
+    fn a_refused_argument_is_said_by_its_place_never_its_value() {
+        let grammar = cli("codex").profile().arguments();
+        let args = ["-c", "model=\"sk-secret\"", "sk-positional"].map(String::from);
+        let indexed = grammar.problems_at(&args, "clis.codex.args");
+        assert_eq!(
+            indexed.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert_eq!(
+            grammar.problems(&args, "clis.codex.args"),
+            [
+                "clis.codex.args[0] sets model, which Facade Framework manages. Remove this argument",
+                "clis.codex.args[2] is not an option. Facade Framework supplies the task and \
+                 working folder; args accepts only options and their values"
+            ]
+        );
+    }
+
+    /// The CLI takes a model and an effort in its own spelling (SET-12).
+    #[test]
+    fn a_model_and_an_effort_go_in_the_cli_s_own_spelling() {
+        assert_eq!(
+            choice_args("codex", Some("gpt-5"), Some(r#"hi"gh"#)),
+            [
+                "--model",
+                "gpt-5",
+                "-c",
+                r#"model_reasoning_effort="hi\"gh""#
+            ]
+        );
+    }
+
+    /// A start's own words choose a model or an effort in any spelling the CLI reads, but never
+    /// inside another option's value or after the end of the options (SET-12).
+    #[test]
+    fn a_start_s_own_words_choose_a_model_or_an_effort_in_the_cli_s_spelling() {
+        assert_eq!(chosen("codex", &["-m", "gpt-b"]), (true, false));
+        assert_eq!(chosen("codex", &["--model=gpt-b"]), (true, false));
+        assert_eq!(chosen("codex", &["-mgpt-b"]), (true, false));
+        assert_eq!(chosen("codex", &["-xm", "gpt-b"]), (true, false));
+        assert_eq!(chosen("codex", &["-c", r#"model="gpt-b""#]), (true, false));
+        assert_eq!(
+            chosen("codex", &["-cmodel_reasoning_effort=high"]),
+            (false, true)
+        );
+        assert_eq!(
+            chosen(
+                "codex",
+                &["--config=model_reasoning_effort=high", "--search"]
+            ),
+            (false, true)
+        );
+        assert_eq!(
+            chosen("codex", &["-c", r#"model_provider="qwen""#]),
+            (false, false)
+        );
+        assert_eq!(
+            chosen("codex", &["-i", "a.png", "b.png", "-m", "x"]),
+            (true, false)
+        );
+    }
+
+    /// What a launch added to its CLI's environment comes out again, and what the person set
+    /// stays. This launch adds nothing.
+    #[test]
+    fn what_a_launch_added_to_the_environment_comes_out_again() {
+        assert!(!adds_to_environment("codex", &[("PATH", "/bin")]));
+    }
+
+    /// A person's start or resume with YOLO adds the rule's work arguments and settings.
+    #[test]
+    fn person_yolo_adds_the_work_arguments_and_settings() {
+        yolo_adds(
+            "codex",
+            &["--dangerously-bypass-approvals-and-sandbox"],
+            None,
+        );
+    }
+
+    /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,
+    /// and the subcommand that starts or resumes the CLI.
+    #[test]
+    fn launch_notes_show_the_values_and_keys_the_rule_names() {
+        assert_eq!(
+            noted_values("codex", true, true),
+            [
+                "Selected the resume subcommand.",
+                "Set hooks with -c.",
+                "Set check_for_update_on_startup with -c.",
+                "Set projects with -c.",
+                "Set notice.model_migrations with -c."
+            ]
+        );
+    }
+
+    /// START-64: a resume leaves out of the saved words the session they chose, as an earlier
+    /// version saved them, and names the recorded session once, with the rule's resume arguments.
+    #[test]
+    fn a_resume_leaves_out_the_session_the_saved_words_chose() {
+        resumes_the_recorded_session(
+            "codex",
+            &["-m", "gpt-5", "resume", ID],
+            "resume",
+            &["-m", "gpt-5"],
+        );
+    }
+
+    /// The launch notes say what gives the run the tools and reports its session.
+    #[test]
+    fn the_notes_describe_the_launch() {
+        for launch in describes(
+            "codex",
+            "--no-daemon",
+            None,
+            &[
+                "Added --no-daemon.",
+                "SessionStart",
+                "Configured the facade MCP server",
+            ],
+        ) {
+            assert_eq!(launch.tools, facade_server());
+        }
+    }
+
+    #[test]
+    fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_words() {
+        let launch = start(
+            rule("codex"),
+            &words(&["--model", "gpt-6", "fix it"]),
+            None,
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        );
+        let launched = CommandLine {
+            command: words(&["codex", "--no-daemon", "--model", "gpt-6", "fix it"]),
+            env: RunVariables::default(),
+            files: Vec::new(),
+            entries: ProjectEntries::default(),
+            captures: false,
+            new_session: None,
+            tools: GivenTools::NotInjected,
+            uses_run_credential: false,
+            scoped_effort: false,
+            notes: vec!["Added --no-daemon.".into()],
+            warnings: Vec::new(),
+        };
+        assert!(launch == launched, "{:?}", launch.command);
+    }
+
+    #[test]
+    fn a_resume_names_the_session_first_and_keeps_no_words_of_the_earlier_start() {
+        let session = "86da4482-2bae-4a45-b193-a5664c19826a";
+        let launch = resume(
+            rule("codex"),
+            session,
+            &[],
+            Some(&report()),
+            None,
+            &BTreeMap::new(),
+            PERSON,
+        )
+        .unwrap();
+        assert_eq!(
+            &launch.command[..4],
+            words(&["codex", "resume", session, "--no-daemon"]).as_slice()
+        );
+        assert_eq!(
+            (
+                launch.command[4].as_str(),
+                launch.command.len(),
+                launch.captures
+            ),
+            ("-c", 6, true)
+        );
+    }
+
+    /// What Codex's `facade` server is, as its layers stack: the run's tools, else why not.
+    fn codex_tools(cwd: &Path, given: &[&str], home: &Path) -> GivenTools {
+        launch_in(cwd, "codex", given, &[("HOME", home.to_str().unwrap())]).tools
+    }
+
+    /// Codex stacks the selected profile's file over its configuration. A profile whose `facade`
+    /// server runs another program leaves the run without Facade Framework's tools and names the
+    /// profile; without that profile the run is given them.
+    #[test]
+    fn codex_withholds_the_tools_beside_a_facade_server_of_the_selected_profile() {
+        let root = scratch("codexprofile");
+        let (home, cwd) = (root.join("home"), root.join("project"));
+        std::fs::create_dir_all(&cwd).unwrap();
+        write(
+            home.join(".codex/config.toml"),
+            "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
+        );
+        let profile = home.join(".codex").join("work.config.toml");
+        write(
+            profile.clone(),
+            "[mcp_servers.facade]\ncommand = \"mine\"\n",
+        );
+        let refusal = format!(
+            "{} defines a facade server that does not belong to Facade Framework. The configuration was \
+             left unchanged. Facade Framework tools are unavailable for this run",
+            profile.display()
+        );
+        for given in [&["--profile", "work"][..], &["-p", "work"]] {
+            assert_eq!(
+                codex_tools(&cwd, given, &home),
+                GivenTools::NotGiven(refusal.clone()),
+                "{given:?}"
+            );
+        }
+        assert_eq!(codex_tools(&cwd, &[], &home), facade_server());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Codex reads a trusted project's `.codex/config.toml` files, from the Git checkout's root down
+    /// to the folder it starts in, over its own configuration. A `facade` server there that runs
+    /// another program leaves the run without the tools and names the file; an untrusted project's
+    /// files are not read.
+    #[test]
+    fn codex_withholds_the_tools_beside_a_facade_server_of_a_trusted_project() {
+        let root = scratch("codextrusted");
+        let (home, repository) = (root.join("home"), root.join("repository"));
+        let cwd = repository.join("app");
+        std::fs::create_dir_all(&cwd).unwrap();
+        write(repository.join(".git/HEAD"), "ref: refs/heads/main\n");
+        let project = repository.join(".codex").join("config.toml");
+        write(
+            project.clone(),
+            "[mcp_servers.facade]\ncommand = \"mine\"\n",
+        );
+        let trust = |level: &str| {
+            let key = json!(repository.to_string_lossy());
+            let text = format!("[projects.{key}]\ntrust_level = \"{level}\"\n");
+            write(home.join(".codex/config.toml"), &text);
+        };
+        trust("trusted");
+        assert_eq!(
+            codex_tools(&cwd, &[], &home),
+            GivenTools::NotGiven(format!(
+                "{} defines a facade server that does not belong to Facade Framework. The configuration \
+                 was left unchanged. Facade Framework tools are unavailable for this run",
+                project.display()
+            ))
+        );
+        trust("untrusted");
+        assert_eq!(codex_tools(&cwd, &[], &home), facade_server());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A conflicting `facade` server of the person's own, in any configuration the CLI reads,
+    /// leaves the run without Facade Framework's tools, says why, and stays as it is. One that
+    /// runs `facade-mcp` is Facade Framework's own.
+    #[test]
+    fn a_facade_server_of_the_person_s_own_withholds_tools_only_where_it_conflicts() {
+        let own = OwnServer::new("codex");
+        own.write_home(
+            ".codex/config.toml",
+            "model = \"m\"\n\n[mcp_servers.facade]\ncommand = \"mine\"\n",
+        );
+        own.refused(&[], "config.toml");
+        own.write_home(
+            ".codex/config.toml",
+            "[mcp_servers.facade]\ncommand = \"/usr/local/bin/facade-mcp\"\n",
+        );
+        own.given(&[]);
+    }
+}

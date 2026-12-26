@@ -11,21 +11,23 @@ pub(super) mod input_gate;
 mod plain_box;
 mod posting;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::reading::Reading;
 use facade_base::api_v1::daemon::InputStep;
-use facade_base::key_input::{Key, MAX_INPUT_BYTES, MAX_KEYS, PASTE_END, PASTE_START};
+use facade_base::key_input::{Key, MAX_INPUT_BYTES, MAX_KEYS};
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::terminal::{key_down_records, key_down_records_len};
+use facade_base::system::{SYSTEM, System};
 use facade_base::{
     model::agent::WaitKind,
     model::message::{DeliveryFailure, TextWritten},
     model::terminal::first_control,
 };
-use facade_rules::input_box::Shape;
-use facade_rules::{ConsoleTyping, PasteRule, Rule};
-use facade_screen::ScreenView;
+use facade_kernel::catalog::Cli;
+use facade_kernel::input_box::Shape;
+use facade_kernel::reading::Frame;
+use facade_kernel::typing::{self, ConsoleTyping, Modes, TypedInput, console_time};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -40,13 +42,6 @@ const KNOWN_KEYS: &str = "Supported keys: Enter (Return), Escape (Esc), Tab, Shi
                           Delete, Up, Down, Left, Right (ArrowUp, ArrowDown, ArrowLeft, \
                           ArrowRight), Home, End, PageUp, PageDown, Space, Ctrl+A to Ctrl+Z, or \
                           one non-control Unicode character. Key names are case-insensitive";
-
-/// Terminal modes and compose controls sampled by the actor.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Modes {
-    pub(crate) bracketed_paste: bool,
-    pub(crate) application_cursor_keys: bool,
-}
 
 /// Calls can proceed while the actor holds automatic input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -359,7 +354,7 @@ pub(crate) struct MessageTyping {
 struct Retracted {
     at: Instant,
     /// The frame before the write, kept only if the symbol landed beside text.
-    beside_text: Option<ScreenView>,
+    beside_text: Option<Arc<Frame>>,
 }
 
 impl MessageTyping {
@@ -396,13 +391,10 @@ impl MessageTyping {
     /// Maximum bytes for the text and its paste brackets, as the `console` takes them where the
     /// CLI reads console input records, and the one-byte submission key.
     pub(crate) fn most_bytes(&self, console: Option<ConsoleTyping>) -> usize {
-        let space = match (
-            !self.prompt && needs_paste_space(&self.text),
-            key_records(console),
-        ) {
-            (false, _) => 0,
-            (true, false) => 1,
-            (true, true) => key_down_records_len(" "),
+        let space = if !self.prompt && needs_paste_space(&self.text) {
+            typing::most_bytes_in_paste(console, " ")
+        } else {
+            0
         };
         Self::bytes_for(&self.text, console) + space
     }
@@ -410,7 +402,9 @@ impl MessageTyping {
     /// The input to reserve for a message or a start prompt while it waits.
     pub(super) fn bytes_for(text: &str, console: Option<ConsoleTyping>) -> usize {
         let (head, body) = posting::split(text);
-        paste_size(head, console) + paste_size(body, console) + Key::Enter.most_bytes()
+        typing::most_bytes(console, TypedInput::Symbol(head))
+            + typing::most_bytes(console, TypedInput::Body(body))
+            + typing::most_bytes(console, TypedInput::Submit)
     }
 }
 
@@ -560,11 +554,11 @@ impl Batch {
     /// TERM-17).
     fn held(&self, console: Option<ConsoleTyping>) -> usize {
         let (_, body) = posting::split(&self.text);
-        let submit = Key::Enter.most_bytes();
+        let submit = typing::most_bytes(console, TypedInput::Submit);
         match self.phase {
             DeliveryPhase::Draft if self.posting.body_sent => submit,
             DeliveryPhase::Draft if self.posting.taken_back.is_none() => {
-                paste_size(body, console) + submit
+                typing::most_bytes(console, TypedInput::Body(body)) + submit
             }
             // A symbol taken back goes again, with the rest (MSG-33).
             DeliveryPhase::AwaitingPaste | DeliveryPhase::Draft => {
@@ -578,7 +572,7 @@ impl Batch {
 /// Serial input state. The actor calls it exclusively; it never writes a PTY or takes a lock.
 pub(crate) struct Typist {
     /// MSG-33. The complete frame the last read of the CLI's output ended in.
-    view: Option<ScreenView>,
+    view: Option<Arc<Frame>>,
     /// How many complete frames the typist read, and how many of them changed the rows it
     /// watches: a delivery's writes are compared with what was read after them.
     frames: u64,
@@ -590,7 +584,7 @@ pub(crate) struct Typist {
     seen: posting::Seen,
     pub(super) native_working: bool,
     deliveries: DeliveryHandle,
-    rule: Option<&'static Rule>,
+    cli: Option<&'static Cli>,
     /// How the CLI takes typing where it reads console input records.
     console: Option<ConsoleTyping>,
     /// How the typist writes for the CLI: as `console` says, else with its paste as key-down
@@ -670,7 +664,7 @@ fn settle_noting(
 impl Typist {
     /// Uses the supplied delivery handle; later message operations may synchronously persist data.
     pub(crate) fn new(
-        rule: Option<&'static Rule>,
+        cli: Option<&'static Cli>,
         console: Option<ConsoleTyping>,
         deliveries: DeliveryHandle,
     ) -> Typist {
@@ -683,10 +677,11 @@ impl Typist {
             seen: posting::Seen::default(),
             native_working: false,
             deliveries,
-            rule,
+            cli,
             console,
-            typing: console.or_else(|| rule.and_then(facade_rules::key_records_typing)),
-            drops_final_breaks: rule.is_some_and(facade_rules::drops_final_breaks),
+            typing: console.or_else(|| typing::key_records(cli?, SYSTEM == System::Windows)),
+            drops_final_breaks: cli
+                .is_some_and(|cli| typing::drops_final_breaks(cli, SYSTEM == System::Windows)),
             calls: VecDeque::new(),
             current: None,
             inbox: VecDeque::new(),
@@ -712,7 +707,7 @@ impl Typist {
 
     /// The name of the CLI whose input this typist types into, where it has a rule.
     pub(crate) fn cli(&self) -> Option<&'static str> {
-        self.rule.map(|rule| rule.cli.as_str())
+        self.cli.map(Cli::name)
     }
 
     /// Establishes the offset of the actor's one startup stroke at its system handoff.
@@ -930,9 +925,9 @@ impl Typist {
         }
         released
     }
-    /// Reads the rule supplied at construction; no I/O or locks.
-    pub(crate) fn paste_rule(&self) -> Option<&'static PasteRule> {
-        self.rule.map(|rule| &rule.paste)
+    /// Reads the CLI supplied at construction; no I/O or locks.
+    pub(crate) fn paste_rule(&self) -> Option<&'static typing::Typing> {
+        self.cli.map(typing::rule)
     }
     /// How the typist writes for the CLI, which sizes the input it holds.
     pub(crate) fn typing(&self) -> Option<ConsoleTyping> {
@@ -1137,14 +1132,17 @@ impl Typist {
         result
     }
 
-    /// MSG-37. The marker that closes a paste, written as the paste was: as key-down records where
-    /// the typist writes them, such as for Oh My Pi on Windows, else as it is.
+    /// MSG-37. Encode the closing marker as key-down records only when the whole paste uses them.
+    /// Otherwise, send the marker as bytes.
     pub(super) fn paste_closer(&self) -> Vec<u8> {
-        if key_records(self.typing) {
-            key_down_records("\x1b[201~")
-        } else {
-            PASTE_END.to_vec()
-        }
+        self.encoded(TypedInput::PasteEnd, Modes::default())
+    }
+
+    /// The bytes of one write of a message, as the CLI takes typing.
+    fn encoded(&self, input: TypedInput<'_>, modes: Modes) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        typing::encode(self.typing, input, modes, &mut bytes);
+        bytes
     }
 
     fn stalled(
@@ -1440,8 +1438,7 @@ impl Typist {
     }
 
     fn send_submission(&mut self, batch: Batch) -> Step {
-        let mut write = Vec::new();
-        Key::Enter.write(false, &mut write);
+        let write = self.encoded(TypedInput::Submit, Modes::default());
         self.batch = Some(batch);
         crate::gate_for_test("message-enter");
         Step::delivery(write, DeliveryWrite::Submit, None)
@@ -1469,41 +1466,6 @@ fn without_final_breaks(text: &str) -> &str {
     }
 }
 
-/// How much longer a CLI that reads console input records takes to read `text` a key at a time:
-/// its wait for each UTF-16 code unit.
-fn console_time(console: Option<ConsoleTyping>, text: &str) -> Duration {
-    console.map_or(Duration::ZERO, |console| {
-        console.per_char * text.encode_utf16().count() as u32
-    })
-}
-
-/// Whether characters above U+FFFF go as key-down records.
-fn records_above_bmp(console: Option<ConsoleTyping>) -> bool {
-    console.is_some_and(|console| console.records_above_bmp)
-}
-
-/// Whether the whole paste goes as key-down records (MSG-33).
-fn key_records(console: Option<ConsoleTyping>) -> bool {
-    console.is_some_and(|console| console.key_records)
-}
-
-/// The characters of a paste of `text` without a console line break key: between the brackets
-/// each line break as one return, and without them the text as it is.
-fn paste_characters(text: &str, bracketed: bool) -> String {
-    if !bracketed {
-        return text.to_owned();
-    }
-    let mut characters = String::from("\x1b[200~");
-    for (index, line) in text.replace("\r\n", "\n").split(['\n', '\r']).enumerate() {
-        if index > 0 {
-            characters.push('\r');
-        }
-        characters.push_str(line);
-    }
-    characters.push_str("\x1b[201~");
-    characters
-}
-
 #[derive(Debug)]
 enum Stroke {
     Paste(String),
@@ -1511,155 +1473,46 @@ enum Stroke {
 }
 
 impl Stroke {
+    fn input(&self) -> TypedInput<'_> {
+        match self {
+            Self::Paste(text) => TypedInput::Paste(text),
+            Self::Key(key) => TypedInput::Key(*key),
+        }
+    }
+
     /// Its bytes, as the `console` takes them where the CLI reads console input records.
     fn write(&self, modes: Modes, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
-        match self {
-            Self::Key(Key::Character(c)) => {
-                write_text(
-                    c.encode_utf8(&mut [0; 4]),
-                    records_above_bmp(console),
-                    bytes,
-                );
-            }
-            Self::Key(key) => key.write(modes.application_cursor_keys, bytes),
-            Self::Paste(text) => write_paste(text, modes.bracketed_paste, console, bytes),
-        }
+        typing::encode(console, self.input(), modes, bytes);
     }
 
     /// The most bytes [`Stroke::write`] writes in either terminal mode for the `console`.
     fn most_bytes(&self, console: Option<ConsoleTyping>) -> usize {
-        match self {
-            Self::Paste(text) => paste_size(text, console),
-            Self::Key(Key::Character(c)) => {
-                text_size(c.encode_utf8(&mut [0; 4]), records_above_bmp(console))
-            }
-            Self::Key(key) => key.most_bytes(),
-        }
+        typing::most_bytes(console, self.input())
     }
 
-    fn delay(&self, rule: Option<&PasteRule>, console: Option<ConsoleTyping>) -> Duration {
+    fn delay(&self, rule: Option<&typing::Typing>, console: Option<ConsoleTyping>) -> Duration {
         match self {
             Self::Key(Key::Escape) => ESCAPE_DELAY,
             Self::Key(_) => Duration::ZERO,
             Self::Paste(text) => {
                 PASTE_DELAY
-                    + rule.map_or(Duration::ZERO, |r| facade_rules::settle_time(r, text))
+                    + rule.map_or(Duration::ZERO, |r| typing::settle_time(r, text))
                     + console_time(console, text)
             }
         }
     }
 }
 
-/// A paste of `text`, between the paste brackets when `bracketed`. Its line breaks go
-/// as the `console`'s line break key where it has one. Otherwise they go as returns between the
-/// brackets, and as they are without brackets. The console's burst end key follows the text.
-/// Where the `console` types key records, every character of the paste, brackets and line breaks
-/// too, goes as a key-down record (MSG-33).
-fn write_paste(text: &str, bracketed: bool, console: Option<ConsoleTyping>, bytes: &mut Vec<u8>) {
-    write_paste_text(text, bracketed, console, bytes);
-    if let Some(key) = console.and_then(|console| console.burst_end_key) {
-        key.write_press(bytes);
-    }
-}
-
-fn write_paste_text(
-    text: &str,
-    bracketed: bool,
-    console: Option<ConsoleTyping>,
-    bytes: &mut Vec<u8>,
-) {
-    if key_records(console) {
-        bytes.extend(key_down_records(&paste_characters(text, bracketed)));
-        return;
-    }
-    let records = records_above_bmp(console);
-    let line_break = console.and_then(|console| console.line_break);
-    if !bracketed && line_break.is_none() {
-        write_text(text, records, bytes);
-        return;
-    }
-    if bracketed {
-        bytes.extend(PASTE_START);
-    }
-    for (index, line) in text.replace("\r\n", "\n").split(['\n', '\r']).enumerate() {
-        if index > 0 {
-            match line_break {
-                Some(key) => key.write_press(bytes),
-                None => bytes.push(b'\r'),
-            }
-        }
-        write_text(line, records, bytes);
-    }
-    if bracketed {
-        bytes.extend(PASTE_END);
-    }
-}
-
-/// The most bytes [`write_paste`] writes for `text`, with the paste brackets or without, as the
-/// `console` takes it.
-fn paste_size(text: &str, console: Option<ConsoleTyping>) -> usize {
-    if key_records(console) {
-        return key_down_records_len(&paste_characters(text, true)).max(key_down_records_len(text));
-    }
-    let brackets = PASTE_START.len() + PASTE_END.len();
-    let burst_end = console
-        .and_then(|console| console.burst_end_key)
-        .map_or(0, |key| key.press_len());
-    let size = brackets + burst_end + text_size(text, records_above_bmp(console));
-    let Some(key) = console.and_then(|console| console.line_break) else {
-        // A line break goes as it is, or as one return between the brackets.
-        return size;
-    };
-    // Each line break, a return, a line feed or the two together, goes as a press of the key.
-    let ends = text
-        .bytes()
-        .filter(|byte| matches!(byte, b'\r' | b'\n'))
-        .count();
-    let breaks = ends - text.matches("\r\n").count();
-    size - ends + breaks * key.press_len()
-}
-
-/// How many bytes [`write_text`] writes for `text`.
-fn text_size(text: &str, records: bool) -> usize {
-    if !records {
-        return text.len();
-    }
-    text.chars()
-        .map(|c| match c.len_utf8() {
-            4 => key_down_records_len(c.encode_utf8(&mut [0; 4])),
-            len => len,
-        })
-        .sum()
-}
-
-/// `text` as typed: with `records`, each character above U+FFFF as key-down records, which a
-/// Windows console takes whole, and the rest as it is.
-fn write_text(text: &str, records: bool, bytes: &mut Vec<u8>) {
-    if !records {
-        bytes.extend(text.as_bytes());
-        return;
-    }
-    for c in text.chars() {
-        let mut utf8 = [0; 4];
-        let c = c.encode_utf8(&mut utf8);
-        if c.len() == 4 {
-            bytes.extend(key_down_records(c));
-        } else {
-            bytes.extend(c.as_bytes());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use facade_base::key_input::NAMED_KEYS;
+    use facade_base::key_input::{NAMED_KEYS, PASTE_END, PASTE_START};
     use facade_base::model::message::{DeliveredVia, DeliveryStatus};
     use facade_base::model::terminal::InputState;
-    use facade_rules::input_box::new_symbol;
+    use facade_base::terminal::key_down_records;
+    use facade_kernel::input_box::new_symbol;
 
     use super::*;
     use crate::messages::Messages;
-    use std::sync::Arc;
 
     fn test_messages() -> Arc<Messages> {
         crate::messages::tests::messages().0
@@ -1710,7 +1563,7 @@ mod tests {
 
     /// A 120×12 screen that shows `rows`, with the cursor where `‸` stands, else after the last
     /// character.
-    fn view_of(rows: &str) -> ScreenView {
+    fn view_of(rows: &str) -> Arc<Frame> {
         let mut screen = facade_screen::Screen::new(120, 12, 0);
         let lines: Vec<&str> = rows.split('\n').collect();
         screen.feed(lines.join("\r\n").replace('‸', "").as_bytes());
@@ -1718,7 +1571,7 @@ mod tests {
             let before = &line[..line.find('‸').expect("the cursor")];
             screen.feed(format!("\x1b[{};1H{before}", row + 1).as_bytes());
         }
-        screen.view()
+        Arc::new(screen.view().into())
     }
 
     /// A CLI's screen around its input box, which shows `text` with the cursor after it.
@@ -1812,58 +1665,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn keys_go_as_a_terminal_sends_them_in_the_cli_s_cursor_mode() {
-        let sent = |name: &str, application: bool| {
-            let mut out = Vec::new();
-            Key::named(name).unwrap().write(application, &mut out);
-            out
-        };
-        assert_eq!(sent("Up", false), b"\x1b[A");
-        assert_eq!(sent("Up", true), b"\x1bOA");
-        assert_eq!(sent("Home", true), b"\x1bOH");
-        assert_eq!(sent("End", false), b"\x1b[F");
-        assert_eq!(
-            sent("PageUp", true),
-            b"\x1b[5~",
-            "only cursor keys, Home, and End change"
-        );
-        assert_eq!(sent("Ctrl+C", false), [3]);
-        assert_eq!(sent("Shift+Tab", false), b"\x1b[Z");
-        assert_eq!(sent("界", false), "界".as_bytes());
-        for name in NAMED_KEYS.into_iter().chain(ALIASES) {
-            assert_eq!(
-                sent(name, false).len(),
-                sent(name, true).len(),
-                "{name} counts the same in both modes"
-            );
-        }
-    }
-
-    #[test]
-    fn a_paste_is_bracketed_with_carriage_returns_only_when_the_cli_asked_for_bracketed_paste() {
-        let pasted = |bracketed: bool| {
-            let mut out = Vec::new();
-            write_paste("one\ntwo\r\nthree\rfour\tend", bracketed, None, &mut out);
-            out
-        };
-        assert_eq!(
-            pasted(true),
-            b"\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~"
-        );
-        assert_eq!(pasted(false), b"one\ntwo\r\nthree\rfour\tend");
-        let (typing, _) = Typing::text("one\ntwo\r\n".into(), true, Sender::person()).unwrap();
-        let mut out = Vec::new();
-        typing
-            .strokes
-            .iter()
-            .for_each(|stroke| stroke.write(ANY, None, &mut out));
-        assert!(
-            out.len() <= typing.most_bytes(None),
-            "the most bytes cover what is written"
-        );
-    }
-
     /// A CLI that reads console input records, whose Enter submits and which puts a line break in
     /// its input for Shift+Enter.
     const CONSOLE: ConsoleTyping = ConsoleTyping {
@@ -1878,7 +1679,7 @@ mod tests {
         let post = test_messages();
         let now = Instant::now();
         let mut typist = Typist::new(
-            Some(facade_rules::find("claude").unwrap().unwrap()),
+            crate::catalog::cli(Some("claude")),
             Some(CONSOLE),
             post.delivery_handle(),
         );
@@ -1907,47 +1708,8 @@ mod tests {
     /// Shift+Enter pressed: going down, then up.
     const SHIFT_ENTER: &[u8] = b"\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_";
 
-    #[test]
-    fn a_line_break_of_a_paste_goes_as_the_console_s_line_break_key_and_never_as_a_return() {
-        let text = "📨 Message m1 from s01 (a2@desk)\none\r\ntwo\rthree\n\nfour";
-        let lines = [
-            [
-                key_down_records("📨"),
-                b" Message m1 from s01 (a2@desk)".to_vec(),
-            ]
-            .concat(),
-            b"one".to_vec(),
-            b"two".to_vec(),
-            b"three".to_vec(),
-            Vec::new(),
-            b"four".to_vec(),
-        ];
-        for bracketed in [true, false] {
-            let mut out = Vec::new();
-            write_paste(text, bracketed, Some(CONSOLE), &mut out);
-            let mut expected = lines.join(SHIFT_ENTER);
-            if bracketed {
-                expected = [PASTE_START, &expected, PASTE_END].concat();
-            }
-            assert_eq!(out, expected, "bracketed: {bracketed}");
-            assert!(!out.contains(&b'\r') && !out.contains(&b'\n'));
-        }
-        // A CLI without the key has its line breaks as before.
-        let without = ConsoleTyping {
-            line_break: None,
-            ..CONSOLE
-        };
-        for (bracketed, expected) in [
-            (true, &b"\x1b[200~one\rtwo\x1b[201~"[..]),
-            (false, b"one\r\ntwo"),
-        ] {
-            let mut out = Vec::new();
-            write_paste("one\r\ntwo", bracketed, Some(without), &mut out);
-            assert_eq!(out, expected, "bracketed: {bracketed}");
-        }
-    }
     /// Grok Build 1.0.97 on Windows: console input records, Alt+Enter for a line break (its footer
-    /// reads "Alt+Enter:newline"), as `framework/rules/grok.json` names it.
+    /// reads "Alt+Enter:newline"), as `framework/crates/drivers/src/grok/grok.json` names it.
     const GROK_CONSOLE: ConsoleTyping = ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
@@ -1959,86 +1721,6 @@ mod tests {
     const ALT_ENTER: &[u8] = b"\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_";
     /// The Windows L50 message m41 to a51, which Grok Build split at its line breaks.
     const GROK_WINDOWS_M41: &str = "📨 Message m41 from command line · no reply address: answer in your terminal\nperf-busy-50-40\ncount from 1 to 300, one number per line, no tools";
-
-    /// MSG-33: a console rule's burst end key goes once, pressed, after the whole text and
-    /// its paste brackets, so the CLI ends its paste burst before Enter.
-    #[test]
-    fn the_burst_end_key_follows_the_text_as_one_press() {
-        let console = ConsoleTyping {
-            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
-            ..CONSOLE
-        };
-        let right = b"\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_";
-        for bracketed in [true, false] {
-            let mut out = Vec::new();
-            write_paste("one\ntwo", bracketed, Some(console), &mut out);
-            assert!(
-                out.ends_with(right),
-                "{bracketed}: {:?}",
-                String::from_utf8_lossy(&out)
-            );
-            let mut without = Vec::new();
-            write_paste("one\ntwo", bracketed, Some(CONSOLE), &mut without);
-            assert_eq!(out[..out.len() - right.len()], without[..], "{bracketed}");
-        }
-    }
-
-    /// The bytes a paste is counted are never fewer than it writes, with the paste brackets or
-    /// without, for a CLI that reads console input records or not: line breaks alone, of each
-    /// kind and together, blank lines, characters above U+FFFF alone and among the rest. Where a
-    /// key breaks the lines, the count is what a bracketed paste writes.
-    #[test]
-    fn a_paste_is_counted_as_its_bytes_in_the_terminal_at_most() {
-        let records_only = ConsoleTyping {
-            line_break: None,
-            ..CONSOLE
-        };
-        let key_only = ConsoleTyping {
-            records_above_bmp: false,
-            ..CONSOLE
-        };
-        let burst_end = ConsoleTyping {
-            burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
-            ..CONSOLE
-        };
-        let keys =
-            facade_rules::key_records_typing_on(facade_rules::find("omp").unwrap().unwrap(), true);
-        let texts = [
-            String::new(),
-            "plain".into(),
-            "\n".repeat(1000),
-            "\r\n".repeat(1000),
-            "\r".repeat(1000),
-            "\n\r\n\r\r\n\n\n\r\r".repeat(100),
-            "😀".repeat(1000),
-            "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n".repeat(100),
-        ];
-        for text in &texts {
-            for console in [
-                None,
-                Some(CONSOLE),
-                Some(records_only),
-                Some(key_only),
-                Some(burst_end),
-                keys,
-            ] {
-                let counted = paste_size(text, console);
-                for bracketed in [true, false] {
-                    let mut out = Vec::new();
-                    write_paste(text, bracketed, console, &mut out);
-                    assert!(
-                        out.len() <= counted,
-                        "{} > {counted}: {console:?}, bracketed: {bracketed}, {:?}",
-                        out.len(),
-                        &text[..text.len().min(20)]
-                    );
-                    if bracketed && console.is_some_and(|console| console.line_break.is_some()) {
-                        assert_eq!(out.len(), counted, "{console:?}");
-                    }
-                }
-            }
-        }
-    }
 
     /// A call, a sequence and a message are counted as the CLI's terminal takes them: for Codex
     /// on Windows, 30,000 lines of a text of 60,012 bytes as written take 1,110,012 bytes.
@@ -2080,8 +1762,8 @@ mod tests {
         let (message, _) = message(&post, &text[..2_000], Instant::now());
         let mut out = Vec::new();
         let (first, rest) = posting::split(&message.text);
-        write_paste_text(first, true, Some(CONSOLE), &mut out);
-        write_paste(rest, true, Some(CONSOLE), &mut out);
+        typing::encode(Some(CONSOLE), TypedInput::Symbol(first), ANY, &mut out);
+        typing::encode(Some(CONSOLE), TypedInput::Body(rest), ANY, &mut out);
         assert_eq!(
             message.most_bytes(Some(CONSOLE)),
             out.len() + Key::Enter.most_bytes()
@@ -2488,7 +2170,7 @@ mod tests {
     /// A typist for the CLI of rule `cli`, which settles its messages in `post`.
     fn typist_for(cli: &str, post: &Arc<Messages>) -> Typist {
         Typist::new(
-            Some(facade_rules::find(cli).unwrap().unwrap()),
+            Some(crate::catalog::cli(Some(cli)).unwrap()),
             None,
             post.delivery_handle(),
         )
@@ -2852,10 +2534,7 @@ mod tests {
     fn msg_33_omp_gets_its_message_as_key_records_on_windows() {
         let post = test_messages();
         let mut typist = typist_for("omp", &post);
-        typist.set_typing(facade_rules::key_records_typing_on(
-            typist.rule.unwrap(),
-            true,
-        ));
+        typist.set_typing(typing::key_records(typist.cli.unwrap(), true));
         let mut terminal = Terminal {
             reading: input(InputState::Usable),
             ..Terminal::default()
@@ -2883,18 +2562,18 @@ mod tests {
         );
     }
 
-    /// MSG-33: on Windows only Oh My Pi's rule asks for key records, and only for its paste. Every
-    /// other built-in CLI writes the same bytes as before, and every CLI's keys go as before. Oh My
-    /// Pi's records carry the characters of the paste it got before, which the console host gives
-    /// it where it is not in win32-input-mode.
+    /// MSG-33: on Windows a CLI whose rule asks for key records gets them for its paste alone, and
+    /// they carry the characters of the plain paste, which the console host gives it where it is not
+    /// in win32-input-mode. Any other CLI's paste, and every CLI's keys, stay as they are.
     #[test]
-    fn msg_33_on_windows_only_omp_pastes_key_records() {
+    fn msg_33_on_windows_key_records_change_only_the_paste_of_a_cli_that_asks_for_them() {
+        let mut asked = 0;
         let text = "📨 Message m35 from command line · no reply address: answer in your \
                     terminal\nperf-busy-25-11\r\ncount from 1 to 3, no tools ";
-        for rule in facade_rules::rules().unwrap() {
-            let cli = rule.cli.as_str();
-            let console = facade_rules::console_typing_on(rule, true);
-            let typing = console.or_else(|| facade_rules::key_records_typing_on(rule, true));
+        for program in crate::catalog::catalog().clis() {
+            let cli = program.name();
+            let console = typing::console(program, true);
+            let typing = console.or_else(|| typing::key_records(program, true));
             let bytes = |typing: Option<ConsoleTyping>| {
                 let mut paste = Vec::new();
                 Stroke::Paste(text.into()).write(ANY, typing, &mut paste);
@@ -2914,13 +2593,17 @@ mod tests {
                 (paste, keys)
             };
             let (before, now) = (bytes(console), bytes(typing));
-            assert_eq!(before.0 != now.0, cli == "omp", "{cli}");
             assert_eq!(now.1, before.1, "{cli}");
-            if cli == "omp" {
-                assert_eq!(characters_of_records(&now.0), before.0);
-                assert!(before.0.starts_with(b"\x1b[200~\xf0\x9f\x93\xa8"));
+            if typing::key_records(program, true).is_none() {
+                assert_eq!(now.0, before.0, "{cli}");
+                continue;
             }
+            asked += 1;
+            assert_ne!(now.0, before.0, "{cli}");
+            assert_eq!(characters_of_records(&now.0), before.0, "{cli}");
+            assert!(before.0.starts_with(b"\x1b[200~\xf0\x9f\x93\xa8"), "{cli}");
         }
+        assert!(asked > 0, "no CLI asks for key records");
     }
     const LETTER: &str = "📨 Message m1\nhello";
     const SYMBOL: &[u8] = "\x1b[200~📨\x1b[201~".as_bytes();
@@ -2942,7 +2625,7 @@ mod tests {
             let post = test_messages();
             let start = Instant::now();
             let mut typist = Typist::new(
-                facade_rules::find(cli).unwrap(),
+                crate::catalog::cli(Some(cli)),
                 console,
                 post.delivery_handle(),
             );
@@ -2962,12 +2645,11 @@ mod tests {
         /// Like [`Send::new`], but `windows` selects the typing rules for `cli` independently of
         /// the host running the test.
         fn on(cli: &str, windows: bool, text: &str) -> Self {
-            let rule = facade_rules::find(cli).unwrap().unwrap();
-            let console = facade_rules::console_typing_on(rule, windows);
+            let rule = crate::catalog::cli(Some(cli)).unwrap();
+            let console = typing::console(rule, windows);
             let mut send = Self::new(cli, console, text);
-            send.typist.typing =
-                console.or_else(|| facade_rules::key_records_typing_on(rule, windows));
-            send.typist.drops_final_breaks = facade_rules::drops_final_breaks_on(rule, windows);
+            send.typist.typing = console.or_else(|| typing::key_records(rule, windows));
+            send.typist.drops_final_breaks = typing::drops_final_breaks(rule, windows);
             send
         }
         fn time(&self, ms: u64) -> Instant {
@@ -3050,9 +2732,8 @@ mod tests {
                 for (bracketed_paste, windows) in
                     [(false, false), (false, true), (true, false), (true, true)]
                 {
-                    let rule = facade_rules::find(cli).unwrap().unwrap();
                     let mut s = Send::new(cli, None, "📨 Message header\nline one\nline two");
-                    let typing = facade_rules::key_records_typing_on(rule, windows);
+                    let typing = typing::key_records(s.typist.cli.unwrap(), windows);
                     s.typist.typing = typing;
                     s.typist.inbox[0].prompt = prompt;
                     let modes = Modes {
@@ -3120,7 +2801,7 @@ mod tests {
         };
         let encoded = |text: &str, typing: Option<ConsoleTyping>| {
             let mut bytes = Vec::new();
-            write_paste(text, true, typing, &mut bytes);
+            typing::encode(typing, TypedInput::Body(text), ANY, &mut bytes);
             bytes
         };
         assert_eq!(

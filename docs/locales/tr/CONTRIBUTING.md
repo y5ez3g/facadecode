@@ -45,6 +45,7 @@ Rust'ı [rustup](https://rustup.rs) ile kurun. `framework/` içinde `rustup tool
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows'ta, PowerShell'de: scripts\test-all.ps1
 ```

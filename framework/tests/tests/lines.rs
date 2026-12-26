@@ -142,7 +142,8 @@ fn server_line(mut command: Command) -> (Vec<Value>, Output) {
 fn facade_mcp_serves_a_line_with_words_this_build_does_not_know() {
     let home = TestHome::new("serverlines");
     let agent = home.start_fake("w1");
-    let run = facade_rules::run_folder(&home.path.join("framework/runs"), &agent.id).unwrap();
+    let run =
+        facade_kernel::session::run_folder(&home.path.join("framework/runs"), &agent.id).unwrap();
     let config: Value =
         facade_scenarios::serde_json::from_slice(&std::fs::read(run.join("mcp.json")).unwrap())
             .unwrap();

@@ -763,7 +763,10 @@ fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
 /// Pass the shell's environment to the daemon for local launches.
 fn environment() -> BTreeMap<String, String> {
     let (mut variables, left_out) = crate::launch_environment();
-    facade_rules::restore_config_environment(&mut variables);
+    facade_kernel::environment::leave_runs(
+        facade_kernel::catalog::Catalog::installed(),
+        &mut variables,
+    );
     if !left_out.is_empty() {
         crate::attach::write_console_warning(format_args!(
             "Warning: Skipped environment variables that are not valid UTF-8: {}",

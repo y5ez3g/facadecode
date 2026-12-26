@@ -1,0 +1,30 @@
+[package]
+name = "facade-drivers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The rule and driver of each CLI: how it starts, reports and resumes its session, and shows its state and dialogs."
+
+[features]
+# Measurement builds: performance records, and the `fake` rule as in debug builds.
+perf = ["facade-base/perf"]
+
+[dependencies]
+facade-base.workspace = true
+facade-screen.workspace = true
+facade-kernel.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde-saphyr = { version = "=2.2.0", default-features = false, features = ["deserialize"] }
+sha2.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+toml.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+facade-base = { workspace = true, features = ["test-support"] }
+unicode-width.workspace = true

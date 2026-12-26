@@ -1,0 +1,275 @@
+//! Claude Code.
+
+mod launch;
+mod session;
+
+use facade_kernel::catalog::{Profile, Program, Registration};
+use facade_kernel::project::Project;
+use facade_kernel::reading::{Pattern, Reading};
+use facade_screen::ReportedState;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Driver {
+    /// The words of a `working` report sent while only background work runs.
+    report_background: Pattern,
+    /// The transcript record that holds the title the person gave a session. If the driver finds no
+    /// title in the transcript text it reads, it looks for one in a JSON file in the session
+    /// folder. The file takes its name from the record's `type`.
+    custom_title: Record,
+}
+
+/// A kind of record in a session's transcript.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    /// The record's `type`.
+    kind: String,
+    /// The field that holds the record's text.
+    field: String,
+}
+
+pub(super) const REGISTRATION: Registration =
+    Registration::new::<Driver>("claude", include_str!("claude.json"));
+
+// Claude Code is started as its program is found.
+impl Program for Driver {}
+
+// A run of Claude Code writes nothing into the person's projects or configuration.
+impl Project for Driver {}
+
+// Claude Code reports `working` while work it left in the background outlives its turn, and names
+// that work in the report's words. Such a report means that the turn has ended.
+impl Reading for Driver {
+    fn rewrite_report(
+        &self,
+        _: &Profile,
+        state: ReportedState,
+        text: Option<&str>,
+    ) -> ReportedState {
+        let in_background = text.is_some_and(|words| self.report_background.is_match(words));
+        if state == ReportedState::Working && in_background {
+            ReportedState::Idle
+        } else {
+            state
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::model::agent::WaitKind;
+    use facade_kernel::input_box::{Landing, Shape, new_symbol, plain_landing};
+    use facade_kernel::reading::{self, Frame, read_wait, rewrite_report, startup};
+    use facade_screen::ReportedState::{Blocked, Idle, Working};
+    use facade_screen::Screen;
+
+    use crate::launches::cli;
+    use crate::recorded::{self, view_of};
+    use crate::screens::{find, reach};
+
+    #[test]
+    fn a_working_report_of_work_in_the_background_means_idle() {
+        let claude = crate::catalog().get("claude").unwrap().unwrap();
+        for (state, words, meant) in [
+            (Working, Some("2 tasks still running"), Idle),
+            (Working, Some("Still working"), Working),
+            (Working, Some("2 tasks still running in parallel"), Working),
+            (Working, None, Working),
+            (Blocked, Some("2 tasks still running"), Blocked),
+        ] {
+            assert_eq!(rewrite_report(claude, state, words), meant, "{words:?}");
+        }
+    }
+
+    // Claude Code's dialogs and questions on its screens.
+
+    /// MSG-59. Claude Code 2.1.332 without a login ends the row under its input's frame with a notice, or
+    /// the row over the frame where the footer has no room, as recorded in a trial. A quote of the
+    /// notice in the conversation or the draft is no wait, and without an input the notice counts on
+    /// any row.
+    #[test]
+    fn msg_59_its_sign_in_notice_counts_beside_the_input_and_a_quote_does_not() {
+        let notice = "Not logged in · run /login";
+        let rule = "─".repeat(120);
+        let mode = "  ⏵⏵ auto mode on (shift+tab to cycle)";
+        let right = format!("{notice:>118}");
+        let quote = format!("⏺ The CLI says: {notice}");
+        let second = format!("  {notice}");
+        // The rows over the frame, the draft with its cursor, and the rows under the frame.
+        let read = |over: &[&str], draft: &[&str], under: &str| {
+            let mut screen = Screen::new(120, 30, 0);
+            let draft = draft.join("\r\n");
+            let (over, frame) = (over.join("\r\n"), format!("{rule}\r\n❯\u{a0}{draft}"));
+            screen.feed(format!("{over}\r\n{frame}\x1b7\r\n{rule}\r\n{under}\x1b8").as_bytes());
+            read_wait(find("claude"), &screen.view().into())
+        };
+        let auth = Some(WaitKind::Auth);
+        let footer = format!(
+            "{mode} · ← for agents{notice:>60}\r\n{:>119}",
+            "○ low · /effort"
+        );
+        assert_eq!(read(&["", ""], &[""], &footer), auth, "under the frame");
+        assert_eq!(read(&["", &right], &[""], mode), auth, "over the frame");
+        assert_eq!(read(&[&quote, "", &right], &["a", "  b"], mode), auth);
+        for over in [&[&quote[..], ""][..], &[notice, "", "✻ Baked for 1s", ""]] {
+            assert_eq!(read(over, &[""], mode), None, "{over:?}");
+        }
+        for draft in [
+            &[notice][..],
+            &["what is this?", &second],
+            &["", &second, "  b"],
+        ] {
+            assert_eq!(read(&["", ""], draft, mode), None, "{draft:?}");
+        }
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(format!("{notice}{}", "\r\nrow".repeat(20)).as_bytes());
+        assert_eq!(read_wait(find("claude"), &screen.view().into()), auth);
+    }
+
+    /// START-13. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
+    /// 2.1.339 breaks `Quick safety check: Is this a project you created` after `project`. The rule
+    /// still finds the question, its trusting answer and that answer's selection, so a start with YOLO
+    /// on can answer it. The sentence's first line counts cut after any of its words from `Is` on. A
+    /// line that goes on with other words, or has these words further in, is not the question, and no
+    /// recorded screen shows the question without its trusting answer.
+    #[test]
+    fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
+        let cli = find("claude");
+        let question = startup(cli).trust.as_ref().unwrap();
+        let patterns = [&question.shown, &question.answer, &question.selected];
+        let mut wrong = Vec::new();
+
+        let mut screen = Screen::new(40, 20, 0);
+        screen.feed(include_bytes!(
+            "../../tests/cases/claude/input/claude-2.1.339-trust-40.vt"
+        ));
+        let rows = |screen: &Screen| -> Vec<String> {
+            (screen.view().rows.iter())
+                .map(|row| {
+                    let text: String = row.iter().map(|cell| cell.text()).collect();
+                    text.trim_end().to_owned()
+                })
+                .collect()
+        };
+        let at = (rows(&screen).iter())
+            .position(|row| row.ends_with("No, exit"))
+            .expect("the recorded screen shows both answers");
+        for (name, redraw, selected) in [
+            ("the recorded screen", String::new(), false),
+            (
+                "the recorded screen with the trusting answer selected",
+                format!(
+                    "\x1b[{};1H\x1b[2K   No, exit\x1b[{};1H\x1b[2K \u{276f} Yes, I trust this folder",
+                    at + 1,
+                    at + 2
+                ),
+                true,
+            ),
+        ] {
+            screen.feed(redraw.as_bytes());
+            let found =
+                patterns.map(|pattern| rows(&screen).iter().any(|row| pattern.is_match(row)));
+            let reading = read_wait(cli, &screen.view().into());
+            if found != [true, true, selected] || reading.is_none() {
+                wrong.push(format!(
+                    "{name}: {reading:?}; question, trusting answer, its selection found: {found:?}",
+                ));
+            }
+        }
+
+        let sentence = "Quick safety check: Is this a project you created or one you trust?";
+        for (end, _) in sentence.match_indices(' ').chain([(sentence.len(), "")]) {
+            let line = &sentence[..end];
+            if line.len() >= "Quick safety check: Is".len()
+                && !question.shown.is_match(&format!(" {line}"))
+            {
+                wrong.push(format!("{line:?} is not taken for the question"));
+            }
+        }
+        for line in [
+            " Quick safety check:",
+            " Quick safety check: Is this a sandbox",
+            " Quick safety check: Is this a project from last week",
+            " Quick safety check: Is the build green?",
+            " Note: Quick safety check: Is this a project you created",
+            " Note: Quick safety check: Is this a project",
+        ] {
+            if question.shown.is_match(line) {
+                wrong.push(format!("{line:?} is taken for the question"));
+            }
+        }
+        for screen in recorded::screens("claude", "input", "claude")
+            .into_iter()
+            .chain(recorded::screens("claude", "input", "claude-platforms"))
+        {
+            let found = [&question.shown, &question.answer].map(|pattern| {
+                view_of(&screen).rows.iter().any(|row| {
+                    let text: String = row.iter().map(|cell| cell.text()).collect();
+                    pattern.is_match(text.trim_end())
+                })
+            });
+            if found[0] != found[1] {
+                wrong.push(format!(
+                    "{}: question, trusting answer found: {found:?}",
+                    screen["label"]
+                ));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} wrong:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn msg_59_how_far_from_the_bottom_its_controls_count() {
+        let row = "Enter to confirm · Esc to cancel";
+        assert_eq!(reach("claude", row), 6);
+    }
+
+    /// MSG-34. Claude Code 2.1.332 queues a message sent while it works, and shows `Press up to edit
+    /// queued messages` in the box the message left. The message went, and nothing waits for the person.
+    #[test]
+    fn msg_34_a_queued_message_has_left_the_box() {
+        let text = "📨 Message m2 from s02 (a3@devbox-1)\nstorm-00004-a3: reply with the single word ok \
+                    and nothing else. Use no tools.";
+        let recording = recorded::case("claude", "input/claude-queued-2.1.332.json");
+        let (entries, frames): (Vec<_>, Vec<Frame>) = recorded::replay(&recording)
+            .into_iter()
+            .map(|(entry, view)| (entry, Frame::from(view)))
+            .unzip();
+        let [empty, unsent, queued] = &frames[..] else {
+            panic!("{} screens", frames.len());
+        };
+        // The message's symbol goes in alone, and the box is learned from it.
+        let mut screen = Screen::new(120, 30, 0);
+        screen.feed(entries[0]["output"].as_str().unwrap().as_bytes());
+        screen.feed("📨".as_bytes());
+        let first = Frame::from(screen.view());
+        let spot = new_symbol(empty, &first, "📨").unwrap();
+        assert_eq!(plain_landing(empty, &first, spot, false), Landing::Empty);
+        let shape = Shape::learn(&first, spot.0, spot.1);
+        assert!(!shape.cleared(unsent, text, None));
+        assert!(shape.cleared(queued, text, None));
+        let hint = queued
+            .lines()
+            .iter()
+            .any(|line| line.contains("Press up to edit queued messages"));
+        assert!(hint);
+        for frame in &frames {
+            assert_eq!(read_wait(find("claude"), frame), None);
+        }
+    }
+
+    #[test]
+    fn the_rule_has_its_status_glyph() {
+        let glyph = reading::glyph(cli("claude")).unwrap();
+        assert_eq!(glyph.working, ["◐", "◑"]);
+        assert_eq!(glyph.resting, "✳");
+        assert_eq!(glyph.frame_ms, 960);
+    }
+}

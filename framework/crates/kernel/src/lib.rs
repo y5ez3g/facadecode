@@ -1,7 +1,7 @@
 //! How Facade Framework runs a coding CLI. This crate holds the driver interface that each CLI's
 //! rule implements and the algorithms every CLI shares: finding the program, composing its
 //! command and environment, wiring its tools, reading its sessions, encoding typed input and
-//! reading its screen. It knows no CLI by name; the rules crate supplies the drivers.
+//! reading its screen. It knows no CLI by name; the drivers crate supplies the drivers.
 //!
 //! Each module has its own source file. Its public items form its interface.
 

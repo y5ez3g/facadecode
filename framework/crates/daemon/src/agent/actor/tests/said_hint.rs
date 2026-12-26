@@ -12,7 +12,8 @@ const WORKING_HINT: &[u8] = b"Guide Devin while it works";
 /// person began with `1+1` ended. The working folder and the plan's remaining share are replaced
 /// with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let log: &'static [u8] = include_bytes!("devin-said.log");
+    let log: &'static [u8] =
+        include_bytes!("../../../../../drivers/tests/cases/devin/agent/devin-said.log");
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {
@@ -273,7 +274,7 @@ async fn devin_says_the_person_s_line_before_a_message_s_paste_is_written() {
     assert_eq!(said(&actor), Some(("1+1", "human")));
 }
 
-// Devin 3000.15.14's question about trusting the folder, as its recording in the rules crate's
+// Devin 3000.15.14's question about trusting the folder, as its recording in the drivers crate's
 // `tests/dialogs` shows it, at 80 columns.
 const DEVIN_MENU: &str = "\x1b[2J\x1b[H\x1b[?25l ✱ Do you trust the authors of this directory?\r\n \
                           For security, devin should not be run in directories with untrusted \

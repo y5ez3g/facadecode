@@ -1,0 +1,9 @@
+{
+	"start_page": "█▀▀█ █▀▀█",
+	"recordings": {
+		"agent/opencode-m129.log": { "cols": 120, "rows": 30 },
+		"agent/opencode-m8.log": { "cols": 125, "rows": 30 },
+		"input/opencode-2.1.4-sidebar.log": { "cols": 132, "rows": 67 },
+		"input/opencode-2.1.4-wrapped-message.vt": { "cols": 90, "rows": 30 }
+	}
+}

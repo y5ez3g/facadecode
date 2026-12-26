@@ -162,7 +162,7 @@ The underlying parameters are in
 | The daemon and the keeper | Keeper API v1 negotiates its own version on the keeper socket. The daemon calls `agent.start`, `agent.stop`, `agent.sync` and `daemon.ping`, and the keeper reports exits with `changed`. The associated terminal is a PTY master or, on Windows, handles duplicated into the receiving process and carried in the same line. | [KEEPER](../spec/interfaces/keeper-api.md) |
 | A relay and the daemon | The connection starts with `hello` using `relay:1` and then exchanges MCP lines. The daemon verifies the actor and awaits typed operations in the same process. A planned `closing` confirms receipt of completed inbox reads and terminal inputs before the daemon switches builds. | [The relay](../spec/interfaces/daemon-api.md) |
 | A CLI and its relay | MCP over standard input and output, negotiated by its date-format `protocolVersion`. Facade API v1's MCP entry point supplies the instructions and catalog of eight tools. | [MCP](../spec/interfaces/mcp.md) |
-| A CLI and its hooks | The CLI runs `facade hook <event> …` with its hook input. The hook saves the session the input reports in the run's session file, which the daemon follows, and prints, in the CLI's own format, the instructions the run's start wrote | [facade](facade.md), [rules](rules.md) |
+| A CLI and its hooks | The CLI runs `facade hook <event> …` with its hook input. The hook saves the session the input reports in the run's session file, which the daemon follows, and prints, in the CLI's own format, the instructions the run's start wrote | [facade](facade.md), [drivers](drivers.md) |
 | Two daemons | Daemon API v1 with an authenticated `machine` hello, followed by calls, watches and changes in both directions. A machine session runs over SSH to the installed `facade machine serve` and can forward traffic along a route. The API version determines compatibility. | [Machine sessions](../spec/interfaces/daemon-api.md) |
 | A CLI and the daemon | What the CLI draws in its terminal, and its own reports of what it does, the Program Status Protocol (OSC 7501) | [States](../spec/interfaces/daemon-api.md) |
 
@@ -215,14 +215,13 @@ framework
 │   ├── reading       screen frames, CLI state and waits
 │   ├── input_box     tracking the input box and its contents across frames
 │   └── typing        terminal input encoding for keys, pastes and messages
-├── rules      what Facade Framework knows of each CLI: rule files
-│   ├── command_line  program, arguments, model, effort, YOLO
-│   ├── compose       the launch command of a start or resume, in order
-│   ├── dialogs       read_wait checks visible questions and controls
-│   ├── input_box     finds the message box and reads what it holds
-│   ├── state         what the screen says of the agent's state
-│   ├── sessions      session files and the CLIs' session variables
-│   └── wiring        tools, hooks and plugins installed for a run
+├── drivers    rule files and drivers for built-in CLIs
+│   ├── src/<cli>         one CLI's rule file and driver
+│   │   ├── <cli>.json    the CLI's rule file
+│   │   ├── mod.rs        REGISTRATION, Driver and the Program, Project and Reading implementations
+│   │   ├── launch.rs     configuration and cleanup for one run
+│   │   └── session.rs    overrides of Session methods, if needed
+│   └── tests/cases/<cli> recorded screens and terminal output
 ├── keeper     starts and supervises CLIs, retains their native terminals
 │   └── runtime     shared request admission, launch arguments and timing
 ├── relay      facade-mcp
@@ -262,7 +261,7 @@ framework
 
 #### Shared native session hooks
 
-Grok Build's shared session hook keeps CLI-specific recognition in Rules and uses Base's existing
+Grok Build's shared session hook keeps CLI-specific recognition in its driver and uses Base's existing
 process identity and parent-chain readers. The Shell reads the active run's committed PID and birth
 through the Daemon library, then writes only the existing private session file after attribution.
 The Daemon remains the sole database writer and follows that file through its normal session path.
@@ -280,17 +279,22 @@ Project preparation holds MCP and hook files separately, with the same per-file 
 3. **ARCH-3** **Every piece of data has one owner.** Fields are private. Store owns SQL, migrations and transactions
    on one connection. Each daemon part uses its table handle; the daemon layer decides when to publish a committed
    result. Every file and folder in the home has one owner. [Storage](daemon.md#storage-format-and-migrations)
-4. **ARCH-4** **Rust visibility defines the available interface.** A parent declares its children privately and
-   exposes only the required items at the narrowest visibility. Review checks which modules use crate-visible items
-   against the parent's approved dependencies.
+4. **ARCH-4** **Rust visibility defines the available interface.** A parent declares its children privately.
+   It exposes only the items its siblings need and uses the narrowest visibility that allows access. The base and
+   kernel crates are exceptions. Other crates use their public modules directly. In the base crate, `lib.rs`
+   declares some modules public and re-exports selected modules and other items from private modules. Other crates
+   can refer to either kind of public module as `facade_base::<module>`. In the kernel crate, `lib.rs` declares all
+   its modules public and re-exports nothing. Other crates use each item's module path, as in
+   `facade_kernel::reading::read_wait`. Reviewers check that each use of a crate-visible item follows the parent's
+   approved dependencies.
 5. **ARCH-5** **Locks.** Only the daemon nests locks, in the order [daemon](daemon.md) gives: its layer's
    first, a part's after. The keeper and the relay take no locks. The keeper has one thread. The relay has one
    steady thread on macOS and Linux and two on Windows, its loop and standard-input reader. A temporary worker
    runs startup and wakes the loop when it completes.
 6. **ARCH-6** **One place for each kind of knowledge.** Base's platform, Keeper and Relay own OS-specific process,
    terminal and transport behavior. Shell's [repair-command formatter](../../../framework/crates/facade/src/errors.rs) (`repair_command`)
-   selects the quoting syntax displayed to the person. Rules owns CLI-specific behavior; Base holds the texts a model
-   reads. Records gives agent numbers, and messages gives message numbers.
+   selects the quoting syntax displayed to the person. The kernel owns what every CLI shares and names no CLI; Drivers
+   owns what each CLI does in its own way, in its rule file and driver; Base holds the texts a model reads. Records gives agent numbers, and messages gives message numbers.
 7. **ARCH-7** **Errors.** An island's interface returns the protocol's error, `ErrorBody` with a `Reason`, where a
    client will see it.
 8. **ARCH-8** **Machine boundaries.** Agents and messages are known by their machine ID and number, never by a
@@ -373,9 +377,9 @@ The daemon's layer calls its islands in a fixed order so state can be recovered 
 | ARCH-1 | WHEN an operation has effects in two sibling islands, THE parent island MUST order them and give each child only a narrow handle, channel sender or closure. | `framework/crates/daemon/src/lib.rs` `Daemon`; `framework/crates/daemon/src/store/mod.rs` `Store::find_start` | none | implemented |
 | ARCH-2 | WHEN a child island reports to its parent, THE child MUST use a return value, a channel its parent gave it, a trait its parent implements or closures its parent gave it. | `framework/crates/daemon/src/runs/mod.rs` `RunEvent`; `framework/crates/daemon/src/server/mod.rs` `Service` | none | implemented |
 | ARCH-3 | THE store MUST own all SQL, migrations and transactions on one connection, AND every file and folder in the home MUST have one owner island. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | none | implemented |
-| ARCH-4 | THE parent island MUST declare its children privately and expose only the items its siblings need, at the narrowest visibility. | each crate's `lib.rs` and `mod.rs` | none | implemented |
+| ARCH-4 | WHERE the parent island is neither base nor the kernel, THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` MUST declare its modules public and MUST NOT re-export any items. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. | each crate's `lib.rs` and `mod.rs`; `framework/crates/base/src/lib.rs`; `framework/crates/kernel/src/lib.rs` | none | implemented |
 | ARCH-5 | WHERE locks nest, THE daemon MUST take its layer's lock before a part's; THE keeper and THE relay MUST NOT take locks. | [daemon](daemon.md#invariants); `framework/crates/keeper/src/keeper.rs` `Keeper::turn`; `framework/crates/relay/src/relay.rs` `run` | none | implemented |
-| ARCH-6 | THE platform module of base, the keeper and the relay MUST own OS-specific behavior, AND rules MUST own CLI-specific behavior. | `framework/crates/base/src/platform/`; `framework/crates/rules/src/lib.rs` `find`; `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
+| ARCH-6 | THE platform module of base, the keeper and the relay MUST own OS-specific behavior, AND drivers MUST own CLI-specific behavior, AND the kernel MUST hold what every CLI shares without naming a CLI. | `framework/crates/base/src/platform/`; `framework/crates/drivers/src/lib.rs` `catalog`; `framework/crates/kernel/src/catalog.rs` `Catalog::get`; `framework/crates/facade/src/errors.rs` `repair_command` | `framework/crates/drivers/tests/adapter_boundary.rs` `arch_6_shared_code_leaves_cli_choices_to_the_drivers`, `arch_6_the_kernel_and_the_daemon_name_no_cli_and_no_option_of_one`, `arch_6_only_the_kernel_and_the_drivers_read_a_cli_s_json`; `framework/crates/drivers/tests/schema_fields.rs` `arch_6_the_schema_has_no_field_for_one_cli_alone` | implemented |
 | ARCH-7 | WHEN an island's interface fails where a client will see it, THE island MUST return the protocol's `ErrorBody` with a `Reason`. | `framework/crates/base/src/protocol/api_v1/frame.rs` `ErrorBody` | none | implemented |
 | ARCH-8 | THE daemon MUST identify agents and messages by machine ID and number, never by a process ID or a local path. | `framework/crates/base/src/protocol/address/` `selector`; `framework/crates/base/src/model/` | none | implemented |
 | ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in` | `framework/tests/tests/prompts.rs` `start_agent_s_prompt_goes_first_without_a_success_notice`; `framework/tests/tests/reliability.rs` `a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart` | implemented |
@@ -401,14 +405,19 @@ The dependency column lists direct Facade Framework crate dependencies. Run the 
 | [`facade-base`](base.md) | Shared model, API contracts, paths, settings, text assets and native primitives | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | None | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
 | [`facade-screen`](screen.md) | Terminal state, scrollback, terminal replies and redraws | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | None | `-p facade-screen --lib` |
 | [`facade-kernel`](kernel.md) | How every CLI is started, given tools and read: the [driver interface](../../../framework/crates/kernel/src/catalog.rs) that each CLI's driver implements, the catalog of built-in CLIs, the `clis` entries of `facade.json`, launch composition, tools, sessions and hooks, the [Frame](../../../framework/crates/kernel/src/reading.rs) of a screen and its readings, and typing. It knows no CLI by name. | [`Catalog`, `Cli`, `Registration` and `Driver`](../../../framework/crates/kernel/src/catalog.rs) | `facade-base`, `facade-screen` | `-p facade-kernel --lib`, [`-p facade-kernel --lib the_schema`](../../../framework/crates/kernel/src/catalog.rs) |
-| [`facade-rules`](rules.md) | CLI rule files, launch composition, dialogs, message boxes, state, sessions, hooks and plugins. A new CLI needs no input box description. | [`entries`, `start_managed_launch_command`, `read_wait`, `input_box::Shape`, `read_state` and `hook`](../../../framework/crates/rules/src/lib.rs) | `facade-base`, `facade-screen` | [`-p facade-rules --test dialogs`](../../../framework/crates/rules/tests/dialogs.rs), [`-p facade-rules --test input_box`](../../../framework/crates/rules/tests/input_box.rs), `-p facade-rules --test input --test state` |
+| [`facade-drivers`](drivers.md) | Each CLI's rule file, [driver](drivers.md#a-clis-driver) and recordings, in `src/<cli>/` and `tests/cases/<cli>/`. A new CLI is a new folder. | [`catalog`](../../../framework/crates/drivers/src/lib.rs), which `facade` installs as the kernel's catalog | `facade-base`, `facade-screen`, `facade-kernel` | [`-p facade-drivers --test dialogs`](../../../framework/crates/drivers/tests/dialogs.rs), [`-p facade-drivers --test input_box`](../../../framework/crates/drivers/tests/input_box.rs), `-p facade-drivers --test input_variants --test limits --test state` |
 | [`facade-keeper`](keeper.md) | CLI processes, native terminal custody and daemon supervision | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | `facade-base` | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
 | [`facade-relay`](relay.md) | MCP stdio transport, reconnect and replay | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | None | [`-p facade-scenarios --test mcp`](../../../framework/tests/tests/mcp.rs) |
-| [`facade-daemon`](daemon.md) | Agent actors, the SQLite store, messages, working locations, guests, peer sessions and MCP tools | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | `facade-base`, `facade-screen`, `facade-rules` | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
-| [`facade`](facade.md) | Public Shell syntax and output, hooks, interactive Attach, installer and machine command entry points | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | `facade-base`, `facade-screen`, `facade-rules`, `facade-keeper`, `facade-daemon` | [`-p facade-scenarios --test cli --test help`](../../../framework/tests/tests/cli.rs) |
+| [`facade-daemon`](daemon.md) | Agent actors, the SQLite store, messages, working locations, guests, peer sessions and MCP tools | [`run`, `offline_machine_name` and `unsearched_machines`](../../../framework/crates/daemon/src/lib.rs), client and peer operations through the [Daemon API](../spec/interfaces/daemon-api.md) | `facade-base`, `facade-screen`, `facade-kernel`; `facade-drivers` only in its tests | [`-p facade-scenarios --test protocol`](../../../framework/tests/tests/protocol.rs) |
+| [`facade`](facade.md) | Public Shell syntax and output, hooks, interactive Attach, installer and machine command entry points | [`facade` command dispatch](../../../framework/crates/facade/src/main.rs), including `daemon`, `keeper` and `machine serve` | `facade-base`, `facade-screen`, `facade-kernel`, `facade-drivers`, `facade-keeper`, `facade-daemon` | [`-p facade-scenarios --test cli --test help`](../../../framework/tests/tests/cli.rs) |
 
 ### Interfaces inside the crates
 
+- **CLI drivers.** The Drivers catalog selects a CLI's [driver](drivers.md#a-clis-driver).
+  The kernel owns the shared sequence. Each driver owns its program's configuration and stored formats.
+  [Boundary test](../../../framework/crates/drivers/tests/adapter_boundary.rs) (`-p facade-drivers --test
+  adapter_boundary`). It also keeps CLI names, their options and `facade_drivers` out of the kernel's and the daemon's
+  code.
 
 - **Base model and v1.** Shared runtime values live in `facade_base::model`. `api_v1` owns framing, the
   daemon client and separate daemon and Keeper registries and negotiation. [Model source](../../../framework/crates/base/src/model/mod.rs) ·
