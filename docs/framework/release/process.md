@@ -16,7 +16,7 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 1. **REL-1** Each Facade Framework version in development has exactly one release branch, `release/framework-<version>`,
    started from `main`. The TPM opens it as soon as the previous version is merged into `main`. Its first commit sets
    the version wherever it is stated: `framework/Cargo.toml`, `framework/Cargo.lock`, `facadeFrameworkVersion` in
-   `extension/package.json`, and the pages that state the version.
+   `extension/vscode/package.json`, and the pages that state the version.
 2. **REL-2** With the owner's approval, the TPM pushes the release branch. It immediately opens a draft pull request
    into `main` so that CI runs on every push. This is the release pull request.
 3. **REL-3** The release branch is a straight line: no merge commits, no work-in-progress commits, no `fixup!` left.
@@ -178,12 +178,12 @@ run in isolated Facade homes (ENG-21, ENG-23). The safety rules also apply (ENG-
 | REL-15 | AFTER code freeze, THE release branch MUST take only verified review fixes and acceptance fixes. | review | none | implemented |
 | REL-16 | AFTER code freeze, THE four Reviewers MUST review the frozen head AND findings MUST be verified before they are fixed. | [the Release Manager handbook](handbooks/release-manager.md#review) | none | implemented |
 | REL-17 | A record MUST become Verified only when its Verification passes on the release head. Verification of coding CLI behavior MUST use the real CLI with owner approval. | `docs/framework/changes/README.md` | The Framework change register check fails a Ready release pull request with a record in scope that is not Verified. Drafts can collect verification evidence. | implemented |
-| REL-18 | THE Pre-release MUST be prepared only from the release branch head, after review ends, every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
+| REL-18 | THE Pre-release MUST be prepared only from the release branch head, after review ends, every record in scope is Verified, the pull request is green and the owner approved the tag. | `extension/vscode/scripts/release.mjs` | `release.test.mjs` checks prepare against `release/framework-<version>` | implemented |
 | REL-19 | BEFORE the owner accepts, THE release MUST NOT be mirrored or published. | `.github/workflows/extension-release.yml` modes | none | implemented |
 | REL-20 | WHEN a Pre-release is rejected, IT MUST be deleted and tagged again only on the owner's word, AND every attempt MUST be recorded. | process | none | implemented |
 | REL-21 | THE release notes MUST be drafted from the version's records. | [release notes rules](../../process/release.md) | none | implemented |
 | REL-22 | THE owner MUST accept the Pre-release before publish. | process | none | implemented |
-| REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/scripts/release.mjs` | `release.test.mjs` checks publish ancestry and unchanged assets | implemented |
+| REL-23 | Publish MUST run only when the tagged commit is reachable from `main` AND MUST promote the accepted assets unchanged. | `extension/vscode/scripts/release.mjs` | `release.test.mjs` checks publish ancestry and unchanged assets | implemented |
 | REL-24 | AFTER publish, THE Release Manager MUST close the records, record durations and remove finished branches and worktrees. | process | none | implemented |
 | REL-25 | EVERY estimate MUST cite a recorded comparable duration or say that none exists. | [TPM handbook](handbooks/tpm.md#estimates) | none | implemented |
 | REL-26 | THE scope MUST name each role's and item's model and effort, AND sessions MUST be restarted after an account switch. | `changes/<version>.md` | none | implemented |

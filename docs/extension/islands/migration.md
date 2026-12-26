@@ -10,9 +10,9 @@ the stopped sessions through Facade Framework, and logs each stop, resume, start
 released supervisor only in its published protocol and never starts it. It is an island of its own because it has
 its own code, its own record and a peer no other island talks to, and it retires with the last workspace of 0.1.5.
 
-Its files: `extension/src/host/implementation.ts`, `extension/src/host/legacyCutover.ts`,
-`extension/src/host/legacyPins.ts`, `extension/src/host/migration/supervisor.ts`, `extension/src/host/pins.ts` and
-`extension/src/base/ptydRegistry.ts`. What it does for a window is in [window](../spec/window.md),
+Its files: `extension/vscode/src/host/implementation.ts`, `extension/vscode/src/host/legacyCutover.ts`,
+`extension/vscode/src/host/legacyPins.ts`, `extension/vscode/src/host/migration/supervisor.ts`, `extension/vscode/src/host/pins.ts` and
+`extension/vscode/src/base/ptydRegistry.ts`. What it does for a window is in [window](../spec/window.md),
 [WIN-22](../spec/window.md) to [WIN-30](../spec/window.md).
 
 ```mermaid
@@ -178,7 +178,7 @@ Each request waits 2 seconds for its answer, `claim` and `terminate` 8 seconds.
   reads are [DATA-9](../spec/interfaces/storage.md)'s.
 - **Behavior.** [window](../spec/window.md), [WIN-22](../spec/window.md) to [WIN-30](../spec/window.md); Pin restoration
   is [AGENT-31 to AGENT-33](../spec/workspace-agents.md).
-- **Tests.** `npm test` from `extension/`: `host.legacyCutover.test.ts`, `legacySupervisor.test.ts`,
+- **Tests.** `npm test` from `extension/vscode/`: `host.legacyCutover.test.ts`, `legacySupervisor.test.ts`,
   `host.legacyPinRecovery.test.ts`, with fake supervisors. The `cutover-exited`, `cutover-live`, `cutover-uncertain`,
   `cutover-two-windows`, `cutover-prior-owner` and `cutover-separate-workspaces` journeys of `npm run test:integration`
   need the published 0.1.5 pair in `FACADE_IT_RELEASED` and the candidate pair in `FACADE_IT_CURRENT`.

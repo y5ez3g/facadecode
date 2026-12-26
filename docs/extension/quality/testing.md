@@ -20,7 +20,7 @@ flowchart LR
 
 | Layer | What it proves | Where | When it runs |
 | --- | --- | --- | --- |
-| Unit tests | One island's logic at its own interface, with the editor, the clock and the disk stood in for | `extension/src/test/*.test.ts` | `npm test`, after `npm run compile` |
+| Unit tests | One island's logic at its own interface, with the editor, the clock and the disk stood in for | `extension/vscode/src/test/*.test.ts` | `npm test`, after `npm run compile` |
 | Island and layer checks | The island map and the layers of [architecture](../islands/architecture.md) ([ISL-1](../islands/architecture.md) to [ISL-11](../islands/architecture.md)) | `islands.test.ts`, `layers.test.ts` | `npm test` |
 | Translations | Every text in every language, and the words each language keeps ([DEV-18](../islands/engineering.md) to [DEV-20](../islands/engineering.md)) | `l10n.test.ts`, which runs `scripts/l10n.mjs check` | `npm test`; CI runs the check on its own too |
 | The panel in Chromium | The page's real layout, drawing, keys, pointer, focus and motion, in a headless Chrome or Chromium with a throwaway profile | `webview.test.ts` | `npm test`; skipped where no Chrome or Chromium is found |
@@ -80,7 +80,7 @@ What each part checks, and the rules it checks, is in [acceptance](acceptance.md
 
 ### Commands
 
-Run them from `extension/` with Node 24; `npm ci` first in a clean checkout.
+Run them from `extension/vscode/` with Node 24; `npm ci` first in a clean checkout.
 
 ```sh
 npm run compile
@@ -132,7 +132,7 @@ Remote-SSH packages and binds the run to its inputs.
 
 ### Where tests live
 
-| What | Where (`extension/src/test/` unless named) |
+| What | Where (`extension/vscode/src/test/` unless named) |
 | --- | --- |
 | Root | `host.activation.test.ts` (a failed start, the Facade home), `windowsSecurity.test.ts`, `host.frameworkStart.test.ts` |
 | Facade Framework connection | `frameworkConnection.test.ts` |
@@ -146,9 +146,9 @@ Remote-SSH packages and binds the run to its inputs.
 | The whole source | `islands.test.ts`, `layers.test.ts`, `l10n.test.ts` |
 | The runners themselves | `editors.test.ts`, `probeState.test.ts`, `integrationDrivers.test.ts`, `integration/editors.test.ts` |
 | Test helpers | `setup.ts` (the temporary Facade home), `withModules.ts`, `util.ts`, `clock.ts`, `sourceGraph.ts` |
-| Integration suite | `integration/`: `run.ts` and `remote.ts`, the runners; `*.it.ts`, in-editor tests; `*Driver.ts`, drivers beside the extension; `fakeCli.ts`, the fake CLI; `editors.ts`, `probeState.ts`, the isolation |
-| Packaging and release | `extension/scripts/package.test.mjs`, `extension/scripts/release.test.mjs`, `extension/scripts/test-agent-icons.mjs` |
-| Measurement | `extension/scripts/panel-scale.mjs` ([performance](performance.md)) |
+| Integration suite | `integration/`: `run.ts` and `remote.ts`, the runners; `*.it.ts`, in-editor tests; `*Driver.ts`, drivers beside the extension; `extension/test/fakeCli.ts`, the fake CLI; `editors.ts`, `probeState.ts`, the isolation |
+| Packaging and release | `extension/vscode/scripts/package.test.mjs`, `extension/vscode/scripts/release.test.mjs`, `extension/vscode/scripts/test-agent-icons.mjs` |
+| Measurement | `extension/vscode/scripts/panel-scale.mjs` ([performance](performance.md)) |
 | CI policy and catalog | `ci/test_*.py`, `ci/cases.json` |
 
 ### How to add a test

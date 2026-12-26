@@ -155,7 +155,7 @@ what a remote terminal draws. `scripts/test-agent-icons.mjs` opens a tab for eac
 
 ### Running a part
 
-From `extension/`, after `npm run compile` and `npm run bundle`:
+From `extension/vscode/`, after `npm run compile` and `npm run bundle`:
 
 ```sh
 FACADE_IT_ONLY=multi-window VSCODE_EXECUTABLE=/path/to/official/code npm run test:integration

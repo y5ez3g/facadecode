@@ -7,7 +7,7 @@ Facade Code chạy các CLI agent như Claude Code và Codex bên cạnh mã ngu
 | Sản phẩm | Mô tả | Mã nguồn |
 | --- | --- | --- |
 | Facade Framework | Chạy các CLI agent trên các máy tính của bạn, với `facade` dành cho người dùng và script, còn `facade-mcp` dành cho agent và ứng dụng | `framework/`, bằng Rust |
-| Facade Extension | Đưa các agent đó vào VS Code: một bảng điều khiển gồm các agent và terminal của chúng | `extension/`, bằng TypeScript |
+| Facade Extension | Đưa các agent đó vào VS Code: một bảng điều khiển gồm các agent và terminal của chúng | `extension/vscode/`, bằng TypeScript |
 
 Hướng dẫn này cho biết cách báo lỗi hoặc đề xuất ý tưởng, cách build và kiểm thử từng sản phẩm, cũng như cách một thay đổi được đưa vào `main`. Hãy báo cáo lỗ hổng bảo mật một cách riêng tư, như [SECURITY.md](SECURITY.md) hướng dẫn. Các agent lập trình cũng tuân theo [AGENTS.md](../../../AGENTS.md).
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # trên Windows, trong PowerShell: scripts\tes
 Cài đặt Node 24, phiên bản mà `extension/.nvmrc` chỉ định.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # trên Linux: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` lấy các chương trình của Facade Framework từ bản phát hành mà `facadeFrameworkVersion` trong `extension/package.json` chỉ định; khi bạn có thay đổi trong `framework/`, hãy đặt `FACADE_FRAMEWORK_PROGRAMS=source` để build chúng từ chính thư mục đó. Bộ test tích hợp chạy bản VS Code chính thức mà `VSCODE_EXECUTABLE` chỉ định, với hồ sơ riêng và các CLI giả lập. Hãy đặt biến đó trên Linux và Windows; trên macOS, bản cài đặt tiêu chuẩn là mặc định. [Kiểm thử Extension](../../extension/quality/testing.md#commands) có thông tin chi tiết.
+`npm run package` lấy các chương trình của Facade Framework từ bản phát hành mà `facadeFrameworkVersion` trong `extension/vscode/package.json` chỉ định; khi bạn có thay đổi trong `framework/`, hãy đặt `FACADE_FRAMEWORK_PROGRAMS=source` để build chúng từ chính thư mục đó. Bộ test tích hợp chạy bản VS Code chính thức mà `VSCODE_EXECUTABLE` chỉ định, với hồ sơ riêng và các CLI giả lập. Hãy đặt biến đó trên Linux và Windows; trên macOS, bản cài đặt tiêu chuẩn là mặc định. [Kiểm thử Extension](../../extension/quality/testing.md#commands) có thông tin chi tiết.
 
 ### Tài liệu
 

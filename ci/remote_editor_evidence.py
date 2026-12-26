@@ -23,7 +23,7 @@ COMPILED = (
 )
 HARNESS = (
     'ci/check_remote_editor.sh', 'ci/remote_editor_evidence.py', 'ci/fixtures/remote-ssh/Dockerfile',
-    'extension/src/test/integration/remote.ts', 'extension/src/test/integration/frameworkMultiWindowDriver.ts',
+    'extension/vscode/src/test/integration/remote.ts', 'extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts',
 )
 
 
@@ -42,7 +42,7 @@ def capture_inputs(output, scope, editor):
     commit, assets = pinned_assets()
     if {name: hash_file(scope / 'assets' / name) for name in assets} != assets:
         raise AcceptanceError('staged Remote SSH assets do not match the pinned inputs')
-    build = ROOT / 'extension/build'
+    build = ROOT / 'extension/vscode/build'
     return {
         'scope': str(scope), 'source': source_identity(run_identity(None if environ.get('GITHUB_RUN_ID') else scope.name, environ)),
         'guest_id': (output / 'guest.id').read_text().strip(), 'image_id': (output / 'image.id').read_text().strip(),

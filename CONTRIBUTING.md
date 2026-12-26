@@ -7,7 +7,7 @@ windows and machines. We develop two products in the open at
 | Product | What it is | Code |
 | --- | --- | --- |
 | Facade Framework | Runs the agent CLIs across your machines, with `facade` for people and scripts and `facade-mcp` for agents and apps | `framework/`, in Rust |
-| Facade Extension | Brings those agents into VS Code: a panel of agents and their terminals | `extension/`, in TypeScript |
+| Facade Extension | Brings those agents into VS Code: a panel of agents and their terminals | `extension/vscode/`, in TypeScript |
 
 This guide explains how to report bugs, suggest improvements, build and test each product, and submit changes to
 `main`. Follow [the security policy](SECURITY.md) to report vulnerabilities privately. Coding agents also follow
@@ -69,7 +69,7 @@ and the stress test.
 Install Node 24, the version `extension/.nvmrc` names.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -80,7 +80,7 @@ npm run test:integration          # on Linux: xvfb-run -a npm run test:integrati
 ```
 
 `npm run package` takes Facade Framework's programs from the release that `facadeFrameworkVersion` in
-`extension/package.json` names; when your change touches `framework/`, set `FACADE_FRAMEWORK_PROGRAMS=source` to build
+`extension/vscode/package.json` names; when your change touches `framework/`, set `FACADE_FRAMEWORK_PROGRAMS=source` to build
 them from it. The integration suite runs the official VS Code that `VSCODE_EXECUTABLE` names, with its own profile and
 fake CLIs. Set that variable on Linux and Windows; on macOS, the standard installation is the default.
 [Extension testing](docs/extension/quality/testing.md#commands) has the details.

@@ -12,12 +12,12 @@ decides a window's Facade home, for both components (`host/home.ts`). Facade Ext
 
 Its two parts:
 
-- **Window identity**: `extension/src/base/windowIdentity.ts`, `extension/src/host/home.ts`,
-  `extension/src/host/window.ts`, `extension/src/host/windowComponent.ts`, `extension/src/record/ownership.ts`,
-  `extension/src/record/windowIdentity.ts`.
-- **Stale tab cleanup**: `extension/src/host/windowTerminals.ts`, `extension/src/record/windowTerminals.ts`.
+- **Window identity**: `extension/vscode/src/base/windowIdentity.ts`, `extension/vscode/src/host/home.ts`,
+  `extension/vscode/src/host/window.ts`, `extension/vscode/src/host/windowComponent.ts`, `extension/vscode/src/record/ownership.ts`,
+  `extension/vscode/src/record/windowIdentity.ts`.
+- **Stale tab cleanup**: `extension/vscode/src/host/windowTerminals.ts`, `extension/vscode/src/record/windowTerminals.ts`.
 
-The component's package is `extension/window/package.json`; its entry point, `extension/src/host/window.ts`, is bundled
+The component's package is `extension/vscode/window/package.json`; its entry point, `extension/vscode/src/host/window.ts`, is bundled
 alone as `dist/window.js`. What it does for a window is in [window](../spec/window.md): the Facade home
 ([WIN-4](../spec/window.md) to [WIN-9](../spec/window.md)), the identity ([WIN-31](../spec/window.md) to
 [WIN-33](../spec/window.md)) and stale tabs ([WIN-34](../spec/window.md), [WIN-35](../spec/window.md)).
@@ -165,13 +165,13 @@ The files:
 
 ### Change guide
 
-- **Files.** The table in [How it works](#how-it-works); the package is `extension/window/package.json`, and
-  `extension/scripts/build.mjs` checks that the two components name each other in their extension packs and share
+- **Files.** The table in [How it works](#how-it-works); the package is `extension/vscode/window/package.json`, and
+  `extension/vscode/scripts/build.mjs` checks that the two components name each other in their extension packs and share
   one version.
 - **Behavior.** [window](../spec/window.md), [WIN-4](../spec/window.md) to [WIN-9](../spec/window.md) and
   [WIN-31](../spec/window.md) to [WIN-35](../spec/window.md); the pinned-tab procedure that ends in `retire` is
   [TAB-36](../spec/terminals.md).
-- **Tests.** `npm test` from `extension/`: `windowTerminals.test.ts`, `host.windowComponent.test.ts`,
+- **Tests.** `npm test` from `extension/vscode/`: `windowTerminals.test.ts`, `host.windowComponent.test.ts`,
   `record.windowIdentity.test.ts`, `ownership.test.ts`, `host.activation.test.ts`; `npm run test:package` for the
   packaged component.
 - **Compatibility.** The commands cross extension hosts and versions, since a remote window's workspace extension

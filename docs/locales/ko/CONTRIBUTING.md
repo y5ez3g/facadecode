@@ -7,7 +7,7 @@ Facade Code는 Claude Code, Codex 등의 에이전트 CLI를 코드와 함께 �
 | 제품 | 설명 | 코드 |
 | --- | --- | --- |
 | Facade Framework | 여러 머신에서 에이전트 CLI를 실행합니다. 사람과 스크립트용 `facade`, 에이전트와 앱용 `facade-mcp`를 제공합니다 | `framework/`, Rust로 작성 |
-| Facade Extension | 이 에이전트들을 VS Code로 가져옵니다. 에이전트 패널과 각 에이전트의 터미널을 제공합니다 | `extension/`, TypeScript로 작성 |
+| Facade Extension | 이 에이전트들을 VS Code로 가져옵니다. 에이전트 패널과 각 에이전트의 터미널을 제공합니다 | `extension/vscode/`, TypeScript로 작성 |
 
 이 가이드는 버그 신고, 개선 제안, 각 제품의 빌드와 테스트 방법, 그리고 `main`에 변경 사항을 제출하는 과정을 설명합니다. 취약점은 [보안 정책](SECURITY.md)에 따라 비공개로 신고해 주세요. 코딩 에이전트는 [AGENTS.md](../../../AGENTS.md)도 따릅니다.
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # Windows의 PowerShell에서: scripts\test-al
 `extension/.nvmrc`에 지정된 버전인 Node 24를 설치합니다.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # Linux에서: xvfb-run -a npm run test:integration
 ```
 
-`npm run package`는 `extension/package.json`의 `facadeFrameworkVersion`이 지정하는 릴리스에서 Facade Framework의 프로그램을 가져옵니다. 변경 사항에 `framework/`가 포함되면 `FACADE_FRAMEWORK_PROGRAMS=source`를 설정해 소스에서 직접 빌드하세요. 통합 테스트 스위트는 `VSCODE_EXECUTABLE`이 지정하는 공식 VS Code를 자체 프로필과 가짜 CLI로 실행합니다. Linux와 Windows에서는 이 변수를 설정하세요. macOS에서는 표준 설치가 기본값입니다. 자세한 내용은 [Extension 테스트](../../extension/quality/testing.md#commands)에 있습니다.
+`npm run package`는 `extension/vscode/package.json`의 `facadeFrameworkVersion`이 지정하는 릴리스에서 Facade Framework의 프로그램을 가져옵니다. 변경 사항에 `framework/`가 포함되면 `FACADE_FRAMEWORK_PROGRAMS=source`를 설정해 소스에서 직접 빌드하세요. 통합 테스트 스위트는 `VSCODE_EXECUTABLE`이 지정하는 공식 VS Code를 자체 프로필과 가짜 CLI로 실행합니다. Linux와 Windows에서는 이 변수를 설정하세요. macOS에서는 표준 설치가 기본값입니다. 자세한 내용은 [Extension 테스트](../../extension/quality/testing.md#commands)에 있습니다.
 
 ### 문서
 

@@ -42,7 +42,7 @@ Framework's rather than repeat it. How to build, test and package the extension:
 
 | Document | Covers |
 | --- | --- |
-| [Architecture](islands/architecture.md) | The processes, the island map of `extension/islands.json`, the rules between islands |
+| [Architecture](islands/architecture.md) | The processes, the island map of `extension/vscode/islands.json`, the rules between islands |
 | [Engineering](islands/engineering.md) | Public editor APIs, build, packaging and release, localization, checks, isolation, retired rule IDs |
 | [Facade Framework connection](islands/framework-connection.md) | The connection to Facade Framework and its typed calls and watches |
 | [Workspace agents](islands/workspace-agents.md) | The roster and Pins, agent operations, Pin recovery |

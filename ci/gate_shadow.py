@@ -37,10 +37,12 @@ FRAMEWORK_RISK = (
     'framework/crates/*/src/*pty*', 'framework/vendor/*', 'framework/scripts/package*', 'framework/scripts/*ssh*',
 )
 EXTENSION_RISK = (
-    'extension/.nvmrc', 'extension/package*.json', 'extension/scripts/*', 'extension/window/*',
-    'extension/src/ptyd/*', 'extension/src/*windowNetwork*', 'extension/src/*windowIdentity*',
-    'extension/src/*remote*', 'extension/src/*ptyd*', 'extension/src/*paths*',
-    'extension/src/*migration*', 'extension/src/*protocol*',
+    'extension/.nvmrc', 'extension/scripts/*', 'extension/test/*',
+    'extension/vscode/package*.json', 'extension/vscode/tsconfig*.json', 'extension/vscode/scripts/*',
+    'extension/vscode/window/*',
+    'extension/vscode/src/ptyd/*', 'extension/vscode/src/*windowNetwork*', 'extension/vscode/src/*windowIdentity*',
+    'extension/vscode/src/*remote*', 'extension/vscode/src/*ptyd*', 'extension/vscode/src/*paths*',
+    'extension/vscode/src/*migration*', 'extension/vscode/src/*protocol*',
 )
 CANDIDATE_FIELDS = ('repo', 'pull', 'head', 'base', 'merge', 'tree')
 CATALOG_JOB = 'Shadow catalog and policy tests'

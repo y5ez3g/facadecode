@@ -222,7 +222,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.assertNotIn('shadow_replay', workflows[FRAMEWORK])
 
     def test_extension_change_needs_only_its_pilot_and_product_workflow(self):
-        self.prepare('extension/src/extension.ts')
+        self.prepare('extension/vscode/src/extension.ts')
         self.assertEqual(self.plan['route'], 'extension')
         self.assertEqual(set(self.plan['workflows']), {SHADOW, EXTENSION})
         self.assertEqual(self.plan['products'], ('extension',))
@@ -266,13 +266,16 @@ class GateShadowTests(GateFixture, unittest.TestCase):
                 route, products, workflows = select_workflows((path, 'ide/README.md'))
                 self.assertEqual((route, products, set(workflows)),
                                  ('expanded', ('framework', 'extension'), set(REQUIRED)))
-        self.assertEqual(select_workflows(('extension/package.json',)),
-                         ('expanded', ('extension',), (SHADOW, EXTENSION, REMOTE)))
-        self.assertEqual(select_workflows(('extension/src/base/names.ts',)),
+        for path in ('extension/vscode/package.json', 'extension/vscode/tsconfig.fixture.json',
+                     'extension/scripts/framework.mjs', 'extension/test/fakeCli.ts'):
+            with self.subTest(path=path):
+                self.assertEqual(select_workflows((path,)),
+                                 ('expanded', ('extension',), (SHADOW, EXTENSION, REMOTE)))
+        self.assertEqual(select_workflows(('extension/vscode/src/base/names.ts',)),
                          ('framework', ('framework', 'extension'), (SHADOW, FRAMEWORK, EXTENSION)))
 
     def test_generated_protocol_copy_selects_both_products_and_matches_their_workflows(self):
-        self.prepare('extension/src/base/frameworkProtocol.ts')
+        self.prepare('extension/vscode/src/base/frameworkProtocol.ts')
         self.assertEqual(self.plan['route'], 'framework')
         self.assertEqual(self.plan['products'], ('framework', 'extension'))
         self.assertEqual(set(self.plan['workflows']), {SHADOW, FRAMEWORK, EXTENSION})
@@ -294,12 +297,12 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('failure', REMOTE, 'unsupported pull_request trigger')
 
     def test_native_package_route_uses_only_schedulable_required_workflows(self):
-        self.prepare('extension/scripts/package.mjs')
+        self.prepare('extension/vscode/scripts/package.mjs')
         self.assertEqual(self.plan['route'], 'expanded')
         self.assertEqual(set(self.plan['workflows']), {SHADOW, EXTENSION, REMOTE})
         self.assertEqual(self.plan['unsupported_workflows'], {})
         self.evaluate('success')
-        self.assertFalse(matches_workflow_path('extension/package/nested.json', 'extension/package*.json'))
+        self.assertFalse(matches_workflow_path('extension/vscode/package/nested.json', 'extension/vscode/package*.json'))
 
     def test_accepts_the_manual_review_for_the_exact_expanded_evidence(self):
         self.prepare('framework/crates/base/src/protocol/address.rs')
@@ -354,7 +357,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('pending', reason='expanded review is for different native artifacts')
 
     def test_stale_head_merge_tree_plan_and_attempt_cannot_pass(self):
-        self.prepare('extension/src/extension.ts')
+        self.prepare('extension/vscode/src/extension.ts')
         candidate = self.snapshot['candidate']
         for record, field, reason in (
             (candidate['pull']['head'], 'sha', 'head changed'),
@@ -375,7 +378,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('pending', reason='head needs the current main base')
 
     def test_incomplete_or_wrong_workflow_job_and_runner_cannot_pass(self):
-        self.prepare('extension/src/extension.ts')
+        self.prepare('extension/vscode/src/extension.ts')
         workflow = self.snapshot['workflows'][EXTENSION]
         with patch.dict(workflow, {'run': None}), patch.dict(workflow['registration'], {'state': 'disabled_manually'}):
             self.evaluate('failure', EXTENSION, 'disabled_manually')
@@ -394,7 +397,7 @@ class GateShadowTests(GateFixture, unittest.TestCase):
         self.evaluate('pending', EXTENSION, f'missing jobs {job["name"]}')
 
     def test_wrong_receipt_platform_and_implementation_cannot_pass(self):
-        self.prepare('extension/src/extension.ts')
+        self.prepare('extension/vscode/src/extension.ts')
         path = self.receipt('extension')
         receipt = json.loads(path.read_text())
         path.write_text(json.dumps({**receipt, 'platform': 'linux-arm64'}))

@@ -49,9 +49,9 @@ temporary Facade home as [framework/README.md](framework/README.md#try-it-in-a-t
 agent's terminal, first run `unset FACADE_AGENT`, or `Remove-Item Env:FACADE_AGENT` in PowerShell; otherwise `facade`
 acts for that agent.
 
-### Facade Extension, in `extension/`
+### Facade Extension, in `extension/vscode/`
 
-Use Node 24, as `.nvmrc` says.
+Use Node 24, as `../.nvmrc` says.
 
 | Task | Command |
 | --- | --- |
@@ -117,7 +117,8 @@ Facade Framework and Facade Extension specify their behavior as numbered rules, 
 product's documentation README lists its prefixes. A change to behavior cites the IDs of the rules it implements or
 changes in code comments, test names and commit messages. A released ID is never reused.
 `python3 -B ci/check_docs.py`, which `python3 -B -m unittest discover -s ci` also runs, checks that every ID cited in
-`framework/`, `extension/src/`, `extension/scripts/`, `extension/media/` and `ci/` is defined in its product's
+`framework/`, `extension/vscode/src/`, `extension/vscode/scripts/`, `extension/vscode/media/`,
+`extension/scripts/`, `extension/media/`, `extension/test/` and `ci/` is defined in its product's
 documents, and that relative links in the documentation resolve.
 
 To change behavior, amend the owning rule first, then the pages that cite it, then the code; the documents change in

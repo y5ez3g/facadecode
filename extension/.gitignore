@@ -4,6 +4,7 @@ build/
 .vscode-test/
 .DS_Store
 /.vscode/
+/vscode/.vscode/
 
 # Framework programs staged for the packages by scripts/framework.mjs, and the Framework release files it downloads.
 /bin/

@@ -7,7 +7,7 @@ Facade Code ejecuta CLI de agentes como Claude Code y Codex junto a su código y
 | Producto | Qué es | Código |
 | --- | --- | --- |
 | Facade Framework | Ejecuta las CLI de agentes en sus máquinas, con `facade` para personas y scripts, y `facade-mcp` para agentes y aplicaciones | `framework/`, en Rust |
-| Facade Extension | Lleva esos agentes a VS Code: un panel de agentes y sus terminales | `extension/`, en TypeScript |
+| Facade Extension | Lleva esos agentes a VS Code: un panel de agentes y sus terminales | `extension/vscode/`, en TypeScript |
 
 Esta guía explica cómo notificar un error o proponer una idea, cómo compilar y probar cada producto y cómo llega un cambio a `main`. Notifique las vulnerabilidades de seguridad de forma privada, como indica [SECURITY.md](SECURITY.md). Los agentes de programación siguen además [AGENTS.md](../../../AGENTS.md).
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # en Windows, en PowerShell: scripts\test-all.
 Instale Node 24, la versión que indica `extension/.nvmrc`.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # en Linux: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` toma los programas de Facade Framework de la versión que indica `facadeFrameworkVersion` en `extension/package.json`; si su cambio afecta a `framework/`, defina `FACADE_FRAMEWORK_PROGRAMS=source` para compilarlos a partir de esa carpeta. La suite de integración ejecuta el VS Code oficial que indica `VSCODE_EXECUTABLE`, con su propio perfil y CLI ficticias. Defina esa variable en Linux y Windows; en macOS, la instalación estándar es la predeterminada. [Pruebas de Facade Extension](../../extension/quality/testing.md#commands) ofrece los detalles.
+`npm run package` toma los programas de Facade Framework de la versión que indica `facadeFrameworkVersion` en `extension/vscode/package.json`; si su cambio afecta a `framework/`, defina `FACADE_FRAMEWORK_PROGRAMS=source` para compilarlos a partir de esa carpeta. La suite de integración ejecuta el VS Code oficial que indica `VSCODE_EXECUTABLE`, con su propio perfil y CLI ficticias. Defina esa variable en Linux y Windows; en macOS, la instalación estándar es la predeterminada. [Pruebas de Facade Extension](../../extension/quality/testing.md#commands) ofrece los detalles.
 
 ### Documentación
 

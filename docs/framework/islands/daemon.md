@@ -276,9 +276,9 @@ window descriptions in `windows` by logical window ID, memberships in `agent_win
 the older `integration_files` table keyed by `(cli, file)`. The prior workspace import used
 `legacy_machines`. The current code still creates and populates that table during old-format
 migration, including fresh initialization, and has no production reader for it.
-[Workspace file](../../../extension/src/host/framework/workspace.ts) (`openFrameworkWorkspace`) ·
-[Workspace path](../../../extension/src/record/workspace.ts) (`workspaceRecord`) ·
-[Roster v1 reader and invalid format refusal](../../../extension/src/host/framework/workspace.ts) (`readRoster`) ·
+[Workspace file](../../../extension/vscode/src/host/framework/workspace.ts) (`openFrameworkWorkspace`) ·
+[Workspace path](../../../extension/vscode/src/record/workspace.ts) (`workspaceRecord`) ·
+[Roster v1 reader and invalid format refusal](../../../extension/vscode/src/host/framework/workspace.ts) (`readRoster`) ·
 [Window SQL](../../../framework/crates/daemon/src/store/windows.rs) (`add_table`) ·
 [Membership SQL](../../../framework/crates/daemon/src/store/membership.rs) (`add_table`) ·
 [Legacy machine snapshot](../../../framework/crates/daemon/src/store/machines.rs) (`add_tables`) ·

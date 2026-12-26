@@ -7,7 +7,7 @@ Facade Code 可在你編寫程式碼時執行 Claude Code、Codex 等 Agent CLI�
 | 產品 | 簡介 | 程式碼 |
 | --- | --- | --- |
 | Facade Framework | 在你的各台機器上執行 Agent CLI，提供給人與指令碼使用的 `facade`，以及給 Agent 與應用程式使用的 `facade-mcp` | `framework/`，以 Rust 撰寫 |
-| Facade Extension | 將這些 Agent 帶進 VS Code：Agent 面板，以及各 Agent 的終端機 | `extension/`，以 TypeScript 撰寫 |
+| Facade Extension | 將這些 Agent 帶進 VS Code：Agent 面板，以及各 Agent 的終端機 | `extension/vscode/`，以 TypeScript 撰寫 |
 
 本指南說明如何回報 bug、提出改進建議、建置與測試各項產品，以及如何將變更提交至 `main`。請依照[安全性政策](SECURITY.md)私下回報漏洞。程式設計 Agent 另須遵循 [AGENTS.md](../../../AGENTS.md)。
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # 在 Windows 上，於 PowerShell 中：scrip
 安裝 Node 24，也就是 `extension/.nvmrc` 指定的版本。
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # 在 Linux 上：xvfb-run -a npm run test:integration
 ```
 
-`npm run package` 會從 `extension/package.json` 中 `facadeFrameworkVersion` 所指定的發行版本取得 Facade Framework 的程式；若你的變更涉及 `framework/`，請設定 `FACADE_FRAMEWORK_PROGRAMS=source`，以便從中建置這些程式。整合測試套件會執行 `VSCODE_EXECUTABLE` 所指定的官方 VS Code，並使用它自己的設定檔與模擬的 CLI。在 Linux 與 Windows 上請設定這個變數；在 macOS 上，預設使用標準安裝的 VS Code。[Extension 測試](../../extension/quality/testing.md#commands)有詳細說明。
+`npm run package` 會從 `extension/vscode/package.json` 中 `facadeFrameworkVersion` 所指定的發行版本取得 Facade Framework 的程式；若你的變更涉及 `framework/`，請設定 `FACADE_FRAMEWORK_PROGRAMS=source`，以便從中建置這些程式。整合測試套件會執行 `VSCODE_EXECUTABLE` 所指定的官方 VS Code，並使用它自己的設定檔與模擬的 CLI。在 Linux 與 Windows 上請設定這個變數；在 macOS 上，預設使用標準安裝的 VS Code。[Extension 測試](../../extension/quality/testing.md#commands)有詳細說明。
 
 ### 文件
 

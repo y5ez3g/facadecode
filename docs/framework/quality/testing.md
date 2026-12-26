@@ -137,11 +137,11 @@ where every commit must build.
 | `scripts/check-each-commit.sh <base> [<head>]` | Runs `cargo check --workspace --all-targets` for each commit after `<base>` and requires an unchanged `Cargo.lock`. Uses a temporary worktree. |
 | `scripts/ssh-check.sh [<destination>]` | On Linux, over real ssh to this machine and with the test CLI: a login starts an agent and detaches, another login drops while attached, a new login finds both agents running with their screens and types into one, and once they stop, both services exit. Needs a key login without a prompt. Exits 1 when a step fails |
 
-From `extension/`, run `node --test scripts/release.test.mjs` with Node 24 to verify the release branch head and
+From `extension/vscode/`, run `node --test scripts/release.test.mjs` with Node 24 to verify the release branch head and
 `main` ancestry checks (REL-18 and REL-23) through the release tool, using disposable Git and release fixtures.
 
 The `Framework checks` workflow runs on changes to `framework/` and to the generated
-`extension/src/base/frameworkProtocol.ts` copy. It runs Clippy and the tests on macOS, Linux and Windows,
+`extension/vscode/src/base/frameworkProtocol.ts` copy. It runs Clippy and the tests on macOS, Linux and Windows,
 each on arm64 and x64, using `test-all.sh` on macOS and Linux and `test-all.ps1` on Windows.
 The Linux x64 runner also runs `cargo fmt --check`, `ssh-check.sh` and `check-each-commit.sh`.
 

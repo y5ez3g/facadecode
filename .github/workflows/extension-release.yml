@@ -61,14 +61,14 @@ jobs:
           product=${TAG%%/*}
           git fetch --quiet --depth=2 --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
           source=$(git rev-parse "refs/tags/$TAG^{commit}")
-          build=$(node extension/scripts/release.mjs build-needed --tag "$TAG" --mode "$MODE")
+          build=$(node extension/vscode/scripts/release.mjs build-needed --tag "$TAG" --mode "$MODE")
           if [[ "$MODE" != prepare && "$build" == true ]]; then
             echo "::error::Prepare the complete candidate for $TAG before running $MODE."
             exit 1
           fi
           # The owner writes the notes on the Pre-release; publishing never fills or changes them.
           if [[ "$MODE" == publish ]]; then
-            node extension/scripts/release.mjs check-notes --tag "$TAG"
+            node extension/vscode/scripts/release.mjs check-notes --tag "$TAG"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "product=$product" >> "$GITHUB_OUTPUT"
@@ -132,7 +132,7 @@ jobs:
       contents: write
     defaults:
       run:
-        working-directory: extension
+        working-directory: extension/vscode
     steps:
       - uses: actions/checkout@v5
         with:
@@ -144,7 +144,7 @@ jobs:
         if: needs.plan.outputs.build == 'true'
         with:
           pattern: ${{ needs.plan.outputs.product }}-*
-          path: extension/build/release-input
+          path: extension/vscode/build/release-input
       - name: Prepare the tagged candidate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -175,7 +175,7 @@ jobs:
       manifest: ${{ steps.mirror.outputs.manifest }}
     defaults:
       run:
-        working-directory: extension
+        working-directory: extension/vscode
     steps:
       - uses: actions/checkout@v5
         with:
@@ -204,7 +204,7 @@ jobs:
     environment: extension-stores
     defaults:
       run:
-        working-directory: extension
+        working-directory: extension/vscode
     steps:
       - uses: actions/checkout@v5
         with:
@@ -237,7 +237,7 @@ jobs:
     environment: extension-mirror
     defaults:
       run:
-        working-directory: extension
+        working-directory: extension/vscode
     steps:
       - uses: actions/checkout@v5
         with:

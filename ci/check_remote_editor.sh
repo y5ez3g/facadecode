@@ -11,7 +11,7 @@ inputs=$(realpath -e -- "$1")
 editor=$(realpath -e -- "$2")
 attempt=$(realpath -m -- "$3")
 mkdir -- "$attempt"
-for input in ci/evidence.py framework/scripts/leftovers.sh extension/build/out/test/integration/remote.js extension/build/extension-it/package.json extension/build/window/package.json; do
+for input in ci/evidence.py framework/scripts/leftovers.sh extension/vscode/build/out/test/integration/remote.js extension/vscode/build/extension-it/package.json extension/vscode/build/window/package.json; do
   if [[ ! -f "$stage/$input" ]]; then
     printf 'Build the editor fixtures first. Missing %s\n' "$input" >&2
     exit 2
@@ -99,7 +99,7 @@ while IFS=$'\t' read -r id version expected; do
   printf '%s  %s\n' "$expected" "$assets/$id-$version.vsix"
 done < <(jq -r '.[]|[.id,.version,.sha256]|@tsv' "$fixture/pinned-marketplace.json") | sha256sum --check | tee "$attempt/vsix-sha.log"
 node - "$stage" "$editor" <<'JS'
-const { editorBuildCommit } = require(process.argv[2] + '/extension/build/out/test/integration/editors.js');
+const { editorBuildCommit } = require(process.argv[2] + '/extension/vscode/build/out/test/integration/editors.js');
 if (editorBuildCommit(process.argv[3], '1.147.0') !== '8a14f0cc1b08d531eb83255ea3764ae22aa932b5') {
   throw new Error('The VS Code desktop build does not match the pinned server.');
 }
@@ -145,7 +145,7 @@ guest=$("${docker[@]}" run -d --name "$guest_name" --label org.facadecode.fixtur
   --publish 127.0.0.1::2222 \
   --mount "type=bind,src=$scope/keys,dst=/fixture/keys,readonly" \
   --mount "type=bind,src=$server,dst=/fixture/vscode-server.tar.gz,readonly" \
-  --mount "type=bind,src=$stage/extension/build,dst=/opt/facade/build,readonly" \
+  --mount "type=bind,src=$stage/extension/vscode/build,dst=/opt/facade/build,readonly" \
   "$(cat "$scope/image.id")" /usr/sbin/sshd -D -e -f /fixture/keys/sshd_config)
 printf '%s\n' "$guest" > "$attempt/guest.id"
 "${docker[@]}" exec "$guest" install -d -m 0700 -o node -g node -- "$scope"
@@ -189,6 +189,6 @@ export FACADE_IT_REMOTE_EXTENSION=/opt/facade FACADE_IT_REMOTE_SERVER_TAR=/fixtu
 FACADE_IT_REMOTE_VSIXS=$(jq -r --arg assets "$assets" 'map($assets + "/" + .id + "-" + .version + ".vsix") | join(",")' "$fixture/pinned-marketplace.json")
 FACADE_IT_REMOTE_ATTEMPT=$(python3 -B "$stage/ci/remote_editor_evidence.py" prepare "$attempt" "$scope" "$editor")
 export FACADE_IT_REMOTE_VSIXS FACADE_IT_REMOTE_ATTEMPT
-(cd "$stage/extension" && timeout --kill-after=10s 300s xvfb-run -a node build/out/test/integration/remote.js) \
+(cd "$stage/extension/vscode" && timeout --kill-after=10s 300s xvfb-run -a node build/out/test/integration/remote.js) \
   2>&1 | tee "$attempt/editor.log"
 [[ $(grep -c '^Facade native SSH connect observation ' "$attempt/editor.log") == 1 ]]

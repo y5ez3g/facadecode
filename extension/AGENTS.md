@@ -56,12 +56,12 @@ The full rules are in [engineering](../docs/extension/islands/engineering.md). I
 - Run a real CLI only when asked, and only in isolated state; never run a real Qwen probe (ENG-24, DEV-31).
   Task-specific agent authorization does not permit changes to global credentials/settings.
 - Run meaningful regression tests and required milestone gates. Docs-only edits run the documentation check
-  (`python3 -B ../ci/check_docs.py`), not code suites.
+  (`python3 -B ../../ci/check_docs.py`), not code suites.
 - Native/remote support and true window-lifetime/draft detection require evidence. Do not equate a build with a working product.
 
 ## 5 Build and test
 
-Use Node 24 (`.nvmrc`). Run every command inside `extension/`:
+Use Node 24 (`../.nvmrc`). Run every command inside `extension/vscode/`:
 
 ```sh
 npm ci
@@ -95,6 +95,6 @@ For packaged cutover, set `FACADE_IT_RELEASED` to the digest-verified published 
 
 ## 6 Other files
 
-`README.md` introduces the extension, and `GUIDE.md` explains how to use it and honestly states its status. Both
+`vscode/README.md` introduces the extension, and `vscode/GUIDE.md` explains how to use it and honestly states its status. Both
 follow the specification and are not a second specification. Specifications are English; conversation with the
 owner is Chinese.

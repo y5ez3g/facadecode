@@ -22,7 +22,7 @@ class HostedReviewTests(CollectionFixture, unittest.TestCase):
         self.write('ide/fixture.txt', 'tracked data\n')
         (self.root / 'ide/link').symlink_to('fixture.txt')
         self.base = self.commit('base with existing IDE symlink')
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         workflows = self.snapshot['workflows']
         remote_path = f'.github/workflows/{REMOTE}'
         remote_registration = {'path': remote_path, 'id': 99, 'state': 'active'}

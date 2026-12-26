@@ -311,7 +311,7 @@ class EvidenceTests(unittest.TestCase):
     def test_exact_mocha_unit_results_reject_zero_skipped_and_wrong_names(self):
         title = 'A suite reports (the real result)'
         target = 'testFixture.test'
-        compiled = self.directory.resolve() / 'extension/build/out/test'
+        compiled = self.directory.resolve() / 'extension/vscode/build/out/test'
         passed = {'fullTitle': title, 'err': {}, 'file': str(compiled / f'{target}.js')}
         report = {'stats': {'tests': 1, 'passes': 1, 'failures': 0, 'pending': 0},
                   'tests': [passed], 'passes': [passed], 'pending': [], 'failures': []}

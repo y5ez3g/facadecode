@@ -47,18 +47,24 @@ class DocsCheckTest(unittest.TestCase):
         self.write('docs/framework/spec/network.md', f'1. **{rule("NET", 1)}** Defined.')
         self.write('docs/extension/spec/panel.md', f'| {rule("VIEW", 5)} | Defined. |')
         self.write('framework/crates/daemon/src/lib.rs', f'// {rule("NET", 1)} and {rule("NET", 2)}\n')
-        self.write('extension/src/core/ports.ts', f'/** {rule("SET", 3)}. */\n')
-        self.write('extension/media/panel.css', f'/* {rule("VIEW", 5)} */\n')
-        self.write('extension/scripts/package.mjs', f'// {rule("DEV", 6)}\n')
+        self.write('extension/vscode/src/core/ports.ts', f'/** {rule("SET", 3)}. */\n')
+        self.write('extension/vscode/media/panel.css', f'/* {rule("VIEW", 5)} */\n')
+        self.write('extension/vscode/scripts/package.mjs', f'// {rule("DEV", 6)}\n')
         self.write('ci/test_example.py', f'# {rule("ENG", 4)}\n# {rule("ENG", 4)}\n')
         self.assertEqual(set(cited_rules(self.root)),
                          {rule('NET', 1), rule('NET', 2), rule('SET', 3), rule('ENG', 4), rule('VIEW', 5), rule('DEV', 6)})
         self.assertEqual(problems(self.root), [
-            f'extension/scripts/package.mjs:1: rule {rule("DEV", 6)} is not defined in docs/extension/',
+            f'extension/vscode/scripts/package.mjs:1: rule {rule("DEV", 6)} is not defined in docs/extension/',
             f'ci/test_example.py:1: rule {rule("ENG", 4)} is not defined in docs/framework/ (and 1 more places)',
             f'framework/crates/daemon/src/lib.rs:1: rule {rule("NET", 2)} is not defined in docs/framework/',
-            f'extension/src/core/ports.ts:1: rule {rule("SET", 3)} is not defined in docs/framework/',
+            f'extension/vscode/src/core/ports.ts:1: rule {rule("SET", 3)} is not defined in docs/framework/',
         ])
+
+    def test_shared_extension_files_still_require_defined_rules(self):
+        for path in ('extension/scripts/framework.mjs', 'extension/media/icon.css', 'extension/test/fakeCli.ts'):
+            with self.subTest(path=path):
+                self.write(path, f'/* {rule("DEV", 1)} */\n')
+                self.assertIn(f'{path}:1', cited_rules(self.root)[rule('DEV', 1)])
 
     def test_only_whole_ids_with_a_known_prefix_count(self):
         self.write('framework/src/lib.rs', ' '.join((
@@ -69,11 +75,11 @@ class DocsCheckTest(unittest.TestCase):
 
     def test_only_code_in_the_checked_folders_counts(self):
         for path in ('framework/rules/claude.json', 'framework/vendor/vte/src/lib.rs', 'extension/l10n/bundle.l10n.json',
-                     'extension/media/settings.schema.json', 'extension/node_modules/x/index.js',
+                     'extension/vscode/media/settings.schema.json', 'extension/vscode/node_modules/x/index.js',
                      'docs/framework/notes.md'):
             self.write(path, rule('NET', 1))
         self.write('framework/rules/claude.toml', f'# {rule("START", 2)}\n')
-        self.write('extension/scripts/l10n.mjs', f'// {rule("DEV", 3)}\n')
+        self.write('extension/vscode/scripts/l10n.mjs', f'// {rule("DEV", 3)}\n')
         self.assertEqual(set(cited_rules(self.root)), {rule('START', 2), rule('DEV', 3)})
 
     def test_relative_links_must_name_an_existing_file_in_the_same_case(self):

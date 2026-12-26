@@ -88,7 +88,7 @@ on 2026-12-11. The machine's one-minute load was 1.4 to 3.0.
 
 ### Running them
 
-From `extension/`, after `npm run compile`:
+From `extension/vscode/`, after `npm run compile`:
 
 ```sh
 node scripts/panel-scale.mjs

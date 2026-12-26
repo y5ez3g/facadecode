@@ -7,7 +7,7 @@ Facade Code menjalankan CLI agen seperti Claude Code dan Codex di samping kode A
 | Produk | Deskripsi | Kode |
 | --- | --- | --- |
 | Facade Framework | Menjalankan CLI agen lintas mesin Anda, dengan `facade` untuk pengguna dan skrip serta `facade-mcp` untuk agen dan aplikasi | `framework/`, dalam Rust |
-| Facade Extension | Menghadirkan agen-agen tersebut ke VS Code: panel agen beserta terminalnya | `extension/`, dalam TypeScript |
+| Facade Extension | Menghadirkan agen-agen tersebut ke VS Code: panel agen beserta terminalnya | `extension/vscode/`, dalam TypeScript |
 
 Panduan ini menjelaskan cara melaporkan bug atau mengusulkan ide, cara membangun dan menguji setiap produk, dan cara sebuah perubahan masuk ke `main`. Laporkan kerentanan keamanan secara privat, seperti yang dijelaskan di [SECURITY.md](SECURITY.md). Agen coding juga mengikuti [AGENTS.md](../../../AGENTS.md).
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # di Windows, di PowerShell: scripts\test-all.
 Pasang Node 24, versi yang disebutkan oleh `extension/.nvmrc`.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # di Linux: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` mengambil program Facade Framework dari rilis yang disebutkan oleh `facadeFrameworkVersion` di `extension/package.json`; jika perubahan Anda menyentuh `framework/`, atur `FACADE_FRAMEWORK_PROGRAMS=source` untuk membangunnya dari direktori tersebut. Rangkaian tes integrasi menjalankan VS Code resmi yang disebutkan oleh `VSCODE_EXECUTABLE`, dengan profilnya sendiri dan CLI palsu. Atur variabel tersebut di Linux dan Windows; di macOS, default-nya adalah instalasi standar. [Pengujian Extension](../../extension/quality/testing.md#commands) memuat detailnya.
+`npm run package` mengambil program Facade Framework dari rilis yang disebutkan oleh `facadeFrameworkVersion` di `extension/vscode/package.json`; jika perubahan Anda menyentuh `framework/`, atur `FACADE_FRAMEWORK_PROGRAMS=source` untuk membangunnya dari direktori tersebut. Rangkaian tes integrasi menjalankan VS Code resmi yang disebutkan oleh `VSCODE_EXECUTABLE`, dengan profilnya sendiri dan CLI palsu. Atur variabel tersebut di Linux dan Windows; di macOS, default-nya adalah instalasi standar. [Pengujian Extension](../../extension/quality/testing.md#commands) memuat detailnya.
 
 ### Dokumentasi
 

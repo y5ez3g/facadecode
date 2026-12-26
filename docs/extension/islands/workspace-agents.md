@@ -10,9 +10,9 @@ are [storage](../spec/interfaces/storage.md) (DATA-n). It is an island of its ow
 writes what a workspace remembers: the panel, the pickers and the agent tabs show agents, and this island decides which
 belong to the workspace and which come back.
 
-It has three parts, as `extension/islands.json` names them:
+It has three parts, as `extension/vscode/islands.json` names them:
 
-| Part | Files (`extension/src/`) | Holds |
+| Part | Files (`extension/vscode/src/`) | Holds |
 | --- | --- | --- |
 | Roster and Pins | `host/framework/workspace.ts`, `record/workspace.ts` | The workspace's key and folder, the URI ledger, the roster file and its watch, the Pin restore round, the carried Pins file |
 | Agent operations | `host/framework/agents.ts`, `host/framework/agentFacts.ts` | The agents watch's records, the cards' facts, the start, resume, stop, rename, Pin and Unpin of one agent, the crash notification |
@@ -113,7 +113,7 @@ lock, and every window's watch takes the result.
 
 ### Interface
 
-Exports other islands use, from `extension/islands.json` `interfaces`:
+Exports other islands use, from `extension/vscode/islands.json` `interfaces`:
 
 | Export | File | Used by | What it is |
 | --- | --- | --- | --- |
@@ -154,7 +154,7 @@ Between the island's own parts: `FrameworkWorkspace` and `WorkspacePinFailure` (
 - **Files.** The three parts above; their behavior is [workspace agents](../spec/workspace-agents.md), their files
   [storage](../spec/interfaces/storage.md). A stored field changes with the compatibility review in
   [engineering](engineering.md).
-- **Tests.** `npm test` from `extension/` runs `host.frameworkWorkspace.test.ts`, `host.frameworkAgentPins.test.ts`,
+- **Tests.** `npm test` from `extension/vscode/` runs `host.frameworkWorkspace.test.ts`, `host.frameworkAgentPins.test.ts`,
   `host.frameworkAgentReports.test.ts`, `frameworkTerminals.test.ts` (Pin recovery), `record.workspace.test.ts`, `host.legacyPinRecovery.test.ts` and
   `host.legacyCutover.test.ts`; the editor journeys are `src/test/integration/framework.it.ts`, `journey.it.ts` and
   `frameworkMultiWindow.ts`.

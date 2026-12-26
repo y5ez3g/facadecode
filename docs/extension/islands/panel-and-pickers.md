@@ -9,7 +9,7 @@ the agents watch into cards, keeps their order, the selection and the filter, ru
 editor's own Quick Picks and Input Boxes. It holds no agent and no connection: every call goes through what root gives
 it, and this island decides how agents are shown and which agent a person's action is about.
 
-`extension/islands.json` gives it three children:
+`extension/vscode/islands.json` gives it three children:
 
 - **Card model and filtering** decides every card: its state, dot, words, terminal glyph or avatar,
   folder, order, selection and filter. With grouping off it omits heading metadata and keeps separate move
@@ -128,7 +128,7 @@ reading of facade.json ([VIEW-16](../spec/panel.md)), and tells its listeners on
 ([VIEW-23](../spec/panel.md)), as each breathing dot is a layer the page lays out again whenever anything on it
 changes. What a panel of hundreds costs is in [performance](../quality/performance.md).
 
-`extension/media/panel.css` is the page's style sheet. The page sends `ready` with its generation as it loads;
+`extension/vscode/media/panel.css` is the page's style sheet. The page sends `ready` with its generation as it loads;
 `PanelView` makes that generation the one it answers and sends it `scrolling` and the state. Switching sidebar views
 retains the page. When it becomes visible again, `PanelView` synchronizes settings and any changed state before
 running queued commands (VIEW-62). An `act` is checked,
@@ -149,7 +149,7 @@ asked.
 
 ### Interface
 
-The names other islands use, from `extension/islands.json` `interfaces`:
+The names other islands use, from `extension/vscode/islands.json` `interfaces`:
 
 | File | Names | Used by |
 | --- | --- | --- |
@@ -191,7 +191,7 @@ the workspace's state those of [Storage](../spec/interfaces/storage.md).
 ### Invariants
 
 - The page imports no module but its own, and other code imports only `webview/protocol.ts` of it
-  (`extension/src/test/layers.test.ts`).
+  (`extension/vscode/src/test/layers.test.ts`).
 - `vscode` is imported by `ui/` and `host/` files alone: `core/status.ts` and the page never import it.
 - Every call to Facade Framework goes through a port or a function root gives; the island holds no connection.
 - A command on one agent acts on the agent its card's menu names or, from the Command Palette, the selected card's
@@ -202,14 +202,14 @@ the workspace's state those of [Storage](../spec/interfaces/storage.md).
 
 ### Change guide
 
-- **Files.** As the tables of [How it works](#how-it-works) say; `extension/media/panel.css` with the page.
+- **Files.** As the tables of [How it works](#how-it-works) say; `extension/vscode/media/panel.css` with the page.
 - **Rules.** The cards and the page are the [panel](../spec/panel.md)'s; the pickers the
   [pickers](../spec/pickers.md)'; Rename, Stop and Pin the [workspace's agents](../spec/workspace-agents.md)'; the
   commands, menus and context keys [Commands](../spec/interfaces/commands.md)'.
 - **Compatibility.** The four keys of the workspace's state are stored data, read again by the next build: a change
   of their shape follows [Storage](../spec/interfaces/storage.md), and `PanelPrefs` still reads an earlier build's
   filter.
-- **Tests.** From `extension/`: `npm run compile` and `npm test`, which runs `cardView.test.ts`, `model.test.ts`,
+- **Tests.** From `extension/vscode/`: `npm run compile` and `npm test`, which runs `cardView.test.ts`, `model.test.ts`,
   `order.test.ts`, `panel.view.test.ts`, `webview.test.ts` (the page in Chromium), `commands.test.ts`,
   `entryIcons.test.ts`, `pickers.test.ts`, `catalog.test.ts`, `islands.test.ts` and `layers.test.ts`. See
   [testing](../quality/testing.md).

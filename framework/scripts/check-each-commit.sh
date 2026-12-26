@@ -43,7 +43,7 @@ for c in $commits; do
 			;;
 	esac
 	manifest=$(dirname "${manifest#*:}")
-	if ! git -C "$w" sparse-checkout set "$manifest" extension/src/base docs/framework/spec/interfaces ||
+	if ! git -C "$w" sparse-checkout set "$manifest" extension/src/base extension/vscode/src/base docs/framework/spec/interfaces ||
 		! git -C "$w" checkout -q -f --detach "$c"; then
 		echo "FAIL $line: checkout failed"
 		failed=1
