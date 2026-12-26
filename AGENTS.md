@@ -150,7 +150,8 @@ documentation README says how its pages and rules are written: Writing these doc
   owns, how it is split and what behavior changed, citing the rule IDs. Like code and comments, it says what the code
   does, with no process words such as island, freeze, spec or step, and no links to planning files (ENG-4).
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
-  committed (ENG-11). The Framework change register, `docs/framework/changes/`, is committed.
+  committed (ENG-11). The [Framework](docs/framework/changes/README.md) and
+  [Extension](docs/extension/changes/README.md) change registers are tracked in Git.
 - By the paths a pull request changes, CI runs the workflows `Framework checks`, `Extension checks`,
   `Extension Remote SSH` and `CI acceptance shadow`.
 

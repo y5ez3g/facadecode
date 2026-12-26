@@ -38,9 +38,11 @@ changes. The [README](../docs/extension/README.md) lists every document and its 
   use or the saved workspace roster, Pins or identity, which [storage](../docs/extension/spec/interfaces/storage.md)
   lists. [The previous build](../docs/extension/quality/acceptance.md#the-previous-build) names the required prior-build
   inputs.
-- Amend the owning rule first, with its reason where it helps, then the pages that cite it, then implement. The
-  documents keep no change log or decision log; git history records how they changed. Code comments, test titles and
-  commit messages cite rules by ID, and `python3 -B -m unittest discover -s ci` checks that each cited ID is defined.
+- Record the change, implementation and verification under its target version in the
+  [Extension change register](../docs/extension/changes/README.md).
+- Amend the owning rule first, with its reason where it helps, then the pages that cite it, then implement. Keep
+  rule pages focused on current behavior. Code comments, test titles and commit messages cite rules by ID,
+  and `python3 -B -m unittest discover -s ci` checks that each cited ID is defined.
   Preserve the owner's decisions. Never weaken a requirement to hide an implementation gap.
 
 ## 4 Engineering safeguards

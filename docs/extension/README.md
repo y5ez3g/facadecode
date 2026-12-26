@@ -19,6 +19,8 @@ Framework's rather than repeat it. How to build, test and package the extension:
 
 ## Documents
 
+The [Extension change register](changes/README.md) lists the work in each version and links to its verification.
+
 ### Spec: what it does
 
 | Document | Covers |
@@ -84,7 +86,7 @@ them.
 
 ## Writing these documents
 
-Each document has two halves under fixed headings, as Facade Framework's do:
+Each rule document has two halves under fixed headings, as Facade Framework's do:
 
 - **Guide**, for people: a summary, a diagram where it helps, the rules in plain words with their IDs, tables,
   scenarios, the reasons that are not obvious, and what is deliberately not done.

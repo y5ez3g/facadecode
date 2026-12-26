@@ -466,8 +466,8 @@ commits, pull requests and issues: each ID below means the rule that covers it n
 
 - **The code and a rule disagree.** Fix the code, or amend the rule that owns the behavior first, then what cites it,
   then the code.
-- **A changed behavior.** Its rule says what the code does now. The pages keep no change log; git history keeps how a
-  rule changed.
+- **A changed behavior.** Its rule says what the code does now. Keep the reason, commits and verification in the
+  [Extension change register](../changes/README.md).
 - **A new text a person reads.** Say it through `vscode.l10n.t` or a manifest `%key%`, run `node scripts/l10n.mjs
   export`, translate it into the eleven languages, and run the check (DEV-18, DEV-19).
 - **A new dependency.** `npm install` it, review the lockfile in the same commit, and check that the bundle still loads
