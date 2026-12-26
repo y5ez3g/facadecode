@@ -201,6 +201,20 @@ framework
 │   ├── settings    facade.json
 │   └── texts       what a model reads: instructions and tool definitions
 ├── screen     a headless terminal for one agent
+├── kernel     the driver interface and shared behavior independent of CLI names
+│   ├── catalog       built-in CLI registrations, program rules and version checks
+│   ├── config        CLI configuration files, settings and shell quoting
+│   ├── environment   environment variables and inheritance across runs
+│   ├── arguments     argument parsing, model selection and effort settings
+│   ├── entries       the clis table in facade.json and program lookup
+│   ├── launch        the command, environment changes, files and notes for a run
+│   ├── project       configuration entries shared by runs in the same project
+│   ├── mcp           MCP server entries and checks that match relays to runs
+│   ├── session       session reports, hooks, the run's session file and saved session lookup
+│   ├── history       shared readers for CLI session histories and transcripts
+│   ├── reading       screen frames, CLI state and waits
+│   ├── input_box     tracking the input box and its contents across frames
+│   └── typing        terminal input encoding for keys, pastes and messages
 ├── rules      what Facade Framework knows of each CLI: rule files
 │   ├── command_line  program, arguments, model, effort, YOLO
 │   ├── compose       the launch command of a start or resume, in order
@@ -386,6 +400,7 @@ The dependency column lists direct Facade Framework crate dependencies. Run the 
 | --- | --- | --- | --- | --- |
 | [`facade-base`](base.md) | Shared model, API contracts, paths, settings, text assets and native primitives | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | None | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
 | [`facade-screen`](screen.md) | Terminal state, scrollback, terminal replies and redraws | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | None | `-p facade-screen --lib` |
+| [`facade-kernel`](kernel.md) | How every CLI is started, given tools and read: the [driver interface](../../../framework/crates/kernel/src/catalog.rs) that each CLI's driver implements, the catalog of built-in CLIs, the `clis` entries of `facade.json`, launch composition, tools, sessions and hooks, the [Frame](../../../framework/crates/kernel/src/reading.rs) of a screen and its readings, and typing. It knows no CLI by name. | [`Catalog`, `Cli`, `Registration` and `Driver`](../../../framework/crates/kernel/src/catalog.rs) | `facade-base`, `facade-screen` | `-p facade-kernel --lib`, [`-p facade-kernel --lib the_schema`](../../../framework/crates/kernel/src/catalog.rs) |
 | [`facade-rules`](rules.md) | CLI rule files, launch composition, dialogs, message boxes, state, sessions, hooks and plugins. A new CLI needs no input box description. | [`entries`, `start_managed_launch_command`, `read_wait`, `input_box::Shape`, `read_state` and `hook`](../../../framework/crates/rules/src/lib.rs) | `facade-base`, `facade-screen` | [`-p facade-rules --test dialogs`](../../../framework/crates/rules/tests/dialogs.rs), [`-p facade-rules --test input_box`](../../../framework/crates/rules/tests/input_box.rs), `-p facade-rules --test input --test state` |
 | [`facade-keeper`](keeper.md) | CLI processes, native terminal custody and daemon supervision | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | `facade-base` | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
 | [`facade-relay`](relay.md) | MCP stdio transport, reconnect and replay | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | None | [`-p facade-scenarios --test mcp`](../../../framework/tests/tests/mcp.rs) |

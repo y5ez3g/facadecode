@@ -1,0 +1,1556 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "catalog": {
+      "$ref": "#/$defs/CatalogRule",
+      "description": "Which CLI this is."
+    },
+    "program": {
+      "$ref": "#/$defs/ProgramRule",
+      "description": "Which program the CLI is."
+    },
+    "launch": {
+      "$ref": "#/$defs/LaunchRule",
+      "description": "How the CLI starts."
+    },
+    "project": {
+      "$ref": "#/$defs/ProjectRule",
+      "description": "What the runs in one project share."
+    },
+    "mcp": {
+      "$ref": "#/$defs/McpRule",
+      "description": "What the CLI's MCP client does."
+    },
+    "session": {
+      "$ref": "#/$defs/SessionRule",
+      "description": "How the CLI's session is reported and resumed."
+    },
+    "typing": {
+      "$ref": "#/$defs/Typing",
+      "description": "How to type into the CLI."
+    },
+    "reading": {
+      "$ref": "#/$defs/ReadingRule",
+      "description": "How the CLI's screen and reports are read."
+    },
+    "own": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Fields specific to this CLI. The `Driver` struct in\n`framework/crates/rules/src/<cli>/mod.rs` defines and documents them. The driver rejects\nunknown fields and reports missing required fields.",
+      "default": null
+    }
+  },
+  "required": [
+    "catalog",
+    "program",
+    "launch",
+    "project",
+    "mcp",
+    "session",
+    "typing",
+    "reading"
+  ],
+  "description": "One CLI's JSON file. Every section but `own` is written, an empty one as `{}`, in this order.",
+  "title": "CliFile",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ArgsGrammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reserved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options Facade Framework sets or decides itself, in all their spellings."
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options that take no value: the next argument is never theirs.",
+          "default": []
+        },
+        "standalone": {
+          "$ref": "#/$defs/Standalone",
+          "description": "Options only a standalone launch takes."
+        },
+        "exits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options the CLI looks for before its others, wherever they stand, to print and exit.",
+          "default": []
+        },
+        "attached": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reserved short options that take a value glued on.",
+          "default": []
+        },
+        "config": {
+          "$ref": "#/$defs/ConfigGrammar",
+          "description": "Options that override the CLI's configuration, and the keys Facade Framework owns."
+        },
+        "variadic": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options that take values up to the next option.",
+          "default": []
+        },
+        "single_dash": {
+          "type": "boolean",
+          "description": "Whether one dash starts a long option, as in Go; there are no short-option runs.",
+          "default": false
+        },
+        "clusters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a CLI that reads `-cp` as `-c -p`: the short options that take a value."
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options that take the next argument even when it starts with `-`.",
+          "default": []
+        },
+        "equals_value": {
+          "type": "boolean",
+          "description": "Whether `--name=value` gives `--name` a value.",
+          "default": true
+        }
+      },
+      "required": [
+        "reserved"
+      ],
+      "description": "How the CLI reads its arguments (SET-11). Options are written as the CLI takes them."
+    },
+    "BurstEndKey": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "right",
+          "description": "The right arrow."
+        }
+      ],
+      "description": "A key that types no character, which ends a CLI's paste burst."
+    },
+    "Capture": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "description": "It is not."
+        },
+        {
+          "type": "string",
+          "const": "launch",
+          "description": "Facade Framework picks a new session's ID and gives it to the CLI with `session.new`."
+        },
+        {
+          "type": "string",
+          "const": "session_start",
+          "description": "The CLI reports the session it selects."
+        }
+      ],
+      "description": "How a running CLI's session is known."
+    },
+    "CatalogRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cli": {
+          "type": "string",
+          "description": "The CLI's name: a lowercase letter, then lowercase letters, digits and hyphens. `custom` is\nno CLI's: it is the type of an entry in `facade.json` for a program without a rule."
+        },
+        "display_name": {
+          "type": "string",
+          "description": "The name people know the CLI by."
+        },
+        "order": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The CLI's place in lists."
+        },
+        "test_only": {
+          "type": "boolean",
+          "description": "Whether only debug and measurement builds have the CLI.",
+          "default": false
+        },
+        "legacy_entry": {
+          "type": "boolean",
+          "description": "Whether an entry in `facade.json` from before entries had types can name the CLI.",
+          "default": false
+        }
+      },
+      "required": [
+        "cli",
+        "display_name",
+        "order"
+      ],
+      "description": "Which CLI this is."
+    },
+    "ChoiceKeys": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "The model's key."
+        },
+        "effort": {
+          "type": "string",
+          "description": "The effort's key."
+        },
+        "values": {
+          "$ref": "#/$defs/OverrideValues",
+          "description": "How the CLI reads an override's value.",
+          "default": "json"
+        }
+      },
+      "required": [
+        "model",
+        "effort"
+      ],
+      "description": "The configuration keys that pick the model and the effort."
+    },
+    "Choices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Passes the model, with one `${value}`, `${value_toml}` or `${value_json}`. Without it\nthe CLI takes no model from Facade Framework."
+        },
+        "effort": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Passes the effort, as `model` does the model."
+        },
+        "spelling": {
+          "$ref": "#/$defs/Spelling",
+          "description": "How the person's own words already pick a model or an effort.",
+          "default": {
+            "model": [],
+            "effort": []
+          }
+        }
+      },
+      "description": "The arguments that give the CLI a model and an effort (SET-12)."
+    },
+    "ComposerRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "framed": {
+          "type": "boolean",
+          "description": "Whether the CLI draws a frame around its message input or horizontal lines above and below\nit. If so, the reader uses the lowest row containing only frame characters as the input's\nedge. Otherwise, it searches upward from the cursor's line for the first line that begins\nwith a prompt symbol to the left of the cursor. The search can skip only blank lines,\nindented lines and rows containing only frame characters.",
+          "default": false
+        },
+        "starting": {
+          "type": "string",
+          "format": "regex",
+          "description": "Shown on a launch or recovery screen that already shows the message input."
+        },
+        "working": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "A line shown on the message input's edge or above it while the CLI works.",
+          "default": []
+        },
+        "authentication": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Shown where the message input is not, while the CLI waits for a sign-in.",
+          "default": []
+        },
+        "permission": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Shown where the message input is not, while the CLI waits for an approval.",
+          "default": []
+        }
+      },
+      "description": "What the CLI draws around its message input, by which its state is read (MSG-48)."
+    },
+    "ConfigGrammar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options."
+        },
+        "reserved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The keys Facade Framework sets, each covering the keys above and below it."
+        }
+      },
+      "required": [
+        "options",
+        "reserved"
+      ],
+      "description": "Options that override the CLI's configuration."
+    },
+    "ConsoleRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "$ref": "#/$defs/WindowsMode",
+          "description": "How text goes to the CLI.",
+          "default": "paste"
+        },
+        "drop_final_breaks": {
+          "type": "boolean",
+          "description": "Whether to remove all trailing whitespace from a message if that whitespace includes a line\nbreak (MSG-33).",
+          "default": false
+        },
+        "per_char_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The wait before Enter for each UTF-16 code unit of the text typed, in milliseconds.",
+          "default": 0
+        },
+        "records_above_bmp": {
+          "type": "boolean",
+          "description": "Characters above U+FFFF go as win32-input-mode key-down records: the CLI loses them\notherwise.",
+          "default": false
+        },
+        "line_break": {
+          "$ref": "#/$defs/LineBreakKey",
+          "description": "The key that puts a line break in the CLI's input. A message's line breaks go as that key\nwhere the CLI submits on Enter and tells a pasted Enter from a typed one only by time."
+        },
+        "after_paste": {
+          "$ref": "#/$defs/BurstEndKey",
+          "description": "The key pressed after the text and before Enter, for a CLI that holds fast typing as a\npaste burst until a key that types no character ends it, and takes an Enter during the\nburst as a line break."
+        }
+      },
+      "description": "How to type into a CLI on Windows. Only `mode` and `drop_final_breaks` apply to all modes. The\nother fields apply only to `console` mode."
+    },
+    "Descriptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "argument_tail": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "description": "How many of the last settings arguments the notes describe. All without it."
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What an argument does, by the argument.",
+          "default": {}
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": "The values that the notes show, by option. Any other value is left out.",
+          "default": {}
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The configuration keys that the notes show, besides the reserved ones.",
+          "default": []
+        },
+        "precedence": {
+          "type": "string",
+          "description": "What the CLI does where the person configures the same server."
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Said when the run gets the tools.",
+          "default": []
+        },
+        "tools_settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Said when the run gets the tools through merged settings.",
+          "default": []
+        },
+        "capture": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Said when the run reports its session, in place of the general sentence."
+        },
+        "new_session": {
+          "type": "string",
+          "description": "Said when Facade Framework picks the new session's ID."
+        },
+        "permission": {
+          "$ref": "#/$defs/Permission",
+          "description": "When the notes say that Facade Framework's tools need no approval.",
+          "default": "none"
+        },
+        "configured_tools": {
+          "type": "string",
+          "description": "Said when merged settings give the run its tools."
+        },
+        "unattended": {
+          "type": "string",
+          "description": "Said for an unattended run with merged settings."
+        },
+        "trust": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Said when the run trusts its starting folder.",
+          "default": []
+        },
+        "trust_settings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Said when merged settings trust the starting folder.",
+          "default": []
+        }
+      },
+      "description": "What the launch notes say of this CLI."
+    },
+    "Dialogs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sign_in": {
+          "$ref": "#/$defs/SignIn",
+          "description": "A fixed sign-in notice. If the message input is visible, the notice counts only next to it."
+        },
+        "menus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Menu"
+          },
+          "description": "Menus and questions whose kind is known. The first that shows counts.",
+          "default": []
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Key hints and shell mode indicators in the last six nonblank rows. A wrapped hint may start\nhigher.",
+          "default": []
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Search and sign-in hints in the last six rows with text.",
+          "default": []
+        },
+        "lists": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "regex"
+          },
+          "description": "Keyboard instructions for a list or a status line for a running shell command, on any row.",
+          "default": []
+        }
+      },
+      "description": "What shows that the CLI waits for the person."
+    },
+    "EnvironmentRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Variable"
+          },
+          "description": "The variables, each named once. The first with the `session` role names the current\nsession.",
+          "default": []
+        }
+      },
+      "description": "The environment variables the CLI reads or a run sets."
+    },
+    "Evidence": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "description": "Nowhere."
+        },
+        {
+          "type": "string",
+          "const": "environment_uuid",
+          "description": "A UUID in the relay's environment, in the variable with the `relay_session` role."
+        },
+        {
+          "type": "string",
+          "const": "metadata_uuid",
+          "description": "A UUID in the call's metadata, under `session_meta_key`."
+        },
+        {
+          "type": "string",
+          "const": "metadata_session",
+          "description": "A session ID that is no UUID, in the call's metadata, under `session_meta_key`."
+        }
+      ],
+      "description": "Where a tool call or its relay names the session."
+    },
+    "FolderCase": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "as_is",
+          "description": "As it is."
+        },
+        {
+          "type": "string",
+          "const": "ascii_lower",
+          "description": "With its ASCII letters in lower case."
+        }
+      ],
+      "description": "How a CLI spells a folder on Windows."
+    },
+    "Glyph": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "working": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The frames shown in turn while the CLI works."
+        },
+        "resting": {
+          "type": "string",
+          "description": "The glyph shown otherwise."
+        },
+        "frame_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How long each frame shows, in milliseconds."
+        }
+      },
+      "required": [
+        "working",
+        "resting",
+        "frame_ms"
+      ],
+      "description": "The glyph before the CLI's terminal title."
+    },
+    "Hint": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "format": "regex",
+          "description": "The line."
+        },
+        "within": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "description": "How many lines below it may stand. Any without it."
+        }
+      },
+      "required": [
+        "pattern"
+      ],
+      "description": "A line below a menu's own."
+    },
+    "HookEvents": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/HookShell",
+          "description": "The title event. As `session.windows.hook` without it."
+        }
+      },
+      "description": "The events whose command runs in another way than `session.windows.hook`."
+    },
+    "HookShell": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "encoded",
+          "description": "As encoded PowerShell."
+        },
+        {
+          "type": "string",
+          "const": "shell",
+          "description": "As words of a POSIX shell."
+        },
+        {
+          "type": "string",
+          "const": "verbatim",
+          "description": "As it is."
+        }
+      ],
+      "description": "How a CLI runs a hook's command on Windows."
+    },
+    "IdForm": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "uuid",
+          "description": "A UUID, kept in lowercase."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "prefixed_uuid": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "prefixed_uuid"
+          ],
+          "additionalProperties": false,
+          "description": "The exact prefix followed by a UUID. Only the UUID is converted to lowercase."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "prefixed_word": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "prefixed_word"
+          ],
+          "additionalProperties": false,
+          "description": "The exact prefix followed by 1 to 64 ASCII letters or digits. Case is preserved."
+        },
+        {
+          "type": "string",
+          "const": "word_pair",
+          "description": "Two words of ASCII lowercase letters joined by a hyphen, 64 characters at most."
+        }
+      ],
+      "description": "A form of session ID. Each has one canonical spelling."
+    },
+    "LaunchRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments right after the program.",
+          "default": []
+        },
+        "unattended_args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments of an unattended run, after the other launch arguments.",
+          "default": []
+        },
+        "arguments": {
+          "$ref": "#/$defs/ArgsGrammar",
+          "description": "How the CLI reads its arguments (SET-11)."
+        },
+        "choices": {
+          "$ref": "#/$defs/Choices",
+          "description": "The arguments that give the CLI a model and an effort (SET-12).",
+          "default": {
+            "spelling": {
+              "model": [],
+              "effort": []
+            }
+          }
+        },
+        "yolo": {
+          "$ref": "#/$defs/YoloRule",
+          "description": "What YOLO adds to a launch.",
+          "default": {
+            "off_args": [],
+            "work": {
+              "args": []
+            },
+            "startup": {
+              "args": []
+            }
+          }
+        },
+        "env": {
+          "$ref": "#/$defs/EnvironmentRule",
+          "description": "The environment variables the CLI reads or a run sets.",
+          "default": {
+            "variables": []
+          }
+        },
+        "windows": {
+          "$ref": "#/$defs/LaunchWindows",
+          "description": "What differs on Windows.",
+          "default": {
+            "folder_case": "as_is"
+          }
+        },
+        "notes": {
+          "$ref": "#/$defs/Descriptions",
+          "description": "What the launch notes say of this CLI.",
+          "default": {
+            "arguments": {},
+            "values": {},
+            "keys": [],
+            "tools": [],
+            "tools_settings": [],
+            "permission": "none",
+            "trust": [],
+            "trust_settings": []
+          }
+        }
+      },
+      "required": [
+        "arguments"
+      ],
+      "description": "How the CLI starts: its arguments, its environment and what the launch notes say."
+    },
+    "LaunchWindows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder_case": {
+          "$ref": "#/$defs/FolderCase",
+          "description": "How the CLI spells a folder that is a TOML key.",
+          "default": "as_is"
+        }
+      },
+      "description": "What differs on Windows."
+    },
+    "LineBreakKey": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "shift_enter",
+          "description": "Shift+Enter."
+        },
+        {
+          "type": "string",
+          "const": "alt_enter",
+          "description": "Alt+Enter."
+        }
+      ],
+      "description": "A key that puts a line break in a CLI's input."
+    },
+    "McpRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "native_relay_chain": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeRelayHost"
+          },
+          "description": "The processes from the managed CLI to the relay's parent, in order. An empty list means\nthat the CLI starts the relay itself."
+        },
+        "deferred_tool_list": {
+          "type": "boolean",
+          "description": "Whether the CLI starts the relay at startup and lists its tools only on the first turn.",
+          "default": false
+        },
+        "session_meta_key": {
+          "type": "string",
+          "description": "The `_meta` key in which a tool call names its session."
+        },
+        "managed_instructions_from_hook": {
+          "type": "boolean",
+          "description": "Whether the CLI gets the managed instructions through its own channel.",
+          "default": false
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence",
+          "description": "Where a tool call or its relay names the session.",
+          "default": "none"
+        },
+        "reconnect_command": {
+          "type": "string",
+          "description": "What a person types in the CLI to reload its MCP servers."
+        },
+        "truncation_mark": {
+          "type": "string",
+          "description": "What the CLI writes where it cuts a long argument short."
+        }
+      },
+      "description": "What the CLI's MCP client does."
+    },
+    "Menu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "selected": {
+          "type": "string",
+          "format": "regex",
+          "description": "The line that shows it."
+        },
+        "next": {
+          "type": "string",
+          "format": "regex",
+          "description": "What the line right under that one shows."
+        },
+        "hint": {
+          "$ref": "#/$defs/Hint",
+          "description": "A further line below it."
+        },
+        "wait_kind": {
+          "$ref": "#/$defs/MenuKind",
+          "description": "What the CLI waits for."
+        }
+      },
+      "required": [
+        "selected",
+        "wait_kind"
+      ],
+      "description": "A menu or question whose kind is known."
+    },
+    "MenuKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "auth",
+          "description": "A sign-in."
+        },
+        {
+          "type": "string",
+          "const": "permission",
+          "description": "An approval."
+        },
+        {
+          "type": "string",
+          "const": "question",
+          "description": "An answer."
+        }
+      ],
+      "description": "What a menu waits for."
+    },
+    "NativeRelayHost": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "managed_executable",
+          "description": "The helper runs the same executable as the managed process."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "executable": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "executable"
+          ],
+          "additionalProperties": false,
+          "description": "The helper runs this executable name, as read from its loaded image."
+        }
+      ],
+      "description": "A process between the managed CLI and the relay."
+    },
+    "OverrideValues": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "json",
+          "description": "As JSON."
+        },
+        {
+          "type": "string",
+          "const": "toml_or_word",
+          "description": "As TOML, or as a plain word where it is not valid TOML."
+        }
+      ],
+      "description": "How the CLI reads the value of a configuration override."
+    },
+    "Permission": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "description": "Never."
+        },
+        {
+          "type": "string",
+          "const": "tools",
+          "description": "When the run gets the tools."
+        },
+        {
+          "type": "string",
+          "const": "settings",
+          "description": "When merged settings give the run its tools."
+        },
+        {
+          "type": "string",
+          "const": "entry",
+          "description": "When a project entry gives the run its tools."
+        },
+        {
+          "type": "string",
+          "const": "attended",
+          "description": "For an attended run that gets the tools."
+        }
+      ],
+      "description": "When the notes say that Facade Framework's tools need no approval."
+    },
+    "ProgramRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The program's file name, found on the `PATH` the CLI starts with."
+        },
+        "home_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Where else to look, relative to the person's home folder, in order.",
+          "default": []
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "Which program the CLI is."
+    },
+    "ProjectRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_guest": {
+          "type": "string",
+          "description": "The client name that identifies a Guest using this CLI's project server."
+        },
+        "serve_guest": {
+          "type": "boolean",
+          "description": "Whether a Guest's server entry can serve the run itself.",
+          "default": false
+        },
+        "entry_args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments that select the shared project entry. A run whose entry cannot be added\nstarts without them.",
+          "default": []
+        }
+      },
+      "description": "What the runs in one project share."
+    },
+    "Prompt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "words": {
+          "$ref": "#/$defs/PromptWords",
+          "description": "Which positional arguments form the start prompt.",
+          "default": "none"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options whose value is the prompt, written with their dashes.",
+          "default": []
+        }
+      },
+      "description": "How the CLI takes a start prompt."
+    },
+    "PromptWords": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "description": "None of them."
+        },
+        {
+          "type": "string",
+          "const": "all",
+          "description": "All of them."
+        },
+        {
+          "type": "string",
+          "const": "after_end",
+          "description": "Those after the end of the options."
+        }
+      ],
+      "description": "Which positional arguments form the start prompt."
+    },
+    "ReadingRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "composer": {
+          "$ref": "#/$defs/ComposerRule",
+          "description": "What shows, around the message input, whether the CLI works, rests or waits (MSG-48). A CLI\nwithout it is not read that way."
+        },
+        "glyph": {
+          "$ref": "#/$defs/Glyph",
+          "description": "The glyph the CLI puts before its terminal title and leaves out when the terminal takes\nits reports."
+        },
+        "dialogs": {
+          "$ref": "#/$defs/Dialogs",
+          "description": "What shows that the CLI waits for the person (MSG-30, MSG-59).",
+          "default": {
+            "menus": [],
+            "controls": [],
+            "notices": [],
+            "lists": []
+          }
+        },
+        "startup": {
+          "$ref": "#/$defs/StartupRule",
+          "description": "What a start recognizes, and what it types then.",
+          "default": {}
+        },
+        "windows": {
+          "$ref": "#/$defs/ReadingWindows",
+          "description": "What differs on Windows.",
+          "default": {
+            "narrow_selector": false
+          }
+        }
+      },
+      "description": "How the CLI's screen and reports are read."
+    },
+    "ReadingWindows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "narrow_selector": {
+          "type": "boolean",
+          "description": "Whether the CLI draws an emoji with U+FE0F one column wide, clears the cell after it and\nkeeps a flag in one cell (TERM-45).",
+          "default": false
+        }
+      },
+      "description": "What differs on Windows."
+    },
+    "ReportRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parent_is_program": {
+          "type": "boolean",
+          "description": "Whether a hook shared in a project finds the run by the CLI process that started it\n(LIFE-48).",
+          "default": false
+        },
+        "hook_settings": {
+          "type": "boolean",
+          "description": "Whether the hook's launch argument counts as merged settings in the launch notes.",
+          "default": false
+        }
+      },
+      "description": "How the CLI's hooks report and answer."
+    },
+    "Role": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "session",
+          "description": "Names the CLI's session or thread. A new agent never inherits it."
+        },
+        {
+          "type": "string",
+          "const": "run",
+          "description": "Marks a run of the CLI. A new agent never inherits it."
+        },
+        {
+          "type": "string",
+          "const": "relay_session",
+          "description": "Names, to each MCP server the CLI starts, that server's session."
+        },
+        {
+          "type": "string",
+          "const": "remove_on_child",
+          "description": "Set for one run, and removed before another program starts."
+        },
+        {
+          "type": "string",
+          "const": "background_job",
+          "description": "Marks a background job of the CLI."
+        },
+        {
+          "type": "string",
+          "const": "approval_server",
+          "description": "Names the MCP server whose tools the run's hook approves."
+        }
+      ],
+      "description": "What an environment variable is for."
+    },
+    "RunOptions": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments, with the folder as `${folder}`, or as `${folder_toml}` quoted for TOML.",
+          "default": []
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "An object merged over the person's settings, in the CLI's own format, with `${folder}`\nin its strings."
+        }
+      },
+      "description": "Arguments and settings added to a run."
+    },
+    "SessionRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "$ref": "#/$defs/Capture",
+          "description": "How a running CLI's session is known."
+        },
+        "id": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/IdForm"
+          },
+          "description": "The forms of the CLI's session IDs. Where the session is captured at launch, `uuid` is one\nof them, the form of the ID Facade Framework picks.",
+          "default": [
+            "uuid"
+          ]
+        },
+        "resume": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments that resume a session, with one `${session_id}`, before the CLI's other\narguments."
+        },
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arguments that start a session with the ID Facade Framework picks, with one\n`${session_id}`."
+        },
+        "resume_requires_saved_session": {
+          "type": "boolean",
+          "description": "Whether a stopped run resumes only if the CLI has saved the session in its history.",
+          "default": false
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that choose a session at start, in every spelling (START-64).",
+          "default": []
+        },
+        "subcommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The subcommands that choose a session at start (START-64).",
+          "default": []
+        },
+        "needs_id": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options a start may hold only with a session ID as their value (LIFE-48).",
+          "default": []
+        },
+        "prompt": {
+          "$ref": "#/$defs/Prompt",
+          "description": "How the CLI takes a start prompt, which the words saved for a resume leave out\n(START-64).",
+          "default": {
+            "words": "none",
+            "options": []
+          }
+        },
+        "report": {
+          "$ref": "#/$defs/ReportRule",
+          "description": "How the CLI's hooks report and answer.",
+          "default": {
+            "parent_is_program": false,
+            "hook_settings": false
+          }
+        },
+        "windows": {
+          "$ref": "#/$defs/SessionWindows",
+          "description": "What differs on Windows.",
+          "default": {
+            "hook": "encoded",
+            "events": {}
+          }
+        }
+      },
+      "required": [
+        "capture"
+      ],
+      "description": "How the CLI's session is reported and resumed."
+    },
+    "SessionWindows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hook": {
+          "$ref": "#/$defs/HookShell",
+          "description": "How the CLI runs a hook's command.",
+          "default": "encoded"
+        },
+        "events": {
+          "$ref": "#/$defs/HookEvents",
+          "description": "The events whose command runs in another way.",
+          "default": {}
+        }
+      },
+      "description": "What differs on Windows."
+    },
+    "SignIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The whole notice, which may wrap between words."
+        },
+        "bold": {
+          "type": "boolean",
+          "description": "Whether it is drawn bold."
+        }
+      },
+      "required": [
+        "text",
+        "bold"
+      ],
+      "description": "A fixed sign-in notice."
+    },
+    "Spelling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that pick the model.",
+          "default": []
+        },
+        "effort": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options that pick the effort.",
+          "default": []
+        },
+        "config": {
+          "$ref": "#/$defs/ChoiceKeys",
+          "description": "The configuration overrides that pick them."
+        }
+      },
+      "description": "The CLI's own ways to pick a model and an effort."
+    },
+    "Standalone": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The options."
+        },
+        "needs": {
+          "type": "string",
+          "description": "What the managed run needs that they turn off."
+        }
+      },
+      "required": [
+        "options",
+        "needs"
+      ],
+      "description": "Options that only a standalone launch takes, as a managed run needs what they turn off."
+    },
+    "StartupRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "trust": {
+          "$ref": "#/$defs/TrustQuestion",
+          "description": "The question whether to trust the folder."
+        },
+        "tools": {
+          "$ref": "#/$defs/ToolsPanel",
+          "description": "The CLI's panel of MCP servers (START-42, START-47)."
+        }
+      },
+      "description": "What a start recognizes, and what it types then."
+    },
+    "ToolsPanel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The command that opens the panel, which starts the servers."
+        },
+        "typed": {
+          "type": "string",
+          "format": "regex",
+          "description": "The line that shows the panel's command alone in the input."
+        },
+        "ready": {
+          "type": "string",
+          "format": "regex",
+          "description": "The line that shows Facade Framework's server ready."
+        },
+        "opened": {
+          "type": "string",
+          "format": "regex",
+          "description": "A line that shows the panel open."
+        },
+        "close": {
+          "type": "string",
+          "description": "The key that closes it."
+        }
+      },
+      "required": [
+        "text",
+        "typed",
+        "ready",
+        "opened",
+        "close"
+      ],
+      "description": "The CLI's panel of MCP servers, and what opens and closes it."
+    },
+    "TrustQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shown": {
+          "type": "string",
+          "format": "regex",
+          "description": "Some line of the question."
+        },
+        "answer": {
+          "type": "string",
+          "format": "regex",
+          "description": "The trusting answer, selected or not."
+        },
+        "selected": {
+          "type": "string",
+          "format": "regex",
+          "description": "The trusting answer while it is selected."
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Pressed in order, these bring the selection from the first answer to the trusting one."
+        },
+        "confirm": {
+          "type": "string",
+          "description": "Pressed last, this gives the selected answer."
+        }
+      },
+      "required": [
+        "shown",
+        "answer",
+        "selected",
+        "keys",
+        "confirm"
+      ],
+      "description": "The question whether to trust the folder, and the keys that answer it."
+    },
+    "Typing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enter_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The wait before Enter after text typed directly, in milliseconds.",
+          "default": 0
+        },
+        "line_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "How much longer for each line of that text, in milliseconds.",
+          "default": 0
+        },
+        "windows": {
+          "$ref": "#/$defs/ConsoleRule",
+          "description": "What differs on Windows (MSG-33, MSG-34).",
+          "default": {
+            "mode": "paste",
+            "drop_final_breaks": false,
+            "per_char_ms": 0,
+            "records_above_bmp": false
+          }
+        }
+      },
+      "description": "How to type into a CLI."
+    },
+    "Variable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The variable's name."
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Role"
+          },
+          "description": "What the variable is for.",
+          "default": []
+        },
+        "set": {
+          "type": "string",
+          "description": "The value every start and resume sets for the run alone."
+        },
+        "unattended": {
+          "type": "string",
+          "description": "The value an unattended run sets."
+        },
+        "work": {
+          "type": "string",
+          "description": "The value a run with YOLO on sets."
+        },
+        "startup": {
+          "type": "string",
+          "description": "The value an unattended start with YOLO on sets."
+        },
+        "conditional": {
+          "type": "string",
+          "description": "The value a run sets where giving it Facade Framework's tools needs it."
+        },
+        "note": {
+          "type": "string",
+          "description": "What the launch notes say of the value."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "One environment variable."
+    },
+    "WindowsMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "paste",
+          "description": "As a paste, as on other systems."
+        },
+        {
+          "type": "string",
+          "const": "console",
+          "description": "For a CLI that reads console input records."
+        },
+        {
+          "type": "string",
+          "const": "key_records",
+          "description": "As a paste sent whole as key-down records, for a CLI that turns on win32-input-mode itself\nand keeps a bracketed paste's content as it arrives (MSG-33)."
+        }
+      ],
+      "description": "How text goes to a CLI on Windows."
+    },
+    "YoloRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "off_args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments for a run with YOLO off, for a CLI that needs an explicit approval mode.",
+          "default": []
+        },
+        "work": {
+          "$ref": "#/$defs/RunOptions",
+          "description": "For every run with YOLO on.",
+          "default": {
+            "args": []
+          }
+        },
+        "startup": {
+          "$ref": "#/$defs/RunOptions",
+          "description": "For an unattended start with YOLO on.",
+          "default": {
+            "args": []
+          }
+        }
+      },
+      "description": "What YOLO adds to a launch."
+    }
+  }
+}

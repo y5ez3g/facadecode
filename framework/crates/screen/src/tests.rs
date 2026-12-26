@@ -1,3 +1,5 @@
+//! Checks terminal output, screen updates and replay.
+
 use super::*;
 
 #[test]

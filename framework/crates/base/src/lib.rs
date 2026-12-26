@@ -54,17 +54,17 @@ fn two_random_numbers_differ() {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
-#[cfg(test)]
-pub(crate) mod test_folder {
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_folder {
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
 
     /// An empty folder named for the test and this process, under the system's temporary folder,
     /// removed with what it holds once the test drops it.
-    pub(crate) struct TestFolder(PathBuf);
+    pub struct TestFolder(PathBuf);
 
     impl TestFolder {
-        pub(crate) fn new(name: &str) -> TestFolder {
+        pub fn new(name: &str) -> TestFolder {
             crate::test_support::require_isolated_home();
             let folder = std::env::temp_dir().join(format!("facade-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&folder);

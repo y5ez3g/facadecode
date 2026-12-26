@@ -1,0 +1,28 @@
+[package]
+name = "facade-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "How Facade Framework runs a coding CLI: the driver interface each CLI implements, and the algorithms every CLI shares."
+
+[features]
+# Measurement builds: performance records.
+perf = ["facade-base/perf"]
+
+[dependencies]
+facade-base.workspace = true
+facade-screen.workspace = true
+memchr.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+facade-base = { workspace = true, features = ["test-support"] }

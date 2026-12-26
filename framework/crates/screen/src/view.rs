@@ -105,6 +105,12 @@ fn visible_cells(row: &Row<Cell>, cols: usize, cells: &mut Vec<VisibleCell>) {
 }
 
 impl Screen {
+    /// Two views of this screen taken at the same revision are equal: it changes whenever output,
+    /// the end of a synchronized update or a resize can have changed what the screen shows.
+    pub fn revision(&self) -> u64 {
+        self.terminal.revision()
+    }
+
     /// The visible rows with how their cells are drawn, and the cursor.
     pub fn view(&self) -> ScreenView {
         let mut view = ScreenView::default();
@@ -181,6 +187,32 @@ mod tests {
             view.rows[1].iter().all(|cell| cell.text() == " "),
             "an open synchronized update shows the frame before it"
         );
+    }
+
+    #[test]
+    fn a_screen_at_the_same_revision_shows_the_same_view() {
+        let mut screen = Screen::new(10, 3, 0);
+        let mut seen = (screen.revision(), screen.view());
+        let mut step = |screen: &Screen, changes: bool, what: &str| {
+            let now = (screen.revision(), screen.view());
+            assert_eq!(now.0 != seen.0, changes, "{what}");
+            assert!(changes || now.1 == seen.1, "{what}");
+            seen = now;
+        };
+        screen.feed(b"");
+        screen.set_status_glyph(Some("*".into()));
+        screen.mark_pending_frame_earlier();
+        step(&screen, false, "nothing drawn");
+        screen.feed(b"text");
+        step(&screen, true, "output");
+        screen.feed(b"\x1b[?2026hheld");
+        step(&screen, true, "output held back by an update");
+        screen.end_synchronized_update();
+        step(&screen, true, "the update's end");
+        screen.resize(8, 3);
+        step(&screen, true, "a resize");
+        screen.resize(8, 3);
+        step(&screen, false, "the same size");
     }
 
     #[test]

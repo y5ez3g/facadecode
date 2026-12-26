@@ -253,6 +253,15 @@ async fn command_output(program: &'static str, args: &'static [&'static str]) ->
     String::from_utf8(output.stdout).ok()
 }
 
+/// Whether two names are the same variable's in an environment: Windows compares them without
+/// regard to case, Unix exactly.
+pub fn same_variable(one: &str, other: &str) -> bool {
+    match SYSTEM {
+        System::Windows => one.eq_ignore_ascii_case(other),
+        System::Unix => one == other,
+    }
+}
+
 /// The value of the variable `name` in `env`. Windows compares names without regard to case, as
 /// it gives `Path` where Unix gives `PATH`; Unix compares them exactly.
 pub fn env_var<'a>(
@@ -267,6 +276,25 @@ pub fn env_var<'a>(
         .map(|(_, value)| value.as_str())
 }
 
+/// Sets the variable `name` in `env` to `value`, in place of each that [`env_var`] would read for
+/// `name`: on Windows also one whose name differs only in case.
+pub fn set_env_var(
+    env: &mut std::collections::BTreeMap<String, String>,
+    name: &str,
+    value: String,
+) {
+    remove_env_var(env, name);
+    env.insert(name.to_owned(), value);
+}
+
+/// Removes the variable `name` from `env`, and on Windows each whose name differs only in case.
+pub fn remove_env_var(env: &mut std::collections::BTreeMap<String, String>, name: &str) {
+    #[cfg(unix)]
+    env.remove(name);
+    #[cfg(windows)]
+    env.retain(|each, _| !each.eq_ignore_ascii_case(name));
+}
+
 /// The user's home folder as programs on this system find it in the environment `env`, as Node's
 /// `os.homedir()` does: `USERPROFILE` on Windows, `HOME` on Unix; None where it is unset or empty.
 pub fn home_folder_in(
@@ -279,6 +307,35 @@ pub fn home_folder_in(
     env_var(env, name)
         .filter(|home| !home.is_empty())
         .map(std::path::PathBuf::from)
+}
+
+#[cfg(test)]
+mod variable_tests {
+    use std::collections::BTreeMap;
+
+    use super::{env_var, remove_env_var, set_env_var};
+
+    /// A variable is set and removed by its name as the system compares names: on Windows in any
+    /// case, so that `PATH` takes the place of `Path`; on Unix only as written.
+    #[test]
+    fn a_variable_is_set_and_removed_by_the_system_s_rule_for_names() {
+        let given = BTreeMap::from([("Path".to_owned(), "C:\\bin".to_owned())]);
+        let mut set = given.clone();
+        set_env_var(&mut set, "PATH", "/bin".into());
+        let mut removed = given.clone();
+        remove_env_var(&mut removed, "PATH");
+        assert_eq!(env_var(&set, "PATH"), Some("/bin"));
+        if cfg!(windows) {
+            assert_eq!(
+                set,
+                BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())])
+            );
+            assert!(removed.is_empty());
+        } else {
+            assert_eq!(env_var(&set, "Path"), Some("C:\\bin"));
+            assert_eq!(removed, given);
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

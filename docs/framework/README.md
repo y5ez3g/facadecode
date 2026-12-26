@@ -38,6 +38,7 @@ temporary Facade home are in [framework/README.md](../../framework/README.md).
 | [Keeper API](spec/interfaces/keeper-api.md) | The JSON-RPC between the daemon and the keeper |
 | [Storage](spec/interfaces/storage.md) | Database tables, state files, each run's private files, logs, compatibility and retention |
 | [Settings](spec/interfaces/settings.md) | `facade.json`: settings, custom programs, validation and older formats |
+| [CLI rule format](spec/interfaces/cli-rule-format.md) | The fields of a built-in CLI's JSON file, generated from `framework/crates/kernel` |
 
 The machine-readable contracts stay with the code: `framework/protocol/protocol.schema.json`,
 `keeper.schema.json` and `protocol.ts`, generated from `framework/crates/base`.
@@ -50,6 +51,7 @@ The machine-readable contracts stay with the code: `framework/protocol/protocol.
 | [Engineering](islands/engineering.md) | Engineering and compatibility rules, large changes across islands |
 | [base](islands/base.md) | Shared protocols, platform code, settings and the texts a model reads |
 | [screen](islands/screen.md) | The headless terminal behind every agent |
+| [kernel](islands/kernel.md) | What every CLI shares: how it is started, given tools and read |
 | [rules](islands/rules.md), [rules: input](islands/rules-input.md) | What Facade Framework knows of each CLI |
 | [keeper](islands/keeper.md) | The parent of every CLI, holding its terminal |
 | [relay](islands/relay.md) | `facade-mcp`, between a CLI's MCP client and the daemon |

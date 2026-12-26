@@ -449,6 +449,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "facade-kernel"
+version = "0.1.2"
+dependencies = [
+ "facade-base",
+ "facade-screen",
+ "memchr",
+ "regex",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
+ "toml_edit",
+ "unicode-width",
+]
+
+[[package]]
 name = "facade-relay"
 version = "0.1.2"
 dependencies = [

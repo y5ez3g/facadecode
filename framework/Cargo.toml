@@ -14,6 +14,7 @@ members = [
 	"vendor/vte",
 	"crates/screen",
 	"crates/rules",
+	"crates/kernel",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ rust-version = "1.98"
 [workspace.dependencies]
 facade-base = { path = "crates/base" }
 facade-screen = { path = "crates/screen" }
+facade-kernel = { path = "crates/kernel" }
 facade-rules = { path = "crates/rules" }
 facade-keeper = { path = "crates/keeper" }
 facade-daemon = { path = "crates/daemon" }
