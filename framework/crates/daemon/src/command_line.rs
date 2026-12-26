@@ -1,8 +1,10 @@
 //! What a run's command line is made of, before runs prepares it: its configured CLI entry
-//! (rule, program, arguments and environment) and whether that CLI can start in the folder.
+//! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
 //!
-//! The paths a program is found by are `facade_base::programs`; what a CLI adds to its command line
-//! and environment is `facade_rules`.
+//! `facade_kernel::entries` reads the entry, locates the program and prepares arguments to save
+//! and replay. `facade_kernel::arguments` parses the command line. `facade_kernel::environment`
+//! defines which variables the run adds or omits. The `runs` module assembles the final command
+//! line with `facade_kernel::launch::plan`.
 
 #[cfg(unix)]
 mod login_inventory;
@@ -17,8 +19,12 @@ use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
 use facade_base::settings::Settings;
-use facade_rules::Rule;
-use facade_rules::entries::{self, Entry, LaunchOptions};
+use facade_kernel::arguments;
+use facade_kernel::catalog::Cli;
+use facade_kernel::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::session;
+
+use crate::catalog::catalog;
 use tokio::io::AsyncReadExt;
 
 use crate::{Daemon, blocking_in_place};
@@ -45,8 +51,8 @@ pub(crate) fn settings_names() -> Option<Vec<String>> {
 pub(crate) struct Configured {
     /// The CLI its agent records: the configured entry's name.
     pub(crate) cli: String,
-    /// The rule it runs by: its entry's type's; none for a program.
-    pub(crate) rule: Option<&'static Rule>,
+    /// The built-in it runs as: its entry's type; none for a program.
+    pub(crate) built_in: Option<&'static Cli>,
     /// The settings file entry that supplies this CLI.
     entry: Entry,
     /// The program its entry names in place of its rule's, once found where it starts
@@ -64,7 +70,7 @@ pub(crate) fn configure(
     folder: &str,
     by_model: bool,
 ) -> Result<Configured, ErrorBody> {
-    let entries = entries::read(settings);
+    let entries = entries::read(catalog(), settings);
     let folder = Path::new(folder);
     let entry = entries::select(&entries, &args.cli, folder, &args.env).map_err(|error| {
         let available = available_clis(&entries, &args.env, folder);
@@ -75,13 +81,18 @@ pub(crate) fn configure(
         error
     })?;
     let (model, effort) = (args.model.as_deref(), args.effort.as_deref());
-    if let Some(message) = entry.choice_refusal(model, effort, by_model) {
+    let wording = if by_model {
+        ChoiceWording::Mcp
+    } else {
+        ChoiceWording::CommandLine
+    };
+    if let Some(message) = entry.choice_refusal(model, effort, wording) {
         return Err(ErrorBody::new(Reason::Unsupported, message));
     }
     let options = entry.launch_options(model, effort, &args.args)?;
     Ok(Configured {
         cli: entry.name.clone(),
-        rule: entry.kind.and_then(|kind| kind.rule()),
+        built_in: entry.cli(),
         entry: entry.clone(),
         program: None,
         options,
@@ -129,8 +140,8 @@ impl Configured {
     /// session and without its start prompt, which the CLI still gets at start (START-64).
     pub(crate) fn saved_options(&self) -> LaunchOptions {
         let mut options = self.options.clone();
-        if let Some(rule) = self.rule {
-            options.args = rule.replayable(&options.args);
+        if let Some(cli) = self.built_in {
+            options.args = arguments::replayable(cli, &options.args);
         }
         options
     }
@@ -165,7 +176,7 @@ impl Configured {
             .map_err(|error| {
                 with_available_clis(
                     error,
-                    &available_clis(&entries::read(settings), env, folder),
+                    &available_clis(&entries::read(catalog(), settings), env, folder),
                 )
             })?;
         self.program = Some(program.to_string_lossy().into_owned());
@@ -233,9 +244,9 @@ impl Configured {
 }
 
 /// Checks session support before the configured CLI starts.
-pub(crate) fn check_session(configured: &Configured, session: &str) -> Result<(), ErrorBody> {
-    match configured.rule {
-        Some(rule) if rule.resume_args(session).is_some() => Ok(()),
+pub(crate) fn check_session(configured: &Configured) -> Result<(), ErrorBody> {
+    match configured.built_in {
+        Some(cli) if session::resumes(cli) => Ok(()),
         _ => {
             let message = format!(
                 "{} does not support resuming sessions through Facade Framework",
@@ -270,14 +281,14 @@ pub(crate) struct Resumed {
 /// no model or effort of its own.
 pub(crate) fn resume_entry(
     settings: &Settings,
-    rule: &'static Rule,
+    built_in: &'static Cli,
     cli: &str,
     cwd: &str,
     env: &BTreeMap<String, String>,
     from_login_shell: bool,
     saved: LaunchOptions,
 ) -> Result<Resumed, ErrorBody> {
-    let all = entries::read(settings);
+    let all = entries::read(catalog(), settings);
     let Some(entry) = entries::find(&all, cli) else {
         let file = facade_base::settings::settings_file()
             .map(|file| facade_base::settings::shown(&file))
@@ -296,25 +307,26 @@ pub(crate) fn resume_entry(
         Some(hint) => entry.resolve_program_from_login_shell(Path::new(cwd), &env, hint),
         None => entry.resolve_program(Path::new(cwd), &env),
     })?;
-    let runs_now = entry.kind.and_then(|kind| kind.rule());
-    if runs_now.is_none_or(|now| now.cli != rule.cli) {
-        let now = runs_now.map_or("a program", |now| now.display_name.as_str());
+    let runs_now = entry.cli();
+    if runs_now.is_none_or(|now| now.name() != built_in.name()) {
+        let now = runs_now.map_or("a program", Cli::display_name);
         let message = format!(
             "{} now uses {now}, but this session belongs to {}. It cannot be resumed with the \
              current CLI entry",
-            entry.setting, rule.display_name
+            entry.setting,
+            built_in.display_name()
         );
         return Err(by_entry(
             ErrorBody::new(Reason::Unsupported, message),
             entry,
         ));
     }
-    rule.check_managed_options(&saved.args)
-        .map_err(ErrorBody::invalid_argument)?;
-    let (has_model, has_effort) = rule.choices.chosen_in(&rule.arguments, &saved.args);
-    let mut words = rule.choices.args(
-        saved.model.as_deref().filter(|_| !has_model),
-        saved.effort.as_deref().filter(|_| !has_effort),
+    arguments::check_managed_options(built_in, &saved.args).map_err(ErrorBody::invalid_argument)?;
+    let mut words = arguments::replay_choices(
+        built_in,
+        saved.model.as_deref(),
+        saved.effort.as_deref(),
+        &saved.args,
     );
     words.extend(saved.args);
     Ok(Resumed {
@@ -341,12 +353,12 @@ fn quoted(text: &str) -> String {
 /// keeper-verified identity.
 pub(crate) fn creator_environment(
     read: Option<BTreeMap<String, String>>,
-    rule: Option<&Rule>,
+    cli: Option<&Cli>,
 ) -> Result<BTreeMap<String, String>, &'static str> {
     let Some(mut env) = read else {
         return Err("its CLI is not running");
     };
-    crate::runs::restore_launch_environment(&mut env, rule);
+    crate::runs::restore_launch_environment(&mut env, cli);
     env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
     Ok(env)
 }
@@ -440,7 +452,7 @@ fn clis_from(environment: &BTreeMap<String, String>, folder: &str) -> CliListRes
             };
         }
     };
-    let clis = entries::read(&settings)
+    let clis = entries::read(catalog(), &settings)
         .iter()
         .filter_map(|entry| {
             let checked = cli_problem(entry, environment, folder)?;
@@ -495,7 +507,7 @@ mod tests {
     /// A verified run supplies its ordinary environment without relay wiring or old identity.
     #[test]
     fn a_creator_s_environment_comes_without_what_its_rule_added() {
-        let fake = facade_rules::find("fake").unwrap().unwrap();
+        let fake = crate::catalog::cli(Some("fake")).unwrap();
         let read: BTreeMap<String, String> = [
             ("FACADE_AGENT", "a1"),
             ("FAKECLI_MCP", "/opt/facade-mcp"),
@@ -541,7 +553,7 @@ mod tests {
                 "/person,/home/.facade/framework/runs/a1/1f/copilot-instructions,/project".into(),
             ),
         ]);
-        let copilot = facade_rules::find("copilot").unwrap().unwrap();
+        let copilot = crate::catalog::cli(Some("copilot")).unwrap();
         let inherited = creator_environment(Some(read.clone()), Some(copilot)).unwrap();
         assert_eq!(
             inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
@@ -550,7 +562,7 @@ mod tests {
         assert!(!inherited.contains_key("FACADE_AGENT"));
 
         let mut shell = read;
-        facade_rules::restore_config_environment(&mut shell);
+        facade_kernel::environment::leave_runs(crate::catalog::catalog(), &mut shell);
         assert_eq!(
             shell["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
             "/person,/project"

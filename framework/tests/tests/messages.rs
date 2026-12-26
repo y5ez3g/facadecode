@@ -1,10 +1,15 @@
-//! Messages: `facade send` and `facade rename`, delivery by each agent's typist with its draft
-//! protected, a read that takes a waiting message so it is never typed, what a send's receipt and
-//! its repeat by request ID say across a daemon crash, and a command in an agent's terminal acting
-//! as the command line.
+//! Scenarios for `facade send`, `facade rename` and delivery receipts. Even inside an agent's
+//! terminal, `facade send` identifies the sender as the command line.
+//!
+//! The typist protects the person's draft and skips a waiting message if the agent has already read
+//! it. The typist never types a space or presses Backspace to check for a hint in the input box
+//! (MSG-29, MSG-31, MSG-33, MSG-39).
 
-use std::process::{Child, Output, Stdio};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
 
+use facade_scenarios::messages::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -19,161 +24,10 @@ fn facade_as(home: &TestHome, agent: &str, args: &[&str]) -> Output {
         .expect("could not run facade")
 }
 
-/// Starts `facade send` in the background.
-fn send_in_background(home: &TestHome, args: &[&str]) -> Child {
-    let mut command = home.command(&test_binaries().facade);
-    command
-        .arg("send")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command.spawn().expect("could not run facade send")
-}
-
-/// An `agent.send` from the command line under way: its connection and the call's ID.
-struct Sending(DaemonTestClient, u64);
-
-/// Starts an `agent.send` of `text` to `to` from the command line, with request ID `request` where
-/// given, without waiting for its receipt.
-fn begin_send(home: &TestHome, to: &str, text: &str, request: Option<&str>) -> Sending {
-    let mut wire = connect(home);
-    let mut args = json!({ "to": to, "text": text });
-    if let Some(request) = request {
-        args["request_id"] = json!(request);
-    }
-    let call = wire.send("call", json!({ "op": "agent.send", "args": args }));
-    Sending(wire, call)
-}
-
-impl Sending {
-    /// The send's answer, once it comes, within the 30 seconds a send has and some to spare.
-    fn answer(self) -> Value {
-        let Sending(wire, call) = self;
-        wire.wait_for_response(call, secs(45))
-            .expect("the send answers")
-    }
-
-    /// The send's receipt, once it comes.
-    fn receipt(self) -> Value {
-        let answer = self.answer();
-        assert!(answer["result"].is_object(), "{answer}");
-        answer["result"].clone()
-    }
-
-    /// Whether the send has answered after `wait`.
-    fn answered_within(&self, wait: std::time::Duration) -> bool {
-        self.0.wait_for_response(self.1, wait).is_some()
-    }
-}
-
-/// The receipt of a send repeated by its request ID on a new connection, after the first call was
-/// cut off: it joins the message's delivery or answers what became of it.
-fn repeat_send(home: &TestHome, to: &str, text: &str, request: &str) -> Value {
-    let repeated = connect(home).call(
-        "agent.send",
-        json!({ "to": to, "text": text, "request_id": request }),
-    );
-    assert_eq!(repeated["result"]["repeated"], true, "{repeated}");
-    repeated["result"].clone()
-}
-
-/// The delivery facts of a receipt: its status, reason, how much was typed, how it was delivered.
-fn delivery_of(receipt: &Value) -> (Value, Value, Value, Value) {
-    let delivery = &receipt["message"]["delivery"];
-    (
-        delivery["status"].clone(),
-        delivery["reason"].clone(),
-        delivery["text_written"].clone(),
-        delivery["delivered_via"].clone(),
-    )
-}
-
-/// A receipt's facts of a message typed and submitted: delivered through the terminal, all of it.
-fn typed_in() -> (Value, Value, Value, Value) {
-    (
-        json!("success"),
-        Value::Null,
-        json!("full"),
-        json!("terminal"),
-    )
-}
-
-/// Agent `agent`'s address, such as `a1@laptop`.
-fn address(home: &TestHome, agent: &str) -> String {
-    home.agent_record(agent).unwrap()["address"]
-        .as_str()
-        .unwrap()
-        .to_string()
-}
-
-/// The receipt address of message `message` on the machine agent `agent` runs on, such as
-/// `m1@laptop`.
-fn receipt_id(home: &TestHome, agent: &str, message: &str) -> String {
-    let address = address(home, agent);
-    let (_, machine) = address.split_once('@').unwrap();
-    format!("{message}@{machine}")
-}
-
-/// The fake CLI agent `agent`'s own Facade Framework tools.
-fn delivered(home: &TestHome, agent: &str, message: &str) -> String {
-    let record = home.agent_record(agent).expect("the recipient");
-    let address = record["address"].as_str().unwrap();
-    let name = record["name"].as_str().unwrap();
-    let machine = address.split_once('@').unwrap().1;
-    format!("Delivered {message}@{machine} to {name} ({address}).")
-}
-
-fn tools_of(home: &TestHome, agent: &str) -> McpTestClient {
-    McpTestClient::open_configured(home, agent)
-}
-
-/// Reads agent `agent`'s inbox through its own `read_messages` with `arguments`, and returns the
-/// messages it gave.
-fn read_messages(tools: &mut McpTestClient, arguments: Value) -> Vec<Value> {
-    let read = tools.call("read_messages", arguments);
-    assert_eq!(read["status"], "success", "{read}");
-    read["data"]["messages"].as_array().unwrap().clone()
-}
-
-/// The IDs of `messages`, as `read_messages` gives them.
-fn ids(messages: &[Value]) -> Vec<&str> {
-    messages
-        .iter()
-        .map(|message| message["id"].as_str().unwrap())
-        .collect()
-}
-
-/// Waits until message `number` is kept and waits for its recipient's input. Read from `facade.db`
-/// itself: a read through Facade Framework would deliver it, and a send's receipt comes only once it is
-/// settled.
-fn wait_pending(home: &TestHome, number: u64) {
-    assert!(
-        wait_until(secs(30), || kept(home, number)
-            .is_some_and(|kept| kept.0 == "pending")),
-        "#m{number} is not pending: {:?}\n{}",
-        kept(home, number),
-        home.daemon_log()
-    );
-}
-
-/// Puts a draft into the agent's input, as a person typing does, and waits until its screen shows
-/// it.
-fn type_draft(home: &TestHome, agent: &str, draft: &str) {
-    home.run_facade_ok(&["type", agent, draft]);
-    assert!(
-        wait_until(secs(10), || home
-            .screen(agent)
-            .contains(&format!("❯ {draft}"))),
-        "{}",
-        home.screen(agent)
-    );
-}
-
 /// MSG-11, MCP-17: A message is pasted as one draft with its sender, number and reply reference.
 /// A managed relay replies using its inbox number. The sender still gets the full receipt address.
 #[test]
-fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender() {
+fn msg_7_11_12_a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sender() {
     let home = TestHome::new("send");
     let ada = home.start_named_fake("ada", &[]);
     let bob = home.start_named_fake("bob", &[]);
@@ -245,6 +99,7 @@ fn a_message_is_typed_into_its_recipient_s_input_under_a_header_naming_its_sende
         )) && screen.contains("\n  hi bob\n  second line"),
         "the test CLI shows every line: {screen}"
     );
+    home.wait_for_terminal_delivery(3);
     let read = bob_relay.call("read_messages", json!({ "last": 1 }));
     assert_eq!(read["status"], "success", "{read}");
     let shown = &read["data"]["messages"][0];
@@ -349,7 +204,7 @@ fn a_sender_s_name_cannot_break_out_of_its_message_s_header() {
 /// A CLI that keeps the paste after Enter has taken no message. The receipt still records that
 /// the text and Enter reached its terminal.
 #[test]
-fn a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
+fn dapi_24_a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
     let home = TestHome::new("kept-after-enter");
     home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "5000")]);
     home.start_named_fake("worker", &[("FAKECLI_IGNORE_ENTER", "1")]);
@@ -362,31 +217,62 @@ fn a_send_fails_when_its_cli_keeps_the_draft_after_enter() {
     assert!(home.submitted_messages().is_empty());
 }
 
-/// The CLI ignores its first Enter and takes the same paste on a later one.
-#[test]
-fn a_send_repeats_enter_when_its_cli_keeps_the_same_draft() {
-    let home = TestHome::new("repeat-enter");
+/// The first Enter is lost, and the first message stays in the input. Returns the bytes that a
+/// second message types until its deadline, where it fails because of a draft.
+fn typed_after_an_unconfirmed_message(case: &str, look: &[(&str, &str)]) -> Vec<u8> {
+    let home = TestHome::new(case);
+    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "2500")]);
     let keys = home.folder().join("keys");
-    home.start_named_fake(
-        "worker",
-        &[
-            ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
-            ("FAKECLI_KEYS", keys.to_str().unwrap()),
-        ],
-    );
-    let receipt = begin_send(&home, "worker", "send this once @worker", None).receipt();
-    assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
-    let keys = std::fs::read(keys).unwrap();
-    let tail = b"@worker \x1b[201~";
-    let end = keys
-        .windows(tail.len())
-        .position(|part| part == tail)
-        .unwrap()
-        + tail.len();
-    assert_eq!(keys[end..].iter().filter(|&&key| key == b'\r').count(), 2);
-    let submitted = home.submitted_messages();
-    assert_eq!(submitted.len(), 1, "{submitted:?}");
-    assert!(submitted[0].ends_with("send this once @worker "));
+    let mut env = vec![
+        ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
+        ("FAKECLI_KEYS", keys.to_str().unwrap()),
+    ];
+    env.extend(look);
+    home.start_named_fake("worker", &env);
+    if case == "starting" {
+        assert!(wait_for_screen_text(&home, "worker", "Starting session"));
+    }
+    let receipt = begin_send(&home, "worker", "first text", None).receipt();
+    let delivery = &receipt["message"]["delivery"];
+    assert_eq!(delivery["status"], "failure", "{case}: {receipt}");
+    assert_eq!(delivery["reason"], "submission_unconfirmed");
+    assert_eq!(delivery["text_written"], "full");
+    assert_eq!(delivery["enter_written"], true);
+    assert!(home.submitted_messages().is_empty());
+    let first = std::fs::read(&keys).unwrap();
+    assert!(first.ends_with(b"\x1b[201~\r"), "{case}: {first:?}");
+
+    let second = begin_send(&home, "worker", "second text", None).receipt();
+    let delivery = &second["message"]["delivery"];
+    assert_eq!(delivery["status"], "failure", "{case}: {second}");
+    assert_eq!(delivery["reason"], "input_draft", "{case}: {second}");
+    assert_eq!(delivery["text_written"], "none", "{case}: {second}");
+    assert!(home.submitted_messages().is_empty(), "{case}");
+    std::fs::read(keys).unwrap().split_off(first.len())
+}
+
+/// MSG-29, MSG-33, MSG-37. The first Enter is lost, and the first message stays in the input.
+/// The second message's symbol finds it and is taken back: the two never go together.
+#[test]
+fn a_later_send_never_joins_an_unconfirmed_message() {
+    let printing = [("FAKECLI_PRINT_MS", "80"), ("FAKECLI_UNFOLD_PASTE", "1")];
+    for (case, look) in [("idle", &[][..]), ("printing", &printing)] {
+        let typed = typed_after_an_unconfirmed_message(case, look);
+        let symbols = typed.windows(4).filter(|w| *w == "📨".as_bytes()).count();
+        assert_eq!(symbols, 1, "{case}: {typed:?}");
+        assert!(typed.ends_with(b"\x7f"), "{case}: {typed:?}");
+        assert!(!typed.contains(&b'\r'), "{case}: {typed:?}");
+    }
+}
+
+/// MSG-29, MSG-33. Grok Build draws its box's left border on every row. While an unconfirmed
+/// message stays in such a box, the next one types nothing and fails as `input_draft` at its
+/// deadline.
+#[test]
+fn msg_29_a_later_send_types_nothing_into_a_bordered_box_with_an_unconfirmed_message() {
+    let grok = [("FAKECLI_LOOK", "grok"), ("FAKECLI_GROK_START_MS", "5000")];
+    let typed = typed_after_an_unconfirmed_message("starting", &grok);
+    assert!(typed.is_empty(), "{typed:?}");
 }
 
 /// A message a draft holds until its deadline fails, and its send says the draft held it.
@@ -413,7 +299,7 @@ fn a_send_a_draft_held_until_its_deadline_says_so() {
 /// DAPI-26, SHELL-17: the time between reading a Terminal call and admitting it spends its
 /// delivery budget, leaving time for the held-draft receipt to reach the Shell.
 #[test]
-fn a_local_send_uses_its_budget_while_waiting_for_admission() {
+fn dapi_26_a_local_send_uses_its_budget_while_waiting_for_admission() {
     let home = TestHome::new("send-admission");
     let gate = "before-send-admission";
     home.start_facade_with(&[("FACADE_TEST_GATES", gate)]);
@@ -439,14 +325,14 @@ fn a_local_send_uses_its_budget_while_waiting_for_admission() {
 /// The typist never types a message over a draft: the message waits until the input is empty, then
 /// goes in alone.
 #[test]
-fn a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it() {
+fn dapi_24_a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it() {
     let home = TestHome::new("senddraft");
     home.start_named_fake("worker", &[]);
     type_draft(&home, "worker", "my draft");
     let send = begin_send(&home, "worker", "hello", None);
     wait_pending(&home, 1);
     // The person clears the draft; keys go before a message waiting for the input.
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
+    home.erase_typed("worker", "my draft");
     let receipt = send.receipt();
     assert_eq!(receipt["message"]["message_id"], "m1", "{receipt}");
     assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
@@ -462,8 +348,8 @@ fn a_message_waits_while_a_draft_holds_the_input_and_never_types_over_it() {
 }
 
 /// A CLI redraws frame after frame while messages go in. Each draw queries its terminal's device
-/// attributes, and each reply triggers the next redraw. The redraw interval is shorter than the
-/// draft's settle time.
+/// attributes, and each reply triggers the next redraw. The CLI redraws more often than once every
+/// 200 ms, and a read can end before the CLI draws the input box (MSG-33).
 #[test]
 fn messages_go_into_a_cli_that_redraws_without_a_pause() {
     const ATTRIBUTES_REPLY: &[u8] = b"\x1b[?6c";
@@ -482,6 +368,7 @@ fn messages_go_into_a_cli_that_redraws_without_a_pause() {
                 ("FAKECLI_KEYS", keys.to_str().unwrap()),
                 ("FAKECLI_KEYLOG", key_times.to_str().unwrap()),
                 ("FAKECLI_DRAW_INTERVAL_MS", "8"),
+                ("FAKECLI_DRAW_IN_TWO_MS", "1"),
             ],
         );
         let answers = || {
@@ -534,13 +421,15 @@ fn messages_go_into_a_cli_that_redraws_without_a_pause() {
     }
 }
 
-/// Opens the person's window on agent `agent`: `facade attach` in a terminal of its own.
+/// Runs `facade attach` in a separate terminal for `agent`. Matching the agent's terminal size
+/// keeps the CLI from redrawing when the window opens.
 fn attached(home: &TestHome, agent: &str) -> TestTerminal {
+    let (cols, rows) = facade_base::model::terminal::DEFAULT_TERMINAL_SIZE;
     let term = TestTerminal::spawn(
         home.command(&test_binaries().facade)
             .args(["attach", agent]),
-        80,
-        24,
+        cols,
+        rows,
     );
     assert!(
         term.wait_for(secs(30), |text| text.contains('❯')),
@@ -557,8 +446,9 @@ fn begin_paste(home: &TestHome, to: &str, text: &str, number: u64) -> Sending {
     assert!(
         wait_until(secs(30), || kept(home, number)
             .is_some_and(|kept| kept.4.is_some())),
-        "#m{number}'s paste has not begun: {:?}",
-        kept(home, number)
+        "#m{number}'s paste has not begun: {:?}\n{}",
+        kept(home, number),
+        home.daemon_log()
     );
     send
 }
@@ -645,6 +535,45 @@ fn a_message_goes_in_behind_the_draft_the_person_submits() {
     );
 }
 
+/// MSG-33, MSG-39. The CLI ignores the first Enter, leaving the draft in place. The typist takes
+/// back only the symbol. After the second Enter submits the draft, the typist submits the waiting
+/// message exactly once, even without a stored box.
+#[test]
+fn a_retracted_symbol_keeps_the_draft_and_the_waiting_message() {
+    let home = TestHome::new("send-retract");
+    let keys = home.folder().join("keys");
+    home.start_named_fake(
+        "worker",
+        &[
+            ("FAKECLI_IGNORE_FIRST_ENTER", "1"),
+            ("FAKECLI_KEYS", keys.to_str().unwrap()),
+        ],
+    );
+    type_draft(&home, "worker", "my draft");
+    let mut wire = connect(&home);
+    type_raw(&mut wire, "worker", "\r");
+    let send = begin_send(&home, "worker", "after mine", None);
+    assert!(wait_until(secs(10), || std::fs::read(&keys)
+        .is_ok_and(|data| data.ends_with(b"\x7f"))));
+    assert_eq!(
+        std::fs::read(&keys).unwrap(),
+        "my draft\r\x1b[200~📨\x1b[201~\x7f".as_bytes()
+    );
+    assert!(wait_until(secs(5), || {
+        let screen = home.screen("worker");
+        screen.contains("❯ my draft") && !screen.contains('📨')
+    }));
+    wait_pending(&home, 1);
+    assert!(home.submitted_messages().is_empty());
+    type_raw(&mut wire, "worker", "\r");
+    let receipt = send.receipt();
+    assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
+    assert_eq!(
+        home.submitted_messages(),
+        ["my draft", "📨 Message m1 from command line\nafter mine "]
+    );
+}
+
 /// What the person types while a message goes in follows it: the message is submitted alone, and
 /// their text is their own draft afterwards, every key in order, Ctrl+C with its effect.
 #[test]
@@ -715,7 +644,7 @@ fn text_typed_while_a_message_goes_in_stays_the_person_s_own() {
 /// Messages keep going in between the lines a person types and submits, each alone, and every line
 /// is submitted as it was typed.
 #[test]
-fn messages_and_a_person_s_lines_go_in_one_at_a_time() {
+fn msg_28_messages_and_a_person_s_lines_go_in_one_at_a_time() {
     let home = TestHome::new("sendlines");
     home.start_named_fake("worker", &[]);
     let term = attached(&home, "worker");
@@ -749,10 +678,37 @@ fn messages_and_a_person_s_lines_go_in_one_at_a_time() {
     assert_eq!(messages, 12, "{submitted:?}");
 }
 
+/// MSG-16. Seeing the body in the terminal can precede the terminal receipt.
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "uses the debug hold on message submission"
+)]
+fn msg_16_last_excludes_a_paste_until_terminal_delivery() {
+    let home = TestHome::new("read-while-typing");
+    home.fault("hold-message-enter", "");
+    let worker = home.start_named_fake("worker", &[]);
+    let mut tools = McpTestClient::open_configured(&home, &worker.id);
+    let sent = begin_send(&home, "worker", "read once", None);
+    assert!(wait_for_screen_text(&home, "worker", "[Pasted text #1"));
+    assert!(read_messages(&mut tools, json!({"last": 1})).is_empty());
+    assert!(read_messages(&mut tools, json!({})).is_empty());
+    assert!(home.submitted_messages().is_empty());
+    std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
+    assert_eq!(delivery_of(&sent.receipt()), typed_in());
+    let history = read_messages(&mut tools, json!({"last": 1}));
+    assert_eq!(ids(&history), ["m1"]);
+    assert_eq!(history[0]["text"], "read once");
+    assert_eq!(
+        home.submitted_messages(),
+        ["📨 Message m1 from command line\nread once "]
+    );
+}
+
 /// Reading a message that waits for the input delivers it: its sender learns it was read, and it is
 /// never typed.
 #[test]
-fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
+fn msg_16_a_read_delivers_a_waiting_message_so_it_is_never_typed() {
     let home = TestHome::new("sendread");
     let worker = home.start_named_fake("worker", &[]);
     let other = home.start_named_fake("other", &[]);
@@ -789,7 +745,7 @@ fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
         "{receipt}"
     );
     // The draft clears and a later message goes in alone: the one read was dropped from the typist.
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
+    home.erase_typed("worker", "my draft");
     assert_eq!(
         home.run_facade_ok(&["send", "worker", "next", "-w"]).trim(),
         delivered(&home, &worker.id, "m3")
@@ -813,7 +769,7 @@ fn a_read_delivers_a_waiting_message_so_it_is_never_typed() {
 }
 
 #[test]
-fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
+fn life_19_rename_trims_a_name_and_gives_a_blank_one_a_default() {
     let home = TestHome::new("rename");
     let worker = home.start_named_fake("worker", &[]);
     home.start_named_fake("other", &[]);
@@ -907,27 +863,6 @@ fn rename_trims_a_name_and_gives_a_blank_one_a_default() {
     );
 }
 
-/// Message records live in the daemon's memory, but their numbers come from the store: a new daemon
-/// never gives one twice.
-#[test]
-fn message_numbers_are_never_given_twice_across_daemons() {
-    let home = TestHome::new("sendnumbers");
-    let worker = home.start_named_fake("worker", &[]);
-    assert_eq!(
-        home.run_facade_ok(&["send", "worker", "first", "-w"])
-            .trim(),
-        delivered(&home, &worker.id, "m1")
-    );
-    let old = home.kill_daemon();
-    home.wait_for_daemon_after(old, secs(30))
-        .expect("a replacement daemon");
-    assert_eq!(
-        home.run_facade_ok(&["send", "worker", "second", "-w"])
-            .trim(),
-        delivered(&home, &worker.id, "m2")
-    );
-}
-
 /// A `facade` command run in an agent's terminal acts as the command line, whatever of the agent it
 /// finds there: its `FACADE_AGENT`, or the session its CLI names. Its message is signed by the
 /// command line.
@@ -963,20 +898,8 @@ fn a_command_in_an_agent_s_terminal_acts_as_the_command_line() {
     );
 }
 
-/// Waits up to `timeout` for a command started in the background, and returns its output, or none
-/// if it is still running.
-fn output_within(mut child: Child, timeout: std::time::Duration) -> Option<Output> {
-    if !wait_until(timeout, || {
-        child.try_wait().is_ok_and(|status| status.is_some())
-    }) {
-        let _ = child.kill();
-        return None;
-    }
-    child.wait_with_output().ok()
-}
-
 #[test]
-fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
+fn dapi_23_msg_2_shell_17_shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
     let home = TestHome::new("shell-send-modes");
     let worker = home.start_named_fake("worker", &[]);
     type_draft(&home, "worker", "my draft");
@@ -993,7 +916,7 @@ fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
     assert!(home.submitted_messages().is_empty());
     assert!(home.screen("worker").contains("my draft"));
 
-    home.run_facade_ok(&["type", "worker", "-k", "Ctrl+C"]);
+    home.erase_typed("worker", "my draft");
     let waited = home.run_facade(&["send", "worker", "waited for delivery", "-w"]);
     assert_eq!(waited.status.code(), Some(0), "{}", stderr(&waited));
     assert!(waited.stderr.is_empty(), "{}", stderr(&waited));
@@ -1012,7 +935,7 @@ fn shell_send_saves_behind_a_draft_and_waits_for_delivery_when_requested() {
 }
 
 #[test]
-fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
+fn msg_11_13_shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
     let home = TestHome::new("shell-send-managed-reply");
     let worker = home.start_named_fake("worker", &[]);
     let other = home.start_named_fake("c1", &[]);
@@ -1084,7 +1007,7 @@ fn shell_receives_only_the_first_linked_reply_from_the_managed_recipient() {
 }
 
 #[test]
-fn a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply_budget() {
+fn msg_14_a_guest_can_answer_shell_and_a_late_reply_exceeds_the_same_delivery_and_reply_budget() {
     use std::time::Instant;
 
     let home = TestHome::new("shell-send-guest");
@@ -1190,7 +1113,7 @@ fn cancel_send_at(home: &TestHome, gate: &str, wait_for: Option<&str>) -> Value 
 }
 
 #[test]
-fn an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference() {
+fn dapi_28_an_explicit_send_cancelled_before_paste_keeps_its_assigned_reference() {
     let home = TestHome::new("shell-send-early-cancel");
     let reply = cancel_send_at(&home, "before-paste-begins", Some("delivery"));
     let machine = &home.hello_result().unwrap()["machine_id"];
@@ -1215,7 +1138,7 @@ fn a_legacy_send_cancelled_before_paste_omits_delivery_facts() {
 }
 
 #[test]
-fn a_result_wait_interrupted_after_delivery_reports_both_facts() {
+fn dapi_40_a_result_wait_interrupted_after_delivery_reports_both_facts() {
     let home = TestHome::new("shell-send-late-cancel");
     let reply = cancel_send_at(&home, "before-send-answer", Some("result"));
     let machine = &home.hello_result().unwrap()["machine_id"];
@@ -1230,7 +1153,7 @@ fn a_result_wait_interrupted_after_delivery_reports_both_facts() {
 }
 
 #[test]
-fn a_result_wait_that_times_out_after_delivery_reports_both_facts() {
+fn dapi_25_a_result_wait_that_times_out_after_delivery_reports_both_facts() {
     let home = TestHome::new("shell-send-wire-timeout");
     home.start_named_fake("worker", &[]);
     let machine = &home.hello_result().unwrap()["machine_id"];
@@ -1254,8 +1177,13 @@ fn a_result_wait_that_times_out_after_delivery_reports_both_facts() {
 
 /// A delivery to a CLI that never reads its input fails by its deadline without Enter. Earlier
 /// keys must show their effect before a paste can begin, even if ConPTY accepts the keys. The second
-/// message withdraws without typing. If the CLI starts reading again, a paste that reached the
-/// terminal stays in its input, and the next message waits for it (MSG-37).
+/// message withdraws without typing. The box never showed, so the first fails as input_unknown
+/// (MSG-54). If the CLI starts reading again, a paste that reached the terminal stays in its
+/// input, and the next message waits for it (MSG-37).
+///
+/// A Windows console takes the keys though the CLI reads none, so there the first message begins
+/// 2.5 seconds after them (MSG-29) and writes its symbol. That moves its deadline to 29.5 seconds
+/// from then (MSG-55), and it fails as submission_unconfirmed, partly written, still without Enter.
 #[test]
 fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_submitted() {
     let home = TestHome::new("sendunread");
@@ -1281,18 +1209,23 @@ fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_s
     let sent = send.receipt();
     let delivery = &sent["message"]["delivery"];
     let took = started.elapsed();
+    // MSG-20. 29.5 seconds, half a second of graces and as much to spare, from the save or, where
+    // the paste began, from its start.
+    let begins = std::time::Duration::from_millis(if cfg!(windows) { 2_500 } else { 0 });
     assert!(
         sent["message"]["message_id"] == "m1"
             && delivery["status"] == "failure"
-            && took < std::time::Duration::from_millis(30_500),
+            && took < begins + std::time::Duration::from_millis(30_500),
         "answered after {took:?}: {sent}"
     );
-    let behind = second.receipt();
-    let took = second_started.elapsed();
-    assert!(
-        took < std::time::Duration::from_millis(30_500),
-        "answered after {took:?}: {behind}"
-    );
+    // MSG-19. The second has its own deadline, met by when its answer came, not by when it is
+    // read here.
+    let due = second_started + std::time::Duration::from_millis(30_500);
+    let Sending(wire, call) = second;
+    let (behind, _) = wire
+        .wait_for_start_response_until(call, due)
+        .expect("the second message is answered by its own deadline");
+    let behind = &behind["result"];
     assert_eq!(
         (
             &behind["withdrawn"],
@@ -1308,7 +1241,13 @@ fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_s
         ),
         "m1 delivery: {delivery}, m2 receipt: {behind}"
     );
-    let first = (json!(true), json!("timeout"), json!("none"));
+    // MSG-54. Keys tell nothing about the box, and neither they nor a symbol were drawn.
+    let first = if cfg!(windows) {
+        let reason = json!("submission_unconfirmed");
+        (Value::Null, reason, json!("partial"))
+    } else {
+        (json!(true), json!("input_unknown"), json!("none"))
+    };
     assert_eq!(
         (
             &sent["withdrawn"],
@@ -1320,10 +1259,10 @@ fn a_message_to_a_cli_that_reads_no_input_fails_within_30_seconds_and_is_never_s
         "{sent}"
     );
     assert!(home.submitted_messages().is_empty());
-    a_late_paste_stays_and_the_next_message_waits();
+    unseen_header_writes_never_include_a_body_or_enter();
 }
 
-fn a_late_paste_stays_and_the_next_message_waits() {
+fn unseen_header_writes_never_include_a_body_or_enter() {
     let home = TestHome::new("sendlateread");
     home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "5000")]);
     let read_gate = home.folder().join("read-input");
@@ -1349,31 +1288,39 @@ fn a_late_paste_stays_and_the_next_message_waits() {
     );
     assert!(std::fs::read(&keys).unwrap().is_empty());
 
+    // MSG-33, MSG-37. The unread header has never appeared. It is not a
+    // known draft. Each send can write only its first character here.
+    assert_eq!(first["message"]["delivery"]["text_written"], "partial");
     let second = begin_send(&home, "worker", second_text, None);
     wait_pending(&home, 2);
-    std::fs::write(read_gate, []).unwrap();
     let second = second.receipt();
     assert_eq!(second["message"]["message_id"], "m2", "{second}");
     assert_eq!(
         delivery_of(&second),
         (
             json!("failure"),
-            json!("input_draft"),
-            json!("none"),
-            Value::Null,
+            json!("submission_unconfirmed"),
+            json!("partial"),
+            Value::Null
         ),
         "{second}"
     );
+    assert_eq!(second["message"]["delivery"]["enter_written"], false);
+    std::fs::write(read_gate, []).unwrap();
+    assert!(wait_for_screen_text(&home, &worker.address, "📨📨"));
     assert!(home.submitted_messages().is_empty());
-    let read = std::fs::read(&keys).unwrap();
-    // The paste's own line breaks are inside it: nothing follows its end.
-    assert!(
-        read.ends_with(b"\x1b[201~") && !read.iter().any(|key| matches!(key, 0x7f | 0x08)),
-        "no key follows the late paste: {read:?}"
+    assert_eq!(
+        std::fs::read(&keys).unwrap(),
+        "\x1b[200~📨\x1b[201~".repeat(2).as_bytes()
     );
 
     // Someone clears the input, and the next message goes in.
     type_raw(&mut connect(&home), &worker.address, "\x03");
+    // MSG-39. Ctrl+C alone cannot establish that the line was cleared.
+    assert!(wait_until(
+        secs(35),
+        || home.inspect_agent("worker")["input"]["state"] == "usable"
+    ));
     let third_text = "after the input was cleared";
     let third = begin_send(&home, "worker", third_text, None).receipt();
     assert_eq!(delivery_of(&third), typed_in(), "{third}");
@@ -1386,45 +1333,39 @@ fn a_late_paste_stays_and_the_next_message_waits() {
     );
 }
 
-/// MSG-23, MSG-29, MSG-54 and SHELL-18. An unreadable composer can hold more than one send. The
-/// sender and the person viewing status can see the cause, and delivery resumes when it opens.
-/// The sender also learns what Facade Framework saw, the CLI hiding its cursor, and the daemon
-/// logs it.
+/// MSG-23, MSG-33, MSG-54 and SHELL-18. A program has requested bracketed paste and
+/// turned it off. It still takes the person's keys. Automatic delivery waits for
+/// the program to take its input back, even with a usable screen.
 #[test]
-fn an_unrecognized_composer_reports_why_it_holds_delivery() {
+fn msg_54_a_suspended_paste_reports_why_it_holds_delivery() {
     let home = TestHome::new("unrecognized-composer");
     home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "1500")]);
-    let gate = home.folder().join("composer");
+    let modes = home.folder().join("modes");
+    std::fs::write(&modes, b"\x1b[?2004h\x1b[?2004l").unwrap();
     let keys = home.folder().join("keys");
     let started = home
         .command(&test_binaries().facade)
-        .env("FAKECLI_COMPOSER_GATE", &gate)
+        .env("FAKECLI_SCREEN_FILE", &modes)
+        .env("FAKECLI_UNANNOUNCED_PASTE", "1")
         .env("FAKECLI_KEYS", &keys)
         .args(["start", "-d", "--name", "worker", "fake"])
         .output()
         .unwrap();
     assert!(started.status.success(), "{}", stderr(&started));
-    assert!(wait_for_screen_text(&home, "worker", "Starting up"));
+    assert!(wait_for_screen_text(&home, "worker", "❯"));
     let worker = home.started_agent(&stdout(&started));
     let address = &worker.address;
     let input = home.inspect_agent("worker")["input"].clone();
-    assert_eq!(input["state"], "unknown", "{input}");
+    assert_eq!(input["state"], "usable", "{input}");
     let status = home.run_facade_ok(&["status", "worker"]);
-    assert!(
-        status.contains(&format!(
-            "{:<19}{}",
-            "Message input",
-            input["evidence"].as_str().unwrap()
-        )),
-        "{status}"
-    );
+    assert!(!status.contains("Message input"), "{status}");
     let shell = home.run_facade(&["send", "-w", "-t", "10", "worker", "a Shell send"]);
     assert!(!shell.status.success());
     assert_eq!(
         stderr(&shell),
         format!(
             "Error: Could not deliver {} to worker ({address}). Facade Framework could not \
-             recognize the recipient's message input: the CLI showed no cursor.\n  \
+             recognize the recipient's message input.\n  \
              Tip: Check the recipient's terminal with 'facade attach {address}' or \
              'facade screen {address}', then try again.\n",
             receipt_id(&home, &worker.id, "m1")
@@ -1457,10 +1398,8 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
             inbox["data"]["messages"].as_array().is_some_and(|rows| {
                 rows.iter().any(|row| {
                     row["text"].as_str().is_some_and(|text| {
-                        text.contains(
-                            "input could not be confirmed as empty before the deadline \
-                             (the CLI showed no cursor)",
-                        ) && text.contains("Check the recipient's terminal before resending.")
+                        text.contains("input could not be confirmed as empty before the deadline.")
+                            && text.contains("Check the recipient's terminal before resending.")
                     })
                 })
             })
@@ -1469,17 +1408,22 @@ fn an_unrecognized_composer_reports_why_it_holds_delivery() {
     );
     assert!(std::fs::read(&keys).unwrap().is_empty());
 
+    std::fs::write(&modes, b"\x1b[?2004h").unwrap();
+    type_raw(&mut connect(&home), "worker", "/fake screen\r");
+    assert!(wait_until(secs(10), || home.submitted_messages() == ["/fake screen"]));
     type_raw(&mut connect(&home), "worker", "the person's draft");
-    std::fs::write(&gate, []).unwrap();
     assert!(wait_for_screen_text(&home, "worker", "the person's draft"));
-    assert_eq!(std::fs::read(&keys).unwrap(), b"the person's draft");
+    assert_eq!(
+        std::fs::read(&keys).unwrap(),
+        b"/fake screen\rthe person's draft"
+    );
     home.run_facade_ok(&["type", "worker", "-k", "Enter"]);
     home.run_facade_ok(&["send", "-w", "worker", "after the composer returned"]);
     let taken = home.submitted_messages();
-    assert_eq!(taken.len(), 2, "{taken:?}");
-    assert_eq!(taken[0], "the person's draft");
+    assert_eq!(taken.len(), 3, "{taken:?}");
+    assert_eq!(taken[1], "the person's draft");
     assert!(
-        taken[1].ends_with("\nafter the composer returned "),
+        taken[2].ends_with("\nafter the composer returned "),
         "{taken:?}"
     );
 }
@@ -1504,7 +1448,7 @@ fn a_send_whose_recipient_is_removed_before_its_answer_still_answers() {
 /// the same words whoever receives it. The longest is taken, by Antigravity too, the CLI that takes
 /// a paste slowest.
 #[test]
-fn a_message_too_long_for_any_cli_is_refused_before_it_is_kept() {
+fn msg_3_a_message_too_long_for_any_cli_is_refused_before_it_is_kept() {
     let home = TestHome::new("sendlong");
     let programs = home.path.join("programs");
     std::fs::create_dir_all(&programs).unwrap();
@@ -1543,731 +1487,6 @@ fn a_message_too_long_for_any_cli_is_refused_before_it_is_kept() {
     );
     let receipt = taken.receipt();
     assert_eq!(receipt["message"]["message_id"], "m1", "{receipt}");
-}
-
-/// What the store keeps of message `number`: its status, its reason, how much of it was typed, how
-/// it was delivered, and the paste it went in. None where it is not kept, or only its outcome is,
-/// for a repeat of its send. Read from `facade.db` itself, since a read through Facade Framework would
-/// deliver the message.
-type Kept = (String, Option<String>, String, Option<String>, Option<i64>);
-
-fn kept(home: &TestHome, number: u64) -> Option<Kept> {
-    let connection = rusqlite::Connection::open(home.path.join("framework/facade.db")).ok()?;
-    connection
-        .query_row(
-            "SELECT status, reason, text_written, delivered_via, paste FROM messages \
-             WHERE number = ?1 AND withdrawn = 0 AND private_receipt = 0",
-            [number as i64],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
-        )
-        .ok()
-}
-
-/// How long the store gives message `number` to be delivered: from its send to its deadline, which
-/// it keeps while the message is pending. A send's receipt omits the deadline once it is settled.
-fn time_to_deliver(home: &TestHome, number: u64) -> Option<std::time::Duration> {
-    let connection = rusqlite::Connection::open(home.path.join("framework/facade.db")).ok()?;
-    let (at, deadline): (String, String) = connection
-        .query_row(
-            "SELECT at, deadline FROM messages WHERE number = ?1",
-            [number as i64],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .ok()?;
-    let time = |iso: &str| facade_base::time::parse_iso_time(iso);
-    time(&deadline)?.duration_since(time(&at)?).ok()
-}
-
-/// Waits until the daemon stopped itself at debug pause point `point`, kills it there as a crash
-/// would, and waits for the next daemon the keeper starts.
-fn crash_at(home: &TestHome, point: &str) {
-    assert!(
-        wait_until(secs(30), || home
-            .path
-            .join(format!("framework/paused-at-{point}"))
-            .exists()),
-        "the daemon did not reach {point}: {}",
-        home.daemon_log()
-    );
-    let (pid, _) = home
-        .lock_record("daemon")
-        .expect("the daemon's lock record");
-    kill_process(pid);
-    home.wait_for_daemon_after(pid, secs(30))
-        .expect("the keeper starts the next daemon");
-}
-
-/// Kills the daemon, as a crash would, and waits for the next daemon the keeper starts.
-fn crash(home: &TestHome) {
-    let old = home.kill_daemon();
-    home.wait_for_daemon_after(old, secs(30))
-        .expect("the keeper starts the next daemon");
-}
-
-/// Messages outlive their daemon. A read message and a typed one keep what became of them across a
-/// crash, the inbox pages on from a message read before, and numbers go on. A message to a custom
-/// program is refused before it is kept or numbered.
-#[test]
-fn messages_and_what_became_of_them_outlive_their_daemon() {
-    let home = TestHome::new("restartkept");
-    // A send, a crash and the next daemon's recovery can take a loaded machine longer than a send's
-    // 29.5 seconds.
-    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "120000")]);
-    let worker = home.start_named_fake("worker", &[]);
-    let mut wire = connect(&home);
-    start_script(&mut wire, &home, "plain", "sleep 600");
-    type_draft(&home, "worker", "my draft");
-    let mut tools = tools_of(&home, &worker.id);
-    let read = begin_send(&home, "worker", "read me", None);
-    wait_pending(&home, 1);
-    assert_eq!(ids(&read_messages(&mut tools, json!({}))), ["m1"]);
-    assert_eq!(delivery_of(&read.receipt()).3, "read");
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
-    assert_eq!(
-        home.run_facade_ok(&["send", "worker", "typed", "-w"])
-            .trim(),
-        delivered(&home, &worker.id, "m2")
-    );
-    let refused = wire.call("agent.send", json!({ "to": "plain", "text": "no reader" }));
-    assert_eq!(error_reason(&refused), "unsupported", "{refused}");
-    assert!(
-        refused["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("cannot receive messages"),
-        "{refused}"
-    );
-    let before = read_messages(&mut tools, json!({ "last": 10 }));
-    assert_eq!(ids(&before), ["m1", "m2"]);
-    drop(tools);
-    crash(&home);
-    let mut tools = tools_of(&home, &worker.id);
-    assert_eq!(
-        read_messages(&mut tools, json!({ "last": 10 })),
-        before,
-        "every message as it was"
-    );
-    assert_eq!(
-        ids(&read_messages(&mut tools, json!({ "after": "m1" }))),
-        ["m2"]
-    );
-    // The daemon the keeper started after the crash gives a send the test's two minutes too, as a
-    // draft holds it pending.
-    type_draft(&home, "worker", "a draft");
-    let after = begin_send(&home, "worker", "after", None);
-    let mut given = None;
-    assert!(
-        wait_until(LOADED_TIMEOUT, || {
-            given = time_to_deliver(&home, 3);
-            given.is_some()
-        }),
-        "#m3 is kept pending: {:?}",
-        kept(&home, 3)
-    );
-    assert!(
-        given.is_some_and(|given| given > secs(119) && given < secs(121)),
-        "#m3 had {given:?} to be delivered"
-    );
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
-    let receipt = after.receipt();
-    assert_eq!(
-        (&receipt["id"], delivery_of(&receipt)),
-        (&json!(receipt_id(&home, &worker.id, "m3")), typed_in()),
-        "{receipt}"
-    );
-}
-
-/// A message waiting behind a draft when its daemon crashes is typed by the next daemon once the
-/// draft clears: once, and within the deadline it was given when it was sent. Its send, cut off,
-/// is repeated by its request ID and answers what became of it.
-#[test]
-fn a_message_waiting_when_its_daemon_crashes_is_typed_once_by_the_next() {
-    let home = TestHome::new("restartwaiting");
-    home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    let send = begin_send(&home, "worker", "hello", Some("r1"));
-    wait_pending(&home, 1);
-    crash(&home);
-    drop(send);
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
-    let receipt = repeat_send(&home, "worker", "hello", "r1");
-    assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
-    assert_eq!(
-        home.submitted_messages(),
-        ["📨 Message m1 from command line\nhello "],
-        "typed once"
-    );
-    let time = |field: &Value| facade_base::time::parse_iso_time(field.as_str().unwrap()).unwrap();
-    let deadline = time(&receipt["message"]["at"]) + std::time::Duration::from_millis(29_500);
-    assert!(
-        time(&receipt["message"]["delivery"]["delivered_at"]) < deadline,
-        "delivered too late: {receipt}"
-    );
-}
-
-/// Messages that fill their recipient's waiting input when the daemon crashes do not hold up the
-/// next daemon: it serves at once, and its keeper never finds it stalled. What does not fit waits
-/// for room, as a send's message does, and no message outlives the deadline it had from its send.
-#[test]
-fn messages_that_fill_their_recipient_s_input_at_a_crash_do_not_hold_up_the_next_daemon() {
-    let home = TestHome::new("restartfull");
-    home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    // 40 messages of 8,000 four-byte characters are more than the 1 MiB of input an agent keeps
-    // waiting. A connection runs at most 16 calls at once.
-    let text = "😀".repeat(8000);
-    let mut senders: Vec<DaemonTestClient> = (0..3).map(|_| connect(&home)).collect();
-    for n in 0..40 {
-        senders[n % 3].send(
-            "call",
-            json!({ "op": "agent.send", "args": { "to": "worker", "text": text } }),
-        );
-    }
-    assert!(
-        wait_until(secs(10), || kept(&home, 40).is_some()),
-        "{}",
-        home.daemon_log()
-    );
-    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    let last: String = store
-        .query_row("SELECT max(deadline) FROM messages", [], |row| row.get(0))
-        .unwrap();
-    let old = home.kill_daemon();
-    let crashed = std::time::Instant::now();
-    home.wait_for_daemon_after(old, secs(40))
-        .expect("the keeper starts the next daemon");
-    assert!(
-        crashed.elapsed() < secs(10),
-        "the next daemon served {:?} after the crash",
-        crashed.elapsed()
-    );
-    // The draft holds the input, so every message is withdrawn by its deadline, nothing of it typed.
-    let remaining = || {
-        store
-            .query_row("SELECT count(*) FROM messages", [], |row| {
-                row.get::<_, i64>(0)
-            })
-            .unwrap()
-    };
-    let by_then = facade_base::time::parse_iso_time(&last).unwrap() + secs(5);
-    assert!(
-        wait_until(
-            by_then
-                .duration_since(std::time::SystemTime::now())
-                .unwrap_or_default(),
-            || remaining() == 0
-        ),
-        "{} messages were not withdrawn",
-        remaining()
-    );
-    assert!(home.submitted_messages().is_empty());
-    assert!(
-        !home.keeper_log().contains("sent no ping"),
-        "{}",
-        home.keeper_log()
-    );
-}
-
-/// A message whose paste is in the input when its daemon crashes, its Enter not sent yet, is never
-/// pasted again: the next daemon presses Enter over the message's own draft, and the message is
-/// submitted once. The log says the CLI may still be inside the paste.
-#[test]
-fn a_paste_in_the_input_when_its_daemon_crashes_gets_its_enter_from_the_next() {
-    let home = TestHome::new("restartpasted");
-    home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "before-message-enter")]);
-    home.start_named_fake("worker", &[]);
-    let send = begin_send(&home, "worker", "hello", Some("r1"));
-    crash_at(&home, "before-message-enter");
-    drop(send);
-    let receipt = repeat_send(&home, "worker", "hello", "r1");
-    assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
-    assert_eq!(
-        home.submitted_messages(),
-        ["📨 Message m1 from command line\nhello "],
-        "submitted once"
-    );
-    assert!(
-        home.daemon_log()
-            .contains("a1's CLI may still be inside a paste"),
-        "{}",
-        home.daemon_log()
-    );
-}
-
-/// MSG-11, MSG-41: A draft begun by 0.0.3 still matches after a restart.
-#[test]
-fn a_draft_with_the_0_0_3_header_is_submitted_after_a_restart() {
-    use sha2::{Digest, Sha256};
-
-    let home = TestHome::new("restart-header-0-0-3");
-    let programs = home.folder().join("programs");
-    install_program(&programs, "grok", &test_binaries().fakecli);
-    let path = format!(
-        "{}{PATH_SEPARATOR}{}",
-        programs.display(),
-        home.path_with_test_programs()
-    );
-    let started = home
-        .facade_in_an_empty_home()
-        .env("PATH", path)
-        .env("FAKECLI_LOOK", "grok")
-        .args(["start", "-d", "--name", "worker", "grok"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(started.status.success(), "{}", stderr(&started));
-    let worker = home.started_agent(&stdout(&started));
-    // The Grok stand-in shows this short paste as literal text.
-    assert!(wait_until(LOADED_TIMEOUT, || home
-        .inspect_agent(&worker.address)["input"]["state"]
-        == "usable"));
-    let draft =
-        "📨 Message m1 from command line · no reply address: answer in your terminal\nhello ";
-    type_raw(
-        &mut connect(&home),
-        &worker.address,
-        &format!("\x1b[200~{draft}\x1b[201~"),
-    );
-    assert!(wait_for_screen_text(&home, &worker.address, "hello"));
-    let send = begin_send(&home, &worker.address, "hello", Some("old-header"));
-    wait_pending(&home, 1);
-    let shown = draft.trim_end();
-    let mut hash = Sha256::new();
-    hash.update(b"facade paste draft logical\0");
-    hash.update((shown.len() as u64).to_le_bytes());
-    hash.update(shown);
-    let digest = hash.finalize();
-    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    let marked = store
-        .execute(
-            "UPDATE messages SET paste = number, paste_header = 3, paste_draft = ?1
-             WHERE number = 1 AND paste IS NULL",
-            [digest.as_slice()],
-        )
-        .unwrap();
-    assert_eq!(marked, 1);
-
-    crash(&home);
-    drop(send);
-    let receipt = repeat_send(&home, &worker.address, "hello", "old-header");
-    assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
-    assert_eq!(home.submitted_messages(), [draft], "submitted once");
-}
-
-/// A paste in the input when its daemon crashes goes first in the next daemon. A message kept
-/// before the crash, which waited behind it, is typed once the paste got its Enter and was
-/// delivered: each is submitted once, in that order.
-#[test]
-fn a_paste_in_the_input_when_its_daemon_crashes_goes_before_the_message_behind_it() {
-    let home = TestHome::new("restartorder");
-    // The sends, the crash and the next daemon's recovery can take a loaded machine longer than a
-    // send's 29.5 seconds.
-    home.start_facade_with(&[
-        ("FACADE_TEST_PAUSE_AT", "before-message-enter"),
-        ("FACADE_TEST_DELIVERY_MS", "120000"),
-    ]);
-    home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    // Two messages too long to go in one paste of 32 KiB: the first is pasted alone, and the second
-    // waits behind it.
-    let (long, short) = ("😀".repeat(8000), "😀".repeat(300));
-    let first = begin_send(&home, "worker", &long, Some("r1"));
-    wait_pending(&home, 1);
-    let second = begin_send(&home, "worker", &short, Some("r2"));
-    wait_pending(&home, 2);
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
-    crash_at(&home, "before-message-enter");
-    drop((first, second));
-    for (text, request) in [(&long, "r1"), (&short, "r2")] {
-        let receipt = repeat_send(&home, "worker", text, request);
-        assert_eq!(delivery_of(&receipt), typed_in(), "{receipt}");
-    }
-    let pasted = [
-        format!("📨 Message m1 from command line\n{long} "),
-        format!("📨 Message m2 from command line\n{short} "),
-    ];
-    assert_eq!(home.submitted_messages(), pasted, "each once, in order");
-}
-
-/// MSG-39: a guarded multiline paste can submit when fully visible, and stays in the composer
-/// when the same CLI scrolls its beginning out of view.
-#[test]
-fn a_clipped_guarded_paste_stays_in_the_multiline_composer() {
-    let home = TestHome::new("guarded-clipped-paste");
-    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
-    let keys = home.folder().join("keys");
-    let worker = home.start_named_fake(
-        "worker",
-        &[
-            ("FAKECLI_UNFOLD_PASTE", "1"),
-            ("FAKECLI_KEYS", keys.to_str().unwrap()),
-        ],
-    );
-
-    let send_after_clear = |number, text: &str| {
-        type_draft(&home, "worker", "my draft");
-        let send = begin_send(&home, "worker", text, None);
-        wait_pending(&home, number);
-        home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
-        send.receipt()
-    };
-
-    let short = send_after_clear(1, "first line\nsecond line");
-    assert_eq!(delivery_of(&short), typed_in(), "{short}");
-    let submitted = "📨 Message m1 from command line\nfirst line\nsecond line ";
-    assert_eq!(home.submitted_messages(), [submitted]);
-
-    let long = "😀".repeat(8000);
-    let receipt = send_after_clear(2, &long);
-    assert_eq!(
-        delivery_of(&receipt),
-        (
-            json!("failure"),
-            json!("submission_unconfirmed"),
-            json!("full"),
-            Value::Null
-        ),
-        "{receipt}",
-    );
-    assert_eq!(receipt["message"]["delivery"]["enter_written"], false);
-    assert_eq!(home.submitted_messages(), [submitted]);
-    let written = std::fs::read(keys).unwrap();
-    let paste = format!("\x1b[200~📨 Message m2 from command line\r{long} \x1b[201~");
-    assert!(written.ends_with(paste.as_bytes()), "{:?}", written.last());
-    let screen = home.screen(&worker.address);
-    assert!(screen.contains("😀"), "{screen}");
-    assert!(!screen.contains("Message m2"), "{screen}");
-}
-
-/// A message whose paste's beginning was recorded when its daemon crashed, but none of it written,
-/// is never typed: the next daemon holds the input for it until its deadline, when it fails as
-/// unconfirmed, what of it was typed unknown. As its paste began, no read takes it.
-#[test]
-fn a_paste_recorded_but_not_written_when_its_daemon_crashes_is_never_typed() {
-    let home = TestHome::new("restartrecorded");
-    home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "after-paste-commit")]);
-    let worker = home.start_named_fake("worker", &[]);
-    let send = begin_send(&home, "worker", "hello", Some("r1"));
-    crash_at(&home, "after-paste-commit");
-    drop(send);
-    let receipt = repeat_send(&home, "worker", "hello", "r1");
-    assert_eq!(
-        delivery_of(&receipt),
-        (
-            json!("failure"),
-            json!("submission_unconfirmed"),
-            json!("unknown"),
-            Value::Null
-        ),
-        "{receipt}"
-    );
-    assert!(home.submitted_messages().is_empty(), "never typed");
-    assert!(
-        !home.screen("worker").contains("hello"),
-        "{}",
-        home.screen("worker")
-    );
-    assert!(
-        read_messages(&mut tools_of(&home, &worker.id), json!({})).is_empty(),
-        "a read takes only what has not begun to be typed"
-    );
-}
-
-/// A read stopped between its record and its answer when its daemon crashes delivered the message:
-/// the next daemon never types it, and the next message goes in alone once the draft holding the
-/// input clears.
-#[test]
-fn a_message_read_when_its_daemon_crashes_is_never_typed_by_the_next() {
-    let home = TestHome::new("restartread");
-    home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "after-read-commit")]);
-    let worker = home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    let send = begin_send(&home, "worker", "read me", Some("r1"));
-    wait_pending(&home, 1);
-    // Keep the read on the connection that is about to die. The relay program would reopen an
-    // unanswered read on the next daemon.
-    let mut reader = McpTestClient::relay_configured(&home, &worker.id);
-    reader.send(
-        "tools/call",
-        json!({ "name": "read_messages", "arguments": {} }),
-    );
-    crash_at(&home, "after-read-commit");
-    drop((send, reader));
-    let receipt = repeat_send(&home, "worker", "read me", "r1");
-    assert_eq!(
-        delivery_of(&receipt).3,
-        "read",
-        "the read delivered it before it answered: {receipt}"
-    );
-    home.run_facade_ok(&["type", "worker", "--key", "Ctrl+C"]);
-    assert_eq!(
-        home.run_facade_ok(&["send", "worker", "next", "-w"]).trim(),
-        delivered(&home, &worker.id, "m2")
-    );
-    assert_eq!(
-        home.submitted_messages(),
-        ["📨 Message m2 from command line\nnext "],
-        "the read message is never typed"
-    );
-}
-
-#[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "uses the debug hold on message submission"
-)]
-fn an_expired_paste_stays_in_the_input_through_a_daemon_restart() {
-    let home = TestHome::new("restart-late-withdrawal");
-    home.start_facade_with(&[("FACADE_TEST_DELIVERY_MS", "8000")]);
-    home.fault("hold-message-enter", "");
-    let keys = home.folder().join("keys");
-    let worker = home.start_named_fake("worker", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
-    let text = "a full paste that expires before submission";
-    let request = "withdraw-after-restart";
-    let send = begin_send(&home, "worker", text, Some(request));
-    let store = rusqlite::Connection::open_with_flags(
-        home.path.join("framework/facade.db"),
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    let has_observed_draft = || {
-        store
-            .query_row(
-                "SELECT length(paste_draft) = 32 FROM messages \
-                 WHERE number = 1 AND paste = 1 AND status = 'pending' AND paste_draft IS NOT NULL",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false)
-    };
-    assert!(wait_until(LOADED_TIMEOUT, has_observed_draft));
-    let screen = home.screen(&worker.address);
-    assert!(screen.contains("[Pasted text #1 +1 lines]"), "{screen}");
-    let pasted = std::fs::read(&keys).unwrap();
-    assert!(
-        pasted
-            .windows(text.len())
-            .any(|bytes| bytes == text.as_bytes())
-    );
-    assert!(pasted.ends_with(b"\x1b[201~"));
-
-    let original = send.receipt();
-    assert_eq!(original["id"], receipt_id(&home, &worker.id, "m1"));
-    assert_eq!(
-        delivery_of(&original),
-        (
-            json!("failure"),
-            json!("submission_unconfirmed"),
-            json!("full"),
-            Value::Null,
-        )
-    );
-    assert_eq!(original["message"]["delivery"]["enter_written"], false);
-
-    let old = home.kill_daemon();
-    home.wait_for_daemon_after(old, LOADED_TIMEOUT)
-        .expect("the keeper starts a replacement for the same CLI");
-    let retry = repeat_send(&home, "worker", text, request);
-    assert_eq!(retry["id"], original["id"], "{retry}");
-    assert_eq!(
-        retry["message"]["delivery"], original["message"]["delivery"],
-        "{retry}"
-    );
-    assert_ne!(retry["withdrawn"], true, "{retry}");
-    assert_eq!(std::fs::read(&keys).unwrap(), pasted, "no key follows");
-    let screen = home.screen(&worker.address);
-    assert!(screen.contains("[Pasted text #1 +1 lines]"), "{screen}");
-    assert!(home.submitted_messages().is_empty());
-    type_raw(&mut connect(&home), &worker.address, "\x03");
-
-    std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
-    assert_eq!(
-        home.run_facade_ok(&["send", "worker", "next message", "-w"])
-            .trim(),
-        delivered(&home, &worker.id, "m2")
-    );
-    assert_eq!(
-        home.submitted_messages(),
-        ["📨 Message m2 from command line\nnext message "],
-    );
-}
-
-#[test]
-#[cfg_attr(not(debug_assertions), ignore = "uses the test pause of debug builds")]
-fn the_relay_reports_the_interrupted_read_and_leaves_the_rest_unread() {
-    let home = TestHome::new("relay-restart-read");
-    home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "after-read-commit")]);
-    let worker = home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    let old_send = begin_send(&home, "worker", "committed before interruption", Some("r1"));
-    wait_pending(&home, 1);
-    let mut relay = McpTestClient::open_configured(&home, &worker.id);
-    let id = relay.send(
-        "tools/call",
-        json!({"name": "read_messages", "arguments": {}}),
-    );
-    crash_at(&home, "after-read-commit");
-    drop(old_send);
-    let interrupted = relay.tool_answer(id);
-    assert_eq!(interrupted["reason"], "unavailable", "{interrupted}");
-    assert!(
-        interrupted["message"]
-            .as_str()
-            .unwrap()
-            .contains("Use read_messages with last")
-    );
-    let history = read_messages(&mut relay, json!({"last": 1}));
-    assert_eq!(history[0]["text"], "committed before interruption");
-    let next_send = begin_send(&home, "worker", "unread after interruption", Some("r2"));
-    wait_pending(&home, 2);
-    let unread = read_messages(&mut relay, json!({}));
-    assert_eq!(unread.len(), 1, "{unread:?}");
-    assert_eq!(unread[0]["text"], "unread after interruption");
-    drop(next_send);
-}
-
-/// A message whose recipient ended while no daemon ran fails as ended in the next daemon. The
-/// keeper, holding no CLI once the recipient ended, exits with the daemon; the next command starts
-/// Facade Framework again, and the agent is ended there, its terminal closed.
-#[test]
-fn a_message_whose_recipient_ended_while_no_daemon_ran_fails_as_ended() {
-    let home = TestHome::new("restartended");
-    let worker = home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    let send = begin_send(&home, "worker", "hello", Some("r1"));
-    wait_pending(&home, 1);
-    let (daemon, _) = home.lock_record("daemon").unwrap();
-    pause_process(daemon);
-    kill_process(worker.pid);
-    kill_process(daemon);
-    drop(send);
-    let receipt = repeat_send(&home, "worker", "hello", "r1");
-    assert_eq!(
-        delivery_of(&receipt),
-        (json!("failure"), json!("ended"), json!("none"), Value::Null),
-        "{receipt}"
-    );
-}
-
-/// Removing an agent deletes its inbox and keeps what it sent in its recipients' inboxes, across a
-/// restart too.
-#[test]
-fn a_removed_agent_s_inbox_goes_and_what_it_sent_stays() {
-    let home = TestHome::new("removedinbox");
-    let worker = home.start_named_fake("worker", &[]);
-    let other = home.start_named_fake("other", &[]);
-    let worker_address = address(&home, &worker.id);
-    assert_eq!(
-        home.run_facade_ok(&["send", "worker", "to worker", "-w"])
-            .trim(),
-        delivered(&home, &worker.id, "m1")
-    );
-    let sent = tools_of(&home, &worker.id).call(
-        "send_message",
-        json!({ "to": "other", "text": "from worker" }),
-    );
-    assert_eq!(sent["status"], "success", "{sent}");
-    assert!(wait_for_screen_text(&home, &other.id, "from worker"));
-    home.remove_agent("worker");
-    // The removed agent has no tools left to read its inbox with: the store shows it is gone.
-    assert!(kept(&home, 1).is_none() && kept(&home, 2).is_some());
-    crash(&home);
-    let all = read_messages(&mut tools_of(&home, &other.id), json!({ "last": 10 }));
-    assert_eq!(
-        (&all[0]["id"], &all[0]["from"], all.len()),
-        (&json!("m2"), &json!(worker_address), 1),
-        "{all:?}"
-    );
-    assert!(kept(&home, 1).is_none());
-}
-
-/// Messages kept for 30 days are deleted as a daemon starts, with the long-read files that hold
-/// them; newer ones and their files stay, across an idle exit, and numbers go on.
-#[test]
-fn messages_older_than_30_days_go_with_their_files_as_a_daemon_starts() {
-    let home = TestHome::new("expiry");
-    connect(&home);
-    home.wait_for_idle_exit();
-    let month_ago = facade_base::time::iso_time(
-        std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60),
-    );
-    let connection = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    for (number, at) in [(1, month_ago.as_str()), (2, &facade_base::time::iso_now())] {
-        connection
-            .execute(
-                "INSERT INTO messages (number, \"from\", \"to\", text, at, status, text_written, \
-                 enter_written, delivered_via, delivered_at)
-				 VALUES (?1, 'human', 'a9', 'hi', ?2, 'success', 'full', 1, 'terminal', ?2)",
-                rusqlite::params![number, at],
-            )
-            .unwrap();
-    }
-    connection
-        .execute("UPDATE message_numbers SET next = 3", [])
-        .unwrap();
-    drop(connection);
-    let results = home.path.join("framework/results");
-    facade_base::files::create_private_folder_all(&results).unwrap();
-    for name in [
-        "messages-m1-20261011T000000000Z-1-0.txt",
-        "messages-m2-20261111T000000000Z-1-1.txt",
-    ] {
-        std::fs::write(results.join(name), "x").unwrap();
-    }
-    connect(&home);
-    assert!(
-        kept(&home, 1).is_none() && kept(&home, 2).is_some(),
-        "the message from 31 days ago went"
-    );
-    let left: Vec<String> = std::fs::read_dir(&results)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    assert_eq!(left, ["messages-m2-20261111T000000000Z-1-1.txt"]);
-    let next: i64 = rusqlite::Connection::open(home.path.join("framework/facade.db"))
-        .unwrap()
-        .query_row("SELECT next FROM message_numbers", [], |row| row.get(0))
-        .unwrap();
-    assert_eq!(next, 3, "numbers go on");
-}
-
-/// A message whose recipient is not listed after a restart, as an agent whose record this build
-/// cannot read, waits for a read until its deadline, then is withdrawn with nothing typed.
-#[test]
-fn a_message_whose_recipient_is_not_listed_after_a_restart_fails_at_its_deadline() {
-    let home = TestHome::new("restartunlisted");
-    home.start_named_fake("worker", &[]);
-    type_draft(&home, "worker", "my draft");
-    let send = begin_send(&home, "worker", "hello", None);
-    wait_pending(&home, 1);
-    let store = rusqlite::Connection::open(home.path.join("framework/facade.db")).unwrap();
-    store
-        .execute(
-            "UPDATE agents SET pid = 'unreadable' WHERE agent_id = 'a1'",
-            [],
-        )
-        .unwrap();
-    crash(&home);
-    drop(send);
-    assert!(
-        home.agents().is_empty(),
-        "an agent whose record this build cannot read is not listed"
-    );
-    // Nothing lists the recipient, so no read or receipt shows the message: the store does.
-    assert!(
-        wait_until(secs(40), || kept(&home, 1).is_none()),
-        "{:?}",
-        kept(&home, 1)
-    );
-    assert!(home.submitted_messages().is_empty());
 }
 
 /// `facade send` takes its options before the text or after it, and a usage error shows them
@@ -2336,4 +1555,202 @@ fn a_message_s_line_breaks_are_not_the_enter_of_a_cli_that_reads_console_keys() 
         stderr(&sent)
     );
     assert!(sent.status.success(), "{}", stderr(&sent));
+}
+
+const SESSION: &str = "5a7c1e42-9d3b-4f60-8a21-0c4b7d9e6f13";
+
+const DRAFT: &str = "hello there";
+
+const SEND_TIMEOUT: u64 = 9;
+
+/// The file the test CLI of agent `name` writes the bytes it reads to.
+fn keys_file(home: &TestHome, name: &str) -> PathBuf {
+    home.project.parent().unwrap().join(format!("{name}.keys"))
+}
+
+/// The keys the test CLI read outside bracketed pastes: what Facade Framework pressed and the person typed,
+/// without the messages it pasted.
+fn pressed(file: &Path) -> Vec<u8> {
+    let bytes = std::fs::read(file).unwrap_or_default();
+    let (mut out, mut at) = (Vec::new(), 0);
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"\x1b[200~") {
+            at = bytes[at..]
+                .windows(6)
+                .position(|end| end == b"\x1b[201~")
+                .map_or(bytes.len(), |end| at + end + 6);
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+fn expect_keys(file: &Path, expected: &[u8], context: &str) {
+    // The delivery receipt can arrive before the test CLI records a key it was sent.
+    assert!(
+        wait_until(secs(30), || pressed(file).len() >= expected.len()),
+        "{context}: the test CLI recorded {:?}",
+        pressed(file)
+    );
+    assert_eq!(pressed(file), expected, "{context}");
+}
+
+/// Starts the test CLI as Muse, agent `name`, with `env`, its keys going to its file, and waits
+/// until it shows `shown` after its prompt. Returns the agent's ID.
+fn start(home: &TestHome, name: &str, env: &[(&str, &str)], shown: &str) -> String {
+    let entry = json!({ "type": "muse", "command": test_binaries().fakecli });
+    std::fs::create_dir_all(&home.path).unwrap();
+    std::fs::write(
+        home.path.join("facade.json"),
+        json!({ "clis": { "fake muse": entry } }).to_string(),
+    )
+    .unwrap();
+    let started = home
+        .command(&test_binaries().facade)
+        .env("PATH", home.path_with_test_programs())
+        .env("FAKECLI_KEYS", keys_file(home, name))
+        .env("FAKECLI_LOOK", "muse")
+        .envs(env.iter().copied())
+        .args(["start", "-d", "--name", name, "fake muse"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(started.status.success(), "{}", stderr(&started));
+    let id = started_id(&stdout(&started));
+    assert!(
+        wait_for_screen_text(home, name, &format!("❯ {shown}")),
+        "{}",
+        home.screen(name)
+    );
+    id
+}
+
+/// Reports `SESSION` as the session of the run of agent `agent`, named `name`, as Muse's
+/// session-start hook does.
+fn report_session(home: &TestHome, agent: &str, name: &str) {
+    let runs: Vec<_> = std::fs::read_dir(home.path.join("framework/runs").join(agent))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let mut hook = home
+        .command(&test_binaries().facade)
+        .args(["hook", "session-start"])
+        .arg(runs[0].join("session"))
+        .env("MUSE_SESSION_ID", SESSION)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{SESSION}"}}"#);
+    let _ = hook.stdin.take().unwrap().write_all(input.as_bytes());
+    assert!(hook.wait().unwrap().success());
+    assert!(
+        wait_until(secs(10), || home
+            .agent_from_watch(name)
+            .is_some_and(|listed| listed["session"] == SESSION)),
+        "the run's session is recorded"
+    );
+}
+
+/// `facade send <name> <text> -w`: whether it was delivered, and what it said.
+fn send(home: &TestHome, name: &str, text: &str) -> (bool, String) {
+    let sent = home.run_facade(&["send", name, text, "-w", "-t", &SEND_TIMEOUT.to_string()]);
+    (
+        sent.status.success(),
+        format!("{}{}", stdout(&sent), stderr(&sent)),
+    )
+}
+
+/// Check two messages and a fresh run in the same session.
+#[test]
+fn msg_33_only_enter_follows_the_paste_even_after_resume() {
+    let home = TestHome::new("probehint");
+    let file = keys_file(&home, "muse");
+    let id = start(
+        &home,
+        "muse",
+        &[("FAKECLI_HINT", "review my changes")],
+        "review my changes",
+    );
+    report_session(&home, &id, "muse");
+    // A delivery receipt can precede the fake CLI's read and submission log.
+    let wait_for_submissions = |count| {
+        assert!(
+            wait_until(LOADED_TIMEOUT, || home.submitted_messages().len() >= count),
+            "submissions: {:?}",
+            home.submitted_messages()
+        );
+    };
+    let (sent, said) = send(&home, "muse", "first message");
+    assert!(sent, "{said}");
+    expect_keys(&file, b"\r", "only Enter");
+    wait_for_submissions(1);
+    let (sent, said) = send(&home, "muse", "second message");
+    assert!(sent, "{said}");
+    expect_keys(&file, b"\r\r", "two messages");
+    assert!(
+        wait_until(secs(30), || home.submitted_messages().len() >= 2),
+        "the test CLI records both submitted messages"
+    );
+    let messages = home.submitted_messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages
+            .iter()
+            .all(|message| !message.starts_with(' ') && message.contains(" message")),
+        "no space of the probe's went in: {messages:?}"
+    );
+    // A resume is a new launch, with the environment of the command that resumes it.
+    home.run_facade_ok(&["stop", "muse"]);
+    home.wait_for_agent_end("muse");
+    let resumed = home
+        .command(&test_binaries().facade)
+        .env("PATH", home.path_with_test_programs())
+        .env("FAKECLI_KEYS", &file)
+        .env("FAKECLI_LOOK", "muse")
+        .env("FAKECLI_HINT", "review my changes")
+        .args(["resume", "-d", "muse"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(resumed.status.success(), "{}", stderr(&resumed));
+    assert!(wait_for_screen_text(&home, "muse", "❯ review my changes"));
+    let (sent, said) = send(&home, "muse", "third message");
+    assert!(sent, "{said}");
+    expect_keys(&file, b"\r\r\r", "the new run also uses only Enter");
+    wait_for_submissions(3);
+}
+
+/// Observe the sender queued behind a real draft. Another key arrives while
+/// delivery waits. Neither a paste nor any cleanup key may precede it.
+#[test]
+fn msg_39_a_key_during_a_waiting_send_goes_only_to_the_persons_draft() {
+    for sync in ["1", "0"] {
+        let home = TestHome::new("probeperson");
+        let file = keys_file(&home, "muse");
+        let id = start(
+            &home,
+            "muse",
+            &[("FAKECLI_HINT", DRAFT), ("FAKECLI_SYNC", sync)],
+            DRAFT,
+        );
+        let mut wire = connect(&home);
+        type_raw(&mut wire, &id, "x");
+        assert!(wait_for_screen_text(&home, "muse", "❯ x"));
+        let saved = home.run_facade(&["send", "muse", "a message"]);
+        assert!(saved.status.success(), "{}", stderr(&saved));
+        type_raw(&mut wire, &id, "y");
+        assert!(wait_for_screen_text(&home, "muse", "❯ xy"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"xy");
+        assert!(home.submitted_messages().is_empty());
+        type_raw(&mut wire, &id, "\r");
+        home.wait_for_terminal_delivery(1);
+        assert_eq!(
+            home.submitted_messages(),
+            ["xy", "📨 Message m1 from command line\na message "]
+        );
+        expect_keys(&file, b"xy\r\r", "one Enter each, in order");
+    }
 }

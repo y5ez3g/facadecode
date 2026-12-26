@@ -57,14 +57,13 @@ pub(crate) enum CatalogEvent {
 /// The version of the relay contract this daemon speaks, as a relay's hello names it.
 pub(crate) const RELAY_CONTRACT: u32 = 1;
 
-/// The response to a line whose answering failed unexpectedly.
 /// A relay's hello. Its fields are the relay contract's.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RelayHelloParams {
     /// The relay contract version the relay speaks.
     relay: u32,
-    /// The words after its program, such as `--guest codex`.
+    /// The words after its program, such as `--guest <cli>`.
     args: Vec<String>,
     /// The variables of its environment that are UTF-8.
     env: BTreeMap<String, String>,

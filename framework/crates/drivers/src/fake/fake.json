@@ -1,0 +1,45 @@
+{
+	"catalog": {
+		"cli": "fake",
+		"display_name": "Fake CLI",
+		"order": 130,
+		"test_only": true,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "facade-fakecli"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": ["--resume", "--model", "--effort", "--mcp-config"],
+			"required": ["--model", "--effort", "--mcp-config"]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--effort"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "FAKECLI_MCP", "roles": ["remove_on_child"] },
+				{
+					"name": "FAKECLI_SESSION_HOOK",
+					"roles": ["remove_on_child"],
+					"note": "to record the test CLI's native session"
+				}
+			]
+		},
+		"notes": { "capture": ["Added a test hook to record the native conversation."] }
+	},
+	"project": {},
+	"mcp": {},
+	"session": {
+		"capture": "session_start",
+		"resume": ["--resume", "${session_id}"],
+		"options": ["--resume"]
+	},
+	"typing": {
+		"enter_ms": 80
+	},
+	"reading": {}
+}

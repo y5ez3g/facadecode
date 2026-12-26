@@ -29,14 +29,10 @@ pub(crate) enum Mark {
     BeginSync,
     /// The end of a synchronized frame, where a reader can inspect the applied screen.
     EndSync,
-    /// The CLI placed its cursor immediately after a synchronized update.
-    CursorPositioned,
     /// The CLI placed and showed its cursor immediately after a synchronized update.
     CursorRestored,
     /// Output after a synchronized update did not restore its cursor.
     DiscardCursorRestore,
-    /// An unfinished unit left by an earlier read has finished.
-    CarriedUnitEnd,
     /// The CLI switched between the main and the alternate screen.
     SwitchScreen,
     /// `ESC c`: a full reset.
@@ -70,7 +66,6 @@ impl CursorRestore {
                     if end as i64 - sequence.len() as i64 == start
                         && absolute_cursor_position(sequence) =>
                 {
-                    marks.push((end, None, Mark::CursorPositioned));
                     self.next = Some((CursorRestoreStep::Reveal, end as i64));
                 }
                 (CursorRestoreStep::Reveal, Piece::Csi(sequence))
@@ -126,6 +121,8 @@ pub(crate) struct Filtered {
     pub(crate) sync_ended_at: Option<usize>,
     /// Where a carried character or control sequence ended.
     pub(crate) carried_unit_ended_at: Option<usize>,
+    /// Whether a new run starts in this output.
+    pub(crate) restarted: bool,
 }
 
 /// Splits `bytes` into what viewers get and where the screen must look, and follows the modes in
@@ -161,7 +158,9 @@ pub(crate) fn filter(
             }
         }
         if matches!(piece, Piece::String(bytes) if bytes == TITLE_NEGOTIATION_RESET) {
+            modes.used_paste = false;
             *title_negotiation = TitleNegotiation::Unasked;
+            filtered.restarted = true;
             return;
         }
         let (mut bytes, mark) = read_piece(&piece, modes, rows);
@@ -212,14 +211,6 @@ pub(crate) fn filter(
     filtered.carried_unit_ended_at = carried_unit_ended_at;
     if watch_frames {
         cursor_restore.finish_read(bytes.len(), splitter, &mut filtered.marks);
-    }
-    if watch_frames && let Some(at) = carried_unit_ended_at {
-        let index = filtered
-            .marks
-            .partition_point(|(position, _, _)| *position <= at);
-        filtered
-            .marks
-            .insert(index, (at, None, Mark::CarriedUnitEnd));
     }
     filtered
 }
@@ -358,10 +349,11 @@ impl Csi {
         }
         match (self.marker, self.last) {
             (Some(b'?'), b'h' | b'l') => {
-                let switches = self
-                    .fields()
-                    .flatten()
-                    .any(|mode| [47, 1047, 1049].contains(&mode));
+                let mut switches = false;
+                for mode in self.fields().flatten() {
+                    switches |= matches!(mode, 47 | 1047 | 1049);
+                    modes.used_paste |= mode == 2004 && self.last == b'h';
+                }
                 if !switches {
                     return None;
                 }
@@ -463,6 +455,7 @@ fn read_string(string: &[u8]) -> (&[u8], Option<Mark>) {
 
 #[cfg(test)]
 mod tests {
+
     use crate::Screen;
     use crate::kept_modes::ActiveCharset;
 
@@ -531,5 +524,211 @@ mod tests {
             screen.modes.scroll_region, None,
             "an invalid scrolling region leaves the region as it is"
         );
+    }
+
+    #[test]
+    fn closing_a_synchronized_update_sends_the_glyph_with_the_applied_title() {
+        let mut screen = Screen::new(20, 4, 100);
+        screen.feed(b"\x1b]7501;?\x07\x1b]2;Old\x07");
+        let opening = b"\x1b[?2026h\x1b]2;New\x07";
+        let opened = screen.feed(opening);
+        assert_eq!(opened.viewer_output, opening);
+        assert!(opened.title_change.is_none());
+
+        assert!(screen.set_status_glyph(Some("*".into())).is_empty());
+        let closed = screen.feed(b"\x1b[?2026l");
+        assert_eq!(closed.viewer_output, b"\x1b[?2026l\x1b]2;* New\x1b\\");
+        assert_eq!(closed.title_change.as_deref(), Some("New"));
+        assert!(screen.feed(b"").viewer_output.is_empty());
+    }
+
+    #[test]
+    fn ending_a_synchronized_update_at_its_deadline_sends_the_current_glyph_and_title() {
+        let mut screen = Screen::new(20, 4, 100);
+        screen.feed(b"\x1b]7501;?\x07\x1b]2;Old\x07");
+        screen.feed(b"\x1b[?2026h");
+        assert!(screen.set_status_glyph(Some("*".into())).is_empty());
+        assert_eq!(screen.feed(b"\x1bH").viewer_output, b"\x1bH");
+        assert!(screen.synchronized_update_deadline().is_some());
+        let held = screen.feed(b"\x1b]2;New\x07");
+        assert_eq!(held.viewer_output, b"\x1b]2;* New\x07");
+        assert!(held.title_change.is_none());
+
+        let ended = screen.end_synchronized_update();
+        assert_eq!(ended.viewer_output, b"\x1b]2;* New\x1b\\");
+        assert_eq!(ended.title_change.as_deref(), Some("New"));
+        assert!(screen.synchronized_update_deadline().is_none());
+        assert!(screen.end_synchronized_update().viewer_output.is_empty());
+    }
+
+    #[test]
+    fn viewer_output_decorates_each_title_with_the_current_status_glyph() {
+        let mut screen = Screen::new(20, 4, 100);
+        screen.feed(b"\x1b]7501;?\x07");
+        let native = b"a\x1b]0;first\x07b\x1b]2;second;part\x1b\\c";
+        let fed = screen.feed(native);
+        assert_eq!(fed.viewer_output, native);
+        assert_eq!(fed.title_change.as_deref(), Some("second;part"));
+
+        assert_eq!(
+            screen.set_status_glyph(Some("◐".into())),
+            "\x1b]2;◐ second;part\x1b\\".as_bytes()
+        );
+        assert!(screen.set_status_glyph(Some("◐".into())).is_empty());
+        let fed = screen.feed(native);
+        assert_eq!(
+            fed.viewer_output,
+            "a\x1b]0;◐ first\x07b\x1b]2;◐ second;part\x1b\\c".as_bytes()
+        );
+        assert_eq!(fed.title_change.as_deref(), Some("second;part"));
+        let fed = screen.feed(b"\x1b]2;split\x1b");
+        assert!(fed.viewer_output.is_empty());
+        assert_eq!(fed.title_change.as_deref(), Some("split"));
+        let fed = screen.feed(b"\\");
+        assert_eq!(fed.viewer_output, "\x1b]2;◐ split\x1b\\".as_bytes());
+        assert!(fed.title_change.is_none());
+        assert_eq!(screen.set_status_glyph(None), b"\x1b]2;split\x1b\\");
+        assert!(screen.set_status_glyph(None).is_empty());
+        assert_eq!(screen.feed(native).viewer_output, native);
+    }
+
+    #[test]
+    fn viewer_titles_use_one_status_glyph_when_the_cli_already_supplies_it() {
+        let mut screen = Screen::new(20, 4, 100);
+        screen.feed(b"\x1b]7501;?\x07");
+        let native = "\x1b]2;✳ Claude Code\x1b\\".as_bytes();
+        assert_eq!(screen.feed(native).viewer_output, native);
+        assert_eq!(screen.set_status_glyph(Some("✳".into())), native);
+        assert_eq!(screen.title_output(), native);
+        for redraw in [
+            screen.redraw(false, true),
+            screen.redraw_for_attach(false, true),
+            screen.redraw_in_viewport(false, true),
+            screen.redraw_in_viewport_update(),
+        ] {
+            assert!(redraw.ends_with(native));
+        }
+
+        let matching = "\x1b]0;✳ Claude Code\x07\x1b]2;✳ Claude Code\x1b\\".as_bytes();
+        assert_eq!(screen.feed(matching).viewer_output, matching);
+        assert_eq!(screen.set_status_glyph(None), native);
+        assert_eq!(screen.set_status_glyph(Some("✳".into())), native);
+
+        let titles = "\x1b]0;◐ Claude Code\x07\x1b]2;✳Claude Code\x1b\\".as_bytes();
+        assert_eq!(
+            screen.feed(titles).viewer_output,
+            "\x1b]0;✳ ◐ Claude Code\x07\x1b]2;✳ ✳Claude Code\x1b\\".as_bytes()
+        );
+        let plain = screen.feed(b"\x1b]2;Claude Code\x1b\\");
+        assert_eq!(plain.viewer_output, native);
+        assert_eq!(plain.title_change.as_deref(), Some("Claude Code"));
+    }
+
+    #[test]
+    fn blank_titles_leave_viewers_without_a_cli_title_alone() {
+        let mut screen = Screen::new(20, 4, 100);
+        assert!(screen.set_status_glyph(Some("✳".into())).is_empty());
+        assert!(screen.title_output().is_empty());
+        let fed = screen.feed(b"\x1b[22;0t\x1b]0;\x07\x1b]2;\x1b\\");
+        assert_eq!(fed.viewer_output, b"\x1b[22;0t");
+        assert_eq!(fed.title_change.as_deref(), Some(""));
+        assert!(screen.title_output().is_empty());
+        assert!(screen.set_status_glyph(Some("◐".into())).is_empty());
+
+        let blank = b"\x1b]2;   \x1b\\";
+        assert!(screen.feed(blank).viewer_output.is_empty());
+        // Seeding a saved title keeps its spaces, which the OSC parser would trim.
+        screen.restore_title("   ");
+        assert!(screen.title_output().is_empty());
+        for redraw in [
+            screen.redraw(false, false),
+            screen.redraw_for_attach(false, false),
+            screen.redraw_in_viewport(false, false),
+            screen.redraw_in_viewport_update(),
+            screen.redraw_with_all_scrollback(),
+        ] {
+            assert!(!redraw.windows(4).any(|bytes| bytes == b"\x1b]2;"));
+        }
+        assert!(screen.set_status_glyph(Some("◑".into())).is_empty());
+
+        screen.feed(b"\x1b]7501;?\x07");
+        assert_eq!(
+            screen.feed(b"\x1b]2;topic\x07").viewer_output,
+            "\x1b]2;◑ topic\x07".as_bytes()
+        );
+        let reset = screen.feed(b"\x1b[23;0t");
+        assert_eq!(reset.viewer_output, b"\x1b[23;0t");
+        assert_eq!(reset.title_change.as_deref(), Some(""));
+        assert!(screen.title_output().is_empty());
+        assert!(screen.set_status_glyph(None).is_empty());
+    }
+
+    #[test]
+    fn a_blank_title_resets_a_live_viewer_after_a_nonblank_title() {
+        let mut screen = Screen::new(20, 4, 100);
+        let title = screen.feed(b"\x1b]0;\x07\x1b]2;topic\x07");
+        assert_eq!(title.viewer_output, b"\x1b]2;topic\x07");
+
+        let reset = screen.feed(b"\x1b]0;\x07\x1b]2;\x1b\\");
+        assert_eq!(reset.viewer_output, b"\x1b]0;\x07");
+        assert_eq!(reset.title_change.as_deref(), Some(""));
+        assert!(screen.title_output().is_empty());
+
+        assert!(screen.set_status_glyph(Some("*".into())).is_empty());
+        screen.feed(b"\x1b]7501;?\x07");
+        let batch = screen.feed(b"\x1b]0;topic\x07\x1b]2;   \x1b\\\x1b]0;\x07");
+        assert_eq!(batch.viewer_output, b"\x1b]0;* topic\x07\x1b]2;   \x1b\\");
+        assert_eq!(batch.title_change.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn trust_title_stays_plain_until_the_cli_sets_a_title_after_negotiating() {
+        let mut screen = Screen::new(20, 4, 100);
+        let process_title = b"\x1b]0;claude\x07";
+        let plain = b"\x1b]2;claude\x1b\\";
+        assert_eq!(screen.feed(process_title).viewer_output, process_title);
+        let reported = screen.feed(b"\x1b]7501;state=idle\x07");
+        assert!(reported.viewer_output.is_empty());
+        assert!(screen.set_status_glyph(Some("✳".into())).is_empty());
+        let answered = screen.feed(b"\x1b]7501;?\x1b\\");
+        assert!(answered.viewer_output.is_empty());
+        assert!(!answered.query_replies.is_empty());
+        assert_eq!(screen.title_output(), plain);
+        let blocked = screen.feed(b"\x1b]7501;state=blocked:kind=permission\x07");
+        assert!(blocked.viewer_output.is_empty());
+        assert_eq!(screen.title_output(), plain);
+        for redraw in [
+            screen.redraw(false, true),
+            screen.redraw_for_attach(false, true),
+            screen.redraw_for_attach(true, true),
+            screen.redraw_in_viewport(false, true),
+            screen.redraw_in_viewport_update(),
+        ] {
+            assert!(redraw.ends_with(plain));
+        }
+
+        let checkpoint = screen.redraw_with_all_scrollback();
+        let mut restored = Screen::new(20, 4, 100);
+        restored.feed(&checkpoint);
+        restored.restore_title("claude");
+        assert!(restored.set_status_glyph(Some("✳".into())).is_empty());
+        assert_eq!(restored.title_output(), plain);
+        for screen in [&mut screen, &mut restored] {
+            let fed = screen.feed(b"\x1b]0;Claude Code\x07");
+            assert_eq!(fed.viewer_output, "\x1b]0;✳ Claude Code\x07".as_bytes());
+            assert_eq!(fed.title_change.as_deref(), Some("Claude Code"));
+        }
+    }
+
+    #[test]
+    fn titles_in_one_feed_follow_the_query_in_stream_order() {
+        let mut screen = Screen::new(20, 4, 100);
+        screen.set_status_glyph(Some("✳".into()));
+        let fed = screen.feed(b"\x1b]0;claude\x07\x1b]7501;?\x07\x1b]2;Claude Code\x1b\\");
+        assert_eq!(
+            fed.viewer_output,
+            "\x1b]0;claude\x07\x1b]2;✳ Claude Code\x1b\\".as_bytes()
+        );
+        assert_eq!(fed.title_change.as_deref(), Some("Claude Code"));
     }
 }

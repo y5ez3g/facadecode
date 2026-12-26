@@ -42,7 +42,7 @@
 //! initiating Facade home of that route, whose saved machine `machine` the run reaches. Optional:
 //! `rtt`, the host to ping (by default the host `ssh -G` gives for the saved arguments); a route's own
 //! `facade`, a build to compare with the others'; `control_program` and `prompt`, the stand-in's
-//! program and input prompt for the start control (`facade-fakecli`, and the prompt of the CLI's rule); `delay_rtt_ms`, the
+//! program and input prompt for the start control (`facade-fakecli`, and its bracketed paste announcement); `delay_rtt_ms`, the
 //! round trip of a fixed-delay route, which the run refuses unless its measured round trip matches,
 //! so its delay must be switched on before the run; `stand_in`, a real CLI's name (`grok`) under
 //! which the fake CLI stands in on a release package without the `fake` rule. Then the route's
@@ -297,11 +297,7 @@ mod unix {
                     .or(stand_in)
                     .unwrap_or("facade-fakecli")
                     .to_string(),
-                prompt: match entry["prompt"].as_str() {
-                    Some(prompt) => prompt.to_string(),
-                    None => rule_prompt(entry["cli"].as_str().or(stand_in).unwrap_or("fake"))
-                        .with_context(|| format!("route {role}: give its \"prompt\""))?,
-                },
+                prompt: control_marker(entry["prompt"].as_str()).to_owned(),
                 cli: entry["cli"]
                     .as_str()
                     .or(stand_in)
@@ -369,15 +365,9 @@ mod unix {
     // ---------------------------------------------------------------------------------------------
     // The stand-in
 
-    /// The input prompt `cli`'s rule reads, which the start control waits for.
-    fn rule_prompt(cli: &str) -> Option<String> {
-        use facade_rules::InputRule;
-        match &facade_rules::find(cli).ok()??.input {
-            InputRule::Frame(frame) => Some(frame.prompt.clone()),
-            InputRule::Prompt(prompt) => Some(prompt.prompt.clone()),
-            InputRule::PromptRow { prompt, .. } => Some(prompt.clone()),
-            _ => None,
-        }
+    /// The stand-in announces paste mode just before drawing its first screen.
+    fn control_marker(prompt: Option<&str>) -> &str {
+        prompt.unwrap_or("\x1b[?2004h")
     }
 
     /// The fake CLI's look for the CLI it stands in for.
@@ -2523,9 +2513,9 @@ mod unix {
         }
 
         #[test]
-        fn the_start_control_waits_for_the_prompt_of_the_stand_in_s_rule() {
-            assert_eq!(rule_prompt("grok").as_deref(), Some("\u{276f}"));
-            assert_eq!(rule_prompt("qoder").as_deref(), Some(">"));
+        fn the_start_control_waits_for_the_stand_in_or_an_explicit_prompt() {
+            assert_eq!(control_marker(None), "\x1b[?2004h");
+            assert_eq!(control_marker(Some("ready")), "ready");
         }
 
         fn parsed(words: &[&str]) -> anyhow::Result<Options> {

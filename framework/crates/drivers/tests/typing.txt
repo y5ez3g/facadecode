@@ -1,0 +1,596 @@
+cli claude windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli claude elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli codex windows: typing 1, waits [0, 15, 69, 18, 60, 51, 18, 6]
+cli codex elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli agy windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli agy elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli muse windows: typing 2, waits [120, 125, 143, 126, 140, 137, 126, 122]
+cli muse elsewhere: typing 0, waits [120, 120, 120, 120, 120, 120, 120, 120]
+cli opencode windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli opencode elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli pi windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli pi elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli devin windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli devin elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli grok windows: typing 3, waits [80, 95, 149, 98, 140, 131, 98, 86]
+cli grok elsewhere: typing 0, waits [80, 80, 80, 80, 80, 80, 80, 80]
+cli kiro-cli windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli kiro-cli elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli qoder windows: typing 0, waits [80, 80, 80, 80, 80, 80, 80, 80]
+cli qoder elsewhere: typing 0, waits [80, 80, 80, 80, 80, 80, 80, 80]
+cli omp windows: typing 4, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli omp elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli copilot windows: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli copilot elsewhere: typing 0, waits [0, 0, 0, 0, 0, 0, 0, 0]
+cli fake windows: typing 0, waits [80, 80, 80, 80, 80, 80, 80, 80]
+cli fake elsewhere: typing 0, waits [80, 80, 80, 80, 80, 80, 80, 80]
+typing 0 paste "" plain: "" of 12
+typing 0 symbol "" plain: "" of 12
+typing 0 body "" plain: "\x1b[200~\x1b[201~" of 12
+typing 0 paste "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 0 symbol "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 0 body "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 0 paste "plain" plain: "plain" of 17
+typing 0 symbol "plain" plain: "plain" of 17
+typing 0 body "plain" plain: "\x1b[200~plain\x1b[201~" of 17
+typing 0 paste "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 0 symbol "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 0 body "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 0 paste "one\ntwo\r\nthree\rfour\tend" plain: "one\ntwo\r\nthree\rfour\tend" of 35
+typing 0 symbol "one\ntwo\r\nthree\rfour\tend" plain: "one\ntwo\r\nthree\rfour\tend" of 35
+typing 0 body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
+typing 0 paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
+typing 0 symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
+typing 0 body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\rtwo\rthree\rfour\tend\x1b[201~" of 35
+typing 0 paste "\n\r\n\r\r\n" plain: "\n\r\n\r\r\n" of 18
+typing 0 symbol "\n\r\n\r\r\n" plain: "\n\r\n\r\r\n" of 18
+typing 0 body "\n\r\n\r\r\n" plain: "\x1b[200~\r\r\r\r\x1b[201~" of 18
+typing 0 paste "\n\r\n\r\r\n" bracketed: "\x1b[200~\r\r\r\r\x1b[201~" of 18
+typing 0 symbol "\n\r\n\r\r\n" bracketed: "\x1b[200~\r\r\r\r\x1b[201~" of 18
+typing 0 body "\n\r\n\r\r\n" bracketed: "\x1b[200~\r\r\r\r\x1b[201~" of 18
+typing 0 paste "📨 Message m1\nhello " plain: "\xf0\x9f\x93\xa8 Message m1\nhello " of 34
+typing 0 symbol "📨 Message m1\nhello " plain: "\xf0\x9f\x93\xa8 Message m1\nhello " of 34
+typing 0 body "📨 Message m1\nhello " plain: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
+typing 0 paste "📨 Message m1\nhello " bracketed: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
+typing 0 symbol "📨 Message m1\nhello " bracketed: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
+typing 0 body "📨 Message m1\nhello " bracketed: "\x1b[200~\xf0\x9f\x93\xa8 Message m1\rhello \x1b[201~" of 34
+typing 0 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\xf0\x9f\x98\x80\r\n\n\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\n" of 39
+typing 0 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\xf0\x9f\x98\x80\r\n\n\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\n" of 39
+typing 0 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
+typing 0 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
+typing 0 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
+typing 0 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\xf0\x9f\x98\x80\r\r\xf0\x9f\x98\x80b\r\xf0\x9f\x98\x80\xef\xbf\xbf\xf4\x8f\xbf\xbf\r\x1b[201~" of 39
+typing 0 paste "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+typing 0 symbol "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+typing 0 body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 0 paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 0 symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 0 body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 0 paste "🔔" plain: "\xf0\x9f\x94\x94" of 16
+typing 0 symbol "🔔" plain: "\xf0\x9f\x94\x94" of 16
+typing 0 body "🔔" plain: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
+typing 0 paste "🔔" bracketed: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
+typing 0 symbol "🔔" bracketed: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
+typing 0 body "🔔" bracketed: "\x1b[200~\xf0\x9f\x94\x94\x1b[201~" of 16
+typing 0 key "Enter" plain: "\r" of 1
+typing 0 key "Enter" bracketed: "\r" of 1
+typing 0 key "Enter" application: "\r" of 1
+typing 0 key "Esc" plain: "\x1b" of 1
+typing 0 key "Esc" bracketed: "\x1b" of 1
+typing 0 key "Esc" application: "\x1b" of 1
+typing 0 key "Tab" plain: "\t" of 1
+typing 0 key "Tab" bracketed: "\t" of 1
+typing 0 key "Tab" application: "\t" of 1
+typing 0 key "Shift+Tab" plain: "\x1b[Z" of 3
+typing 0 key "Shift+Tab" bracketed: "\x1b[Z" of 3
+typing 0 key "Shift+Tab" application: "\x1b[Z" of 3
+typing 0 key "Backspace" plain: "\x7f" of 1
+typing 0 key "Backspace" bracketed: "\x7f" of 1
+typing 0 key "Backspace" application: "\x7f" of 1
+typing 0 key "Delete" plain: "\x1b[3~" of 4
+typing 0 key "Delete" bracketed: "\x1b[3~" of 4
+typing 0 key "Delete" application: "\x1b[3~" of 4
+typing 0 key "Up" plain: "\x1b[A" of 3
+typing 0 key "Up" bracketed: "\x1b[A" of 3
+typing 0 key "Up" application: "\x1bOA" of 3
+typing 0 key "Down" plain: "\x1b[B" of 3
+typing 0 key "Down" bracketed: "\x1b[B" of 3
+typing 0 key "Down" application: "\x1bOB" of 3
+typing 0 key "Left" plain: "\x1b[D" of 3
+typing 0 key "Left" bracketed: "\x1b[D" of 3
+typing 0 key "Left" application: "\x1bOD" of 3
+typing 0 key "Right" plain: "\x1b[C" of 3
+typing 0 key "Right" bracketed: "\x1b[C" of 3
+typing 0 key "Right" application: "\x1bOC" of 3
+typing 0 key "Home" plain: "\x1b[H" of 3
+typing 0 key "Home" bracketed: "\x1b[H" of 3
+typing 0 key "Home" application: "\x1bOH" of 3
+typing 0 key "End" plain: "\x1b[F" of 3
+typing 0 key "End" bracketed: "\x1b[F" of 3
+typing 0 key "End" application: "\x1bOF" of 3
+typing 0 key "PageUp" plain: "\x1b[5~" of 4
+typing 0 key "PageUp" bracketed: "\x1b[5~" of 4
+typing 0 key "PageUp" application: "\x1b[5~" of 4
+typing 0 key "PageDown" plain: "\x1b[6~" of 4
+typing 0 key "PageDown" bracketed: "\x1b[6~" of 4
+typing 0 key "PageDown" application: "\x1b[6~" of 4
+typing 0 key "Space" plain: " " of 1
+typing 0 key "Space" bracketed: " " of 1
+typing 0 key "Space" application: " " of 1
+typing 0 key "Ctrl+C" plain: "\x03" of 1
+typing 0 key "Ctrl+C" bracketed: "\x03" of 1
+typing 0 key "Ctrl+C" application: "\x03" of 1
+typing 0 key "x" plain: "x" of 1
+typing 0 key "x" bracketed: "x" of 1
+typing 0 key "x" application: "x" of 1
+typing 0 key "界" plain: "\xe7\x95\x8c" of 3
+typing 0 key "界" bracketed: "\xe7\x95\x8c" of 3
+typing 0 key "界" application: "\xe7\x95\x8c" of 3
+typing 0 key "😀" plain: "\xf0\x9f\x98\x80" of 4
+typing 0 key "😀" bracketed: "\xf0\x9f\x98\x80" of 4
+typing 0 key "😀" application: "\xf0\x9f\x98\x80" of 4
+typing 0 retract "" plain: "\x7f" of 1
+typing 0 submit "" plain: "\r" of 1
+typing 0 close "" plain: "\x1b[201~" of 6
+typing 0 retract "" bracketed: "\x7f" of 1
+typing 0 submit "" bracketed: "\r" of 1
+typing 0 close "" bracketed: "\x1b[201~" of 6
+typing 0 retract "" application: "\x7f" of 1
+typing 0 submit "" application: "\r" of 1
+typing 0 close "" application: "\x1b[201~" of 6
+typing 1 paste "" plain: "\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 48
+typing 1 symbol "" plain: "" of 48
+typing 1 body "" plain: "\x1b[200~\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 48
+typing 1 paste "" bracketed: "\x1b[200~\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 48
+typing 1 symbol "" bracketed: "\x1b[200~\x1b[201~" of 48
+typing 1 body "" bracketed: "\x1b[200~\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 48
+typing 1 paste "plain" plain: "plain\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 53
+typing 1 symbol "plain" plain: "plain" of 53
+typing 1 body "plain" plain: "\x1b[200~plain\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 53
+typing 1 paste "plain" bracketed: "\x1b[200~plain\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 53
+typing 1 symbol "plain" bracketed: "\x1b[200~plain\x1b[201~" of 53
+typing 1 body "plain" bracketed: "\x1b[200~plain\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 53
+typing 1 paste "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 175
+typing 1 symbol "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend" of 175
+typing 1 body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 175
+typing 1 paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 175
+typing 1 symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 175
+typing 1 body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 175
+typing 1 paste "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 192
+typing 1 symbol "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 192
+typing 1 body "\n\r\n\r\r\n" plain: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 192
+typing 1 paste "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 192
+typing 1 symbol "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 192
+typing 1 body "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 192
+typing 1 paste "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 137
+typing 1 symbol "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello " of 137
+typing 1 body "📨 Message m1\nhello " plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 137
+typing 1 paste "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 137
+typing 1 symbol "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 137
+typing 1 body "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 137
+typing 1 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 341
+typing 1 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 341
+typing 1 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 341
+typing 1 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 341
+typing 1 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 341
+typing 1 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 341
+typing 1 paste "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 61
+typing 1 symbol "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 61
+typing 1 body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 61
+typing 1 paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 61
+typing 1 symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 61
+typing 1 body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 61
+typing 1 paste "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 84
+typing 1 symbol "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 84
+typing 1 body "🔔" plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 84
+typing 1 paste "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 84
+typing 1 symbol "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 84
+typing 1 body "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~\x1b[39;77;0;1;256;1_\x1b[39;77;0;0;256;1_" of 84
+typing 1 key "Enter" plain: "\r" of 1
+typing 1 key "Enter" bracketed: "\r" of 1
+typing 1 key "Enter" application: "\r" of 1
+typing 1 key "Esc" plain: "\x1b" of 1
+typing 1 key "Esc" bracketed: "\x1b" of 1
+typing 1 key "Esc" application: "\x1b" of 1
+typing 1 key "Tab" plain: "\t" of 1
+typing 1 key "Tab" bracketed: "\t" of 1
+typing 1 key "Tab" application: "\t" of 1
+typing 1 key "Shift+Tab" plain: "\x1b[Z" of 3
+typing 1 key "Shift+Tab" bracketed: "\x1b[Z" of 3
+typing 1 key "Shift+Tab" application: "\x1b[Z" of 3
+typing 1 key "Backspace" plain: "\x7f" of 1
+typing 1 key "Backspace" bracketed: "\x7f" of 1
+typing 1 key "Backspace" application: "\x7f" of 1
+typing 1 key "Delete" plain: "\x1b[3~" of 4
+typing 1 key "Delete" bracketed: "\x1b[3~" of 4
+typing 1 key "Delete" application: "\x1b[3~" of 4
+typing 1 key "Up" plain: "\x1b[A" of 3
+typing 1 key "Up" bracketed: "\x1b[A" of 3
+typing 1 key "Up" application: "\x1bOA" of 3
+typing 1 key "Down" plain: "\x1b[B" of 3
+typing 1 key "Down" bracketed: "\x1b[B" of 3
+typing 1 key "Down" application: "\x1bOB" of 3
+typing 1 key "Left" plain: "\x1b[D" of 3
+typing 1 key "Left" bracketed: "\x1b[D" of 3
+typing 1 key "Left" application: "\x1bOD" of 3
+typing 1 key "Right" plain: "\x1b[C" of 3
+typing 1 key "Right" bracketed: "\x1b[C" of 3
+typing 1 key "Right" application: "\x1bOC" of 3
+typing 1 key "Home" plain: "\x1b[H" of 3
+typing 1 key "Home" bracketed: "\x1b[H" of 3
+typing 1 key "Home" application: "\x1bOH" of 3
+typing 1 key "End" plain: "\x1b[F" of 3
+typing 1 key "End" bracketed: "\x1b[F" of 3
+typing 1 key "End" application: "\x1bOF" of 3
+typing 1 key "PageUp" plain: "\x1b[5~" of 4
+typing 1 key "PageUp" bracketed: "\x1b[5~" of 4
+typing 1 key "PageUp" application: "\x1b[5~" of 4
+typing 1 key "PageDown" plain: "\x1b[6~" of 4
+typing 1 key "PageDown" bracketed: "\x1b[6~" of 4
+typing 1 key "PageDown" application: "\x1b[6~" of 4
+typing 1 key "Space" plain: " " of 1
+typing 1 key "Space" bracketed: " " of 1
+typing 1 key "Space" application: " " of 1
+typing 1 key "Ctrl+C" plain: "\x03" of 1
+typing 1 key "Ctrl+C" bracketed: "\x03" of 1
+typing 1 key "Ctrl+C" application: "\x03" of 1
+typing 1 key "x" plain: "x" of 1
+typing 1 key "x" bracketed: "x" of 1
+typing 1 key "x" application: "x" of 1
+typing 1 key "界" plain: "\xe7\x95\x8c" of 3
+typing 1 key "界" bracketed: "\xe7\x95\x8c" of 3
+typing 1 key "界" application: "\xe7\x95\x8c" of 3
+typing 1 key "😀" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 1 key "😀" bracketed: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 1 key "😀" application: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 1 retract "" plain: "\x7f" of 1
+typing 1 submit "" plain: "\r" of 1
+typing 1 close "" plain: "\x1b[201~" of 6
+typing 1 retract "" bracketed: "\x7f" of 1
+typing 1 submit "" bracketed: "\r" of 1
+typing 1 close "" bracketed: "\x1b[201~" of 6
+typing 1 retract "" application: "\x7f" of 1
+typing 1 submit "" application: "\r" of 1
+typing 1 close "" application: "\x1b[201~" of 6
+typing 2 paste "" plain: "" of 12
+typing 2 symbol "" plain: "" of 12
+typing 2 body "" plain: "\x1b[200~\x1b[201~" of 12
+typing 2 paste "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 2 symbol "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 2 body "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 2 paste "plain" plain: "plain" of 17
+typing 2 symbol "plain" plain: "plain" of 17
+typing 2 body "plain" plain: "\x1b[200~plain\x1b[201~" of 17
+typing 2 paste "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 2 symbol "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 2 body "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 2 paste "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend" of 139
+typing 2 symbol "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend" of 139
+typing 2 body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+typing 2 paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+typing 2 symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+typing 2 body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_two\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_three\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_four\tend\x1b[201~" of 139
+typing 2 paste "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 156
+typing 2 symbol "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 156
+typing 2 body "\n\r\n\r\r\n" plain: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+typing 2 paste "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+typing 2 symbol "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+typing 2 body "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 156
+typing 2 paste "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello " of 101
+typing 2 symbol "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello " of 101
+typing 2 body "📨 Message m1\nhello " plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+typing 2 paste "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+typing 2 symbol "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+typing 2 body "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_hello \x1b[201~" of 101
+typing 2 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 305
+typing 2 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_" of 305
+typing 2 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+typing 2 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+typing 2 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+typing 2 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;16;1_\x1b[13;28;13;0;16;1_\x1b[201~" of 305
+typing 2 paste "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+typing 2 symbol "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+typing 2 body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 2 paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 2 symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 2 body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 2 paste "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 48
+typing 2 symbol "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 48
+typing 2 body "🔔" plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 2 paste "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 2 symbol "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 2 body "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 2 key "Enter" plain: "\r" of 1
+typing 2 key "Enter" bracketed: "\r" of 1
+typing 2 key "Enter" application: "\r" of 1
+typing 2 key "Esc" plain: "\x1b" of 1
+typing 2 key "Esc" bracketed: "\x1b" of 1
+typing 2 key "Esc" application: "\x1b" of 1
+typing 2 key "Tab" plain: "\t" of 1
+typing 2 key "Tab" bracketed: "\t" of 1
+typing 2 key "Tab" application: "\t" of 1
+typing 2 key "Shift+Tab" plain: "\x1b[Z" of 3
+typing 2 key "Shift+Tab" bracketed: "\x1b[Z" of 3
+typing 2 key "Shift+Tab" application: "\x1b[Z" of 3
+typing 2 key "Backspace" plain: "\x7f" of 1
+typing 2 key "Backspace" bracketed: "\x7f" of 1
+typing 2 key "Backspace" application: "\x7f" of 1
+typing 2 key "Delete" plain: "\x1b[3~" of 4
+typing 2 key "Delete" bracketed: "\x1b[3~" of 4
+typing 2 key "Delete" application: "\x1b[3~" of 4
+typing 2 key "Up" plain: "\x1b[A" of 3
+typing 2 key "Up" bracketed: "\x1b[A" of 3
+typing 2 key "Up" application: "\x1bOA" of 3
+typing 2 key "Down" plain: "\x1b[B" of 3
+typing 2 key "Down" bracketed: "\x1b[B" of 3
+typing 2 key "Down" application: "\x1bOB" of 3
+typing 2 key "Left" plain: "\x1b[D" of 3
+typing 2 key "Left" bracketed: "\x1b[D" of 3
+typing 2 key "Left" application: "\x1bOD" of 3
+typing 2 key "Right" plain: "\x1b[C" of 3
+typing 2 key "Right" bracketed: "\x1b[C" of 3
+typing 2 key "Right" application: "\x1bOC" of 3
+typing 2 key "Home" plain: "\x1b[H" of 3
+typing 2 key "Home" bracketed: "\x1b[H" of 3
+typing 2 key "Home" application: "\x1bOH" of 3
+typing 2 key "End" plain: "\x1b[F" of 3
+typing 2 key "End" bracketed: "\x1b[F" of 3
+typing 2 key "End" application: "\x1bOF" of 3
+typing 2 key "PageUp" plain: "\x1b[5~" of 4
+typing 2 key "PageUp" bracketed: "\x1b[5~" of 4
+typing 2 key "PageUp" application: "\x1b[5~" of 4
+typing 2 key "PageDown" plain: "\x1b[6~" of 4
+typing 2 key "PageDown" bracketed: "\x1b[6~" of 4
+typing 2 key "PageDown" application: "\x1b[6~" of 4
+typing 2 key "Space" plain: " " of 1
+typing 2 key "Space" bracketed: " " of 1
+typing 2 key "Space" application: " " of 1
+typing 2 key "Ctrl+C" plain: "\x03" of 1
+typing 2 key "Ctrl+C" bracketed: "\x03" of 1
+typing 2 key "Ctrl+C" application: "\x03" of 1
+typing 2 key "x" plain: "x" of 1
+typing 2 key "x" bracketed: "x" of 1
+typing 2 key "x" application: "x" of 1
+typing 2 key "界" plain: "\xe7\x95\x8c" of 3
+typing 2 key "界" bracketed: "\xe7\x95\x8c" of 3
+typing 2 key "界" application: "\xe7\x95\x8c" of 3
+typing 2 key "😀" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 2 key "😀" bracketed: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 2 key "😀" application: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 2 retract "" plain: "\x7f" of 1
+typing 2 submit "" plain: "\r" of 1
+typing 2 close "" plain: "\x1b[201~" of 6
+typing 2 retract "" bracketed: "\x7f" of 1
+typing 2 submit "" bracketed: "\r" of 1
+typing 2 close "" bracketed: "\x1b[201~" of 6
+typing 2 retract "" application: "\x7f" of 1
+typing 2 submit "" application: "\r" of 1
+typing 2 close "" application: "\x1b[201~" of 6
+typing 3 paste "" plain: "" of 12
+typing 3 symbol "" plain: "" of 12
+typing 3 body "" plain: "\x1b[200~\x1b[201~" of 12
+typing 3 paste "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 3 symbol "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 3 body "" bracketed: "\x1b[200~\x1b[201~" of 12
+typing 3 paste "plain" plain: "plain" of 17
+typing 3 symbol "plain" plain: "plain" of 17
+typing 3 body "plain" plain: "\x1b[200~plain\x1b[201~" of 17
+typing 3 paste "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 3 symbol "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 3 body "plain" bracketed: "\x1b[200~plain\x1b[201~" of 17
+typing 3 paste "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_two\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_three\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_four\tend" of 133
+typing 3 symbol "one\ntwo\r\nthree\rfour\tend" plain: "one\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_two\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_three\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_four\tend" of 133
+typing 3 body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[200~one\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_two\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_three\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_four\tend\x1b[201~" of 133
+typing 3 paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_two\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_three\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_four\tend\x1b[201~" of 133
+typing 3 symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_two\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_three\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_four\tend\x1b[201~" of 133
+typing 3 body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[200~one\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_two\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_three\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_four\tend\x1b[201~" of 133
+typing 3 paste "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_" of 148
+typing 3 symbol "\n\r\n\r\r\n" plain: "\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_" of 148
+typing 3 body "\n\r\n\r\r\n" plain: "\x1b[200~\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 148
+typing 3 paste "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 148
+typing 3 symbol "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 148
+typing 3 body "\n\r\n\r\r\n" bracketed: "\x1b[200~\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 148
+typing 3 paste "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_hello " of 99
+typing 3 symbol "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_hello " of 99
+typing 3 body "📨 Message m1\nhello " plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_hello \x1b[201~" of 99
+typing 3 paste "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_hello \x1b[201~" of 99
+typing 3 symbol "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_hello \x1b[201~" of 99
+typing 3 body "📨 Message m1\nhello " bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_ Message m1\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_hello \x1b[201~" of 99
+typing 3 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_" of 297
+typing 3 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_" of 297
+typing 3 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 297
+typing 3 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 297
+typing 3 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 297
+typing 3 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[200~a\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_b\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\xef\xbf\xbf\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[13;28;13;1;2;1_\x1b[13;28;13;0;2;1_\x1b[201~" of 297
+typing 3 paste "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+typing 3 symbol "e\u{301}界 ❤\u{fe0f}" plain: "e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f" of 25
+typing 3 body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 3 paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 3 symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 3 body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[200~e\xcc\x81\xe7\x95\x8c \xe2\x9d\xa4\xef\xb8\x8f\x1b[201~" of 25
+typing 3 paste "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 48
+typing 3 symbol "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 48
+typing 3 body "🔔" plain: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 3 paste "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 3 symbol "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 3 body "🔔" bracketed: "\x1b[200~\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[201~" of 48
+typing 3 key "Enter" plain: "\r" of 1
+typing 3 key "Enter" bracketed: "\r" of 1
+typing 3 key "Enter" application: "\r" of 1
+typing 3 key "Esc" plain: "\x1b" of 1
+typing 3 key "Esc" bracketed: "\x1b" of 1
+typing 3 key "Esc" application: "\x1b" of 1
+typing 3 key "Tab" plain: "\t" of 1
+typing 3 key "Tab" bracketed: "\t" of 1
+typing 3 key "Tab" application: "\t" of 1
+typing 3 key "Shift+Tab" plain: "\x1b[Z" of 3
+typing 3 key "Shift+Tab" bracketed: "\x1b[Z" of 3
+typing 3 key "Shift+Tab" application: "\x1b[Z" of 3
+typing 3 key "Backspace" plain: "\x7f" of 1
+typing 3 key "Backspace" bracketed: "\x7f" of 1
+typing 3 key "Backspace" application: "\x7f" of 1
+typing 3 key "Delete" plain: "\x1b[3~" of 4
+typing 3 key "Delete" bracketed: "\x1b[3~" of 4
+typing 3 key "Delete" application: "\x1b[3~" of 4
+typing 3 key "Up" plain: "\x1b[A" of 3
+typing 3 key "Up" bracketed: "\x1b[A" of 3
+typing 3 key "Up" application: "\x1bOA" of 3
+typing 3 key "Down" plain: "\x1b[B" of 3
+typing 3 key "Down" bracketed: "\x1b[B" of 3
+typing 3 key "Down" application: "\x1bOB" of 3
+typing 3 key "Left" plain: "\x1b[D" of 3
+typing 3 key "Left" bracketed: "\x1b[D" of 3
+typing 3 key "Left" application: "\x1bOD" of 3
+typing 3 key "Right" plain: "\x1b[C" of 3
+typing 3 key "Right" bracketed: "\x1b[C" of 3
+typing 3 key "Right" application: "\x1bOC" of 3
+typing 3 key "Home" plain: "\x1b[H" of 3
+typing 3 key "Home" bracketed: "\x1b[H" of 3
+typing 3 key "Home" application: "\x1bOH" of 3
+typing 3 key "End" plain: "\x1b[F" of 3
+typing 3 key "End" bracketed: "\x1b[F" of 3
+typing 3 key "End" application: "\x1bOF" of 3
+typing 3 key "PageUp" plain: "\x1b[5~" of 4
+typing 3 key "PageUp" bracketed: "\x1b[5~" of 4
+typing 3 key "PageUp" application: "\x1b[5~" of 4
+typing 3 key "PageDown" plain: "\x1b[6~" of 4
+typing 3 key "PageDown" bracketed: "\x1b[6~" of 4
+typing 3 key "PageDown" application: "\x1b[6~" of 4
+typing 3 key "Space" plain: " " of 1
+typing 3 key "Space" bracketed: " " of 1
+typing 3 key "Space" application: " " of 1
+typing 3 key "Ctrl+C" plain: "\x03" of 1
+typing 3 key "Ctrl+C" bracketed: "\x03" of 1
+typing 3 key "Ctrl+C" application: "\x03" of 1
+typing 3 key "x" plain: "x" of 1
+typing 3 key "x" bracketed: "x" of 1
+typing 3 key "x" application: "x" of 1
+typing 3 key "界" plain: "\xe7\x95\x8c" of 3
+typing 3 key "界" bracketed: "\xe7\x95\x8c" of 3
+typing 3 key "界" application: "\xe7\x95\x8c" of 3
+typing 3 key "😀" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 3 key "😀" bracketed: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 3 key "😀" application: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_" of 36
+typing 3 retract "" plain: "\x7f" of 1
+typing 3 submit "" plain: "\r" of 1
+typing 3 close "" plain: "\x1b[201~" of 6
+typing 3 retract "" bracketed: "\x7f" of 1
+typing 3 submit "" bracketed: "\r" of 1
+typing 3 close "" bracketed: "\x1b[201~" of 6
+typing 3 retract "" application: "\x7f" of 1
+typing 3 submit "" application: "\r" of 1
+typing 3 close "" application: "\x1b[201~" of 6
+typing 4 paste "" plain: "" of 182
+typing 4 symbol "" plain: "" of 182
+typing 4 body "" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 182
+typing 4 paste "" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 182
+typing 4 symbol "" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 182
+typing 4 body "" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 182
+typing 4 paste "plain" plain: "\x1b[0;0;112;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;105;1;0;1_\x1b[0;0;110;1;0;1_" of 261
+typing 4 symbol "plain" plain: "\x1b[0;0;112;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;105;1;0;1_\x1b[0;0;110;1;0;1_" of 261
+typing 4 body "plain" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;112;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;105;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 261
+typing 4 paste "plain" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;112;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;105;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 261
+typing 4 symbol "plain" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;112;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;105;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 261
+typing 4 body "plain" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;112;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;105;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 261
+typing 4 paste "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[0;0;111;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;119;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;102;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;117;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;9;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;100;1;0;1_" of 529
+typing 4 symbol "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[0;0;111;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;119;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;102;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;117;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;9;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;100;1;0;1_" of 529
+typing 4 body "one\ntwo\r\nthree\rfour\tend" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;119;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;102;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;117;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;9;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;100;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 529
+typing 4 paste "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;119;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;102;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;117;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;9;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;100;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 529
+typing 4 symbol "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;119;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;102;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;117;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;9;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;100;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 529
+typing 4 body "one\ntwo\r\nthree\rfour\tend" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;119;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;116;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;102;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;117;1;0;1_\x1b[0;0;114;1;0;1_\x1b[0;0;9;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;110;1;0;1_\x1b[0;0;100;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 529
+typing 4 paste "\n\r\n\r\r\n" plain: "\x1b[0;0;10;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_" of 242
+typing 4 symbol "\n\r\n\r\r\n" plain: "\x1b[0;0;10;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_" of 242
+typing 4 body "\n\r\n\r\r\n" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 242
+typing 4 paste "\n\r\n\r\r\n" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 242
+typing 4 symbol "\n\r\n\r\r\n" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 242
+typing 4 body "\n\r\n\r\r\n" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 242
+typing 4 paste "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;77;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;103;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;109;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;32;1;0;1_" of 499
+typing 4 symbol "📨 Message m1\nhello " plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;77;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;103;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;109;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;32;1;0;1_" of 499
+typing 4 body "📨 Message m1\nhello " plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;77;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;103;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;109;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 499
+typing 4 paste "📨 Message m1\nhello " bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;77;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;103;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;109;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 499
+typing 4 symbol "📨 Message m1\nhello " bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;77;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;103;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;109;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 499
+typing 4 body "📨 Message m1\nhello " bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56552;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;77;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;115;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;103;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;109;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;104;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;108;1;0;1_\x1b[0;0;111;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 499
+typing 4 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[0;0;97;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;98;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;65535;1;0;1_\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_" of 434
+typing 4 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[0;0;97;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;10;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;98;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;65535;1;0;1_\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;10;1;0;1_" of 434
+typing 4 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;98;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;65535;1;0;1_\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 434
+typing 4 paste "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;98;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;65535;1;0;1_\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 434
+typing 4 symbol "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;98;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;65535;1;0;1_\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 434
+typing 4 body "a😀\r\n\n😀b\r😀\u{ffff}\u{10ffff}\r\n" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;97;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;98;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56832;1;0;1_\x1b[0;0;65535;1;0;1_\x1b[0;0;56319;1;0;1_\x1b[0;0;57343;1;0;1_\x1b[0;0;13;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 434
+typing 4 paste "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[0;0;101;1;0;1_\x1b[0;0;769;1;0;1_\x1b[0;0;30028;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;10084;1;0;1_\x1b[0;0;65039;1;0;1_" of 283
+typing 4 symbol "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[0;0;101;1;0;1_\x1b[0;0;769;1;0;1_\x1b[0;0;30028;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;10084;1;0;1_\x1b[0;0;65039;1;0;1_" of 283
+typing 4 body "e\u{301}界 ❤\u{fe0f}" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;769;1;0;1_\x1b[0;0;30028;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;10084;1;0;1_\x1b[0;0;65039;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 283
+typing 4 paste "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;769;1;0;1_\x1b[0;0;30028;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;10084;1;0;1_\x1b[0;0;65039;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 283
+typing 4 symbol "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;769;1;0;1_\x1b[0;0;30028;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;10084;1;0;1_\x1b[0;0;65039;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 283
+typing 4 body "e\u{301}界 ❤\u{fe0f}" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;101;1;0;1_\x1b[0;0;769;1;0;1_\x1b[0;0;30028;1;0;1_\x1b[0;0;32;1;0;1_\x1b[0;0;10084;1;0;1_\x1b[0;0;65039;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 283
+typing 4 paste "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 218
+typing 4 symbol "🔔" plain: "\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_" of 218
+typing 4 body "🔔" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 218
+typing 4 paste "🔔" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 218
+typing 4 symbol "🔔" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 218
+typing 4 body "🔔" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;126;1;0;1_\x1b[0;0;55357;1;0;1_\x1b[0;0;56596;1;0;1_\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 218
+typing 4 key "Enter" plain: "\r" of 1
+typing 4 key "Enter" bracketed: "\r" of 1
+typing 4 key "Enter" application: "\r" of 1
+typing 4 key "Esc" plain: "\x1b" of 1
+typing 4 key "Esc" bracketed: "\x1b" of 1
+typing 4 key "Esc" application: "\x1b" of 1
+typing 4 key "Tab" plain: "\t" of 1
+typing 4 key "Tab" bracketed: "\t" of 1
+typing 4 key "Tab" application: "\t" of 1
+typing 4 key "Shift+Tab" plain: "\x1b[Z" of 3
+typing 4 key "Shift+Tab" bracketed: "\x1b[Z" of 3
+typing 4 key "Shift+Tab" application: "\x1b[Z" of 3
+typing 4 key "Backspace" plain: "\x7f" of 1
+typing 4 key "Backspace" bracketed: "\x7f" of 1
+typing 4 key "Backspace" application: "\x7f" of 1
+typing 4 key "Delete" plain: "\x1b[3~" of 4
+typing 4 key "Delete" bracketed: "\x1b[3~" of 4
+typing 4 key "Delete" application: "\x1b[3~" of 4
+typing 4 key "Up" plain: "\x1b[A" of 3
+typing 4 key "Up" bracketed: "\x1b[A" of 3
+typing 4 key "Up" application: "\x1bOA" of 3
+typing 4 key "Down" plain: "\x1b[B" of 3
+typing 4 key "Down" bracketed: "\x1b[B" of 3
+typing 4 key "Down" application: "\x1bOB" of 3
+typing 4 key "Left" plain: "\x1b[D" of 3
+typing 4 key "Left" bracketed: "\x1b[D" of 3
+typing 4 key "Left" application: "\x1bOD" of 3
+typing 4 key "Right" plain: "\x1b[C" of 3
+typing 4 key "Right" bracketed: "\x1b[C" of 3
+typing 4 key "Right" application: "\x1bOC" of 3
+typing 4 key "Home" plain: "\x1b[H" of 3
+typing 4 key "Home" bracketed: "\x1b[H" of 3
+typing 4 key "Home" application: "\x1bOH" of 3
+typing 4 key "End" plain: "\x1b[F" of 3
+typing 4 key "End" bracketed: "\x1b[F" of 3
+typing 4 key "End" application: "\x1bOF" of 3
+typing 4 key "PageUp" plain: "\x1b[5~" of 4
+typing 4 key "PageUp" bracketed: "\x1b[5~" of 4
+typing 4 key "PageUp" application: "\x1b[5~" of 4
+typing 4 key "PageDown" plain: "\x1b[6~" of 4
+typing 4 key "PageDown" bracketed: "\x1b[6~" of 4
+typing 4 key "PageDown" application: "\x1b[6~" of 4
+typing 4 key "Space" plain: " " of 1
+typing 4 key "Space" bracketed: " " of 1
+typing 4 key "Space" application: " " of 1
+typing 4 key "Ctrl+C" plain: "\x03" of 1
+typing 4 key "Ctrl+C" bracketed: "\x03" of 1
+typing 4 key "Ctrl+C" application: "\x03" of 1
+typing 4 key "x" plain: "x" of 1
+typing 4 key "x" bracketed: "x" of 1
+typing 4 key "x" application: "x" of 1
+typing 4 key "界" plain: "\xe7\x95\x8c" of 3
+typing 4 key "界" bracketed: "\xe7\x95\x8c" of 3
+typing 4 key "界" application: "\xe7\x95\x8c" of 3
+typing 4 key "😀" plain: "\xf0\x9f\x98\x80" of 4
+typing 4 key "😀" bracketed: "\xf0\x9f\x98\x80" of 4
+typing 4 key "😀" application: "\xf0\x9f\x98\x80" of 4
+typing 4 retract "" plain: "\x7f" of 1
+typing 4 submit "" plain: "\r" of 1
+typing 4 close "" plain: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 91
+typing 4 retract "" bracketed: "\x7f" of 1
+typing 4 submit "" bracketed: "\r" of 1
+typing 4 close "" bracketed: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 91
+typing 4 retract "" application: "\x7f" of 1
+typing 4 submit "" application: "\r" of 1
+typing 4 close "" application: "\x1b[0;0;27;1;0;1_\x1b[0;0;91;1;0;1_\x1b[0;0;50;1;0;1_\x1b[0;0;48;1;0;1_\x1b[0;0;49;1;0;1_\x1b[0;0;126;1;0;1_" of 91

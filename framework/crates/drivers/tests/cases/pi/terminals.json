@@ -1,0 +1,6 @@
+{
+	"recordings": {
+		"input/pi-1.5.1-emoji-cursor.log": { "cols": 120, "rows": 30 },
+		"input/pi-1.5.1-emoji-heart.log": { "cols": 120, "rows": 30 }
+	}
+}

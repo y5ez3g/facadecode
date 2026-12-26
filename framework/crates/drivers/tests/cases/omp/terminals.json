@@ -1,0 +1,16 @@
+{
+	"recordings": {
+		"agent/omp-load.log": { "cols": 120, "rows": 30 },
+		"agent/omp-soak-prediction.log": { "cols": 120, "rows": 30 },
+		"input/omp-19.1.1-full-last-row-40.vt": { "cols": 40, "rows": 20 },
+		"input/omp-19.2.1-box-preview.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-claude-preview.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-field-preview.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-literal-ten-lines.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-one-line-preview.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-one-preview.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-rule-preview.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-two-previews-and-text.vt": { "cols": 120, "rows": 30 },
+		"input/omp-19.2.1-wrapped-message.vt": { "cols": 90, "rows": 30 }
+	}
+}

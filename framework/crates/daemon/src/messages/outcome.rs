@@ -51,36 +51,6 @@ impl Outcome {
         }
     }
 
-    /// The same outcome, saying what the input showed. A delivery that was typed has nothing to
-    /// add.
-    pub(crate) fn with_seen(self, what: Option<DeliverySeen>) -> Outcome {
-        match self {
-            Outcome::Typed => Outcome::Typed,
-            Outcome::Withdrawn {
-                reason,
-                text_written,
-                enter_written,
-                ..
-            } => Outcome::Withdrawn {
-                reason,
-                text_written,
-                enter_written,
-                seen: what,
-            },
-            Outcome::Failed {
-                reason,
-                text_written,
-                enter_written,
-                ..
-            } => Outcome::Failed {
-                reason,
-                text_written,
-                enter_written,
-                seen: what,
-            },
-        }
-    }
-
     /// Takes a message out of its inbox when it expired before any of it was written.
     pub(super) fn withdraws(self, pasted: bool) -> bool {
         match self {

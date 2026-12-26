@@ -36,7 +36,7 @@ linked under it, and the page wins where they differ.
 | Task | Command |
 | --- | --- |
 | Build | `cargo build` |
-| Format | `cargo fmt --check` |
+| Format | `cargo fmt --check`, then `rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs` for the CLI folders, which `cargo fmt` does not reach |
 | Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Run every test, isolated | `scripts/test-all.sh`; on Windows, `scripts\test-all.ps1` in PowerShell |
 | Run one scenario, isolated, on macOS or Linux | `scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test <file stem> <test name> -- --exact` |
@@ -101,9 +101,10 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 - **Everywhere:** documents, comments and commit messages are in English.
 - **Facade Framework:** rustfmt at 100 columns, and Clippy with warnings as errors; `clippy.toml` forbids
   `std::env::vars` and `std::env::args`, so use `vars_os` and `args_os`. The crates depend one way: base and screen,
-  then rules, then keeper and daemon, then facade; the relay depends on no other Facade Framework crate. Keep the
+  then kernel, then drivers, keeper and daemon, then facade; the daemon uses the drivers crate only in its tests, and
+  the relay depends on no other Facade Framework crate. Keep the
   [rules between islands](docs/framework/islands/architecture.md#rules-between-islands) (ENG-5): CLI names stay in
-  the rules crate, apart from tests and the texts a model reads, and platform code stays in base's platform, the
+  the drivers crate, apart from tests and the texts a model reads, and platform code stays in base's platform, the
   keeper and the relay (ENG-6).
 - **Facade Extension:** TypeScript in strict mode. Use only VS Code's public extension API, apart from the one internal
   DEV-2 names, and workbench commands a person can bind to a key, never an internal or underscore-prefixed command; use

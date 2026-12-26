@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "mcpServers": {
+    "facade": {
+      "command": "/opt/facade-mcp",
+      "args": [
+        "--guest",
+        "muse"
+      ],
+      "env": {
+        "FACADE_AGENT": "${FACADE_AGENT:-}",
+        "FACADE_HOME": "${FACADE_HOME:-}"
+      },
+      "mode": "optional"
+    }
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/facade' hook session-start --cli muse"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/facade' hook prompt --cli muse"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/facade' hook turn-end --cli muse"
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/facade' hook idle --cli muse",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/facade' hook session-end --cli muse"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "'/opt/facade' hook approve muse"
+          }
+        ]
+      }
+    ]
+  }
+}

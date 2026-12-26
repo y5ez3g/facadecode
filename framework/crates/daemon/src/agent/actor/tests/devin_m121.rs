@@ -1,3 +1,5 @@
+//! Checks delivery confirmation as Devin finishes a synchronized update.
+
 use super::*;
 
 const M121: &str = "📨 Message m121 from command line · no reply address: answer in your terminal\n\
@@ -14,7 +16,8 @@ const CLOSE: usize = 173;
 /// The Windows console L50 journal of Devin 3000.15.14 (a18, signed build 31da8cb63), from its
 /// start at 120×30. The hook path's user folder is replaced with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let log: &'static [u8] = include_bytes!("devin-m121.log");
+    let log: &'static [u8] =
+        include_bytes!("../../../../../drivers/tests/cases/devin/agent/devin-m121.log");
     let mut bytes = log.strip_prefix(b"facade screen log\n").unwrap();
     let mut records = Vec::new();
     while !bytes.is_empty() {
@@ -56,14 +59,9 @@ async fn entered(
     let (mut actor, mut cli) = test_actor_sized(home, messages, "devin", 120, 30).await;
     for record in &records[..DRAFT] {
         replay(&mut actor, *record);
-        read_queued_probe_input(&mut actor, &mut cli).await;
+        read_queued_input(&mut actor, &mut cli).await;
     }
-    // The run's probe at m10 found this idle row a hint; the replay does not repeat it.
-    let idle = actor.read_screen_input();
-    assert!(idle.unsure);
-    actor
-        .typist
-        .remember_probe(idle.line.unwrap().cells, facade_rules::ProbeVerdict::Hint);
+    assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
 
     let (kept, settled) = post_new(messages, message(0, "a1"));
     actor
@@ -80,15 +78,16 @@ async fn entered(
             actor.run,
         )
         .unwrap();
+    until_offered(&mut actor).await;
+    let bytes = actor.pending_delivery.as_ref().unwrap().write.clone();
     issue_delivery(&mut actor).await;
-    expect_cli_input(
-        &mut cli,
-        format!("\x1b[200~{} \x1b[201~", M121.replace('\n', "\r")).as_bytes(),
-    );
+    expect_cli_input(&mut cli, &bytes);
+    replay_header(&mut actor, &mut cli, '📨').await;
     for record in &records[DRAFT..ENTER_AFTER] {
         replay(&mut actor, *record);
     }
-    assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
+    assert!(actor.typist.owns_draft(), "{}", shown(&actor));
+    advance_delivery(&mut actor, 200).await;
     assert_eq!(pending_delivery_bytes(&actor), 1, "Enter over the draft");
     issue_delivery(&mut actor).await;
     expect_cli_input(&mut cli, b"\r");
@@ -101,7 +100,7 @@ async fn entered(
 #[tokio::test]
 async fn devin_m121_confirms_at_the_close_of_the_timed_out_update() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("devin-m121-replay");
+    let home = facade_base::test_support::TestFolder::new("devin-m121-replay");
     let (messages, _) = messages();
     let (mut actor, _cli, settled) = entered(&home, &messages, &records).await;
     for record in &records[ENTER_AFTER..CLOSE] {
@@ -109,14 +108,16 @@ async fn devin_m121_confirms_at_the_close_of_the_timed_out_update() {
     }
     assert!(settled.borrow().is_none(), "not before the update closes");
     replay(&mut actor, records[CLOSE]);
+    advance_delivery(&mut actor, 200).await;
     assert!(was_delivered(&settled));
 }
 
-// Only an empty composer confirms it: other unsure text in the composer row does not.
+// MSG-35. Text that Devin draws after the cursor at the start of its emptied composer is no draft:
+// other words there confirm the message as its own hint does.
 #[tokio::test]
-async fn devin_m121_other_text_at_the_close_leaves_it_unconfirmed() {
+async fn msg_35_devin_m121_other_text_at_the_start_of_the_emptied_composer_confirms() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("devin-m121-other-text");
+    let home = facade_base::test_support::TestFolder::new("devin-m121-other-text");
     let (messages, _) = messages();
     let (mut actor, _cli, settled) = entered(&home, &messages, &records).await;
     let hint = b"Guide Devin while it works";
@@ -139,5 +140,5 @@ async fn devin_m121_other_text_at_the_close_leaves_it_unconfirmed() {
         };
         replay(&mut actor, record);
     }
-    assert!(settled.borrow().is_none());
+    assert!(was_delivered(&settled));
 }

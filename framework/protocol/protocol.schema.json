@@ -401,7 +401,7 @@
         {
           "type": "string",
           "const": "working",
-          "description": "The CLI is working, or stopped working less than a second ago."
+          "description": "The CLI is working or stopped working less than two seconds ago."
         },
         {
           "type": "string",
@@ -1878,7 +1878,7 @@
           "$ref": "#/$defs/DeliveryFailure"
         },
         "seen": {
-          "description": "What Facade Framework saw of the recipient's input: why it could not recognize the input,\nor what the input showed after Enter. Omitted when there is nothing to add.",
+          "description": "What Facade Framework saw of the recipient's input: why it could not recognize the input,\nor what the input showed after Enter. The current daemon omits it; a delivery an earlier\ndaemon settled keeps its value (MSG-54).",
           "$ref": "#/$defs/DeliverySeen"
         },
         "text_written": {
@@ -2347,14 +2347,14 @@
         },
         "evidence": {
           "type": "string",
-          "description": "What on the screen the state rests on, such as `the input frame at row 22 is empty`. Never\nthe draft's text."
+          "description": "What the input reading rests on. Never the draft's text."
         },
         "mechanism": {
-          "description": "The layout the agent's CLI rule reads. Omitted without a rule.",
+          "description": "The input layout, supplied only by older daemons.",
           "$ref": "#/$defs/InputMechanism"
         },
         "hidden": {
-          "description": "Draft rows scrolled out of the input. Omitted unless the CLI marks such rows.",
+          "description": "Scrolled draft rows, supplied only by older daemons.",
           "$ref": "#/$defs/HiddenRows"
         }
       },
@@ -2399,22 +2399,22 @@
         {
           "type": "string",
           "const": "usable",
-          "description": "The CLI's input is drawn empty."
+          "description": "The daemon has detected no pending edit or request for input."
         },
         {
           "type": "string",
           "const": "draft",
-          "description": "The CLI's input holds text, typed, pasted, or recalled."
+          "description": "The person's keystrokes suggest an unsent edit. The typist checks the input box separately\n(MSG-29)."
         },
         {
           "type": "string",
           "const": "interaction",
-          "description": "A menu or question of the CLI's own is drawn in place of its input."
+          "description": "The CLI shows a menu, a question, a sign-in prompt or another request for input (MSG-30)."
         },
         {
           "type": "string",
           "const": "unknown",
-          "description": "The screen does not show the input as the CLI's rule describes it."
+          "description": "The agent ended or there is no complete screen to read."
         }
       ],
       "description": "How an agent's message input reads on its screen. A reading never means input may be typed."
@@ -6020,9 +6020,6 @@
             "exit_status": {
               "type": "integer",
               "format": "int32"
-            },
-            "resume_hint": {
-              "type": "string"
             }
           },
           "required": [
@@ -6068,9 +6065,6 @@
         "exit_status": {
           "type": "integer",
           "format": "int32"
-        },
-        "resume_hint": {
-          "type": "string"
         },
         "process": {
           "$ref": "#/$defs/ProcessState"

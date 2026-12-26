@@ -19,7 +19,7 @@ use facade_base::{
     model::machine::location_id,
     model::message::Message,
 };
-use facade_rules::{LaunchOrigin, LaunchPolicy};
+use facade_kernel::launch::LaunchOrigin;
 use std::path::Path;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -444,8 +444,8 @@ impl Daemon {
         };
         let (settings, mut configured, destination) =
             self.check_local_start(&args, by_model).await?;
-        if let Some(session) = session.as_deref() {
-            command_line::check_session(&configured, session)?;
+        if session.is_some() {
+            command_line::check_session(&configured)?;
         }
         effect_time_left(origin.deadline)?;
         let slot = match reservation {
@@ -523,7 +523,7 @@ impl Daemon {
                     "The prompt cannot be sent as a message: {why}"
                 ))
             })?;
-            if configured.rule.is_none() {
+            if configured.built_in.is_none() {
                 return Err(ErrorBody::new(
                     Reason::Unsupported,
                     format!(
@@ -574,23 +574,18 @@ impl Daemon {
             .then(|| YOLO_OFF_FOR_CREATOR.to_owned())
             .into_iter()
             .collect();
-        let policy = LaunchPolicy {
-            origin: origin.launch,
-            unattended: origin.unattended,
-            yolo: yolo.then_some(Path::new(&folder)),
-        };
-        let allow_auto_trust = policy.startup_folder().is_some();
-        let rule = configured.rule;
+        let allow_auto_trust = yolo && origin.unattended;
+        let built_in = configured.built_in;
         let reservation = self.runs.reserve_start();
         let id = self.records.next_id().await?;
-        let _session = rule
+        let _session = built_in
             .zip(session.as_deref())
-            .map(|(rule, session)| {
+            .map(|(cli, session)| {
                 self.claim_session(
                     &id,
-                    &rule.cli,
+                    cli.name(),
                     session,
-                    policy.origin == LaunchOrigin::Person,
+                    origin.launch == LaunchOrigin::Person,
                 )
             })
             .transpose()?;
@@ -629,14 +624,16 @@ impl Daemon {
         let creator_name = sender.from_name.as_deref();
         let request = RunRequest {
             id: &id,
-            rule,
+            built_in,
             words: &configured.options.args,
             program: configured.program.as_deref(),
             plain_program: &args.cli,
             inherited: configured.env.clone(),
             entry_variables: configured.entry_variables(),
             cwd: &folder,
-            policy,
+            origin: origin.launch,
+            unattended: origin.unattended,
+            yolo,
             session: session.as_deref(),
             kind: RunKind::Start,
             notes,
@@ -718,7 +715,7 @@ impl Daemon {
             created_at: info.created_at.clone(),
             exit: None,
             creator_stop: false,
-            rule: rule.map(|rule| rule.cli.clone()),
+            rule: built_in.map(|cli| cli.name().to_owned()),
             session: info.session.clone(),
             windows: info.windows.clone(),
             location_source_window: info.location_source_window.clone(),
@@ -817,7 +814,7 @@ impl Daemon {
             master: Some(started.master),
             screen: ScreenStart::New(screen.clone()),
             untouched_input: info.session.is_none(),
-            rule: rule.map(|rule| rule.cli.clone()),
+            rule: built_in.map(|cli| cli.name().to_owned()),
             captures: prepared.captures,
             launch_command: prepared.launch_command.take(),
             deliveries: self.messages.delivery_handle(),
@@ -968,15 +965,13 @@ impl Daemon {
         if agent.exit().borrow().is_some() {
             return Err(unreadable("its CLI is not running".into()));
         }
-        let rule = agent
-            .rule()
-            .and_then(|name| facade_rules::find(name).ok().flatten());
+        let cli = crate::catalog::cli(agent.rule());
         crate::blocking_in_place(|| {
             let read = self
                 .runs
                 .environment_of(id)
                 .map_err(|err| unreadable(err.to_string()))?;
-            command_line::creator_environment(read, rule).map_err(|why| unreadable(why.into()))
+            command_line::creator_environment(read, cli).map_err(|why| unreadable(why.into()))
         })
     }
 
@@ -1343,8 +1338,8 @@ impl Daemon {
                 "{id} was not started by a CLI rule, so Facade Framework cannot resume it"
             )));
         };
-        let rule = facade_rules::find(rule_name)
-            .map_err(unavailable)?
+        let cli = (crate::catalog::catalog().get(rule_name))
+            .map_err(|error| unavailable(format!("cannot resume the agent because {error}")))?
             .ok_or_else(|| {
                 unavailable(format!("{id}'s CLI rule {rule_name} is not in this build"))
             })?;
@@ -1379,16 +1374,16 @@ impl Daemon {
         })?;
         let resumed = command_line::resume_entry(
             &settings,
-            rule,
+            cli,
             &info.cli,
             &info.cwd,
             &args.env,
             args.from_login_shell,
             options,
         )?;
-        if rule.session.resume_requires_saved_session
+        if facade_kernel::session::requires_saved_session(cli)
             && crate::blocking_in_place(|| {
-                self.saved_session(rule, &info, &resumed.env, &resumed.words)
+                self.saved_session(cli, &info, &resumed.env, &resumed.words)
             })?
             .is_none()
         {
@@ -1401,18 +1396,16 @@ impl Daemon {
         let (creator, creator_name) = self.recorded_creator(&info);
         let request = RunRequest {
             id: &id,
-            rule: Some(rule),
+            built_in: Some(cli),
             words: &resumed.words,
             program: resumed.program.as_deref(),
-            plain_program: &rule.cli,
+            plain_program: cli.name(),
             inherited: resumed.env.clone(),
             entry_variables: resumed.entry_variables.clone(),
             cwd: &info.cwd,
-            policy: LaunchPolicy {
-                origin: LaunchOrigin::Person,
-                unattended: args.unattended,
-                yolo: yolo.then_some(Path::new(&info.cwd)),
-            },
+            origin: LaunchOrigin::Person,
+            unattended: args.unattended,
+            yolo,
             session: Some(&session),
             kind: RunKind::Resume,
             notes: Vec::new(),
@@ -1545,7 +1538,7 @@ impl Daemon {
         let projection = self.run_instructions(
             request.id,
             request.cwd,
-            request.policy.yolo.is_some(),
+            request.yolo,
             source,
             creator,
             creator_name,

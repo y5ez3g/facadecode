@@ -1,3 +1,5 @@
+//! Checks the agent card as Claude Code exits after manual or automatic input.
+
 use super::*;
 
 use crate::agent::viewers::viewer_channel;
@@ -6,12 +8,29 @@ use crate::agent::viewers::viewer_channel;
 /// three runs exited from Idle, and one after a turn that finished while nobody watched. The work
 /// folder's name and the session ID are replaced with neutral text of the same length.
 const EXITS: [(&str, &[u8]); 4] = [
-    ("exit-1", include_bytes!("claude-2.1.337-win32-exit-1.log")),
-    ("exit-2", include_bytes!("claude-2.1.337-win32-exit-2.log")),
-    ("exit-3", include_bytes!("claude-2.1.337-win32-exit-3.log")),
+    (
+        "exit-1",
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-1.log"
+        ),
+    ),
+    (
+        "exit-2",
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-2.log"
+        ),
+    ),
+    (
+        "exit-3",
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-3.log"
+        ),
+    ),
     (
         "exit-after-turn",
-        include_bytes!("claude-2.1.337-win32-exit-after-turn.log"),
+        include_bytes!(
+            "../../../../../drivers/tests/cases/claude/agent/claude-2.1.337-win32-exit-after-turn.log"
+        ),
     ),
 ];
 
@@ -36,7 +55,7 @@ async fn replay(actor: &mut Actor, cli: &mut TestCli, records: &[&[u8]]) {
     for &record in records {
         let event = actor.terminal.replay_read(record);
         actor.take_terminal(event);
-        read_queued_probe_input(actor, cli).await;
+        read_queued_input(actor, cli).await;
         actor.release_held();
         if actor.state_changed {
             actor.publish_state();
@@ -103,7 +122,7 @@ async fn facade_types(
     let mut written = Vec::new();
     for _ in 0..400 {
         actor.type_next();
-        written.extend(read_queued_probe_input(actor, cli).await);
+        written.extend(read_queued_input(actor, cli).await);
         if answer.try_recv().is_ok() {
             break;
         }
@@ -153,7 +172,7 @@ async fn at_idle(
     usize,
     Arc<Messages>,
 ) {
-    let home = crate::test_folder::TestFolder::new(&format!("claude-{name}"));
+    let home = facade_base::test_support::TestFolder::new(&format!("claude-{name}"));
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "claude", 120, 30).await;
     let mut changes = actor.links.changes.subscribe();
@@ -187,8 +206,8 @@ async fn turn_done_unwatched(
         sender: command_line(),
     });
     replay(actor, cli, &records[next..=done]).await;
-    // Working stays published for a second after it stops (MSG-48).
-    pass(actor, Duration::from_secs(1)).await;
+    // Working stays published for two seconds after it stops (MSG-48).
+    pass(actor, Duration::from_secs(2)).await;
     actor.publish_now();
     assert_eq!(sent(changes).last(), Some(&ManagedAgentState::JustDone));
     done + 1
@@ -356,9 +375,9 @@ async fn msg_48_an_idle_not_yet_sent_still_holds_after_a_persons_keys() {
     assert_eq!(sent(&mut changes), [ManagedAgentState::Working]);
     let done = report(&records, working, "done");
     replay(&mut actor, &mut cli, &records[working + 1..=done]).await;
-    // Working stays for a second after it stops (MSG-48). Then Idle is recorded, and the card
+    // Working stays for two seconds after it stops (MSG-48). Then Idle is recorded, and the card
     // still shows Working.
-    pass(&mut actor, Duration::from_secs(1)).await;
+    pass(&mut actor, Duration::from_secs(2)).await;
     {
         let record = actor.links.shared.record.lock().unwrap();
         assert_eq!(

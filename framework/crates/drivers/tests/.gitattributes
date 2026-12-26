@@ -1,0 +1,5 @@
+# Screen logs replay terminal output byte for byte.
+cases/**/*.log -text whitespace=cr-at-eol
+cases/**/*.vt binary
+cases/**/codex-windows-folded-end.* binary
+cases/**/omp-19.1.1-full-last-row-40.* binary

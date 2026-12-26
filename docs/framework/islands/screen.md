@@ -5,7 +5,7 @@
 The headless terminal behind every agent: it takes a CLI's output and keeps the cells, scrollback
 and modes a real terminal would. Crate `facade-screen`, folder `framework/crates/screen`. It is an
 island of its own because it is pure computation that several islands share: the daemon runs one
-per agent, rules reads its views, and the scenario tests use it as a viewer's terminal.
+per agent, the kernel reads its views, and the scenario tests use it as a viewer's terminal.
 
 ```mermaid
 flowchart LR
@@ -13,7 +13,8 @@ flowchart LR
     S -->|query replies| T["the run's terminal"]
     S -->|viewer output, redraws| V["viewers: Shell Attach, VS Code"]
     S -->|status events, views| D["daemon: state, readiness, typist"]
-    S -->|ScreenView| R["rules: input and state readers"]
+    S -->|ScreenView| K["kernel: Frame, input and state readers"]
+    K --> D
 ```
 
 ### What it owns
@@ -62,9 +63,11 @@ It never does these:
 | Daemon, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `daemon/src/agent/screen/` |
 | Daemon, the agent actor | `feed_observing`, `ParsedOutput`, paint tracking, status glyph, `read`, restart output | `daemon/src/agent/actor.rs` |
 | Daemon, viewers | `redraw` | `daemon/src/agent/viewers.rs` |
-| Daemon, state and readiness | `StatusEvent`, `view` | `daemon/src/agent/state.rs`, `readiness.rs` |
+| Daemon, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `daemon/src/agent/state.rs`, `readiness.rs` |
+| Daemon, the frame its readers share | `revision` | `daemon/src/agent/frames.rs` |
+| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/reading.rs` |
 | Shell Attach | Viewport redraws, scrollback and selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
-| Rules | `ScreenView`, cell writes and paint order | `rules/src/state.rs`, `rules/src/input/` |
+| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/input_box.rs`, `kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
 
 The [Interface](#interface) lists each call.
@@ -211,18 +214,15 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 
 - `Screen::new(cols, rows, scrollback) -> Screen`; the daemon uses 10,000 rows.
 - `feed(&mut self, &[u8]) -> ParsedOutput`, `resize(&mut self, cols, rows)`.
-- `view_with_history(rows_above)` includes the requested rows immediately above the live viewport.
-  The cursor keeps its position relative to the first returned row.
 - `feed_observing` lets its reader inspect complete frames in order, including each applied
-  synchronized update when several finish in one read. `CursorRowWrites` says whether the frame
-  wrote or erased cells on the cursor row and whether it began before the marked boundary. Those
-  facts stay with the frame when the PTY splits its output, including a split cursor movement.
-  `FrameEnd` identifies a synchronized update closed by the CLI. Other observations, including
-  reads and cursor reveals, carry `OutputBoundary`.
-  When a synchronized update leaves the cursor hidden, an immediately following absolute cursor
-  position reports the same frame's writes at the new position through `PositionedHiddenCursor`.
-  A contiguous reveal can also report those writes as a frame with the cursor visibly restored.
-  An intervening output unit, input boundary or resize expires that evidence.
+  synchronized update when several finish in one read. `CursorRowWrites` indicates whether the frame
+  wrote or erased any cells on the cursor's row. If so, it also indicates whether the frame began
+  before the marked input boundary. Those facts stay with the frame when the PTY splits its output,
+  including a split cursor movement.
+  If a synchronized update ends with the cursor hidden, the CLI can immediately set the cursor's
+  absolute position and then show it. In that case, `feed_observing` reports the same frame's writes
+  again with the cursor visible at its new position. Any intervening output unit, input boundary or
+  resize cancels this second observation.
   `frame_printed_cell` reports a glyph printed in the current frame after that boundary, including
   when its output spanned several reads. OSC status observations carry the offset of the opening
   escape, which can precede the read that completed it.
@@ -250,12 +250,11 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 **Daemon, agent actor** (`daemon/src/agent/actor.rs`):
 
 - `feed_observing(&mut self, bytes, observe) -> ParsedOutput` reports status and complete frames in
-  output order, including synchronized frames within one read. Each frame reports whether the
-  cursor row was written, whether it started before the caller's input boundary, and whether
-  the CLI closed its synchronized update. The daemon
-  uses a positioned hidden cursor only to confirm an already issued delivery Enter. A menu can
-  be drawn away from the cursor row. `frame_has_current_cell_writes()` lets the observer check for
-  a fresh draw on any row rather than repeating a snapshot that carried over from earlier bytes.
+  output order, including synchronized frames within one read. For each frame, the observer receives
+  a `CursorRowWrites` value. It indicates whether the frame wrote or erased any cells on the
+  cursor's row and, if so, whether the frame began before the caller's input boundary. A menu can
+  appear outside the cursor's row. The observer uses `frame_row_writes(row)` to check whether the
+  CLI wrote to that row in the current frame.
 - `ParsedOutput { query_replies, title_change, cursor_row_cells_written, viewer_output, native_activity,
   redraw_viewers, status }`: replies are written to the run's terminal, viewer output goes to viewers, and
   status goes to the state. `title_change` carries the CLI's own title. `native_activity`
@@ -279,21 +278,25 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   During an open synchronized update, later title sequences use the new glyph immediately and
   the setter returns empty bytes. When `feed` or `end_synchronized_update` closes the update,
   its `viewer_output` ends with the eligible title and the current glyph, if set.
-- A timer on `synchronized_update_deadline()` ends an update the CLI never closed.
-- `end_synchronized_update_retaining_input()` shows the timed-out update and retains its row
-  writes for `TimedOutUpdateClosed`, emitted when the CLI sends the matching synchronized-update
-  end. The actor uses them to confirm a submission or take an ordinary reading after a late
-  probe Backspace. A new frame, input boundary, reset or resize discards the retained writes
-  (MSG-32, MSG-35, TERM-57).
+- A timer on `synchronized_update_deadline()` releases buffered output for display.
+  `awaiting_sync_end()` stays true after that timeout until the CLI explicitly closes the
+  synchronized update, the daemon closes it on recovery (MSG-43) or a new run starts. A display
+  timeout cannot confirm delivery (MSG-35).
+- `end_synchronized_update_retaining_input()` makes the timed-out update visible. Writes from that
+  update do not count toward a new frame. The observer can receive frames again when the CLI closes
+  the update or starts another one. An input boundary, screen switch, reset or resize can also end
+  the wait (TERM-57).
 - `read(lines) -> Reading { text, lines, alternate, older, trimmed }` is what `ReadScreen` gets.
 - `bracketed_paste()` and `application_cursor_keys()` decide how typed input is encoded.
+  `paste_suspended()` distinguishes a mode this run turned off from one it never enabled (MSG-33).
+  A checkpoint replays both changes for a suspended mode. A run restart clears this history.
 - `leave_for_restart()` then `reset_for_restart()`: output the actor feeds through the screen, like
-  CLI output, when a new run starts in the same terminal. It closes any open synchronized
-  update and leaves the alternate screen. After restoring the default modes and tab stops,
-  it moves the cursor home and erases the visible rows and scrollback. Log replay applies the
-  same output. The private reset marker `OSC 7501 ; facade-title-reset ST` clears title
-  negotiation and preserves the native title. Screen consumes the marker without a status
-  event, query reply or viewer output.
+  CLI output, when a new run starts in the same terminal. It closes a synchronized update still
+  holding the display back, not one whose display timed out (TERM-57), and leaves the alternate
+  screen. After restoring the default modes and tab stops, it moves the cursor home and erases the
+  visible rows and scrollback. Log replay applies the same output. The private reset marker
+  `OSC 7501 ; facade-title-reset ST` clears title negotiation and preserves the native title.
+  Screen consumes the marker without a status event, query reply or viewer output.
 
 **Daemon, viewers** (`daemon/src/agent/viewers.rs`): `redraw(keep_scrollback, include_scrollback)`,
 which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw waits while
@@ -338,23 +341,23 @@ which replays at most `REDRAW_SCROLLBACK_ROWS` (1,000) scrollback rows. A redraw
 - `StatusEvent { Asked, Report(StatusReport), Reset, ShellPrompt }`,
   `StatusReport { state: Option<ReportedState>, kind: Option<BlockKind>, text: Option<String> }`.
   `BlockKind` keeps the word OSC 7501 uses; the daemon turns it into its own `WaitKind`.
-- `view() -> ScreenView`.
+- `view() -> ScreenView`, and `revision()`, which changes whenever what a view shows can have changed.
 
-**Rules** (`rules/src/state.rs`, `rules/src/input/`): `ScreenView { rows, cols, continues, cursor,
-cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
-a CLI's input box and state on screen. Cells with equal terminal colors have the same color ID.
-`cells_are_unstyled(row, columns)` checks that a range of visible cells uses default colors and
-has neither text styles nor hyperlinks.
-`background` is absent for the default background. `observe_paint` tracks changes from a
-caller's output boundary. `painted_at`, `printed_space_at`, and `line_feed_at` report their order
-in the current observation after a complete frame. `output_frame_complete` also covers the case
-where only the start of a synchronized update has arrived.
+**Kernel and Drivers** (`kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols, continues,
+cursor, cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
+dialogs and the CLI state on screen. Cells with equal terminal colors have the same color ID.
+`background` is absent for the default background. `output_frame_complete` checks for a
+partial sequence or a synchronized update. A display timeout can expose the partial frame
+to viewers. Delivery also checks `awaiting_sync_end()` until the update closes (TERM-57, MSG-43).
+
+`visible_text()` returns plain text for screen checks, one line per visible row, including
+line breaks at soft wraps. It skips wide cell spacers and trims trailing spaces.
 
 `Screen::frame_row_writes(row: usize) -> CursorRowWrites` reports cell writes and erasures on a
 zero-based viewport row in the observed complete frame. Writes follow their cells through
 scrolling. `Current` marks writes in a frame after
 the marked input boundary, `Earlier` marks writes in a frame that began before it, and `None`
-means the frame left the row untouched. Rules uses the row of a drawn caret when the terminal
+means the frame left the row untouched. The kernel uses the row of a drawn caret when the terminal
 cursor is elsewhere.
 
 **Scenario tests** (`framework/tests`): a `Screen` per viewer, to check what a viewer would show.
@@ -409,7 +412,7 @@ limits it sets.
 - **Files.** `framework/crates/screen/src/`; the file list is in [How it works](#how-it-works). Changes to alacritty or
   vte go in `framework/vendor/` and are listed in `framework/vendor/README.md`.
 - **Tests.** `cargo test --locked -p facade-screen --lib` from `framework/`, then the scenarios that draw through a
-  viewer, such as `cargo test --locked -p facade-scenarios --test attach`. See [testing](../quality/testing.md).
+  viewer, such as `cargo test --locked -p facade-scenarios --test 'attach*'`. See [testing](../quality/testing.md).
 - **Docs.** This page; the [terminals spec](../spec/terminals.md) when what a person sees changes.
 
 Read the code in this order:

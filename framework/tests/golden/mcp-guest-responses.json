@@ -50,7 +50,7 @@
             "id": "a1@golden-host",
             "name": "host",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -124,7 +124,7 @@
             "id": "a1@golden-host",
             "name": "host",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -258,7 +258,7 @@
             "id": "a1@golden-host",
             "name": "host",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -332,7 +332,7 @@
             "id": "a1@golden-host",
             "name": "host",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -406,7 +406,7 @@
             "id": "a1@golden-host",
             "name": "host",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -477,7 +477,7 @@
             "id": "a1@golden-host",
             "name": "host",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"

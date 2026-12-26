@@ -1,0 +1,5 @@
+{
+	"recordings": {
+		"agent/grok-win32-full-row.log": { "cols": 60, "rows": 40, "windows": true }
+	}
+}

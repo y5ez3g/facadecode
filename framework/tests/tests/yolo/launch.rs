@@ -849,7 +849,7 @@ fn shell_resumes_use_their_own_policy_and_keep_the_creator() {
         .as_str()
         .unwrap()
         .to_owned();
-    let run = facade_rules::run_folder(&home.path.join("framework/runs"), &id).unwrap();
+    let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), &id).unwrap();
     let mut hook = home
         .command(&test_binaries().facade)
         .args(["hook", "session-start"])

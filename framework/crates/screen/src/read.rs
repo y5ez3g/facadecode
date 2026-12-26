@@ -147,6 +147,26 @@ fn write_marked(text: &mut String, glyphs: &[Glyph]) {
 }
 
 impl Screen {
+    /// MSG-34. Plain text of the visible rows, including blank rows and soft wraps.
+    /// Echo checks do not need a copy of every cell's colours and attributes.
+    pub fn visible_text(&self) -> String {
+        let grid = self.terminal.grid();
+        let mut text = String::with_capacity((grid.columns() + 1) * grid.screen_lines());
+        for y in 0..grid.screen_lines() {
+            let row = &grid[Line(y as i32)];
+            for x in 0..grid.columns() {
+                let cell = &row[Column(x)];
+                if !is_spacer(cell) {
+                    text.push(drawn(cell));
+                    text.extend(cell.zerowidth().unwrap_or_default());
+                }
+            }
+            text.truncate(text.trim_end_matches(' ').len());
+            text.push('\n');
+        }
+        text
+    }
+
     /// The active grid's readable scrollback positions, ending at the top of the live viewport.
     /// The compact store counts the rows dropped at its front, keeping positions usable across
     /// feeds at the same size until history is cleared. The alternate grid has an empty range.
@@ -350,5 +370,106 @@ impl AllRows<'_> {
             }
         }
         start
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_text_and_redraws_it_identically() {
+        let mut screen = Screen::new(20, 5, 100);
+        screen.feed(
+            b"hello \x1b[1mworld\x1b[0m\r\n\x1b[31mred\x1b[0m line\r\nwide: \
+          \xe4\xbd\xa0\xe5\xa5\xbd",
+        );
+        assert_eq!(
+            screen.text(10),
+            vec!["hello world", "red line", "wide: 你好"]
+        );
+        let mut copy = Screen::new(20, 5, 100);
+        copy.feed(&screen.redraw(false, true));
+        assert_eq!(copy.text(10), screen.text(10));
+        assert_eq!(copy.cursor(), screen.cursor());
+    }
+
+    /// A read marks inverse cells `[[...]]` and dim cells `{{...}}`, escapes the screen's own
+    /// backslashes, brackets, and braces, and says whether output lies above the lines read and
+    /// whether the scrollback let go of rows.
+    #[test]
+    fn a_read_marks_styles_and_escapes_the_screen_s_own_marks() {
+        let mut screen = Screen::new(30, 4, 3);
+        screen.feed(
+        b"plain \x1b[7mpicked\x1b[0m \x1b[2mhint\x1b[0m \x1b[7;2mboth\x1b[0m\r\n[a] {b} \\c\r\n\
+          \x1b[7m \x1b[0m",
+    );
+        let read = screen.read(10);
+        assert_eq!(
+            read.text,
+            "plain [[picked]] {{hint}} [[{{both}}]]\n\\[a\\] \\{b\\} \\\\c\n[[ ]]"
+        );
+        assert_eq!(
+            (read.lines, read.alternate, read.older, read.trimmed),
+            (3, false, false, false),
+            "an inverse blank is content"
+        );
+        assert_eq!(
+            screen.text(10),
+            ["plain picked hint both", "[a] {b} \\c", " "]
+        );
+        assert!(screen.read(2).older, "a line above the two read");
+        screen.feed(b"\r\n4\r\n5\r\n6\r\n7");
+        let full = screen.read(100);
+        assert_eq!(
+            (full.lines, full.trimmed),
+            (7, false),
+            "three rows of scrollback are full, and none was let go"
+        );
+        screen.feed(b"\r\n8");
+        let trimmed = screen.read(100);
+        assert_eq!(
+            (trimmed.lines, trimmed.trimmed),
+            (7, true),
+            "the oldest row was let go"
+        );
+        screen.feed(b"\x1b[?1049h\x1b[Hfull screen");
+        let alternate = screen.read(10);
+        assert_eq!(
+            (
+                alternate.text.as_str(),
+                alternate.alternate,
+                alternate.older,
+                alternate.trimmed
+            ),
+            ("full screen", true, false, false)
+        );
+    }
+
+    #[test]
+    fn soft_wraps_join_into_one_logical_line() {
+        let mut screen = Screen::new(10, 4, 100);
+        screen.feed(b"0123456789abcdef");
+        assert_eq!(screen.text(10), vec!["0123456789abcdef"]);
+    }
+
+    #[test]
+    fn the_history_scrolled_off_the_screen_is_read_and_redrawn() {
+        let mut screen = Screen::new(20, 3, 100);
+        for n in 0..10 {
+            screen.feed(format!("line {n}\r\n").as_bytes());
+        }
+        assert_eq!(screen.text(4), vec!["line 6", "line 7", "line 8", "line 9"]);
+        let mut copy = Screen::new(20, 3, 100);
+        copy.feed(&screen.redraw(false, true));
+        assert_eq!(copy.text(20), screen.text(20));
+    }
+
+    #[test]
+    fn a_cleared_screen_is_not_kept_as_scrollback() {
+        let mut screen = Screen::new(20, 3, 100);
+        screen.feed(b"one\r\ntwo\r\nthree\r\nfour");
+        screen.feed(b"\x1b[2J\x1b[Hnext");
+        assert_eq!(screen.text(10), ["one", "next"]);
     }
 }

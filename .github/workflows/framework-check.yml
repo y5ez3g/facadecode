@@ -61,9 +61,12 @@ jobs:
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      # cargo fmt does not reach the drivers crate's CLI folders, which only its build script declares
       - name: Format
         if: matrix.target == 'linux-x64'
-        run: cargo fmt --check
+        run: |
+          cargo fmt --check
+          rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
       - name: Lint
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings

@@ -316,7 +316,7 @@
             "id": "a2@golden-host",
             "name": "bob",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -325,7 +325,7 @@
             "id": "a1@golden-host",
             "name": "ada",
             "type": "managed",
-            "state": "starting",
+            "state": "idle",
             "cli": "fake",
             "folder": "<test>/project",
             "started_at": "<time>"
@@ -426,7 +426,7 @@
     "response": {
       "status": "failure",
       "reason": "not_found",
-      "message": "No CLI \"nope\" is configured at <test>/project; the CLIs there are claude, codex, agy, muse, opencode, pi, devin, grok, kiro-cli, qoder, omp, copilot, fake.\nAvailable CLIs: fake."
+      "message": "No CLI \"nope\" is configured at <test>/project; the CLIs there are <configured CLIs>.\nAvailable CLIs: fake."
     }
   },
   "send_message": {

@@ -31,13 +31,13 @@ flowchart LR
 - Persistent agent, machine and message records belong to Facade Framework's daemon; the Shell keeps none.
 - A `facade` invocation from an agent's terminal has the same identity as any other invocation.
 - Hooks always exit 0, read only local run artifacts and write only the run's own session file.
-- CLI-specific input and output belong to [rules](rules.md); platform commands belong to [base](base.md).
+- CLI-specific input and output belong to [drivers](drivers.md); platform commands belong to [base](base.md).
 
 ### Who it talks to
 
 - [base](base.md) supplies the shared protocol, socket and console operations, shell process arguments and installers.
 - [screen](screen.md) redraws the canonical agent grid within a larger Shell console.
-- [rules](rules.md) supplies managed hook formats and session reporting.
+- [drivers](drivers.md) supplies managed hook formats and session reporting.
 - [keeper](keeper.md) and [daemon](daemon.md) supply their service entry points.
 
 See [Daemon API](../spec/interfaces/daemon-api.md) for the wire types and [Shell interface](../spec/interfaces/shell.md) for the
@@ -311,12 +311,12 @@ and `title <file> [command]` write the session report only to the current run's 
 `session-start` uses `FACADE_AGENT` when called without a file, as the shared hooks do.
 For Grok Build, `--cli grok` cannot be combined with an explicit session file and additionally reads the active run's existing PID and birth identity through
 `facade_daemon::session_hook_run`. The nearest CLI ancestor must match that exact identity before the
-hook writes the session file. Rules identifies CLI executables; Base reads process identities and parents.
+hook writes the session file. The CLI's rule file names its executables; Base reads process identities and parents.
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
 configured title command. `instructions <cli>` uses
 the local run hint to read only the managed instructions file. `approve <cli>` uses the rule for approval of
-Facade Framework tools. Rules owns the CLI-specific input and output.
+Facade Framework tools. Drivers owns the CLI-specific input and output.
 
 Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts
 and write only the run's own session file. The inherited run hint is separate from Facade Framework's MCP identity.
@@ -395,8 +395,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
   `errors.rs` (Shell guidance), `commands.rs`, `attach.rs` and `attach/`, `hooks.rs`, `machine.rs`,
   `daemon_client.rs` and `upgrade.rs`.
 - **Tests.** `cargo test --locked -p facade` and the scenarios
-  `cargo test --locked -p facade-scenarios --test cli --test help` from `framework/`; Attach changes also run
-  `--test attach`. A change to what a person sees or types needs real-terminal acceptance as
+  `cargo test --locked -p facade-scenarios --test cli --test commands` from `framework/`; Attach changes also run
+  `--test 'attach*'`. A change to what a person sees or types needs real-terminal acceptance as
   [acceptance](../quality/acceptance.md) describes.
 - **Docs.** The [Shell interface](../spec/interfaces/shell.md) for commands, options, output and exit codes; the
   [terminals spec](../spec/terminals.md) for Attach; this page for module ownership.

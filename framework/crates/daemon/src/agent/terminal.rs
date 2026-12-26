@@ -13,6 +13,19 @@ use tokio::time::Instant;
 pub(crate) const MAX_READ_BYTES: usize = 64 * 1024;
 const MAX_WRITE_BYTES: usize = 64 * 1024;
 
+// MSG-33. No split inside a UTF-8 character. Leave room for the final paste
+// marker, including its key-down encoding on a console.
+fn chunk(bytes: &[u8]) -> &[u8] {
+    if bytes.len() <= 4096 {
+        return bytes;
+    }
+    let mut end = 3840;
+    while bytes[end] & 0xc0 == 0x80 {
+        end -= 1;
+    }
+    &bytes[..end]
+}
+
 /// What the terminal did while the actor waited on it.
 pub(crate) enum TerminalEvent {
     /// Output arrived; `Terminal::output` holds it.
@@ -23,8 +36,6 @@ pub(crate) enum TerminalEvent {
     ReadFailed(io::Error),
     /// Queued input was written.
     Wrote,
-    /// The proposed probe key needs a current, complete input reading before its write.
-    ProbeNeedsCheck(ProbeKey),
     /// The system took a new delivery write.
     DeliveryIssued { offset: u64, wrote: bool },
     /// The system took the tool preparation's current stroke.
@@ -41,15 +52,6 @@ pub(crate) enum TerminalWait {
     WriteOnly,
 }
 
-/// How queued terminal bytes affect the proof of what is in the composer.
-#[derive(Clone, Copy)]
-pub(super) enum InputWrite {
-    Composer,
-    Report,
-    /// PersonKeys holds delivery until it distinguishes a terminal report from a key.
-    EscapePrefix,
-}
-
 /// Bytes delivery proposes to write once the already admitted input has drained.
 pub(super) struct DeliveryInput<'a> {
     pub bytes: &'a [u8],
@@ -57,7 +59,6 @@ pub(super) struct DeliveryInput<'a> {
     pub read_through: &'a mut Option<u64>,
     pub deadline: Instant,
     pub pastes: bool,
-    pub protects_draft: bool,
 }
 
 pub(super) enum CheckedInput<'a> {
@@ -73,12 +74,6 @@ enum DeliveryEvent {
     Issued,
     Written(io::Result<Option<usize>>),
     Read(io::Result<usize>),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProbeKey {
-    Space,
-    Backspace,
 }
 
 /// A selected input byte and the end of the output already readable when its write was issued.
@@ -97,17 +92,50 @@ impl OutputBoundary {
     }
 }
 
-struct ProbeWrite {
-    key: ProbeKey,
-    boundary: OutputBoundary,
-    output_read: Option<u64>,
-    issued: bool,
+/// MSG-39. The person's keys that may have changed a message in the input, but for those that a
+/// question of the CLI's took.
+#[derive(Default)]
+struct DraftEdits {
+    /// The last of them.
+    last: Option<DraftEdit>,
+    /// The start of a key whose rest may still come.
+    partial: Option<DraftEdit>,
+    /// Whether the last is not the only one.
+    several: bool,
+    /// Whether one went with no question open, and so into the message: it gets no Enter.
+    in_message: bool,
+    /// Whether a question closed after several: the box tells whether it holds one of them.
+    in_doubt: bool,
 }
 
-struct ProbeErase {
-    through: u64,
-    output_read: Option<u64>,
-    issued: bool,
+struct DraftEdit {
+    boundary: OutputBoundary,
+    /// Whether a question was open in all the output readable when its write was issued.
+    answers: bool,
+}
+
+impl DraftEdit {
+    fn new(input: u64) -> Self {
+        Self {
+            boundary: OutputBoundary {
+                input,
+                before: None,
+            },
+            answers: false,
+        }
+    }
+}
+
+impl DraftEdits {
+    fn boundaries(&self) -> impl Iterator<Item = &OutputBoundary> {
+        let edits = self.last.iter().chain(&self.partial);
+        edits.map(|edit| &edit.boundary)
+    }
+
+    fn boundaries_mut(&mut self) -> impl Iterator<Item = &mut OutputBoundary> {
+        let edits = self.last.iter_mut().chain(&mut self.partial);
+        edits.map(|edit| &mut edit.boundary)
+    }
 }
 
 /// The first later key that may change a pending submission's input.
@@ -130,7 +158,7 @@ enum DeliveryOutput {
 
 enum IoReady {
     Issued(Option<usize>),
-    Written(io::Result<Option<usize>>, Option<Option<usize>>),
+    Written(io::Result<usize>, Option<Option<usize>>),
     Read(io::Result<usize>),
 }
 
@@ -138,11 +166,14 @@ enum IoReady {
 pub(crate) struct Terminal {
     /// None between runs and once the run's output ended.
     master: Option<PtyIo>,
+    /// MSG-37. Unissued paste bytes have priority over later keys but need a fresh check.
+    tail: VecDeque<u8>,
+    permit: Option<Instant>,
     input: VecDeque<u8>,
     /// The bytes at the head of `input` that a write under way was given: the terminal may still
     /// take them, so they stay at the head until a write returns.
     writing: usize,
-    /// Position in the input queue, including a probe key retired without a write.
+    /// Position in the input queue.
     sent: u64,
     #[cfg(test)]
     written: u64,
@@ -152,15 +183,7 @@ pub(crate) struct Terminal {
     output_read: u64,
     delivery_output: Option<DeliveryOutput>,
     paste: Option<OutputBoundary>,
-    /// End of the current paste in the terminal's write order.
-    paste_end: Option<u64>,
-    probe: Option<ProbeWrite>,
-    probe_erase: Option<ProbeErase>,
-    draft_edit: Option<OutputBoundary>,
-    partial_draft_edit: Option<OutputBoundary>,
-    composer_edit: Option<OutputBoundary>,
-    original_draft: Option<OutputBoundary>,
-    composer_input_through: u64,
+    draft_edits: DraftEdits,
     submissions: VecDeque<SubmissionOrder>,
     /// The current automatic submission or erase, with the first external key after it.
     delivery_write: Option<SubmissionOrder>,
@@ -171,6 +194,8 @@ impl Terminal {
     pub(crate) fn new(master: Option<PtyMaster>) -> anyhow::Result<Terminal> {
         let mut terminal = Self {
             master: None,
+            tail: VecDeque::new(),
+            permit: None,
             input: VecDeque::new(),
             writing: 0,
             sent: 0,
@@ -182,14 +207,7 @@ impl Terminal {
             output_read: 0,
             delivery_output: None,
             paste: None,
-            paste_end: None,
-            probe: None,
-            probe_erase: None,
-            draft_edit: None,
-            partial_draft_edit: None,
-            composer_edit: None,
-            original_draft: None,
-            composer_input_through: 0,
+            draft_edits: DraftEdits::default(),
             submissions: VecDeque::new(),
             delivery_write: None,
         };
@@ -206,13 +224,8 @@ impl Terminal {
         self.output_read = 0;
         self.delivery_output = None;
         self.paste = None;
-        self.paste_end = None;
-        self.probe = None;
-        self.probe_erase = None;
         self.delivery_write = None;
-        self.clear_draft_edits();
-        self.composer_edit = None;
-        self.original_draft = None;
+        self.draft_edits = DraftEdits::default();
         self.stop_observing_submission();
         Ok(())
     }
@@ -229,11 +242,10 @@ impl Terminal {
     fn close_io(&mut self) {
         self.master = None;
         self.writing = 0;
+        self.tail.clear();
         self.input = VecDeque::new();
         self.buffer = Vec::new();
         self.received = 0;
-        self.probe = None;
-        self.probe_erase = None;
         self.delivery_output = None;
     }
 
@@ -255,7 +267,7 @@ impl Terminal {
     ) -> TerminalEvent {
         if let Some(input) = input
             && matches!(wait, TerminalWait::ReadAndWrite)
-            && self.input.is_empty()
+            && self.queued() == 0
         {
             return self.ready_checked_input(input).await;
         }
@@ -279,7 +291,6 @@ impl Terminal {
                         read_through,
                         deadline,
                         pastes: false,
-                        protects_draft: false,
                     },
                     true,
                 )
@@ -296,12 +307,16 @@ impl Terminal {
             let result = master.read(&mut self.buffer).await;
             return self.take_read(result);
         }
-        let head = &delivery.bytes[..delivery.bytes.len().min(MAX_WRITE_BYTES)];
+        let head = if delivery.pastes {
+            chunk(delivery.bytes)
+        } else {
+            delivery.bytes
+        };
         let issued = OnceLock::new();
         let check = WriteCheck {
-            defer_for_output: tool_start
-                || delivery.read_through.is_none()
-                || (delivery.protects_draft && !delivery.pastes),
+            // MSG-38. For this delivery write, wait only for output available on the first attempt.
+            // Otherwise, continuous redraws could delay the write until the message expires.
+            defer_for_output: tool_start || delivery.read_through.is_none(),
             deadline: Some(delivery.deadline.into_std()),
             issued: &issued,
         };
@@ -319,60 +334,16 @@ impl Terminal {
             event = write => event,
             event = master.read(&mut self.buffer) => DeliveryEvent::Read(event),
         };
-        match event {
-            DeliveryEvent::Issued => {
-                if !tool_start {
-                    self.mark_delivery_write(
-                        &delivery,
-                        head.len(),
-                        issued.get().copied().flatten(),
-                    );
-                }
-                self.input.extend(delivery.bytes);
-                self.writing = head.len();
-                if tool_start {
-                    TerminalEvent::ToolWriteIssued {
-                        offset: self.sent,
-                        wrote: false,
-                    }
-                } else {
-                    TerminalEvent::DeliveryIssued {
-                        offset: self.sent,
-                        wrote: false,
-                    }
-                }
+        let (issued_len, written) = match event {
+            DeliveryEvent::Issued => (head.len(), 0),
+            DeliveryEvent::Written(Ok(Some(0))) => {
+                return TerminalEvent::WriteFailed(io::ErrorKind::WriteZero.into());
             }
-            DeliveryEvent::Written(Ok(Some(n))) if n > 0 => {
-                if !tool_start {
-                    self.mark_delivery_write(&delivery, n, issued.get().copied().flatten());
-                }
-                let offset = self.sent;
-                self.input.extend(&delivery.bytes[n..]);
-                self.sent += n as u64;
-                #[cfg(test)]
-                {
-                    self.written += n as u64;
-                }
-                self.last_write = Some(Instant::now());
-                if tool_start {
-                    TerminalEvent::ToolWriteIssued {
-                        offset,
-                        wrote: true,
-                    }
-                } else {
-                    TerminalEvent::DeliveryIssued {
-                        offset,
-                        wrote: true,
-                    }
-                }
-            }
-            DeliveryEvent::Written(Ok(Some(_))) => {
-                TerminalEvent::WriteFailed(io::ErrorKind::WriteZero.into())
-            }
+            DeliveryEvent::Written(Ok(Some(n))) => (n, n),
             DeliveryEvent::Written(Ok(None))
                 if tool_start && Instant::now() >= delivery.deadline =>
             {
-                TerminalEvent::ToolWriteExpired
+                return TerminalEvent::ToolWriteExpired;
             }
             DeliveryEvent::Written(Ok(None)) => {
                 if delivery.read_through.is_none()
@@ -383,9 +354,9 @@ impl Terminal {
                     self.buffer.truncate(ready);
                 }
                 let result = master.read(&mut self.buffer).await;
-                self.take_read(result)
+                return self.take_read(result);
             }
-            DeliveryEvent::Written(Err(error)) => TerminalEvent::WriteFailed(error),
+            DeliveryEvent::Written(Err(error)) => return TerminalEvent::WriteFailed(error),
             DeliveryEvent::Read(read) => {
                 if delivery.read_through.is_none()
                     && let Ok(n) = read.as_ref()
@@ -394,9 +365,39 @@ impl Terminal {
                 {
                     *delivery.read_through = Some(self.output_read + (*n + ready) as u64);
                 }
-                self.take_read(read)
+                return self.take_read(read);
             }
+        };
+        if !tool_start {
+            self.mark_delivery_write(&delivery, issued_len, issued.get().copied().flatten());
         }
+        let offset = self.sent;
+        self.writing = issued_len - written;
+        self.input.extend(&head[written..issued_len]);
+        let rest = &delivery.bytes[issued_len..];
+        if delivery.pastes {
+            self.tail.extend(rest);
+        } else {
+            self.input.extend(rest);
+        }
+        let wrote = written > 0;
+        if wrote {
+            self.note_written(written);
+        }
+        if tool_start {
+            TerminalEvent::ToolWriteIssued { offset, wrote }
+        } else {
+            TerminalEvent::DeliveryIssued { offset, wrote }
+        }
+    }
+
+    fn note_written(&mut self, n: usize) {
+        self.sent += n as u64;
+        #[cfg(test)]
+        {
+            self.written += n as u64;
+        }
+        self.last_write = Some(Instant::now());
     }
 
     fn mark_delivery_write(
@@ -407,15 +408,56 @@ impl Terminal {
     ) {
         let first = self.sent + 1;
         if delivery.pastes {
-            self.clear_draft_edits();
+            self.draft_edits = DraftEdits::default();
             self.observe_paste_from(first);
-            self.paste_end = Some(self.sent + delivery.bytes.len() as u64);
         } else {
             self.observe_delivery_write(first);
         }
-        // The paste, reveal or submission can gain a guard after its write has started.
-        self.watch_original_draft(self.sent + delivery.bytes.len() as u64);
         self.mark_output(self.sent + written as u64, before);
+    }
+
+    pub(super) fn has_keys(&self) -> bool {
+        self.input.len() > self.writing
+    }
+
+    pub(super) fn has_tail(&self) -> bool {
+        !self.tail.is_empty()
+    }
+
+    /// Whether some of a paste's text is still to go, not only the marker that closes it.
+    pub(super) fn has_unsent_text(&self, closer: &[u8]) -> bool {
+        let closing = closer.len().checked_sub(self.tail.len());
+        self.has_tail() && closing.is_none_or(|at| self.tail != &closer[at..])
+    }
+
+    pub(super) fn permit_tail(&mut self, allowed: bool, deadline: Option<Instant>, closer: &[u8]) {
+        if deadline.is_none() {
+            self.cut_tail(closer);
+        }
+        self.permit =
+            allowed.then(|| deadline.unwrap_or_else(|| Instant::now() + super::typist::QUIET));
+    }
+
+    /// Leaves of the tail only what closes the paste.
+    fn cut_tail(&mut self, closer: &[u8]) {
+        if !closer.ends_with(self.tail.make_contiguous()) {
+            // MSG-37. A short PTY write can stop inside a character. Finish only
+            // that character and the marker before releasing queued keys.
+            let rest = self.tail.iter().take_while(|&&b| b & 0xc0 == 0x80).count();
+            self.tail.truncate(rest);
+            self.tail.extend(closer);
+        }
+    }
+
+    /// MSG-37, MSG-42. Ends a partly written paste for the daemon that takes over, which has
+    /// neither the text nor the keys: what closes it goes next, before the keys, without a check.
+    pub(super) fn close_paste(&mut self, closer: &[u8]) {
+        if self.has_tail() {
+            self.cut_tail(closer);
+            let keys = self.input.split_off(self.writing);
+            self.input.append(&mut self.tail);
+            self.input.extend(keys);
+        }
     }
 
     /// Waits until output can be read (only with `ReadAndWrite`) or queued input can be written, and does one of them.
@@ -430,23 +472,22 @@ impl Terminal {
             if read {
                 self.buffer.resize(read_size, 0);
             }
-            let check = self.probe_at_head();
-            if let Some((key, true)) = check {
-                return self.probe_needs_check(key);
-            }
-            let probe_key = check.map(|(key, _)| key);
-            let guarded = probe_key.is_some();
-            let erasing = probe_key == Some(ProbeKey::Backspace);
             // A write under way is given the same bytes again until it returns.
             if self.input.as_slices().0.len() < self.writing {
                 self.input.make_contiguous();
             }
+            self.tail.make_contiguous();
             let (head, _) = self.input.as_slices();
+            let part = self.writing == 0 && self.has_tail();
             let head = match self.writing {
-                0 => &head[..head.len().min(self.write_limit())],
+                0 if part && (!read || self.permit.is_none()) => &head[..0],
+                0 if part => chunk(self.tail.as_slices().0),
+                0 => &head[..head.len().min(MAX_WRITE_BYTES)],
                 writing => &head[..writing],
             };
-            self.writing = head.len();
+            if !part {
+                self.writing = head.len();
+            }
             let end = self.sent + head.len() as u64;
             let watch = self
                 .output_boundaries()
@@ -454,22 +495,17 @@ impl Terminal {
             let started = OnceLock::new();
             let write = async {
                 let mut writing = std::pin::pin!(async {
-                    if guarded {
-                        master
-                            .write_checked(
-                                head,
-                                WriteCheck {
-                                    defer_for_output: true,
-                                    issued: &started,
-                                    deadline: None,
-                                },
-                            )
-                            .await
-                    } else {
-                        master
-                            .write(head, watch.then_some(&started))
-                            .await
-                            .map(Some)
+                    if !part {
+                        return master.write(head, watch.then_some(&started)).await;
+                    }
+                    let check = WriteCheck {
+                        defer_for_output: true,
+                        deadline: self.permit.map(Instant::into_std),
+                        issued: &started,
+                    };
+                    match master.write_checked(head, check).await? {
+                        Some(n) => Ok(n),
+                        None => pending().await,
                     }
                 });
                 poll_fn(|cx| match writing.as_mut().poll(cx) {
@@ -491,41 +527,27 @@ impl Terminal {
             };
             match event {
                 IoReady::Issued(prefix) => {
-                    if erasing {
-                        self.issue_probe_erase();
+                    if part {
+                        self.writing = head.len();
+                        self.input.extend(self.tail.drain(..self.writing));
+                        self.input.rotate_right(self.writing);
                     }
                     self.mark_output(end, prefix);
                 }
                 IoReady::Written(result, prefix) => {
                     self.writing = 0;
                     let n = match result {
-                        Ok(Some(n)) => n,
-                        Ok(None) => {
-                            return self.probe_needs_check(probe_key.expect("a guarded probe key"));
-                        }
+                        Ok(n) => n,
                         Err(error) => return TerminalEvent::WriteFailed(error),
                     };
                     let written = self.sent + n as u64;
                     if let Some(prefix) = prefix {
-                        if erasing && n > 0 {
-                            self.issue_probe_erase();
-                        }
                         self.mark_output(written, prefix);
-                    }
-                    if let Some(probe) = &mut self.probe
-                        && probe.boundary.in_write(written, end)
-                    {
-                        probe.issued = false;
-                        probe.boundary.before = None;
-                        probe.output_read = None;
                     }
                     for boundary in self
                         .paste
                         .iter_mut()
-                        .chain(&mut self.draft_edit)
-                        .chain(&mut self.partial_draft_edit)
-                        .chain(&mut self.composer_edit)
-                        .chain(&mut self.original_draft)
+                        .chain(self.draft_edits.boundaries_mut())
                         .chain(
                             self.submissions
                                 .iter_mut()
@@ -544,103 +566,17 @@ impl Terminal {
                             boundary.before = None;
                         }
                     }
-                    self.input.drain(..n);
-                    self.sent = written;
-                    if erasing && n > 0 {
-                        self.probe_erase = None;
+                    if part {
+                        self.tail.drain(..n);
+                    } else {
+                        self.input.drain(..n);
                     }
-                    #[cfg(test)]
-                    {
-                        self.written += n as u64;
-                    }
-                    self.last_write = Some(Instant::now());
+                    self.note_written(n);
                     return TerminalEvent::Wrote;
                 }
                 IoReady::Read(result) => return self.take_read(result),
             }
         }
-    }
-
-    /// The probe key at the head and whether its approval needs to be refreshed.
-    fn probe_at_head(&self) -> Option<(ProbeKey, bool)> {
-        let head = self.sent + 1;
-        if let Some(erase) = self
-            .probe_erase
-            .as_ref()
-            .filter(|erase| erase.through == head)
-        {
-            let recheck = !erase.issued && erase.output_read != Some(self.output_read);
-            return Some((ProbeKey::Backspace, recheck));
-        }
-        self.probe
-            .as_ref()
-            .filter(|probe| !probe.issued && probe.boundary.input == head)
-            .map(|probe| (probe.key, probe.output_read != Some(self.output_read)))
-    }
-
-    fn probe_needs_check(&mut self, key: ProbeKey) -> TerminalEvent {
-        self.writing = 0;
-        TerminalEvent::ProbeNeedsCheck(key)
-    }
-
-    fn issue_probe_erase(&mut self) {
-        let erase = self.probe_erase.as_mut().expect("guarded probe erase");
-        debug_assert!(!erase.issued);
-        erase.issued = true;
-        let through = erase.through;
-        self.observe_probe_from(through, ProbeKey::Backspace);
-    }
-
-    pub(super) fn approve_probe_key(&mut self, key: ProbeKey) {
-        let output_read = match key {
-            ProbeKey::Space => {
-                &mut self
-                    .probe
-                    .as_mut()
-                    .expect("guarded probe space")
-                    .output_read
-            }
-            ProbeKey::Backspace => {
-                &mut self
-                    .probe_erase
-                    .as_mut()
-                    .expect("guarded probe erase")
-                    .output_read
-            }
-        };
-        *output_read = Some(self.output_read);
-    }
-
-    /// Retires the offered byte without changing the positions of later keys.
-    pub(super) fn cancel_probe_key(&mut self, key: ProbeKey) {
-        let through = match key {
-            ProbeKey::Space => self.probe.take().map(|probe| {
-                debug_assert!(!probe.issued);
-                probe.boundary.input
-            }),
-            ProbeKey::Backspace => self.probe_erase.take().map(|erase| {
-                debug_assert!(!erase.issued);
-                erase.through
-            }),
-        };
-        if let Some(through) = through {
-            debug_assert_eq!(through, self.sent + 1);
-            self.input.pop_front();
-            self.sent = through;
-        }
-    }
-
-    /// A probe key is issued on its own, so a short write of earlier bytes cannot issue it.
-    fn write_limit(&self) -> usize {
-        let limit = self.probe_erase.as_ref().map_or(MAX_WRITE_BYTES, |erase| {
-            let earlier = erase.through - self.sent - 1;
-            earlier.max(1).min(MAX_WRITE_BYTES as u64) as usize
-        });
-        let Some(probe) = self.probe.as_ref().filter(|probe| !probe.issued) else {
-            return limit;
-        };
-        let earlier = probe.boundary.input - self.sent - 1;
-        earlier.max(1).min(limit as u64) as usize
     }
 
     fn take_read(&mut self, result: io::Result<usize>) -> TerminalEvent {
@@ -679,11 +615,7 @@ impl Terminal {
     fn output_boundaries(&self) -> impl Iterator<Item = &OutputBoundary> {
         self.paste
             .iter()
-            .chain(self.probe.iter().map(|probe| &probe.boundary))
-            .chain(self.draft_edit.iter())
-            .chain(self.partial_draft_edit.iter())
-            .chain(&self.composer_edit)
-            .chain(&self.original_draft)
+            .chain(self.draft_edits.boundaries())
             .chain(
                 self.submissions
                     .iter()
@@ -702,19 +634,7 @@ impl Terminal {
         {
             boundary.before = before;
         }
-        if let Some(probe) = &mut self.probe
-            && probe.boundary.in_write(self.sent, end)
-        {
-            probe.issued = true;
-            probe.boundary.before = before;
-        }
-        for edit in self
-            .draft_edit
-            .iter_mut()
-            .chain(self.partial_draft_edit.iter_mut())
-            .chain(&mut self.composer_edit)
-            .chain(&mut self.original_draft)
-        {
+        for edit in self.draft_edits.boundaries_mut() {
             if edit.in_write(self.sent, end) {
                 edit.before = before;
             }
@@ -867,50 +787,29 @@ impl Terminal {
     }
 
     /// Queues input after what waits, without writing or waiting.
-    pub(super) fn push_input(&mut self, bytes: &[u8], kind: InputWrite) {
-        if bytes.is_empty() {
-            return;
-        }
+    pub(super) fn push_input(&mut self, bytes: &[u8]) {
         self.input.extend(bytes);
-        if matches!(kind, InputWrite::Composer) {
-            self.composer_input_through = self.sent + self.input.len() as u64;
-        }
     }
 
     #[cfg(test)]
     pub(super) fn push(&mut self, bytes: &[u8]) {
-        self.push_input(bytes, InputWrite::Composer);
+        self.push_input(bytes);
     }
 
     /// Drops the queued input, but for what a write under way was given.
     pub(crate) fn clear(&mut self) {
-        if self
-            .probe_erase
-            .as_ref()
-            .is_some_and(|erase| erase.through == self.sent + 1 && !erase.issued)
-            || self
-                .probe
-                .as_ref()
-                .is_some_and(|probe| probe.boundary.input == self.sent + 1 && !probe.issued)
-        {
-            self.writing = 0;
-        }
+        self.tail.clear();
         self.input.truncate(self.writing);
         self.delivery_output = None;
         self.paste = None;
-        self.paste_end = None;
-        self.probe = None;
-        self.probe_erase = None;
         self.delivery_write = None;
-        self.clear_draft_edits();
-        self.composer_edit = None;
-        self.original_draft = None;
+        self.draft_edits = DraftEdits::default();
         self.stop_observing_submission();
     }
 
     /// Bytes queued and not yet written.
     pub(crate) fn queued(&self) -> usize {
-        self.input.len()
+        self.input.len() + self.tail.len()
     }
 
     /// Whether this read belongs to bytes already waiting when the last automatic write began.
@@ -928,7 +827,7 @@ impl Terminal {
             .is_some_and(|write| write.enter.precedes(start))
     }
 
-    /// The input queue position, including any canceled probe erase.
+    /// The input queue position.
     pub(crate) fn input_through(&self) -> u64 {
         self.sent
     }
@@ -959,49 +858,6 @@ impl Terminal {
             input: first,
             before: None,
         });
-    }
-
-    /// Separates earlier output from frames drawn after the next probe key is issued.
-    pub(super) fn observe_probe_from(&mut self, first: u64, key: ProbeKey) {
-        debug_assert!(first > self.sent);
-        self.probe = Some(ProbeWrite {
-            key,
-            boundary: OutputBoundary {
-                input: first,
-                before: None,
-            },
-            output_read: None,
-            issued: false,
-        });
-    }
-
-    /// Schedules the probe's Backspace. A new read or unread output revokes its approval up to
-    /// the actual write attempt. Its slot keeps later input positions stable.
-    pub(super) fn push_probe_erase(&mut self, key: u8) {
-        debug_assert!(self.probe_erase.is_none());
-        self.push_input(&[key], InputWrite::Composer);
-        self.probe_erase = Some(ProbeErase {
-            through: self.sent + self.input.len() as u64,
-            output_read: None,
-            issued: false,
-        });
-    }
-
-    pub(super) fn stop_observing_probe(&mut self) {
-        self.probe = None;
-    }
-
-    /// The probe key whose actual write boundary precedes the latest output.
-    pub(super) fn output_probe_key(&self) -> Option<ProbeKey> {
-        self.probe
-            .as_ref()
-            .filter(|probe| self.latest_output_follows(&probe.boundary))
-            .map(|probe| probe.key)
-    }
-
-    pub(super) fn read_starts_at_probe(&self) -> bool {
-        self.probe.as_ref().and_then(|probe| probe.boundary.before)
-            == Some(self.output_read_start())
     }
 
     /// Establish an output boundary when the write that includes the pending Enter is issued.
@@ -1054,15 +910,6 @@ impl Terminal {
         })
     }
 
-    /// The next read starts on the other side of the edit following a delivery write.
-    pub(super) fn delivery_read_reaches_edit(&self) -> bool {
-        self.delivery_write
-            .as_ref()
-            .and_then(|delivery| delivery.following_edit.as_ref())
-            .and_then(|edit| edit.boundary.before)
-            == Some(self.output_read)
-    }
-
     fn awaiting_following_edit(&mut self) -> impl Iterator<Item = &mut SubmissionOrder> {
         self.submissions
             .back_mut()
@@ -1080,151 +927,94 @@ impl Terminal {
         debug_assert!(done.is_none_or(|submission| submission.enter.input == through));
     }
 
-    /// Discards the newest attempt when a later Enter starts a fresh proof after a menu redraw.
-    pub(super) fn discard_last_submission(&mut self, through: u64) {
-        let done = self.submissions.pop_back();
-        debug_assert!(done.is_some_and(|submission| submission.enter.input == through));
-    }
-
-    /// The previous following edit was accounted for by an observed wait. Later keys get a new cut.
-    pub(super) fn discard_acknowledged_edit(&mut self) {
-        if let Some(submission) = self.submissions.back_mut() {
-            submission.following_edit = None;
-        }
-    }
-
-    /// Separates the composer output already waiting from output after an external edit (MSG-39).
-    pub(super) fn observe_composer_edit(&mut self, through: u64) {
-        debug_assert!(through > self.sent);
-        self.composer_edit = Some(OutputBoundary {
-            input: through,
-            before: None,
-        });
-    }
-
-    pub(super) fn output_follows_composer_edit(&self) -> bool {
-        self.composer_edit
-            .as_ref()
-            .is_some_and(|edit| self.latest_output_follows(edit))
-    }
-
-    pub(super) fn composer_edit_output_start(&self) -> Option<u64> {
-        self.composer_edit.as_ref().and_then(|edit| edit.before)
-    }
-
-    /// The completed write may have supplied a newer boundary after a partial write.
-    pub(super) fn composer_edit_precedes(&self, frame_end: u64) -> bool {
-        self.composer_edit_output_start()
-            .is_some_and(|before| before < frame_end)
-    }
-
-    pub(super) fn finish_observing_composer_edit(&mut self) {
-        self.composer_edit = None;
-    }
-
-    /// Tracks frames drawn after the last byte of the delivery or a possible composer edit.
-    pub(super) fn watch_original_draft(&mut self, through: u64) {
-        debug_assert!(through > self.sent);
-        self.composer_input_through = through;
-        self.original_draft = Some(OutputBoundary {
-            input: through,
-            before: None,
-        });
-    }
-
-    pub(super) fn clear_original_draft(&mut self) {
-        self.original_draft = None;
-        self.paste_end = None;
-    }
-
-    pub(super) fn original_draft_write(&self) -> Option<(u64, u64)> {
-        let boundary = self.original_draft.as_ref()?;
-        Some((boundary.input, boundary.before?))
-    }
-
-    /// Reports and protocol replies share terminal byte order without moving the composer
-    /// boundary. Delivery is still held while an external escape is unclassified.
-    pub(super) fn original_draft_follows_current_input(&self, write: (u64, u64)) -> bool {
-        self.original_draft_write() == Some(write)
-            && self.composer_input_through == write.0
-            && self.sent >= write.0
-    }
-
-    /// An unmeasured marker needs the paste to be the last complete composer write. Terminal
-    /// reports and replies share its byte order without moving the composer boundary.
-    pub(super) fn paste_is_last_composer_write(&self) -> bool {
-        self.paste_end
-            .is_some_and(|end| end == self.composer_input_through && self.sent >= end)
-    }
-
-    pub(super) fn original_draft_output(&self) -> Option<(u64, u64)> {
-        self.original_draft_write()
-            .filter(|&(_, before)| self.output_read_start() >= before)
-    }
-
-    /// The latest possible edit of an active delivery draft, independent of the Enter queue.
-    pub(super) fn watch_draft_edit(&mut self, input: u64, provisional: bool) {
+    /// Follows the last of the person's keys that may change a message in the input, independent of
+    /// the Enter queue. It can be one of `several`.
+    pub(super) fn watch_draft_edit(&mut self, input: u64, several: bool) {
         debug_assert!(input > self.sent);
-        let boundary = Some(OutputBoundary {
-            input,
-            before: None,
-        });
-        if provisional {
-            self.partial_draft_edit = boundary;
-        } else {
-            self.draft_edit = boundary;
-        }
+        let edits = &mut self.draft_edits;
+        edits.several |= several || edits.last.is_some();
+        edits.last = Some(DraftEdit::new(input));
+    }
+
+    /// Follows the start of a key whose rest may still come.
+    pub(super) fn watch_partial_draft_edit(&mut self, input: u64) {
+        debug_assert!(input > self.sent);
+        self.draft_edits.partial = Some(DraftEdit::new(input));
     }
 
     /// Reuses the prefix's actual write position once PersonKeys has classified the sequence.
     pub(super) fn classify_draft_edit(&mut self, edits: bool) {
-        if let Some(boundary) = self.partial_draft_edit.take()
+        let draft = &mut self.draft_edits;
+        if let Some(edit) = draft.partial.take()
             && edits
         {
-            self.draft_edit = Some(boundary);
+            draft.several |= draft.last.is_some();
+            draft.last = Some(edit);
         }
     }
 
-    pub(super) fn draft_edit_is_pending(&self) -> bool {
-        self.draft_edit.is_some() || self.partial_draft_edit.is_some()
-    }
-
-    /// Whether output at `start` follows the readable prefix at the latest edit's write.
-    pub(super) fn output_follows_draft_edit(&self, start: u64) -> bool {
-        self.draft_edit
-            .as_ref()
-            .and_then(|edit| edit.before)
-            .is_some_and(|before| start >= before)
+    pub(super) fn has_draft_edit(&self) -> bool {
+        self.draft_edits.boundaries().next().is_some()
     }
 
     pub(super) fn output_precedes_draft_edit(&self) -> bool {
-        self.draft_edit
-            .as_ref()
-            .is_some_and(|edit| !self.latest_output_follows(edit))
+        let last = self.draft_edits.last.as_ref();
+        last.is_some_and(|edit| !self.latest_output_follows(&edit.boundary))
     }
 
     pub(super) fn read_starts_at_draft_edit(&self) -> bool {
         let start = self.output_read_start();
-        self.draft_edit
-            .iter()
-            .chain(self.partial_draft_edit.iter())
-            .chain(&self.composer_edit)
-            .chain(&self.original_draft)
+        self.draft_edits
+            .boundaries()
             .any(|edit| edit.before == Some(start))
     }
 
-    /// A complete wait observation on the far side of the latest key accounts for its edit.
-    pub(super) fn acknowledge_draft_edit_in_menu(&mut self, start: u64) -> bool {
-        if self.partial_draft_edit.is_none() && self.output_follows_draft_edit(start) {
-            self.draft_edit = None;
-            return true;
+    /// MSG-39. A question was open in all the output before this read: the keys that went by then
+    /// went to it.
+    pub(super) fn question_open_at_read(&mut self) {
+        let start = self.output_read_start();
+        let edits = &mut self.draft_edits;
+        for edit in edits.last.iter_mut().chain(&mut edits.partial) {
+            edit.answers |= edit.boundary.precedes(start);
         }
-        false
     }
 
-    fn clear_draft_edits(&mut self) {
-        self.draft_edit = None;
-        self.partial_draft_edit = None;
+    /// MSG-39. A question drawn whole or reported at `start` took the keys written before that.
+    pub(super) fn question_took_draft_edits(&mut self, start: u64) {
+        let edits = &mut self.draft_edits;
+        if edits.partial.is_none()
+            && edits
+                .last
+                .take_if(|edit| edit.boundary.precedes(start))
+                .is_some()
+        {
+            edits.several = false;
+        }
+    }
+
+    /// MSG-39. No question is open. The one that closed took a key that went to it alone. Of
+    /// several it may have closed at the first, with the others in the box. A key that went later
+    /// is in the message.
+    pub(super) fn settle_draft_edits(&mut self) {
+        let edits = &mut self.draft_edits;
+        if edits.partial.is_some() {
+            return;
+        }
+        if edits.last.take_if(|edit| edit.answers).is_some() {
+            edits.in_doubt |= std::mem::take(&mut edits.several);
+        } else {
+            edits.in_message |= edits.last.is_some();
+        }
+    }
+
+    /// MSG-39. Whether a key of the person's went into the message in the input.
+    pub(super) fn draft_is_edited(&self) -> bool {
+        self.draft_edits.in_message
+    }
+
+    /// MSG-39. Whether only the box tells that it holds no key of the person's.
+    pub(super) fn draft_is_in_doubt(&self) -> bool {
+        self.draft_edits.in_doubt
     }
 
     /// Keeps the prefix already readable at the first following edit's actual write issue.
@@ -1276,10 +1066,6 @@ impl Terminal {
 
     pub(super) fn output_read_start(&self) -> u64 {
         self.output_read - self.received as u64
-    }
-
-    pub(super) fn read_starts_at_following_edit(&self) -> bool {
-        self.output_before_following_edit() == Some(self.output_read_start())
     }
 
     fn latest_output_follows(&self, boundary: &OutputBoundary) -> bool {
@@ -1361,13 +1147,6 @@ impl Terminal {
         if let Some(master) = &self.master {
             master.set_size(cols, rows);
         }
-        // Resizing can change the frame without adding bytes to the output stream.
-        if let Some(space) = self.probe.as_mut().filter(|probe| !probe.issued) {
-            space.output_read = None;
-        }
-        if let Some(erase) = self.probe_erase.as_mut().filter(|erase| !erase.issued) {
-            erase.output_read = None;
-        }
     }
 }
 
@@ -1375,9 +1154,10 @@ impl Terminal {
 mod tests {
     use std::time::Duration;
 
-    use facade_base::terminal::{TestCli, test_terminal};
+    use facade_base::terminal::{TestCli, key_down_records, key_down_records_len, test_terminal};
 
     use super::*;
+    use crate::agent::typist::Typist;
 
     fn opened() -> (Terminal, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();
@@ -1399,31 +1179,70 @@ mod tests {
             .expect("an event")
     }
 
-    #[test]
-    fn a_probe_key_can_only_be_revoked_before_the_write_is_issued() {
-        for issued in [false, true] {
-            let mut terminal = Terminal::new(None).unwrap();
-            terminal.observe_probe_from(1, ProbeKey::Space);
-            terminal.push(b" x");
-            terminal.writing = 1;
-            if issued {
-                // A failed output-prefix sample does not undo the input handoff.
-                terminal.mark_output(1, None);
+    #[tokio::test]
+    async fn msg_37_a_short_write_finishes_the_character_before_the_marker_and_keys() {
+        let (mut terminal, mut cli) = opened();
+        let text = "字é📨后文";
+        let end = b"\x1b[201~";
+        for n in (1..text.len()).filter(|&i| !text.is_char_boundary(i)) {
+            let mut bytes = text.as_bytes()[..n].to_vec();
+            terminal.tail.extend(&text.as_bytes()[n..]);
+            terminal.tail.extend(end);
+            terminal.push(b"K");
+            terminal.permit_tail(false, None, end);
+            terminal.permit_tail(true, None, end);
+            while terminal.queued() > 0 {
+                assert!(matches!(next(&mut terminal).await, TerminalEvent::Wrote));
             }
-            let needs_check = matches!(terminal.probe_at_head(), Some((ProbeKey::Space, true)));
-            assert_eq!(needs_check, !issued);
-            if needs_check {
-                terminal.probe_needs_check(ProbeKey::Space);
-                terminal.cancel_probe_key(ProbeKey::Space);
+            let mut rest = [0; 32];
+            while bytes.len() < text.ceil_char_boundary(n) + end.len() + 1 {
+                let read = cli.read_input(&mut rest).unwrap();
+                assert_ne!(read, 0);
+                bytes.extend_from_slice(&rest[..read]);
             }
-            assert_eq!(terminal.writing, usize::from(issued));
-            assert_eq!(terminal.written(), 0);
-            assert_eq!(terminal.input_through(), u64::from(!issued));
             assert_eq!(
-                terminal.input.make_contiguous(),
-                if issued { &b" x"[..] } else { b"x" }
+                String::from_utf8(bytes).unwrap(),
+                format!("{}\x1b[201~K", &text[..text.ceil_char_boundary(n)])
             );
         }
+    }
+
+    /// MSG-37. On Windows Oh My Pi's paste goes as key-down records, and its typist closes a paste
+    /// with a marker of key-down records too. The first chunk of a long paste ends inside a record;
+    /// where the message ends there, the typist's own marker closes the paste right after the cut
+    /// record, which is not finished, before the keys after it.
+    #[tokio::test]
+    async fn msg_37_omp_s_paste_cut_inside_a_record_closes_with_key_records() {
+        let program = crate::catalog::cli(Some("omp"));
+        let (messages, _) = crate::messages::tests::messages();
+        let mut typist = Typist::new(program, None, messages.delivery_handle());
+        typist.set_typing(facade_kernel::typing::key_records(program.unwrap(), true));
+        let end = typist.paste_closer();
+        let paste = key_down_records(&format!("\x1b[200~{}\x1b[201~", "字".repeat(300)));
+        let n = chunk(&paste).len();
+        let open = key_down_records_len("\x1b[200~");
+        assert_ne!((n - open) % key_down_records_len("字"), 0);
+        let (mut terminal, mut cli) = opened();
+        let mut bytes = paste[..n].to_vec();
+        terminal.tail.extend(&paste[n..]);
+        terminal.push(b"K");
+        terminal.permit_tail(false, None, &end);
+        terminal.permit_tail(true, None, &end);
+        while terminal.queued() > 0 {
+            assert!(matches!(next(&mut terminal).await, TerminalEvent::Wrote));
+        }
+        let mut rest = [0; 256];
+        while !bytes.ends_with(b"K") {
+            let read = cli.read_input(&mut rest).unwrap();
+            assert_ne!(read, 0);
+            bytes.extend_from_slice(&rest[..read]);
+        }
+        let closed = [&paste[..n], &key_down_records("\x1b[201~")[..], &b"K"[..]].concat();
+        assert!(
+            bytes == closed,
+            "{:?}",
+            String::from_utf8_lossy(&bytes[n - 20..])
+        );
     }
 
     #[tokio::test]
@@ -1459,7 +1278,6 @@ mod tests {
             read_through: &mut through,
             deadline: Instant::now() + Duration::from_secs(5),
             pastes: false,
-            protects_draft: false,
         };
         assert!(matches!(
             terminal
@@ -1487,32 +1305,6 @@ mod tests {
         assert_eq!(terminal.written(), 0);
     }
 
-    #[test]
-    fn an_original_draft_frame_must_follow_the_last_paste_byte() {
-        let mut terminal = Terminal::new(None).unwrap();
-        let mut read_through = None;
-        let delivery = DeliveryInput {
-            bytes: b"paste",
-            read_through: &mut read_through,
-            deadline: Instant::now() + Duration::from_secs(5),
-            pastes: true,
-            protects_draft: true,
-        };
-        terminal.mark_delivery_write(&delivery, 1, Some(2));
-        terminal.sent = 1;
-        terminal.record_read(2);
-        assert_eq!(terminal.original_draft_output(), None);
-
-        terminal.mark_output(5, Some(4));
-        terminal.sent = 5;
-        assert_eq!(terminal.read_limit(), 4);
-        terminal.record_read(4);
-        assert_eq!(terminal.original_draft_output(), None);
-
-        terminal.record_read(1);
-        assert_eq!(terminal.original_draft_output(), Some((5, 6)));
-    }
-
     #[tokio::test]
     async fn a_terminal_is_let_go_of_as_its_output_ends() {
         let (mut terminal, mut cli) = opened();
@@ -1530,7 +1322,7 @@ mod tests {
                 TerminalEvent::ReadFailed(error) => {
                     panic!("terminal ended with a read error: {error}")
                 }
-                TerminalEvent::Wrote | TerminalEvent::ProbeNeedsCheck(_) => {}
+                TerminalEvent::Wrote => {}
                 TerminalEvent::DeliveryIssued { .. }
                 | TerminalEvent::ToolWriteIssued { .. }
                 | TerminalEvent::ToolWriteExpired => unreachable!("no automatic intent"),

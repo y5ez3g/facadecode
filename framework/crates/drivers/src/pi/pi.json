@@ -1,0 +1,135 @@
+{
+	"catalog": {
+		"cli": "pi",
+		"display_name": "Pi",
+		"order": 60,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "pi"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--session",
+				"--session-id",
+				"--continue",
+				"-c",
+				"--resume",
+				"-r",
+				"--fork",
+				"--no-session",
+				"--approve",
+				"-a",
+				"--no-approve",
+				"-na",
+				"--print",
+				"-p",
+				"--mode",
+				"--export",
+				"--model",
+				"--provider",
+				"--thinking",
+				"--no-mcp",
+				"--no-tools",
+				"-nt"
+			],
+			"flags": ["--continue", "-c", "--resume", "-r"],
+			"standalone": {
+				"options": ["--no-extensions", "-ne"],
+				"needs": "its built-in MCP extension"
+			},
+			"required": [
+				"--provider",
+				"--model",
+				"--api-key",
+				"--system-prompt",
+				"--append-system-prompt",
+				"--name",
+				"-n",
+				"--session",
+				"--session-id",
+				"--fork",
+				"--session-dir",
+				"--models",
+				"--tools",
+				"-t",
+				"--exclude-tools",
+				"-xt",
+				"--thinking",
+				"--export",
+				"--extension",
+				"-e",
+				"--skill",
+				"--prompt-template",
+				"--theme"
+			],
+			"equals_value": false
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--thinking", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--thinking"] }
+		},
+		"yolo": { "startup": { "args": ["--approve"] } },
+		"env": {
+			"variables": [
+				{ "name": "PI_SESSION_ID", "roles": ["session"] },
+				{ "name": "PI_SESSION_FILE", "roles": ["run"] },
+				{
+					"name": "PI_SKIP_VERSION_CHECK",
+					"unattended": "1",
+					"note": "to skip Pi's version check for this run. Pi may still check configured extension packages for updates"
+				}
+			]
+		},
+		"notes": {
+			"tools": [
+				"Added a before_agent_start hook to provide Facade Framework instructions to the model."
+			],
+			"capture": ["Added a session_start hook to track the CLI session."],
+			"trust": ["Enabled Pi's startup approval option because YOLO is on."]
+		}
+	},
+	"project": {},
+	"mcp": { "native_relay_chain": [], "managed_instructions_from_hook": true },
+	"session": {
+		"capture": "session_start",
+		"resume": ["--session", "${session_id}"],
+		"options": ["--session", "--session-id", "--continue", "-c", "--resume", "-r", "--fork"],
+		"prompt": { "words": "all" }
+	},
+	"typing": {},
+	"reading": {
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^─{3,}$",
+					"next": "^─{3,}$",
+					"hint": { "pattern": "^ \\S", "within": 3 },
+					"wait_kind": "question"
+				},
+				{
+					"selected": "^ +No matching models$",
+					"hint": {
+						"pattern": "Escape/Ctrl\\+C to cancel$",
+						"within": 6
+					},
+					"wait_kind": "question"
+				}
+			],
+			"controls": [
+				"^enter to select · (?:ctrl\\+s to set as default · )?escape/ctrl\\+c to cancel$",
+				"^↑↓ navigate +enter select +escape/ctrl\\+c cancel$",
+				"^enter (?:submit|send) +(?:shift\\+enter/ctrl\\+j [a-z ]+ +)?escape/ctrl\\+c (?:cancel|back)(?: +ctrl\\+g [a-z ]+)?$",
+				"^press any key to continue\\.\\.\\.$",
+				"^─{3,} ![^─]* ─{3,}$"
+			],
+			"notices": ["^shift\\+tab cycles thinking levels(?: in-session)?$"],
+			"lists": [
+				"^ctrl\\+s sort · ctrl\\+n [a-z]+ · ctrl\\+d delete(?: · ctrl\\+[a-z] .*)?$",
+				"^only showing models(?: .*)?$"
+			]
+		}
+	}
+}

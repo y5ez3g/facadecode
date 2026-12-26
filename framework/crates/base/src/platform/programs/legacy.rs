@@ -215,7 +215,7 @@ fn point_at(path: &Path, target: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     #[test]
     fn migration_waits_until_both_old_service_locks_are_available() {

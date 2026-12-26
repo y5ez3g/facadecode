@@ -127,20 +127,22 @@ impl Sessions {
 }
 
 pub(super) async fn read(id: &str, file: PathBuf, logged: &mut bool) -> Option<Option<String>> {
-    match tokio::task::spawn_blocking(move || facade_rules::read_session_file(&file))
-        .await
-        .ok()?
+    match tokio::task::spawn_blocking(move || {
+        facade_kernel::session::read_session_file(crate::catalog::catalog(), &file)
+    })
+    .await
+    .ok()?
     {
-        facade_rules::SessionFile::Session(session) => {
+        facade_kernel::session::SessionFile::Session(session) => {
             *logged = false;
             Some(Some(session))
         }
-        facade_rules::SessionFile::NoSession => {
+        facade_kernel::session::SessionFile::NoSession => {
             *logged = false;
             Some(None)
         }
-        facade_rules::SessionFile::Missing => None,
-        facade_rules::SessionFile::Unreadable(why) => {
+        facade_kernel::session::SessionFile::Missing => None,
+        facade_kernel::session::SessionFile::Unreadable(why) => {
             if !*logged {
                 facade_base::log::write(
                     "daemon",

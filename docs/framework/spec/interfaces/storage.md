@@ -46,7 +46,10 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
    its number in the transaction that saves it; removing an agent removes its record and inbox together.
 9. **STORE-9** Each agent's screen lives in `framework/screens/<agent>/`: numbered checkpoint and log generations,
    `current` naming the published generation, and `state`. A damaged checkpoint falls back to the generation before
-   it; a crash inside the last log record drops only that record.
+   it. A crash inside the last log record drops only that record. The optional `input_box` in `state` is the box
+   of the last message delivered, so that a replacement daemon finds it (MSG-33, MSG-41). It is
+   `{"left", "above", "below"}`: the text left of the message's symbol in its row, and the rows right above and
+   below that row.
 10. **STORE-10** A run's private folder is `framework/runs/<agent>/<random>/`: the session file and the run's own
     settings and tool files. An agent has at most one; a resume removes the earlier one first, and a folder
     name is never reused.
@@ -75,7 +78,7 @@ service lock. The keeper owns its log and lock. Each home is independent: two ho
 | --- | --- | --- |
 | `facade.json` | Base settings | Settings ([settings](settings.md)) |
 | `framework/facade.db`, `-wal`, `-shm` | Daemon store | The SQLite store |
-| `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` |
+| `framework/screens/<agent>/` | Daemon agent screen and state | `<g>.checkpoint` (size, redraw with scrollback, SHA-256), `<g>.log` (output, resize and update-end records), `current`, `state` including `input_box` |
 | `framework/runs/<agent>/<random>/` | Daemon runs | Private run folder: session file, the run's settings and tool files, the keeper's stop receipt |
 | `framework/plugin-claims/` | Daemon runs | Ownership records of Antigravity project plugins placed by Facade Framework 0.0.1 |
 | `framework/project-entries/` | Daemon runs | Records of Facade's writes to project entry files ([project entry records](#project-entry-records)) |
@@ -167,6 +170,25 @@ authenticated table for the hop in question.
 | below 9 | `native_relay_bindings` and the nullable `machine.legacy_relay_scope` and `machine.legacy_relay_cutoff`. A version 8 home with a surviving keeper run saves the new daemon's process-birth cutoff for old relays (SEC-25). |
 | below 10 | `messages.seen`, nullable: what Facade Framework saw of the recipient's input, which a delivery's `seen` gives |
 
+Delivery keeps schema 10, including the `paste_draft` column, and daemon protocol version 1.
+A new paste writes `paste_header` 2 and leaves `paste_draft` NULL. Recovery ignores old values,
+including 32- and 37-byte digests. For a paste already started on a running recipient, report
+an unconfirmed submission without retyping the text or pressing Enter (MSG-41).
+
+If `state.input_box` is missing, as it is on the first upgrade from 0.1.1, no box is stored. The typist can
+then use the next message's symbol as a probe (MSG-33). A box that does not read as
+`{"left", "above", "below"}` counts as missing, and the other facts stay. Older daemons ignore the field and
+can drop it on their next write. This field changes neither the SQLite schema nor the wire format.
+
+The checkpoint redraw turns mode 2004 on then off to preserve a suspension. An earlier checkpoint that only
+recorded the final mode cannot restore this history.
+
+A failed delivery now leaves `messages.seen` NULL (MSG-54). The column stays, and a value an earlier daemon wrote is
+still read and shown as before.
+
+CLI rule files ship with their reader. The current reader rejects the retired
+`input` and `paste.bracketed` fields.
+
 The steps run in this order in one transaction (`migrate`), which then writes `user_version` 10.
 A new store creates the first tables and then runs the same steps, so a new store and a migrated
 one have the same tables. A store at version 7 keeps its rows, and `agents.session_name` starts
@@ -217,16 +239,16 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
 | STORE-1 | THE daemon and keeper MUST keep a home's state under that home: `facade.json` and `framework/`. | `framework/crates/base/src/paths.rs` `framework_dir`; `framework/crates/base/src/settings.rs` `settings_file` | `framework/tests/tests/configuration.rs` `facade_home_selects_only_its_own_settings_and_agents` | implemented |
 | STORE-2 | WHILE the daemon holds the service lock, IT MUST be the only writer of `facade.db`, through one WAL connection with full synchronization. A shared native session hook MAY read the existing active run identity read-only and MUST NOT migrate or write the store. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/tests/tests/keeper.rs` `a_second_daemon_loses_the_home_lock_and_changes_nothing` | implemented |
 | STORE-3 | THE store MUST record its format in `user_version`, independent of the API versions. | `framework/crates/daemon/src/store/mod.rs` `SCHEMA_VERSION` | `framework/crates/daemon/src/store/mod.rs` `records_numbers_and_exits_survive_a_reopen_and_a_number_is_never_handed_out_twice` | implemented |
-| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/upgrade.rs` `a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`; `framework/crates/daemon/src/store/mod.rs` `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
+| STORE-4 | WHEN the store is older than `SCHEMA_VERSION`, THE daemon MUST migrate it and write `user_version` in one transaction; IF the migration fails, THEN THE daemon MUST roll back and not open. | `framework/crates/daemon/src/store/mod.rs` `Store::open`, `migrate` | `framework/tests/tests/takeover.rs` `store_4_a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`; `framework/tests/tests/resume.rs` `store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`; `framework/crates/daemon/src/store/mod.rs` `a_version_seven_store_gains_an_empty_session_name_and_matches_a_new_store` | implemented |
 | STORE-5 | IF a row cannot be read, THEN THE daemon MUST leave it as it is and keep its agent ID reserved. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`, `a_database_that_cannot_be_read_is_an_error_not_an_empty_store` | implemented |
 | STORE-6 | IF a nonempty store lacks `saved_connections`, THEN THE daemon MUST refuse it before WAL setup and leave its files unchanged. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `an_old_development_store_is_rejected_without_updating_it` | implemented |
 | STORE-7 | THE store MUST NOT hand out an agent or message number twice, and a new store MUST start above the numbers the keeper holds. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | `framework/crates/daemon/src/store/mod.rs` `a_new_store_numbers_agents_above_the_keeper_s_and_records_none_of_them`, `message_numbers_and_new_names_survive_a_reopen` | implemented |
-| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/store/messages.rs`; `framework/crates/daemon/src/operations.rs` `remove` | `framework/crates/daemon/src/store/messages.rs` `a_message_and_its_number_are_written_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays` | implemented |
+| STORE-8 | WHEN a message is saved, THE store MUST assign its number in the same transaction; WHEN an agent is removed, THE store MUST remove its inbox with it. | `framework/crates/daemon/src/store/messages.rs`; `framework/crates/daemon/src/operations.rs` `remove` | `framework/crates/daemon/src/store/messages.rs` `a_local_shell_send_and_its_route_and_number_survive_together`, `an_agent_s_inbox_goes_with_its_record_and_what_it_sent_stays` | implemented |
 | STORE-9 | WHEN a published checkpoint is damaged, THE daemon MUST recover from the generation before it; IF a crash cut the last log record, THEN only that record MUST be lost. | `framework/crates/daemon/src/agent/screen/disk.rs`; `framework/crates/daemon/src/agent/screen/codec.rs` | `framework/crates/daemon/src/agent/screen/tests.rs` `a_damaged_published_checkpoint_falls_back_to_the_generation_before_it`, `a_crash_inside_the_last_record_drops_only_that_record`, `a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing` | implemented |
-| STORE-10 | WHEN a run is prepared, THE daemon MUST create a new private folder for it and remove the agent's earlier folders first. | `framework/crates/daemon/src/runs/preparation/folder.rs`; `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::prepare` | `framework/tests/tests/hooks.rs` `a_run_s_hooks_record_its_session_and_join_no_guest` | implemented |
+| STORE-10 | WHEN a run is prepared, THE daemon MUST create a new private folder for it and remove the agent's earlier folders first. | `framework/crates/daemon/src/runs/preparation/folder.rs`; `framework/crates/daemon/src/runs/preparation/mod.rs` `Preparation::prepare` | `framework/tests/tests/hooks.rs` `store_10_a_run_s_hooks_record_its_session_and_join_no_guest` | implemented |
 | STORE-11 | THE daemon and keeper MUST prune their log lines older than 30 days. | `framework/crates/base/src/log.rs` `KEPT_FOR`; `framework/crates/keeper/src/lib.rs` `prune_log_if_due`; `framework/crates/daemon/src/lifecycle/mod.rs` | `framework/crates/base/src/log.rs` `old_lines_go_with_the_lines_that_follow_them` | implemented |
-| STORE-12 | WHEN a message is 30 days old, an ended agent ended 30 days ago, or a Guest has not been heard from for 30 days, THE daemon MUST delete it with its files and inbox. | `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/operations.rs` `expire_agents`; `framework/crates/daemon/src/presence.rs` `restore_guests` | `framework/tests/tests/messages.rs` `messages_older_than_30_days_go_with_their_files_as_a_daemon_starts`; `framework/crates/daemon/src/store/guests.rs` `a_guest_s_record_is_kept_heard_from_and_deleted_with_its_inbox` | implemented |
-| STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
+| STORE-12 | WHEN a message is 30 days old, an ended agent ended 30 days ago, or a Guest has not been heard from for 30 days, THE daemon MUST delete it with its files and inbox. | `framework/crates/daemon/src/messages/mod.rs` `KEPT_FOR`; `framework/crates/daemon/src/operations.rs` `expire_agents`; `framework/crates/daemon/src/presence.rs` `restore_guests` | `framework/tests/tests/messages_restart.rs` `life_46_store_12_messages_older_than_30_days_go_with_their_files_as_a_daemon_starts`; `framework/crates/daemon/src/store/guests.rs` `a_guest_s_record_is_kept_heard_from_and_deleted_with_its_inbox` | implemented |
+| STORE-13 | WHILE the daemon runs, IT MUST sweep expired records every hour. | `framework/crates/daemon/src/lib.rs` `sweep_every_hour`, `SWEEP_INTERVAL` | `framework/tests/tests/mcp.rs` `life_46_store_13_a_starting_daemon_deletes_result_files_no_one_can_use` | implemented |
 | STORE-14 | WHEN Facade Framework creates a file or folder in the home, IT MUST make it readable by its user alone. | `framework/crates/base/src/platform/files.rs` `private_options`, `create_private_folder_all` | `framework/tests/tests/lifecycle.rs` `a_writable_home_is_used_as_it_is_and_a_lock_keeps_its_inode_when_made_private` | implemented |
 | STORE-15 | WHEN a stored format changes, THE change MUST have the owner's approval, a migration or refusal, and a reopen test with a store from a supported earlier build. | process: the compatibility review in [engineering](../../islands/engineering.md) | none | decided |
 | STORE-16 | WHEN the daemon writes a project entry, IT MUST first record the file's earlier bytes or absence, how many of its parent folders were made, and the bytes written. WHEN the file's last run ends, including while no daemon ran, THE daemon MUST restore the earlier state where the file still holds the written bytes or the same value for a whole JSON file. IF cleanup fails, THE daemon MUST keep the record and retry at startup. IF the retry fails and the record holds original bytes, THE daemon MUST attempt to publish a private recovery copy and give its location to the local Shell when it succeeds (DAPI-8, SHELL-7). THE daemon MUST delete the record and recovery copy after successful cleanup or when the file no longer needs cleanup. Each file MUST count all of its users independently when one run holds several entries. | `framework/crates/daemon/src/runs/preparation/entry.rs` `Entries::hold`, `recovered`, `unused`, `released`, `warn_failed_restore`, `Written::left` | `framework/crates/daemon/src/runs/preparation/entry.rs` `a_daemon_that_starts_again_puts_back_exactly_what_the_file_held`, `a_file_whose_runs_ended_while_no_daemon_ran_is_put_back_as_the_daemon_starts`, `a_kiro_entry_is_shared_and_retires_after_its_last_run`, `a_project_entry_record_with_only_the_old_folder_flag_still_restores`, `a_toml_file_the_cli_saved_again_loses_only_facade_s_table`; `framework/tests/tests/providers.rs` `project_configuration_is_kept_until_startup_can_restore_it`; `framework/crates/daemon/src/runs/preparation/entry.rs` `multiple_entries_stay_for_concurrent_runs_and_restore_after_recovery`, `multiple_unused_entries_restore_with_existing_recovery_records` | implemented |
@@ -244,7 +266,7 @@ STORE-4, STORE-5, STORE-15, LIFE-15)
   in `Store::open`, and add a fixture test that reopens an earlier store.
 - Screen files: `framework/crates/daemon/src/agent/screen/`. Run folders: `framework/crates/daemon/src/runs/`.
 - Run `cargo test -p facade-daemon --lib store` and
-  `cargo test -p facade-scenarios --test upgrade --test resume --test reliability`.
+  `cargo test -p facade-scenarios --test takeover --test resume --test reliability`.
 - Update this file's tables and the migrations table with the change.
 
 ### Pitfalls

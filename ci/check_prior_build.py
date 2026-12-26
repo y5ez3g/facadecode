@@ -28,15 +28,16 @@ SUCCESS_MARKER = 'Facade native prior build test '
 HOT_SELECTOR = 'a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover'
 HOT_SESSION = '065e033f-12fe-4bac-9870-dc4e3d4971af'
 HOT_CONTROLS = (
-    'the_daemon_refuses_a_takeover_by_an_equal_or_older_build',
-    'v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing',
+    'life_43_net_36_the_daemon_refuses_a_takeover_by_an_equal_or_older_build',
+    'dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing',
 )
 
 
 def harness_hashes(target):
     return {path: hash_file(ROOT / path) for path in (
         'ci/check_prior_build.py', 'ci/native_framework.py', 'ci/evidence.py',
-        f'framework/tests/tests/{target}.rs', 'framework/tests/src/bin/facade-fakecli.rs',
+        f'framework/tests/tests/{target}.rs', 'framework/tests/src/builds.rs',
+        'framework/tests/src/bin/facade-fakecli.rs',
     )}
 
 
@@ -197,7 +198,7 @@ def main():
     hot.add_argument('--higher-bin', required=True, type=lambda path: Path(path).resolve())
     hot.add_argument('--higher-manifest', required=True, type=Path)
     args = parser.parse_args()
-    target = 'upgrade'
+    target = 'takeover'
     if (sys.platform != 'linux' or os.uname().machine != 'x86_64'
             or not hasattr(os, 'pidfd_open') or not hasattr(signal, 'pidfd_send_signal')):
         parser.error('requires Linux x64 and pidfds')

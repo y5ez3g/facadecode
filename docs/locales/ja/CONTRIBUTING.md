@@ -45,6 +45,7 @@ Claude Code や Codex など、エージェント CLI そのものの問題は�
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # Windows の PowerShell では: scripts\test-all.ps1
 ```

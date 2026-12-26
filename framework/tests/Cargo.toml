@@ -13,7 +13,8 @@ path = "src/lib.rs"
 [dependencies]
 facade-base = { workspace = true, features = ["test-support"] }
 facade-screen.workspace = true
-facade-rules.workspace = true
+facade-kernel.workspace = true
+facade-drivers = { workspace = true, features = ["test-support"] }
 anyhow.workspace = true
 crossterm.workspace = true
 serde.workspace = true

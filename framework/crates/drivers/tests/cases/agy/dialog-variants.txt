@@ -1,0 +1,6 @@
+dim dots agy-1.5.23-windows-nocolor/sign-in
+dim dots agy-1.5.23-windows-palette/sign-in
+dim dots agy-1.5.6/sign-in
+plain dots agy-1.5.23-windows-nocolor/sign-in
+plain dots agy-1.5.23-windows-palette/sign-in
+plain dots agy-1.5.6/sign-in

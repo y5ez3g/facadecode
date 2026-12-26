@@ -127,11 +127,8 @@ impl Daemon {
         let info = handle.observed_exit()?;
         let creator = info.creator_ref()?;
         let agent = api::wire_ref(&info.reference());
-        let resumable = handle
-            .rule()
-            .and_then(|name| facade_rules::find(name).ok().flatten())
-            .zip(info.session.as_deref())
-            .is_some_and(|(rule, session)| rule.resume_args(session).is_some());
+        let resumable = info.session.is_some()
+            && crate::catalog::cli(handle.rule()).is_some_and(facade_kernel::session::resumes);
         let notice = wire::Notice::AgentEnded {
             agent,
             name: info.name,

@@ -1,0 +1,9 @@
+{
+	"recordings": {
+		"agent/devin-3000.17.16-macos-fast-enter.log": { "cols": 108, "rows": 57 },
+		"agent/devin-3000.17.16-macos-light-theme.log": { "cols": 108, "rows": 57 },
+		"agent/devin-m121.log": { "cols": 120, "rows": 30 },
+		"agent/devin-moved-probe.log": { "cols": 200, "rows": 50 },
+		"agent/devin-said.log": { "cols": 120, "rows": 30 }
+	}
+}

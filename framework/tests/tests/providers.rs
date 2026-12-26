@@ -707,9 +707,9 @@ fn starts_takes_messages_and_resumes_its_session(provider: &'static Provider) {
     if provider.native == Native::Kiro {
         let keys = std::fs::read(stand.keys_file()).unwrap();
         let paste = keys
-            .strip_prefix(b" \x7f\x1b[200~")
+            .strip_prefix("\x1b[200~📨\x1b[201~\x1b[200~".as_bytes())
             .and_then(|keys| keys.strip_suffix(b"\x1b[201~\r"))
-            .unwrap_or_else(|| panic!("expected Space, Backspace, paste, and Enter: {keys:?}"));
+            .unwrap_or_else(|| panic!("expected symbol, body and Enter: {keys:?}"));
         assert!(!paste.contains(&0x1b), "{keys:?}");
     }
     // The CLI saved the session with its first message.
@@ -943,19 +943,16 @@ fn each_cli_is_listed_under_its_name() {
         assert_eq!(rows.len(), 1, "{}: {clis}", provider.cli);
         assert_eq!(rows[0]["display_name"], provider.display_name);
     }
-    let names: Vec<&str> = PROVIDERS.iter().map(|provider| provider.cli).collect();
-    let listed: Vec<&str> = clis
+    let listed: Vec<_> = clis
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(|row| row["cli"].as_str())
-        .filter(|cli| *cli != "fake")
+        .map(|row| row["cli"].as_str().unwrap())
         .collect();
-    let earlier = ["claude", "codex", "agy", "muse", "opencode", "pi"];
     assert_eq!(
         listed,
-        [&earlier[..], &names[..], &["copilot"]].concat(),
-        "in this order"
+        facade_drivers::test_support::names(|_| true),
+        "every CLI in rule order"
     );
     // What a model reads of the CLIs it can start.
     home.start_named_fake("ada", &[]);
@@ -970,12 +967,22 @@ fn each_cli_is_listed_under_its_name() {
     let says = start["inputSchema"]["properties"]["cli"]["description"]
         .as_str()
         .unwrap();
-    let words: Vec<&str> = says
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+    // The published examples are a subset of the catalog, in display order.
+    let examples: Vec<_> = says
+        .strip_prefix("CLI name: ")
+        .unwrap()
+        .split_once(", or ")
+        .unwrap()
+        .0
+        .split(", ")
         .collect();
-    for cli in listed {
-        assert!(words.contains(&cli), "{cli}: {says}");
-    }
+    assert_eq!(
+        listed
+            .into_iter()
+            .filter(|id| examples.contains(id))
+            .collect::<Vec<_>>(),
+        examples
+    );
 }
 
 #[test]
@@ -1215,8 +1222,8 @@ fn grok_cannot_resume_a_session_without_a_prompt() {
     }
 }
 
-/// The trust question waits for the person's permission and takes `y`; the box takes nothing
-/// while Grok Build starts its session, then takes the person's first turn while Facade
+/// The trust question waits for the person's permission and takes `y`; Grok Build queues early
+/// input while starting its session, then takes the person's first turn while Facade
 /// Framework's server is still starting. A message waits behind the person's draft, and a tool
 /// approval card waits for permission.
 #[test]
@@ -1252,7 +1259,8 @@ fn grok_accepts_typing_before_its_tools_connect() {
         "{}",
         term.text()
     );
-    assert_ne!(input(), "usable", "{}", term.text());
+    // MSG-38. The trust prompt has closed. Starting is independent of the input.
+    assert_eq!(input(), "usable", "{}", term.text());
     assert!(
         term.wait_for(LOADED_TIMEOUT, |text| !text.contains("Starting session")
             && text.contains("Grok 4.7")),
@@ -1349,12 +1357,10 @@ fn messages_of_every_size_reach_grok() {
 /// recording gives the right margin shared by the real transcript and frame.
 #[test]
 fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
+    use facade_drivers::test_support::recorded;
     use unicode_width::UnicodeWidthStr;
 
-    let real: Value = facade_scenarios::serde_json::from_str(include_str!(
-        "../../crates/rules/tests/input/grok-wrapped-message.json"
-    ))
-    .unwrap();
+    let real = recorded::read_json(&recorded::case("grok", "input/grok-wrapped-message.json"));
     let real = &real[0];
     let upper = real["rows"][0]["cells"].as_str().unwrap();
     let margin = real["cols"].as_u64().unwrap() as usize - upper.width();
@@ -1416,8 +1422,8 @@ fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
             assert_eq!(sent["data"]["id"], format!("{id}@{machine}"), "{sent}");
             let draft = format!("📨 Message {id} from {sender} ({address})\n{body} ");
             expected_keys.push_str(&format!(
-                "\x1b[200~{}\x1b[201~\r",
-                draft.replace('\n', line_break)
+                "\x1b[200~📨\x1b[201~\x1b[200~{}\x1b[201~\r",
+                draft.strip_prefix('📨').unwrap().replace('\n', line_break)
             ));
             expected.push(draft);
             assert!(
@@ -1656,10 +1662,12 @@ fn a_session_an_older_oh_my_pi_saved_is_listed() {
     assert!(items[0].to_string().contains("旧会话"), "{items:?}");
 }
 
-/// The extension a run gives Oh My Pi, run with Node where there is one: what it reports on each
-/// event is what Facade Framework's screen reads, and a session without a file clears the report.
+/// START-33. When Node is available, run the extension that Facade Framework gives Oh My Pi. It
+/// records the session ID and file path and clears the report on a switch to a session without a
+/// file. Standard output must stay empty during the simulated turn because Oh My Pi alone reports
+/// state to the terminal.
 #[test]
-fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
+fn oh_my_pi_s_extension_reports_its_session_and_no_state() {
     let stand = Stand::new(&OMP, "extension");
     stand.start(None, None, (120, 30));
     let args = stand.arguments();
@@ -1688,47 +1696,28 @@ fn oh_my_pi_s_extension_reports_its_turns_and_its_session() {
             .output()
     };
     let Ok(output) = run(
-        "emit('session_start'); emit('agent_start'); emit('tool_approval_requested');
-         emit('tool_approval_resolved');
-         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop' }] });
-         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'error' }] });",
+        "emit('session_start'); emit('session_branch'); emit('agent_start');
+         emit('tool_approval_requested'); emit('tool_approval_resolved');
+         emit('agent_end', { messages: [{ role: 'assistant', stopReason: 'stop' }] });",
     ) else {
         eprintln!("node is not installed: the extension is not run");
         return;
     };
     assert!(output.status.success(), "{}", stderr(&output));
-    let states: Vec<_> = facade_screen::Screen::new(80, 24, 0)
-        .feed(&output.stdout)
-        .status
-        .into_iter()
-        .map(|event| match event {
-            facade_screen::StatusEvent::Report(report) => (report.state, report.kind),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    use facade_screen::{BlockKind, ReportedState::*};
-    assert_eq!(
-        states,
-        [
-            (Some(Idle), None),
-            (Some(Working), None),
-            (Some(Blocked), Some(BlockKind::Permission)),
-            (Some(Working), None),
-            (Some(Done), None),
-            (Some(Error), None),
-        ]
-    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(
         std::fs::read_to_string(&report).unwrap(),
         format!("{FIRST}\n{}\n", saved.display())
     );
     let output = run("emit('session_switch', {}, null);").unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "");
 }
 
-/// A draft that fills Oh My Pi's composer may have rows out of sight, which nothing shows, so
-/// Facade Framework does not know what it holds: a message waits, and goes in alone once the draft is gone.
+/// MSG-33, MSG-39. Even without a stored box, the typist waits while the person's pasted draft
+/// fills the composer. After the person clears the draft, the typist submits only the waiting
+/// message, exactly once.
 #[test]
 fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     // The default band shows 11 content rows at 80 by 24. Two smaller pastes stay visible.
@@ -1745,8 +1734,12 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     type_raw(&mut connect(&stand.home), "ada", &paste);
     assert!(wait_for_screen_text(&stand.home, "ada", "my line 11"));
     let input = stand.home.inspect_agent("ada")["input"].clone();
-    assert_eq!(input["state"], "unknown", "{input}");
-    stand.facade(&["send", "ada", "hello"], &[]);
+    assert_eq!(input["state"], "draft", "{input}");
+    let mut wire = connect(&stand.home);
+    let call = wire.send(
+        "call",
+        json!({ "op": "agent.send", "args": { "to": "ada", "text": "hello" } }),
+    );
     std::thread::sleep(secs(3));
     assert_eq!(stand.home.submitted_messages(), Vec::<String>::new());
     let screen = stand.home.screen("ada");
@@ -1756,10 +1749,18 @@ fn a_draft_that_fills_oh_my_pi_s_composer_is_never_typed_over() {
     );
     stand.facade(&["type", "ada", "--key", "Ctrl+C"], &[]);
     assert!(
-        wait_until(secs(30), || !stand.home.submitted_messages().is_empty()),
+        wait_until(secs(10), || !stand
+            .home
+            .screen("ada")
+            .contains("my line 11")),
         "{}",
         stand.home.screen("ada")
     );
+    let answer = wire
+        .wait_for_response(call, secs(45))
+        .expect("the send answers");
+    let delivery = &answer["result"]["message"]["delivery"];
+    assert_eq!(delivery["status"], "success", "{answer}");
     let taken = stand.home.submitted_messages();
     assert!(
         taken.len() == 1 && taken[0].ends_with("\nhello "),
@@ -1798,9 +1799,29 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
                 continue;
             }
             let stand = Stand::new(provider, size);
-            stand.start(None, None, (cols, rows));
+            if provider.native == Native::Grok {
+                // MSG-36, MSG-38. Exercise the queue before the session opens.
+                let mut env = stand.protocol_env();
+                env.insert("FAKECLI_GROK_START_MS", "1500".into());
+                env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
+                connect(&stand.home).call_ok(
+                    "agent.start",
+                    json!({
+                        "name": "ada", "cli": provider.cli, "folder": stand.place.project,
+                        "env": env, "size": {"cols": cols, "rows": rows},
+                    }),
+                );
+            } else {
+                stand.start(None, None, (cols, rows));
+            }
             stand.reads("ada", "tools_state", "available");
-            stand.home.run_facade(&["send", "ada", &text, "-w"]);
+            let outcome = stand.home.run_facade(&["send", "ada", &text, "-w"]);
+            if provider.native == Native::Grok {
+                assert!(outcome.status.success(), "{size}, {what}: {outcome:?}");
+                let keys = std::fs::read(stand.keys_file()).unwrap();
+                assert!(keys.ends_with(b"\x1b[201~\r"), "{size}, {what}: {keys:?}");
+                assert_eq!(keys.windows(6).filter(|w| *w == b"\x1b[200~").count(), 2);
+            }
             let received = wait_until(secs(10), || !stand.home.submitted_messages().is_empty());
             let taken = stand.home.submitted_messages();
             let whole = received && taken.len() == 1 && taken[0].ends_with(&format!("\n{text} "));
@@ -1811,6 +1832,51 @@ fn messages_of_every_size_arrive(provider: &'static Provider) {
         }
     }
     assert!(failed.is_empty(), "{}: {failed:#?}", provider.cli);
+}
+
+/// MSG-36, MSG-38. A fold or a clipped tail may be accepted into a local queue
+/// before the CLI opens its session. It drains each entry exactly once.
+#[test]
+fn grok_queues_a_fold_or_a_tail_until_its_session_opens() {
+    for (text, space) in [
+        ("one\ntwo\nthree".to_owned(), " "),
+        ("a long line ".repeat(85), ""),
+    ] {
+        let stand = Stand::new(&GROK, "early-enter");
+        let mut env = stand.protocol_env();
+        env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
+        env.insert("FAKECLI_REDRAW", "1".into());
+        // MSG-34. Keep the session closed until delivery succeeds so the test can check that
+        // Enter queues the message.
+        let opens = stand.home.folder().join("session-opens");
+        env.insert("FAKECLI_GROK_START_MS", "600000".into());
+        env.insert("FAKECLI_GROK_START_GATE", opens.display().to_string());
+        connect(&stand.home).call_ok(
+            "agent.start",
+            json!({
+                "name":"ada", "cli":"grok", "folder":stand.place.project,
+                "env":env, "size":{"cols":80,"rows":24},
+            }),
+        );
+        assert!(wait_for_screen_text(&stand.home, "ada", "Starting session"));
+        let sent = connect(&stand.home).call_ok("agent.send", json!({"to":"ada","text":text}));
+        assert_eq!(sent["message"]["delivery"]["status"], "success", "{sent}");
+        assert!(stand.home.submitted_messages().is_empty());
+        std::fs::write(&opens, "").unwrap();
+        assert!(wait_until(secs(10), || !stand
+            .home
+            .submitted_messages()
+            .is_empty()));
+        let messages = stand.home.submitted_messages();
+        assert_eq!(messages.len(), 1);
+        assert!(
+            messages[0].ends_with(&format!("\n{text}{space}")),
+            "{messages:?}"
+        );
+        let keys = std::fs::read(stand.keys_file()).unwrap();
+        assert!(keys.ends_with(b"\x1b[201~\r"), "{keys:?}");
+        assert_eq!(keys.windows(6).filter(|w| *w == b"\x1b[200~").count(), 2);
+    }
 }
 
 /// Devin reads the person's own configuration folder, where its commands find the person's other

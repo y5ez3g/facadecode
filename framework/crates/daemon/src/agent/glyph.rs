@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use facade_base::model::agent::ManagedAgentState;
-use facade_rules::StatusGlyph;
+use facade_kernel::catalog::Cli;
+use facade_kernel::reading;
 
 #[derive(PartialEq, Eq)]
 enum Appearance {
@@ -13,13 +14,18 @@ enum Appearance {
 }
 
 pub(super) struct Glyph {
-    rule: Option<&'static StatusGlyph>,
+    /// What the CLI's data says of its glyph.
+    rule: Option<&'static reading::Glyph>,
     appearance: Appearance,
     current_frame: usize,
 }
 
 impl Glyph {
-    pub(super) fn new(rule: Option<&'static StatusGlyph>) -> Self {
+    pub(super) fn new(cli: Option<&'static Cli>) -> Self {
+        Self::of(cli.and_then(reading::glyph))
+    }
+
+    fn of(rule: Option<&'static reading::Glyph>) -> Self {
         Self {
             rule,
             appearance: Appearance::Hidden,
@@ -29,7 +35,7 @@ impl Glyph {
 
     /// The resumed run uses the same rule and starts with no glyph.
     pub(super) fn restart(&mut self) {
-        *self = Self::new(self.rule);
+        *self = Self::of(self.rule);
     }
 
     /// Returns a glyph to set, or a clear, when what the state calls for changes.
@@ -80,8 +86,7 @@ mod tests {
     use ManagedAgentState::*;
 
     fn glyph() -> Glyph {
-        let rule = facade_rules::find("claude").unwrap().unwrap();
-        Glyph::new(rule.status_glyph.as_ref())
+        Glyph::new(crate::catalog::cli(Some("claude")))
     }
 
     #[test]

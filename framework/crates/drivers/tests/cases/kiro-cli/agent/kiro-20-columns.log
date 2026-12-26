@@ -1,0 +1,590 @@
+facade screen log
+output 25
+[2m⠋ Launching...[0m
+output 4
+[K
+output 7
+[2J[H
+output 8
+[?2004h
+output 11
+[?u[>4;1m
+output 6
+[?25l
+output 8
+[6n[5n
+output 8
+[?2004h
+output 8
+[?1004h
+output 7
+]11;?
+output 1024
+[?2026h[3J[2J[H[0m      [39m[1mWelcome to[0m
+[0m      [1m[22m[39m[38;2;193;154;255m[1mKiro CLI V3[22m[39m[0m
+[0m      [38;2;158;158;158mLearn more:[0m
+[0m      [38;2;158;158;158m[39m[38;2;193;154;255mhttps://kiro[0m
+[0m      [38;2;193;154;255m.dev/docs/cl[0m
+[0m      [38;2;193;154;255mi/v3/[39m[0m
+[0m       [0m
+[0m      [38;2;193;154;255mkiro-cli[0m
+[0m      [38;2;193;154;255m--v2[39m[0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m[38;2;193;154;255mKIRO[39m  [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m[
+output 1024
+0m
+[0m [38;2;38;38;38m──────────────────[0m
+[0m [39mTrust this[0m
+[0m workspace?[39m[0m
+[0m [38;2;38;38;38m──────────────────[0m
+[0m [39m/private/var/folde[0m
+[0m rs/xx/xxxxxxxxxxxx[0m
+[0m xxxxxxxxxxxxxxxxxx[0m
+[0m /T/fcround.xxxxxx/[0m
+[0m work[39m[0m
+[0m [0m
+[0m [39mThis folder can[0m
+[0m contain hooks,[0m
+[0m agents, MCP[0m
+[0m servers and[0m
+[0m workflows that run[0m
+[0m commands on your[0m
+[0m machine. Only[0m
+[0m trust folders you[0m
+[0m know.[39m[0m
+[0m [0m
+[0m [39mTrusting lets Kiro[0m
+[0m use this[0m
+[0m workspace's[0m
+[0m configuration.[0m
+[0m Kiro will be able[0m
+[0m to read, edit, and[0m
+[0m execute files[0m
+[0m here.[39m[0m
+[0m [0m
+[0m [38;2;255;0;255m[1m❯[22m[39m [38;2;255;0;255m[1mTrust,[0m
+[0m   [1;38;2;255;0;255mcontinue[22m[39m[0m
+[0m   [39mDon't trust,[0m
+[0m   exit[39
+output 724
+m[0m
+[0m [38;2;38;38;38m──────────────────[0m
+[0m [39mesc[39m [38;2;128;128;128mto exit[39m[38;2;128;128;128m · [39m[39m↑↓[39m[0m
+[0m [38;2;128;128;128mto navigate[39m[38;2;128;128;128m · [39m[39m↵[39m [38;2;128;128;128mto[0m
+[0m [38;2;128;128;128mselect[39m[0m
+[0m [0m
+[0m [38;2;128;128;128mRevoke later by[0m
+[0m [38;2;128;128;128mremoving[0m
+[0m [38;2;128;128;128mworkspaceTrusted[0m
+[0m [38;2;128;128;128mfrom[0m
+[0m [38;2;128;128;128m/Users/agent/.kiro[0m
+[0m [38;2;128;128;128m/workspace-roots/x[0m
+[0m [38;2;128;128;128mxxxxxxxxxxxxxxx/pe[0m
+[0m [38;2;128;128;128mrmissions.yaml[39m[0m[?2026l
+output 15
+[16A[4G[?25l
+output 10
+[4G[?25l
+output 10
+[4G[?25l
+output 8
+[?1004l
+output 8
+[?2004l
+output 8
+[17B
+
+output 6
+[?25h
+output 15
+[?2004l[>4;0m
+output 4
+[0m
+output 7
+[2J[H
+output 64
+[?1000h[?1002h[?1003h[?1006h[?1006l[?1003l[?1002l[?1000l
+output 8
+[?2004h
+output 11
+[?u[>4;1m
+output 6
+[?25l
+output 8
+[6n[5n
+output 16
+[?2004h[?1004h
+output 7
+]11;?
+output 1024
+[?2026h[3J[2J[H[0m      [39m[1mWelcome to[0m
+[0m      [1m[22m[39m[38;2;193;154;255m[1mKiro CLI V3[22m[39m[0m
+[0m      [38;2;158;158;158mLearn more:[0m
+[0m      [38;2;158;158;158m[39m[38;2;193;154;255mhttps://kiro[0m
+[0m      [38;2;193;154;255m.dev/docs/cl[0m
+[0m      [38;2;193;154;255mi/v3/[39m[0m
+[0m       [0m
+[0m      [38;2;193;154;255mkiro-cli[0m
+[0m      [38;2;193;154;255m--v2[39m[0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m[38;2;193;154;255mKIRO[39m  [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m      [0m
+[0m[
+output 1024
+0m
+[0m [38;2;38;38;38m──────────────────[0m
+[0m [33mWarning: Kiro is[0m
+[0m [33mrunning in trust[0m
+[0m [33mall tools mode[39m[0m
+[0m [38;2;38;38;38m──────────────────[0m
+[0m [0m
+[0m [39mIn this mode, Kiro[0m
+[0m will execute all[0m
+[0m tool calls —[0m
+[0m including shell[0m
+[0m commands, file[0m
+[0m operations, and[0m
+[0m MCP tools —[0m
+[0m without asking for[0m
+[0m your approval.[39m[0m
+[0m [0m
+[0m [39mThis mode is[0m
+[0m intended for[0m
+[0m sandboxed or[0m
+[0m disposable[0m
+[0m environments only.[0m
+[0m Do not use it on a[0m
+[0m machine with[0m
+[0m access to[0m
+[0m sensitive data or[0m
+[0m production[0m
+[0m systems.[39m[0m
+[0m [0m
+[0m [39mBy proceeding, you[0m
+[0m confirm that you[0m
+[0m understand the[0m
+[0m risks and accept[0m
+[0m responsibility for[0m
+[0m all actions taken[0m
+[0m d
+output 632
+uring this[0m
+[0m session.[39m[0m
+[0m [0m
+[0m [38;2;255;0;255m[1m❯[22m[39m [38;2;255;0;255m[1mNo, exit    [22m[39m[0m
+[0m   [39mYes, I[0m
+[0m   accept[39m[0m
+[0m   [39mYes, and[0m
+[0m   don't ask[0m
+[0m   again[39m[0m
+[0m [38;2;38;38;38m──────────────────[0m
+[0m  [39mesc[39m [38;2;128;128;128mto cancel[39m[38;2;128;128;128m ·[0m
+[0m  [38;2;128;128;128m[39m[39m↑↓[39m [38;2;128;128;128mto navigate[39m[38;2;128;128;128m ·[0m
+[0m  [38;2;128;128;128m[39m[39m↵[39m [38;2;128;128;128mto select[39m[0m[?2026l
+output 14
+[9A[4G[?25l
+output 10
+[4G[?25l
+output 10
+[4G[?25l
+output 31
+]7501;state=idle:app=kiro-cli
+output 10
+[4G[?25l
+output 4
+[4G
+output 6
+[?25l
+output 10
+[4G[?25l
+output 185
+[?2026h[2K[0m   No, exit    
+[2K[0m [38;2;255;0;255m[1m❯[22m[39m [38;2;255;0;255m[1mYes, I[0m
+[2K[0m   [1;38;2;255;0;255maccept[22m[39m[0m[?2026l[1A[4G[?25l
+output 1024
+[?2026h[21A[2K7[1B[J8[0m  [0m
+[0m  [0m
+[0m  [0m
+[0m  [0m
+[0m  [0m
+[0m[0m
+[0m[0m
+[0m[38;2;193;154;255m▸[39m [39m[1mWhat's[22m[39m[39m[1m [22m[39m[39m[1mnew[22m[39m[0m
+[0m  [38;2;128;128;128mctrl+o to expand[39m[0m
+[0m  [38;2;158;158;158mApprove[39m[38;2;158;158;158m [39m[38;2;158;158;158mfor[39m[38;2;158;158;158m [39m[38;2;158;158;158mme,[39m[0m
+[0m  [38;2;158;158;158mcloud[39m[38;2;158;158;158m [39m[38;2;158;158;158msessions,[39m[0m
+[0m  [38;2;158;158;158mmemory[39m[38;2;158;158;158m [39m[38;2;158;158;158mupdates,[39m[0m
+[0m  [38;2;158;158;158mlocal[39m[38;2;158;158;158m [39m[38;2;158;158;158msandbox[39m[38;2;158;158;158m [39m[38;2;158;158;158mand[39m[0m
+[0m  [38;2;158;158;158mspecs.[39m[0m
+[0m[0m
+[0m[38;2;38;38;38m────────────────────[39m[0m
+[0m [33mTrust All Tools[0m
+[0m [33mactive,[0m
+[0m [33mconfirmations are[0m
+[0m [33moff[
+output 672
+39m[38;2;128;128;128m · /quit to exit[39m[0m
+[0m[38;2;38;38;38m────────────────────[39m[0m
+[0m[38;2;95;215;255mfacade[39m [38;2;128;128;128m·[39m [39mauto[39m [38;2;128;128;128m·[39m [38;2;0;215;135m◔[39m [38;2;0;215;135m1%[39m[0m
+[0m[38;2;193;154;255m/private/var/folders[0m
+[0m[38;2;193;154;255m/xx/xxxxxxxxxxxxxxxx[0m
+[0m[38;2;193;154;255mxxxxxxxxxxxxxx/T/fcr[0m
+[0m[38;2;193;154;255mound.xxxxxx/work[39m[0m
+[0m[0m
+[0m[39m› [39m[7m [0m[38;2;158;158;158mask a question or[0m
+[0m   [38;2;158;158;158mdescribe a task ↵[39m[0m
+[0m[0m[?2026l[2A[3G[?25l
+output 10
+[3G[?25l
+output 10
+[3G[?25l
+output 10
+[3G[?25l
+output 89
+[?2026h[2K[0m[39m› h[39m[7m [0m
+[2K[0m[0m
+[2K[1A[?2026l[1A[4G[?25l
+output 10
+[4G[?25l
+output 42
+[?2026h[4G[0ma[0m[7m [0m[5G[?2026l
+output 50
+[?2026h[2K[0m[39m› ha[39m[7m [0m[?2026l
+output 10
+[5G[?25l
+output 42
+[?2026h[5G[0ml[0m[7m [0m[6G[?2026l
+output 51
+[?2026h[2K[0m[39m› hal[39m[7m [0m[?2026l
+output 10
+[6G[?25l
+output 42
+[?2026h[6G[0mf[0m[7m [0m[7G[?2026l
+output 62
+[?2026h[2K[0m[39m› half[39m[7m [0m[?2026l[7G[?25l
+output 42
+[?2026h[7G[0m [0m[7m [0m[8G[?2026l
+output 63
+[?2026h[2K[0m[39m› half [39m[7m [0m[?2026l[8G[?25l
+output 42
+[?2026h[8G[0ml[0m[7m [0m[9G[?2026l
+output 64
+[?2026h[2K[0m[39m› half l[39m[7m [0m[?2026l[9G[?25l
+output 43
+[?2026h[9G[0mi[0m[7m [0m[10G[?2026l
+output 66
+[?2026h[2K[0m[39m› half li[39m[7m [0m[?2026l[10G[?25l
+output 44
+[?2026h[10G[0mn[0m[7m [0m[11G[?2026l
+output 61
+[?2026h[2K[0m[39m› half lin[39m[7m [0m[?2026l[11G
+output 6
+[?25l
+output 44
+[?2026h[11G[0me[0m[7m [0m[12G[?2026l
+output 62
+[?2026h[2K[0m[39m› half line[39m[7m [0m[?2026l[12G
+output 6
+[?25l
+output 44
+[?2026h[12G[0m [0m[7m [0m[13G[?2026l
+output 69
+[?2026h[2K[0m[39m› half line [39m[7m [0m[?2026l[13G[?25l
+output 44
+[?2026h[13G[0mI[0m[7m [0m[14G[?2026l
+output 70
+[?2026h[2K[0m[39m› half line I[39m[7m [0m[?2026l[14G[?25l
+output 44
+[?2026h[14G[0m [0m[7m [0m[15G[?2026l
+output 71
+[?2026h[2K[0m[39m› half line I [39m[7m [0m[?2026l[15G[?25l
+output 44
+[?2026h[15G[0ma[0m[7m [0m[16G[?2026l
+output 72
+[?2026h[2K[0m[39m› half line I a[39m[7m [0m[?2026l[16G[?25l
+output 44
+[?2026h[16G[0mm[0m[7m [0m[17G[?2026l
+output 73
+[?2026h[2K[0m[39m› half line I am[39m[7m [0m[?2026l[17G[?25l
+output 44
+[?2026h[17G[0m [0m[7m [0m[18G[?2026l
+output 74
+[?2026h[2K[0m[39m› half line I am [39m[7m [0m[?2026l[18G[?25l
+output 44
+[?2026h[18G[0ms[0m[7m [0m[19G[?2026l
+output 75
+[?2026h[2K[0m[39m› half line I am s[39m[7m [0m[?2026l[19G[?25l
+output 76
+[?2026h[2K[0m[39m› half line I am st[39m[7m [0m[?2026l[20G[?25l
+output 108
+[?2026h[2K[0m[39m› half line I am 
+[2K[0m  sti[39m[7m [0m
+[2K[0m[0m[?2026l[1A[6G[?25l
+output 10
+[6G[?25l
+output 42
+[?2026h[6G[0ml[0m[7m [0m[7G[?2026l
+output 49
+[?2026h[2K[0m  stil[39m[7m [0m[?2026l[7G
+output 6
+[?25l
+output 42
+[?2026h[7G[0ml[0m[7m [0m[8G[?2026l
+output 46
+[?2026h[2K[0m  still[39m[7m [0m[?2026l
+output 10
+[8G[?25l
+output 42
+[?2026h[8G[0m [0m[7m [0m[9G[?2026l
+output 47
+[?2026h[2K[0m  still [39m[7m [0m[?2026l
+output 10
+[9G[?25l
+output 43
+[?2026h[9G[0mt[0m[7m [0m[10G[?2026l
+output 59
+[?2026h[2K[0m  still t[39m[7m [0m[?2026l[10G[?25l
+output 44
+[?2026h[10G[0my[0m[7m [0m[11G[?2026l
+output 60
+[?2026h[2K[0m  still ty[39m[7m [0m[?2026l[11G[?25l
+output 44
+[?2026h[11G[0mp[0m[7m [0m[12G[?2026l
+output 55
+[?2026h[2K[0m  still typ[39m[7m [0m[?2026l[12G
+output 6
+[?25l
+output 44
+[?2026h[12G[0mi[0m[7m [0m[13G[?2026l
+output 56
+[?2026h[2K[0m  still typi[39m[7m [0m[?2026l[13G
+output 6
+[?25l
+output 44
+[?2026h[13G[0mn[0m[7m [0m[14G[?2026l
+output 63
+[?2026h[2K[0m  still typin[39m[7m [0m[?2026l[14G[?25l
+output 44
+[?2026h[14G[0mg[0m[7m [0m[15G[?2026l
+output 64
+[?2026h[2K[0m  still typing[39m[7m [0m[?2026l[15G[?25l
+output 11
+[15G[?25l
+output 73
+[?2026h[2K[0m  still typing📨[17G[39m[7m [0m[?2026l[17G[?25l
+output 11
+[17G[?25l
+output 64
+[?2026h[2K[0m  still typing[39m[7m [0m[?2026l[15G[?25l
+output 11
+[15G[?25l
+output 63
+[?2026h[2K[0m  still typin[39m[7m [0m[?2026l[14G[?25l
+output 11
+[14G[?25l
+output 62
+[?2026h[2K[0m  still typi[39m[7m [0m[?2026l[13G[?25l
+output 11
+[13G[?25l
+output 61
+[?2026h[2K[0m  still typ[39m[7m [0m[?2026l[12G[?25l
+output 11
+[12G[?25l
+output 54
+[?2026h[2K[0m  still ty[39m[7m [0m[?2026l[11G
+output 6
+[?25l
+output 11
+[11G[?25l
+output 59
+[?2026h[2K[0m  still t[39m[7m [0m[?2026l[10G[?25l
+output 11
+[10G[?25l
+output 57
+[?2026h[2K[0m  still [39m[7m [0m[?2026l[9G[?25l
+output 10
+[9G[?25l
+output 56
+[?2026h[2K[0m  still[39m[7m [0m[?2026l[8G[?25l
+output 10
+[8G[?25l
+output 55
+[?2026h[2K[0m  stil[39m[7m [0m[?2026l[7G[?25l
+output 10
+[7G[?25l
+output 54
+[?2026h[2K[0m  sti[39m[7m [0m[?2026l[6G[?25l
+output 10
+[6G[?25l
+output 110
+[?2026h[1A[2K[0m[39m› half line I am st[39m[7m [0m
+[2K[0m[0m
+[2K[1A[?2026l[1A[20G[?25l
+output 11
+[20G[?25l
+output 11
+[20G[?25l
+output 75
+[?2026h[2K[0m[39m› half line I am s[39m[7m [0m[?2026l[19G[?25l
+output 11
+[19G[?25l
+output 74
+[?2026h[2K[0m[39m› half line I am [39m[7m [0m[?2026l[18G[?25l
+output 11
+[18G[?25l
+output 67
+[?2026h[2K[0m[39m› half line I am[39m[7m [0m[?2026l[17G
+output 6
+[?25l
+output 11
+[17G[?25l
+output 72
+[?2026h[2K[0m[39m› half line I a[39m[7m [0m[?2026l[16G[?25l
+output 11
+[16G[?25l
+output 60
+[?2026h[2K[0m[39m› half line I [39m[7m [0m[?2026l
+output 11
+[15G[?25l
+output 11
+[15G[?25l
+output 70
+[?2026h[2K[0m[39m› half line I[39m[7m [0m[?2026l[14G[?25l
+output 11
+[14G[?25l
+output 69
+[?2026h[2K[0m[39m› half line [39m[7m [0m[?2026l[13G[?25l
+output 11
+[13G[?25l
+output 62
+[?2026h[2K[0m[39m› half line[39m[7m [0m[?2026l[12G
+output 6
+[?25l
+output 11
+[12G[?25l
+output 56
+[?2026h[2K[0m[39m› half lin[39m[7m [0m[?2026l
+output 11
+[11G[?25l
+output 11
+[11G[?25l
+output 66
+[?2026h[2K[0m[39m› half li[39m[7m [0m[?2026l[10G[?25l
+output 11
+[10G[?25l
+output 64
+[?2026h[2K[0m[39m› half l[39m[7m [0m[?2026l[9G[?25l
+output 10
+[9G[?25l
+output 57
+[?2026h[2K[0m[39m› half [39m[7m [0m[?2026l[8G
+output 6
+[?25l
+output 10
+[8G[?25l
+output 56
+[?2026h[2K[0m[39m› half[39m[7m [0m[?2026l[7G
+output 6
+[?25l
+output 10
+[7G[?25l
+output 61
+[?2026h[2K[0m[39m› hal[39m[7m [0m[?2026l[6G[?25l
+output 10
+[6G[?25l
+output 54
+[?2026h[2K[0m[39m› ha[39m[7m [0m[?2026l[5G
+output 6
+[?25l
+output 10
+[5G[?25l
+output 59
+[?2026h[2K[0m[39m› h[39m[7m [0m[?2026l[4G[?25l
+output 10
+[4G[?25l
+output 172
+[?2026h[2K[0m[39m› [39m[7m [0m[38;2;158;158;158mask a question or[0m
+[2K[0m   [38;2;158;158;158mdescribe a task ↵[39m[0m
+[2K[0m[0m[?2026l[2A[3G
+output 6
+[?25l
+output 10
+[3G[?25l
+output 10
+[3G[?25l
+output 10
+[3G[?25l
+output 96
+[?2026h[2K[0m[39m› 📨[5G[39m[7m [0m
+[2K[0m[0m
+[2K[1A[?2026l[1A[5G[?25l
+output 10
+[5G[?25l
+output 10
+[5G[?25l
+output 178
+[?2026h[2K[0m[39m› [39m[7m [0m[38;2;158;158;158mask a question or[0m
+[2K[0m   [38;2;158;158;158mdescribe a task ↵[39m[0m
+[2K[0m[0m[?2026l[2A[3G[?25l
+output 10
+[3G[?25l

@@ -1,0 +1,10 @@
+dim dots codex-0.167.0/approval
+dim dots codex-0.172.0-linux-colors-120/menu
+dim dots codex-0.172.0-linux-colors-80/menu
+dim dots codex-0.172.0-linux-nocolor-120/menu
+dim dots codex-0.172.0-linux-nocolor-80/menu
+plain dots codex-0.167.0/approval
+plain dots codex-0.172.0-linux-colors-120/menu
+plain dots codex-0.172.0-linux-colors-80/menu
+plain dots codex-0.172.0-linux-nocolor-120/menu
+plain dots codex-0.172.0-linux-nocolor-80/menu

@@ -1,0 +1,3 @@
+a rule fewer copilot-1.0.116/login-above-wrapped-context
+a rule fewer copilot-1.0.120-windows-nocolor/sign-in-notice
+a rule fewer copilot-1.0.120-windows-palette/sign-in-notice

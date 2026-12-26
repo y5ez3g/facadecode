@@ -1,0 +1,2 @@
+a notice printed above kiro-cli-3.8.1-linux-colors-120/question-login
+a notice printed above kiro-cli-3.8.1-linux-nocolor-120/question-login

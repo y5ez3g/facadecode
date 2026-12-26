@@ -68,10 +68,9 @@ impl Messages {
         self.deliveries.settle(numbers, outcome, true);
     }
 
-    /// Ends delivery `number` where nobody else has by `deadline` and a grace: as `timeout` where
-    /// its paste had not begun, and otherwise, one more grace on, as unconfirmed. A deadline its
-    /// typist moved on while the draft grew counts instead (MSG-55). Returns once it ended or its
-    /// inbox went.
+    /// If delivery is still open one grace period after `deadline`, time out an unstarted
+    /// paste. Give a started paste one more grace period before reporting it unconfirmed.
+    /// Use the later deadline set at paste start when one exists (MSG-55).
     pub(crate) async fn settle_by_deadline(
         &self,
         number: u64,
@@ -120,7 +119,7 @@ async fn ended_by(settled: &mut watch::Receiver<Option<Settled>>, until: Instant
 }
 
 impl Deliveries {
-    /// The deadline delivery `number`'s typist moved on past `deadline` while its draft grew.
+    /// The deadline set at paste start, if later than `deadline` (MSG-55).
     fn moved_past(&self, number: u64, deadline: Instant) -> Option<Instant> {
         let open = self.lock();
         let later = open.agents.get(&number)?.moved_deadline?;

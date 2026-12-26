@@ -70,6 +70,20 @@ async function filterAuto(): Promise<void> {
 
 
 
+/**
+ * What the agent's CLI reads after a paste that Facade Framework types: on Windows, the key its rule presses to end the CLI's paste
+ * burst, as the console turns that key into terminal input for a CLI that reads bytes (MSG-33).
+ */
+function burstEnd(): string {
+	if (process.platform !== 'win32') { return ''; }
+	const file = path.join(__dirname, '..', '..', '..', '..', '..', '..', 'framework', 'crates', 'drivers', 'src', CLI, `${CLI}.json`);
+	const rule = JSON.parse(fs.readFileSync(file, 'utf8')) as { typing?: { windows?: { after_paste?: string } } };
+	const key = rule.typing?.windows?.after_paste;
+	if (key === undefined) { return ''; }
+	assert.strictEqual(key, 'right', `the terminal input of the burst end key ${key}`);
+	return '\x1b[C';
+}
+
 interface Answer {
 	readonly result?: { readonly isError?: boolean; readonly structuredContent?: any; readonly serverInfo?: { name: string }; readonly instructions?: string; readonly tools?: { name: string }[]; readonly content?: { text: string }[] };
 }
@@ -441,6 +455,22 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			const recipient = await personAgent();
 			agents.push(recipient);
 			assertTools(recipient.alias);
+			const inbox = async (args = {}): Promise<InboxMessage[]> => {
+				const result = (await script(recipient.alias, [{ tool: 'read_messages', arguments: args }])).content('read_messages');
+				assert.strictEqual(result?.status, 'success', JSON.stringify(result));
+				return result.data.messages;
+			};
+			// With no box stored, a message writes its symbol once to find the box and takes it back from beside text; a box stored by
+			// a delivery holds a message without a byte while it shows text. A first message stores the box (MSG-29, MSG-33, MSG-35)
+			const first = 'Before the draft';
+			const stored = (await script(sender.alias, [
+				{ tool: 'send_message', arguments: { to: recipient.address, text: first } },
+			])).content('send_message');
+			await expectSent(stored, recipient.alias, recipient.address);
+			await expectSubmitted(recipient.alias, first);
+			await until('the first message to be recorded as delivered', async () =>
+				(await inbox({ last: 10 })).some(message => message.text === first) || undefined);
+			const taken = received(recipient.alias);
 			const draft = 'Held Facade Framework MCP draft';
 			const pasted = await script(sender.alias, [
 				{ tool: 'type_text', arguments: { agent: recipient.address, text: draft, enter: false } },
@@ -451,7 +481,7 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			const rawBytes = () => fs.readFileSync(`${RECORD}.bytes.${recipient.alias}`);
 			const before = rawBytes();
 			assert.ok(before.includes(draft), 'the recipient CLI received the controlled draft');
-			assert.deepStrictEqual(received(recipient.alias), [], 'the draft has never been submitted');
+			assert.deepStrictEqual(received(recipient.alias), taken, 'the draft has never been submitted');
 
 			const text = 'Take this message from the inbox before clearing the draft';
 			const call = (await script(sender.alias, [
@@ -466,15 +496,10 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			assert.strictEqual(receipt.data.delivery, 'waiting_in_inbox', JSON.stringify(receipt));
 			assert.match(receipt.data.id, /^m\d+@\S+$/u);
 			const id = receipt.data.id.split('@')[0];
-			const inbox = async (args = {}): Promise<InboxMessage[]> => {
-				const result = (await script(recipient.alias, [{ tool: 'read_messages', arguments: args }])).content('read_messages');
-				assert.strictEqual(result?.status, 'success', JSON.stringify(result));
-				return result.data.messages;
-			};
 			assert.deepStrictEqual((await inbox()).map(message => [message.id, message.from, message.text]), [[id, sender.address, text]]);
 			assert.deepStrictEqual(await inbox(), [], 'the accepted message was read once');
 			assert.deepStrictEqual(rawBytes(), before, 'no bytes reached the recipient during cancellation or the read');
-			assert.deepStrictEqual(received(recipient.alias), [], 'nothing was submitted over the held draft');
+			assert.deepStrictEqual(received(recipient.alias), taken, 'nothing was submitted over the held draft');
 			assert.strictEqual((await inspect()).state, 'draft');
 
 			const cleared = await script(sender.alias, [
@@ -491,12 +516,16 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 				{ tool: 'send_message', arguments: { to: recipient.address, text: followUp } },
 			])).content('send_message');
 			await expectSent(delivered, recipient.alias, recipient.address);
+			// The box shows no text again, so the next message goes in when 2.5 seconds have passed since the clear key (MSG-29, MSG-33, MSG-39)
 			await expectSubmitted(recipient.alias, followUp);
-			assert.strictEqual(received(recipient.alias).length, 1);
+			assert.strictEqual(received(recipient.alias).length, taken.length + 1);
+			// The CLI has the message at Enter; a frame read after Enter that shows the box without it confirms the delivery (MSG-35)
+			await until('the follow-up to be recorded as delivered', async () =>
+				(await inbox({ last: 10 })).some(message => message.text === followUp) || undefined);
 			assert.ok(!rawBytes().includes(text), 'clearing the draft did not paste the message already read');
-			assert.deepStrictEqual((await inbox({ last: 10 })).map(message => message.text), [text, followUp]);
+			assert.deepStrictEqual((await inbox({ last: 10 })).map(message => message.text), [first, text, followUp]);
 			console.log('Facade Framework MCP late cancellation ' + JSON.stringify({ relay, requestId, id,
-				recipient: recipient.address, firstMessagePastes: 0, inboxReads: 1, followUpSubmissions: 1 }));
+				recipient: recipient.address, cancelledMessagePastes: 0, inboxReads: 1, followUpSubmissions: 1 }));
 		} finally {
 			for (const { card } of agents.reverse()) {
 				await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
@@ -519,12 +548,30 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		const target = started.data.id as string;
 
 		const greeting = 'Hello from your creator.\nTwo lines, one message.';
-		const forbidden = 'Second message.';
 		const sent = (await script(alias, [
 			{ tool: 'send_message', arguments: { to: '$child', text: greeting } },
 		])).content('send_message');
 		await expectSent(sent, childAlias, target);
 		await expectSubmitted(childAlias, greeting);
+		const rawBytes = () => fs.readFileSync(`${RECORD}.bytes.${childAlias}`);
+
+		/** How a message to the listener ended: 'delivered', or the failure notice its sender got. */
+		const settled = async (id: string, text: string): Promise<string> => {
+			const heading = `Message ${id} to ${target} failed.`;
+			return await until(`${text} to settle`, async () => {
+				const mine = (await script(alias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
+				const failed = (mine?.data.messages as InboxMessage[]).find(message => message.from === 'facade' && message.text.startsWith(heading));
+				if (failed) { return failed.text; }
+				const theirs = (await script(childAlias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
+				return (theirs?.data.messages as InboxMessage[]).some(message => message.text === text) ? 'delivered' : undefined;
+			});
+		};
+		// The first message finds the box by its symbol, and a frame that shows the box without it confirms it (MSG-33, MSG-35)
+		assert.strictEqual(await settled(sent.data.id, greeting), 'delivered');
+
+		// Text in the box holds a message: nothing is typed into it or erased, the text stays, and at the deadline the sender hears of the
+		// draft and the message is withdrawn (MSG-29, MSG-54)
+		const empty = rawBytes();
 		const drafted = await script(alias, [
 			{ tool: 'read_screen', arguments: { agent: '$child' }, until: 'Two lines, one message.' },
 			{ tool: 'type_text', arguments: { agent: '$child', text: 'half-written' } },
@@ -534,14 +581,11 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.strictEqual(drafted.content('type_text')?.status, 'success');
 		const inspectInput = async () => (await frameworkCall(process.env.FACADE_HOME!, 'agent.inspect', { target })).input;
 		await until('Framework to recognize the listener’s draft', async () => (await inspectInput()).state === 'draft' || undefined, 10_000);
-		const rawBytes = () => fs.readFileSync(`${RECORD}.bytes.${childAlias}`);
 		const before = rawBytes();
-		assert.ok(before.includes('half-written'), 'the listener received the controlled draft');
+		assert.deepStrictEqual(before, Buffer.concat([empty, Buffer.from(`\x1b[200~half-written\x1b[201~${burstEnd()}`)]), 'the listener received only the controlled draft');
 		const submitted = received(childAlias);
-		assert.ok(submitted.every(text => !text.includes('half-written')), 'the held draft has never been submitted');
-
 		const sending = await script(alias, [
-			{ tool: 'send_message', arguments: { to: '$child', text: forbidden } },
+			{ tool: 'send_message', arguments: { to: '$child', text: 'Blocked message.' } },
 			{ tool: 'send_message', arguments: { to: '#human', text: 'Please look at this.' } },
 		]);
 		const held = sending.content('send_message');
@@ -553,9 +597,12 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		const notice = await failedDelivery(alias, target, held.data.id);
 		// The deadline can win before the typist reports the blocking state (MSG-19).
 		assert.match(notice, /Facade Framework does not overwrite drafts|the delivery deadline passed before/);
-		assert.ok(notice.includes('Facade Framework withdrew the message.'), notice);
+		assert.ok(notice.includes('No message text was entered. The submission key was not pressed. Facade Framework withdrew the message.'), notice);
 		assert.deepStrictEqual(rawBytes(), before, 'no terminal bytes reached the listener during the blocked send');
-		assert.strictEqual((await inspectInput()).state, 'draft', 'Facade Framework still sees the original draft');
+		assert.deepStrictEqual(received(childAlias), submitted, 'neither the text nor the message was submitted');
+		const kept = await script(alias, [{ tool: 'read_screen', arguments: { agent: '$child' } }]);
+		assert.ok(kept.content('read_screen')?.data.text.includes('half-written'), 'the text stays in the box');
+		assert.strictEqual((await inspectInput()).state, 'draft', 'Facade Framework still sees the text');
 
 		const cleared = await script(alias, [
 			{ tool: 'press_keys', arguments: { agent: '$child', keys: ['Ctrl+U'] } },
@@ -564,9 +611,22 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 		assert.strictEqual(cleared.content('press_keys')?.status, 'success');
 		const screenAfterClear = cleared.content('read_screen');
 		assert.strictEqual(screenAfterClear?.status, 'success', JSON.stringify(screenAfterClear));
-		assert.ok(!screenAfterClear.data.text.includes('half-written'), 'the draft cleared');
+		assert.ok(!screenAfterClear.data.text.includes('half-written'), 'the text cleared');
 
-		const afterClear = Buffer.concat([before, Buffer.from([0x15])]);
+		// Once the box shows no text, the next message goes in when 2.5 seconds have passed since the last key, and a frame read after Enter
+		// that shows the box without it confirms the delivery (MSG-29, MSG-33, MSG-35)
+		const between = 'Message after the draft.';
+		const afterDraft = (await script(alias, [{ tool: 'send_message', arguments: { to: '$child', text: between } }])).content('send_message');
+		await expectSent(afterDraft, childAlias, target);
+		await expectSubmitted(childAlias, between);
+		assert.strictEqual(await settled(afterDraft.data.id, between), 'delivered');
+		const alone = received(childAlias);
+		assert.strictEqual(alone.length, submitted.length + 1);
+
+		// On a screen without the stored box, the message writes its first symbol once to find the box. One that never shows is not written
+		// again or taken back, and the message fails as partly written, without Enter (MSG-33, MSG-34, MSG-37)
+		const symbol = Buffer.from('\x1b[200~📨\x1b[201~');
+		const afterSymbol = Buffer.concat([rawBytes(), symbol]);
 		const quirks = `${RECORD}.quirks.${childAlias}`;
 		fs.writeFileSync(quirks, JSON.stringify({ garble: true }));
 		try {
@@ -575,26 +635,27 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 				{ tool: 'send_message', arguments: { to: '$child', text: 'Third message.' } },
 			])).content('send_message');
 			await expectSent(third, childAlias, target);
-			const unknown = await failedDelivery(alias, target, third.data.id);
-			assert.match(unknown, /input could not be confirmed as empty before the deadline/);
-			assert.ok(unknown.includes('Facade Framework withdrew the message.'), unknown);
+			const unplaced = await failedDelivery(alias, target, third.data.id);
+			assert.ok(unplaced.includes('was not confirmed before the deadline'), unplaced);
+			assert.ok(unplaced.includes('Only part of the message was entered. The submission key was not pressed. Check the recipient\'s terminal before resending.'), unplaced);
 		} finally {
 			fs.rmSync(quirks, { force: true });
 		}
-		assert.deepStrictEqual(rawBytes(), afterClear, 'only Ctrl+U reached the listener after the failed sends');
-		assert.deepStrictEqual(received(childAlias), submitted, 'the withdrawn messages and the draft were never submitted');
+		assert.deepStrictEqual(rawBytes(), afterSymbol, 'only one first symbol reached the listener on the unknown screen');
+		assert.deepStrictEqual(received(childAlias), alone, 'the third message was never submitted');
 		const inbox = (await script(childAlias, [{ tool: 'read_messages', arguments: { last: 10 } }])).content('read_messages');
 		assert.strictEqual(inbox?.status, 'success', JSON.stringify(inbox));
 		const texts = (inbox.data.messages as InboxMessage[]).map(message => message.text);
-		assert.ok(texts.includes(greeting), 'the listener’s history contains the delivered message');
-		assert.ok(!texts.includes(forbidden) && !texts.includes('Third message.'), 'withdrawn messages are absent from the listener’s history');
-		console.log(`      Framework ${CLI} draft and unknown input: linked failure notices, zero bytes while blocked, only Ctrl+U afterward, no submission or inbox entry`);
+		assert.ok(texts.includes(greeting) && texts.includes(between), 'the listener’s history contains the delivered messages');
+		assert.ok(!texts.includes('Blocked message.'), 'the withdrawn message is absent from the listener’s history');
+		assert.ok(!texts.includes('Third message.'), 'a message that was not delivered is absent from the listener’s history');
+		console.log(`      Framework ${CLI} draft and unknown input: linked failure notices, zero bytes behind text in the box, which stays, only the first symbol on an unknown screen`);
 		const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }]);
 		assert.strictEqual(stopped.content('stop_agent')?.status, 'success');
 		await vscode.commands.executeCommand('facade.stopAgent', { run_id: card.runId });
 	});
 
-	test('a slow submission is pasted once and a missed Enter follows the implementation\'s delivery rule', async function () {
+	test('a slow submission is pasted once and a missed Enter is reported, never repeated (MSG-35, MSG-37)', async function () {
 		this.timeout(120_000);
 		const { card, alias } = await personAgent();
 		observeAcceptanceImplementation(this, card);
@@ -614,20 +675,31 @@ const EIGHT = [ 'start_agent', 'list_agents', 'stop_agent', 'send_message', 'rea
 			try {
 				const sent = (await script(alias, [{ tool: 'send_message', arguments: { to: '$child', text } }])).content('send_message');
 				await expectSent(sent, childAlias, started.data.id);
-				await expectSubmitted(childAlias, text);
+				const missed = 'swallow' in quirk;
+				if (missed) {
+					const notice = await failedDelivery(alias, started.data.id, sent.data.id);
+					assert.ok(notice.includes('The full message was entered. The submission key was pressed.'), notice);
+					assert.match(notice, /could not confirm that the message was submitted/);
+				} else {
+					await expectSubmitted(childAlias, text);
+				}
 				const writes = input().slice(before);
 				assert.strictEqual(writes.split(text).length - 1, 1, 'the message was pasted once');
-				if ('swallow' in quirk) {
-					const afterText = writes.slice(writes.indexOf(text) + text.length);
-					assert.strictEqual((afterText.match(/[\r\n]/gu) ?? []).length, 2, 'the same paste got the first Enter and one retry');
+				const afterText = writes.slice(writes.indexOf(text) + text.length);
+				assert.strictEqual((afterText.match(/[\r\n]/gu) ?? []).length, 1, 'the paste got one Enter and no retry');
+				if (missed) {
+					const screen = (await script(alias, [{ tool: 'read_screen', arguments: { agent: '$child' } }])).content('read_screen');
+					// read_screen escapes the bracket that opens the paste's placeholder
+					assert.match(String(screen?.data.text), /📨\\?\[paste/iu, `the message stays in the input: ${JSON.stringify(screen)}`);
 					assert.strictEqual(JSON.parse(fs.readFileSync(quirks, 'utf8')).swallow, 0, 'the CLI saw and ignored the written Enter');
 				}
 			} finally {
 				fs.rmSync(quirks, { force: true });
 			}
 		}
-		for (const [, text] of deliveries) {
-			assert.strictEqual(received(childAlias).filter(each => each.includes(text)).length, 1, 'each message was submitted once');
+		for (const [quirk, text] of deliveries) {
+			const times = 'swallow' in quirk ? 0 : 1;
+			assert.strictEqual(received(childAlias).filter(each => each.includes(text)).length, times, `${text} was submitted ${times} times`);
 		}
 		{
 			const stopped = await script(alias, [{ tool: 'stop_agent', arguments: { agent: '$child' } }]);
