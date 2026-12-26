@@ -6,7 +6,7 @@ that supports MCP.
 
 Facade Framework provides Shell and the MCP entry point. Install its `facade` and `facade-mcp`
 commands using the [standalone Shell installation](framework/spec/network.md).
-[Facade Extension](../extension/GUIDE.md#install-for-your-workspace-host) connects VS Code 1.105 or later to
+[Facade Extension](../extension/vscode/GUIDE.md#install-for-your-workspace-host) connects VS Code 1.105 or later to
 Facade Framework on the workspace host. To share an agent, point Shell and the editor at the same Facade home
 on the execution host. Install and sign in to your coding CLI on the machine where it will run.
 

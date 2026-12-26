@@ -49,9 +49,9 @@ temporary Facade home as [framework/README.md](framework/README.md#try-it-in-a-t
 agent's terminal, first run `unset FACADE_AGENT`, or `Remove-Item Env:FACADE_AGENT` in PowerShell; otherwise `facade`
 acts for that agent.
 
-### Facade Extension, in `extension/`
+### Facade Extension, in `extension/vscode/`
 
-Use Node 24, as `.nvmrc` says.
+Use Node 24, as `../.nvmrc` says.
 
 | Task | Command |
 | --- | --- |
@@ -117,7 +117,8 @@ Facade Framework and Facade Extension specify their behavior as numbered rules, 
 product's documentation README lists its prefixes. A change to behavior cites the IDs of the rules it implements or
 changes in code comments, test names and commit messages. A released ID is never reused.
 `python3 -B ci/check_docs.py`, which `python3 -B -m unittest discover -s ci` also runs, checks that every ID cited in
-`framework/`, `extension/src/`, `extension/scripts/`, `extension/media/` and `ci/` is defined in its product's
+`framework/`, `extension/vscode/src/`, `extension/vscode/scripts/`, `extension/vscode/media/`,
+`extension/scripts/`, `extension/media/`, `extension/test/` and `ci/` is defined in its product's
 documents, and that relative links in the documentation resolve.
 
 To change behavior, amend the owning rule first, then the pages that cite it, then the code; the documents change in
@@ -149,7 +150,8 @@ documentation README says how its pages and rules are written: Writing these doc
   owns, how it is split and what behavior changed, citing the rule IDs. Like code and comments, it says what the code
   does, with no process words such as island, freeze, spec or step, and no links to planning files (ENG-4).
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
-  committed (ENG-11). The Framework change register, `docs/framework/changes/`, is committed.
+  committed (ENG-11). The [Framework](docs/framework/changes/README.md) and
+  [Extension](docs/extension/changes/README.md) change registers are tracked in Git.
 - By the paths a pull request changes, CI runs the workflows `Framework checks`, `Extension checks`,
   `Extension Remote SSH` and `CI acceptance shadow`.
 

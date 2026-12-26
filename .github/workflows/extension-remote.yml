@@ -3,13 +3,16 @@ name: Extension Remote SSH
 on:
   pull_request:
     paths:
-      - 'extension/src/**'
-      - 'extension/window/**'
+      - 'extension/vscode/src/**'
+      - 'extension/vscode/window/**'
+      - 'extension/vscode/media/**'
+      - 'extension/vscode/scripts/**'
+      - 'extension/test/**'
       - 'extension/media/**'
       - 'extension/l10n/**'
       - 'extension/scripts/**'
-      - 'extension/package*.json'
-      - 'extension/tsconfig.json'
+      - 'extension/vscode/package*.json'
+      - 'extension/vscode/tsconfig*.json'
       - 'extension/.nvmrc'
       - 'framework/crates/**'
       - 'framework/protocol/**'
@@ -56,7 +59,7 @@ jobs:
         with:
           node-version-file: extension/.nvmrc
           cache: npm
-          cache-dependency-path: extension/package-lock.json
+          cache-dependency-path: extension/vscode/package-lock.json
       - name: Install the Linux editor prerequisites
         working-directory: framework
         run: |
@@ -96,10 +99,10 @@ jobs:
             --cache "$RUNNER_TEMP/facade-desktop-cache" --stage "$RUNNER_TEMP/facade-desktop" \
             --log "$RUNNER_TEMP/facade-desktop.log" > "$RUNNER_TEMP/facade-remote-editor.txt"
       - name: Install editor build dependencies
-        working-directory: extension
+        working-directory: extension/vscode
         run: npm ci
       - name: Build the candidate editor and Framework fixtures
-        working-directory: extension
+        working-directory: extension/vscode
         run: |
           npm run compile
           npm run bundle

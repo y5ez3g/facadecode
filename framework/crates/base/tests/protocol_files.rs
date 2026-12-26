@@ -12,7 +12,7 @@ mod codegen;
 #[test]
 fn generated_protocol_files_match_rust_definitions() {
     let root = codegen::repository();
-    let extension_ts = root.join("extension/src/base/frameworkProtocol.ts");
+    let extension_ts = root.join("extension/vscode/src/base/frameworkProtocol.ts");
     let files = codegen::generate_daemon_files()
         .into_iter()
         .chain(codegen::generate_keeper_files());

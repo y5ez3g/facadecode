@@ -8,7 +8,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -18,7 +18,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -28,7 +28,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -38,7 +38,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -48,7 +48,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -58,7 +58,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -68,7 +68,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -78,7 +78,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -88,7 +88,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -98,7 +98,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -108,7 +108,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -118,7 +118,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -128,7 +128,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -138,7 +138,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -146,10 +146,10 @@
       "assertion": "With no added entry, discover the built-in Claude Code under its canonical ID claude. Override its executable to the fake CLI in facade.json and observe that entry’s identity and expected native adapter launch.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/integration/journey.it.ts",
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ],
       "test": {
         "runner": "extension-editor",
@@ -166,7 +166,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -176,7 +176,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -186,7 +186,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -196,7 +196,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -206,7 +206,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -216,7 +216,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -226,7 +226,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -236,7 +236,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -246,7 +246,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -256,7 +256,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:108",
         "framework/tests/tests/configuration.rs:166",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -305,8 +305,8 @@
       "stage": "pr",
       "existing_tests": [
         "framework/crates/rules/src/command_line/entries.rs:1279",
-        "extension/src/test/configuration.test.ts:253",
-        "extension/src/test/integration/journey.it.ts:171"
+        "extension/vscode/src/test/configuration.test.ts:253",
+        "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
     {
@@ -340,7 +340,7 @@
       "existing_tests": [
         "framework/tests/tests/configuration.rs:640",
         "framework/tests/tests/configuration.rs:853",
-        "extension/src/test/configuration.test.ts:985"
+        "extension/vscode/src/test/configuration.test.ts:985"
       ]
     },
     {
@@ -348,9 +348,9 @@
       "assertion": "Launch the window with FACADE_HOME set to the isolated absolute root and verify the daemon and its state and editor terminal launcher resolve there. Verify the default home and refused relative root. When Facade Extension: Home is set, legacy discovery and Facade Framework use that resolved home.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/framework.it.ts:54",
-        "extension/src/test/host.frameworkWorkspace.test.ts",
-        "extension/src/test/host.activation.test.ts:220"
+        "extension/vscode/src/test/integration/framework.it.ts:54",
+        "extension/vscode/src/test/host.frameworkWorkspace.test.ts",
+        "extension/vscode/src/test/host.activation.test.ts:220"
       ]
     },
     {
@@ -391,8 +391,8 @@
       "assertion": "Change agent list style in the editor and verify that the single-line list and two-line cards show the same running agents with the appropriate Pin controls.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/catalog.test.ts"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/catalog.test.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -407,8 +407,8 @@
       "assertion": "Toggle folder grouping with pinned and unpinned agents. Check that headings disappear in the flat list, Pins stay first and switching back restores the groups.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/model.test.ts"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/model.test.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -423,7 +423,7 @@
       "assertion": "Resolve Facade Home before querying legacy inventory and opening a Facade Framework connection.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.activation.test.ts"
+        "extension/vscode/src/test/host.activation.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -436,7 +436,7 @@
       "assertion": "Close a workspace with each policy. Verify the default includes all descendant agents, Auto uses the panel filter, and Keep all agents running leaves every process running.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.frameworkAgentPins.test.ts"
+        "extension/vscode/src/test/host.frameworkAgentPins.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -449,7 +449,7 @@
       "assertion": "Claim the released supervisor's runs of the reloading workspace before stopping them, and nothing of another workspace.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.legacyCutover.test.ts"
+        "extension/vscode/src/test/host.legacyCutover.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -462,7 +462,7 @@
       "assertion": "Read the published supervisor session holds through the released protocol.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/legacySupervisor.test.ts"
+        "extension/vscode/src/test/legacySupervisor.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -475,7 +475,7 @@
       "assertion": "Match the published supervisor protocol, PID and build before using its inventory.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/legacySupervisor.test.ts"
+        "extension/vscode/src/test/legacySupervisor.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -488,7 +488,7 @@
       "assertion": "Read the released run list through the old socket while inventory is in scope.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/legacySupervisor.test.ts"
+        "extension/vscode/src/test/legacySupervisor.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -501,8 +501,8 @@
       "assertion": "Stop exactly the reloading workspace's released runs and confirm each exit before their sessions resume.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.legacyCutover.test.ts",
-        "extension/src/test/integration/cutover.ts"
+        "extension/vscode/src/test/host.legacyCutover.test.ts",
+        "extension/vscode/src/test/integration/cutover.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -516,7 +516,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2846",
-        "extension/src/test/integration/mcp.it.ts:411"
+        "extension/vscode/src/test/integration/mcp.it.ts:411"
       ],
       "test": {
         "runner": "extension-editor",
@@ -532,7 +532,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:463",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -542,7 +542,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:463",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -552,7 +552,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:463",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -562,7 +562,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
-        "extension/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:463",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -572,7 +572,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:2035",
-        "extension/src/test/integration/mcp.it.ts:463",
+        "extension/vscode/src/test/integration/mcp.it.ts:463",
         "framework/crates/daemon/src/mcp/lines.rs"
       ]
     },
@@ -582,7 +582,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:167",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ]
     },
     {
@@ -591,7 +591,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:24",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ]
     },
     {
@@ -600,7 +600,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:80",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ]
     },
     {
@@ -608,9 +608,9 @@
       "assertion": "Read known terminal lines for the exact live or retained managed agent. Verify the output is complete and inline and attributed to the correct address.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/mcp.it.ts",
+        "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:254",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ],
       "test": {
         "runner": "extension-editor",
@@ -625,9 +625,9 @@
       "assertion": "Send through the connected relay and correlate the returned message ID, original sender, recipient and receipt with exactly one CLI paste and submission.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/mcp.it.ts",
+        "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:1846",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ],
       "test": {
         "runner": "extension-editor",
@@ -642,9 +642,9 @@
       "assertion": "Through an editor-launched managed agent relay, start a fake CLI in the selected machine and folder. Match one authenticated child at the returned address, its creator and its first task delivery.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/mcp.it.ts",
+        "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:500",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ],
       "test": {
         "runner": "extension-editor",
@@ -660,7 +660,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp.rs:324",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ]
     },
     {
@@ -668,9 +668,9 @@
       "assertion": "Type the exact Unicode text at the target process over the relay. Verify the requested Enter behavior and that the lookalike process received no input.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/mcp.it.ts",
+        "extension/vscode/src/test/integration/mcp.it.ts",
         "framework/tests/tests/mcp.rs:167",
-        "extension/src/test/integration/mcp.it.ts:463"
+        "extension/vscode/src/test/integration/mcp.it.ts:463"
       ],
       "test": {
         "runner": "extension-editor",
@@ -685,9 +685,9 @@
       "assertion": "When the serving implementation is unavailable, the panel exposes the observed activation failure without creating a second agent.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/run.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts:325",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts"
+        "extension/vscode/src/test/integration/run.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:325",
+        "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -702,7 +702,7 @@
       "assertion": "With Facade Framework serving the panel, Shell and the editor observe the same process and worktree and can operate on that run.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts"
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -717,7 +717,7 @@
       "assertion": "Observe the executable startup failure in the editor and verify that no agent launches.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts"
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -732,7 +732,7 @@
       "assertion": "Accept an MCP send into the inbox while the recipient holds a draft. Verify a linked background failure notice, zero input and submissions, and withdrawal before the draft is cleared. Verify the same protection for unrecognized input.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/mcp.it.ts:485"
+        "extension/vscode/src/test/integration/mcp.it.ts:485"
       ],
       "test": {
         "runner": "extension-editor",
@@ -747,7 +747,7 @@
       "assertion": "Close one member window and verify that the second window retains the same run and its usable terminal.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts"
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -762,8 +762,8 @@
       "assertion": "A missing saved session produces the prescribed outcome, and an Unpin prevents resurrection.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts"
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -778,8 +778,8 @@
       "assertion": "Reload a pinned workspace and restore the exact saved session once.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/run.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts"
+        "extension/vscode/src/test/integration/run.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -794,7 +794,7 @@
       "assertion": "Resume Agent opens the saved cwd and exact session ID via the Facade Framework implementation. Native tab Pin leaves the workspace Pin independent.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts"
+        "extension/vscode/src/test/integration/journey.it.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -809,7 +809,7 @@
       "assertion": "A corrupt, missing, wrong-version or stale-source artifact prevents promotion.",
       "stage": "release",
       "existing_tests": [
-        "extension/scripts/release.test.mjs"
+        "extension/vscode/scripts/release.test.mjs"
       ],
       "test": {
         "runner": "extension-release",
@@ -830,7 +830,7 @@
       "assertion": "Verify the promoted bytes and stable pointer against the accepted candidate record.",
       "stage": "release",
       "existing_tests": [
-        "extension/scripts/release.test.mjs"
+        "extension/vscode/scripts/release.test.mjs"
       ],
       "test": {
         "runner": "extension-release",
@@ -843,7 +843,7 @@
       "assertion": "Use an actual Remote SSH host and confirm the window takes ownership for the expected remote agent identity.",
       "stage": "native",
       "existing_tests": [
-        "extension/src/test/integration/remote.ts",
+        "extension/vscode/src/test/integration/remote.ts",
         "ci/check_remote_editor.sh"
       ],
       "test": {
@@ -857,7 +857,7 @@
       "assertion": "Disconnect and reconnect the host, preserve the original identity and reconcile any pending message once.",
       "stage": "native",
       "existing_tests": [
-        "extension/src/test/integration/remote.ts"
+        "extension/vscode/src/test/integration/remote.ts"
       ]
     },
     {
@@ -865,8 +865,8 @@
       "assertion": "Upgrade the pinned prior pair with two live legacy processes. Confirm consent and both reloads preserve the frozen Pin, then verify the old supervisor retires both processes and Facade Framework restores the Pin once.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/cutover.ts",
-        "extension/src/test/integration/cutoverDriver.ts"
+        "extension/vscode/src/test/integration/cutover.ts",
+        "extension/vscode/src/test/integration/cutoverDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -881,8 +881,8 @@
       "assertion": "Suspend the released supervisor after consent. Verify Facade Framework serves the window and the saved Pin stays deferred while exit remains unconfirmed.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/cutover.ts",
-        "extension/src/test/integration/cutoverDriver.ts"
+        "extension/vscode/src/test/integration/cutover.ts",
+        "extension/vscode/src/test/integration/cutoverDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -897,9 +897,9 @@
       "assertion": "Install the candidate main and Window Component VSIX in clean editor profiles and observe activation and a real command effect.",
       "stage": "release",
       "existing_tests": [
-        "extension/src/test/integration/run.ts",
-        "extension/src/test/integration/updateDriver.ts",
-        "extension/scripts/package.test.mjs"
+        "extension/vscode/src/test/integration/run.ts",
+        "extension/vscode/src/test/integration/updateDriver.ts",
+        "extension/vscode/scripts/package.test.mjs"
       ],
       "test": {
         "runner": "extension-editor",
@@ -914,8 +914,8 @@
       "assertion": "Install the pinned prior pair, save a Pin, confirm both prior agents are gone and update to the candidate. Verify Facade Framework restores exactly the saved session once and records its new reference.",
       "stage": "release",
       "existing_tests": [
-        "extension/src/test/integration/cutover.ts",
-        "extension/src/test/integration/cutoverDriver.ts"
+        "extension/vscode/src/test/integration/cutover.ts",
+        "extension/vscode/src/test/integration/cutoverDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -930,7 +930,7 @@
       "assertion": "The Window Component activates with Facade Framework and can reach the matching Facade Framework run.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts"
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -945,10 +945,10 @@
       "assertion": "Apply This Workspace and All Agents and verify card membership, the hidden count and both empty states.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/integration/journey.it.ts:579",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts:142",
-        "extension/src/test/catalog.test.ts:38"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/integration/journey.it.ts:579",
+        "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts:142",
+        "extension/vscode/src/test/catalog.test.ts:38"
       ],
       "test": {
         "runner": "extension-editor",
@@ -963,8 +963,8 @@
       "assertion": "List every running agent grouped by machine, open the chosen one's terminal and select its card, adding it to no workspace.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/pickers.test.ts",
-        "extension/src/test/integration/journey.it.ts"
+        "extension/vscode/src/test/pickers.test.ts",
+        "extension/vscode/src/test/integration/journey.it.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -979,7 +979,7 @@
       "assertion": "Offer the command only while facade is missing from the terminals' PATH, ask first, add the folder to PATH and stop offering it.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/installCommand.test.ts"
+        "extension/vscode/src/test/installCommand.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -992,7 +992,7 @@
       "assertion": "List this computer's machines and rename, remove or add one through Shell's own machine commands.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/pickers.test.ts"
+        "extension/vscode/src/test/pickers.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1005,8 +1005,8 @@
       "assertion": "Move the exact selected visible card down within its Pin group and save the order.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/commands.test.ts",
-        "extension/src/test/panel.view.test.ts"
+        "extension/vscode/src/test/commands.test.ts",
+        "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1019,7 +1019,7 @@
       "assertion": "Move a folder group down past a hidden group, restore the filter and verify the resulting workspace order after reopening.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/model.test.ts"
+        "extension/vscode/src/test/model.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1032,7 +1032,7 @@
       "assertion": "Move a visible folder group up, preserving the order of its agents and the saved positions of filtered groups.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/model.test.ts"
+        "extension/vscode/src/test/model.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1045,8 +1045,8 @@
       "assertion": "Move the exact selected visible card up within its Pin group and save the order.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/commands.test.ts",
-        "extension/src/test/panel.view.test.ts"
+        "extension/vscode/src/test/commands.test.ts",
+        "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1059,9 +1059,9 @@
       "assertion": "Execute the contributed command and assert the chosen CLI starts in the chosen location and opens its card and terminal.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/integration/journey.it.ts:171",
-        "extension/src/test/integration/framework.it.ts:61"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/integration/journey.it.ts:171",
+        "extension/vscode/src/test/integration/framework.it.ts:61"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1076,7 +1076,7 @@
       "assertion": "Open New Agent Here on a remote folder group. Check that the main folder and first usable CLI are selected, then reopen New Agent and check the workspace defaults.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/pickers.test.ts"
+        "extension/vscode/src/test/pickers.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1089,8 +1089,8 @@
       "assertion": "Open the native Settings UI in a local Facade Framework window whose editor settings preference is JSON. The separate Edit in facade.json command opens the file returned by daemon status.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.activation.test.ts",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts"
+        "extension/vscode/src/test/host.activation.test.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1105,9 +1105,9 @@
       "assertion": "Resolve the absolute execution host settings_file from daemon status and open it. On a missing file create an empty object exclusively and preserve any concurrent file.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/configuration.test.ts:985",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts:271",
-        "extension/src/test/frameworkConnection.test.ts"
+        "extension/vscode/src/test/configuration.test.ts:985",
+        "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts:271",
+        "extension/vscode/src/test/frameworkConnection.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1120,9 +1120,9 @@
       "assertion": "Invoke Pin Agent for a specific resumable run. Verify the exact workspace card has a Pin and that this workspace Pin is distinct from a native tab mark.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts:426",
-        "extension/src/test/integration/framework.it.ts:99",
-        "extension/src/test/integration/frameworkMultiWindow.ts:827"
+        "extension/vscode/src/test/integration/journey.it.ts:426",
+        "extension/vscode/src/test/integration/framework.it.ts:99",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1137,7 +1137,7 @@
       "assertion": "Change the selected agent name and verify the same run is still selected.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/catalog.test.ts:32"
+        "extension/vscode/src/test/catalog.test.ts:32"
       ]
     },
     {
@@ -1145,8 +1145,8 @@
       "assertion": "Choose the saved session in Resume Agent and verify the new CLI launch uses the exact original native session identifier and working directory.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts:426",
-        "extension/src/test/integration/framework.it.ts:99"
+        "extension/vscode/src/test/integration/journey.it.ts:426",
+        "extension/vscode/src/test/integration/framework.it.ts:99"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1161,7 +1161,7 @@
       "assertion": "List resume candidates on the selected folder’s machine including linked worktrees, then resume in the saved working folder.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/pickers.test.ts"
+        "extension/vscode/src/test/pickers.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1174,8 +1174,8 @@
       "assertion": "Focus and open the details of the selected card.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/catalog.test.ts:37",
-        "extension/src/test/commands.test.ts:359"
+        "extension/vscode/src/test/catalog.test.ts:37",
+        "extension/vscode/src/test/commands.test.ts:359"
       ]
     },
     {
@@ -1183,10 +1183,10 @@
       "assertion": "Observe that the selected process stops and unaffected runs keep running.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/integration/framework.it.ts:141",
-        "extension/src/test/integration/journey.it.ts:140",
-        "extension/src/test/integration/mcp.it.ts:252"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/integration/framework.it.ts:141",
+        "extension/vscode/src/test/integration/journey.it.ts:140",
+        "extension/vscode/src/test/integration/mcp.it.ts:252"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1201,8 +1201,8 @@
       "assertion": "Stop the Pinned group, remove its saved Pins and verify that the command cannot stop a folder group.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/commands.test.ts"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/commands.test.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1217,8 +1217,8 @@
       "assertion": "Stop a folder group and verify that its pinned neighbor stays running and the command cannot target Pinned.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts",
-        "extension/src/test/commands.test.ts"
+        "extension/vscode/src/test/integration/journey.it.ts",
+        "extension/vscode/src/test/commands.test.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1233,8 +1233,8 @@
       "assertion": "Invoke Unpin Agent for a specific pinned run. Verify the exact workspace card loses its Pin and subsequently marking its native tab leaves the workspace Pin absent.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/journey.it.ts:426",
-        "extension/src/test/integration/frameworkMultiWindowDriver.ts"
+        "extension/vscode/src/test/integration/journey.it.ts:426",
+        "extension/vscode/src/test/integration/frameworkMultiWindowDriver.ts"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1249,8 +1249,8 @@
       "assertion": "Open the new-agent flow from the panel.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:193",
-        "extension/src/test/webview.test.ts:1498"
+        "extension/vscode/src/test/panel.view.test.ts:193",
+        "extension/vscode/src/test/webview.test.ts:1498"
       ]
     },
     {
@@ -1258,8 +1258,8 @@
       "assertion": "Attach or select the exact target card through a page action.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:188",
-        "extension/src/test/webview.test.ts:121"
+        "extension/vscode/src/test/panel.view.test.ts:188",
+        "extension/vscode/src/test/webview.test.ts:121"
       ]
     },
     {
@@ -1267,8 +1267,8 @@
       "assertion": "Use the panel Pin button for an exact run and verify the next state contains the corresponding saved Pin.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:190",
-        "extension/src/test/webview.test.ts:1364"
+        "extension/vscode/src/test/panel.view.test.ts:190",
+        "extension/vscode/src/test/webview.test.ts:1364"
       ]
     },
     {
@@ -1276,8 +1276,8 @@
       "assertion": "Open the rename flow for the exact card.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:189",
-        "extension/src/test/webview.test.ts:768"
+        "extension/vscode/src/test/panel.view.test.ts:189",
+        "extension/vscode/src/test/webview.test.ts:768"
       ]
     },
     {
@@ -1285,7 +1285,7 @@
       "assertion": "Resume Agent on the empty panel opens Resume Agent; the chosen agent or saved session resumes once.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts"
       ]
     },
     {
@@ -1293,8 +1293,8 @@
       "assertion": "Show All Agents on the filtered empty page sets the filter to All Agents and shows every running agent.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts",
-        "extension/src/test/webview.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts",
+        "extension/vscode/src/test/webview.test.ts"
       ]
     },
     {
@@ -1302,8 +1302,8 @@
       "assertion": "Use the panel Unpin button for an exact run and verify the returned state clears its Pin while other cards retain theirs.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:191",
-        "extension/src/test/webview.test.ts:1001"
+        "extension/vscode/src/test/panel.view.test.ts:191",
+        "extension/vscode/src/test/webview.test.ts:1001"
       ]
     },
     {
@@ -1311,8 +1311,8 @@
       "assertion": "Open details for the exact requested card.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:124",
-        "extension/src/test/webview.test.ts:468"
+        "extension/vscode/src/test/panel.view.test.ts:124",
+        "extension/vscode/src/test/webview.test.ts:468"
       ]
     },
     {
@@ -1320,8 +1320,8 @@
       "assertion": "Answer a card's opening details to the page that asked alone: its CLI's title or -, and its location read again on its machine.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts",
-        "extension/src/test/webview.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts",
+        "extension/vscode/src/test/webview.test.ts"
       ]
     },
     {
@@ -1329,9 +1329,9 @@
       "assertion": "Resolve the pending open action with its exact action ID and current page token. On failure restore the selected highlight. Ignore an outcome belonging to an earlier page.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:220",
-        "extension/src/test/webview.test.ts:1436",
-        "extension/src/test/webview.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts:220",
+        "extension/vscode/src/test/webview.test.ts:1436",
+        "extension/vscode/src/test/webview.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1344,8 +1344,8 @@
       "assertion": "Apply expected scroll traits from the host to the current view.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:148",
-        "extension/src/test/webview.test.ts:1478"
+        "extension/vscode/src/test/panel.view.test.ts:148",
+        "extension/vscode/src/test/webview.test.ts:1478"
       ]
     },
     {
@@ -1353,9 +1353,9 @@
       "assertion": "Render current cards, run IDs and host revision for the matching page. A frame for an earlier page leaves the current rendering intact.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:45",
-        "extension/src/test/webview.test.ts:166",
-        "extension/src/test/webview.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts:45",
+        "extension/vscode/src/test/webview.test.ts:166",
+        "extension/vscode/src/test/webview.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1368,9 +1368,9 @@
       "assertion": "Dispatch a valid action once with the current page and the exact run ID when required. Correlate the outcome with that action ID and reject misleading targets or stale page tokens before effects.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:188",
-        "extension/src/test/webview.test.ts:179",
-        "extension/src/test/panel.view.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts:188",
+        "extension/vscode/src/test/webview.test.ts:179",
+        "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1383,8 +1383,8 @@
       "assertion": "Record the diagnostic without applying a card operation.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/webview.test.ts:68",
-        "extension/src/test/panel.view.test.ts"
+        "extension/vscode/src/test/webview.test.ts:68",
+        "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1397,8 +1397,8 @@
       "assertion": "Ask for a card's details as they open, with the current page and the exact run ID.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts",
-        "extension/src/test/webview.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts",
+        "extension/vscode/src/test/webview.test.ts"
       ]
     },
     {
@@ -1406,7 +1406,7 @@
       "assertion": "Apply the current page reduced-motion preference to the intended terminal or panel behavior.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:133"
+        "extension/vscode/src/test/panel.view.test.ts:133"
       ]
     },
     {
@@ -1414,8 +1414,8 @@
       "assertion": "Verify the host starts sending state for the new ready page.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/panel.view.test.ts:125",
-        "extension/src/test/panel.view.test.ts"
+        "extension/vscode/src/test/panel.view.test.ts:125",
+        "extension/vscode/src/test/panel.view.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1428,7 +1428,7 @@
       "assertion": "Return the existing native token only for the current editor session.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.activation.test.ts"
+        "extension/vscode/src/test/host.activation.test.ts"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1441,8 +1441,8 @@
       "assertion": "After a legacy handover record exists, read the derived predecessor instance for this editor session and verify Facade Framework uses it to retain the workspace. A fresh window must not invent a predecessor.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.activation.test.ts:10",
-        "extension/src/test/host.frameworkWorkspace.test.ts:11"
+        "extension/vscode/src/test/host.activation.test.ts:10",
+        "extension/vscode/src/test/host.frameworkWorkspace.test.ts:11"
       ]
     },
     {
@@ -1450,9 +1450,9 @@
       "assertion": "Read version 1 and the current session and stable handover token from the live component. An earlier editor session receives no identity.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/integration/frameworkMultiWindow.ts",
-        "extension/src/test/host.activation.test.ts:10",
-        "extension/src/test/host.windowComponent.test.ts:8"
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts",
+        "extension/vscode/src/test/host.activation.test.ts:10",
+        "extension/vscode/src/test/host.windowComponent.test.ts:8"
       ],
       "test": {
         "runner": "extension-editor",
@@ -1467,8 +1467,8 @@
       "assertion": "Register an actual terminal with the current claim using begin and finish. Verify a ticket is bound to this run and session and that a stale finish leaves the live terminal untouched.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/host.activation.test.ts:10",
-        "extension/src/test/host.windowComponent.test.ts:8"
+        "extension/vscode/src/test/host.activation.test.ts:10",
+        "extension/vscode/src/test/host.windowComponent.test.ts:8"
       ]
     },
     {
@@ -1476,11 +1476,11 @@
       "assertion": "Activate a newer session-matched claim and observe that the previous activation loses authority to replace the current terminal. Reject a conflicting token at the same generation.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/windowTerminals.test.ts:174",
-        "extension/src/test/windowTerminals.test.ts:57",
-        "extension/src/test/windowTerminals.test.ts",
-        "extension/src/test/frameworkTerminals.test.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts:827"
+        "extension/vscode/src/test/windowTerminals.test.ts:174",
+        "extension/vscode/src/test/windowTerminals.test.ts:57",
+        "extension/vscode/src/test/windowTerminals.test.ts",
+        "extension/vscode/src/test/frameworkTerminals.test.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1493,11 +1493,11 @@
       "assertion": "Begin registration for the chosen run. Verify a nonempty ticket is scoped to its owner and only one terminal capture is active at once.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/windowTerminals.test.ts:143",
-        "extension/src/test/windowTerminals.test.ts:44",
-        "extension/src/test/windowTerminals.test.ts",
-        "extension/src/test/frameworkTerminals.test.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts:827"
+        "extension/vscode/src/test/windowTerminals.test.ts:143",
+        "extension/vscode/src/test/windowTerminals.test.ts:44",
+        "extension/vscode/src/test/windowTerminals.test.ts",
+        "extension/vscode/src/test/frameworkTerminals.test.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1510,11 +1510,11 @@
       "assertion": "Cancel a pending capture, verify its ticket can no longer bind a terminal, and show the next registration succeeds without disposing the old terminal.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/windowTerminals.test.ts:195",
-        "extension/src/test/windowTerminals.test.ts:162",
-        "extension/src/test/windowTerminals.test.ts",
-        "extension/src/test/frameworkTerminals.test.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts:827"
+        "extension/vscode/src/test/windowTerminals.test.ts:195",
+        "extension/vscode/src/test/windowTerminals.test.ts:162",
+        "extension/vscode/src/test/windowTerminals.test.ts",
+        "extension/vscode/src/test/frameworkTerminals.test.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1527,11 +1527,11 @@
       "assertion": "Use the matching ticket to bind the exact current Terminal object. A stale ticket or ambiguous set of candidate objects preserves the existing binding.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/windowTerminals.test.ts:131",
-        "extension/src/test/windowTerminals.test.ts:48",
-        "extension/src/test/windowTerminals.test.ts",
-        "extension/src/test/frameworkTerminals.test.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts:827"
+        "extension/vscode/src/test/windowTerminals.test.ts:131",
+        "extension/vscode/src/test/windowTerminals.test.ts:48",
+        "extension/vscode/src/test/windowTerminals.test.ts",
+        "extension/vscode/src/test/frameworkTerminals.test.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
       "test": {
         "runner": "extension-unit",
@@ -1544,11 +1544,11 @@
       "assertion": "After pinned opens settle, retire only confirmed obsolete objects in the expected run group. Keep newly registered terminals and unrelated shells intact.",
       "stage": "pr",
       "existing_tests": [
-        "extension/src/test/windowTerminals.test.ts:317",
-        "extension/src/test/windowTerminals.test.ts:190",
-        "extension/src/test/windowTerminals.test.ts",
-        "extension/src/test/frameworkTerminals.test.ts",
-        "extension/src/test/integration/frameworkMultiWindow.ts:827"
+        "extension/vscode/src/test/windowTerminals.test.ts:317",
+        "extension/vscode/src/test/windowTerminals.test.ts:190",
+        "extension/vscode/src/test/windowTerminals.test.ts",
+        "extension/vscode/src/test/frameworkTerminals.test.ts",
+        "extension/vscode/src/test/integration/frameworkMultiWindow.ts:827"
       ],
       "test": {
         "runner": "extension-unit",
@@ -3322,7 +3322,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/machines.rs:1341",
-        "extension/src/test/integration/remoteWorktree.ts"
+        "extension/vscode/src/test/integration/remoteWorktree.ts"
       ],
       "test": {
         "runner": "extension-editor",

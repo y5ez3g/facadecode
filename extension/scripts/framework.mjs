@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { binaryTarget, filesOfZip } from './native.mjs';
 
 const extension = path.join(import.meta.dirname, '..');
+const vscode = path.join(extension, 'vscode');
 export const FRAMEWORK = path.join(extension, '..', 'framework');
 export const BIN = path.join(extension, 'bin');
 /** Where the Framework release's files are downloaded to; git ignores it. */
@@ -133,7 +134,7 @@ export async function stageFramework() {
 	if (from === 'source') {
 		return buildFramework();
 	}
-	const version = declaredFrameworkVersion(JSON.parse(fs.readFileSync(path.join(extension, 'package.json'), 'utf8')));
+	const version = declaredFrameworkVersion(JSON.parse(fs.readFileSync(path.join(vscode, 'package.json'), 'utf8')));
 	const target = `${process.platform}-${process.arch}`;
 	const programs = targetPrograms(target);
 	fs.rmSync(BIN, { recursive: true, force: true });
@@ -275,16 +276,16 @@ export function protocolProblems(copy, source) {
 
 /** Check the companion build, window component version and the protocol copy before packaging. */
 export function checkSources() {
-	const read = (...parts) => fs.readFileSync(path.join(extension, ...parts));
+	const read = (...parts) => fs.readFileSync(path.join(vscode, ...parts));
 	const manifest = JSON.parse(read('package.json').toString());
 	const problems = [
 		...versionProblems({
 			extension: manifest.version,
 			window: JSON.parse(read('window', 'package.json').toString()).version,
-			framework: workspaceVersion(read('..', 'framework', 'Cargo.toml').toString()),
+			framework: workspaceVersion(fs.readFileSync(path.join(FRAMEWORK, 'Cargo.toml')).toString()),
 			declaredFramework: declaredFrameworkVersion(manifest)
 		}),
-		...protocolProblems(read('src', 'base', 'frameworkProtocol.ts'), read('..', 'framework', 'protocol', 'protocol.ts'))
+		...protocolProblems(read('src', 'base', 'frameworkProtocol.ts'), fs.readFileSync(path.join(FRAMEWORK, 'protocol', 'protocol.ts')))
 	];
 	if (problems.length) {
 		throw new Error(`Nothing is packaged: ${problems.join('; ')}.`);

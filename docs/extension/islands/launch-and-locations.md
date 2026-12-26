@@ -11,9 +11,9 @@ the environment and the install, [terminals](../spec/terminals.md) (TAB-39 to TA
 because the panel and the pickers read locations from its one memory: a running agent's folder is read once, as its
 agent appears, and a location is named the same way wherever it shows.
 
-It has three parts, as `extension/islands.json` names them:
+It has three parts, as `extension/vscode/islands.json` names them:
 
-| Part | Files (`extension/src/`) | Holds |
+| Part | Files (`extension/vscode/src/`) | Holds |
 | --- | --- | --- |
 | Directory catalog | `host/framework/catalog.ts` | The workspace's catalog and the locations read for individual folders |
 | Location rows | `ui/pickers/location.ts` | A location's icon, name and context, its row and badge, the rows grouped by machine in the pickers' order, and the editor's internal look |
@@ -167,7 +167,7 @@ place, and sets `facade.facadeCommandMissing`. Install asks first, then writes t
 
 ### Interface
 
-Exports other islands use, from `extension/islands.json` `interfaces`:
+Exports other islands use, from `extension/vscode/islands.json` `interfaces`:
 
 | Export | File | Used by | What it is |
 | --- | --- | --- | --- |
@@ -224,8 +224,8 @@ Agent flow).
 - **Files.** The three parts above. Their behavior is [pickers](../spec/pickers.md) and, for the environment and
   Install, [terminals](../spec/terminals.md); the unused keys from earlier builds are in [storage](../spec/interfaces/storage.md),
   and the calls in the [Facade Framework interface](../spec/interfaces/framework.md). A new export needs its grant in
-  `extension/islands.json`.
-- **Tests.** `npm test` from `extension/` runs `locations.test.ts` (reading locations), `pickers.test.ts` (rows, New
+  `extension/vscode/islands.json`.
+- **Tests.** `npm test` from `extension/vscode/` runs `locations.test.ts` (reading locations), `pickers.test.ts` (rows, New
   Agent and its steps), `host.frameworkStart.test.ts` (start requests), `terminalEnvironment.test.ts` (the
   environment's layers) and `installCommand.test.ts` (Install); `islands.test.ts` checks the grants. The editor
   journey `src/test/integration/framework.it.ts` checks the terminals' variables.

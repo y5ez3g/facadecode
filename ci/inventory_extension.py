@@ -7,16 +7,16 @@ from pathlib import Path
 from inventory_framework import mcp_methods
 
 
-MANIFEST = "extension/package.json"
-COMMANDS = "extension/src/ui/catalog.ts"
-UI = "extension/src/ui/commands/index.ts"
-PANEL_UI = "extension/src/ui/commands/panel.ts"
-WINDOW = "extension/src/host/window.ts"
-WINDOW_IDENTITY = "extension/src/base/windowIdentity.ts"
-LEGACY_SUPERVISOR = "extension/src/host/migration/supervisor.ts"
-PANEL_HOST = "extension/src/ui/panel.ts"
-PANEL_PAGE = "extension/src/webview/panel.ts"
-SETTINGS_SCHEMA = "extension/media/settings.schema.json"
+MANIFEST = "extension/vscode/package.json"
+COMMANDS = "extension/vscode/src/ui/catalog.ts"
+UI = "extension/vscode/src/ui/commands/index.ts"
+PANEL_UI = "extension/vscode/src/ui/commands/panel.ts"
+WINDOW = "extension/vscode/src/host/window.ts"
+WINDOW_IDENTITY = "extension/vscode/src/base/windowIdentity.ts"
+LEGACY_SUPERVISOR = "extension/vscode/src/host/migration/supervisor.ts"
+PANEL_HOST = "extension/vscode/src/ui/panel.ts"
+PANEL_PAGE = "extension/vscode/src/webview/panel.ts"
+SETTINGS_SCHEMA = "extension/vscode/media/settings.schema.json"
 FRAMEWORK_SETTINGS = "framework/crates/base/src/settings.rs"
 FRAMEWORK_CLI_ENTRIES = "framework/crates/rules/src/command_line/entries.rs"
 FRAMEWORK_MCP = "framework/crates/daemon/src/mcp/lines.rs"
@@ -145,8 +145,8 @@ def _commands(root: Path, rows: dict[str, str]) -> None:
     handlers = [
         (UI, _function(root, UI, "registerFrameworkUi")),
         (PANEL_UI, _function(root, PANEL_UI, "registerPanelUi")),
-        ("extension/src/host/framework/settings.ts", _read(root, "extension/src/host/framework/settings.ts")),
-        ("extension/src/host/framework/index.ts", _read(root, "extension/src/host/framework/index.ts")),
+        ("extension/vscode/src/host/framework/settings.ts", _read(root, "extension/vscode/src/host/framework/settings.ts")),
+        ("extension/vscode/src/host/framework/index.ts", _read(root, "extension/vscode/src/host/framework/index.ts")),
     ]
     registered = set()
     for path, source in handlers:
@@ -174,7 +174,7 @@ def _window(root: Path, rows: dict[str, str]) -> None:
     kinds = []
     for values in re.findall(r"\breadonly kind: ((?:'[\w]+'(?: \| )?)+)", registration):
         kinds.extend(_literals(values))
-    terminals = "extension/src/host/terminal/agentTerminals.ts"
+    terminals = "extension/vscode/src/host/terminal/agentTerminals.ts"
     terminal_kinds = re.findall(r"\bkind: '([\w-]+)'", _read(root, terminals))
     if set(kinds) != set(terminal_kinds):
         raise ValueError(f"{WINDOW_IDENTITY}: terminal registration kinds differ from {terminals}")
@@ -200,7 +200,7 @@ def _panel(root: Path, rows: dict[str, str]) -> None:
         _add(rows, "webview-framework", direction, names, path)
     actions = _section(_read(root, PANEL_HOST), r"^const ACTS: [^\n]+ = {\n", r"^};", PANEL_HOST)
     actions = _keys(actions, PANEL_HOST, "Webview actions")
-    protocol = "extension/src/webview/protocol.ts"
+    protocol = "extension/vscode/src/webview/protocol.ts"
     declared = set(_literals(_section(_read(root, protocol), r"^export type Act = ", r";", protocol)))
     if actions != declared:
         raise ValueError(f"{PANEL_HOST}: Webview dispatch differs from {protocol}")
@@ -228,7 +228,7 @@ def _settings(root: Path, rows: dict[str, str]) -> None:
         raise ValueError(f"{SETTINGS_SCHEMA}: facade.json keys differ from {FRAMEWORK_SETTINGS}")
     files = _names(re.findall(r'^pub const SETTINGS_FILE: &str = "([\w.]+)";$', _read(root, FRAMEWORK_SETTINGS), re.MULTILINE),
                    FRAMEWORK_SETTINGS, "settings filename")
-    schema_path = "./" + SETTINGS_SCHEMA.removeprefix("extension/")
+    schema_path = "./" + SETTINGS_SCHEMA.removeprefix("extension/vscode/")
     associations = {
         pattern
         for validation in contributions["jsonValidation"] if validation["url"] == schema_path
@@ -261,7 +261,7 @@ def _settings(root: Path, rows: dict[str, str]) -> None:
     _add(rows, boundary, "adapter", adapters, SETTINGS_SCHEMA)
     _add(rows, boundary, "cli-field", cli_fields, SETTINGS_SCHEMA)
 
-    paths = "extension/src/record/paths.ts"
+    paths = "extension/vscode/src/record/paths.ts"
     environment = re.findall(r"^export const FACADE_HOME_VARIABLE = '([A-Z_]+)';$", _read(root, paths), re.MULTILINE)
     _add(rows, boundary, "environment", environment, paths)
 

@@ -19,6 +19,8 @@ Framework's rather than repeat it. How to build, test and package the extension:
 
 ## Documents
 
+The [Extension change register](changes/README.md) lists the work in each version and links to its verification.
+
 ### Spec: what it does
 
 | Document | Covers |
@@ -42,7 +44,7 @@ Framework's rather than repeat it. How to build, test and package the extension:
 
 | Document | Covers |
 | --- | --- |
-| [Architecture](islands/architecture.md) | The processes, the island map of `extension/islands.json`, the rules between islands |
+| [Architecture](islands/architecture.md) | The processes, the island map of `extension/vscode/islands.json`, the rules between islands |
 | [Engineering](islands/engineering.md) | Public editor APIs, build, packaging and release, localization, checks, isolation, retired rule IDs |
 | [Facade Framework connection](islands/framework-connection.md) | The connection to Facade Framework and its typed calls and watches |
 | [Workspace agents](islands/workspace-agents.md) | The roster and Pins, agent operations, Pin recovery |
@@ -84,7 +86,7 @@ them.
 
 ## Writing these documents
 
-Each document has two halves under fixed headings, as Facade Framework's do:
+Each rule document has two halves under fixed headings, as Facade Framework's do:
 
 - **Guide**, for people: a summary, a diagram where it helps, the rules in plain words with their IDs, tables,
   scenarios, the reasons that are not obvious, and what is deliberately not done.

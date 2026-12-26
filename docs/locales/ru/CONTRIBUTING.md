@@ -7,7 +7,7 @@ Facade Code запускает CLI агентов, такие как Claude Code
 | Продукт | Что это | Код |
 | --- | --- | --- |
 | Facade Framework | Запускает CLI агентов на ваших машинах: `facade` — для людей и скриптов, `facade-mcp` — для агентов и приложений | `framework/`, на Rust |
-| Facade Extension | Встраивает этих агентов в VS Code: панель агентов и их терминалы | `extension/`, на TypeScript |
+| Facade Extension | Встраивает этих агентов в VS Code: панель агентов и их терминалы | `extension/vscode/`, на TypeScript |
 
 Это руководство объясняет, как сообщить об ошибке или предложить идею, как собрать и протестировать каждый продукт и как изменение попадает в `main`. Об уязвимостях безопасности сообщайте конфиденциально, как описано в [SECURITY.md](SECURITY.md). Агенты-разработчики также следуют [AGENTS.md](../../../AGENTS.md).
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # в Windows, в PowerShell: scripts\test-all.
 Установите Node 24 — версию, указанную в `extension/.nvmrc`.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # в Linux: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` берёт программы Facade Framework из релиза, указанного в `facadeFrameworkVersion` в `extension/package.json`; если ваше изменение затрагивает `framework/`, задайте `FACADE_FRAMEWORK_PROGRAMS=source`, чтобы собрать их из этой папки. Набор интеграционных тестов запускает официальный VS Code, указанный в `VSCODE_EXECUTABLE`, с собственным профилем и фиктивными CLI. Задайте эту переменную в Linux и Windows; в macOS по умолчанию используется стандартно установленный VS Code. Подробности — на странице [Тестирование Extension](../../extension/quality/testing.md#commands).
+`npm run package` берёт программы Facade Framework из релиза, указанного в `facadeFrameworkVersion` в `extension/vscode/package.json`; если ваше изменение затрагивает `framework/`, задайте `FACADE_FRAMEWORK_PROGRAMS=source`, чтобы собрать их из этой папки. Набор интеграционных тестов запускает официальный VS Code, указанный в `VSCODE_EXECUTABLE`, с собственным профилем и фиктивными CLI. Задайте эту переменную в Linux и Windows; в macOS по умолчанию используется стандартно установленный VS Code. Подробности — на странице [Тестирование Extension](../../extension/quality/testing.md#commands).
 
 ### Документация
 

@@ -25,10 +25,12 @@ APPROVAL_PAGES = ('docs/framework/release/process.md', 'docs/framework/release/a
 SHARED_FRAMEWORK_PATHS = {
     '.github/workflows/framework-change-check.yml',
     'extension/scripts/framework.mjs',
-    'extension/scripts/native-package-evidence.mjs',
-    'extension/scripts/release-mirror.mjs',
-    'extension/scripts/release.mjs',
-    'extension/scripts/release.test.mjs',
+} | {
+    # A release branch can contain commits from both sides of the client move.
+    f'{client}/{path}'
+    for client in ('extension', 'extension/vscode')
+    for path in ('scripts/native-package-evidence.mjs', 'scripts/release-mirror.mjs', 'scripts/release.mjs',
+                 'scripts/release.test.mjs', 'src/base/frameworkProtocol.ts', 'src/base/names.ts')
 }
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
 CHANGE_ID = r'FW-[1-9][0-9]*'

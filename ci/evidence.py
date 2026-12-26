@@ -26,12 +26,12 @@ PLATFORM = 'linux-x64'
 HARNESS_FILES = (
     'framework/scripts/leftovers.sh',
     'framework/scripts/test-all.sh',
-    'extension/src/test/integration/index.ts',
-    'extension/src/test/integration/journey.it.ts',
-    'extension/src/test/integration/run.ts',
-    'extension/src/test/integration/builtinFixtures.ts',
-    'extension/src/test/integration/cutover.ts',
-    'extension/src/test/integration/cutoverDriver.ts',
+    'extension/vscode/src/test/integration/index.ts',
+    'extension/vscode/src/test/integration/journey.it.ts',
+    'extension/vscode/src/test/integration/run.ts',
+    'extension/vscode/src/test/integration/builtinFixtures.ts',
+    'extension/vscode/src/test/integration/cutover.ts',
+    'extension/vscode/src/test/integration/cutoverDriver.ts',
 )
 INPUT_FILES = (*HARNESS_FILES, '.github/workflows/ci-acceptance.yml', 'docs/process/ci.md')
 EDITOR_PASS = 'Facade acceptance test '
@@ -101,8 +101,8 @@ def make_plan(root, pilots, run_id):
     if 'prior' in packages:
         plan['prior_vsix'] = {name: sha for name, (_, sha) in PRIOR_VSIX.items()}
     if 'candidate' in packages:
-        extension = read_json(root / 'extension/package.json')
-        window = read_json(root / 'extension/window/package.json')
+        extension = read_json(root / 'extension/vscode/package.json')
+        window = read_json(root / 'extension/vscode/window/package.json')
         plan['candidate_vsix'] = [
             f'{extension["name"]}-{PLATFORM}-{extension["version"]}.vsix',
             f'{window["name"]}-{window["version"]}.vsix',
@@ -238,7 +238,7 @@ def command_for(root, bindings, log_path, vscode, env):
         ], env
     names = [entry['name'] for entry in bindings]
     if binding['runner'] == 'extension-unit':
-        return root / 'extension', [
+        return root / 'extension/vscode', [
             'node', 'node_modules/mocha/bin/mocha.js', '--ui', 'tdd', '--timeout', '30000',
             '--require', 'build/out/test/setup.js', '--grep', mocha_pattern(names),
             '--reporter', 'json', '--reporter-option', f'output={log_path}',
@@ -259,7 +259,7 @@ def command_for(root, bindings, log_path, vscode, env):
         if binding['journey'] in ('activation-failure', 'incompatible-activation'):
             # Observe the outcome of Facade Framework startup through the real workbench.
             editor_env['FACADE_IT_IMPLEMENTATION'] = 'framework'
-    return root / 'extension', ['xvfb-run', '-a', 'node', 'build/out/test/integration/run.js'], editor_env
+    return root / 'extension/vscode', ['xvfb-run', '-a', 'node', 'build/out/test/integration/run.js'], editor_env
 
 
 def child_exit_code(process, timeout, cancelled):
@@ -331,7 +331,7 @@ def build_extension(root, env, output_dir, package_update=False):
         ):
             print(f'Preparing editor: {" ".join(args)}', flush=True)
             print('$ ' + ' '.join(args), file=log, flush=True)
-            status = execute(args, root / 'extension', env, log)
+            status = execute(args, root / 'extension/vscode', env, log)
             if status != 'pass':
                 return status
     return 'pass'
@@ -529,14 +529,14 @@ def run_pilots(root, plan, product, output_dir, vscode, *, editor_stage, editor_
     env.update(RUSTC=rustc, RUSTC_WRAPPER='', RUSTC_WORKSPACE_WRAPPER='')
     node = None
     if product == 'extension':
-        node = subprocess.check_output(['node', '--version'], cwd=root / 'extension', env=env, text=True).strip()
+        node = subprocess.check_output(['node', '--version'], cwd=root / 'extension/vscode', env=env, text=True).strip()
         if not node.startswith(f'v{plan["node_major"]}.'):
             raise AcceptanceError(f'expected Node {plan["node_major"]}, observed {node}')
         (output_dir / 'node-version.txt').write_text(node + '\n')
     started = time.monotonic()
     if product == 'extension' and vscode is None:
         print(f'Staging official VS Code {EDITOR["version"]}', flush=True)
-        vscode = stage_editor(root / 'extension/.vscode-test', editor_stage,
+        vscode = stage_editor(root / 'extension/vscode/.vscode-test', editor_stage,
                               output_dir / 'editor-download.log', env)
         editor = editor_identity(vscode)
     package_stages = sorted({
@@ -553,7 +553,7 @@ def run_pilots(root, plan, product, output_dir, vscode, *, editor_stage, editor_
         for name in plan['candidate_vsix']:
             if name != Path(name).name:
                 raise AcceptanceError(f'invalid candidate update package name {name}')
-            shutil.copyfile(root / 'extension' / 'build' / 'vsix' / name, candidate_packages / name)
+            shutil.copyfile(root / 'extension/vscode' / 'build' / 'vsix' / name, candidate_packages / name)
         staged_digests = update_package_digests(plan, output_dir, package_stages)
     preparation_ms = round((time.monotonic() - started) * 1000)
     cancelled = Event() if product == 'extension' and prepared == 'pass' else None

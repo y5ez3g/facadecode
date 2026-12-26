@@ -11,9 +11,9 @@ and changes only with it.
 
 Its two parts:
 
-- **Connection and reconnect**: `extension/src/host/framework/connection.ts`, `daemonTypes.ts`, `rpc.ts`.
-- **Typed queries and subscriptions**: `extension/src/base/frameworkProtocol.ts`,
-  `extension/src/host/framework/types.ts`.
+- **Connection and reconnect**: `extension/vscode/src/host/framework/connection.ts`, `daemonTypes.ts`, `rpc.ts`.
+- **Typed queries and subscriptions**: `extension/vscode/src/base/frameworkProtocol.ts`,
+  `extension/vscode/src/host/framework/types.ts`.
 
 What it does for a window is in [window](../spec/window.md) ([WIN-2](../spec/window.md), [WIN-3](../spec/window.md),
 [WIN-10](../spec/window.md) to [WIN-15](../spec/window.md)) and the
@@ -53,22 +53,22 @@ It never does these:
   ([CALL-13](../spec/interfaces/framework.md)).
 - Show anything: no notification, no panel, no tab.
 - Know agents, Pins, locations or the workspace. It carries calls and changes as Facade Framework typed them.
-- Edit `extension/src/base/frameworkProtocol.ts`, which Facade Framework's protocol test generates.
+- Edit `extension/vscode/src/base/frameworkProtocol.ts`, which Facade Framework's protocol test generates.
 - Read `facade.home`. It takes the Facade home it is given.
 
 ### Who it talks to
 
 | Who | How | Defined in |
 | --- | --- | --- |
-| The root, `extension/src/host/framework/index.ts` | `startDaemon` with `--takeover`, `connectFramework`, `startupFailureOf`, `FACADE_PROGRAM` | [Interface](#interface) |
+| The root, `extension/vscode/src/host/framework/index.ts` | `startDaemon` with `--takeover`, `connectFramework`, `startupFailureOf`, `FACADE_PROGRAM` | [Interface](#interface) |
 | Workspace agents | `FrameworkLink`: calls, the `agents` watch; `errorOf`, `isConnectionError` | [Interface](#interface) |
 | Terminal view | `FrameworkLink.watchAttach`, `FrameworkLink.notify` for raw input | [Interface](#interface) |
 | Launch and locations, Panel and pickers | `location.list`, `cli.list`, `agent.resume_list`, `daemon.status`, `machine.rename`, `machine.remove`, through the root's wiring | [Facade Framework interface](../spec/interfaces/framework.md) |
 | The daemon | Daemon API v1, `kind` `ide` | [Daemon API](../../framework/spec/interfaces/daemon-api.md) |
 | The `facade` program | `facade daemon` with `--takeover`, `--detach` or `--await-startup` | [Facade Framework's `facade` island](../../framework/islands/facade.md) |
 
-It uses the shared `extension/src/base/connect.ts` `connectWithin`, `extension/src/base/lines.ts` `lineReader`,
-`extension/src/base/async.ts` `timeout` and `extension/src/base/errors.ts` `clauseOf`, `messageOf`.
+It uses the shared `extension/vscode/src/base/connect.ts` `connectWithin`, `extension/vscode/src/base/lines.ts` `lineReader`,
+`extension/vscode/src/base/async.ts` `timeout` and `extension/vscode/src/base/errors.ts` `clauseOf`, `messageOf`.
 
 ### How it works
 
@@ -131,7 +131,7 @@ kind: another user's socket folder, a different version, Windows Security, a mis
 
 ### Interface
 
-The names other islands may import, as `extension/islands.json` grants them:
+The names other islands may import, as `extension/vscode/islands.json` grants them:
 
 | File | Name | Granted to |
 | --- | --- | --- |
@@ -142,7 +142,7 @@ The names other islands may import, as `extension/islands.json` grants them:
 | `host/framework/types.ts` | `FrameworkLink`, `DaemonError` | Agent operations, Pin recovery, Root (`DaemonError`) |
 | `host/framework/types.ts` | `FrameworkLink`, `ResizeAttach`, `encodeTerminalInput` | Editor tabs |
 | `base/frameworkProtocol.ts` | `AgentRef`, `AgentState`, `LocationKind` | Shared contracts |
-| `base/frameworkProtocol.ts` | `AgentRef`, `AgentInfo`, `DaemonOperations`, `DaemonTopics`, `MachineInfo`, `MachineState`, `ResumeCandidate`, `ResumeCandidateTarget` | The islands that use them, as `extension/islands.json` lists |
+| `base/frameworkProtocol.ts` | `AgentRef`, `AgentInfo`, `DaemonOperations`, `DaemonTopics`, `MachineInfo`, `MachineState`, `ResumeCandidate`, `ResumeCandidateTarget` | The islands that use them, as `extension/vscode/islands.json` lists |
 
 `FrameworkLink`:
 
@@ -173,7 +173,7 @@ The names other islands may import, as `extension/islands.json` grants them:
 - **Compatibility.** The extension is a client of a published API: a change to what it sends or expects follows
   Facade Framework's [compatibility review](../../framework/islands/engineering.md#compatibility-contracts).
   `base/frameworkProtocol.ts` changes only by regeneration from `framework/crates/base`.
-- **Tests.** `npm test` from `extension/`: `frameworkConnection.test.ts` drives a fake daemon on a real socket,
+- **Tests.** `npm test` from `extension/vscode/`: `frameworkConnection.test.ts` drives a fake daemon on a real socket,
   `windowsSecurity.test.ts` a fake `child_process`. The `lifetime` and `shared-attach` integration journeys run a real
   Facade Framework (`npm run test:integration` with `FACADE_IT_ONLY`).
 - **Docs.** This page, and the two spec pages above.

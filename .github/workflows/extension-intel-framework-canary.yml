@@ -15,7 +15,7 @@ permissions:
 defaults:
   run:
     shell: bash
-    working-directory: extension
+    working-directory: extension/vscode
 
 env:
   FACADE_PACKAGE_TARGET: darwin-x64
@@ -50,7 +50,7 @@ jobs:
       - run: npm run test:package
       - name: Pack Framework from the native VSIX
         run: |
-          node ../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
+          node ../../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
             --vsix "build/vsix/facadecode-$FACADE_PACKAGE_TARGET-"*.vsix --out-dir build/framework
       - name: Record the native package digests
         id: evidence
@@ -64,10 +64,10 @@ jobs:
         with:
           name: intel-framework-${{ github.run_attempt }}
           path: |
-            extension/build/vsix/*.vsix
-            extension/build/framework/facade-framework-darwin-x64.tar.gz
-            extension/build/framework/SHA256SUMS
-            extension/build/native-package-evidence.json
+            extension/vscode/build/vsix/*.vsix
+            extension/vscode/build/framework/facade-framework-darwin-x64.tar.gz
+            extension/vscode/build/framework/SHA256SUMS
+            extension/vscode/build/native-package-evidence.json
           if-no-files-found: error
           compression-level: 0
 
@@ -94,7 +94,7 @@ jobs:
       - name: Verify the native package target
         run: |
           node --input-type=module <<'JS'
-          import { packageTarget } from './scripts/native.mjs';
+          import { packageTarget } from '../scripts/native.mjs';
           console.info(`Building and testing ${packageTarget(process.env.FACADE_PACKAGE_TARGET)}`);
           JS
       - name: Download and verify the Framework handoff
@@ -157,7 +157,7 @@ jobs:
       - name: Download official VS Code for isolated tests
         timeout-minutes: 9
         run: |
-          python -B ../ci/editor_archive.py "$FACADE_PACKAGE_TARGET" \
+          python -B ../../ci/editor_archive.py "$FACADE_PACKAGE_TARGET" \
             --cache "$RUNNER_TEMP/facade-desktop-cache" --stage "$RUNNER_TEMP/facade-desktop" \
             --log "$RUNNER_TEMP/facade-desktop.log" --github-env "$GITHUB_ENV"
       - run: npm ci
@@ -183,5 +183,5 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: intel-canary-editor-tests-framework-${{ github.run_attempt }}
-          path: extension/build/integration.log
+          path: extension/vscode/build/integration.log
           if-no-files-found: ignore

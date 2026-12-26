@@ -7,10 +7,10 @@ the agent's screen from Facade Framework's Attach, sends the person's keys back,
 the agent's Pin and reopens the pinned agents' tabs after a reload. It is its own island because the editor's tabs,
 groups and focus follow rules of their own, which no other part of Facade Extension should need to know. What the tabs
 do for the person is [Terminals](../spec/terminals.md); this page says how the code does it. Folder
-`extension/src/host/terminal/`, with `extension/src/host/framework/terminals.ts` and four files of
-`extension/src/base/`.
+`extension/vscode/src/host/terminal/`, with `extension/vscode/src/host/framework/terminals.ts` and four files of
+`extension/vscode/src/base/`.
 
-It has two parts, as `extension/islands.json` names them:
+It has two parts, as `extension/vscode/islands.json` names them:
 
 - **Editor tabs**: `host/framework/terminals.ts` and `host/terminal/agentTerminals.ts`. The tabs, their identity, the
   focus, pin marks, copies, the reopening after a reload, and each tab's Attach watch.
@@ -64,7 +64,7 @@ It never does these:
 | Workspace agents (`host/framework/agents.ts` `FrameworkAgents`) | Calls on `FrameworkTerminals`; its events back | [Interface](#interface) |
 | Facade Framework connection (`host/framework/types.ts` `FrameworkLink`) | `watchAttach`, `notify('agent.type')`, `connected` | [Daemon API](../../framework/spec/interfaces/daemon-api.md) |
 | Root (`host/framework/index.ts` `activateFramework`) | Builds `WindowColours` and `FrameworkTerminals`; wires the panel's motion preference to `systemMotion` | [Interface](#interface) |
-| The Window Component | The command `facade.window.terminals`: `activate`, `begin`, `finish`, `cancel`, `retire` | `extension/src/base/windowIdentity.ts` `TerminalRegistration` |
+| The Window Component | The command `facade.window.terminals`: `activate`, `begin`, `finish`, `cancel`, `retire` | `extension/vscode/src/base/windowIdentity.ts` `TerminalRegistration` |
 | The editor | Pseudoterminals, `window.tabGroups`, terminal events, workbench commands | VS Code's extension API |
 
 #### Depends on
@@ -138,7 +138,7 @@ opened. Then `pinnedSequenceOver` asks the Window Component to retire the earlie
 
 ### Interface
 
-What other islands use, as `extension/islands.json` lists it:
+What other islands use, as `extension/vscode/islands.json` lists it:
 
 | Name | File | Used by | What it is |
 | --- | --- | --- | --- |
@@ -180,7 +180,7 @@ The workspace state `facade.tabPlaces` maps an agent's key to `{"column": n}` or
 
 - **Files.** The table in [How it works](#how-it-works) says what each file does. The behavior is
   [Terminals](../spec/terminals.md); change its rules first.
-- **Tests.** `npm test` from `extension/`: `frameworkTerminals.test.ts`, `agentPty.test.ts`, `mouseModes.test.ts`,
+- **Tests.** `npm test` from `extension/vscode/`: `frameworkTerminals.test.ts`, `agentPty.test.ts`, `mouseModes.test.ts`,
   `displayErases.test.ts`, `mouseReports.test.ts`, `host.frameworkAgentPins.test.ts`, `host.frameworkAgentSpin.test.ts`,
   `host.frameworkPinRestore.test.ts`, `entryIcons.test.ts`.
   The tab journeys run in a real

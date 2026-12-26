@@ -121,7 +121,7 @@ class CollectionFixture(GateFixture):
 
 class GateCollectionTests(CollectionFixture, unittest.TestCase):
     def test_rejected_plan_keeps_the_observed_candidate_and_skips_workflow_reads(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         reason = "invalid or duplicate case ID 'core/configuration/cli-field/args'"
         with patch('gate_collect.candidate_plan', side_effect=AcceptanceError(reason)):
             result = self.collect_fixture('failure')
@@ -137,7 +137,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
         ])
 
     def test_extension_collection_replays_using_the_existing_local_contract(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         result = self.collect_fixture('success', head=self.plan['head'], base=self.base)
         observations = self.collection / 'observations.json'
         self.assertEqual(result['observations'], str(observations))
@@ -184,7 +184,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
         self.assertTrue(all('/actions/' not in endpoint for endpoint in self.queries()))
 
     def test_explains_a_missing_run_and_a_run_for_a_stale_base(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         stale = 'a' * 40
         run = deepcopy(self.snapshot['workflows'][EXTENSION]['run'])
         run['pull_requests'][0]['base']['sha'] = stale
@@ -197,7 +197,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
         self.assertFalse(any('/attempts/' in endpoint for endpoint in self.queries()))
 
     def test_preserves_a_stale_observed_merge_from_native_archive(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         stale = 'a' * 40
         self.native_archive(EXTENSION, revision=stale)
         result = self.collect_fixture('pending')
@@ -208,7 +208,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
         self.assertEqual(decide(*self.arguments, file)['status'], 'pending')
 
     def test_explains_a_missing_native_artifact_without_downloading_it(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         entry = self.snapshot['workflows'][EXTENSION]
         artifact = next(item for item in entry['artifacts'][0]['artifacts']
                         if item['name'] == 'release-fixture-linux-x64-1')
@@ -221,7 +221,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
         self.assertNotIn(f'{self.prefix}/actions/artifacts/{artifact["id"]}/zip', self.queries())
 
     def test_attempt_churn_cannot_publish_a_snapshot(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         run = self.snapshot['workflows'][EXTENSION]['run']
         shadow_run = self.snapshot['workflows'][SHADOW]['run']
         self.respond(self.runs_endpoint, self.pages('workflow_runs', [shadow_run, run]),
@@ -242,7 +242,7 @@ class GateCollectionTests(CollectionFixture, unittest.TestCase):
             self.collect_fixture(head=self.plan['head'])
 
     def test_cancelled_current_attempt_keeps_its_record_without_reading_evidence(self):
-        self.create_collection_fixture('extension/src/extension.ts')
+        self.create_collection_fixture('extension/vscode/src/extension.ts')
         run = self.snapshot['workflows'][EXTENSION]['run']
         run['conclusion'] = 'cancelled'
         result = self.collect_fixture('failure')

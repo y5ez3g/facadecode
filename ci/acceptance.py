@@ -23,13 +23,16 @@ POLICY_PATHS = {
     '.github/workflows/extension-release.yml',
 }
 SHARED_PRODUCT_INPUTS = {
-    'extension/src/base/frameworkProtocol.ts',
-    'extension/src/base/names.ts',
+    'extension/vscode/src/base/frameworkProtocol.ts',
+    'extension/vscode/src/base/names.ts',
 }
 # Editor journeys run with Claude Code alone, so no runner can bind the editor's configuration cases
 # of the other built-in CLIs. They stay pending without counting against the pending limit.
 UNBINDABLE = re.compile(r'extension/configuration-framework/(?:adapter|built-in)/(?!claude$|custom$)[^/]+')
-PRODUCT_GUIDES = {'framework/README.md', 'framework/AGENTS.md', 'extension/README.md', 'extension/AGENTS.md'}
+PRODUCT_GUIDES = {
+    'framework/README.md', 'framework/AGENTS.md', 'extension/README.md', 'extension/vscode/README.md',
+    'extension/AGENTS.md',
+}
 
 
 def affected_products(paths):

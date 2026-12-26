@@ -7,7 +7,7 @@ Facade Code は、Claude Code や Codex などのエージェント CLI をコ�
 | 製品 | 概要 | コード |
 | --- | --- | --- |
 | Facade Framework | お使いの複数のマシンにまたがってエージェント CLI を実行します。人とスクリプト向けに `facade` を、エージェントとアプリ向けに `facade-mcp` を備えています | `framework/`、Rust で記述 |
-| Facade Extension | それらのエージェントを VS Code に取り込みます。エージェントのパネルと、各エージェントのターミナルです | `extension/`、TypeScript で記述 |
+| Facade Extension | それらのエージェントを VS Code に取り込みます。エージェントのパネルと、各エージェントのターミナルです | `extension/vscode/`、TypeScript で記述 |
 
 このガイドでは、バグを報告する方法、改善を提案する方法、各製品をビルドしてテストする方法、変更を `main` に提出する手順を説明します。脆弱性は[セキュリティポリシー](SECURITY.md)に従って非公開で報告してください。コーディングエージェントは [AGENTS.md](../../../AGENTS.md) にも従います。
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # Windows の PowerShell では: scripts\test-
 `extension/.nvmrc` で指定されているバージョンである Node 24 をインストールします。
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # Linux では: xvfb-run -a npm run test:integration
 ```
 
-`npm run package` は、`extension/package.json` の `facadeFrameworkVersion` で指定されているリリースから Facade Framework のプログラムを取得します。変更が `framework/` に及ぶ場合は、`FACADE_FRAMEWORK_PROGRAMS=source` を設定してソースからビルドしてください。統合テストスイートは、`VSCODE_EXECUTABLE` で指定された公式の VS Code を、専用のプロファイルとフェイクの CLI で実行します。Linux と Windows ではこの変数を設定してください。macOS では標準のインストールが既定で使われます。詳細は [Extension のテスト](../../extension/quality/testing.md#commands)にあります。
+`npm run package` は、`extension/vscode/package.json` の `facadeFrameworkVersion` で指定されているリリースから Facade Framework のプログラムを取得します。変更が `framework/` に及ぶ場合は、`FACADE_FRAMEWORK_PROGRAMS=source` を設定してソースからビルドしてください。統合テストスイートは、`VSCODE_EXECUTABLE` で指定された公式の VS Code を、専用のプロファイルとフェイクの CLI で実行します。Linux と Windows ではこの変数を設定してください。macOS では標準のインストールが既定で使われます。詳細は [Extension のテスト](../../extension/quality/testing.md#commands)にあります。
 
 ### ドキュメント
 

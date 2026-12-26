@@ -38,9 +38,11 @@ changes. The [README](../docs/extension/README.md) lists every document and its 
   use or the saved workspace roster, Pins or identity, which [storage](../docs/extension/spec/interfaces/storage.md)
   lists. [The previous build](../docs/extension/quality/acceptance.md#the-previous-build) names the required prior-build
   inputs.
-- Amend the owning rule first, with its reason where it helps, then the pages that cite it, then implement. The
-  documents keep no change log or decision log; git history records how they changed. Code comments, test titles and
-  commit messages cite rules by ID, and `python3 -B -m unittest discover -s ci` checks that each cited ID is defined.
+- Record the change, implementation and verification under its target version in the
+  [Extension change register](../docs/extension/changes/README.md).
+- Amend the owning rule first, with its reason where it helps, then the pages that cite it, then implement. Keep
+  rule pages focused on current behavior. Code comments, test titles and commit messages cite rules by ID,
+  and `python3 -B -m unittest discover -s ci` checks that each cited ID is defined.
   Preserve the owner's decisions. Never weaken a requirement to hide an implementation gap.
 
 ## 4 Engineering safeguards
@@ -56,12 +58,12 @@ The full rules are in [engineering](../docs/extension/islands/engineering.md). I
 - Run a real CLI only when asked, and only in isolated state; never run a real Qwen probe (ENG-24, DEV-31).
   Task-specific agent authorization does not permit changes to global credentials/settings.
 - Run meaningful regression tests and required milestone gates. Docs-only edits run the documentation check
-  (`python3 -B ../ci/check_docs.py`), not code suites.
+  (`python3 -B ../../ci/check_docs.py`), not code suites.
 - Native/remote support and true window-lifetime/draft detection require evidence. Do not equate a build with a working product.
 
 ## 5 Build and test
 
-Use Node 24 (`.nvmrc`). Run every command inside `extension/`:
+Use Node 24 (`../.nvmrc`). Run every command inside `extension/vscode/`:
 
 ```sh
 npm ci
@@ -95,6 +97,6 @@ For packaged cutover, set `FACADE_IT_RELEASED` to the digest-verified published 
 
 ## 6 Other files
 
-`README.md` introduces the extension, and `GUIDE.md` explains how to use it and honestly states its status. Both
+`vscode/README.md` introduces the extension, and `vscode/GUIDE.md` explains how to use it and honestly states its status. Both
 follow the specification and are not a second specification. Specifications are English; conversation with the
 owner is Chinese.

@@ -1,7 +1,7 @@
 """Check the documentation's rule IDs and relative links.
 
-Rule IDs: every rule ID that code or a test cites under framework/, extension/src/, extension/scripts/,
-extension/media/ or ci/ is defined in the documents of the product its prefix belongs to, docs/framework/ or
+Rule IDs: every rule ID that code or a test cites under framework/, extension/vscode/src/, extension/vscode/scripts/,
+extension/vscode/media/, extension/scripts/, extension/media/, extension/test/ or ci/ is defined in the documents of the product its prefix belongs to, docs/framework/ or
 docs/extension/, as the first cell of a table row or at the start of a list item.
 Links: every relative link in the Markdown files under docs/ and framework/ and in the root Markdown files names a
 file or folder that exists, in the same letter case.
@@ -29,7 +29,8 @@ RULE = rf'(?:{"|".join(OWNER)})-[0-9]+'
 # Facade Framework's code still cites, are not read as IDs.
 CITED = re.compile(rf'\b{RULE}\b(?!\.[0-9])')
 DEFINED = re.compile(rf'^\s*(?:\||[-*+]\s|[0-9]+[.)]\s)\s*[*_`]*({RULE})\b(?!\.[0-9])')
-CODE = ('framework', 'extension/src', 'extension/scripts', 'extension/media', 'ci')
+CODE = ('framework', 'extension/vscode/src', 'extension/vscode/scripts', 'extension/vscode/media',
+        'extension/scripts', 'extension/media', 'extension/test', 'ci')
 CODE_SUFFIXES = {'.rs', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.py', '.sh', '.ps1', '.toml', '.sql', '.css'}
 SKIPPED_DIRS = {'node_modules', 'target', 'vendor'}
 FENCE = re.compile(r'^\s*(`{3,}|~{3,})')

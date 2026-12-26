@@ -87,6 +87,21 @@ class ExtensionSourceTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(output, '', 'A refused request must not select released programs')
 
+    def test_release_builds_locate_the_current_client_or_a_pre_move_tag(self):
+        layout = shell(named(self.blocks, 'Locate the VS Code client in the source checkout'))
+        for manifest, client in (('vscode/package.json', 'vscode'), ('package.json', '.')):
+            with self.subTest(manifest=manifest):
+                setup = f'mkdir vscode && touch {manifest}\n'
+                result, output = self.run_shell(setup + layout, GITHUB_OUTPUT='/dev/stdout')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                directory = 'extension/vscode' if client == 'vscode' else 'extension'
+                self.assertEqual(result.stdout, f'client={directory}\n')
+                self.assertEqual(output, f'CLIENT_DIR={client}\n')
+        result, output = self.run_shell(layout, GITHUB_OUTPUT='/dev/stdout')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing VS Code package manifest', result.stdout)
+        self.assertEqual(output, '')
+
     def test_source_accepts_both_branch_families_and_only_the_same_checkout(self):
         for branch in ['refs/heads/release/framework-0.0.5', 'refs/heads/integration/framework-0.0.5']:
             for ref in ['', branch, SHA]:

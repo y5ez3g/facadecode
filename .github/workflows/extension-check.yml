@@ -166,11 +166,27 @@ jobs:
             echo 'The checked-out source differs from the run commit SHA.' >&2
             exit 1
           fi
+      # DEV-14, DEV-15. A release can rebuild a tag from before the VS Code client moved.
+      - name: Locate the VS Code client in the source checkout
+        id: layout
+        run: |
+          if [[ -f vscode/package.json ]]; then
+            client=vscode
+            directory=extension/vscode
+          elif [[ -f package.json ]]; then
+            client=.
+            directory=extension
+          else
+            echo "::error::Missing VS Code package manifest"
+            exit 1
+          fi
+          echo "client=$directory" >> "$GITHUB_OUTPUT"
+          echo "CLIENT_DIR=$client" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v4
         with:
           node-version-file: extension/.nvmrc
           cache: npm
-          cache-dependency-path: extension/package-lock.json
+          cache-dependency-path: ${{ steps.layout.outputs.client }}/package-lock.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -208,12 +224,16 @@ jobs:
             --cache "$RUNNER_TEMP/facade-desktop-cache" --stage "$RUNNER_TEMP/facade-desktop" \
             --log "$RUNNER_TEMP/facade-desktop.log" --github-env "$GITHUB_ENV"
       - run: npm ci
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.framework_only"
       - run: npm run compile
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only"
       - run: npm test
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only"
       - name: Release script tests
+        working-directory: ${{ steps.layout.outputs.client }}
         id: release-tests
         if: "!inputs.package_only && runner.os == 'Linux'"
         run: |
@@ -224,6 +244,7 @@ jobs:
             node --test scripts/release.test.mjs
           fi
       - name: Record the release fixture results
+        working-directory: ${{ steps.layout.outputs.client }}
         if: github.event_name == 'pull_request' && matrix.target == 'linux-x64' && steps.release-tests.outcome == 'success'
         run: node scripts/release-fixture-evidence.mjs stamp "$RUNNER_TEMP/release-fixture"
       - name: Keep the release fixture output
@@ -236,6 +257,7 @@ jobs:
           path: ${{ runner.temp }}/release-fixture/
           if-no-files-found: error
       - run: node scripts/l10n.mjs check
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only"
       - run: python ../ci/check_docs.py
         if: "!inputs.package_only"
@@ -262,6 +284,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
       - run: npm run package -- --target "$FACADE_PACKAGE_TARGET" $FACADE_SIGN
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.framework_only && !env.FACADE_MAC_SIGN"
       - name: Build standalone Framework programs
         if: inputs.framework_only
@@ -277,30 +300,31 @@ jobs:
         run: |
           receipt="$RUNNER_TEMP/facade-macos-signing.json"
           if [[ "$FACADE_RELEASE_PRODUCT" == framework ]]; then
-            node scripts/sign-macos.mjs --bin-dir bin --receipt "$receipt"
+            node "$CLIENT_DIR/scripts/sign-macos.mjs" --bin-dir bin --receipt "$receipt"
           else
-            node scripts/package.mjs --target "$FACADE_PACKAGE_TARGET" --sign-macos "$receipt"
+            node "$CLIENT_DIR/scripts/package.mjs" --target "$FACADE_PACKAGE_TARGET" --sign-macos "$receipt"
           fi
       - run: npm run test:package
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.framework_only"
       - name: Pack framework from the native VSIX
         if: "!inputs.framework_only"
         run: |
           node ../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
-            --vsix "build/vsix/facadecode-$FACADE_PACKAGE_TARGET-"*.vsix --out-dir build/framework
+            --vsix "$CLIENT_DIR/build/vsix/facadecode-$FACADE_PACKAGE_TARGET-"*.vsix --out-dir "$CLIENT_DIR/build/framework"
       - name: Sign the standalone Windows programs
         if: inputs.framework_only && env.FACADE_SIGN
         run: |
           node --input-type=module <<'JS'
           import { BIN } from './scripts/framework.mjs';
-          import { createSigner, signFolder } from './scripts/sign.mjs';
+          const { createSigner, signFolder } = await import(`./${process.env.CLIENT_DIR}/scripts/sign.mjs`);
           signFolder(createSigner(), BIN);
           JS
       - name: Pack the standalone Framework archive
         if: inputs.framework_only
         run: |
           node ../framework/scripts/package-framework.mjs --target "$FACADE_PACKAGE_TARGET" \
-            --bin-dir bin --out-dir build/framework
+            --bin-dir bin --out-dir "$CLIENT_DIR/build/framework"
       - name: Install the local framework archive on Linux and macOS
         if: runner.os != 'Windows'
         run: |
@@ -309,7 +333,7 @@ jobs:
           build=$(cat bin/VERSION)
           env -i HOME="$root/home" PATH="$PATH" FACADE_HOME="$root/state" TMPDIR="$root/tmp" \
             sh ../framework/install.sh --version "${build%%+*}" --expected-build "$build" \
-            --package "build/framework/facade-framework-$FACADE_PACKAGE_TARGET.tar.gz" --no-path --no-activate
+            --package "$CLIENT_DIR/build/framework/facade-framework-$FACADE_PACKAGE_TARGET.tar.gz" --no-path --no-activate
           test "$("$root/state/framework/bin/facade" --version)" = "facade $build"
           test -x "$root/state/framework/bin/facade-mcp"
       - name: Install the local framework archive on Windows
@@ -328,7 +352,7 @@ jobs:
           New-Item -ItemType Directory -Path $env:TEMP | Out-Null
           $build = (Get-Content -Raw -LiteralPath 'bin/VERSION').Trim()
           $version = ($build -split '\+', 2)[0]
-          & ..\framework\install.ps1 -Version $version -ExpectedBuild $build -Package "build\framework\facade-framework-$target.zip" -NoPath -NoActivate
+          & ..\framework\install.ps1 -Version $version -ExpectedBuild $build -Package "$env:CLIENT_DIR\build\framework\facade-framework-$target.zip" -NoPath -NoActivate
           $bin = Join-Path $env:FACADE_HOME 'framework\bin'
           $reported = & "$bin\facade.exe" --version
           if ($LASTEXITCODE -ne 0 -or $reported -cne "facade $build") { throw 'Installed facade did not report the exact BUILD.' }
@@ -338,14 +362,14 @@ jobs:
       - name: Verify the installed Linux x64 candidate
         if: github.event_name == 'pull_request' && matrix.target == 'linux-x64'
         run: |
-          mkdir -p build/native-install
+          mkdir -p "$CLIENT_DIR/build/native-install"
           (cd ../framework && cargo build --locked --release --target x86_64-unknown-linux-musl \
             -p facade-scenarios --bin facade-fakecli)
-          archive=build/framework/facade-framework-linux-x64.tar.gz
-          cp build/framework/SHA256SUMS build/native-install/SHA256SUMS
-          checksums=build/native-install/SHA256SUMS
-          receipt=build/native-install/receipt.json
-          output=build/native-install/output.log
+          archive="$CLIENT_DIR"/build/framework/facade-framework-linux-x64.tar.gz
+          cp "$CLIENT_DIR/build/framework/SHA256SUMS" "$CLIENT_DIR/build/native-install/SHA256SUMS"
+          checksums="$CLIENT_DIR"/build/native-install/SHA256SUMS
+          receipt="$CLIENT_DIR"/build/native-install/receipt.json
+          output="$CLIENT_DIR"/build/native-install/output.log
           python -B ../ci/check_native_install.py "$archive" "$checksums" \
             ../framework/target/x86_64-unknown-linux-musl/release/facade-fakecli --receipt "$receipt" | tee "$output"
           python -B ../ci/acceptance.py verify-native-install "$archive" "$checksums" "$receipt" "$output" \
@@ -355,22 +379,25 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-install-linux-x64-${{ github.run_attempt }}
-          path: extension/build/native-install/
+          path: ${{ steps.layout.outputs.client }}/build/native-install/
           if-no-files-found: ignore
       - name: Build the isolated editor fixtures
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only"
         run: node scripts/build-it.mjs
       - name: Isolated editor journeys on Linux
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only && runner.os == 'Linux'"
         env:
           FACADE_IT_IMPLEMENTATION: framework
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$FACADE_PACKAGE_TARGET" == linux-x64 ]]; then
-            python -B ../ci/run_native_extension.py xvfb-run -a node build/out/test/integration/run.js 2>&1 | tee build/integration.log
+            python -B "$GITHUB_WORKSPACE/ci/run_native_extension.py" xvfb-run -a node build/out/test/integration/run.js 2>&1 | tee build/integration.log
           else
             xvfb-run -a node build/out/test/integration/run.js 2>&1 | tee build/integration.log
           fi
       - name: Isolated editor journeys on Windows
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only && runner.os == 'Windows'"
         env:
           FACADE_IT_IMPLEMENTATION: framework
@@ -381,11 +408,13 @@ jobs:
           cat build/integration.log
           exit "$status"
       - name: Isolated editor journeys on macOS
+        working-directory: ${{ steps.layout.outputs.client }}
         if: "!inputs.package_only && runner.os == 'macOS'"
         env:
           FACADE_IT_IMPLEMENTATION: framework
         run: node build/out/test/integration/run.js 2>&1 | tee build/integration.log
       - name: Verify the published 0.1.5 cutover in the packaged editor
+        working-directory: ${{ steps.layout.outputs.client }}
         id: packaged-cutover
         if: "!inputs.package_only && matrix.target == 'linux-x64'"
         timeout-minutes: 18
@@ -395,7 +424,7 @@ jobs:
         run: |
           prior="$RUNNER_TEMP/facade-0.1.5"
           mkdir -p build/cutover
-          PYTHONPATH=../ci python -B - "$prior" <<'PY'
+          PYTHONPATH="$GITHUB_WORKSPACE/ci" python -B - "$prior" <<'PY'
           import json
           from pathlib import Path
           import sys
@@ -411,7 +440,7 @@ jobs:
           export FACADE_IT_RELEASED="$prior" FACADE_IT_CURRENT="$PWD/build/vsix"
           for variant in exited live uncertain two-windows prior-owner separate-workspaces; do
             FACADE_IT_ONLY="cutover-$variant" FACADE_IT_EXPECT_DRIVER="cutover-$variant" \
-              python -B ../ci/run_native_extension.py xvfb-run -a node build/out/test/integration/run.js \
+              python -B "$GITHUB_WORKSPACE/ci/run_native_extension.py" xvfb-run -a node build/out/test/integration/run.js \
               2>&1 | tee "build/cutover/$variant.log"
           done
       - name: Keep the packaged cutover evidence
@@ -419,14 +448,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: published-cutover-linux-x64
-          path: extension/build/cutover/
+          path: ${{ steps.layout.outputs.client }}/build/cutover/
           if-no-files-found: error
       - name: Keep editor test output
         if: always() && !inputs.package_only
         uses: actions/upload-artifact@v4
         with:
           name: editor-tests-${{ matrix.target }}-framework
-          path: extension/build/integration.log
+          path: ${{ steps.layout.outputs.client }}/build/integration.log
           if-no-files-found: ignore
       - name: Verify the source before package evidence
         if: inputs.framework_source == 'source'
@@ -438,6 +467,7 @@ jobs:
             exit 1
           fi
       - name: Record the tested native package digests
+        working-directory: ${{ steps.layout.outputs.client }}
         id: native-package-evidence
         run: |
           mac_signing=()
@@ -454,10 +484,10 @@ jobs:
         with:
           name: ${{ env.FACADE_RELEASE_PRODUCT }}-${{ matrix.target }}
           path: |
-            extension/build/vsix/*.vsix
-            extension/build/framework/facade-framework-*
-            extension/build/framework/SHA256SUMS
-            extension/build/native-package-evidence.json
+            ${{ steps.layout.outputs.client }}/build/vsix/*.vsix
+            ${{ steps.layout.outputs.client }}/build/framework/facade-framework-*
+            ${{ steps.layout.outputs.client }}/build/framework/SHA256SUMS
+            ${{ steps.layout.outputs.client }}/build/native-package-evidence.json
           if-no-files-found: error
       - name: Record the checked-out source tree
         if: "!inputs.package_only && matrix.target == 'linux-x64'"

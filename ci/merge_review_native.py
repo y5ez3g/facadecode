@@ -91,7 +91,7 @@ def verify_node_evidence(root, script, folder, source, *arguments):
     if node is None:
         raise AcceptanceError('Node is needed to verify the reviewed release and package evidence')
     result = subprocess.run([
-        node, str(root / 'extension/scripts' / script), 'verify', str(folder),
+        node, str(root / 'extension/vscode/scripts' / script), 'verify', str(folder),
         '--revision', source['revision'], '--tree', source['tree'],
         '--run', source['run'].split('/')[1], '--attempt', '1', *arguments,
     ], cwd=root, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, check=True,
@@ -128,7 +128,7 @@ def replay_native(root, repo, candidate, records, output):
 
     if (paths['tested-extension-tree'] / 'extension-tested-tree.txt').read_text().splitlines() != [candidate['tree']]:
         raise AcceptanceError('the native Extension jobs reported a different tested tree')
-    version = read_json(root / 'extension/package.json')['version']
+    version = read_json(root / 'extension/vscode/package.json')['version']
     verify_node_evidence(root, 'native-package-evidence.mjs', packages, source('tested-extension-tree'),
                          '--version', version)
     name = 'release-fixture-linux-x64-1'

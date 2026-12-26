@@ -155,9 +155,17 @@ class FrameworkChangeTests(unittest.TestCase):
         mixed = self.commit('mixed product change')
         self.assert_failure(self.check(), f'REL-13 {mixed[:12]}: missing Change:')
 
+    def test_release_history_checks_both_client_layouts(self):
+        for client in ('extension', 'extension/vscode'):
+            for file in ('scripts/release.mjs', 'src/base/names.ts'):
+                with self.subTest(client=client, file=file):
+                    self.write(f'{client}/{file}', 'shared')
+                    revision = self.commit('unregistered change')
+                    self.assert_failure(self.check(), f'REL-13 {revision[:12]}: missing Change:')
+
     def test_draft_release_checks_the_generated_protocol_copy(self):
         release = {'number': 131, 'branch': 'feature/210-framework-0.0.4'}
-        path = 'extension/src/base/frameworkProtocol.ts'
+        path = 'extension/vscode/src/base/frameworkProtocol.ts'
         self.write(path, 'shared protocol')
         revision = self.commit('change only the generated protocol copy')
         self.assert_failure(self.check(**release), f'REL-13 {revision[:12]}: missing Change:')

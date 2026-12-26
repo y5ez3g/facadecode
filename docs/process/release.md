@@ -11,8 +11,8 @@ The layout of the release page is modeled on the releases of [uv](https://github
 | Place | What it holds |
 | --- | --- |
 | [GitHub Release](https://github.com/y5ez3g/facadecode/releases) | Both products: a short summary of one version and how to install it. For Facade Framework it is the only place. |
-| [`extension/CHANGELOG.md`](../../extension/CHANGELOG.md) | Facade Extension only, for the stores: every version, newest first, at most five entries each |
-| Changelog tab on VS Code Marketplace | `extension/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
+| [`extension/vscode/CHANGELOG.md`](../../extension/vscode/CHANGELOG.md) | Facade Extension only, for the stores: every version, newest first, at most five entries each |
+| Changelog tab on VS Code Marketplace | `extension/vscode/CHANGELOG.md` from the published VSIX. Later edits appear only with the next published version. |
 
 ## Changelog
 
@@ -30,7 +30,7 @@ Only Facade Extension keeps a changelog.
 
 This example shows the format only. Its entries are not real changes.
 
-- **Heading.** Use the version alone, such as `## 0.0.2`. The [release script](../../extension/scripts/release.mjs)
+- **Heading.** Use the version alone, such as `## 0.0.2`. The [release script](../../extension/vscode/scripts/release.mjs)
   looks for exactly this line in the Extension changelog of the tagged commit. A change goes straight into the section
   of the version it will ship in, which the first change of a version adds. There is no `## Unreleased` section, no
   date and no groups.
@@ -124,6 +124,6 @@ release page.
 The text of an earlier release can be made clearer. Its version, tag, files and dates stay the same.
 
 - Keep what was true for that version. Don't add features or fixes that came later.
-- For Facade Extension, change `extension/CHANGELOG.md` first, then shorten the GitHub text to match this standard.
+- For Facade Extension, change `extension/vscode/CHANGELOG.md` first, then shorten the GitHub text to match this standard.
 - Remove dates, checksums, source commits and build details from the GitHub text.
 - Get the product owner's approval before changing GitHub.

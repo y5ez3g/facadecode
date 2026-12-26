@@ -7,7 +7,7 @@ Facade Code, Claude Code ve Codex gibi aracı CLI’larını kodunuzun yanında 
 | Ürün | Nedir | Kod |
 | --- | --- | --- |
 | Facade Framework | Aracı CLI'larını makinelerinizde çalıştırır: insanlar ve betikler için `facade`, aracılar ve uygulamalar için `facade-mcp` | `framework/`, Rust dilinde |
-| Facade Extension | Bu aracıları VS Code'a getirir: bir aracı paneli ve aracıların terminalleri | `extension/`, TypeScript dilinde |
+| Facade Extension | Bu aracıları VS Code'a getirir: bir aracı paneli ve aracıların terminalleri | `extension/vscode/`, TypeScript dilinde |
 
 Bu kılavuz, bir hatayı nasıl bildireceğinizi veya bir fikri nasıl önereceğinizi, her ürünü nasıl derleyip test edeceğinizi ve bir değişikliğin `main` dalına nasıl ulaştığını anlatır. Güvenlik açıklarını [SECURITY.md](SECURITY.md) dosyasında anlatıldığı gibi gizli olarak bildirin. Kodlama aracıları [AGENTS.md](../../../AGENTS.md) dosyasına da uyar.
 
@@ -56,7 +56,7 @@ scripts/test-all.sh               # Windows'ta, PowerShell'de: scripts\test-all.
 `extension/.nvmrc` dosyasının belirttiği sürüm olan Node 24'ü kurun.
 
 ```sh
-cd extension
+cd extension/vscode
 npm ci
 npm run compile
 npm test
@@ -66,7 +66,7 @@ npm run test:package
 npm run test:integration          # Linux'ta: xvfb-run -a npm run test:integration
 ```
 
-`npm run package`, Facade Framework'ün programlarını `extension/package.json` içindeki `facadeFrameworkVersion` değerinin belirttiği sürümden alır; değişikliğiniz `framework/` klasörünü değiştiriyorsa programları oradan derlemek için `FACADE_FRAMEWORK_PROGRAMS=source` değerini ayarlayın. Entegrasyon test paketi, `VSCODE_EXECUTABLE` değişkeninin belirttiği resmi VS Code'u kendi profili ve sahte CLI'larla çalıştırır. Bu değişkeni Linux ve Windows'ta ayarlayın; macOS'ta standart kurulum varsayılan olarak kullanılır. Ayrıntılar [Extension testleri](../../extension/quality/testing.md#commands) sayfasındadır.
+`npm run package`, Facade Framework'ün programlarını `extension/vscode/package.json` içindeki `facadeFrameworkVersion` değerinin belirttiği sürümden alır; değişikliğiniz `framework/` klasörünü değiştiriyorsa programları oradan derlemek için `FACADE_FRAMEWORK_PROGRAMS=source` değerini ayarlayın. Entegrasyon test paketi, `VSCODE_EXECUTABLE` değişkeninin belirttiği resmi VS Code'u kendi profili ve sahte CLI'larla çalıştırır. Bu değişkeni Linux ve Windows'ta ayarlayın; macOS'ta standart kurulum varsayılan olarak kullanılır. Ayrıntılar [Extension testleri](../../extension/quality/testing.md#commands) sayfasındadır.
 
 ### Belgeler
 
