@@ -61,7 +61,9 @@ managed agent whose run started the relay, or a Guest that the connection become
    with `data` when there are facts, or `{"status": "failure", "reason", "message"}` with optional `data`. A
    failure sets `isError`. The message says what went wrong, whether anything was done and what to do next.
    A reconnect without a saved or recoverable native binding gets a refusal with instructions to reopen the MCP
-   server. It names `/mcp reload` for Qoder and `facade stop AGENT` followed by `facade resume -d AGENT`.
+   server or to run `facade stop AGENT` followed by `facade resume -d AGENT`. The daemon
+   includes a reload command only if it can trace the relay through the expected process chain to a managed run
+   and the CLI defines a command. For Qoder, the command is `/mcp reload` (SEC-25).
    For `not_found` with a program-not-on-PATH detail, MCP presents recognized login-shell advice as a
    direct action. It converts the message and its existing `login_shell` text together only when the
    complete hint matches the message suffix before any Available CLIs line. It retains the setting,

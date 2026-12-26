@@ -73,7 +73,8 @@ struct CurrentActor {
 enum RelayRole<T> {
     Managed(T),
     AwaitingSession,
-    MissingNativeBinding,
+    /// The relay has no recoverable binding. Its live process ancestry may still identify the CLI.
+    MissingNativeBinding(Option<&'static Cli>),
     Guest,
     /// The relay presented a run credential that matches no run: never a Guest (SEC-19).
     UnknownCredential,
@@ -82,6 +83,15 @@ enum RelayRole<T> {
 struct ManagedRun {
     current: CurrentActor,
     generation: u64,
+}
+
+/// A managed run whose process is a relay's ancestor.
+struct RelayAncestor {
+    cli: &'static Cli,
+    run: u64,
+    info: ManagedAgent,
+    process: ProcessIdentity,
+    version: u32,
 }
 
 type VerifiedRelayRun = watch::Sender<Option<(AgentHandle, u64)>>;
@@ -232,8 +242,8 @@ impl Daemon {
                                     (current, acquire)
                                 }
                                 RelayRole::AwaitingSession => return Err(native_session_mismatch()),
-                                RelayRole::MissingNativeBinding => {
-                                    return Err(native_reconnect_required());
+                                RelayRole::MissingNativeBinding(cli) => {
+                                    return Err(native_reconnect_required(cli));
                                 }
                                 RelayRole::UnknownCredential => {
                                     return Err(unknown_credential(&evidence));
@@ -636,7 +646,9 @@ impl Daemon {
         let run = match proof {
             RelayRole::Managed(run) => run,
             RelayRole::AwaitingSession => return Ok(RelayRole::AwaitingSession),
-            RelayRole::MissingNativeBinding => return Ok(RelayRole::MissingNativeBinding),
+            RelayRole::MissingNativeBinding(cli) => {
+                return Ok(RelayRole::MissingNativeBinding(cli));
+            }
             RelayRole::Guest => return Ok(RelayRole::Guest),
             RelayRole::UnknownCredential => return Ok(RelayRole::UnknownCredential),
         };
@@ -715,7 +727,10 @@ impl Daemon {
                     (RelayRole::Managed(run), true)
                 }
                 RelayRole::AwaitingSession => (RelayRole::AwaitingSession, false),
-                _ => (RelayRole::MissingNativeBinding, false),
+                _ => {
+                    let cli = self.relay_cli(&mut ancestry);
+                    (RelayRole::MissingNativeBinding(cli), false)
+                }
             });
         }
         self.native_relay_run(evidence, meta, self.agents(), &mut ancestry)
@@ -731,39 +746,17 @@ impl Daemon {
     ) -> Result<RelayRole<RunIdentity>, ErrorBody> {
         let mut role = RelayRole::Guest;
         for handle in candidates {
-            let (run, info) = handle.installed_record();
-            if info.guest || info.process != ProcessState::Running {
-                continue;
-            }
-            let Some(cli) = catalog::cli(handle.rule()) else {
-                continue;
-            };
-            let Some(chain) = cli_mcp::native_chain(cli) else {
-                continue;
-            };
-            ancestry.read_through(chain.len() + 1);
-            let Some(managed) = ancestry.parents.get(chain.len()) else {
-                continue;
-            };
-            if info.pid != Some(managed.pid) {
-                continue;
-            }
-            let Some(kept) = self
-                .store
-                .relay_run(&info.agent_id)
-                .map_err(ErrorBody::internal)?
+            let Some(RelayAncestor {
+                cli,
+                run,
+                info,
+                process,
+                version,
+            }) = self.relay_ancestor(&handle, ancestry)?
             else {
                 continue;
             };
-            if kept.process != *managed
-                || !chain
-                    .iter()
-                    .zip(ancestry.parents[..chain.len()].iter().rev())
-                    .all(|(expected, observed)| native_host_matches(expected, observed, managed))
-            {
-                continue;
-            }
-            let version_matches = match kept.version {
+            let version_matches = match version {
                 2 => legacy_run_matches(evidence, &info),
                 3 => true,
                 _ => false,
@@ -772,11 +765,11 @@ impl Daemon {
                 return Ok(RelayRole::AwaitingSession);
             }
             role = if version_matches
-                && native_session_matches(cli, &info, managed, &ancestry.relay, meta)?
+                && native_session_matches(cli, &info, &process, &ancestry.relay, meta)?
             {
                 RelayRole::Managed(RunIdentity {
                     agent_id: info.agent_id,
-                    process: kept.process,
+                    process,
                     run,
                 })
             } else {
@@ -784,6 +777,62 @@ impl Daemon {
             };
         }
         Ok(role)
+    }
+
+    /// The run of `handle`, where its committed process is the relay's live ancestor at the end of
+    /// the chain its CLI declares. It says nothing of the session the relay serves.
+    fn relay_ancestor(
+        &self,
+        handle: &AgentHandle,
+        ancestry: &mut Ancestry,
+    ) -> Result<Option<RelayAncestor>, ErrorBody> {
+        let (run, info) = handle.installed_record();
+        if info.guest || info.process != ProcessState::Running {
+            return Ok(None);
+        }
+        let Some(cli) = catalog::cli(handle.rule()) else {
+            return Ok(None);
+        };
+        let Some(chain) = cli_mcp::native_chain(cli) else {
+            return Ok(None);
+        };
+        ancestry.read_through(chain.len() + 1);
+        let Some(managed) = ancestry.parents.get(chain.len()) else {
+            return Ok(None);
+        };
+        if info.pid != Some(managed.pid) {
+            return Ok(None);
+        }
+        let Some(kept) = self
+            .store
+            .relay_run(&info.agent_id)
+            .map_err(ErrorBody::internal)?
+        else {
+            return Ok(None);
+        };
+        if kept.process != *managed
+            || !chain
+                .iter()
+                .zip(ancestry.parents[..chain.len()].iter().rev())
+                .all(|(expected, observed)| native_host_matches(expected, observed, managed))
+        {
+            return Ok(None);
+        }
+        Ok(Some(RelayAncestor {
+            cli,
+            run,
+            info,
+            process: kept.process,
+            version: kept.version,
+        }))
+    }
+
+    /// The CLI that started a relay without a binding, where its live ancestors show it.
+    fn relay_cli(&self, ancestry: &mut Ancestry) -> Option<&'static Cli> {
+        self.agents()
+            .into_iter()
+            .find_map(|handle| self.relay_ancestor(&handle, ancestry).ok().flatten())
+            .map(|ancestor| ancestor.cli)
     }
 
     /// Explains a project Guest, when it joins and when a linked reply misses its inbox, if its
@@ -971,19 +1020,16 @@ fn native_session_mismatch() -> ErrorBody {
     ErrorBody::refused("This request does not match the relay's managed session")
 }
 
-fn native_reconnect_required() -> ErrorBody {
+fn native_reconnect_required(cli: Option<&Cli>) -> ErrorBody {
     // Recovery guidance for a lost native binding (MCP-6, SEC-25).
-    let commands: Vec<_> = (catalog().clis().iter())
-        .filter_map(|cli| {
-            cli_mcp::reconnect_hint(Some(cli))
-                .map(|command| format!("{}: {command}", cli.display_name()))
-        })
-        .collect();
+    let command = cli
+        .and_then(|cli| Some((cli.display_name(), cli_mcp::reconnect_hint(Some(cli))?)))
+        .map(|(name, command)| format!(" ({name}: {command})"))
+        .unwrap_or_default();
     ErrorBody::refused(format!(
-        "Facade Framework restarted and no longer recognizes this MCP connection. Reload its MCP \
-         server in the CLI ({}), or restart the agent with 'facade stop AGENT' and 'facade \
-         resume -d AGENT'.",
-        commands.join(", ")
+        "request refused because Facade Framework no longer recognizes this MCP connection. Reload \
+         the Facade Framework MCP server in your CLI{command}. Or run 'facade stop AGENT' and then \
+         'facade resume -d AGENT'"
     ))
 }
 
@@ -1019,4 +1065,29 @@ fn relay_process(peer_pid: Option<u32>) -> Result<RelayProcess, ErrorBody> {
         .flatten()
         .ok_or_else(unread)?;
     Ok(RelayProcess { pid, birth })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// MCP-6: only a relay known to be of a CLI with a reload command is told that command.
+    #[test]
+    fn a_lost_binding_names_the_reload_command_of_a_known_cli_only() {
+        let message = |cli: Option<&str>| native_reconnect_required(catalog::cli(cli)).message;
+        assert_eq!(
+            message(Some("qoder")),
+            "request refused because Facade Framework no longer recognizes this MCP connection. \
+             Reload the Facade Framework MCP server in your CLI (Qoder: /mcp reload). Or run \
+             'facade stop AGENT' and then 'facade resume -d AGENT'"
+        );
+        for unnamed in [None, Some("claude")] {
+            assert_eq!(
+                message(unnamed),
+                "request refused because Facade Framework no longer recognizes this MCP \
+                 connection. Reload the Facade Framework MCP server in your CLI. Or run \
+                 'facade stop AGENT' and then 'facade resume -d AGENT'"
+            );
+        }
+    }
 }

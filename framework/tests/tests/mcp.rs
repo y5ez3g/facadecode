@@ -253,9 +253,9 @@ sleep 120
         let refused = &reply["result"]["structuredContent"];
         assert_eq!(
             refused["message"],
-            "Facade Framework restarted and no longer recognizes this MCP connection. Reload its \
-             MCP server in the CLI (Qoder: /mcp reload), or restart the agent with \
-             'facade stop AGENT' and 'facade resume -d AGENT'."
+            "request refused because Facade Framework no longer recognizes this MCP connection. \
+             Reload the Facade Framework MCP server in your CLI. Or run 'facade stop AGENT' and \
+             then 'facade resume -d AGENT'"
         );
         assert_eq!(
             facade_scenarios::serde_json::from_str::<Value>(
