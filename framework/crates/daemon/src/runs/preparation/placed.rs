@@ -86,7 +86,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
 
     thread_local! {
         /// The number of times this test thread has read a CLI's rules.

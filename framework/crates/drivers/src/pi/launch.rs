@@ -279,16 +279,13 @@ mod tests {
     use facade_kernel::mcp::{RUN_CREDENTIAL_ARG, instructs_by_hook};
 
     use super::*;
-    use crate::arguments::{check, choice_args, chosen, problems, refused};
-    use crate::checks::{
-        OwnServer, adds_to_environment, describes, notes_native_effect, yolo_adds,
+    use crate::test_support::{
+        OwnServer, PERSON, RUN_TOKEN, Server, adds_to_environment, after, argument_problems,
+        built_in, built_in as rule, check_arguments, choice_args, chosen, describes, given_file,
+        given_tools, in_run, launch, launch_in, notes_native_effect, refused, report,
+        reports_its_session, resume, scratch, server_named, start, test_server, words, write,
+        writes_session, yolo_adds,
     };
-    use crate::composed::{Server, resume, server_named, start};
-    use crate::launches::{
-        PERSON, RUN_TOKEN, after, cli, cli as rule, in_run, launch, launch_in, report, scratch,
-        test_server, words, write,
-    };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
@@ -297,11 +294,19 @@ mod tests {
         assert!(tools.given(), "{tools:?}");
     }
 
+    /// START-16. The extension loaded with `-e` includes the session file path.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("pi", |launch| {
+            given_file(launch, "-e", "facade-session.mjs").is_some_and(writes_session)
+        });
+    }
+
     /// Pi's extension writes the session Pi starts and the file Pi saves it in, and no session
     /// where it cannot name both.
     #[test]
     fn the_extension_writes_each_session_pi_starts() {
-        let folder = facade_base::test_folder::TestFolder::new("rules-piextension");
+        let folder = facade_base::test_support::TestFolder::new("rules-piextension");
         let (session, module) = (folder.join("session"), folder.join("facade-session.mjs"));
         std::fs::write(&module, report_extension(&session)).unwrap();
         let script = format!(
@@ -322,7 +327,7 @@ mod tests {
             file = json!(session),
             folder = json!(folder.as_ref() as &Path),
         );
-        if crate::node::run_with_node(&script) {
+        if crate::test_support::run_with_node(&script) {
             assert_eq!(std::fs::read_to_string(&session).unwrap(), "", "no session");
         }
     }
@@ -418,7 +423,7 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
         let credential = "1".repeat(64);
         let relay_args = words(&[RUN_CREDENTIAL_ARG, &credential]);
         let managed = start(
-            cli("pi"),
+            built_in("pi"),
             &[],
             Some(&report),
             Some(&Server {
@@ -478,7 +483,7 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
     #[test]
     fn an_option_only_a_standalone_launch_takes_is_refused_for_what_the_run_needs() {
         assert_eq!(
-            problems("pi", &["--model", "m", "--no-extensions"]),
+            argument_problems("pi", &["--model", "m", "--no-extensions"]),
             [
                 "clis.pi.args[0] is --model, which Facade Framework manages. Remove this argument",
                 "clis.pi.args[2] is --no-extensions, which is for a standalone launch. A managed \
@@ -515,19 +520,22 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
         let pi = "is for a standalone launch. A managed Pi run requires its built-in MCP extension. \
                   Run pi directly with this option.";
         assert_eq!(
-            check("pi", &["--no-extensions"]),
+            check_arguments("pi", &["--no-extensions"]),
             Err(format!("--no-extensions {pi}"))
         );
         assert_eq!(
-            check("pi", &["--model", "m", "-ne", "--thinking", "high"]),
+            check_arguments("pi", &["--model", "m", "-ne", "--thinking", "high"]),
             Err(format!("-ne {pi}"))
         );
-        assert_eq!(check("pi", &["--model", "m", "--thinking", "high"]), Ok(()));
         assert_eq!(
-            check("pi", &["--append-system-prompt", "--no-extensions"]),
+            check_arguments("pi", &["--model", "m", "--thinking", "high"]),
             Ok(())
         );
-        assert_eq!(check("pi", &["--", "--no-extensions"]), Ok(()));
+        assert_eq!(
+            check_arguments("pi", &["--append-system-prompt", "--no-extensions"]),
+            Ok(())
+        );
+        assert_eq!(check_arguments("pi", &["--", "--no-extensions"]), Ok(()));
     }
 
     /// What a launch added to its CLI's environment comes out again, and what the person set
@@ -623,6 +631,6 @@ pi.registerMcpServer("facade", { ...SERVER, env: { ...SERVER.env, PI_SESSION_ID:
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(cli("pi")));
+        assert!(instructs_by_hook(built_in("pi")));
     }
 }

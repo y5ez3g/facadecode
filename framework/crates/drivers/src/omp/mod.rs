@@ -94,13 +94,27 @@ mod tests {
     use facade_kernel::project::guest_reply;
     use serde_json::json;
 
-    use crate::launches::{cli, scratch, write};
-    use crate::screens::reach;
+    use crate::test_support::{built_in, reach, scratch, wait_on, write};
 
     #[test]
     fn msg_59_how_far_from_the_bottom_its_controls_count() {
         let row = "│ ⏎ models · ↑/↓ providers · type to search · ⌥←/⌥→ kind · ⎋ close │";
         assert_eq!(reach("omp", row), 20);
+    }
+
+    /// MSG-59. Dialogs that no recording holds, in the words an earlier version of the rules had
+    /// for them.
+    #[test]
+    fn msg_59_dialogs_that_no_recording_holds() {
+        for keys in [
+            "↑/↓ select · ⏎ confirm · ⎋ skip · ⌃C exit setup",
+            "↑/↓ select · ⏎ confirm · ⎋ skip · Ctrl+C exit setup",
+            "Up/Down select · Enter confirm · Esc skip · Ctrl+C exit setup",
+            "↑/↓ select · \u{F0311} confirm · \u{F12B7} skip · \u{F0634} C exit setup",
+        ] {
+            let rows = ["Welcome", "", "❯ One", "  Two", "", keys];
+            assert!(wait_on("omp", 80, &rows).is_some(), "{keys}");
+        }
     }
 
     #[test]
@@ -115,7 +129,7 @@ mod tests {
             )
         };
         write(codex.clone(), &entry("enabled = true\n"));
-        let why = guest_reply(cli("omp"), &home, &run_home)
+        let why = guest_reply(built_in("omp"), &home, &run_home)
             .expect("a Codex facade entry without FACADE_HOME uses the run's home");
         assert!(
             why.starts_with(&format!("{} defines a facade server.", codex.display())),
@@ -131,7 +145,7 @@ mod tests {
             run_home.display()
         );
         write(codex.clone(), &entry(&same));
-        assert!(guest_reply(cli("omp"), &home, &run_home).is_some());
+        assert!(guest_reply(built_in("omp"), &home, &run_home).is_some());
 
         for other in [
             "enabled = false\n".to_string(),
@@ -141,9 +155,13 @@ mod tests {
             ),
         ] {
             write(codex.clone(), &entry(&other));
-            assert_eq!(guest_reply(cli("omp"), &home, &run_home), None, "{other}");
+            assert_eq!(
+                guest_reply(built_in("omp"), &home, &run_home),
+                None,
+                "{other}"
+            );
         }
-        assert_eq!(guest_reply(cli("codex"), &home, &run_home), None);
+        assert_eq!(guest_reply(built_in("codex"), &home, &run_home), None);
     }
 
     /// On Windows `Facade_Home` is the server's `FACADE_HOME`, so a server of another home is no
@@ -156,7 +174,7 @@ mod tests {
             let server = json!({ "command": "facade-mcp", "env": { name: project.join(home) } });
             let config = json!({ "mcpServers": { "facade": server } });
             write(project.join(".omp/mcp.json"), &config.to_string());
-            guest_reply(cli("omp"), &project, &run_home).is_some()
+            guest_reply(built_in("omp"), &project, &run_home).is_some()
         };
         assert!(joins("FACADE_HOME", "run-home"));
         assert!(!joins("FACADE_HOME", "other-home"));

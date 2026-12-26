@@ -36,18 +36,26 @@ mod tests {
     use facade_kernel::mcp::RUN_CREDENTIAL_ARG;
     use serde_json::{Value, json};
 
-    use crate::checks::{ID, adds_to_environment, resumes_with};
-    use crate::composed::{facade_server, start};
-    use crate::launches::{
-        HOOK, PERSON, RUN_TOKEN, after, cli, hook, in_run, launch, report, words,
+    use crate::test_support::{
+        HOOK, ID, PERSON, RUN_TOKEN, SESSION, adds_to_environment, after, built_in, facade_server,
+        given_tools, hook, in_run, launch, report, reporting, reports_its_session, resumes_with,
+        start, words,
     };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("fake");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. `FAKECLI_SESSION_HOOK` contains the command that reports the run's session.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("fake", |launch| {
+            let hook = reporting("fake", "session-start", &[SESSION], &[]);
+            launch.env.own.get("FAKECLI_SESSION_HOOK") == Some(&hook)
+        });
     }
 
     #[test]
@@ -68,7 +76,7 @@ mod tests {
             })
         );
         let without = start(
-            cli("claude"),
+            built_in("claude"),
             &[],
             Some(&report()),
             None,
@@ -92,7 +100,7 @@ mod tests {
     #[test]
     fn a_start_runs_the_program_the_rule_s_arguments_the_hook_then_the_person_s_words() {
         let launch = start(
-            cli("fake"),
+            built_in("fake"),
             &words(&["--resume-like"]),
             Some(&report()),
             None,

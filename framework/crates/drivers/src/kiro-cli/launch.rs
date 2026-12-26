@@ -131,17 +131,17 @@ fn managed_profile(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::launch::LaunchOrigin;
     use facade_kernel::mcp::Relay;
     use serde_json::Value;
 
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;
-    use crate::checks::{
-        describes, noted_values, notes_native_effect, resumes_the_recorded_session,
+    use crate::test_support::{
+        describes, facade_server, noted_values, notes_native_effect, reporting,
+        reports_its_session, resumes_the_recorded_session,
     };
-    use crate::composed::facade_server;
 
     /// START-36, START-39, SEC-42, SEC-43: two runs share the entry and carry separate credentials.
     #[test]
@@ -258,8 +258,32 @@ mod tests {
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
-        let tools = crate::starts::given_tools("kiro-cli");
+        let tools = crate::test_support::given_tools("kiro-cli");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The launch selects the project's shared `facade` agent, whose `SessionStart` hook
+    /// reports the run's session.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("kiro-cli", |launch| {
+            // The runs in a project share the agent, so its hook finds the session file by the
+            // run's agent.
+            let hook = launch
+                .entries
+                .tools
+                .as_ref()
+                .map(|entry| &entry.value()["hooks"][0]);
+            launch
+                .command
+                .windows(2)
+                .any(|words| words == ["--agent", "facade"])
+                && hook.is_some_and(|hook| {
+                    hook["trigger"] == "SessionStart"
+                        && hook["action"]["command"]
+                            == reporting("kiro-cli", "session-start", &[], &[])
+                })
+        });
     }
 
     /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,

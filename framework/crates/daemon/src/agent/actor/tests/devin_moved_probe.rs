@@ -47,7 +47,7 @@ fn replay(actor: &mut Actor, record: Option<&[u8]>) {
 #[tokio::test]
 async fn msg_33_devin_startup_redraws_do_not_trigger_a_probe() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("devin-moved-probe");
+    let home = facade_base::test_support::TestFolder::new("devin-moved-probe");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 200, 50).await;
     for record in &records[..=IDLE] {

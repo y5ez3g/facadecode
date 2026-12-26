@@ -35,7 +35,7 @@ use crate::catalog::{Cli, Profile, given};
 /// signing in, count only rows with text (MSG-59). A wrapped key hint may start above this range.
 ///
 /// All CLIs use this limit. The drivers crate checks it against recorded screens in
-/// `tests/limits.rs`.
+/// `tests/input_box.rs`.
 pub const BOTTOM_ROWS: usize = 6;
 
 /// How the CLI's screen and reports are read.
@@ -1526,5 +1526,38 @@ mod tests {
         assert_eq!(cursor("one\r\ntwo"), Some((1, 3)));
         assert_eq!(cursor("one\r\nabcdefghij"), Some((1, 10)));
         assert_eq!(cursor("one\x1b[?25l"), Some((0, 3)));
+    }
+
+    /// MSG-59. A dialog that only a menu describes shows no control, and still waits.
+    #[test]
+    fn msg_59_a_dialog_may_be_known_by_its_menu_alone() {
+        let menu = json!({
+            "selected": "^> \\S", "hint": { "pattern": "^Pick one$" }, "wait_kind": "question",
+        });
+        let dialogs = json!({ "reading": { "dialogs": { "menus": [menu] } } });
+        let catalog = catalog(&[("sample", dialogs)]);
+        let cli = catalog.get("sample").unwrap().unwrap();
+        let frame = view(40, 10, "> One\r\n  Two\r\nPick one");
+        assert_eq!(control_row(cli.profile(), &frame), None);
+        assert_eq!(read_wait(cli, &frame), Some(WaitKind::Question));
+    }
+
+    /// MSG-30. A control that only one CLI draws holds no other CLI's delivery.
+    #[test]
+    fn msg_30_a_control_counts_only_for_the_cli_that_draws_it() {
+        let draws = |order: u64, control: &str| {
+            let dialogs = json!({ "controls": [control] });
+            json!({ "catalog": { "order": order }, "reading": { "dialogs": dialogs } })
+        };
+        let catalog = catalog(&[
+            ("one", draws(1, "^enter next · esc skip$")),
+            ("other", draws(2, "^enter confirm$")),
+        ]);
+        let wait_of = |cli| {
+            let row = view(80, 24, "Enter next · Esc skip");
+            read_wait(catalog.get(cli).unwrap().unwrap(), &row)
+        };
+        assert_eq!(wait_of("one"), Some(WaitKind::Unknown));
+        assert_eq!(wait_of("other"), None);
     }
 }

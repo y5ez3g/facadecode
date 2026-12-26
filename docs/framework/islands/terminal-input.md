@@ -48,8 +48,8 @@ hold a write during startup or a reported wait.
   delivery, affect the agent card, pause startup and determine the sender's failure reason.
 - Keep terminal encoding and direct typing in `typing`. Automatic delivery
   uses the same box readings and single Enter for every program.
-- Exercise [recorded dialogs](../../../framework/crates/drivers/tests/dialogs.rs),
-  [screen variations](../../../framework/crates/drivers/tests/input_variants.rs) and
+- Exercise [recorded dialogs](../../../framework/crates/drivers/tests/reading.rs),
+  [screen variations](../../../framework/crates/drivers/tests/reading.rs) and
   [recorded boxes](../../../framework/crates/drivers/tests/input_box.rs). Test the actual key stream
   in [message scenarios](../../../framework/tests/tests/messages.rs).
 

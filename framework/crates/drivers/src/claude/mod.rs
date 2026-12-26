@@ -65,9 +65,8 @@ mod tests {
     use facade_screen::ReportedState::{Blocked, Idle, Working};
     use facade_screen::Screen;
 
-    use crate::launches::cli;
-    use crate::recorded::{self, view_of};
-    use crate::screens::{find, reach};
+    use crate::test_support::recorded::{self, view_of};
+    use crate::test_support::{built_in, reach};
 
     #[test]
     fn a_working_report_of_work_in_the_background_means_idle() {
@@ -103,7 +102,7 @@ mod tests {
             let draft = draft.join("\r\n");
             let (over, frame) = (over.join("\r\n"), format!("{rule}\r\n❯\u{a0}{draft}"));
             screen.feed(format!("{over}\r\n{frame}\x1b7\r\n{rule}\r\n{under}\x1b8").as_bytes());
-            read_wait(find("claude"), &screen.view().into())
+            read_wait(built_in("claude"), &screen.view().into())
         };
         let auth = Some(WaitKind::Auth);
         let footer = format!(
@@ -125,7 +124,7 @@ mod tests {
         }
         let mut screen = Screen::new(120, 30, 0);
         screen.feed(format!("{notice}{}", "\r\nrow".repeat(20)).as_bytes());
-        assert_eq!(read_wait(find("claude"), &screen.view().into()), auth);
+        assert_eq!(read_wait(built_in("claude"), &screen.view().into()), auth);
     }
 
     /// START-13. Claude Code wraps its folder trust question to the terminal's width: 40 columns wide,
@@ -136,15 +135,14 @@ mod tests {
     /// recorded screen shows the question without its trusting answer.
     #[test]
     fn start_13_claude_finds_its_trust_question_wrapped_in_a_narrow_terminal() {
-        let cli = find("claude");
+        let cli = built_in("claude");
         let question = startup(cli).trust.as_ref().unwrap();
         let patterns = [&question.shown, &question.answer, &question.selected];
         let mut wrong = Vec::new();
 
         let mut screen = Screen::new(40, 20, 0);
-        screen.feed(include_bytes!(
-            "../../tests/cases/claude/input/claude-2.1.339-trust-40.vt"
-        ));
+        let recording = recorded::case("claude", "input/claude-2.1.339-trust-40.vt");
+        screen.feed(&std::fs::read(recording).unwrap());
         let rows = |screen: &Screen| -> Vec<String> {
             (screen.view().rows.iter())
                 .map(|row| {
@@ -261,13 +259,13 @@ mod tests {
             .any(|line| line.contains("Press up to edit queued messages"));
         assert!(hint);
         for frame in &frames {
-            assert_eq!(read_wait(find("claude"), frame), None);
+            assert_eq!(read_wait(built_in("claude"), frame), None);
         }
     }
 
     #[test]
     fn the_rule_has_its_status_glyph() {
-        let glyph = reading::glyph(cli("claude")).unwrap();
+        let glyph = reading::glyph(built_in("claude")).unwrap();
         assert_eq!(glyph.working, ["◐", "◑"]);
         assert_eq!(glyph.resting, "✳");
         assert_eq!(glyph.frame_ms, 960);

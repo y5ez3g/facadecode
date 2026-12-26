@@ -60,10 +60,11 @@ mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::model::error::Reason;
 
-    use crate::checks::{program_on_path, runs_its_name_on_path};
-    use crate::recorded;
-    use crate::screens::{find, labeled, waits_without_its_composer};
-    use crate::states::{read_state, written};
+    use crate::test_support::recorded;
+    use crate::test_support::{
+        built_in, labeled, program_on_path, read_state, runs_its_name_on_path,
+        waits_without_its_composer, written,
+    };
 
     /// MSG-48. Its trust question shows at any height, and the input is the line its hidden cursor
     /// is in. A screen drawn only down to its status row has none yet.
@@ -82,7 +83,11 @@ mod tests {
         ] {
             let screen = labeled("qoder", "input", "qoder-platforms", label);
             let frame = recorded::view_of(&screen).into();
-            assert_eq!(written(read_state(find("qoder"), &frame)), state, "{label}");
+            assert_eq!(
+                written(read_state(built_in("qoder"), &frame)),
+                state,
+                "{label}"
+            );
         }
     }
 

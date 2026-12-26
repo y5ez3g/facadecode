@@ -62,14 +62,14 @@ mod tests {
     use facade_kernel::reading::read_wait;
     use serde_json::{Value, json};
 
-    use crate::recorded::view_of;
-    use crate::screens::{control, find, labeled, reach};
+    use crate::test_support::recorded::view_of;
+    use crate::test_support::{built_in, control, labeled, reach, wait_on};
 
     /// MSG-59. Copilot without a login draws a bold notice over its input, with the folder's rows
     /// between them. The same bold words in the conversation or in the draft are no wait.
     #[test]
     fn msg_59_its_sign_in_notice_counts_beside_the_input_and_a_quote_does_not() {
-        let read = |screen: &Value| read_wait(find("copilot"), &view_of(screen).into());
+        let read = |screen: &Value| read_wait(built_in("copilot"), &view_of(screen).into());
         for (file, label) in [
             ("copilot", "copilot-1.0.116/login-above-wrapped-context"),
             (
@@ -100,6 +100,44 @@ mod tests {
                 Some(WaitKind::Auth),
                 "beside the input: {label}"
             );
+        }
+    }
+
+    /// MSG-59, MSG-29. Copilot runs what its shell mode takes as a command, so the mode holds
+    /// delivery wherever its footer names it. These footers are recorded ones with the mode, the
+    /// permission or the notice before them changed.
+    #[test]
+    fn msg_59_copilot_s_shell_mode_is_known_by_any_footer_that_names_it() {
+        let shows = |cols: u16, footer: &str| {
+            let rule = "─".repeat(cols.into());
+            wait_on("copilot", cols, &[&rule, "! ", &rule, footer]).is_some()
+        };
+        let update = " Update: v1.0.125 · next launch or /restart · ← open sidebar";
+        for (cols, footer) in [
+            (
+                120,
+                &format!("{update} · Shell · Allow All · / commands")[..],
+            ),
+            (40, " Shell               Copilot Fusion → …"),
+            (48, " Shell · Allow All Copilot Fusion → mai-…"),
+            (40, " Shell · Manual Approval Copilot Fusion"),
+            (40, " Interactive · Allow All · Shell"),
+            (80, " ● Working ctrl+c interrupt · Shell"),
+            (80, " Interactive · Allow All · esc exit shell mode"),
+        ] {
+            assert!(shows(cols, footer), "{footer}");
+        }
+        for (cols, footer) in [
+            (
+                120,
+                &format!("{update} · Interactive · Allow All · / commands")[..],
+            ),
+            (40, " Interactive         Copilot Fusion → …"),
+            (48, " Plan · Allow All Copilot Fusion → mai-…"),
+            (40, " Interactive · Manual Approval Copilot…"),
+            (80, " ● Working ctrl+c interrupt"),
+        ] {
+            assert!(!shows(cols, footer), "{footer}");
         }
     }
 

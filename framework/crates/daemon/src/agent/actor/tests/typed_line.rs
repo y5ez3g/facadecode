@@ -127,7 +127,7 @@ fn said(actor: &Actor) -> Option<(&str, &str)> {
 async fn devin_on_macos_says_a_line_entered_before_it_drew_it() {
     let mut wrong = Vec::new();
     for together in [0..0, DEVIN_AFTER, DEVIN_SPLIT] {
-        let home = crate::test_folder::TestFolder::new("typed-line-devin");
+        let home = facade_base::test_support::TestFolder::new("typed-line-devin");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 108, 57).await;
         for (index, read) in reads(DEVIN, together.clone()) {
@@ -159,7 +159,7 @@ async fn devin_on_macos_says_a_line_entered_before_it_drew_it() {
 /// person typed after it is said.
 #[tokio::test]
 async fn devin_on_macos_says_a_line_typed_after_its_theme_question() {
-    let home = crate::test_folder::TestFolder::new("typed-line-devin-light");
+    let home = facade_base::test_support::TestFolder::new("typed-line-devin-light");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 108, 57).await;
     let line = b"say ok 6";
@@ -190,7 +190,7 @@ async fn devin_on_macos_says_a_line_typed_after_its_theme_question() {
 /// actor's own timer ends that wait: the line no frame showed before it is not said.
 #[tokio::test]
 async fn an_escape_after_the_enter_ends_the_line_no_frame_showed() {
-    let home = crate::test_folder::TestFolder::new("typed-line-escape");
+    let home = facade_base::test_support::TestFolder::new("typed-line-escape");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "devin", 108, 57).await;
     for (index, read) in reads(DEVIN, 0..0) {
@@ -214,7 +214,7 @@ async fn an_escape_after_the_enter_ends_the_line_no_frame_showed() {
 /// line said: the frame before the update is whole, as Muse Code draws its input around an Enter.
 #[tokio::test]
 async fn a_line_drawn_just_before_an_update_that_clears_it_is_said() {
-    let home = crate::test_folder::TestFolder::new("typed-line-before-update");
+    let home = facade_base::test_support::TestFolder::new("typed-line-before-update");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
@@ -232,7 +232,7 @@ async fn a_line_drawn_just_before_an_update_that_clears_it_is_said() {
 /// Enter's line, as people do.
 #[tokio::test]
 async fn a_line_pasted_into_again_is_said_after_a_report_before_its_enter() {
-    let home = crate::test_folder::TestFolder::new("typed-line-pasted-again-report");
+    let home = facade_base::test_support::TestFolder::new("typed-line-pasted-again-report");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let first = "[Pasted text #1 +1 lines]";
@@ -277,7 +277,7 @@ async fn a_line_pasted_into_again_is_said_after_a_report_before_its_enter() {
 /// the line as the box shows it, with its paste's placeholder (MSG-58).
 #[tokio::test]
 async fn an_enter_again_long_after_one_the_cli_did_not_take_says_its_paste() {
-    let home = crate::test_folder::TestFolder::new("typed-line-enter-again-late");
+    let home = facade_base::test_support::TestFolder::new("typed-line-enter-again-late");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let first = "[Pasted text #1 +1 lines]";
@@ -314,7 +314,7 @@ async fn an_enter_again_long_after_one_the_cli_did_not_take_says_its_paste() {
 /// placeholder for a new paste of the same size, is said as the box shows it (MSG-58).
 #[tokio::test]
 async fn a_line_taken_after_4_seconds_is_not_said_nor_kept_for_the_next_line() {
-    let home = crate::test_folder::TestFolder::new("typed-line-taken-late");
+    let home = facade_base::test_support::TestFolder::new("typed-line-taken-late");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let placeholder = "[Pasted text #1 +1 lines]";
@@ -356,7 +356,7 @@ async fn a_line_taken_after_4_seconds_is_not_said_nor_kept_for_the_next_line() {
 /// paste of the same size, is said as the box shows it (MSG-58).
 #[tokio::test]
 async fn a_line_hidden_after_4_seconds_is_not_kept_for_the_next_line() {
-    let home = crate::test_folder::TestFolder::new("typed-line-hidden-late");
+    let home = facade_base::test_support::TestFolder::new("typed-line-hidden-late");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let placeholder = "[Pasted text #1 +1 lines]";
@@ -393,7 +393,7 @@ async fn a_line_hidden_after_4_seconds_is_not_kept_for_the_next_line() {
 #[tokio::test]
 async fn a_line_hidden_before_4_seconds_pass_is_not_kept_for_the_next_line() {
     for (enter_first, wait_last) in [(false, false), (true, false), (false, true)] {
-        let home = crate::test_folder::TestFolder::new("typed-line-hidden-early");
+        let home = facade_base::test_support::TestFolder::new("typed-line-hidden-early");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         let placeholder = "[Pasted text #1 +1 lines]";
@@ -447,7 +447,8 @@ async fn a_line_hidden_before_4_seconds_pass_is_not_kept_for_the_next_line() {
 #[tokio::test]
 async fn a_paste_long_after_a_second_ignored_enter_does_not_take_the_first_paste_s_place() {
     for enter_again in [false, true] {
-        let home = crate::test_folder::TestFolder::new("typed-line-paste-after-second-enter");
+        let home =
+            facade_base::test_support::TestFolder::new("typed-line-paste-after-second-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         let placeholder = "[Pasted text #1 +1 lines]";
@@ -494,7 +495,7 @@ async fn a_paste_long_after_a_second_ignored_enter_does_not_take_the_first_paste
 /// MSG-58).
 #[tokio::test]
 async fn a_paste_after_a_cursor_move_is_not_read_as_after_the_line() {
-    let home = crate::test_folder::TestFolder::new("typed-line-moved");
+    let home = facade_base::test_support::TestFolder::new("typed-line-moved");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let placeholder = "[Pasted text #1 +1 lines]";
@@ -533,7 +534,7 @@ async fn a_paste_after_a_cursor_move_is_not_read_as_after_the_line() {
 /// and the card keeps its last line, though the CLI then draws the line and takes it.
 #[tokio::test]
 async fn msg_58_a_late_line_ends_at_the_empty_box_its_ctrl_c_drew() {
-    let home = crate::test_folder::TestFolder::new("typed-line-cleared-before-drawn");
+    let home = facade_base::test_support::TestFolder::new("typed-line-cleared-before-drawn");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let first = "[Pasted text #1 +1 lines]";
@@ -593,7 +594,7 @@ async fn msg_58_a_key_after_the_enter_ends_the_line() {
         ("Ctrl+A", b"\x1b[97;5u", false),
         ("x", b"x", false),
     ] {
-        let home = crate::test_folder::TestFolder::new("typed-line-key-ends");
+        let home = facade_base::test_support::TestFolder::new("typed-line-key-ends");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
@@ -633,7 +634,7 @@ async fn msg_58_a_key_after_the_enter_ends_the_line() {
 /// between, as it draws keys it had yet to draw, and the empty input after the report says it.
 #[tokio::test]
 async fn a_line_drawn_while_a_report_comes_in_two_parts_is_said() {
-    let home = crate::test_folder::TestFolder::new("typed-line-split-report");
+    let home = facade_base::test_support::TestFolder::new("typed-line-split-report");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
@@ -657,7 +658,7 @@ async fn a_line_drawn_while_a_report_comes_in_two_parts_is_said() {
 /// update's deadline 30 ms later.
 #[tokio::test]
 async fn an_update_that_ends_at_its_deadline_before_an_escape_is_known_says_nothing() {
-    let home = crate::test_folder::TestFolder::new("typed-line-escape-update");
+    let home = facade_base::test_support::TestFolder::new("typed-line-escape-update");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let drawn = plain_claude_frame("hi", "");
@@ -688,7 +689,7 @@ async fn an_update_that_ends_at_its_deadline_before_an_escape_is_known_says_noth
 async fn codex_on_linux_says_a_line_entered_while_it_draws_a_frame() {
     let mut wrong = Vec::new();
     for together in [0..0, CODEX_AFTER] {
-        let home = crate::test_folder::TestFolder::new("typed-line-codex-drawing");
+        let home = facade_base::test_support::TestFolder::new("typed-line-codex-drawing");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 94, 45).await;
         for (index, read) in reads(CODEX, together.clone()) {
@@ -718,7 +719,7 @@ async fn codex_on_linux_says_a_line_entered_while_it_draws_a_frame() {
 async fn codex_on_linux_says_a_line_entered_after_a_terminal_report() {
     let mut wrong = Vec::new();
     for (name, report) in REPORTS {
-        let home = crate::test_folder::TestFolder::new("typed-line-codex-report");
+        let home = facade_base::test_support::TestFolder::new("typed-line-codex-report");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 94, 45).await;
         for (index, read) in reads(CODEX, 0..0) {
@@ -753,7 +754,7 @@ async fn msg_58_keys_no_box_showed_are_not_said() {
     let paste = format!("\x1b[200~{WORDS}\x1b[201~");
     let mut wrong = Vec::new();
     for keys in [WORDS.to_owned(), paste.clone(), format!("{paste} and more")] {
-        let home = crate::test_folder::TestFolder::new("typed-line-no-box");
+        let home = facade_base::test_support::TestFolder::new("typed-line-no-box");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         actor.start_keeping();
@@ -937,7 +938,7 @@ async fn msg_60_a_long_line_is_said_as_its_first_256_characters() {
     ];
     let mut wrong = Vec::new();
     for (name, frames, room, line) in cases {
-        let home = crate::test_folder::TestFolder::new("typed-line-long");
+        let home = facade_base::test_support::TestFolder::new("typed-line-long");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         replay(
@@ -968,7 +969,7 @@ async fn msg_60_a_long_line_is_said_as_its_first_256_characters() {
 /// line of the person's: nothing is said once the box empties.
 #[tokio::test]
 async fn msg_58_text_a_tool_types_starts_no_line() {
-    let home = crate::test_folder::TestFolder::new("typed-line-tool-text");
+    let home = facade_base::test_support::TestFolder::new("typed-line-tool-text");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1001,7 +1002,7 @@ async fn msg_58_text_a_tool_types_starts_no_line() {
 async fn msg_58_an_enter_that_sends_a_message_left_in_the_box_says_no_line() {
     let mut wrong = Vec::new();
     for key_before in [true, false] {
-        let home = crate::test_folder::TestFolder::new("typed-line-failed-paste");
+        let home = facade_base::test_support::TestFolder::new("typed-line-failed-paste");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         store_box(&mut actor);
@@ -1053,7 +1054,7 @@ async fn msg_58_an_enter_that_sends_a_message_left_in_the_box_says_no_line() {
 /// the box once the menu goes: nothing is said.
 #[tokio::test]
 async fn msg_58_a_menu_after_a_late_enter_gives_the_line_no_text() {
-    let home = crate::test_folder::TestFolder::new("typed-line-late-menu");
+    let home = facade_base::test_support::TestFolder::new("typed-line-late-menu");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1082,7 +1083,7 @@ async fn msg_58_a_menu_after_a_late_enter_gives_the_line_no_text() {
 /// the text's own color and empties it again.
 #[tokio::test]
 async fn msg_58_the_first_empty_box_after_the_enter_ends_the_line() {
-    let home = crate::test_folder::TestFolder::new("typed-line-empty-then-hint");
+    let home = facade_base::test_support::TestFolder::new("typed-line-empty-then-hint");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1103,7 +1104,7 @@ async fn msg_58_the_first_empty_box_after_the_enter_ends_the_line() {
 /// the report that ends the question: the suggestion the box shows next is no line of the person's.
 #[tokio::test]
 async fn msg_58_the_first_empty_box_after_a_question_ends_the_line() {
-    let home = crate::test_folder::TestFolder::new("typed-line-question-then-hint");
+    let home = facade_base::test_support::TestFolder::new("typed-line-question-then-hint");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1128,7 +1129,7 @@ async fn msg_58_the_first_empty_box_after_a_question_ends_the_line() {
 /// showed after a late Enter is not said where the box then goes.
 #[tokio::test]
 async fn msg_58_a_frame_with_no_box_does_not_show_the_line_taken() {
-    let home = crate::test_folder::TestFolder::new("typed-line-box-gone");
+    let home = facade_base::test_support::TestFolder::new("typed-line-box-gone");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1151,7 +1152,7 @@ async fn msg_58_a_frame_with_no_box_does_not_show_the_line_taken() {
 async fn msg_58_an_enter_the_cli_ignores_says_nothing_where_only_another_row_changes() {
     let mut wrong = Vec::new();
     for stored in [true, false] {
-        let home = crate::test_folder::TestFolder::new("typed-line-footer");
+        let home = facade_base::test_support::TestFolder::new("typed-line-footer");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         if stored {
@@ -1176,7 +1177,7 @@ async fn msg_58_an_enter_the_cli_ignores_says_nothing_where_only_another_row_cha
 /// it: a late Enter's line that only such frames showed is not said.
 #[tokio::test]
 async fn msg_60_an_update_past_its_deadline_is_not_read_until_it_ends() {
-    let home = crate::test_folder::TestFolder::new("typed-line-sync-deadline");
+    let home = facade_base::test_support::TestFolder::new("typed-line-sync-deadline");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1207,7 +1208,7 @@ async fn msg_60_an_update_past_its_deadline_is_not_read_until_it_ends() {
 async fn msg_61_a_box_is_learned_from_the_cursor_s_row_not_from_output_that_changed_first() {
     let mut wrong = Vec::new();
     for together in [false, true] {
-        let home = crate::test_folder::TestFolder::new("typed-line-learn-cursor-row");
+        let home = facade_base::test_support::TestFolder::new("typed-line-learn-cursor-row");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         let frame = |output: &str, draft: &str| {
@@ -1248,7 +1249,7 @@ async fn msg_61_a_box_is_learned_from_the_cursor_s_row_not_from_output_that_chan
 /// person's first line there has it learned anew.
 #[tokio::test]
 async fn msg_61_a_new_run_learns_its_box_anew() {
-    let home = crate::test_folder::TestFolder::new("box-learned-anew");
+    let home = facade_base::test_support::TestFolder::new("box-learned-anew");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     for (prompt, line) in [("❯", "mine"), (">", "yours")] {
@@ -1277,7 +1278,7 @@ async fn msg_61_a_new_run_learns_its_box_anew() {
 /// among them.
 #[tokio::test]
 async fn msg_60_a_box_whose_upper_edge_changed_is_read_from_the_screen_s_top() {
-    let home = crate::test_folder::TestFolder::new("typed-line-upper-edge");
+    let home = facade_base::test_support::TestFolder::new("typed-line-upper-edge");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     store_box(&mut actor);
@@ -1295,7 +1296,7 @@ async fn msg_60_a_box_whose_upper_edge_changed_is_read_from_the_screen_s_top() {
 async fn msg_58_a_line_that_ends_in_a_backslash_is_said_once_the_box_empties() {
     let mut said_lines = Vec::new();
     for (keys, shown) in [("one", "one"), ("one\\", "one\\"), ("\\", "shown")] {
-        let home = crate::test_folder::TestFolder::new("typed-line-backslash");
+        let home = facade_base::test_support::TestFolder::new("typed-line-backslash");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         store_box(&mut actor);
@@ -1309,7 +1310,7 @@ async fn msg_58_a_line_that_ends_in_a_backslash_is_said_once_the_box_empties() {
     assert_eq!(said_lines, expected);
 
     let typed = "The quick brown fox jumps over the old dog. ".repeat(6);
-    let home = crate::test_folder::TestFolder::new("typed-line-scrolled-backslash");
+    let home = facade_base::test_support::TestFolder::new("typed-line-scrolled-backslash");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let empty = long_frame(&[String::new()], 3);
@@ -1327,7 +1328,7 @@ async fn msg_58_a_line_that_ends_in_a_backslash_is_said_once_the_box_empties() {
 /// records the full line only after a later Enter clears the box.
 #[tokio::test]
 async fn msg_58_an_enter_that_leaves_the_line_in_the_box_says_nothing() {
-    let home = crate::test_folder::TestFolder::new("typed-line-line-break");
+    let home = facade_base::test_support::TestFolder::new("typed-line-line-break");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     replay(
@@ -1369,7 +1370,7 @@ async fn msg_58_an_enter_in_each_encoding_ends_the_line() {
         b"\x1b[57414u",
         b"\x1bOM",
     ] {
-        let home = crate::test_folder::TestFolder::new("typed-line-enter-encodings");
+        let home = facade_base::test_support::TestFolder::new("typed-line-enter-encodings");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         store_box(&mut actor);
@@ -1410,7 +1411,7 @@ async fn msg_58_a_key_in_the_enter_s_write_ends_its_line() {
             (b"\x1b[13;1:3u", true),
         ] {
             for together in [false, true] {
-                let home = crate::test_folder::TestFolder::new("typed-line-key-with-enter");
+                let home = facade_base::test_support::TestFolder::new("typed-line-key-with-enter");
                 let (messages, _) = messages();
                 let (mut actor, mut cli) = test_actor(&home, &messages).await;
                 store_box(&mut actor);
@@ -1440,7 +1441,7 @@ async fn msg_58_another_enter_in_any_encoding_goes_on_over_the_line_the_cli_did_
     let mut wrong = Vec::new();
     for first in [b"\r".as_slice(), b"\x1b[13u"] {
         for second in [b"\r".as_slice(), b"\x1b[13u", b"\x1b[13;28;13;1;0;1_"] {
-            let home = crate::test_folder::TestFolder::new("typed-line-enter-again");
+            let home = facade_base::test_support::TestFolder::new("typed-line-enter-again");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             store_box(&mut actor);
@@ -1468,7 +1469,7 @@ async fn msg_58_an_enter_after_a_frame_with_no_box_takes_no_line() {
     let mut wrong = Vec::new();
     for stored in [true, false] {
         for enter in [b"\r".as_slice(), b"\x1b[13u"] {
-            let home = crate::test_folder::TestFolder::new("typed-line-no-box-at-enter");
+            let home = facade_base::test_support::TestFolder::new("typed-line-no-box-at-enter");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             if stored {
@@ -1508,7 +1509,7 @@ async fn msg_58_a_key_after_an_enter_in_one_write_starts_another_line() {
         (b"x\x1b[13u", b"n", None),
         (b"x\x1b[13u", b"", Some("next")),
     ] {
-        let home = crate::test_folder::TestFolder::new("typed-line-keys-in-one-write");
+        let home = facade_base::test_support::TestFolder::new("typed-line-keys-in-one-write");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         store_box(&mut actor);

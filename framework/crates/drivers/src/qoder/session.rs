@@ -192,7 +192,7 @@ mod tests {
     use facade_base::system::{SYSTEM, System};
     use facade_kernel::session::{Reported, session_from_hook, session_from_prompt};
 
-    use crate::checks::replays;
+    use crate::test_support::replays;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

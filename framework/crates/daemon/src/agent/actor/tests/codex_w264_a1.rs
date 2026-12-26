@@ -159,7 +159,7 @@ async fn enter_follows(actor: &mut Actor) -> bool {
 #[tokio::test]
 async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_without_paint() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-replay");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-replay");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2).await;
     for record in &records[BEFORE_PASTE..] {
@@ -181,7 +181,7 @@ async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_without_paint() {
 #[tokio::test]
 async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_characters() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-chinese");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-chinese");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2_HAN).await;
     let body = M2_HAN.split_once('\n').unwrap().1;
@@ -214,7 +214,7 @@ async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_ch
 #[tokio::test]
 async fn msg_34_codex_gets_no_enter_over_a_literal_draft_after_a_person_s_keys() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-person-keys");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-person-keys");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2).await;
     write_person_bytes(&mut actor, &mut cli, b"x\x7f").await;
@@ -231,7 +231,7 @@ async fn msg_34_codex_gets_no_enter_over_a_literal_draft_after_a_person_s_keys()
 #[tokio::test]
 async fn msg_34_codex_gets_no_enter_over_a_draft_a_person_edited() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-person-edit");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-person-edit");
     let (messages, _) = messages();
     let (mut actor, mut cli, _settled) = paste_m2(&home, &messages, &records, M2).await;
     write_person_bytes(&mut actor, &mut cli, b"\x7f\x7f").await;
@@ -311,7 +311,7 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
         let records = records_of(log);
         let text = format!("📨 Message m{number} from command line\n{body}");
         let pasted = paste_point(&records, &text);
-        let home = crate::test_folder::TestFolder::new("codex-w264-slow-draft");
+        let home = facade_base::test_support::TestFolder::new("codex-w264-slow-draft");
         let (messages, _) = messages();
         let deadline = Instant::now() + Duration::from_secs(10);
         let (mut actor, mut cli, settled) =
@@ -360,7 +360,7 @@ async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadli
     let records = records_of(log);
     let text = format!("📨 Message m{number} from command line\n{body}");
     let pasted = paste_point(&records, &text);
-    let home = crate::test_folder::TestFolder::new("codex-w264-slow-send");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-slow-send");
     let (messages, _) = messages();
     let deadline = Instant::now() + Duration::from_secs(10);
     let (mut actor, mut cli, settled, kept) =

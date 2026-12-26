@@ -447,7 +447,7 @@ The tool startup has two parts, the same for every CLI whose `reading::startup` 
   person's keys), `frames.rs` (the frame the readers share), `card.rs` (the person's line from the message box) and
   one module per child.
 - **Tests.** `cargo test --locked -p facade-daemon` for the actor's unit tests, and the scenarios that type, deliver
-  and attach (`--test reliability`, `--test prompts`, `--test attach`) from `framework/`. A change to delivery or
+  and attach (`--test reliability`, `--test prompts`, `--test 'attach*'`) from `framework/`. A change to delivery or
   typing for a real CLI needs real-CLI acceptance as [acceptance](../quality/acceptance.md) describes.
 - **Docs.** This page; the [messaging spec](../spec/messaging.md) and the [terminals spec](../spec/terminals.md) when
   what a sender or viewer sees changes.

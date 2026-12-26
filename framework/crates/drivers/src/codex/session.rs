@@ -217,7 +217,7 @@ fn first_prompt(content: &Value) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::checks::{ID, native_mcp_evidence, replays, resumes_with};
+    use crate::test_support::{ID, native_mcp_evidence, replays, resumes_with};
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

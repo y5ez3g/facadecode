@@ -1,16 +1,13 @@
-//! Sessions and resume: a CLI's session-start hook reports its session, the daemon records it, and
-//! `facade resume` starts an ended agent's CLI again in the same terminal, continuing that session.
+//! `facade resume` starts a new run for an ended agent. The agent keeps its identity and CLI
+//! session. The new run starts with an empty screen.
 
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Output, Stdio};
 
-use facade_kernel::environment;
+use facade_scenarios::resume::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
-
-const FIRST: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
-const SECOND: &str = "96da4482-2bae-4a45-b193-a5664c19826b";
 
 fn recorded_cli_args(file: &Path) -> Vec<String> {
     let mut argv = None;
@@ -27,16 +24,12 @@ fn recorded_cli_args(file: &Path) -> Vec<String> {
     argv.unwrap()
 }
 
-fn inspected_agent(home: &TestHome, agent: &str) -> Value {
-    home.inspect_agent(agent)["agent"].clone()
-}
-
 /// SHELL-14, LIFE-4: while a stop the daemon accepted waits for the CLI to exit, `facade list`
 /// omits the agent, `facade status` and the resume list show it as stopped, and a resume by name
 /// waits for the stop and then resumes the agent in its session.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
-fn shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
+fn dapi_13_life_4_23_24_shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
     let home = TestHome::new("resume-pending-stop");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-keeper-stop")]);
     let worker = home.start_fake_with("painter", &[("FAKECLI_SESSION", FIRST)]);
@@ -95,7 +88,7 @@ fn shell_14_a_resume_right_after_a_stop_waits_for_it_and_resumes() {
 /// returns, `facade list` omits them and `facade status` shows them as stopped. Each agent is Idle
 /// before the stop and comes back to Idle after its resume.
 #[test]
-fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
+fn life_4_24_a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
     const AGENTS: usize = 100;
     // START-63: a start or a resume keeps its startup slot until its CLI has started, and the
     // test CLI reports that it has only with FAKECLI_STATUS. A resume gives the new CLI the
@@ -186,175 +179,14 @@ fn a_hundred_agents_stopped_at_once_resume_right_away_by_name() {
         assert!(output.status.success(), "{name}: {}", stderr(output));
         let next = home.started_agent(&stdout(output));
         assert_eq!(next.id, worker.id, "{name}: {}", stdout(output));
-        assert_ne!(next.pid, worker.pid, "{name}: {}", stdout(output));
+        // On Windows, a new process can have the same PID as the process it replaced.
+        assert_ne!(next.process, worker.process, "{name}: {}", stdout(output));
     }
     assert!(
         wait_until(LOADED_TIMEOUT, &all_idle),
         "{}",
         home.run_facade_ok(&["list"])
     );
-}
-
-/// Codex runs its SessionStart command through its session's PowerShell shell on Windows.
-/// The command supplied by Facade Framework must report the session at both start and resume.
-#[cfg(windows)]
-#[test]
-fn a_codex_session_start_hook_runs_in_powershell_and_the_session_resumes() {
-    let home = TestHome::new("codexpowershell");
-    let programs = home.folder().join("programs");
-    install_program(&programs, "codex", &test_binaries().fakecli);
-    let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
-    let started = home
-        .command(&test_binaries().facade)
-        .env("PATH", &path)
-        .env("FAKECLI_SESSION", FIRST)
-        .args(["start", "-d", "--name", "codex", "codex"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(started.status.success(), "{}", stderr(&started));
-    let first = home.started_agent(&stdout(&started));
-    assert!(
-        records_session(&home, "codex", Some(FIRST)),
-        "Codex's PowerShell SessionStart hook did not report its session: {}",
-        home.daemon_log()
-    );
-    let first_session = session_file(&home, &first.id);
-    home.run_facade_ok(&["stop", "codex"]);
-    home.wait_for_agent_end("codex");
-    let resumed = home
-        .command(&test_binaries().facade)
-        .env("PATH", &path)
-        .args(["resume", "-d", "codex"])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(resumed.status.success(), "{}", stderr(&resumed));
-    let second = home.started_agent(&stdout(&resumed));
-    assert_eq!(second.id, first.id);
-    assert_ne!(second.pid, first.pid);
-    let resumed_session = session_file(&home, &second.id);
-    assert_ne!(
-        resumed_session, first_session,
-        "a resume has its own run folder"
-    );
-    assert!(
-        wait_for_screen_text(&home, "codex", &format!("session {FIRST}")),
-        "the resumed CLI selects the recorded session"
-    );
-    assert_eq!(
-        std::fs::read_to_string(resumed_session).unwrap(),
-        format!("{FIRST}\n")
-    );
-}
-
-/// Starts a copy of the test CLI named `cli`, which runs the command Facade Framework gives it to report its
-/// session as that CLI does on Windows, and checks that the run's session is recorded.
-#[cfg(windows)]
-fn reports_session_through_cmd_quoted(cli: &str) {
-    let home = TestHome::new(&format!("cmdquoted{cli}"));
-    let programs = home.folder().join("programs");
-    install_program(&programs, cli, &test_binaries().fakecli);
-    let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
-    let started = home
-        .command(&test_binaries().facade)
-        .env("PATH", &path)
-        .env("FAKECLI_SESSION", FIRST)
-        .args(["start", "-d", "--name", cli, cli])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(started.status.success(), "{}", stderr(&started));
-    let agent = home.started_agent(&stdout(&started));
-    assert!(
-        records_session(&home, cli, Some(FIRST)),
-        "{cli}'s command did not report its session: {}",
-        home.daemon_log()
-    );
-    assert_eq!(
-        std::fs::read_to_string(session_file(&home, &agent.id)).unwrap(),
-        format!(
-            "{FIRST}
-"
-        )
-    );
-}
-
-/// Muse Code runs its hooks on Windows as one argument of `cmd.exe /C`, quoted the standard way:
-/// Facade Framework's session-start hook must still report the run's session.
-#[cfg(windows)]
-#[test]
-fn muse_code_s_session_start_hook_reports_the_session_through_cmd_s_standard_quoting() {
-    reports_session_through_cmd_quoted("muse");
-}
-
-/// Muse Code runs its hooks without the run's variables, so a run in a Facade home other than the
-/// default one, as every test's is, finds its home only through its hooks' commands. The run
-/// records its session, and once it ends, `facade resume` lists it and resumes that session.
-#[cfg(windows)]
-#[test]
-fn a_muse_code_run_outside_the_default_facade_home_records_its_session_and_resumes() {
-    let home = TestHome::new("musehome");
-    let programs = home.folder().join("programs");
-    install_program(&programs, "muse", &test_binaries().fakecli);
-    let path = format!("{}{PATH_SEPARATOR}{}", programs.display(), home.test_path());
-    let facade = |args: &[&str], session: Option<&str>| {
-        let mut command = home.command(&test_binaries().facade);
-        command.env("PATH", &path).args(args).stdin(Stdio::null());
-        if let Some(session) = session {
-            command.env("FAKECLI_SESSION", session);
-        }
-        let output = command.output().unwrap();
-        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
-        stdout(&output)
-    };
-    let agent = home.started_agent(&facade(
-        &["start", "-d", "--name", "muse", "muse"],
-        Some(FIRST),
-    ));
-    assert!(
-        records_session(&home, "muse", Some(FIRST)),
-        "Muse Code's session-start hook did not report its session: {}",
-        home.daemon_log()
-    );
-    facade(&["stop", &agent.address], None);
-    assert!(wait_until(LOADED_TIMEOUT, || {
-        inspected_agent(&home, &agent.address)["process"] == "ended"
-    }));
-    let choices = facade(&["resume"], None);
-    let table = Table::parse(&choices);
-    let row = table
-        .row("Reference", &agent.address)
-        .unwrap_or_else(|| panic!("the ended Muse Code agent is not listed: {choices}"));
-    assert_eq!(table.cell(row, "State"), "Ended", "{choices}");
-    let status = facade(&["status", &agent.address], None);
-    assert_eq!(status_field(&status, "Session ID"), Some(FIRST), "{status}");
-    let resumed = home.started_agent(&facade(&["resume", "-d", &agent.address], None));
-    assert_eq!(resumed.id, agent.id);
-    assert!(
-        wait_for_screen_text(&home, "muse", &format!("session {FIRST}")),
-        "the resumed Muse Code did not select its session: {}",
-        home.screen("muse")
-    );
-}
-
-/// Antigravity runs its title command on Windows as one argument of `cmd.exe /C`, quoted the
-/// standard way: Facade Framework's title command must still report the run's conversation.
-#[cfg(windows)]
-#[test]
-fn antigravity_s_title_command_reports_the_session_through_cmd_s_standard_quoting() {
-    reports_session_through_cmd_quoted("agy");
-}
-
-/// Runs `facade resume -d <agent>` without a terminal, with the test programs on `PATH` so the fake
-/// CLI's rule finds its program.
-fn resume(home: &TestHome, agent: &str) -> Output {
-    home.command(&test_binaries().facade)
-        .env("PATH", home.path_with_test_programs())
-        .args(["resume", "-d", agent])
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
 }
 
 /// Starts `facade resume <agent>` as `resume` does, without waiting for it.
@@ -369,378 +201,9 @@ fn start_resume(home: &TestHome, agent: &str) -> Child {
     command.spawn().unwrap()
 }
 
-/// Waits until the agent's record shows `session`.
-fn records_session(home: &TestHome, name: &str, session: Option<&str>) -> bool {
-    wait_until(secs(10), || {
-        home.agent_from_watch(name)
-            .is_some_and(|agent| agent.get("session").and_then(Value::as_str) == session)
-    })
-}
-
-/// The session file of the agent's current run.
-fn session_file(home: &TestHome, agent: &str) -> std::path::PathBuf {
-    let runs: Vec<_> = std::fs::read_dir(home.path.join("framework/runs").join(agent))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(runs.len(), 1, "one run folder per agent: {runs:?}");
-    runs[0].join("session")
-}
-
-/// Runs `facade hook session-start` as a CLI's hook would, with `input` on standard input.
-fn run_hook(home: &TestHome, file: &std::path::Path, input: &[u8], env: &[(&str, &str)]) -> Output {
-    let mut command = home.command(&test_binaries().facade);
-    command
-        .args(["hook", "session-start"])
-        .arg(file)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    let mut child = command.spawn().unwrap();
-    // The hook stops reading after 1 MiB and a byte, or after a second: the rest of a longer input
-    // can meet a closed pipe.
-    let _ = child.stdin.take().unwrap().write_all(input);
-    child.wait_with_output().unwrap()
-}
-
 #[test]
-fn a_session_the_cli_reports_is_recorded_and_follows_the_cli() {
-    let home = TestHome::new("sessions");
-    let agent = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
-    assert!(
-        records_session(&home, "worker", Some(FIRST)),
-        "{:?}",
-        home.listed_agent("worker")
-    );
-    let mut wire = connect(&home);
-    let inspected = wire.call("agent.inspect", json!({ "target": agent.address }));
-    assert_eq!(inspected["result"]["session_tracking"], true, "{inspected}");
-    type_raw(&mut wire, &agent.id, &format!("/session {SECOND}\r"));
-    assert!(records_session(&home, "worker", Some(SECOND)));
-    type_raw(&mut wire, &agent.id, "/session none\r");
-    assert!(
-        records_session(&home, "worker", None),
-        "a CLI that selects no session clears it"
-    );
-    // The record keeps the session across the daemon's end.
-    type_raw(&mut wire, &agent.id, &format!("/session {FIRST}\r"));
-    assert!(records_session(&home, "worker", Some(FIRST)));
-    let daemon = home.kill_daemon();
-    home.wait_for_daemon_after(daemon, secs(30))
-        .expect("a replacement daemon");
-    assert!(records_session(&home, "worker", Some(FIRST)));
-}
-
-/// A session the CLI names the file of counts once the CLI saved it there, as after its first
-/// message: a session it never saved cannot be resumed, and `facade resume` says so before anything
-/// starts, the same for every CLI.
-#[test]
-fn a_session_counts_once_its_cli_saved_it() {
-    let home = TestHome::new("savedsession");
-    let transcripts = home.project.parent().unwrap().join("transcripts");
-    std::fs::create_dir_all(&transcripts).unwrap();
-    let saved = transcripts.to_string_lossy().into_owned();
-    let unsaved = home.start_named_fake(
-        "unsaved",
-        &[("FAKECLI_SESSION", FIRST), ("FAKECLI_TRANSCRIPTS", &saved)],
-    );
-    home.start_named_fake(
-        "saved",
-        &[("FAKECLI_SESSION", SECOND), ("FAKECLI_TRANSCRIPTS", &saved)],
-    );
-    assert!(wait_until(secs(10), || std::fs::read_to_string(
-        session_file(&home, "a2")
-    )
-    .is_ok_and(|text| text.starts_with(SECOND))));
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(
-        records_session(&home, "saved", None),
-        "not saved yet: {:?}",
-        home.listed_agent("saved")
-    );
-    home.run_facade_ok(&["send", "saved", "hello", "-w"]);
-    assert!(
-        records_session(&home, "saved", Some(SECOND)),
-        "saved with its first message"
-    );
-    home.run_facade_ok(&["stop", "unsaved"]);
-    home.wait_for_agent_end("unsaved");
-    let refused = resume(&home, "unsaved");
-    assert_eq!(
-        (stdout(&refused), stderr(&refused), refused.status.code()),
-        (
-            String::new(),
-            format!(
-                "Error: unsaved ({}) has no saved session to resume.\n",
-                unsaved.address
-            ),
-            Some(1),
-        )
-    );
-    home.run_facade_ok(&["stop", "saved"]);
-    home.wait_for_agent_end("saved");
-    let resumed = resume(&home, "saved");
-    assert!(resumed.status.success(), "{}", stderr(&resumed));
-    assert!(
-        wait_until(secs(30), || home
-            .screen("saved")
-            .contains(&format!("session {SECOND}"))),
-        "{}",
-        home.screen("saved")
-    );
-}
-
-/// A session hook from an earlier Codex run still records its session when it passes `--skill`.
-#[test]
-fn the_session_hook_accepts_the_old_skill_flag_and_records_the_session() {
-    let home = TestHome::new("hookskill");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
-    assert!(records_session(&home, "worker", Some(FIRST)));
-    let file = session_file(&home, "a1");
-    // An earlier run left its skill beside the session file.
-    let skill = file.parent().unwrap().join("skills/facade/SKILL.md");
-    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
-    std::fs::write(&skill, "The skill of the build that started the run.").unwrap();
-    let report_session = |session: &str, background: bool| {
-        let mut command = home.command(&test_binaries().facade);
-        command
-            .args(["hook", "session-start"])
-            .arg(&file)
-            .arg("--skill")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if background {
-            for name in environment::background_job_variables(facade_drivers::catalog()) {
-                command.env(name, home.folder());
-            }
-        }
-        let mut child = command.spawn().unwrap();
-        let written = child.stdin.take().unwrap().write_all(
-            format!(r#"{{"hook_event_name":"SessionStart","session_id":"{session}"}}"#).as_bytes(),
-        );
-        if !background {
-            written.unwrap();
-        }
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success() && output.stderr.is_empty() && output.stdout.is_empty(),
-            "{output:?}"
-        );
-    };
-    report_session(SECOND, false);
-    assert!(
-        records_session(&home, "worker", Some(SECOND)),
-        "the session is still recorded"
-    );
-    let saved = std::fs::read(&file).unwrap();
-    report_session(FIRST, true);
-    assert_eq!(
-        std::fs::read(file).unwrap(),
-        saved,
-        "background session report"
-    );
-}
-
-#[test]
-fn a_session_reported_while_no_daemon_ran_is_recorded_before_clients_are_served() {
-    let home = TestHome::new("downtime");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
-    assert!(records_session(&home, "worker", Some(FIRST)));
-    let file = session_file(&home, "a1");
-    let daemon_pid = home.hello_result().unwrap()["pid"].as_i64().unwrap() as i32;
-    pause_process(daemon_pid);
-    let reported = run_hook(
-        &home,
-        &file,
-        format!(r#"{{"hook_event_name":"SessionStart","session_id":"{SECOND}"}}"#).as_bytes(),
-        &[],
-    );
-    assert!(reported.status.success() && reported.stdout.is_empty() && reported.stderr.is_empty());
-    kill_process(daemon_pid);
-    home.wait_for_daemon_after(daemon_pid, secs(30))
-        .expect("a replacement daemon");
-    // The first list after recovery already shows the session.
-    assert_eq!(inspected_agent(&home, "worker")["session"], SECOND);
-}
-
-#[test]
-fn hooks_report_in_order_even_when_the_first_is_slow() {
-    let home = TestHome::new("hookorder");
-    let agent = home.start_named_fake(
-        "worker",
-        &[
-            ("FAKECLI_SESSION", FIRST),
-            ("FAKECLI_FIRST_HOOK_DELAY_MS", "400"),
-        ],
-    );
-    let mut wire = connect(&home);
-    type_raw(&mut wire, &agent.id, &format!("/session {SECOND}\r"));
-    assert!(wait_for_screen_text(
-        &home,
-        "worker",
-        &format!("session {SECOND}")
-    ));
-    assert!(records_session(&home, "worker", Some(SECOND)));
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert_eq!(
-        home.agent_record(&agent.id).unwrap()["session"],
-        SECOND,
-        "the slow first report never lands last"
-    );
-}
-
-#[test]
-fn the_hook_writes_only_a_session_start_with_a_session_and_never_holds_up_the_cli() {
-    let home = TestHome::new("hookinput");
-    home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
-    let file = session_file(&home, "a1");
-    assert!(wait_until(secs(10), || std::fs::read_to_string(&file)
-        .is_ok_and(|text| text == format!("{FIRST}\n"))));
-    let start = |id: &str| {
-        format!(r#"{{"hook_event_name":"SessionStart","session_id":"{id}"}}"#).into_bytes()
-    };
-    for (input, env) in [
-        (start(SECOND), vec![("CLAUDE_JOB_DIR", "/tmp/job")]),
-        (b"{not json".to_vec(), vec![]),
-        (
-            br#"{"hook_event_name":"Stop","session_id":"96da4482-2bae-4a45-b193-a5664c19826b"}"#
-                .to_vec(),
-            vec![],
-        ),
-        (
-            br#"{"hook_event_name":"SessionStart","session_id":"not-a-uuid"}"#.to_vec(),
-            vec![],
-        ),
-        ([start(SECOND), vec![b' '; 1024 * 1024]].concat(), vec![]),
-    ] {
-        let output = run_hook(&home, &file, &input, &env);
-        assert!(output.status.success() && output.stdout.is_empty() && output.stderr.is_empty());
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            format!("{FIRST}\n"),
-            "the file stays as it was"
-        );
-    }
-    // Input that never ends: the hook gives up after a second.
-    let mut child = home
-        .command(&test_binaries().facade)
-        .args(["hook", "session-start"])
-        .arg(&file)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(&start(SECOND)).unwrap();
-    let began = std::time::Instant::now();
-    assert!(child.wait().unwrap().success());
-    assert!(
-        began.elapsed() < secs(5),
-        "the hook waited {:?}",
-        began.elapsed()
-    );
-    drop(stdin);
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        format!("{FIRST}\n")
-    );
-    let output = run_hook(
-        &home,
-        &file,
-        br#"{"hook_event_name":"SessionStart","session_id":null}"#,
-        &[],
-    );
-    assert!(output.status.success());
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "",
-        "a CLI that selects no session leaves the file empty"
-    );
-}
-
-/// Muse Code runs a run's hooks for the sessions its subagents start too: only the session Muse
-/// Code names as the run's own, `MUSE_SESSION_ID`, is written.
-#[test]
-fn a_session_a_subagent_of_muse_code_starts_is_not_the_run_s() {
-    let home = TestHome::new("musesubagent");
-    let folder = home.path.join("framework/runs/a1/1f");
-    std::fs::create_dir_all(&folder).unwrap();
-    let file = folder.join("session");
-    let start = |session: &str| {
-        format!(r#"{{"hook_event_name":"SessionStart","session_id":"{session}"}}"#).into_bytes()
-    };
-    run_hook(&home, &file, &start(SECOND), &[("MUSE_SESSION_ID", FIRST)]);
-    assert!(!file.exists(), "a subagent's session is not written");
-    run_hook(&home, &file, &start(FIRST), &[("MUSE_SESSION_ID", FIRST)]);
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        format!("{FIRST}\n")
-    );
-}
-
-/// Antigravity's title command writes the conversation its input names, then runs the person's own
-/// title command with the same input, whose output is the title.
-#[test]
-fn antigravity_s_title_command_writes_the_conversation_and_runs_the_person_s_own() {
-    let home = TestHome::new("agytitle");
-    let folder = home.path.join("framework/runs/a1/1f");
-    std::fs::create_dir_all(&folder).unwrap();
-    let (file, forwarded) = (folder.join("session"), home.project.join("forwarded.json"));
-    let input =
-        format!(r#"{{"product":"antigravity","conversation_id":"{FIRST}","agent_state":"idle"}}"#);
-    // The person's own command, for the shell Antigravity runs it with: sh, or on Windows cmd.exe.
-    // Facade Framework adds no title hook on Windows for a command with a `"` in it, which cmd.exe could not
-    // be given whole, so this one has none, and only Unix's keeps what it was given.
-    #[cfg(unix)]
-    let theirs = format!("cat > '{}'; printf 'my title'", forwarded.display());
-    #[cfg(windows)]
-    let theirs = "<nul set /p =my title".to_string();
-    let mut command = home.command(&test_binaries().facade);
-    command
-        .args(["hook", "title"])
-        .arg(&file)
-        .arg(&theirs)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success() && output.stderr.is_empty(),
-        "{output:?}"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "my title",
-        "only the person's title reaches Antigravity"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        format!("{FIRST}\n")
-    );
-    #[cfg(unix)]
-    assert_eq!(
-        std::fs::read_to_string(&forwarded).unwrap(),
-        input,
-        "the same input"
-    );
-    #[cfg(windows)]
-    let _ = (&forwarded, &input);
-}
-
-#[test]
-fn a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen() {
+fn life_25_start_50_a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen()
+{
     let home = TestHome::new("resume");
     let first = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
@@ -797,7 +260,7 @@ fn a_resumed_agent_keeps_its_id_name_and_session_and_starts_with_an_empty_screen
 /// An ended agent of a CLI rule this build no longer has, as Cursor's `agent`, removed in 0.0.2, is
 /// not offered by `facade resume`; resuming it by name still says why it cannot (LIFE-23).
 #[test]
-fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
+fn life_23_resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
     let home = TestHome::new("resume-gone-rule");
     // A running agent keeps the keeper, which starts the next daemon after the crash below.
     home.start_named_fake("worker", &[]);
@@ -847,7 +310,8 @@ fn resume_does_not_list_an_agent_whose_cli_rule_this_build_lacks() {
 /// The Shell lists a stopped Agent and resumes its session and launch settings, attached by
 /// default or in the background with `-d`.
 #[test]
-fn resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
+fn dapi_22_life_23_25_shell_14_start_48_53_resume_lists_a_stopped_agent_and_reuses_its_launch_choices()
+ {
     let home = TestHome::new("resume-choices");
     let first_args = home.folder().join("first-argv.json");
     let mut launch = home.command(&test_binaries().facade);
@@ -981,7 +445,7 @@ fn resume_lists_a_stopped_agent_and_reuses_its_launch_choices() {
 
 /// The first open of a pre-snapshot store saves its configured choices for later resumes.
 #[test]
-fn a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume() {
+fn store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume() {
     const MACHINE: &str = "e88bc340-a0a3-4f5e-bc82-214042240469";
     let home = TestHome::new("pre-snapshot-resume");
     let folder = facade_base::files::real_path(&home.project).unwrap();
@@ -1099,7 +563,8 @@ fn a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume
 }
 
 #[test]
-fn resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session() {
+fn life_24_start_24_50_resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session()
+{
     let home = TestHome::new("refusals");
     let running = home.start_named_fake("running", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "running", Some(FIRST)));
@@ -1152,7 +617,7 @@ fn resume_refuses_a_running_agent_one_without_a_rule_and_one_without_a_session()
 }
 
 #[test]
-fn a_hook_from_an_earlier_run_cannot_reach_the_resumed_run() {
+fn start_17_a_hook_from_an_earlier_run_cannot_reach_the_resumed_run() {
     let home = TestHome::new("latehook");
     let agent = home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
@@ -1297,7 +762,7 @@ fn recovery_commits_a_resume_the_interrupted_daemon_could_not_save() {
 /// Two editor connections observe the same stop, join one overlapping resume, and receive the
 /// same removal.
 #[test]
-fn two_editor_connections_resume_one_stopped_process() {
+fn life_28_two_editor_connections_resume_one_stopped_process() {
     let home = TestHome::new("resumemembers");
     home.start_facade_with(&[("FACADE_TEST_GATES", "before-restart-commit")]);
     let folder = facade_base::files::real_path(&home.project).unwrap();
@@ -1595,7 +1060,7 @@ fn input_waiting_when_its_run_ends_never_reaches_the_resumed_run() {
 /// A resume waits for the ended run's exit to be saved, so the saved record ends with the new
 /// process and no exit.
 #[test]
-fn a_resume_waits_for_the_ended_run_s_exit_to_be_saved_before_saving_its_own_run() {
+fn life_28_a_resume_waits_for_the_ended_run_s_exit_to_be_saved_before_saving_its_own_run() {
     let home = TestHome::new("exitwriter");
     home.start_named_fake("worker", &[("FAKECLI_SESSION", FIRST)]);
     assert!(records_session(&home, "worker", Some(FIRST)));
@@ -1629,7 +1094,7 @@ fn a_resume_waits_for_the_ended_run_s_exit_to_be_saved_before_saving_its_own_run
 /// Resuming a saved session whose agent was removed creates a new agent and passes the original
 /// session to the CLI.
 #[test]
-fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
+fn life_27_start_52_resuming_a_saved_session_after_removal_creates_a_new_agent() {
     let home = TestHome::new("continue");
     std::fs::write(
         home.path.join("facade.json"),
@@ -1776,7 +1241,7 @@ fn resuming_a_saved_session_after_removal_creates_a_new_agent() {
 /// (DAPI-17, DAPI-22, STORE-3)
 #[cfg(unix)]
 #[test]
-fn every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
+fn dapi_17_22_every_caller_reads_the_session_name_kept_in_the_agent_s_record() {
     let home = TestHome::new("recorded-session-name");
     std::fs::write(
         home.path.join("facade.json"),
@@ -1961,7 +1426,7 @@ fn start_without_a_session_name(home: &TestHome) {
 
 /// DAPI-17: The first accepted message fills the native name during a long first turn.
 #[test]
-fn the_first_accepted_message_fills_the_name_before_the_turn_ends() {
+fn dapi_17_the_first_accepted_message_fills_the_name_before_the_turn_ends() {
     let home = TestHome::new("session-name-first-message");
     start_without_a_session_name(&home);
     let name = "📨 Message m1 from command line";
@@ -1985,7 +1450,7 @@ fn the_first_accepted_message_fills_the_name_before_the_turn_ends() {
 
 /// DAPI-17: An Error fills the native name even when there is no recorded submission or turn end.
 #[test]
-fn entering_error_fills_the_missing_name() {
+fn dapi_17_entering_error_fills_the_missing_name() {
     let home = TestHome::new("session-name-error");
     start_without_a_session_name(&home);
     let name = "Native error session";
@@ -2012,7 +1477,7 @@ fn entering_error_fills_the_missing_name() {
 }
 
 #[test]
-fn claude_and_pi_show_current_native_names_through_resume() {
+fn dapi_17_claude_and_pi_show_current_native_names_through_resume() {
     for (cli, resume_flag, ended_state, status_state) in [
         ("claude", "--resume", "Ended", "Ended (stopped by Shell)"),
         ("pi", "--session", "Ended", "Ended (code 0)"),
@@ -2229,7 +1694,8 @@ fn claude_and_pi_show_current_native_names_through_resume() {
 /// unshared one stays eight characters. Either value, copied into `facade resume -d`, resumes
 /// that session, and no managed session is listed twice.
 #[test]
-fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix() {
+fn life_26_start_49_a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_prefix()
+ {
     const VISIBLE: &str = "c0ffee00-2bae-4a45-b193-a5664c198261";
     const ENDED: &str = "c0ffee00-2bae-4a45-b193-a5664c198262";
     const RUNNING: &str = "c0ffee00-2bae-4a45-b193-a5664c198263";
@@ -2333,7 +1799,7 @@ fn a_saved_row_s_reference_resumes_its_session_where_managed_sessions_share_its_
 /// The session ID of an ended agent, in full or qualified by its CLI, resumes that agent, as its
 /// reference does. It does not start a second agent from the CLI's saved session.
 #[test]
-fn an_ended_agent_s_session_id_resumes_that_agent() {
+fn life_26_start_49_an_ended_agent_s_session_id_resumes_that_agent() {
     let home = TestHome::new("resume-session-id");
     std::fs::write(
         home.path.join("facade.json"),

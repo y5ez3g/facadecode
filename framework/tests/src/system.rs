@@ -864,3 +864,11 @@ pub fn sh_path(path: &Path) -> String {
         text
     }
 }
+
+/// `path` with symbolic links resolved, as Facade Framework gives folders.
+pub fn real(path: &Path) -> String {
+    facade_base::files::real_path(path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}

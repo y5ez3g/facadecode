@@ -328,7 +328,7 @@ fn settings_file(environment: &BTreeMap<String, String>) -> Option<PathBuf> {
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::terminal::KeyRecord;
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::config::encoded_powershell;
     use facade_kernel::reading::{self, ScreenState};
     use facade_kernel::typing::LineBreakKey;
@@ -336,11 +336,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::checks::{breaks_lines_with, edited};
-    use crate::launches::by_system;
-    use crate::recorded;
-    use crate::screens::{expected, find, replay_states, waits_without_its_composer};
-    use crate::states::read_state;
+    use crate::test_support::recorded;
+    use crate::test_support::{
+        breaks_lines_with, built_in, by_system, edited, expected, read_state, replay_states,
+        wait_on, waits_without_its_composer,
+    };
 
     /// Muse Code's installer's wrapper starts its selected native version, never another
     /// channel's or an arbitrary wrapper's.
@@ -534,7 +534,7 @@ mod tests {
     /// as idle; an answer or a working line after the card reads as it does anywhere else.
     #[test]
     fn msg_48_muse_s_usage_card_reads_idle() {
-        let cli = find("muse");
+        let cli = built_in("muse");
         let screens = recorded::screens("muse", "state", "muse");
         for (name, state) in [
             ("win32/usage-card", ScreenState::Idle),
@@ -618,7 +618,7 @@ mod tests {
     /// quotes a working line over a `└` row reads as idle.
     #[test]
     fn a_working_line_reads_over_the_detail_row_under_it() {
-        let cli = find("muse");
+        let cli = built_in("muse");
         let screens = recorded::screens("muse", "state", "muse");
         for name in [
             "working-line-over-a-session-start-hook",
@@ -680,7 +680,7 @@ mod tests {
     /// a `└` row; and a command's result row.
     #[test]
     fn a_running_command_reads_as_working_with_its_mark_squeezed_out() {
-        let cli = find("muse");
+        let cli = built_in("muse");
         let screens = recorded::screens("muse", "state", "muse");
         for name in [
             "running-command-without-its-mark-over-its-hint-40-cols",
@@ -731,7 +731,7 @@ mod tests {
     /// it did.
     #[test]
     fn a_tab_over_blank_cells_changes_no_state() {
-        let cli = find("muse");
+        let cli = built_in("muse");
         let border = "─".repeat(60);
         let state = |moved: &str| {
             let mut screen = facade_screen::Screen::new(60, 10, 0);
@@ -761,6 +761,15 @@ mod tests {
             WaitKind::Permission,
             &frame,
         );
+    }
+
+    /// MSG-59. Dialogs that no recording holds, in the words an earlier version of the rules had
+    /// for them.
+    #[test]
+    fn msg_59_dialogs_that_no_recording_holds() {
+        let theme = "  ↑↓ move · enter save · esc go back";
+        let rows = ["  Theme", "", "⟩ Dark", "  Light", "", theme];
+        assert!(wait_on("muse", 80, &rows).is_some());
     }
 
     /// A Muse Code hook for this run, including the variables Muse Code omits.

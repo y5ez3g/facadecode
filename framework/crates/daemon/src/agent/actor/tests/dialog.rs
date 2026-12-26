@@ -10,7 +10,7 @@ use crate::agent::TypingAnswer;
 async fn msg_30_after_a_question_before_enter_the_box_rows_must_be_still() {
     let (keep, held) = hold_clock();
     for wait in [MENU.as_bytes(), PERMISSION] {
-        let home = crate::test_folder::TestFolder::new("before-enter");
+        let home = facade_base::test_support::TestFolder::new("before-enter");
         let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
         expect_cli_input(&mut cli, BODY);
         draw_input(&mut actor, "a message");
@@ -82,7 +82,7 @@ async fn msg_39_an_enter_that_answers_a_question_leaves_the_message_its_own() {
         // The box showed all along, and the CLI draws nothing as the wait ends.
         (vec![(report, "\r")], IDLE),
     ] {
-        let home = crate::test_folder::TestFolder::new("enter-answers");
+        let home = facade_base::test_support::TestFolder::new("enter-answers");
         let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
         expect_cli_input(&mut cli, BODY);
         read_output(&mut actor, &mut cli, draft.as_bytes()).await;
@@ -120,7 +120,7 @@ async fn msg_39_an_enter_that_answers_a_question_leaves_the_message_its_own() {
 /// the message keeps its Enter.
 #[tokio::test]
 async fn msg_39_an_answer_that_comes_in_two_packets_is_one_key() {
-    let home = crate::test_folder::TestFolder::new("answer-in-two-packets");
+    let home = facade_base::test_support::TestFolder::new("answer-in-two-packets");
     let draft = synchronized(&plain_claude_frame("a message", ""));
     let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
     expect_cli_input(&mut cli, BODY);
@@ -154,7 +154,7 @@ async fn msg_39_a_key_that_went_after_the_question_closed_stops_the_submission()
             ("x", "a messagex"),
             ("\x7f", "a messag"),
         ] {
-            let home = crate::test_folder::TestFolder::new("key-after-question");
+            let home = facade_base::test_support::TestFolder::new("key-after-question");
             let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
             expect_cli_input(&mut cli, BODY);
             read_output(&mut actor, &mut cli, draft.as_bytes()).await;
@@ -191,7 +191,7 @@ async fn msg_39_after_two_keys_for_one_question_the_box_tells() {
             ("\r\r", "a message"),
             ("x\r", "a message"),
         ] {
-            let home = crate::test_folder::TestFolder::new("two-keys");
+            let home = facade_base::test_support::TestFolder::new("two-keys");
             let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
             expect_cli_input(&mut cli, BODY);
             read_output(&mut actor, &mut cli, draft.as_bytes()).await;
@@ -217,7 +217,7 @@ async fn msg_39_after_two_keys_for_one_question_the_box_tells() {
 /// `submission_unconfirmed` at its deadline.
 #[tokio::test]
 async fn msg_30_controls_in_the_message_being_typed_read_as_a_dialog() {
-    let home = crate::test_folder::TestFolder::new("quoted-controls");
+    let home = facade_base::test_support::TestFolder::new("quoted-controls");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let text = "📨 Message m1 from command line\nIt shows\n ❯ 1. Yes\n   2. No\n\nEnter to confirm · Esc to cancel";
@@ -284,7 +284,7 @@ async fn msg_36_opencode_takes_a_message_that_ends_in_line_breaks() {
     };
     let empty = frame("before", 8, 6);
     for whole in [frame("newline", 11, 6), frame("now", 9, 54)] {
-        let home = crate::test_folder::TestFolder::new("opencode-final-breaks");
+        let home = facade_base::test_support::TestFolder::new("opencode-final-breaks");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, "opencode", 128, 35).await;
         read_output(&mut actor, &mut cli, empty.as_bytes()).await;
@@ -317,7 +317,7 @@ async fn msg_36_opencode_takes_a_message_that_ends_in_line_breaks() {
 async fn msg_30_an_answer_can_pass_a_draft_waiting_for_a_question() {
     let (keep, held) = hold_clock();
     for wait in [MENU.as_bytes(), PERMISSION] {
-        let home = crate::test_folder::TestFolder::new("new-answer");
+        let home = facade_base::test_support::TestFolder::new("new-answer");
         let (mut actor, mut cli, _settled) = waiting_for_the_paste_frame(&home).await;
         expect_cli_input(&mut cli, BODY);
         draw_input(&mut actor, "a message");
@@ -373,7 +373,7 @@ async fn answer_on_its_way(
 #[tokio::test]
 async fn msg_37_a_step_for_a_message_leaves_an_answer_on_its_way_to_its_call() {
     for fails in [true, false] {
-        let home = crate::test_folder::TestFolder::new("answer-on-its-way");
+        let home = facade_base::test_support::TestFolder::new("answer-on-its-way");
         let (messages, _) = messages();
         let (mut actor, mut cli, settled, mut result) = answer_on_its_way(&home, &messages).await;
         // Each message that comes has the typist take a step.
@@ -421,7 +421,7 @@ async fn msg_37_a_step_for_a_message_leaves_an_answer_on_its_way_to_its_call() {
 /// message reports its whole text and no Enter, and the answer stays its call's.
 #[tokio::test]
 async fn msg_37_a_deadline_before_an_answer_s_write_leaves_the_answer_to_its_call() {
-    let home = crate::test_folder::TestFolder::new("answer-after-deadline");
+    let home = facade_base::test_support::TestFolder::new("answer-after-deadline");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled, mut result) = answer_on_its_way(&home, &messages).await;
     let deadline = actor.typist.draft_deadline().unwrap();
@@ -452,7 +452,7 @@ async fn wait_for_enter(actor: &mut Actor) {
 // MSG-30. The pause after a pasted answer can be the last thing that happens.
 #[tokio::test]
 async fn msg_30_enter_follows_a_pasted_answer_without_more_output() {
-    let home = crate::test_folder::TestFolder::new("pasted-answer");
+    let home = facade_base::test_support::TestFolder::new("pasted-answer");
     let (mut actor, mut cli, _settled) = waiting_for_the_paste_frame(&home).await;
     expect_cli_input(&mut cli, BODY);
     draw_input(&mut actor, "a message");
@@ -467,26 +467,25 @@ async fn msg_30_enter_follows_a_pasted_answer_without_more_output() {
     expect_cli_input(&mut cli, b"\r");
 }
 
+/// MSG-33. A paste of `text` into this CLI. Where the rule has the whole paste go as key-down
+/// records, as Oh My Pi's does on Windows, the CLI reads those.
+fn pasted(cli_name: &str, text: &str) -> Vec<u8> {
+    let paste = format!("\x1b[200~{text}\x1b[201~");
+    let cli = crate::catalog::cli(Some(cli_name)).unwrap();
+    match typing::key_records(cli, SYSTEM == System::Windows) {
+        Some(_) => facade_base::terminal::key_down_records(&paste),
+        None => paste.into_bytes(),
+    }
+}
+
 // MSG-30. Recorded in Oh My Pi. Its approval opens above the input and leaves the cursor there.
 // Only the CLI's report tells it. The folder and the figures are replaced, and the message
 // stands in the empty input.
 #[tokio::test]
 async fn msg_30_oh_my_pi_reports_an_approval_above_our_draft() {
-    let home = crate::test_folder::TestFolder::new("omp-approval");
+    let home = facade_base::test_support::TestFolder::new("omp-approval");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
-    // MSG-33. Where the rule has the whole paste go as key-down records, as Oh My Pi's does on
-    // Windows, the CLI reads those.
-    let omp = crate::catalog::cli(Some("omp")).unwrap();
-    let records = typing::key_records(omp, SYSTEM == System::Windows).is_some();
-    let pasted = |text: &str| {
-        let paste = format!("\x1b[200~{text}\x1b[201~");
-        if records {
-            facade_base::terminal::key_down_records(&paste)
-        } else {
-            paste.into_bytes()
-        }
-    };
     let text = "📨 Message m1 from command line\nRun the tests.";
     let frame = |above: &str, draft: &str| {
         let draft = draft.replace('\n', "\r\n   ");
@@ -507,12 +506,12 @@ async fn msg_30_oh_my_pi_reports_an_approval_above_our_draft() {
     ));
     actor.type_next();
     issue_delivery(&mut actor).await;
-    expect_cli_input(&mut cli, &pasted("📨"));
+    expect_cli_input(&mut cli, &pasted("omp", "📨"));
     read_output(&mut actor, &mut cli, frame("", "📨").as_bytes()).await;
     actor.type_next();
     issue_delivery(&mut actor).await;
     let body = text.trim_start_matches('📨').replace('\n', "\r");
-    expect_cli_input(&mut cli, &pasted(&format!("{body} ")));
+    expect_cli_input(&mut cli, &pasted("omp", &format!("{body} ")));
     read_output(&mut actor, &mut cli, frame("", text).as_bytes()).await;
     advance_delivery(&mut actor, 150).await;
     let line = "─".repeat(78);
@@ -545,7 +544,7 @@ async fn msg_30_oh_my_pi_reports_an_approval_above_our_draft() {
 /// by then. The deadline leaves the message unconfirmed.
 #[tokio::test]
 async fn msg_36_a_box_read_empty_after_the_paste_takes_no_enter() {
-    let home = crate::test_folder::TestFolder::new("empty-before-enter");
+    let home = facade_base::test_support::TestFolder::new("empty-before-enter");
     let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
     expect_cli_input(&mut cli, BODY);
     let draft = synchronized(&plain_claude_frame("a message", ""));
@@ -594,7 +593,7 @@ fn recorded(rule: &str, label: &str, draft: &str) -> String {
 /// closed and the box shows the message again.
 #[tokio::test]
 async fn msg_30_a_question_drawn_like_the_box_holds_enter() {
-    let home = crate::test_folder::TestFolder::new("box-like-question");
+    let home = facade_base::test_support::TestFolder::new("box-like-question");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "opencode", 120, 40).await;
     let working = |draft| recorded("opencode", "opencode-2.1.4/working", draft);
@@ -644,7 +643,7 @@ async fn msg_30_a_question_drawn_like_the_box_holds_enter() {
 #[tokio::test]
 async fn msg_30_a_menu_with_the_box_s_lower_edge_holds_enter() {
     const OLDER: &str = "📨 Message m0 from Bob\r\n";
-    let home = crate::test_folder::TestFolder::new("box-edge-menu");
+    let home = facade_base::test_support::TestFolder::new("box-edge-menu");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     let text = "📨 Message m1 from command line\nhello";
@@ -691,7 +690,7 @@ async fn msg_30_a_menu_with_the_box_s_lower_edge_holds_enter() {
 /// the deadline leaves the message unconfirmed.
 #[tokio::test]
 async fn msg_36_a_box_showing_only_a_hint_after_a_question_takes_no_enter() {
-    let home = crate::test_folder::TestFolder::new("hint-before-enter");
+    let home = facade_base::test_support::TestFolder::new("hint-before-enter");
     let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
     expect_cli_input(&mut cli, BODY);
     draw_input(&mut actor, "a message");
@@ -719,7 +718,7 @@ async fn msg_36_a_box_showing_only_a_hint_after_a_question_takes_no_enter() {
 /// get lost there and gets its Enter.
 #[tokio::test]
 async fn msg_36_a_message_folded_after_its_symbol_with_the_cursor_hidden_takes_its_enter() {
-    let home = crate::test_folder::TestFolder::new("folded-hidden-cursor");
+    let home = facade_base::test_support::TestFolder::new("folded-hidden-cursor");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "opencode", 120, 40).await;
     let working = |draft| recorded("opencode", "opencode-2.1.4/working", draft);
@@ -755,7 +754,7 @@ async fn msg_36_a_message_folded_after_its_symbol_with_the_cursor_hidden_takes_i
 /// original hint confirms it even though both the hint and the message contain "your message".
 #[tokio::test]
 async fn msg_35_the_hint_shown_before_a_message_confirms_it_while_the_cli_works() {
-    let home = crate::test_folder::TestFolder::new("hint-like-the-message");
+    let home = facade_base::test_support::TestFolder::new("hint-like-the-message");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "qoder").await;
     let rule = "─".repeat(80);
@@ -806,7 +805,7 @@ async fn msg_35_the_hint_shown_before_a_message_confirms_it_while_the_cli_works(
 async fn msg_30_a_blocked_screen_holds_delivery_until_the_composer_returns() {
     const WORKING: &[u8] = b"\x1b]7501;state=working\x07";
     for report in [b"".as_slice(), WORKING] {
-        let home = crate::test_folder::TestFolder::new("blocked-screen");
+        let home = facade_base::test_support::TestFolder::new("blocked-screen");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "qoder").await;
         actor.state.shown_for_test();
@@ -847,7 +846,7 @@ async fn msg_30_a_blocked_screen_holds_delivery_until_the_composer_returns() {
 /// cursor's row: the message goes, and the person's keys are no answer.
 #[tokio::test]
 async fn msg_30_an_ordinary_frame_ends_a_wait_whatever_rows_it_wrote() {
-    let home = crate::test_folder::TestFolder::new("blocked-other-row");
+    let home = facade_base::test_support::TestFolder::new("blocked-other-row");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "qoder").await;
     actor.state.shown_for_test();
@@ -914,7 +913,7 @@ async fn offered_to_qoder(
 /// step of the typist and no reading of the state in between.
 #[tokio::test]
 async fn msg_30_a_blocked_screen_revokes_an_offered_write_at_once() {
-    let home = crate::test_folder::TestFolder::new("blocked-offer");
+    let home = facade_base::test_support::TestFolder::new("blocked-offer");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = offered_to_qoder(&home, &messages).await;
     assert!(actor.delivery_can_issue());
@@ -957,7 +956,7 @@ async fn msg_30_a_wait_gone_within_one_read_still_ends_the_delivery() {
         "\x1b[2J\x1b[H Select one\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n ↑/↓ navigate · Enter select · Esc back",
     );
     for wait in [dialog, blocked_screen()] {
-        let home = crate::test_folder::TestFolder::new("blocked-one-read");
+        let home = facade_base::test_support::TestFolder::new("blocked-one-read");
         let (messages, _) = messages();
         let (mut actor, mut cli, settled) = offered_to_qoder(&home, &messages).await;
         issue_delivery(&mut actor).await;
@@ -1025,7 +1024,7 @@ async fn partly_pasted_to_qoder(
 /// screen has gone.
 #[tokio::test]
 async fn msg_30_a_blocked_screen_stops_the_rest_of_a_paste() {
-    let home = crate::test_folder::TestFolder::new("blocked-tail");
+    let home = facade_base::test_support::TestFolder::new("blocked-tail");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = partly_pasted_to_qoder(&home, &messages).await;
     let written = actor.terminal.written();
@@ -1053,7 +1052,7 @@ async fn msg_30_a_wait_gone_within_one_read_stops_the_rest_of_a_paste() {
         "\x1b[2J\x1b[H Select one\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n ↑/↓ navigate · Enter select · Esc back",
     );
     for wait in [dialog, blocked_screen()] {
-        let home = crate::test_folder::TestFolder::new("blocked-tail-one-read");
+        let home = facade_base::test_support::TestFolder::new("blocked-tail-one-read");
         let (messages, _) = messages();
         let (mut actor, mut cli, settled) = partly_pasted_to_qoder(&home, &messages).await;
         let output = format!("{wait}{}", blocked_screen_s_composer("📨"));
@@ -1072,7 +1071,7 @@ async fn msg_30_a_wait_gone_within_one_read_stops_the_rest_of_a_paste() {
 #[tokio::test]
 async fn msg_37_a_handover_closes_a_partly_written_paste_before_the_person_s_keys() {
     for (question, key_first) in [(true, false), (true, true), (false, false), (false, true)] {
-        let home = crate::test_folder::TestFolder::new("handover-tail");
+        let home = facade_base::test_support::TestFolder::new("handover-tail");
         let (messages, _) = messages();
         let (mut actor, mut cli, _settled) = partly_pasted_to_qoder(&home, &messages).await;
         if question {
@@ -1121,7 +1120,7 @@ async fn msg_30_a_blocked_screen_is_read_anew_around_reports() {
         b"\x1b]7501;state=clear\x07",
         b"\x1b]7501;state=idle\x07",
     ];
-    let home = crate::test_folder::TestFolder::new("blocked-reports");
+    let home = facade_base::test_support::TestFolder::new("blocked-reports");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "qoder").await;
     let waits = |actor: &mut Actor| {
@@ -1156,7 +1155,7 @@ async fn msg_30_a_blocked_screen_is_read_anew_around_reports() {
 /// later one goes once the tools are there.
 #[tokio::test]
 async fn msg_28_no_message_goes_in_while_pi_downloads_its_tools() {
-    let home = crate::test_folder::TestFolder::new("pi-downloads");
+    let home = facade_base::test_support::TestFolder::new("pi-downloads");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "pi", 120, 30).await;
     read_output(&mut actor, &mut cli, b"\x1b]7501;state=idle:app=pi\x1b\\").await;
@@ -1207,7 +1206,7 @@ async fn msg_30_no_message_goes_into_a_cli_in_its_shell_mode() {
         let cols = cols.split(['x', '/']).next().unwrap().parse().unwrap();
         for draft in ["", "-draft"] {
             let label = format!("{rule}-{size}{draft}");
-            let home = crate::test_folder::TestFolder::new("shell-mode");
+            let home = facade_base::test_support::TestFolder::new("shell-mode");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor_sized(&home, &messages, rule, cols, rows).await;
             actor.state.shown_for_test();
@@ -1248,7 +1247,7 @@ async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it(
     for encoding in [None, typing::key_records(program, true)] {
         let size = |input| typing::most_bytes(encoding, input);
         let used = |actor: &Actor| MAX_INPUT_BYTES - actor.room();
-        let home = crate::test_folder::TestFolder::new("room-for-the-rest");
+        let home = facade_base::test_support::TestFolder::new("room-for-the-rest");
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor_for(&home, &messages, "omp").await;
         actor.typist.set_typing(encoding);
@@ -1289,7 +1288,7 @@ async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it(
 /// had one.
 #[tokio::test]
 async fn msg_35_a_new_run_forgets_the_box_of_the_run_before() {
-    let home = crate::test_folder::TestFolder::new("box-of-the-run-before");
+    let home = facade_base::test_support::TestFolder::new("box-of-the-run-before");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = waiting_for_the_paste_frame_in(&home, &messages).await;
     expect_cli_input(&mut cli, BODY);
@@ -1362,7 +1361,7 @@ async fn delivery_over(
 ) -> (ManagedAgentState, String, Option<DeliveryFailure>) {
     let recording: serde_json::Value = serde_json::from_str(recording).unwrap();
     let size = |side: &str| u16::try_from(recording[side].as_u64().unwrap()).unwrap();
-    let home = crate::test_folder::TestFolder::new("over-a-dialog");
+    let home = facade_base::test_support::TestFolder::new("over-a-dialog");
     let (messages, _) = messages();
     let (mut actor, mut cli) =
         test_actor_sized(&home, &messages, cli_name, size("cols"), size("rows")).await;
@@ -1467,7 +1466,7 @@ async fn msg_30_a_message_goes_once_the_person_s_command_has_ended() {
             let recording: serde_json::Value = serde_json::from_str(&recording).unwrap();
             recording["output"].as_str().unwrap().to_owned()
         });
-        let home = crate::test_folder::TestFolder::new("command-ended");
+        let home = facade_base::test_support::TestFolder::new("command-ended");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, cli_name, 125, 30).await;
         actor.state.shown_for_test();
@@ -1489,7 +1488,7 @@ async fn msg_30_a_message_goes_once_the_person_s_command_has_ended() {
         issue_delivery(&mut actor).await;
         assert_eq!(
             read_input_so_far(&actor, &mut cli, &mut read),
-            b"\x1b[200~a\x1b[201~",
+            pasted(cli_name, "a"),
             "{cli_name}"
         );
     }

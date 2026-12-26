@@ -1,8 +1,11 @@
-//! Test fixtures must establish their scope before creating any files or starting any services.
+//! Shared helpers for checking Facade home isolation and creating temporary test folders. Check the
+//! environment before a test creates files or starts services.
 
-use std::io;
-use std::path::{Component, Path};
+use std::ffi::OsStr;
+use std::io::{self, ErrorKind};
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug)]
 enum Home {
@@ -71,13 +74,61 @@ pub fn require_isolated_home() {
     );
 }
 
+/// An empty folder in the system's temporary directory. Tests that use the same name get separate
+/// folders. Dropping `TestFolder` removes the folder and its contents.
+pub struct TestFolder(PathBuf);
+
+impl TestFolder {
+    pub fn new(name: &str) -> TestFolder {
+        require_isolated_home();
+        static NEXT_FOLDER: AtomicUsize = AtomicUsize::new(0);
+        let temp = std::env::temp_dir();
+        let pid = std::process::id();
+        loop {
+            let id = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
+            let path = temp.join(format!("facade-{name}-{pid}-{id}"));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return TestFolder(path),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("could not create a temporary test folder: {error}"),
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for TestFolder {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestFolder {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<OsStr> for TestFolder {
+    fn as_ref(&self) -> &OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for TestFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_fixture_accepts_a_private_home_and_rejects_a_real_home_or_a_link_outside() {
-        let root = crate::test_folder::TestFolder::new("isolated-home");
+        let root = crate::test_support::TestFolder::new("isolated-home");
         let (temp, outside) = (root.join("temporary"), root.join("outside"));
         std::fs::create_dir(&temp).unwrap();
         std::fs::create_dir(&outside).unwrap();
@@ -91,5 +142,14 @@ mod tests {
             std::os::unix::fs::symlink(&outside, &alias).unwrap();
             assert!(!inside_temp(&alias.join(".facade"), &temp).unwrap());
         }
+    }
+
+    #[test]
+    fn test_folders_with_the_same_label_are_independent() {
+        let first = TestFolder::new("same-label");
+        let second = TestFolder::new("same-label");
+        assert_ne!(&*first, &*second);
+        drop(second);
+        assert!(first.is_dir());
     }
 }

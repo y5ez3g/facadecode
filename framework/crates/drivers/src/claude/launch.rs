@@ -149,23 +149,28 @@ mod tests {
     use facade_kernel::mcp::RUN_CREDENTIAL_ARG;
     use serde_json::{Value, json};
 
-    use crate::arguments::{check, choice_args, chosen, refused};
-    use crate::checks::{
-        FACADE_MCP, ID, MINE, OwnServer, adds_to_environment, describes,
-        resumes_the_recorded_session, servers, yolo_adds,
+    use crate::test_support::{
+        FACADE_MCP, HOOK, ID, LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, YOLO_FOLDER,
+        adds_to_environment, after, built_in as rule, check_arguments, choice_args, chosen,
+        describes, facade_server, given_tools, in_run, json_of, launch,
+        passed_settings as settings, refused, report, reports_its_session, resume,
+        resumes_the_recorded_session, servers, start, starts_with_report, words, write, yolo_adds,
     };
-    use crate::composed::{LaunchPolicy, facade_server, resume, start};
-    use crate::launches::{
-        HOOK, PERSON, RUN_TOKEN, YOLO_FOLDER, after, cli as rule, in_run, launch,
-        passed_settings as settings, report, words, write,
-    };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("claude");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The `--settings` argument includes a `SessionStart` hook for session reporting.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("claude", |launch| {
+            let settings = json_of(after(launch, "--settings"));
+            starts_with_report(&settings["hooks"], "claude", &[])
+        });
     }
 
     #[test]
@@ -494,7 +499,7 @@ mod tests {
     #[test]
     fn managed_options_refuse_nothing_without_a_standalone_list() {
         assert_eq!(
-            check("claude", &["--no-extensions", "--trusted-extension", "x"]),
+            check_arguments("claude", &["--no-extensions", "--trusted-extension", "x"]),
             Ok(())
         );
     }

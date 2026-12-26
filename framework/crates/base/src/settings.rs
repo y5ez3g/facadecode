@@ -675,7 +675,7 @@ impl Cursor<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     const FILE: &str = "~/.facade/facade.json";
 

@@ -160,7 +160,7 @@ fn first_prompt(lines: &[Value]) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use crate::checks::{ID, replays, resumes_with};
+    use crate::test_support::{ID, replays, resumes_with};
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

@@ -176,7 +176,7 @@ fn user_message_log(directory: &Path) -> Result<Option<Metadata>, ErrorBody> {
 
 #[cfg(test)]
 mod tests {
-    use crate::checks::{ID, replays};
+    use crate::test_support::{ID, replays};
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

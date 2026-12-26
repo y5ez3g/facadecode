@@ -24,7 +24,8 @@
 //! `FAKECLI_COMPOSER_GATE=<file>` lets keys through while keeping the composer hidden until the test
 //! creates the file. `FAKECLI_GROK_TRUST=1` shows Grok Build's folder trust question before its
 //! input, which `y` or Enter answers. Grok Build's look shows `Starting session…` over its box for
-//! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer. As in Grok
+//! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, or until the
+//! test creates the file named by `FAKECLI_GROK_START_GATE`, whichever comes first. As in Grok
 //! Build 1.0.45, Enter then clears the draft and queues it for the session. The independent
 //! `FAKECLI_IGNORE_FIRST_ENTER` switch simulates a dropped key. `FAKECLI_REDRAW=1` redraws the
 //! current frame on every input poll, including the startup timer where one is visible.
@@ -519,6 +520,8 @@ struct FakeCli {
     log: Option<std::fs::File>,
     sync: bool,
     draw_in_two: Option<Duration>,
+    /// How long the last frame was visible without its input box.
+    half_drawn: Duration,
     name: String,
     hook: Option<SessionHook>,
     status: Option<Status>,
@@ -557,6 +560,8 @@ struct FakeCli {
     grok_trust: bool,
     /// Grok Build starts its session until then.
     grok_starting: Option<Instant>,
+    /// A test opens the session by creating this file.
+    grok_gate: Option<PathBuf>,
     grok_queue: Vec<String>,
     /// How long Grok Build starts its session.
     grok_start: Duration,
@@ -1145,9 +1150,10 @@ impl FakeCli {
 
     /// Reports idle once it is ready and once each turn ends. Returns whether it reported.
     fn tick(&mut self) -> bool {
+        let opened = self.grok_gate.as_ref().is_some_and(|gate| gate.exists());
         if self
             .grok_starting
-            .is_some_and(|until| until <= Instant::now())
+            .is_some_and(|until| opened || until <= Instant::now())
         {
             self.grok_starting = None;
             for queued in std::mem::take(&mut self.grok_queue) {
@@ -1431,7 +1437,9 @@ impl FakeCli {
             let input = frame.split_off(frame.rfind('\n').map_or(0, |at| at + 1));
             let _ = out.write_all(frame.as_bytes());
             let _ = out.flush();
+            let began = Instant::now();
             std::thread::sleep(pause);
+            self.half_drawn = began.elapsed();
             frame = input;
         }
         let _ = out.write_all(frame.as_bytes());
@@ -2470,6 +2478,7 @@ fn run() -> anyhow::Result<()> {
         log,
         sync,
         draw_in_two: milliseconds("FAKECLI_DRAW_IN_TWO_MS"),
+        half_drawn: Duration::ZERO,
         name,
         hook,
         status,
@@ -2492,6 +2501,7 @@ fn run() -> anyhow::Result<()> {
         grok_trust: native == Some(Native::Grok)
             && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
         grok_starting: None,
+        grok_gate: std::env::var_os("FAKECLI_GROK_START_GATE").map(PathBuf::from),
         grok_queue: Vec::new(),
         grok_start: milliseconds("FAKECLI_GROK_START_MS").unwrap_or(Duration::from_millis(500)),
         server_due: None,
@@ -2583,7 +2593,7 @@ fn run() -> anyhow::Result<()> {
     }
     app.draw(&mut out);
 
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
     let reads_input = std::env::var("FAKECLI_IGNORE_INPUT").is_err();
     let mut keys = std::env::var_os("FAKECLI_KEYS").and_then(|path| {
         std::fs::OpenOptions::new()
@@ -2620,7 +2630,7 @@ fn run() -> anyhow::Result<()> {
                 let Some(bytes) = console_key(event) else {
                     continue;
                 };
-                if tx.send(bytes).is_err() {
+                if tx.send((Instant::now(), bytes)).is_err() {
                     return;
                 }
             }
@@ -2631,8 +2641,9 @@ fn run() -> anyhow::Result<()> {
             match stdin.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    let read_at = Instant::now();
                     note_key_time(read_kind(&buffer[..n]), n);
-                    if tx.send(buffer[..n].to_vec()).is_err() {
+                    if tx.send((read_at, buffer[..n].to_vec())).is_err() {
                         break;
                     }
                 }
@@ -2659,26 +2670,39 @@ fn run() -> anyhow::Result<()> {
         .filter(|every| !every.is_zero())
         .map(|every| (every, Instant::now() + every));
     let mut printed: u64 = 0;
+    let mut next_keys = None;
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
         // terminal reads it.
         let mut quiet = false;
         let mut typed = false;
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(bytes) => {
+        let first = match next_keys.take() {
+            Some(read) => Ok(read),
+            None => rx.recv_timeout(Duration::from_millis(50)),
+        };
+        match first {
+            Ok((mut read_at, bytes)) => {
                 if let Some(keys) = keys.as_mut() {
                     let _ = keys.write_all(&bytes);
                 }
                 pending.extend(bytes);
                 // A Windows console can hand over the keys of one write in several reads. A CLI
                 // that draws seldom takes them all before it draws, as from a Unix terminal.
+                // If this loop falls behind, typed or pasted text and a later Enter may already be
+                // queued together. Use the time of each read to keep them in separate frames.
                 if let Some(interval) = draw_interval {
-                    while let Ok(bytes) = rx.recv_timeout(interval / 50) {
+                    let together = interval / 50;
+                    while let Ok((at, bytes)) = rx.recv_timeout(together) {
+                        if bytes.contains(&b'\r') && at > read_at + together {
+                            next_keys = Some((at, bytes));
+                            break;
+                        }
                         if let Some(keys) = keys.as_mut() {
                             let _ = keys.write_all(&bytes);
                         }
                         pending.extend(bytes);
+                        read_at = at;
                     }
                 }
                 dirty = true;
@@ -2862,6 +2886,9 @@ fn run() -> anyhow::Result<()> {
                 draw_at = Instant::now() + interval;
             }
             app.draw(&mut out);
+            // On a busy machine, the pause between parts of a frame can last longer than requested.
+            // Keep the complete frame visible for at least three times the actual pause.
+            draw_at = draw_at.max(Instant::now() + 3 * app.half_drawn);
             if typed {
                 note_key_time("out", 0);
             }

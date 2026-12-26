@@ -1,13 +1,10 @@
 //! The `clis` table of `facade.json`, read with every built-in CLI.
 
-#[path = "support/entries.rs"]
-mod entries;
-#[path = "../../../tests/support/catalog.rs"]
-mod names;
-
-use entries::{FILE, at, entries, entry, problems};
-use facade_base::test_folder::TestFolder;
+use facade_base::test_support::TestFolder;
 use facade_drivers::catalog;
+use facade_drivers::test_support::{
+    SETTINGS_FILE, entries, entry, entry_problems, names, problem_at,
+};
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -94,7 +91,7 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
     assert_eq!(
         terminal.message,
         format!(
-            "{FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
+            "{SETTINGS_FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
              the terminal's PATH in {shown}"
         )
     );
@@ -111,7 +108,7 @@ fn a_program_not_on_the_path_says_which_path_and_names_the_program() {
     assert_eq!(
         login.message,
         format!(
-            "{FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
+            "{SETTINGS_FILE}:1:47: clis.gone.program is set to \"no-such-cli\", which was not found on \
              the login shell's PATH in {shown}. {hint}"
         )
     );
@@ -257,7 +254,7 @@ fn reads_legacy_programs_and_reports_conflicting_keys() {
         assert!(conflict.program.is_none());
         assert_eq!(
             conflict.problems,
-            [at(
+            [problem_at(
                 column,
                 "clis.tool.program and command are both set. Remove command and keep program."
             )]
@@ -311,7 +308,11 @@ fn a_name_is_seen_has_no_space_at_either_end_no_control_character_and_is_no_buil
         ),
     ];
     for (name, said) in cases {
-        assert_eq!(problems(name, program), [at(11, said)], "{name:?}");
+        assert_eq!(
+            entry_problems(name, program),
+            [problem_at(11, said)],
+            "{name:?}"
+        );
     }
     for cli in catalog().clis() {
         let (id, shown) = (cli.name(), cli.display_name());
@@ -325,15 +326,22 @@ fn a_name_is_seen_has_no_space_at_either_end_no_control_character_and_is_no_buil
                 "{setting}: This name is reserved for {shown}. Choose a different CLI name"
             );
             // An entry of the person's keeps a name that a later CLI took, as it says its type.
-            let said = cli.legacy_entry().then(|| at(11, &said));
-            assert_eq!(problems(&name, program), Vec::from_iter(said), "{name:?}");
+            let said = cli.legacy_entry().then(|| problem_at(11, &said));
+            assert_eq!(
+                entry_problems(&name, program),
+                Vec::from_iter(said),
+                "{name:?}"
+            );
         }
-        assert!(problems(&format!("{id}2"), program).is_empty(), "{id}");
+        assert!(
+            entry_problems(&format!("{id}2"), program).is_empty(),
+            "{id}"
+        );
     }
 }
 
 fn built_in_names() -> String {
-    names::names(|rule| rule["catalog"]["test_only"] != true).join(", ")
+    names(|rule| rule["catalog"]["test_only"] != true).join(", ")
 }
 
 /// An entry's type: a built-in's is its own, which type may repeat but not change; an added one
@@ -355,35 +363,35 @@ fn an_entry_s_type_is_its_built_in_s_or_one_it_names() {
         [
             (
                 "claude",
-                &[at(
+                &[problem_at(
                     58,
                     r#"clis.claude.type cannot change the built-in claude entry for Claude Code. Set it to "claude" or remove the type setting"#
                 ),][..]
             ),
             (
                 "a",
-                &[at(
+                &[problem_at(
                     69,
                     &format!("clis.a.type is missing. Set it to one of: {types}")
                 )][..]
             ),
             (
                 "b",
-                &[at(
+                &[problem_at(
                     92,
                     &format!(r#"clis.b.type must be one of {types}; received "sk-live-1""#)
                 )][..]
             ),
             (
                 "c",
-                &[at(
+                &[problem_at(
                     120,
                     &format!("clis.c.type must be one of {types}; received 7")
                 )][..]
             ),
             (
                 "d",
-                &[at(
+                &[problem_at(
                     124,
                     "clis.d.program is missing. Set it to the executable to run"
                 )][..]
@@ -411,37 +419,37 @@ fn a_value_of_the_wrong_kind_is_said_by_its_place_and_kind_in_the_order_read() {
     assert_eq!(
         pi.problems,
         [
-            at(
+            problem_at(
                 207,
                 "clis.pi.trust is not a supported CLI setting. Supported settings: type, icon, \
              program, args, env, model, effort, enabled"
             ),
-            at(
+            problem_at(
                 43,
                 "clis.pi.command is empty. Set a value or remove the setting"
             ),
-            at(65, "clis.pi.args[1] must be a string; received 2"),
-            at(
+            problem_at(65, "clis.pi.args[1] must be a string; received 2"),
+            problem_at(
                 68,
                 "clis.pi.args[2] contains a NUL character, which is not allowed in arguments"
             ),
-            at(110, "clis.pi.env.BAD must be a string or null; received 1"),
-            at(113, "clis.pi.env contains an invalid variable name: \"\""),
-            at(
+            problem_at(110, "clis.pi.env.BAD must be a string or null; received 1"),
+            problem_at(113, "clis.pi.env contains an invalid variable name: \"\""),
+            problem_at(
                 122,
                 "clis.pi.env contains an invalid variable name: \"TOKEN=…\""
             ),
-            at(
+            problem_at(
                 151,
                 "clis.pi.env.NUL contains a NUL character, which is not allowed in environment \
              variables"
             ),
-            at(172, "clis.pi.model must be a string; received 7"),
-            at(
+            problem_at(172, "clis.pi.model must be a string; received 7"),
+            problem_at(
                 185,
                 "clis.pi.effort is empty. Set a value or remove the setting"
             ),
-            at(
+            problem_at(
                 200,
                 r#"clis.pi.enabled must be true or false; received "yes""#
             ),
@@ -460,21 +468,21 @@ fn a_value_of_the_wrong_kind_is_said_by_its_place_and_kind_in_the_order_read() {
     );
     assert!(!pi.problems.concat().contains("sk-live"));
     assert_eq!(
-        problems("codex", "[]"),
-        [at(
+        entry_problems("codex", "[]"),
+        [problem_at(
             20,
             "clis.codex must be an object with settings such as type, icon, program, args, env, \
              model, effort and enabled; received an array"
         )]
     );
     assert_eq!(
-        problems("codex", r#"{"args": "--search", "env": null}"#),
+        entry_problems("codex", r#"{"args": "--search", "env": null}"#),
         [
-            at(
+            problem_at(
                 29,
                 "clis.codex.args must be an array of strings; received a string"
             ),
-            at(
+            problem_at(
                 48,
                 "clis.codex.env must be an object mapping variable names to strings or null; \
              received null"
@@ -482,8 +490,8 @@ fn a_value_of_the_wrong_kind_is_said_by_its_place_and_kind_in_the_order_read() {
         ]
     );
     assert_eq!(
-        problems("codex", r#"{"env": ["A=1"]}"#),
-        [at(
+        entry_problems("codex", r#"{"env": ["A=1"]}"#),
+        [problem_at(
             28,
             "clis.codex.env must be an object mapping variable names to strings or null; \
              received an array"
@@ -505,12 +513,12 @@ fn a_problem_never_shows_a_string_of_a_free_form_setting() {
             format!(r#"{{"args": [1], "env": {{"A": 2}}, "model": "{secret}"}}"#),
         ),
     ] {
-        let problems = problems(cli, &entry).concat();
+        let problems = entry_problems(cli, &entry).concat();
         assert!(!problems.is_empty(), "{entry}");
         assert!(!problems.contains(secret), "{problems}");
     }
-    assert!(problems("codex", r#"{"args": "--search"}"#)[0].ends_with("received a string"));
-    let typed = problems("mine", r#"{"type": "cursor"}"#).concat();
+    assert!(entry_problems("codex", r#"{"args": "--search"}"#)[0].ends_with("received a string"));
+    let typed = entry_problems("mine", r#"{"type": "cursor"}"#).concat();
     assert!(typed.ends_with(r#"received "cursor""#), "{typed}");
 }
 
@@ -530,7 +538,7 @@ fn model_and_effort_are_taken_by_the_built_ins_that_take_them() {
             (
                 None,
                 None,
-                vec![at(
+                vec![problem_at(
                     33,
                     "clis.opencode.model cannot be set through Facade Framework for OpenCode. \
                      Set it in the CLI's own configuration"
@@ -540,7 +548,7 @@ fn model_and_effort_are_taken_by_the_built_ins_that_take_them() {
             (
                 None,
                 None,
-                vec![at(
+                vec![problem_at(
                     135,
                     "clis.tool.effort is not supported for a custom program. Pass the program's options in args"
                 )]
@@ -548,7 +556,7 @@ fn model_and_effort_are_taken_by_the_built_ins_that_take_them() {
             (
                 None,
                 None,
-                vec![at(
+                vec![problem_at(
                     181,
                     "clis.oc.effort cannot be set through Facade Framework for OpenCode. Set it \
                      in the CLI's own configuration"
@@ -579,14 +587,14 @@ fn an_icon_is_a_built_in_s_or_a_robot() {
             ("agy".into(), vec![]),
             (
                 "muse".into(),
-                vec![at(
+                vec![problem_at(
                     122,
                     &format!("clis.muse.icon must be one of {icons}; received 7")
                 )]
             ),
             (
                 "pi".into(),
-                vec![at(
+                vec![problem_at(
                     89,
                     &format!(r#"clis.pi.icon must be one of {icons}; received "facade-cyan""#)
                 )]
@@ -622,7 +630,7 @@ fn one_entry_wrong_leaves_the_others_and_a_program_s_args_are_its_own() {
     assert_eq!(invalid.data.entry.as_deref(), Some("codex"));
     assert_eq!(
         invalid.message,
-        format!("{FILE}:2:47: clis.codex.args[0] must be a string; received 42")
+        format!("{SETTINGS_FILE}:2:47: clis.codex.args[0] must be a string; received 42")
     );
     assert_eq!(select(&read, "mine", folder, &env).unwrap().name, "mine");
     let clis = r#"{"tool": {"type": "custom", "command": "tool", "args": ["run", "--yolo", "--", "x", ""]}, "mine": {"type": "codex", "args": ["--yolo"]}}"#;
@@ -636,7 +644,7 @@ fn one_entry_wrong_leaves_the_others_and_a_program_s_args_are_its_own() {
     );
     assert_eq!(
         mine.problems,
-        [at(
+        [problem_at(
             135,
             "clis.mine.args[0] is --yolo, which Facade Framework manages. Remove this argument"
         )]
@@ -690,13 +698,13 @@ fn an_entry_s_env_reads_the_environment_it_starts_with() {
     assert_eq!(
         codex.problems_with(&bare),
         [
-            at(
+            problem_at(
                 42,
                 "clis.codex.env.API_TOKEN references ${env:WORK_TOKEN}, but WORK_TOKEN is not \
              set in the launch environment. Set the environment variable or specify the value \
              directly"
             ),
-            at(
+            problem_at(
                 42,
                 "clis.codex.env.API_TOKEN references ${env:EMPTY}, but EMPTY is not set in the \
              launch environment. Set the environment variable or specify the value directly"

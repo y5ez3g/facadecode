@@ -38,7 +38,7 @@ fn replay(actor: &mut Actor, bytes: &[u8]) {
 #[tokio::test]
 async fn msg_33_kiro_startup_redraws_do_not_trigger_a_probe() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("kiro-windows-probe");
+    let home = facade_base::test_support::TestFolder::new("kiro-windows-probe");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "kiro-cli", 120, 30).await;
     // As for a CLI that Facade Framework started, as it started this one.

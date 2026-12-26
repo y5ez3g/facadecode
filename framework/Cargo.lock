@@ -441,6 +441,7 @@ name = "facade-drivers"
 version = "0.1.2"
 dependencies = [
  "facade-base",
+ "facade-drivers",
  "facade-kernel",
  "facade-screen",
  "regex",

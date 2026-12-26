@@ -23,7 +23,7 @@ async fn msg_33_an_empty_row_elsewhere_is_no_input_without_a_sign() {
         (format!("{rule}\r\n\r\n{rule}"), "2;1"),
     ] {
         for shown in [false, true] {
-            let home = crate::test_folder::TestFolder::new("empty-row-elsewhere");
+            let home = facade_base::test_support::TestFolder::new("empty-row-elsewhere");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             let early = frame(&format!("\x1b[?2004h{early}"), cursor, shown);
@@ -50,7 +50,7 @@ async fn msg_41_a_damaged_or_missing_box_counts_as_none() {
         serde_json::json!({"left": 7, "above": "", "below": ""}),
         serde_json::json!({"sign": "❯ ", "row": null}),
     ] {
-        let home = crate::test_folder::TestFolder::new("damaged-box");
+        let home = facade_base::test_support::TestFolder::new("damaged-box");
         let (messages, _) = messages();
         let facts = serde_json::json!({"counts_turns": true, "input_box": input_box});
         let file = crate::agent::state::state_file(&home);
@@ -72,7 +72,7 @@ async fn msg_41_a_damaged_or_missing_box_counts_as_none() {
 #[tokio::test]
 async fn msg_41_a_stored_box_counts_for_its_run_alone() {
     for resume in [None, Some((80, 24))] {
-        let home = crate::test_folder::TestFolder::new("box-of-its-run");
+        let home = facade_base::test_support::TestFolder::new("box-of-its-run");
         let (messages, _) = messages();
         let stored = serde_json::json!({"left": "❯ ", "above": "────", "below": "────"});
         let file = crate::agent::state::state_file(&home);
@@ -109,7 +109,7 @@ async fn recovered_actor(
 /// The actor settles an Escape by itself, with no message, key or output after it.
 #[tokio::test]
 async fn msg_39_an_escape_is_settled_while_nothing_else_happens() {
-    let home = crate::test_folder::TestFolder::new("settled-escape");
+    let home = facade_base::test_support::TestFolder::new("settled-escape");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_unstarted(&home, &messages, "claude", 80, 24);
     let room = Arc::clone(&actor.links.room);
@@ -155,7 +155,7 @@ async fn msg_29_no_key_holds_a_message_once_the_box_reads_empty() {
         ("\x1b[200~\x12\x1b[201~", false),
         ("\x12", true),
     ] {
-        let home = crate::test_folder::TestFolder::new("no-ctrl-r");
+        let home = facade_base::test_support::TestFolder::new("no-ctrl-r");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");

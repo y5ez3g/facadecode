@@ -680,22 +680,29 @@ mod tests {
 
     use super::super::tests::{muse_hook, muse_session_hook};
     use super::*;
-    use crate::arguments::{choice_args, chosen, refused};
-    use crate::checks::{
-        adds_to_environment, describes, hooks_name_the_registered_cli, noted_values, yolo_adds,
+    use crate::test_support::{
+        PERSON, RUN_TOKEN, Server, adds_to_environment, built_in, by_system, choice_args, chosen,
+        config, describes, facade_server, given_tools, hook, hooks_name_the_registered_cli,
+        hooks_word, json_of, launch, launch_in, launch_with_server, noted_values, recorded,
+        refusal, refused, report, reports_its_session, scratch, server_named, start,
+        starts_with_report, test_server, words, write, yolo_adds,
     };
-    use crate::composed::{Server, facade_server, server_named, start};
-    use crate::launches::{
-        PERSON, RUN_TOKEN, by_system, cli, config, hook, launch, launch_in, launch_with_server,
-        refusal, report, scratch, test_server, words, write,
-    };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("muse");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The `hooks` override configures a `SessionStart` hook to report the run's session.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("muse", |launch| {
+            let run = [("FACADE_AGENT", "a3"), ("FACADE_HOME", "/home/.facade")];
+            let hooks = hooks_word(launch).and_then(|word| word.strip_prefix("hooks="));
+            hooks.is_some_and(|hooks| starts_with_report(&json_of(hooks), "muse", &run))
+        });
     }
 
     #[test]
@@ -723,7 +730,7 @@ mod tests {
 
     #[test]
     fn muse_reads_native_config_choices_with_a_native_launch_flag() {
-        let profile = cli("muse").profile();
+        let profile = built_in("muse").profile();
         let words = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
         let config = [r#"model="muse-ember-1.0""#, r#"reasoning_effort="max""#];
         assert_eq!(
@@ -1107,7 +1114,7 @@ mod tests {
     #[test]
     fn a_start_without_the_tools_still_reports_its_session() {
         let muse = start(
-            cli("muse"),
+            built_in("muse"),
             &words(&["x"]),
             Some(&report()),
             None,
@@ -1165,7 +1172,7 @@ mod tests {
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(cli("muse")));
+        assert!(instructs_by_hook(built_in("muse")));
     }
 
     /// The tools of a run that uses the server of the person's own in `config`.
@@ -1360,10 +1367,9 @@ mod tests {
         assert_eq!(guests, ["muse"]);
         let home = scratch("museguest");
         // START-29. The user files written by the former guest commands on each platform.
-        let settings = by_system(
-            include_str!("../../tests/cases/muse/session/muse-guest-unix.json"),
-            include_str!("../../tests/cases/muse/session/muse-guest-windows.json"),
-        );
+        let system = by_system("unix", "windows");
+        let settings = recorded::case("muse", &format!("session/muse-guest-{system}.json"));
+        let settings = std::fs::read_to_string(settings).unwrap();
         let file = home.join(".config/muse/settings.json");
         write(file.clone(), &settings);
         let environment = [("HOME", home.to_str().unwrap())];

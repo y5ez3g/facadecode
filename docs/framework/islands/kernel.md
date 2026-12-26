@@ -204,7 +204,7 @@ every CLI shares and asks the CLI's driver only for what that CLI does in its ow
 ### Invariants
 
 - No CLI name appears in the kernel's production code, nor any long option that a rule file's `launch` or `session`
-  holds, nor `facade_drivers`; the [boundary test](../../../framework/crates/drivers/tests/adapter_boundary.rs) checks
+  holds, nor `facade_drivers`; the [boundary test](../../../framework/crates/drivers/tests/boundary.rs) checks
   it (ARCH-6, ENG-5).
 - A CLI's JSON file is checked as it is read: unknown fields and `null` are refused, and so is an `own` section that is
   not what the CLI's driver needs, is empty, or holds a field twice. A CLI's file is read when the CLI is first asked

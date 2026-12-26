@@ -128,8 +128,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::checks::{breaks_lines_with, edited};
-    use crate::screens::control;
+    use crate::test_support::{breaks_lines_with, control, edited};
 
     fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
         let mut screen = Screen::new(cols, rows, 100);
@@ -210,7 +209,7 @@ mod tests {
     #[test]
     fn the_recorded_screens_show_every_state_it_reads() {
         let shown = ["idle", "none"];
-        assert_eq!(crate::screens::expected("codex"), shown);
+        assert_eq!(crate::test_support::expected("codex"), shown);
     }
 
     /// MSG-30. A control that no other CLI draws.

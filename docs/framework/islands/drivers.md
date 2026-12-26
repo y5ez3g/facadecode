@@ -269,15 +269,16 @@ CLI's rule file. The build excludes test-only CLIs from release builds unless th
 | | `owns_session`, `on_hook` | A hook can also run for a subagent's session. A session event or a tool approval needs a reply in the program's own format. |
 | [`Reading`](../../../framework/crates/kernel/src/reading.rs) | `reads_frame`, `read_frame`, `read_block`, `still_starting`, `rewrite_report`, `answers_ask`, `answer_rows` | Some programs show their state in a layout of their own, or in their reports' words. |
 
-The [boundary test](../../../framework/crates/drivers/tests/adapter_boundary.rs) reads CLI names from
+The [boundary test](../../../framework/crates/drivers/tests/boundary.rs) reads CLI names from
 the rule files. It checks `build.rs` and shared production Rust under `src/`,
-for whole string literals naming a CLI and identifiers naming generated modules. It exempts tests
-and the CLIs' folders. In the production code of the kernel and the daemon it
+for whole string literals naming a CLI and identifiers naming generated modules. It skips test code.
+In each CLI's folder, it rejects only the module names that `build.rs` generates for drivers,
+including the driver's own module name.
+In the production code of the kernel and the daemon it
 rejects any CLI name, any long option that a rule file's `launch` or `session` holds, and `facade_drivers`.
 It does not expand macros or evaluate expressions.
 
-The [folder test](../../../framework/crates/drivers/tests/template.rs) checks each CLI's source layout. Each CLI has a
-rule file, `mod.rs` and `launch.rs`. The private `Driver` struct in `mod.rs` rejects unknown fields. A driver that uses
+Each CLI has a rule file, `mod.rs` and `launch.rs`. The private `Driver` struct in `mod.rs` rejects unknown fields. A driver that uses
 all the `Session` defaults puts `impl Session for Driver {}` in `mod.rs` and omits `session.rs`. Each additional Rust
 file has a private module declaration in `mod.rs`. The `launch` and `session` modules may not depend on each other.
 Their shared code belongs in `mod.rs`. No file may refer to files in another
@@ -293,7 +294,7 @@ CLI's folder.
 
 - **A new CLI or a changed one.** Follow "Adding a CLI" in [How it works](#how-it-works). A CLI's recorded screens for
   the state readers are in `framework/crates/drivers/tests/cases/<cli>/state/`.
-  Dialog and message box evidence are tested in `tests/dialogs.rs` and `tests/input_box.rs` in the same crate.
+  Dialog and message box evidence are tested in `tests/reading.rs` and `tests/input_box.rs` in the same crate.
 - **Tests.** `scripts/test-all.sh target/drivers.log -- --locked -p facade-drivers` from `framework/`. The
   tests read every rule file. A change to launch composition also runs the scenarios that start the test CLI, and a
   change that affects a real CLI needs real-CLI acceptance as [acceptance](../quality/acceptance.md) describes.

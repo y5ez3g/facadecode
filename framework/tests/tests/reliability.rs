@@ -6,21 +6,9 @@
 
 use std::time::Duration;
 
+use facade_scenarios::messages::type_draft;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
-
-/// Puts a draft into the agent's input, as a person typing does, and waits until its screen shows
-/// it: a message waits behind it, its paste not begun.
-fn type_draft(home: &TestHome, agent: &str, draft: &str) {
-    type_raw(&mut connect(home), agent, draft);
-    assert!(
-        wait_until(secs(10), || home
-            .screen(agent)
-            .contains(&format!("❯ {draft}"))),
-        "{}",
-        home.screen(agent)
-    );
-}
 
 /// The IDs of the messages agent `agent`'s own `read_messages` gives with `arguments`.
 fn read_ids(home: &TestHome, agent: &str, arguments: Value) -> Vec<String> {

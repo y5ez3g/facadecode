@@ -330,23 +330,28 @@ mod tests {
     use facade_kernel::session::{encoded_powershell_words, shell_words};
 
     use super::*;
-    use crate::arguments::{choice_args, chosen, refused};
-    use crate::checks::{
-        ID, OwnServer, adds_to_environment, describes, noted_values, resumes_the_recorded_session,
+    use crate::test_support::{
+        ID, OwnServer, PERSON, RUN_TOKEN, SessionReport, adds_to_environment, built_in,
+        built_in as rule, by_system, choice_args, chosen, describes, facade_server, given_tools,
+        hook, hooks_word, launch, launch_in, noted_values, refused, report, reports_its_session,
+        resume, resumes_the_recorded_session, scratch, start, starts_with_report, words, write,
         yolo_adds,
     };
-    use crate::composed::{SessionReport, facade_server, resume, start};
-    use crate::launches::{
-        PERSON, RUN_TOKEN, by_system, cli, cli as rule, hook, launch, launch_in, report, scratch,
-        words, write,
-    };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("codex");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The TOML override sets up a `SessionStart` hook to report the run's session.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("codex", |launch| {
+            let hooks = hooks_word(launch).and_then(|word| word.parse::<toml::Table>().ok());
+            hooks.is_some_and(|table| starts_with_report(&json!(table)["hooks"], "codex", &[]))
+        });
     }
 
     #[test]
@@ -640,7 +645,7 @@ mod tests {
         };
         let codex = launch("codex", &["fix it"], &[]);
         let without_tools = start(
-            cli("codex"),
+            built_in("codex"),
             &words(&["fix it"]),
             Some(&report()),
             None,
@@ -688,7 +693,7 @@ mod tests {
     fn runs_of_short_options_are_read_as_their_cli_reads_them() {
         assert_eq!(refused("codex", &["-xs", "read-only"]), ["0:-s"]);
         assert!(refused("codex", &["-pwork", "-pmy-model"]).is_empty());
-        let grammar = cli("codex").profile().arguments();
+        let grammar = built_in("codex").profile().arguments();
         let options = ["--model", "-m"].map(String::from);
         let args = [
             "-mgpt-first",
@@ -772,7 +777,7 @@ mod tests {
     /// A refused argument is said by its place and option or key, never a value that may be a secret.
     #[test]
     fn a_refused_argument_is_said_by_its_place_never_its_value() {
-        let grammar = cli("codex").profile().arguments();
+        let grammar = built_in("codex").profile().arguments();
         let args = ["-c", "model=\"sk-secret\"", "sk-positional"].map(String::from);
         let indexed = grammar.problems_at(&args, "clis.codex.args");
         assert_eq!(

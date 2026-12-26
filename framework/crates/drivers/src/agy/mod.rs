@@ -181,11 +181,11 @@ fn prune(folder: &Path, parents: usize) {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::config::encoded_powershell;
 
     use super::*;
-    use crate::launches::{by_system, in_run, words};
+    use crate::test_support::{by_system, in_run, words};
 
     /// The plugin's files as 0.0.1 wrote them on macOS and Linux.
     const FILES: [(&str, &str); 3] = [

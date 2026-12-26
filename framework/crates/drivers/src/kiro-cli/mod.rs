@@ -288,16 +288,17 @@ fn saved_profile(rule: &Profile, folder: &Path, environment: &Env, id: &str) -> 
 mod tests {
     use facade_base::model::agent::WaitKind;
     use facade_base::model::error::Reason;
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::launch::Launch;
     use facade_kernel::reading::{Pattern, ScreenState, read_wait, startup};
     use facade_screen::Screen;
 
     use super::*;
-    use crate::checks::{program_on_path, runs_its_name_on_path};
-    use crate::recorded::{self, view_of};
-    use crate::screens::{control, find, labeled, reach, waits_without_its_composer};
-    use crate::states::{read_state, written};
+    use crate::test_support::recorded::{self, view_of};
+    use crate::test_support::{
+        built_in, control, labeled, program_on_path, reach, read_state, runs_its_name_on_path,
+        waits_without_its_composer, written,
+    };
 
     #[test]
     fn a_retired_agent_file_leaves_the_workspace_as_it_was() {
@@ -361,7 +362,7 @@ mod tests {
 
     #[test]
     fn start_13_kiro_finds_its_trust_warning_wrapped_in_a_narrow_terminal() {
-        let cli = find("kiro-cli");
+        let cli = built_in("kiro-cli");
         let question = startup(cli).trust.as_ref().unwrap();
         let shows = |screen: &serde_json::Value, pattern: &Pattern| {
             view_of(screen).rows.iter().any(|row| {
@@ -481,7 +482,7 @@ mod tests {
     #[test]
     fn msg_59_wrapped_controls_do_not_join_history_to_a_live_input_hint() {
         let mut screen = Screen::new(40, 6, 0);
-        let kiro = find("kiro-cli");
+        let kiro = built_in("kiro-cli");
         screen.feed("  esc to cancel ·\r\n   ↵ to select\r".as_bytes());
         let view = screen.view();
         assert!(view.cursor_visible);
@@ -533,7 +534,7 @@ mod tests {
             let screen = labeled("kiro-cli", "input", "kiro-cli-platforms", label);
             let frame = view_of(&screen).into();
             assert_eq!(
-                written(read_state(find("kiro-cli"), &frame)),
+                written(read_state(built_in("kiro-cli"), &frame)),
                 state,
                 "{label}"
             );
@@ -559,7 +560,7 @@ mod tests {
         ] {
             let frame = view_of(&labeled("kiro-cli", "input", file, label)).into();
             assert_eq!(
-                written(read_state(find("kiro-cli"), &frame)),
+                written(read_state(built_in("kiro-cli"), &frame)),
                 state,
                 "{label}"
             );
@@ -573,14 +574,14 @@ mod tests {
         }
         let frame = view_of(&answering).into();
         assert_eq!(
-            read_state(find("kiro-cli"), &frame),
+            read_state(built_in("kiro-cli"), &frame),
             Some(ScreenState::Working)
         );
 
         let mut screen = Screen::new(120, 30, 0);
         screen.feed("⠋ Launching...".as_bytes());
         let frame = screen.view().into();
-        assert_eq!(read_state(find("kiro-cli"), &frame), None);
+        assert_eq!(read_state(built_in("kiro-cli"), &frame), None);
     }
 
     #[test]

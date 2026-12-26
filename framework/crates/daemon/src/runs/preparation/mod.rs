@@ -506,7 +506,7 @@ mod tests {
         #[cfg(unix)]
         let cases = ["success", "conflict", "io", "linked-file", "linked-parent"];
         for case in cases {
-            let home = crate::test_folder::TestFolder::new(&format!("hook-note-{case}"));
+            let home = facade_base::test_support::TestFolder::new(&format!("hook-note-{case}"));
             let source = home.join("source");
             std::fs::create_dir_all(&source).unwrap();
             std::fs::write(source.join("facade"), "facade").unwrap();
@@ -591,7 +591,7 @@ mod tests {
     /// SEC-42, START-39: a person's own Kiro agent stays in place and the refusal is recorded.
     #[test]
     fn a_person_s_kiro_agent_file_is_refused_with_a_launch_note() {
-        let home = crate::test_folder::TestFolder::new("preparation-kiro-entry");
+        let home = facade_base::test_support::TestFolder::new("preparation-kiro-entry");
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();
@@ -627,7 +627,7 @@ mod tests {
         const CREDENTIAL: &str = "abcdef0112345678abcdef0112345678abcdef0112345678abcdef0112345678";
         const CHILD_HOME: &str = "FACADE_TEST_MUSE_REFUSAL_HOME";
         let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
-            let home = crate::test_folder::TestFolder::new("preparation-muse-refusal");
+            let home = facade_base::test_support::TestFolder::new("preparation-muse-refusal");
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["runs::preparation::tests::muse_batch_refusal_keeps_the_run_credential_out_of_diagnostics", "--exact", "--nocapture"])
                 .env(CHILD_HOME, home.as_os_str())
@@ -699,7 +699,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_linked_entry_file_gives_the_run_no_tools_and_a_launch_note() {
-        let home = crate::test_folder::TestFolder::new("preparation-linked-entry");
+        let home = facade_base::test_support::TestFolder::new("preparation-linked-entry");
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();

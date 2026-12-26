@@ -221,7 +221,7 @@ Windows the program is `facade.exe`, started with `CREATE_NO_WINDOW`.
   an older relay ignores, such as the optional `request_context` capability. Wire changes follow the
   [compatibility review](engineering.md#compatibility-contracts).
 - **Tests.** `cargo test --locked -p facade-relay`, and the relay scenarios
-  `cargo test --locked -p facade-scenarios --test mcp` from `framework/`, which also keep the relay's socket rule the
+  `cargo test --locked -p facade-scenarios --test 'mcp*'` from `framework/`, which also keep the relay's socket rule the
   same as base's. See [testing](../quality/testing.md).
 - **Docs.** This page, and the Daemon API's relay section when the hello or `closing` changes.
 

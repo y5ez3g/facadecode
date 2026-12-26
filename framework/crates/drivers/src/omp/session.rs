@@ -279,7 +279,7 @@ fn hashed_name(kind: &str, folder: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::checks::replays;
+    use crate::test_support::replays;
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.
     #[test]

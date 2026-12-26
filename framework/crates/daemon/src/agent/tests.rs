@@ -17,8 +17,8 @@ use facade_base::terminal::{PtyMaster, TestCli, test_terminal};
 use facade_base::{model::agent::ToolsState, model::terminal::InputState};
 
 /// A folder for one test's store and screens.
-fn home(test: &str) -> crate::test_folder::TestFolder {
-    crate::test_folder::TestFolder::new(&format!("actor-{test}"))
+fn home(test: &str) -> facade_base::test_support::TestFolder {
+    facade_base::test_support::TestFolder::new(&format!("actor-{test}"))
 }
 
 /// The CLI's side of a test terminal: what it writes goes out at once, and what reaches it is

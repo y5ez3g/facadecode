@@ -5,19 +5,12 @@
 //! trust question when the target home permits it. An agent's record says who started it and the
 //! first agent of its tree. An agent whose run has YOLO off reaches only its creation tree.
 
+#[cfg(unix)]
 use std::path::Path;
 use std::process::Stdio;
 
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
-
-/// `path` with symbolic links resolved, as Facade Framework gives folders.
-fn real(path: &Path) -> String {
-    facade_base::files::real_path(path)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
 
 /// Writes Facade Framework's settings file, `facade.json` in the test's Facade home, as `text`.
 fn settings(home: &TestHome, text: &str) {

@@ -492,7 +492,7 @@ mod imp {
         /// account's session, and nothing named for Facade Framework is left.
         #[test]
         fn net_56_task_scheduler_takes_the_task_and_deletes_it() {
-            let folder = crate::test_folder::TestFolder::new("desktop-task");
+            let folder = crate::test_support::TestFolder::new("desktop-task");
             let marker = folder.join("ran");
             let system = super::super::super::windows::system_folder().unwrap();
             let account = TokenUserSid::current().unwrap().to_sid_string().unwrap();

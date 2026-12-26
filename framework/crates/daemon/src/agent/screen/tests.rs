@@ -2,7 +2,7 @@
 mod tests {
     use super::super::recovery::{RecoveredScreen, recover_with};
     use super::super::*;
-    use crate::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use std::fs::OpenOptions;
     use std::io::Read;
     use std::path::Path;

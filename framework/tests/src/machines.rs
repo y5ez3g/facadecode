@@ -1,13 +1,20 @@
 //! The direct transport for a scenario whose machines are isolated Facade homes.
 
-use std::fmt::Write;
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::Write;
 use std::path::Path;
+use std::process::{Child, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use facade_base::ssh::{
     REMOTE_COLD_UNIX_LOGIN_COMMAND, REMOTE_UNIX_LOGIN_COMMAND, RemoteSystem, remote_platform_probe,
 };
+use serde_json::{Value, json};
 
-use crate::{TestHome, install_script};
+use crate::*;
 
 /// Installs the SSH substitute for these homes before their daemons start.
 /// A destination must name one of the test homes. The fixture runs the tested bootstrap and
@@ -440,4 +447,386 @@ fn shell_path_entry(path: &Path) -> String {
 
 fn shell_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub fn machines_json(home: &TestHome) -> Value {
+    connect(home).call_ok("machine.list", json!({}))
+}
+
+pub fn machine_in(listed: &Value, id: &str) -> Option<Value> {
+    listed["machines"]
+        .as_array()?
+        .iter()
+        .find(|row| row["machine_id"] == id)
+        .cloned()
+}
+
+pub fn machine_json(home: &TestHome, id: &str) -> Option<Value> {
+    machine_in(&machines_json(home), id)
+}
+
+pub fn wait_for_machine_state(home: &TestHome, id: &str, state: &str) -> Value {
+    let mut found = None;
+    assert!(
+        wait_until(secs(15), || {
+            found = machine_json(home, id).filter(|row| row["state"] == state);
+            found.is_some()
+        }),
+        "could not observe {id} in state {state}: {}; {}",
+        machines_json(home),
+        home.daemon_log()
+    );
+    found.unwrap()
+}
+
+pub fn saved_ssh(machine: &Value, initiator: &str, peer: &str) -> Value {
+    machine["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|link| {
+            link["kind"] == "saved"
+                && link["initiator_machine_id"] == initiator
+                && link["machine_id"] == peer
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("no saved SSH link from {initiator} to {peer}: {machine}"))
+}
+
+pub fn name_machine(home: &TestHome, name: &str) -> String {
+    let _connection = connect(home);
+    let hello = home.hello_result().expect("the local daemon");
+    let id = hello["machine_id"]
+        .as_str()
+        .expect("the local machine")
+        .to_string();
+    let selector = id.replace('-', "");
+    home.run_facade_ok(&["machine", "rename", &selector, name]);
+    id
+}
+
+pub fn add_saved(home: &TestHome, destination: &str, other: &TestHome) -> String {
+    home.run_facade_ok(&[
+        "machine",
+        "add",
+        "--home",
+        other.path.to_str().unwrap(),
+        destination,
+    ])
+}
+
+pub struct MachineLink(pub Child);
+
+impl MachineLink {
+    pub fn open(home: &TestHome, destination: &str, other: &TestHome) -> Self {
+        Self::using(&test_binaries().facade, home, destination, other)
+    }
+
+    pub fn using(program: &Path, home: &TestHome, destination: &str, other: &TestHome) -> Self {
+        let log = File::create(home.folder().join(format!("connect-{destination}.log"))).unwrap();
+        Self(
+            home.command(program)
+                .args(["machine", "connect", "--home"])
+                .arg(&other.path)
+                .arg(destination)
+                .stdin(Stdio::null())
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .spawn()
+                .unwrap(),
+        )
+    }
+}
+
+impl Drop for MachineLink {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Relays the real handoff between two daemons and records each side of the machine protocol.
+pub struct ObservedMachineLink {
+    pub front_socket: facade_base::paths::ClientSocket,
+    pub peer_socket: facade_base::paths::ClientSocket,
+    pub pumps: Option<[std::thread::JoinHandle<()>; 2]>,
+    pub from_front: std::sync::mpsc::Receiver<ObservedFrame>,
+    pub from_peer: std::sync::mpsc::Receiver<ObservedFrame>,
+}
+
+pub struct ObservedFrame {
+    pub at: Instant,
+    pub body: Value,
+}
+
+pub const LIVE_ADVERTISE_PROBE: u64 = 10_000;
+
+pub struct AdvertiseProbe {
+    pub allow_live_tables: AtomicBool,
+    pub destination: String,
+}
+
+pub fn advertises_route(frame: &Value, destination: &str) -> bool {
+    frame["method"] == "advertise"
+        && frame["params"]["machines"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["machine_id"] == destination && row["route"] == json!([destination]))
+        })
+}
+
+pub fn forwards_call(frame: &Value, operation: &str) -> bool {
+    frame["method"] == "forward" && frame["params"]["params"]["op"] == operation
+}
+
+impl ObservedMachineLink {
+    pub fn open(front: &TestHome, peer: &TestHome) -> Self {
+        Self::bridge(front, peer, None, None)
+    }
+
+    pub fn bridge(
+        front: &TestHome,
+        peer: &TestHome,
+        probe: Option<Arc<AdvertiseProbe>>,
+        unanswered_call: Option<&'static str>,
+    ) -> Self {
+        Self::handoff(
+            front,
+            peer,
+            json!({ "kind": "temporary", "transport": { "kind": "bridge" } }),
+            probe,
+            None,
+            unanswered_call,
+        )
+    }
+
+    pub fn handoff(
+        front: &TestHome,
+        peer: &TestHome,
+        arguments: Value,
+        probe: Option<Arc<AdvertiseProbe>>,
+        legacy_route_error: Option<Value>,
+        unanswered_call: Option<&'static str>,
+    ) -> Self {
+        let mut outgoing = ManualReadClient::open(front);
+        let transport = arguments["transport"]["kind"].clone();
+        outgoing.send(
+            1,
+            "call",
+            json!({ "op": "machine.connect", "args": arguments }),
+        );
+        let authorization = outgoing
+            .read_frame()
+            .unwrap()
+            .expect("authorize the handoff");
+        assert_eq!(authorization["id"], 1, "{authorization}");
+        assert_eq!(
+            authorization["result"]["transport"]["kind"], transport,
+            "{authorization}"
+        );
+        let incoming = ManualReadClient::before_hello(peer);
+        let front_socket = outgoing.writer.try_clone().unwrap();
+        let peer_socket = incoming.writer.try_clone().unwrap();
+        let legacy_route_error = legacy_route_error.map(|error| {
+            Arc::new((
+                std::sync::Mutex::new(std::collections::BTreeSet::new()),
+                error,
+            ))
+        });
+        let relay = |mut source: ManualReadClient,
+                     mut target: facade_base::paths::ClientSocket,
+                     front: bool| {
+            let (observed, frames) = std::sync::mpsc::channel();
+            let probe = probe.clone();
+            let legacy_route_error = legacy_route_error.clone();
+            let pump = std::thread::spawn(move || {
+                let mut probed = false;
+                while let Ok(Some(mut frame)) = source.read_frame() {
+                    if let Some((pending, error)) = legacy_route_error.as_deref()
+                        && let Some(id) = frame["id"].as_u64()
+                    {
+                        if front && forwards_call(&frame, "internal.ensure_route") {
+                            pending.lock().unwrap().insert(id);
+                        } else if !front
+                            && frame.get("method").is_none()
+                            && pending.lock().unwrap().remove(&id)
+                        {
+                            frame = json!({ "jsonrpc": "2.0", "id": id, "error": error });
+                        }
+                    }
+                    // The foreground Shell consumes this local handoff result before forwarding.
+                    let endpoint_notice = front
+                        && matches!(
+                            frame["method"].as_str(),
+                            Some("connected" | "connect_failed")
+                        );
+                    let _ = observed.send(ObservedFrame {
+                        at: Instant::now(),
+                        body: frame.clone(),
+                    });
+                    let live_table = frame["method"] == "advertise" && frame.get("id").is_none();
+                    let control_reply = probe.is_some()
+                        && front
+                        && frame["id"] == LIVE_ADVERTISE_PROBE
+                        && frame.get("method").is_none();
+                    let held_table = !front
+                        && live_table
+                        && probe
+                            .as_ref()
+                            .is_some_and(|probe| !probe.allow_live_tables.load(Ordering::SeqCst));
+                    let dropped_call =
+                        front && unanswered_call.is_some_and(|op| forwards_call(&frame, op));
+                    if endpoint_notice || control_reply || held_table || dropped_call {
+                        continue;
+                    }
+                    if writeln!(target, "{frame}").is_err() {
+                        break;
+                    }
+                    if !front
+                        && live_table
+                        && !probed
+                        && probe
+                            .as_ref()
+                            .is_some_and(|probe| advertises_route(&frame, &probe.destination))
+                    {
+                        // An ID-bearing copy immediately after the live notification is an ordered
+                        // barrier. Its error is observed here and never sent to the other Daemon.
+                        let mut control = frame;
+                        control["id"] = json!(LIVE_ADVERTISE_PROBE);
+                        if writeln!(target, "{control}").is_err() {
+                            break;
+                        }
+                        probed = true;
+                    }
+                }
+            });
+            (pump, frames)
+        };
+        let (forward, from_front) = relay(outgoing, peer_socket.try_clone().unwrap(), true);
+        let (returning, from_peer) = relay(incoming, front_socket.try_clone().unwrap(), false);
+        Self {
+            front_socket,
+            peer_socket,
+            pumps: Some([forward, returning]),
+            from_front,
+            from_peer,
+        }
+    }
+}
+
+impl Drop for ObservedMachineLink {
+    fn drop(&mut self) {
+        let _ = self.front_socket.shutdown(std::net::Shutdown::Both);
+        let _ = self.peer_socket.shutdown(std::net::Shutdown::Both);
+        for pump in self.pumps.take().unwrap() {
+            let _ = pump.join();
+        }
+    }
+}
+
+pub fn observed_frame(
+    frames: &std::sync::mpsc::Receiver<ObservedFrame>,
+    expected: &str,
+    matches: impl FnMut(&Value) -> bool,
+) -> Value {
+    timed_observed_frame(frames, expected, matches).body
+}
+
+pub fn timed_observed_frame(
+    frames: &std::sync::mpsc::Receiver<ObservedFrame>,
+    expected: &str,
+    mut matches: impl FnMut(&Value) -> bool,
+) -> ObservedFrame {
+    let deadline = Instant::now() + LOADED_TIMEOUT;
+    loop {
+        let frame = frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|error| panic!("expected {expected}: {error}"));
+        if matches(&frame.body) {
+            return frame;
+        }
+    }
+}
+
+pub fn editor_agent_watch(home: &TestHome) -> (DaemonTestClient, Value) {
+    let mut viewer = DaemonTestClient::open(home);
+    let hello = viewer.hello("ide", DAEMON_API_VERSIONS, json!({}));
+    assert_eq!(hello["result"]["api_version"], 1, "{hello}");
+    let watch = viewer.request("watch", json!({ "topic": "agents", "args": {} }));
+    assert!(watch["result"]["watch"].is_u64(), "{watch}");
+    (viewer, watch["result"].clone())
+}
+
+pub fn synced_agent_records(viewer: &DaemonTestClient, watch: &Value, holder_id: &str) -> Value {
+    let initial = watch["snapshot"]["machines"].as_array().unwrap();
+    let watch = watch["watch"].as_u64().unwrap();
+    let mut records = None;
+    assert!(
+        wait_until(LOADED_TIMEOUT, || {
+            let changes = viewer.changes(watch);
+            records = initial
+                .iter()
+                .chain(changes.iter().map(|message| &message["change"]["machine"]))
+                .find(|machine| machine["machine_id"] == holder_id && machine["state"] == "synced")
+                .map(|machine| machine["agents"].clone());
+            records.is_some()
+        }),
+        "the agents view never synchronized {holder_id}"
+    );
+    records.unwrap()
+}
+
+pub fn wait_for_route(home: &TestHome, target: &str, hops: &[&str]) {
+    assert!(
+        wait_until(secs(15), || {
+            machine_json(home, target).is_some_and(|row| row["route"] == json!(hops))
+        }),
+        "expected {target} via {hops:?}, found {:?}; {}",
+        machines_json(home),
+        home.daemon_log()
+    );
+}
+
+pub fn ssh_attempts(home: &TestHome) -> String {
+    std::fs::read_to_string(home.folder().join("ssh-attempts")).unwrap_or_default()
+}
+
+pub fn ssh_serves(home: &TestHome) -> String {
+    std::fs::read_to_string(home.folder().join("ssh-serves")).unwrap_or_default()
+}
+
+pub fn run_using(home: &TestHome, program: &Path, args: &[&str]) -> std::process::Output {
+    home.command(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .expect("could not run Facade Framework")
+}
+
+pub fn run_using_ok(home: &TestHome, program: &Path, args: &[&str]) -> String {
+    let output = run_using(home, program, args);
+    assert!(
+        output.status.success(),
+        "{} {args:?}: {}",
+        program.display(),
+        stderr(&output)
+    );
+    stdout(&output)
+}
+
+pub fn remembered_paths(home: &TestHome) -> std::collections::BTreeMap<String, Vec<String>> {
+    use rusqlite::{Connection, OpenFlags};
+    let db = home.path.join("framework/facade.db");
+    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .prepare("SELECT machine_id, route FROM remembered_routes")
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .unwrap()
+        .map(|row| {
+            let (id, path) = row.unwrap();
+            (id, serde_json::from_str::<Vec<String>>(&path).unwrap())
+        })
+        .collect()
 }

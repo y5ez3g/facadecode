@@ -412,7 +412,7 @@ limits it sets.
 - **Files.** `framework/crates/screen/src/`; the file list is in [How it works](#how-it-works). Changes to alacritty or
   vte go in `framework/vendor/` and are listed in `framework/vendor/README.md`.
 - **Tests.** `cargo test --locked -p facade-screen --lib` from `framework/`, then the scenarios that draw through a
-  viewer, such as `cargo test --locked -p facade-scenarios --test attach`. See [testing](../quality/testing.md).
+  viewer, such as `cargo test --locked -p facade-scenarios --test 'attach*'`. See [testing](../quality/testing.md).
 - **Docs.** This page; the [terminals spec](../spec/terminals.md) when what a person sees changes.
 
 Read the code in this order:

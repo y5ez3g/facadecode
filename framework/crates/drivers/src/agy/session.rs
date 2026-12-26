@@ -111,8 +111,7 @@ mod tests {
     use facade_kernel::session::{RunStart, run_start_reply, title_hook};
 
     use super::*;
-    use crate::checks::{ID, native_mcp_evidence, replays, resumes_with};
-    use crate::launches::cli;
+    use crate::test_support::{ID, built_in, native_mcp_evidence, replays, resumes_with};
 
     #[test]
     fn antigravity_s_hooks_answer_in_its_own_format() {
@@ -122,7 +121,7 @@ mod tests {
             instructions: Some("hi"),
         };
         assert_eq!(
-            run_start_reply(cli("agy"), &start),
+            run_start_reply(built_in("agy"), &start),
             Some(json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] }).to_string())
         );
     }

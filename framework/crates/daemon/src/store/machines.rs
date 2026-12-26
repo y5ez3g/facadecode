@@ -316,7 +316,7 @@ fn remember_machine(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
 
     /// NET-4, STORE-2. A rejected route rolls back the contact rows and any retirement in the batch.
     #[test]

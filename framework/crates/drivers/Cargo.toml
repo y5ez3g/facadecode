@@ -7,6 +7,8 @@ rust-version.workspace = true
 description = "The rule and driver of each CLI: how it starts, reports and resumes its session, and shows its state and dialogs."
 
 [features]
+# The tools that the tests of this crate, of the daemon and of the scenarios share.
+test-support = ["dep:unicode-width", "facade-base/test-support"]
 # Measurement builds: performance records, and the `fake` rule as in debug builds.
 perf = ["facade-base/perf"]
 
@@ -21,10 +23,11 @@ sha2.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
 toml.workspace = true
+unicode-width = { workspace = true, optional = true }
 
 [build-dependencies]
 serde_json.workspace = true
 
 [dev-dependencies]
 facade-base = { workspace = true, features = ["test-support"] }
-unicode-width.workspace = true
+facade-drivers = { workspace = true, features = ["test-support"] }

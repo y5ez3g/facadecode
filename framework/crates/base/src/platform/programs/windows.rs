@@ -686,7 +686,7 @@ pub(super) fn copy_from_start(file: &File, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     /// START-66: the nested NUL reason keeps the program at zero and each argument after it.
     #[test]

@@ -224,6 +224,7 @@ fn decode_base64(value: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::*;
 
     #[test]
     fn a_report_names_its_state_kind_and_words() {
@@ -304,6 +305,78 @@ mod tests {
             decode_base64("a").is_none()
                 && decode_base64("aGk===").is_none()
                 && decode_base64("a!==").is_none()
+        );
+    }
+
+    #[test]
+    fn a_status_query_is_answered_in_order_and_status_sequences_reach_only_the_daemon() {
+        let mut screen = Screen::new(20, 5, 0);
+        let fed = screen
+            .feed(b"a\x1b]7501;?\x07b\x1b[6nc\x1b]7501;state=working\x1b\\d\x1b]7501;state=blo");
+        let replies = String::from_utf8_lossy(&fed.query_replies).into_owned();
+        let (status, position) = (
+            replies
+                .find("\x1b]7501;?:states=")
+                .expect("the status query is answered"),
+            replies.find('R').unwrap(),
+        );
+        assert!(
+            status < position,
+            "replies keep the order of the queries: {replies:?}"
+        );
+        assert_eq!(
+            fed.viewer_output, b"abcd",
+            "viewers see neither the query nor the report"
+        );
+        let working = StatusEvent::Report(StatusReport {
+            state: Some(ReportedState::Working),
+            kind: None,
+            text: None,
+        });
+        assert_eq!(fed.status, [StatusEvent::Asked, working.clone()]);
+        let fed = screen.feed(b"cked:kind=question\x07");
+        let question = StatusEvent::Report(StatusReport {
+            state: Some(ReportedState::Blocked),
+            kind: Some(BlockKind::Question),
+            text: None,
+        });
+        assert_eq!(fed.status, [question], "a report split across chunks");
+        let fed = screen.feed(b"\x1b]7501;state=idle:id=tool\x07\x1b]7501;state=nap\x07e");
+        assert!(
+            fed.status.is_empty() && fed.viewer_output == b"e",
+            "a part's report and an invalid one are dropped, and viewers see neither"
+        );
+    }
+
+    #[test]
+    fn a_full_reset_and_a_shell_prompt_end_reports_in_the_order_they_come() {
+        let mut screen = Screen::new(20, 5, 0);
+        let fed = screen
+            .feed(b"\x1b]7501;state=working\x07\x1bc\x1b]133;A\x07$ \x1b]7501;state=working\x07");
+        let working = StatusEvent::Report(StatusReport {
+            state: Some(ReportedState::Working),
+            kind: None,
+            text: None,
+        });
+        assert_eq!(
+            fed.status,
+            [
+                working.clone(),
+                StatusEvent::Reset,
+                StatusEvent::ShellPrompt,
+                working
+            ]
+        );
+        assert!(
+            fed.viewer_output.ends_with(b"\x1b]133;A\x07$ "),
+            "viewers keep the prompt mark"
+        );
+        assert!(
+            screen
+                .feed(b"\x1b]133;B\x07\x1b]1337;A\x07")
+                .status
+                .is_empty(),
+            "only a prompt's start marks a new prompt"
         );
     }
 }

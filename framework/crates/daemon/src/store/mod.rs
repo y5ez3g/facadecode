@@ -1461,8 +1461,8 @@ impl Store {
 pub(crate) mod tests {
     use super::*;
 
-    fn framework(test: &str) -> crate::test_folder::TestFolder {
-        crate::test_folder::TestFolder::new(&format!("store-{test}"))
+    fn framework(test: &str) -> facade_base::test_support::TestFolder {
+        facade_base::test_support::TestFolder::new(&format!("store-{test}"))
     }
 
     pub(crate) fn record(id: &str) -> AgentRecord {

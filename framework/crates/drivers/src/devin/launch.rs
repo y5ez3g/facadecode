@@ -480,16 +480,15 @@ fn variable<'a>(env: &'a Value, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::launch::LaunchOrigin;
 
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;
-    use crate::checks::{a_child_has_no_run_token, adds_to_environment, describes, noted_values};
-    use crate::composed::{self, Server, facade_server};
-    use crate::launcher::launcher_text;
-    use crate::launches::{
-        self, after, in_run, launch_in, launch_with_server, scratch, test_server, write,
+    use crate::test_support::{
+        self, Server, a_child_has_no_run_token, adds_to_environment, after, describes,
+        facade_server, given_file, in_run, json_of, launch_in, launch_with_server, launcher_text,
+        noted_values, reports_its_session, scratch, starts_with_report, test_server, write,
     };
 
     /// On every system the Devin runs in a folder share one project entry, which holds no run's
@@ -597,8 +596,18 @@ mod tests {
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
-        let tools = crate::starts::given_tools("devin");
+        let tools = crate::test_support::given_tools("devin");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The file passed with `--config` includes a `SessionStart` hook for session
+    /// reporting.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("devin", |launch| {
+            given_file(launch, "--config", "devin-settings.json")
+                .is_some_and(|text| starts_with_report(&json_of(text)["hooks"], "devin", &[]))
+        });
     }
 
     #[test]
@@ -647,9 +656,11 @@ mod tests {
         } else {
             assert!(launcher.contains("/opt/facade-mcp"), "{launcher}");
         }
-        assert!(!added.contains(launches::RUN_TOKEN) && !launcher.contains(launches::RUN_TOKEN));
-        assert_eq!(launch.env.own["FACADE_RUN_TOKEN"], launches::RUN_TOKEN);
-        assert_eq!(launch.tools, composed::facade_server());
+        assert!(
+            !added.contains(test_support::RUN_TOKEN) && !launcher.contains(test_support::RUN_TOKEN)
+        );
+        assert_eq!(launch.env.own["FACADE_RUN_TOKEN"], test_support::RUN_TOKEN);
+        assert_eq!(launch.tools, test_support::facade_server());
         assert!(launch.uses_run_credential && launch.captures);
         assert_eq!(std::fs::read_to_string(cursor).unwrap(), old);
     }
@@ -807,7 +818,7 @@ mod tests {
                 serde_json::from_str::<Value>(settings).unwrap()["read_config_from"],
                 json!({key: false})
             );
-            assert_eq!(result.tools, composed::facade_server());
+            assert_eq!(result.tools, test_support::facade_server());
             let [note] = result.warnings.as_slice() else {
                 panic!("missing import warning")
             };
@@ -848,7 +859,7 @@ mod tests {
             launch_with_server("devin", &[], server, &[("HOME", home.to_str().unwrap())])
         };
         let launch = start();
-        assert_eq!(launch.tools, composed::facade_server_beside(&personal));
+        assert_eq!(launch.tools, test_support::facade_server_beside(&personal));
         assert!(launch.warnings.is_empty());
         assert_eq!(std::fs::read_to_string(&personal).unwrap(), entry);
 
@@ -901,7 +912,7 @@ mod tests {
             )
         };
         let launch = start();
-        assert_eq!(launch.tools, composed::facade_server_beside(&opencode));
+        assert_eq!(launch.tools, test_support::facade_server_beside(&opencode));
         let [warning] = launch.warnings.as_slice() else {
             panic!("expected one warning, got {:?}", launch.warnings);
         };
@@ -973,7 +984,7 @@ mod tests {
             };
             write(path.clone(), &imported);
             let available = launch();
-            assert_eq!(available.tools, composed::facade_server_beside(&path));
+            assert_eq!(available.tools, test_support::facade_server_beside(&path));
             assert!(available.warnings.is_empty());
             assert!(
                 available

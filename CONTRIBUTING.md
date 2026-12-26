@@ -78,8 +78,7 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    CLI's driver reads go in a last section, `own`, whose fields are those of `Driver`, as
    [Codex's](framework/crates/drivers/src/codex/mod.rs) are. Leave it out when there are none.
 2. Add the driver beside `<cli>.json`. Use the test CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
-   [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates. The test
-   `every_cli_s_folder_has_the_same_shape` checks the folder layout.
+   [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates.
    - Start `mod.rs` with `//! <display_name>.`, using the value of `catalog.display_name`. Define `REGISTRATION` and a
      private `struct Driver`. Put `#[derive(Deserialize)]` and `#[serde(deny_unknown_fields)]` immediately above the
      struct, in that order. Declare each additional Rust file as a private module, for example `mod launch;`.
@@ -120,9 +119,11 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
      must give `hold`. Where a dialog is known only by `menus` or `sign_in`, add `"controls": false`. To check what
      the dialog waits for, add `wait` with its `wait_kind`. Include an ordinary screen to guard against false matches.
    - `input/`: lists of screens, each with a `label` and either its `rows` or the `output` that draws it over the
-     screen before it. Any other JSON fails. Say with `expect` what the message box holds: `usable`, `draft`,
-     `interaction` or `unknown`. The tests check that exactly the `interaction` screens read as a wait, as recorded
-     and under changes of layout, color and width. These fields are optional:
+     screen before it. The replay test rejects empty lists and files that do not follow this format. For each CLI that
+     ships, include at least one screen here that the test can decode and check. Test-only CLIs such as `fake` need no
+     recordings in `input/`. Say with `expect` what the message box holds: `usable`, `draft`, `interaction` or
+     `unknown`. The tests check that exactly the `interaction` screens read as a wait, as recorded and under changes of
+     layout, color and width. These fields are optional:
      - `wait` says whether the screen waits, `true` or `false`, or what it waits for, such as `"question"`. It takes
        precedence over `expect`.
      - `controls` says whether the screen shows one of the rule's `controls` or `notices`. It is checked apart from

@@ -3583,7 +3583,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn start_42_a_live_initializer_releases_the_prompt_without_a_screen_state() {
-        let home = crate::test_folder::TestFolder::new("prompt-initializer");
+        let home = facade_base::test_support::TestFolder::new("prompt-initializer");
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor(&home, &messages).await;
         actor
@@ -3606,7 +3606,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn startup_error_publishes_before_its_slow_diagnosis() {
-        let home = crate::test_folder::TestFolder::new("actor-slow-startup-diagnosis");
+        let home = facade_base::test_support::TestFolder::new("actor-slow-startup-diagnosis");
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor(&home, &messages).await;
         let started = Instant::now();
@@ -3856,7 +3856,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn codex_on_windows_line_break_is_never_recorded_as_delivered() {
         let (keep_clock, blocked) = hold_clock();
-        let home = crate::test_folder::TestFolder::new("actor-codex-line-break");
+        let home = facade_base::test_support::TestFolder::new("actor-codex-line-break");
         let (messages, _) = messages();
         let frames = recorded_output(include_bytes!(
             "../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
@@ -3908,7 +3908,7 @@ mod tests {
     async fn muse_leaves_both_added_blank_rows_after_an_intervening_edit() {
         // The PTY uses the real clock. Hold Tokio's clock until the test advances it.
         let (keep_clock, blocked) = hold_clock();
-        let home = crate::test_folder::TestFolder::new("actor-muse-blank-row");
+        let home = facade_base::test_support::TestFolder::new("actor-muse-blank-row");
         let (messages, _) = messages();
         let frames = muse_windows_output();
         assert_eq!(frames.len(), 299);
@@ -3999,7 +3999,7 @@ mod tests {
             "../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
         ));
         for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
-            let home = crate::test_folder::TestFolder::new("actor-muse-final-line-break");
+            let home = facade_base::test_support::TestFolder::new("actor-muse-final-line-break");
             let (posts, _) = messages();
             let deadline = Instant::now() + Duration::from_secs(30);
             let text = format!("{MUSE_WINDOWS_DRAFT}{ending}");
@@ -4013,7 +4013,7 @@ mod tests {
             assert!(actor.pending_delivery.is_none(), "{ending:?}");
             assert!(was_delivered(&settled), "{ending:?}");
 
-            let home = crate::test_folder::TestFolder::new("actor-codex-final-line-break");
+            let home = facade_base::test_support::TestFolder::new("actor-codex-final-line-break");
             let (posts, _) = messages();
             let deadline = Instant::now() + Duration::from_secs(30);
             let text = format!("{CODEX_WINDOWS_DRAFT}{ending}");
@@ -4032,7 +4032,7 @@ mod tests {
         begins: usize,
         text: String,
     ) {
-        let home = crate::test_folder::TestFolder::new("actor-full-row");
+        let home = facade_base::test_support::TestFolder::new("actor-full-row");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, cli_name, 60, 40).await;
         actor.typist = Typist::new(
@@ -4126,7 +4126,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn muse_receives_a_single_enter_when_the_composer_empties() {
         let (keep_clock, blocked) = hold_clock();
-        let home = crate::test_folder::TestFolder::new("actor-muse-empty-after-enter");
+        let home = facade_base::test_support::TestFolder::new("actor-muse-empty-after-enter");
         let (messages, _) = messages();
         let frames = muse_windows_output();
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -4167,7 +4167,7 @@ mod tests {
 
     #[tokio::test]
     async fn startup_reads_the_usable_screen_when_verified_tools_arrive() {
-        let home = crate::test_folder::TestFolder::new("grok-ready-screen");
+        let home = facade_base::test_support::TestFolder::new("grok-ready-screen");
         let (messages, _) = messages();
         let (mut actor, mut cli) = starting_grok(&home, &messages).await;
         let frame = grok_startup_frame("");
@@ -4224,7 +4224,7 @@ mod tests {
     async fn start_46_a_stopping_run_keeps_its_tools_until_ended() {
         use facade_base::model::agent::HowEnded;
 
-        let home = crate::test_folder::TestFolder::new("stopping-run-tools");
+        let home = facade_base::test_support::TestFolder::new("stopping-run-tools");
         let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
         let before = actor.links.shared.record.lock().unwrap().info.state;
         assert_ne!(before, ManagedAgentState::Error);
@@ -4284,7 +4284,7 @@ mod tests {
     async fn start_46_a_disconnect_without_a_stop_reports_error_after_two_seconds() {
         // The clock moves only when the test advances it.
         let (keep_clock, blocked) = hold_clock();
-        let home = crate::test_folder::TestFolder::new("live-run-tools-lost");
+        let home = facade_base::test_support::TestFolder::new("live-run-tools-lost");
         let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
         let before = actor.links.shared.record.lock().unwrap().info.state;
         let mut changes = actor.links.changes.subscribe();
@@ -4319,7 +4319,7 @@ mod tests {
 
     #[tokio::test]
     async fn startup_leaves_the_screen_timer_armed_until_grok_input_is_usable() {
-        let home = crate::test_folder::TestFolder::new("grok-preparing-screen");
+        let home = facade_base::test_support::TestFolder::new("grok-preparing-screen");
         let (messages, _) = messages();
         let (mut actor, mut cli) = starting_grok(&home, &messages).await;
         actor.links.tools.send_modify(|connections| {
@@ -4409,7 +4409,7 @@ mod tests {
 
     #[tokio::test]
     async fn grok_delivery_confirms_the_empty_box_after_a_complete_frame() {
-        let home = crate::test_folder::TestFolder::new("grok-box-input-receipt");
+        let home = facade_base::test_support::TestFolder::new("grok-box-input-receipt");
         let (mut actor, mut cli, settled, empty) = grok_after_enter(&home).await;
         let first = format!("\x1b[?2026h{empty}");
         read_output(&mut actor, &mut cli, first.as_bytes()).await;
@@ -4427,7 +4427,7 @@ mod tests {
 
     #[tokio::test]
     async fn opencode_shell_mode_holds_delivery_until_chat_returns() {
-        let home = crate::test_folder::TestFolder::new("opencode-shell-interaction");
+        let home = facade_base::test_support::TestFolder::new("opencode-shell-interaction");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "opencode").await;
         let frame = |text, footer, column| {
@@ -4767,7 +4767,7 @@ mod tests {
 
     #[tokio::test]
     async fn copilot_submits_from_an_empty_editor_while_working() {
-        let home = crate::test_folder::TestFolder::new("actor-copilot-working-enter");
+        let home = facade_base::test_support::TestFolder::new("actor-copilot-working-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
         actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
@@ -4834,7 +4834,7 @@ mod tests {
 
     #[tokio::test]
     async fn devin_confirms_an_enter_while_the_working_hint_is_visible() {
-        let home = crate::test_folder::TestFolder::new("actor-devin-working-enter");
+        let home = facade_base::test_support::TestFolder::new("actor-devin-working-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
         actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
@@ -4888,7 +4888,7 @@ mod tests {
                     row["cells"].as_str().unwrap()
                 ));
             }
-            let home = crate::test_folder::TestFolder::new("wrapped-controls");
+            let home = facade_base::test_support::TestFolder::new("wrapped-controls");
             let (messages, _) = messages();
             let (mut actor, mut cli) =
                 test_actor_sized(&home, &messages, rule, width, rows.len() as u16).await;
@@ -4915,7 +4915,7 @@ mod tests {
     #[tokio::test]
     async fn msg_39_answering_a_menu_leaves_a_persons_draft_to_them() {
         for source in [DraftInput::Raw, DraftInput::Typed] {
-            let home = crate::test_folder::TestFolder::new("answer-over-draft");
+            let home = facade_base::test_support::TestFolder::new("answer-over-draft");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
@@ -4956,7 +4956,7 @@ mod tests {
 
     #[tokio::test]
     async fn msg_33_two_ignored_enters_wait_for_a_redraw_or_the_slowest_draw() {
-        let home = crate::test_folder::TestFolder::new("double-enter");
+        let home = facade_base::test_support::TestFolder::new("double-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");
@@ -4977,7 +4977,7 @@ mod tests {
 
     #[tokio::test]
     async fn msg_33_a_swallowed_enter_cannot_expose_a_folded_command_to_delivery() {
-        let home = crate::test_folder::TestFolder::new("command-enter");
+        let home = facade_base::test_support::TestFolder::new("command-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");
@@ -5017,7 +5017,7 @@ mod tests {
     async fn msg_33_a_persons_enter_needs_a_later_input_frame_or_the_slowest_draw() {
         for source in [DraftInput::Raw, DraftInput::Typed] {
             for redraw in [true, false] {
-                let home = crate::test_folder::TestFolder::new("post-enter");
+                let home = facade_base::test_support::TestFolder::new("post-enter");
                 let (messages, _) = messages();
                 let (mut actor, mut cli) = test_actor(&home, &messages).await;
                 draw_input(&mut actor, "");
@@ -5057,7 +5057,7 @@ mod tests {
     #[tokio::test]
     async fn msg_30_late_idle_releases_the_first_key_after_an_ordinary_frame() {
         for keys in [&b"k"[..], b"\x1b[200~run it again, please\x1b[201~"] {
-            let home = crate::test_folder::TestFolder::new("late-idle");
+            let home = facade_base::test_support::TestFolder::new("late-idle");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             draw_input(&mut actor, "");
@@ -5078,7 +5078,7 @@ mod tests {
     #[tokio::test]
     async fn msg_33_after_a_dialog_answer_or_empty_enter_the_symbol_checks_the_line() {
         for menu in [true, false] {
-            let home = crate::test_folder::TestFolder::new("answer-guard");
+            let home = facade_base::test_support::TestFolder::new("answer-guard");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             draw_input(&mut actor, "");
@@ -5120,7 +5120,7 @@ mod tests {
     async fn msg_29_every_menu_answer_is_the_persons_last_key_but_a_report_is_not() {
         for source in [DraftInput::Raw, DraftInput::Typed] {
             for native in [false, true] {
-                let home = crate::test_folder::TestFolder::new("answer-keys");
+                let home = facade_base::test_support::TestFolder::new("answer-keys");
                 let (messages, _) = messages();
                 let (mut actor, mut cli) = test_actor(&home, &messages).await;
                 draw_input(&mut actor, "");
@@ -5167,7 +5167,7 @@ mod tests {
     async fn msg_39_a_fold_left_after_escape_takes_the_symbol_back() {
         for prefix in ["!echo ", "/ask ", "$ ", "/model", "words "] {
             for empty in [false, true] {
-                let home = crate::test_folder::TestFolder::new("command-fold");
+                let home = facade_base::test_support::TestFolder::new("command-fold");
                 let (messages, _) = messages();
                 let (mut actor, mut cli) = test_actor(&home, &messages).await;
                 draw_input(&mut actor, "");
@@ -5235,7 +5235,7 @@ mod tests {
     #[tokio::test]
     async fn msg_33_a_consumed_enter_retracts_and_holds_the_message_to_its_deadline() {
         for old in ["fix", "/model", "ask @src"] {
-            let home = crate::test_folder::TestFolder::new("consumed-enter");
+            let home = facade_base::test_support::TestFolder::new("consumed-enter");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             draw_input(&mut actor, "");
@@ -5281,7 +5281,7 @@ mod tests {
     #[tokio::test]
     async fn msg_39_a_dismissed_command_menu_lets_the_symbol_check_the_line() {
         for dismiss in [b"\x1b", b"\x15", b"\x03"] {
-            let home = crate::test_folder::TestFolder::new("command-exit");
+            let home = facade_base::test_support::TestFolder::new("command-exit");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             draw_input(&mut actor, "");
@@ -5305,7 +5305,7 @@ mod tests {
     #[tokio::test]
     async fn msg_29_a_persons_wrapped_words_hold_the_first_message_byte() {
         for paste in [false, true] {
-            let home = crate::test_folder::TestFolder::new("wrapped-human");
+            let home = facade_base::test_support::TestFolder::new("wrapped-human");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             store_box(&mut actor);
@@ -5348,7 +5348,7 @@ mod tests {
     #[tokio::test]
     async fn msg_54_no_screen_and_an_open_update_report_an_unknown_input() {
         for frame in ["\x1b[>4;2m", "\x1b[?2026hpartial"] {
-            let home = crate::test_folder::TestFolder::new("input-unknown");
+            let home = facade_base::test_support::TestFolder::new("input-unknown");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             actor.undrawn = Some("the CLI has not produced any output");
@@ -5377,7 +5377,7 @@ mod tests {
         let full = recording["output"].as_str().unwrap().as_bytes();
         let mut results = vec![];
         for report in [b"".as_slice(), b"\x1b[I", b"x"] {
-            let home = crate::test_folder::TestFolder::new("scope-trust");
+            let home = facade_base::test_support::TestFolder::new("scope-trust");
             let (msgs, _) = messages();
             let (mut actor, mut cli) = test_actor_sized(&home, &msgs, "copilot", 129, 16).await;
             actor.ready_at =
@@ -5411,7 +5411,7 @@ mod tests {
 
     #[tokio::test]
     async fn start_13_terminal_setup_and_half_frames_have_unknown_input() {
-        let home = crate::test_folder::TestFolder::new("startup-setup");
+        let home = facade_base::test_support::TestFolder::new("startup-setup");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         actor.undrawn = Some("the CLI has not produced any output");
@@ -5427,7 +5427,7 @@ mod tests {
 
     #[tokio::test]
     async fn copilot_restores_the_composer_cursor_after_closing_its_first_frame() {
-        let home = crate::test_folder::TestFolder::new("actor-copilot-restored-cursor");
+        let home = facade_base::test_support::TestFolder::new("actor-copilot-restored-cursor");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
         actor.untouched_input = true;
@@ -5468,7 +5468,8 @@ mod tests {
 
     #[tokio::test]
     async fn copilot_confirms_delivery_when_the_cursor_stays_hidden_after_enter() {
-        let home = crate::test_folder::TestFolder::new("actor-copilot-hidden-cursor-receipt");
+        let home =
+            facade_base::test_support::TestFolder::new("actor-copilot-hidden-cursor-receipt");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
         let settled = queue_a_message(
@@ -5531,7 +5532,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_submits_once_while_working() {
-        let home = crate::test_folder::TestFolder::new("actor-codex-working-enter");
+        let home = facade_base::test_support::TestFolder::new("actor-codex-working-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "codex").await;
         let frame = |draft: &str| {
@@ -5698,7 +5699,7 @@ mod tests {
             (CODEX_WINDOWS_M47, CODEX_WINDOWS_M47_TEXT),
             (CODEX_WINDOWS_M40, CODEX_WINDOWS_M40_TEXT),
         ] {
-            let home = crate::test_folder::TestFolder::new("actor-codex-console-literal");
+            let home = facade_base::test_support::TestFolder::new("actor-codex-console-literal");
             let (mut actor, mut cli, settled) = codex_console_paste(&home, text).await;
             let pasted = actor.terminal.input_through();
             replay_codex_console_paste(&mut actor, &mut cli, log).await;
@@ -5740,7 +5741,7 @@ mod tests {
     /// typist waits for the box to be still for 200 ms before pressing Enter.
     #[tokio::test]
     async fn msg_34_enter_waits_200_ms_after_a_menu_that_showed_briefly() {
-        let home = crate::test_folder::TestFolder::new("actor-brief-menu");
+        let home = facade_base::test_support::TestFolder::new("actor-brief-menu");
         let (mut actor, _cli, _settled) = draft_after_its_hold(&home).await;
         tokio::time::pause();
         let menu = actor
@@ -5761,7 +5762,7 @@ mod tests {
     /// MSG-36. Enter waits for a frame that shows the paste.
     #[tokio::test]
     async fn msg_36_codex_console_enters_only_after_a_frame_shows_the_paste() {
-        let home = crate::test_folder::TestFolder::new("actor-codex-unshown-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-codex-unshown-paste");
         let (mut actor, mut cli, settled) =
             codex_console_paste(&home, CODEX_WINDOWS_M47_TEXT).await;
         let pending = actor.terminal.input_through();
@@ -5857,7 +5858,7 @@ mod tests {
             ),
             ("first empty after edit", "", "", Some(empty.as_str()), true),
         ] {
-            let home = crate::test_folder::TestFolder::new("automatic-enter-empty-order");
+            let home = facade_base::test_support::TestFolder::new("automatic-enter-empty-order");
             let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
             let paste = b"\x1b[200~ message \x1b[201~";
             let mut received = [0; 64];
@@ -5952,7 +5953,7 @@ mod tests {
     #[tokio::test]
     async fn msg_35_a_display_timeout_cannot_confirm_an_open_update() {
         for finish in ["draft", "empty", "never", "working"] {
-            let home = crate::test_folder::TestFolder::new("actor-slow-update");
+            let home = facade_base::test_support::TestFolder::new("actor-slow-update");
             let (mut actor, mut cli, settled, deadline) =
                 after_written_automatic_enter(&home).await;
             tokio::time::pause();
@@ -6003,7 +6004,7 @@ mod tests {
         let empty = synchronized(&plain_claude_frame("", ""));
         let empty_then_open = format!("{empty}\x1b[?2026h");
         for on_time in [true, false] {
-            let home = crate::test_folder::TestFolder::new("actor-stable-frame-deadline");
+            let home = facade_base::test_support::TestFolder::new("actor-stable-frame-deadline");
             let (mut actor, mut cli, settled, deadline) =
                 after_written_automatic_enter(&home).await;
             tokio::time::pause();
@@ -6038,7 +6039,7 @@ mod tests {
             ("partial title", b"\x1b]2;later title".as_slice(), false),
             ("later draft", draft.as_bytes(), true),
         ] {
-            let home = crate::test_folder::TestFolder::new("actor-confirmed-frame-late-ack");
+            let home = facade_base::test_support::TestFolder::new("actor-confirmed-frame-late-ack");
             let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
             let deadline = actor.typist.draft_deadline().unwrap();
             expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
@@ -6076,7 +6077,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_scrolled_empty_composer_confirms_the_head_and_releases_the_next_paste() {
-        let folder = crate::test_folder::TestFolder::new("actor-scrolled-empty-receipt");
+        let folder = facade_base::test_support::TestFolder::new("actor-scrolled-empty-receipt");
         let (messages, _) = messages();
         let (mut actor, mut cli, settled) = pending_paste_in(&folder, &messages).await;
         issue_message(&mut actor, &mut cli).await;
@@ -6146,7 +6147,7 @@ mod tests {
     /// deadline, it leaves the message unconfirmed, fully written without Enter.
     #[tokio::test]
     async fn msg_30_an_unanswered_menu_after_the_paste_leaves_it_unconfirmed() {
-        let home = crate::test_folder::TestFolder::new("actor-menu-after-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-menu-after-paste");
         let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
         expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
         let written = actor.terminal.written();
@@ -6195,7 +6196,8 @@ mod tests {
         let empty = synchronized(&plain_claude_frame("", ""));
         let unknown = synchronized("\x1b[2J\x1b[H\x1b[?25l");
         for empty_first in [true, false] {
-            let home = crate::test_folder::TestFolder::new("actor-question-with-unknown-frame");
+            let home =
+                facade_base::test_support::TestFolder::new("actor-question-with-unknown-frame");
             let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
             let before = if empty_first { empty.as_str() } else { "" };
             let question = std::str::from_utf8(BLOCKED).unwrap();
@@ -6213,7 +6215,7 @@ mod tests {
 
     #[tokio::test]
     async fn h2_a_native_question_started_before_the_paste_is_older_evidence() {
-        let home = crate::test_folder::TestFolder::new("actor-question-starts-before-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-question-starts-before-paste");
         let (mut actor, mut cli, settled) = pending_paste(&home).await;
         // MSG-30. A report can start after the first check and suspend the header itself.
         actor.pending_delivery.as_mut().unwrap().read_through =
@@ -6252,7 +6254,7 @@ mod tests {
         for (through, unfinished) in
             std::iter::once((output.len(), false)).chain(splits.iter().copied())
         {
-            let home = crate::test_folder::TestFolder::new("actor-empty-before-split-menu");
+            let home = facade_base::test_support::TestFolder::new("actor-empty-before-split-menu");
             let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
             let (prefix, tail) = output.as_bytes().split_at(through);
             read_output(&mut actor, &mut cli, prefix).await;
@@ -6279,7 +6281,8 @@ mod tests {
         let menu = synchronized(MENU);
         let question = format!("{}{IDLE}", std::str::from_utf8(BLOCKED).unwrap());
         for between in ["", question.as_str()] {
-            let home = crate::test_folder::TestFolder::new("actor-transient-empty-before-menu");
+            let home =
+                facade_base::test_support::TestFolder::new("actor-transient-empty-before-menu");
             let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
             let output = format!("{empty}{between}{draft}{menu}");
             read_output(&mut actor, &mut cli, output.as_bytes()).await;
@@ -6300,7 +6303,7 @@ mod tests {
         let draft = synchronized(&plain_claude_frame("a message", ""));
         let menu = synchronized(MENU);
         for has_tail in [false, true] {
-            let home = crate::test_folder::TestFolder::new("actor-ready-output-closed-pipe");
+            let home = facade_base::test_support::TestFolder::new("actor-ready-output-closed-pipe");
             let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
             let output = if has_tail {
                 format!("{empty}{draft}{menu}")
@@ -6354,7 +6357,7 @@ mod tests {
 
     #[tokio::test]
     async fn h2_a_terminal_read_failure_does_not_confirm_a_provisional_empty_frame() {
-        let home = crate::test_folder::TestFolder::new("actor-read-failure-before-receipt");
+        let home = facade_base::test_support::TestFolder::new("actor-read-failure-before-receipt");
         let (mut actor, mut cli, settled, _) = after_written_submission(&home).await;
         let empty = synchronized(&plain_claude_frame("", ""));
         cli.write_output(empty.as_bytes()).unwrap();
@@ -6410,7 +6413,7 @@ mod tests {
             ("", &format!("{empty}{open}")),
             ("", &format!("{empty}\x1b[?2026h")),
         ] {
-            let home = crate::test_folder::TestFolder::new("actor-person-enter-order");
+            let home = facade_base::test_support::TestFolder::new("actor-person-enter-order");
             let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
             let deadline = actor.typist.draft_deadline().unwrap();
             let written = actor.terminal.written();
@@ -6436,7 +6439,7 @@ mod tests {
     #[tokio::test]
     async fn msg_35_peer_eof_cannot_turn_a_manual_enter_into_delivery() {
         for queued in [true, false] {
-            let home = crate::test_folder::TestFolder::new("actor-manual-before-eof");
+            let home = facade_base::test_support::TestFolder::new("actor-manual-before-eof");
             let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
             let empty = synchronized(&plain_claude_frame("", ""));
             person_enter(&mut actor, &mut cli).await;
@@ -6505,7 +6508,7 @@ mod tests {
     async fn a_terminal_read_failure_does_not_confirm_a_pending_empty_frame() {
         use facade_base::model::message::{DeliveryFailure, TextWritten};
 
-        let home = crate::test_folder::TestFolder::new("actor-read-failure-before-receipt");
+        let home = facade_base::test_support::TestFolder::new("actor-read-failure-before-receipt");
         let (mut actor, mut cli, settled, _) = after_written_automatic_enter(&home).await;
         let empty = synchronized(&plain_claude_frame("", ""));
         cli.write_output(empty.as_bytes()).unwrap();
@@ -6541,7 +6544,7 @@ mod tests {
 
     #[tokio::test]
     async fn muse_wait_ignores_paint_elsewhere_on_the_cursor_row() {
-        let home = crate::test_folder::TestFolder::new("actor-muse-old-box-row-write");
+        let home = facade_base::test_support::TestFolder::new("actor-muse-old-box-row-write");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
         let program = crate::catalog::cli(Some("muse"));
@@ -6585,8 +6588,8 @@ mod tests {
 
     #[tokio::test]
     async fn muse_wait_stays_settled_through_clean_handover() {
-        let before = crate::test_folder::TestFolder::new("actor-muse-before-handover");
-        let after = crate::test_folder::TestFolder::new("actor-muse-after-handover");
+        let before = facade_base::test_support::TestFolder::new("actor-muse-before-handover");
+        let after = facade_base::test_support::TestFolder::new("actor-muse-after-handover");
         let (messages, _) = messages();
         let program = crate::catalog::cli(Some("muse"));
         let composer = plain_claude_frame("", "");
@@ -6678,8 +6681,10 @@ mod tests {
         recorded_output: &[&[u8]],
         live_output: &[u8],
     ) {
-        let before = crate::test_folder::TestFolder::new(&format!("actor-muse-replay-{case}-old"));
-        let after = crate::test_folder::TestFolder::new(&format!("actor-muse-replay-{case}-new"));
+        let before =
+            facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-old"));
+        let after =
+            facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-new"));
         let (messages, _) = messages();
         let program = crate::catalog::cli(Some("muse"));
         let composer = plain_claude_frame("", "");
@@ -6747,7 +6752,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_that_asks_a_question_releases_delivery_after_a_fresh_composer() {
-        let home = crate::test_folder::TestFolder::new("actor-answered-question-delivery");
+        let home = facade_base::test_support::TestFolder::new("actor-answered-question-delivery");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
         let program = crate::catalog::cli(Some("muse"));
@@ -6825,7 +6830,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn ready_blocked_output_revokes_a_paste_while_the_composer_still_looks_empty() {
-        let home = crate::test_folder::TestFolder::new("actor-paste-native-wait");
+        let home = facade_base::test_support::TestFolder::new("actor-paste-native-wait");
         let (mut actor, mut cli, settled) = pending_paste(&home).await;
         assert!(actor.pending_delivery.is_some());
         cli.write_output(BLOCKED).unwrap();
@@ -6858,7 +6863,7 @@ mod tests {
     async fn msg_30_a_last_report_can_free_an_already_drawn_screen() {
         let (keep_clock, blocked) = hold_clock();
         for menu in [false, true] {
-            let home = crate::test_folder::TestFolder::new("actor-last-native-withdrawal");
+            let home = facade_base::test_support::TestFolder::new("actor-last-native-withdrawal");
             let (mut actor, mut cli, settled) = pending_paste(&home).await;
             read_output(&mut actor, &mut cli, BLOCKED).await;
             let frame = if menu {
@@ -6881,7 +6886,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_submission_intent_waits_for_reading_and_can_be_revoked_before_issue() {
-        let home = crate::test_folder::TestFolder::new("actor-enter-native-wait");
+        let home = facade_base::test_support::TestFolder::new("actor-enter-native-wait");
         let (mut actor, mut cli, settled) = pending_paste(&home).await;
         issue_message(&mut actor, &mut cli).await;
         draw_input(&mut actor, "a message");
@@ -6919,7 +6924,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn continuous_complete_composer_output_leaves_a_write_turn() {
-        let home = crate::test_folder::TestFolder::new("actor-gate-output-prefix");
+        let home = facade_base::test_support::TestFolder::new("actor-gate-output-prefix");
         let (mut actor, mut cli, _) = pending_paste(&home).await;
         let frame = plain_claude_frame("", "");
         cli.write_output(frame.as_bytes()).unwrap();
@@ -6947,7 +6952,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_new_already_ready_menu_after_a_split_update_stops_submission() {
-        let home = crate::test_folder::TestFolder::new("actor-split-then-ready-menu");
+        let home = facade_base::test_support::TestFolder::new("actor-split-then-ready-menu");
         let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
         expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
         let draft = plain_claude_frame("a message", "");
@@ -7015,7 +7020,7 @@ mod tests {
                 b"1",
                 b"\r\x03",
             ] {
-                let home = crate::test_folder::TestFolder::new("actor-wait-over-manual");
+                let home = facade_base::test_support::TestFolder::new("actor-wait-over-manual");
                 let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
                 expect_cli_input(&mut cli, BODY);
                 read_output(&mut actor, &mut cli, draft.as_bytes()).await;
@@ -7048,7 +7053,7 @@ mod tests {
             synchronized(MENU),
             String::from_utf8(PERMISSION.to_vec()).unwrap(),
         ] {
-            let home = crate::test_folder::TestFolder::new("actor-ready-menu-or-report");
+            let home = facade_base::test_support::TestFolder::new("actor-ready-menu-or-report");
             let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
             expect_cli_input(&mut cli, BODY);
             draw_input(&mut actor, "a message");
@@ -7081,7 +7086,7 @@ mod tests {
     }
 
     async fn hand_over_before_the_first_character(output: &[u8], paste: Option<u64>) {
-        let home = crate::test_folder::TestFolder::new("actor-handover-unissued-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-handover-unissued-paste");
         let (original, store) = messages();
         let (mut actor, mut cli, original_receipt) = pending_paste_in(&home, &original).await;
         assert!(actor.pending_delivery.is_some());
@@ -7112,7 +7117,7 @@ mod tests {
             panic!("the next daemon queues the message under the original deadline");
         };
         let receipt = recovered.take_up(pending.message, false, false, None);
-        let next_home = crate::test_folder::TestFolder::new("actor-resume-unissued-paste");
+        let next_home = facade_base::test_support::TestFolder::new("actor-resume-unissued-paste");
         let (mut next, mut next_cli) = test_actor(&next_home, &recovered).await;
         read_output(&mut next, &mut next_cli, BLOCKED).await;
         queue_test_delivery(&mut next, 1, time_left);
@@ -7184,7 +7189,7 @@ mod tests {
 
     #[tokio::test]
     async fn msg_33_omp_load_never_authorizes_an_automatic_space_or_backspace() {
-        let home = crate::test_folder::TestFolder::new("omp-no-probe");
+        let home = facade_base::test_support::TestFolder::new("omp-no-probe");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
         for frame in omp_recorded_probe_frames()
@@ -7208,7 +7213,7 @@ mod tests {
     #[tokio::test]
     async fn msg_37_an_omp_message_expiring_inside_a_record_closes_its_paste_with_key_records() {
         use facade_base::terminal::key_down_records as records;
-        let home = crate::test_folder::TestFolder::new("actor-omp-expires-in-record");
+        let home = facade_base::test_support::TestFolder::new("actor-omp-expires-in-record");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
         let program = crate::catalog::cli(Some("omp"));
@@ -7266,7 +7271,7 @@ mod tests {
     #[tokio::test]
     async fn msg_33_a_question_or_an_open_update_revokes_the_unwritten_first_character() {
         for bytes in [BLOCKED, b"\x1b[?2026h".as_slice()] {
-            let home = crate::test_folder::TestFolder::new("actor-redraw-before-paste");
+            let home = facade_base::test_support::TestFolder::new("actor-redraw-before-paste");
             let (mut actor, mut cli, settled) = pending_paste(&home).await;
             assert!(actor.pending_delivery.is_some());
             read_output(&mut actor, &mut cli, bytes).await;
@@ -7286,7 +7291,7 @@ mod tests {
             (plain_claude_frame("draft", ""), DeliveryFailure::InputDraft),
             (claude_trust_frame(false), DeliveryFailure::InputInteraction),
         ] {
-            let home = crate::test_folder::TestFolder::new("actor-draft-before-symbol");
+            let home = facade_base::test_support::TestFolder::new("actor-draft-before-symbol");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor(&home, &messages).await;
             store_box(&mut actor);
@@ -7401,7 +7406,7 @@ mod tests {
     async fn a_slow_trust_answer_readies_tools_on_the_first_composer() {
         use crate::agent::START_TIMEOUT;
 
-        let home = crate::test_folder::TestFolder::new("actor-slow-startup-trust");
+        let home = facade_base::test_support::TestFolder::new("actor-slow-startup-trust");
         let (messages, _) = messages();
         let deliveries = messages.delivery_handle();
         let (mut actor, _cli) = actor_with_cli(&home, deliveries.clone()).await;
@@ -7459,7 +7464,7 @@ mod tests {
 
     async fn question_with_pending_startup(already_read: bool) {
         for strokes_written in [1, 0, 2] {
-            let home = crate::test_folder::TestFolder::new("actor-startup-question");
+            let home = facade_base::test_support::TestFolder::new("actor-startup-question");
             let (messages, _) = messages();
             let (mut actor, mut cli) =
                 actor_readying_tools(&home, messages.delivery_handle()).await;
@@ -7516,7 +7521,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_buffered_title_allows_the_rechecked_startup_enter() {
-        let home = crate::test_folder::TestFolder::new("actor-startup-title");
+        let home = facade_base::test_support::TestFolder::new("actor-startup-title");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
         echo_startup_command(&mut actor, &mut cli).await;
@@ -7532,7 +7537,7 @@ mod tests {
     #[tokio::test]
     async fn unissued_startup_keys_expire_before_the_pty_can_take_them() {
         for keys_already_written in [1, 0, 2] {
-            let home = crate::test_folder::TestFolder::new("actor-startup-unissued-key");
+            let home = facade_base::test_support::TestFolder::new("actor-startup-unissued-key");
             let (messages, _) = messages();
             let (mut actor, mut cli) =
                 actor_readying_tools(&home, messages.delivery_handle()).await;
@@ -7574,7 +7579,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_enter_still_waiting_for_the_paste_interval_expires_with_startup() {
-        let home = crate::test_folder::TestFolder::new("actor-startup-enter-between-keys");
+        let home = facade_base::test_support::TestFolder::new("actor-startup-enter-between-keys");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
         let deadline = actor.state.start_bound().unwrap();
@@ -7610,7 +7615,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_shift_enter_does_not_clear_a_hidden_kitty_draft() {
-        let home = crate::test_folder::TestFolder::new("actor-kitty-line-break");
+        let home = facade_base::test_support::TestFolder::new("actor-kitty-line-break");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "an earlier draft");
@@ -7645,7 +7650,7 @@ mod tests {
 
     #[tokio::test]
     async fn ordinary_enter_after_a_shown_draft_allows_the_next_paste() {
-        let home = crate::test_folder::TestFolder::new("actor-ordinary-enter-after-draft");
+        let home = facade_base::test_support::TestFolder::new("actor-ordinary-enter-after-draft");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");
@@ -7669,7 +7674,7 @@ mod tests {
     }
 
     async fn uncertain_clear_waits_through_an_empty_frame(keys: &[u8]) {
-        let home = crate::test_folder::TestFolder::new("actor-clear-key-encoding");
+        let home = facade_base::test_support::TestFolder::new("actor-clear-key-encoding");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");
@@ -7702,7 +7707,7 @@ mod tests {
     }
 
     async fn pi_shift_tab_holds_for_inactivity(source: DraftInput) {
-        let home = crate::test_folder::TestFolder::new("actor-pi-shift-tab");
+        let home = facade_base::test_support::TestFolder::new("actor-pi-shift-tab");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "pi").await;
         let border = "─".repeat(80);
@@ -7784,7 +7789,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_usable_box_times_out_when_the_pty_accepts_an_edit_the_cli_never_reads() {
-        let home = crate::test_folder::TestFolder::new("actor-unread-person-key");
+        let home = facade_base::test_support::TestFolder::new("actor-unread-person-key");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         let empty = plain_claude_frame("", "");
@@ -7818,7 +7823,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_untouched_paste_submits_with_whitespace_left_by_the_person() {
-        let home = crate::test_folder::TestFolder::new("actor-whitespace-before-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-whitespace-before-paste");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         let empty = plain_claude_frame("", "");
@@ -7848,7 +7853,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_actor_releases_an_expired_escape_reply_without_other_activity() {
-        let home = crate::test_folder::TestFolder::new("actor-idle-query-after-expired-escape");
+        let home =
+            facade_base::test_support::TestFolder::new("actor-idle-query-after-expired-escape");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_unstarted(&home, &messages, "claude", 80, 24);
         let room = Arc::clone(&actor.links.room);
@@ -7930,7 +7936,7 @@ mod tests {
 
     #[tokio::test]
     async fn quiesce_after_terminal_eof_drops_the_reply_waiting_on_an_escape() {
-        let home = crate::test_folder::TestFolder::new("actor-quiet-closed-escape");
+        let home = facade_base::test_support::TestFolder::new("actor-quiet-closed-escape");
         let (messages, _) = messages();
         let (mut actor, cli, due) = pending_reply_at_quiesce(&home, &messages).await;
         let (send, mut commands) = mpsc::channel(2);
@@ -7969,7 +7975,7 @@ mod tests {
 
     #[tokio::test]
     async fn quiesce_of_an_open_terminal_does_not_wait_for_an_unclassified_escape() {
-        let home = crate::test_folder::TestFolder::new("actor-quiet-pending-escape");
+        let home = facade_base::test_support::TestFolder::new("actor-quiet-pending-escape");
         let (messages, _) = messages();
         let (mut actor, _cli, due) = pending_reply_at_quiesce(&home, &messages).await;
         let (send, mut commands) = mpsc::channel(2);
@@ -7995,7 +8001,7 @@ mod tests {
 
     #[tokio::test]
     async fn quiet_actor_writes_a_timely_escape_tail_before_its_reply() {
-        let home = crate::test_folder::TestFolder::new("actor-quiet-resolved-escape");
+        let home = facade_base::test_support::TestFolder::new("actor-quiet-resolved-escape");
         let (messages, _) = messages();
         let (mut actor, mut cli, due) = pending_reply_at_quiesce(&home, &messages).await;
         let (send, mut commands) = mpsc::channel(2);
@@ -8037,7 +8043,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_ordinary_message_is_entered_once() {
-        let home = crate::test_folder::TestFolder::new("actor-unguarded-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-unguarded-paste");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         let empty = plain_claude_frame("", "");
@@ -8182,7 +8188,7 @@ mod tests {
     /// That draft stays in the box without an automatic submission or erase.
     #[tokio::test]
     async fn a_person_edit_after_the_paste_hold_leaves_the_draft_for_them() {
-        let home = crate::test_folder::TestFolder::new("actor-edits-a-begun-paste");
+        let home = facade_base::test_support::TestFolder::new("actor-edits-a-begun-paste");
         let (messages, _) = messages();
         let (mut actor, mut cli, first) = pending_paste_in(&home, &messages).await;
         issue_message(&mut actor, &mut cli).await;
@@ -8231,7 +8237,7 @@ mod tests {
     /// the person clears the draft.
     #[tokio::test]
     async fn msg_29_keys_that_reach_the_box_before_the_first_character_hold_the_message() {
-        let home = crate::test_folder::TestFolder::new("actor-keys-before-symbol");
+        let home = facade_base::test_support::TestFolder::new("actor-keys-before-symbol");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         store_box(&mut actor);
@@ -8294,7 +8300,7 @@ mod tests {
     }
 
     async fn the_earlier_draft_cannot_confirm_the_next_one(source: DraftInput, same_write: bool) {
-        let home = crate::test_folder::TestFolder::new("actor-two-unshown-edits");
+        let home = facade_base::test_support::TestFolder::new("actor-two-unshown-edits");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");
@@ -8358,7 +8364,7 @@ mod tests {
     #[tokio::test]
     async fn an_expired_start_leaves_the_unsent_draft_for_the_person() {
         for (draft, caret) in [("/mcp words", 10), ("/mcp", 2), ("/mcp", 4)] {
-            let home = crate::test_folder::TestFolder::new("actor-startup-unproved-erase");
+            let home = facade_base::test_support::TestFolder::new("actor-startup-unproved-erase");
             let (messages, _) = messages();
             let (mut actor, mut cli) =
                 actor_readying_tools(&home, messages.delivery_handle()).await;
@@ -8403,7 +8409,7 @@ mod tests {
     async fn a_redraw_cannot_replace_the_late_escape_receipt_before_readiness_observes_it() {
         use crate::agent::ESCAPE_DELAY;
 
-        let home = crate::test_folder::TestFolder::new("actor-close-then-probe");
+        let home = facade_base::test_support::TestFolder::new("actor-close-then-probe");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
         echo_startup_command(&mut actor, &mut cli).await;
@@ -8458,7 +8464,7 @@ mod tests {
     async fn close_panel_and_release_keys(with_query: bool, delay_receipt: bool) {
         use crate::agent::ESCAPE_DELAY;
 
-        let home = crate::test_folder::TestFolder::new("actor-startup-panel-drain");
+        let home = facade_base::test_support::TestFolder::new("actor-startup-panel-drain");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
         echo_startup_command(&mut actor, &mut cli).await;
@@ -8542,7 +8548,7 @@ mod tests {
 
     #[tokio::test]
     async fn split_focus_keeps_startup_watching_until_a_persons_key_arrives() {
-        let folder = crate::test_folder::TestFolder::new("actor-startup-passive-focus");
+        let folder = facade_base::test_support::TestFolder::new("actor-startup-passive-focus");
         let (messages, _) = messages();
         let (mut actor, _cli) = actor_with_cli(&folder, messages.delivery_handle()).await;
         let program = crate::catalog::cli(Some("agy"));
@@ -8570,7 +8576,7 @@ mod tests {
 
     #[tokio::test]
     async fn quiesce_cancels_a_waiting_screen_checkpoint() {
-        let home = crate::test_folder::TestFolder::new("quiesce-checkpoint");
+        let home = facade_base::test_support::TestFolder::new("quiesce-checkpoint");
         let (messages, _) = messages();
         let (mut actor, _cli) = test_actor(&home, &messages).await;
         let occupied = actor.screen_mut().queue_checkpoint_for_test();
@@ -8595,7 +8601,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_complete_empty_box_takes_the_next_paste_after_the_input_bound() {
-        let home = crate::test_folder::TestFolder::new("actor-expired-escape-and-empty");
+        let home = facade_base::test_support::TestFolder::new("actor-expired-escape-and-empty");
         let (messages, _) = messages();
         let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
         draw_input(&mut actor, "");
@@ -8645,7 +8651,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_standalone_escape_invalidates_automatic_cleanup_without_an_enter() {
-        let home = crate::test_folder::TestFolder::new("actor-escape-disowns-draft");
+        let home = facade_base::test_support::TestFolder::new("actor-escape-disowns-draft");
         let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
         let deadline = actor
             .typist
@@ -8716,7 +8722,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_menu_redrawn_after_escape_cannot_hide_a_composer_edit() {
-        let home = crate::test_folder::TestFolder::new("actor-escape-before-menu");
+        let home = facade_base::test_support::TestFolder::new("actor-escape-before-menu");
         let (actor, settled) = escape_around_a_menu(&home, false).await;
         assert!(
             !actor.typist.owns_draft(),
@@ -8734,7 +8740,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_escape_into_a_visible_menu_keeps_the_paste_under_care() {
-        let home = crate::test_folder::TestFolder::new("actor-menu-before-escape");
+        let home = facade_base::test_support::TestFolder::new("actor-menu-before-escape");
         let (actor, _) = escape_around_a_menu(&home, true).await;
         assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
         assert!(actor.typist.occupies_input(), "the menu took the Escape");
@@ -8821,7 +8827,7 @@ mod tests {
                 (false, Arrival::AfterTheEdit),
             ] {
                 let case = format!("{} person={person} {arrival:?}", key.1);
-                let home = crate::test_folder::TestFolder::new("actor-recall-late");
+                let home = facade_base::test_support::TestFolder::new("actor-recall-late");
                 let (messages, _) = messages();
                 let (mut actor, mut cli) = test_actor(&home, &messages).await;
                 draw_input(&mut actor, "");
@@ -8934,7 +8940,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_fragmented_focus_report_keeps_an_expired_own_draft_under_care() {
-        let home = crate::test_folder::TestFolder::new("actor-focus-and-expired-draft");
+        let home = facade_base::test_support::TestFolder::new("actor-focus-and-expired-draft");
         let (actor, _) = draft_after_split_focus(&home, false, b"[I").await;
         assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
         assert!(
@@ -8945,7 +8951,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_split_focus_report_with_a_menu_between_its_bytes_keeps_the_paste() {
-        let home = crate::test_folder::TestFolder::new("actor-focus-across-menu");
+        let home = facade_base::test_support::TestFolder::new("actor-focus-across-menu");
         let (actor, _) = draft_after_split_focus(&home, true, b"[I").await;
         assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
         assert!(
@@ -8956,7 +8962,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_personal_edit_after_a_split_focus_report_disowns_the_paste() {
-        let home = crate::test_folder::TestFolder::new("actor-edit-after-split-focus");
+        let home = facade_base::test_support::TestFolder::new("actor-edit-after-split-focus");
         let (actor, settled) = draft_after_split_focus(&home, false, b"[Ix").await;
         assert_eq!(actor.terminal.queued(), 0);
         // What the failed paste left stays in the input until the person's Enter takes it over.
@@ -8973,7 +8979,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unclassified_escape_at_the_deadline_keeps_the_paste_under_care() {
-        let home = crate::test_folder::TestFolder::new("actor-focus-pending-at-deadline");
+        let home = facade_base::test_support::TestFolder::new("actor-focus-pending-at-deadline");
         let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
         let deadline = actor
             .typist
@@ -9014,7 +9020,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_expired_escape_sequence_disowns_the_old_paste() {
-        let home = crate::test_folder::TestFolder::new("actor-expired-escape-and-draft");
+        let home = facade_base::test_support::TestFolder::new("actor-expired-escape-and-draft");
         let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
         let deadline = actor.typist.draft_deadline().unwrap();
         write_person_bytes(&mut actor, &mut cli, b"\x1b[").await;

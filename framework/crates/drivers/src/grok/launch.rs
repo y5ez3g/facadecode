@@ -106,21 +106,18 @@ mod tests {
     use std::path::Path;
 
     use facade_base::model::error::Reason;
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::launch::{GivenTools, LaunchOrigin};
     use facade_kernel::mcp::Relay;
     use serde_json::json;
 
     use super::super::PROJECT_ENTRY_FILE;
     use super::*;
-    use crate::arguments::refused;
-    use crate::checks::{
-        a_child_has_no_run_token, describes, hooks_name_the_registered_cli, noted_values,
-        notes_native_effect,
+    use crate::test_support::{
+        LaunchPolicy, PERSON, YOLO_FOLDER, a_child_has_no_run_token, built_in as rule, describes,
+        entry, facade_server, hooks_name_the_registered_cli, noted_values, notes_native_effect,
+        refused, report, resume, start,
     };
-    use crate::composed::{LaunchPolicy, facade_server, resume, start};
-    use crate::entries::entry;
-    use crate::launches::{PERSON, YOLO_FOLDER, cli as rule, report};
 
     /// A run shares the project entry, whose table passes the run's credential and Facade home
     /// through, and carries the credential in Grok Build's environment; a `facade` table of the
@@ -193,7 +190,7 @@ mod tests {
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
-        let tools = crate::starts::given_tools("grok");
+        let tools = crate::test_support::given_tools("grok");
         assert!(tools.given(), "{tools:?}");
     }
 

@@ -168,7 +168,7 @@ class CatalogTests(unittest.TestCase):
         with self.assertRaisesRegex(AcceptanceError, 'invalid Extension editor binding'):
             validate_binding(binding, EDITOR_CASE)
         portable = {
-            'runner': 'framework-scenario', 'target': 'machines', 'name': 'a_remote_start_opens_a_worktree_at_the_remote_head',
+            'runner': 'framework-scenario', 'target': 'machines_agents', 'name': 'life_34_a_remote_start_opens_a_worktree_at_the_remote_head',
         }
         with self.assertRaisesRegex(AcceptanceError, 'requires the remote-worktree editor route'):
             validate_binding(portable, REMOTE_WORKTREE)

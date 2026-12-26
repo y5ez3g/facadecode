@@ -347,7 +347,7 @@ mod tests {
     /// file it reads instead.
     #[test]
     fn a_login_shell_s_path_hint_names_the_file_it_reads() {
-        let home = crate::test_folder::TestFolder::new("login-path-hint");
+        let home = crate::test_support::TestFolder::new("login-path-hint");
         let env = BTreeMap::from([("HOME".to_string(), home.to_str().unwrap().to_string())]);
         let hint =
             |shell: &str, env: &BTreeMap<String, String>| login_path_hint(Path::new(shell), env);

@@ -162,8 +162,7 @@ fn database(
 
 #[cfg(test)]
 mod tests {
-    use crate::checks::replays;
-    use crate::starts::session_ids;
+    use crate::test_support::{replays, session_ids};
 
     #[test]
     fn it_takes_only_the_session_ids_of_its_own_forms() {

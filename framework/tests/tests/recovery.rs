@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use facade_scenarios::serde_json::{Value, json};
+#[cfg(unix)]
+use facade_scenarios::serde_json::Value;
+use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
 
 /// Opens a daemon protocol connection, without starting Facade Framework.
@@ -58,12 +60,6 @@ fn read_pid(home: &TestHome, file: &str) -> i32 {
         .unwrap()
 }
 
-fn agent(home: &TestHome, id: &str) -> Option<Value> {
-    home.agents()
-        .into_iter()
-        .find(|agent| agent["reference"]["agent_id"] == id)
-}
-
 #[test]
 fn a_killed_daemon_is_replaced_and_takes_back_every_agent() {
     let home = TestHome::new("recover");
@@ -76,7 +72,8 @@ fn a_killed_daemon_is_replaced_and_takes_back_every_agent() {
     );
     let ended = start_script(&mut wire, &home, "ended", "echo LAST-WORDS; exit 7");
     assert!(wait_for_screen_text(&home, &running, "READY"));
-    assert!(wait_until(secs(10), || agent(&home, &ended)
+    assert!(wait_until(secs(10), || home
+        .agent_record(&ended)
         .is_some_and(|agent| agent["process"] == "ended")));
     let before = home.agents();
     let killed = Instant::now();
@@ -104,7 +101,10 @@ fn a_killed_daemon_is_replaced_and_takes_back_every_agent() {
         "{}",
         home.screen(&running)
     );
-    assert_eq!(agent(&home, &running).unwrap()["pid"], before[0]["pid"]);
+    assert_eq!(
+        home.agent_record(&running).unwrap()["pid"],
+        before[0]["pid"]
+    );
     assert_eq!(
         start_script(&mut open(&home), &home, "next", "sleep 60"),
         "a3",
@@ -180,7 +180,8 @@ fn a_removal_interrupted_after_its_record_is_deleted_is_finished_by_the_next_dae
     home.start_facade_with(&[("FACADE_TEST_PAUSE_AT", "after-record-delete")]);
     let mut wire = open(&home);
     let doomed = start_script(&mut wire, &home, "doomed", "echo DOOMED; exit 0");
-    assert!(wait_until(LOADED_TIMEOUT, || agent(&home, &doomed)
+    assert!(wait_until(LOADED_TIMEOUT, || home
+        .agent_record(&doomed)
         .is_some_and(|agent| agent["process"] == "ended")));
     let daemon = home
         .hello_result()
@@ -490,7 +491,7 @@ fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_no
         "the CLI outlived its console"
     );
     home.run_facade_ok(&["status", &agent_id]);
-    let ended = agent(&home, &agent_id).unwrap();
+    let ended = home.agent_record(&agent_id).unwrap();
     assert!(
         ended["process"] == "ended"
             && ended["exit"]["reason"] == "terminal_closed"
@@ -511,7 +512,7 @@ fn when_both_services_end_agents_are_ended_because_their_terminals_closed_and_no
         stopped["items"][0]["error"]["data"]["reason"], "ended",
         "{stopped}"
     );
-    let target = agent(&home, &agent_id).unwrap()["reference"].clone();
+    let target = home.agent_record(&agent_id).unwrap()["reference"].clone();
     let typed = wire.call(
         "agent.type",
         json!({ "target": target, "input": { "kind": "raw", "raw": facade_base::base64::encode(b"x") } }),
@@ -599,10 +600,11 @@ fn a_stop_in_progress_when_the_daemon_dies_still_ends_the_agent_at_its_deadline(
     let killed =
         |agent: &Value| agent["process"] == "ended" && agent["exit"]["signal"] == "SIGKILL";
     assert!(
-        wait_until(secs(5), || agent(&home, &agent_id)
+        wait_until(secs(5), || home
+            .agent_record(&agent_id)
             .is_some_and(|agent| killed(&agent))),
         "{:?}",
-        agent(&home, &agent_id)
+        home.agent_record(&agent_id)
     );
 }
 
@@ -618,7 +620,8 @@ fn an_ended_run_whose_terminal_a_descendant_holds_does_not_hold_up_recovery() {
         "parent",
         "sh -c 'trap \"\" HUP; exec sleep 60' & echo READY; exit 3",
     );
-    assert!(wait_until(secs(10), || agent(&home, &agent_id)
+    assert!(wait_until(secs(10), || home
+        .agent_record(&agent_id)
         .is_some_and(|agent| agent["process"] == "ended")));
     home.kill_daemon();
     // The saved exit released the run, so no keeper holds it and none restarts the daemon. A
@@ -636,7 +639,7 @@ fn an_ended_run_whose_terminal_a_descendant_holds_does_not_hold_up_recovery() {
         "recovery took {:?}",
         started.elapsed()
     );
-    assert_eq!(agent(&home, &agent_id).unwrap()["exit"]["code"], 3);
+    assert_eq!(home.agent_record(&agent_id).unwrap()["exit"]["code"], 3);
 }
 
 #[test]
@@ -765,7 +768,10 @@ fn a_slow_recovery_that_keeps_progressing_is_not_killed() {
         "{}",
         home.keeper_log()
     );
-    assert!(agent(&home, &agent_id).is_some_and(|agent| agent["process"] == "running"));
+    assert!(
+        home.agent_record(&agent_id)
+            .is_some_and(|agent| agent["process"] == "running")
+    );
     assert!(home.screen(&agent_id).contains("REPLAYED"));
 }
 
@@ -907,7 +913,7 @@ fn a_resize_survives_the_daemon_with_what_was_drawn_at_it() {
     let old = home.kill_daemon();
     home.wait_for_daemon_after(old, secs(30))
         .expect("a replacement daemon");
-    let recovered = agent(&home, &agent_id).unwrap();
+    let recovered = home.agent_record(&agent_id).unwrap();
     assert_eq!(
         recovered["size"],
         json!({ "cols": 100, "rows": 30 }),

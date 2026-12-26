@@ -100,7 +100,7 @@ async fn entered(
 #[tokio::test]
 async fn devin_m121_confirms_at_the_close_of_the_timed_out_update() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("devin-m121-replay");
+    let home = facade_base::test_support::TestFolder::new("devin-m121-replay");
     let (messages, _) = messages();
     let (mut actor, _cli, settled) = entered(&home, &messages, &records).await;
     for record in &records[ENTER_AFTER..CLOSE] {
@@ -117,7 +117,7 @@ async fn devin_m121_confirms_at_the_close_of_the_timed_out_update() {
 #[tokio::test]
 async fn msg_35_devin_m121_other_text_at_the_start_of_the_emptied_composer_confirms() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("devin-m121-other-text");
+    let home = facade_base::test_support::TestFolder::new("devin-m121-other-text");
     let (messages, _) = messages();
     let (mut actor, _cli, settled) = entered(&home, &messages, &records).await;
     let hint = b"Guide Devin while it works";

@@ -42,11 +42,6 @@ fn reaches(home: &TestHome, name: &str, state: &str) -> Value {
     agent
 }
 
-/// Submits `text` with Enter, as `facade type --enter` does.
-fn submit(home: &TestHome, name: &str, text: &str) {
-    home.run_facade_ok(&["type", name, text, "--enter"]);
-}
-
 /// Shows the agent in an attached terminal of the agent's own size. Attaching at another size
 /// resizes the agent's screen, which shows the CLI's frame moved and wrapped to fit until the CLI
 /// draws again, and no input box is learned from a line whose first key goes on before that

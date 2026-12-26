@@ -184,17 +184,32 @@ mod tests {
     use facade_kernel::mcp::instructs_by_hook;
     use serde_json::Value;
 
-    use crate::arguments::{refused, second_values_refused};
-    use crate::checks::{adds_to_environment, describes};
-    use crate::composed::facade_server;
-    use crate::launches::{cli, in_run, launch, launch_in, scratch, write};
-    use crate::starts::given_tools;
+    use crate::test_support::{
+        SESSION, adds_to_environment, built_in, describes, facade_server, file_of, given_tools,
+        in_run, json_of, launch, launch_in, refused, reports_its_session, scratch,
+        second_values_refused, write,
+    };
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("copilot");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. Both the Bash and PowerShell commands in the plugin's `SessionStart` hook specify
+    /// the run's session file.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("copilot", |launch| {
+            let folder = format!("--plugin-dir={}", in_run("copilot-session"));
+            let hooks =
+                json_of(file_of(launch, "copilot-session/hooks/hooks.json").unwrap_or("null"));
+            let hook = &hooks["hooks"]["SessionStart"][0];
+            let names =
+                |shell: &str| (hook[shell].as_str()).is_some_and(|text| text.contains(SESSION));
+            launch.command.contains(&folder) && names("bash") && names("powershell")
+        });
     }
 
     /// A selected plugin that is neither installed nor in a local directory marketplace is not on the
@@ -314,6 +329,6 @@ mod tests {
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(cli("copilot")));
+        assert!(instructs_by_hook(built_in("copilot")));
     }
 }

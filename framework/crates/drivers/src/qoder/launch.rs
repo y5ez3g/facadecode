@@ -194,20 +194,32 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use crate::arguments::{refused, second_values_refused};
-    use crate::checks::{describes, hooks_name_the_registered_cli, noted_values};
-    use crate::composed::{LaunchPolicy, facade_server, facade_server_beside, resume, start};
-    use crate::launches::{
-        PERSON, YOLO_FOLDER, after, cli as rule, in_run, launch_in, passed_settings as settings,
-        report, scratch, words, write,
+    use crate::test_support::{
+        LaunchPolicy, PERSON, SESSION, YOLO_FOLDER, after, built_in as rule, describes,
+        facade_server, facade_server_beside, given_file, given_tools,
+        hooks_name_the_registered_cli, in_run, json_of, launch_in, noted_values,
+        passed_settings as settings, refused, report, reports_its_session, resume, scratch,
+        second_values_refused, start, words, write,
     };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("qoder");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The file passed with `--settings` configures a `SessionStart` hook that passes the
+    /// run's session file to `facade hook session-start`.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("qoder", |launch| {
+            given_file(launch, "--settings", "settings.json").is_some_and(|text| {
+                let hook = &json_of(text)["hooks"]["SessionStart"][0]["hooks"][0];
+                hook["command"] == "/opt/facade"
+                    && hook["args"] == json!(["hook", "session-start", SESSION])
+            })
+        });
     }
 
     /// SET-11: Qoder's help gives `--add-dir`, `--allowed-mcp-server-names`, `--allowed-tools`,

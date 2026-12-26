@@ -353,8 +353,8 @@ guarantee. Use the backup if the change's approved rollback procedure requires i
 [Agent row reads](../../../framework/crates/daemon/src/store/mod.rs) (`a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`)
 
 Existing fixtures cover [development DB and WAL preservation](../../../framework/crates/daemon/src/store/mod.rs) (`an_old_development_store_is_rejected_without_updating_it`),
-[pre-snapshot launch choices](../../../framework/tests/tests/resume.rs) (`a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`),
-[v4 saved routes, sessions and receipts](../../../framework/tests/tests/upgrade.rs) (`a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`),
+[pre-snapshot launch choices](../../../framework/tests/tests/resume.rs) (`store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`),
+[v4 saved routes, sessions and receipts](../../../framework/tests/tests/takeover.rs) (`store_4_a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`),
 [send replay after restart](../../../framework/tests/tests/reliability.rs) (`a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once`) and
 [repeated starts](../../../framework/tests/tests/reliability.rs) (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`). The pre-snapshot and v4
 scenarios open their fixture in the Facade Framework directory with the current executable.
@@ -372,7 +372,7 @@ Changes to the stored contract follow the [compatibility review](engineering.md#
 - **Wire.** A change to an operation, topic or the relay contract updates base's registries, regenerates
   `framework/protocol/` and updates the [Daemon API](../spec/interfaces/daemon-api.md).
 - **Tests.** `cargo test --locked -p facade-daemon` and the scenarios in `framework/tests/tests/` (for example
-  `--test protocol`, `--test reliability`, `--test machines`, `--test upgrade`) from `framework/`, through
+  `--test protocol`, `--test reliability`, `--test 'machines_*'`, `--test 'takeover*'`) from `framework/`, through
   `scripts/test-all.sh`. See [testing](../quality/testing.md).
 - **Docs.** This page and the two child pages; the behavior specs under [spec](../spec/overview.md) when behavior a
   person or model sees changes.

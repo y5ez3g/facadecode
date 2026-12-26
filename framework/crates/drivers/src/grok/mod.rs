@@ -101,11 +101,10 @@ mod tests {
     use facade_kernel::typing::LineBreakKey;
 
     use super::*;
-    use crate::checks::{breaks_lines_with, runs_its_name_on_path};
-    use crate::launches::cli;
-    use crate::recorded;
-    use crate::screens::{expected, find, labeled};
-    use crate::states::{read_state, written};
+    use crate::test_support::recorded;
+    use crate::test_support::{
+        breaks_lines_with, built_in, expected, labeled, read_state, runs_its_name_on_path, written,
+    };
 
     /// SEC-42: the table is written as earlier versions wrote it, so a table they left in a
     /// project is this home's and comes out byte for byte.
@@ -157,7 +156,7 @@ mod tests {
     /// spinner row counts, and the question is what reads.
     #[test]
     fn the_spinner_row_is_read_at_any_distance_above_the_box() {
-        let cli = find("grok");
+        let cli = built_in("grok");
         let screen = |folder: &str, label: &str| labeled("grok", folder, "grok", label);
         let state = |screen: &serde_json::Value| {
             written(read_state(cli, &recorded::view_of(screen).into()))
@@ -197,7 +196,7 @@ mod tests {
     /// MSG-48. The terminal's short layout has a narrower margin. Both captures start at launch.
     #[test]
     fn msg_48_grok_is_idle_at_both_terminal_heights() {
-        let cli = find("grok");
+        let cli = built_in("grok");
         for (cols, rows) in [(129, 16), (120, 30)] {
             let file = format!("dialogs/grok-2.0.21-ready-{cols}x{rows}.json");
             let data = std::fs::read(recorded::case("grok", &file)).unwrap();
@@ -231,7 +230,7 @@ mod tests {
     /// is taken for a question. Narrow terminals cut the submit hint.
     #[test]
     fn msg_30_a_question_form_needs_its_choices_and_its_submit_hint() {
-        let cli = find("grok");
+        let cli = built_in("grok");
         let form = labeled(
             "grok",
             "input",
@@ -265,7 +264,7 @@ mod tests {
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
         breaks_lines_with("grok", LineBreakKey::AltEnter, KeyRecord::ALT_ENTER);
         // The typist tests type into Grok Build with these settings.
-        let grok = &typing::rule(cli("grok")).windows;
+        let grok = &typing::rule(built_in("grok")).windows;
         assert_eq!(
             (grok.per_char_ms, grok.records_above_bmp, grok.line_break),
             (3, true, Some(LineBreakKey::AltEnter))

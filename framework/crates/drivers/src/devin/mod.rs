@@ -94,13 +94,12 @@ fn object_at<'a>(
 mod tests {
     use facade_base::model::agent::WaitKind;
 
-    use crate::screens::{find, waits_without_its_composer};
-    use crate::states::{read_state, written};
+    use crate::test_support::{built_in, read_state, waits_without_its_composer, written};
 
     /// MSG-48. Devin 3000.15.14 also uses its input prompt in the transcript.
     #[test]
     fn msg_48_devin_history_alone_does_not_mean_idle() {
-        let cli = find("devin");
+        let cli = built_in("devin");
         let mut screen = facade_screen::Screen::new(120, 30, 0);
         screen.feed("❭ 📨 Message m10 from command line\r\n  hello\r\n".as_bytes());
         assert_eq!(read_state(cli, &screen.view().into()), None);
@@ -120,7 +119,7 @@ mod tests {
             let line = format!("⡆⠀ Thinking · 0s (esc twice to interrupt){end}");
             let input = format!("{border}\r\n❭ Guide Devin while it works\r\n{border}");
             screen.feed(format!("{line}\r\n{input}").as_bytes());
-            let read = read_state(find("devin"), &screen.view().into());
+            let read = read_state(built_in("devin"), &screen.view().into());
             assert_eq!(written(read), state, "{line}");
         }
     }

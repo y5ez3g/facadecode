@@ -2993,7 +2993,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_newest_facts_are_kept_privately_and_an_unreadable_file_starts_anew() {
-        let dir = crate::test_folder::TestFolder::new("state-kept");
+        let dir = facade_base::test_support::TestFolder::new("state-kept");
         let file = state_file(&dir);
         assert_eq!(read_kept(&file), Kept::default(), "no file keeps nothing");
         let (kept, changes) = watch::channel(Kept::default());

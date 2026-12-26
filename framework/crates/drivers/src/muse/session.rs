@@ -316,15 +316,14 @@ mod tests {
     use std::fs;
     use std::time::{Duration, UNIX_EPOCH};
 
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::session::{approval_reply, find, is_live, list};
     use serde_json::{Value, json};
 
-    use crate::checks::{ID, replays, resumes_with};
-    use crate::launches::cli;
+    use crate::test_support::{ID, built_in, replays, resumes_with};
 
     fn approval_output(name: &str, input: &Value, server: Option<&str>) -> Option<String> {
-        approval_reply(cli(name), input, server)
+        approval_reply(built_in(name), input, server)
     }
 
     #[test]

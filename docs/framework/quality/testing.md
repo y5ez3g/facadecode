@@ -2,9 +2,9 @@
 
 ## Guide
 
-How Facade Framework's code is checked before it lands: the test layers, what each one proves, the standards every
-test keeps, and the commands that run them. Real-device acceptance, which checks a candidate with real CLIs on real
-machines, is designed in [acceptance](acceptance.md); performance baselines are in [performance](performance.md).
+This guide explains where to add a test, what each layer checks, which standards apply and how to run the tests.
+See [acceptance](acceptance.md) for checks with real CLIs on real machines and [performance](performance.md) for
+performance baselines.
 
 ```mermaid
 flowchart LR
@@ -14,12 +14,66 @@ flowchart LR
     S --> X["stress test<br/>facade-stress"]
 ```
 
+### Where a test goes
+
+Use the first rule that applies. Paths are relative to `framework/`.
+
+1. **Scenarios.** If you can observe the behavior only by running the programs or using the protocol, put the test
+   in `tests/tests/<area>.rs`, even if it uses just one CLI. Check only what a person or client can observe (ENG-19).
+   For tests of how one driver handles arguments, screens or session formats, use rule 3.
+2. **Crate tests.** If the test checks a crate's public interface, needs its own program or compares a published
+   file, put it in the crate's `tests/` folder. Cargo builds each top-level `.rs` file there as a separate test
+   program with access only to the crate's public items.
+3. **Unit tests.** Put other tests in `mod tests` at the end of the source file they cover. They can access private
+   items there. If the choice is unclear, ask which file you would change to fix the failure. Do not create a
+   separate file or folder for unit tests.
+
+Keep a test helper in the file that uses it. When a second file needs it, move it to the shared helpers described
+below.
+
+| The test checks | Write it in |
+| --- | --- |
+| Whole programs, including scenarios with one or more daemons, a takeover or SSH | `tests/tests/<area>.rs` |
+| Published protocol files, examples in the API guides and length limits for text that models read | `crates/base/tests/` (`protocol_files.rs`, `guide_examples.rs`, `model_text_limits.rs`) |
+| The public daemon client over a real socket and SSH commands in a real login shell | `crates/base/tests/` (`daemon_client.rs`, `home_ssh.rs`) |
+| Screen memory allocation, which requires a dedicated allocator | `crates/screen/tests/` (`memory.rs`, `reserve.rs`) |
+| Behavior across registered CLIs, including tests that use their recordings | The file in `crates/drivers/tests/` named after the kernel module (`entries`, `input_box`, `launch`, `project`, `reading`, `session` or `typing`) |
+| Whether the drivers own all CLI-specific behavior (ARCH-6) | `crates/drivers/tests/boundary.rs` |
+| Kernel logic you can test with a simulated screen or a test driver | `crates/kernel/src/<module>.rs` |
+| The schema of the rule files | `crates/kernel/src/catalog.rs` |
+| One CLI's screens, typing or catalog entry | `crates/drivers/src/<cli>/mod.rs` |
+| One CLI's launch | `crates/drivers/src/<cli>/launch.rs` |
+| Session handling and resume behavior for one CLI | `crates/drivers/src/<cli>/session.rs` |
+| CLI registration and validation of the built-in rule files | `crates/drivers/src/lib.rs` |
+| Stress and measurement tools and test scripts | The tool's own `mod tests` or `tests/tests/tools.rs` |
+
+If a driver uses the kernel's default implementation of a method, test that implementation in the kernel.
+
+- **Names.** Start the test name with the IDs of the rules it checks, then describe what happens and when, as in
+  `msg_59_how_far_from_the_bottom_its_controls_count`. For multiple rules, group numbers that share a prefix
+  (`msg_60_61_`) and include each distinct prefix (`life_5_msg_44_`). Omit the prefix if no numbered rule applies.
+  Add the relevant IDs to older tests when you move or rewrite them.
+- **Shared helpers.** Keep a crate's shared test helpers in `src/test_support.rs`. To use helpers from base or
+  drivers in another crate, enable the `test-support` feature on that dependency. The `facade-scenarios` library in
+  `tests/src/` provides the shared helpers for scenarios.
+- **Recordings.** `crates/drivers/tests/cases/<cli>/` holds data only. Read it through
+  `facade_drivers::test_support::recorded`, whose documentation describes the fields.
+
+The following locations predate these rules. Use the table above for new tests.
+
+| Current location | What it contains | When to move the tests |
+| --- | --- | --- |
+| `crates/daemon/src/agent/tests.rs` and `agent/actor/tests/` | Tests of the agent's actor as a whole. Some read recordings directly by path. | When the actor splits into modules, move each test into the module it covers. |
+| `crates/daemon/src/agent/screen/tests.rs` | Tests of the agent's screen, including checkpoint scheduling, encoding, decoding and recovery | Move these tests when the actor splits into modules. |
+| `tests/tests/yolo/launch.rs` | Launch scenarios that `yolo.rs` includes as a module | Move these tests the next time the `yolo` scenarios are reorganized. |
+
 ### Strategy
 
 | Layer | What it proves | Where | When it runs |
 | --- | --- | --- | --- |
-| Unit tests | One island's logic, at its own interface | `#[cfg(test)]` modules in `framework/crates/*/src/`, and `framework/crates/*/tests/` | Every run of the workspace suite |
-| Recorded screens | Dialog, input box and state readings against recorded screens and their variations | `framework/crates/drivers/tests/cases/<cli>/state/`, `cases/input/` and `cases/input_box.json` beside it, `framework/crates/drivers/tests/` | The workspace suite |
+| Unit tests | The logic in one source file | `mod tests` at the end of the file under `framework/crates/*/src/` | Every run of the workspace suite |
+| Crate tests | A crate's public interface, published files and behavior across drivers | `framework/crates/*/tests/` | The workspace suite |
+| Recorded screens | How readers identify dialogs, input boxes and CLI states in recordings and their variants | `framework/crates/drivers/tests/cases/<cli>/`, used by driver tests and the daemon's agent tests | The workspace suite |
 | Protocol files | `framework/protocol/` is exactly what the Rust types generate, and the guide examples match | `framework/crates/base/tests/protocol_files.rs`, `guide_examples.rs` | The workspace suite |
 | Scenario tests | Whole programs through the protocol, in temporary Facade homes, with the test CLI `facade-fakecli` | `framework/tests/tests/*.rs` | The workspace suite |
 | Opt-in real-build scenarios | Two separately built programs interoperate, and a takeover keeps the keeper, CLI and receipt | [Compatibility checks](../islands/engineering.md#compatibility-checks) | Before a compatibility claim |
@@ -38,16 +92,17 @@ protocol and programs only, and a failing test run again alone. The [CI policy](
 The `resume` scenarios verify that the native session name reaches `Session` during the first turn and that
 entering Error can fill a missing name without a recorded submission (DAPI-17).
 
-The screen cases in `framework/crates/drivers/tests/cases/<cli>/input/` exercise `read_wait`.
-A case holds a screen's rows, or the terminal output that draws it over the case before it.
-`input_variants.rs` also varies borders, colors, output and spacing. A changed instruction
-or one displaced by a new row can fall outside the search window. The test compares the
-exact set of missed variants with `cases/dialog-variants.txt` and fails on a new miss or a new
-false alarm (MSG-30, MSG-59). `dialogs.rs` replays the terminal output recorded in `cases/dialogs/`
-from a blank screen. State recognition has its own recordings in `cases/state/`.
-The shared tests discover recordings in each CLI's folder of `tests/cases/` and read the expected results
-from the recordings. See `tests/recorded/mod.rs` for the fields. Keep CLI-specific checks in the
-CLI's folder. The daemon's agent tests replay terminal output from `cases/agent/`.
+The shared tests read the expected results from each CLI's recordings. In the drivers crate,
+`tests/reading.rs` checks `read_wait` against the JSON recordings in `input/`. Each entry contains either the rows of
+a screen or terminal output. Successive output entries update the same terminal.
+
+The tests vary borders, colors, output and spacing. A changed instruction may no longer match, and a new row can
+push a hint outside the search window. The set of variants in which the reader misses a wait must match the CLI's
+`dialog-variants.txt` exactly. If the file is absent, the reader must detect every expected wait. A false positive
+also fails the test (MSG-30, MSG-59).
+
+Separate tests in `tests/reading.rs` replay each recording in `dialogs/` from a blank screen and check the expected
+state of each screen in `state/`. The daemon's agent tests replay terminal output from `agent/`.
 
 Recorded screens are scrubbed before they enter the
 repository: user names, machine names, home paths, e-mail addresses and IP addresses give way to text of the same
@@ -121,8 +176,23 @@ python3 -B ci/acceptance.py catalog
 python3 -B ci/acceptance.py table | diff -u docs/process/ci-acceptance.md -
 ```
 
-To run one scenario by name, use `cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` from
-`framework/`, with the test file's stem as the target and the function's name as the case.
+To run one scenario on macOS or Linux, pass the file name without `.rs` to `--test` and give the full test name,
+including any module names. First use `--list` and check that the log lists exactly one test. With `--exact`, a
+misspelled name can yield a successful run with no tests.
+
+```sh
+name=authorization::dapi_38_sec_36_37_remove_reports_a_failed_revocation_with_the_completed_route
+scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact --list
+grep ': test$' target/one.log.full
+scripts/test-all.sh target/one.log -- --locked -p facade-scenarios --test machines_add "$name" -- --exact
+```
+
+`--test` also accepts a pattern, as in `--test 'machines_*'`.
+
+On Windows, `test-all.ps1` accepts only an optional log path and runs the workspace tests. To run one scenario,
+choose a test available on Windows. The `authorization` example above runs only on Unix. Follow the script's
+isolation setup, including the temporary paths for `FACADE_HOME`, `USERPROFILE` and `TEMP`. Then run
+`cargo test --locked -p facade-scenarios --test <target> <case> -- --exact` with the target and full test name.
 
 ### Scripts
 
@@ -137,7 +207,7 @@ where every commit must build.
 
 | Script | What it does |
 | --- | --- |
-| `scripts/test-all.sh [<log>]` | Clears inherited Facade Framework variables, and the Git variables that `git rev-parse --local-env-vars` lists, such as `GIT_DIR`, so that a test's Git acts only on the repositories it makes. Runs the workspace suite with a temporary `HOME` and fallback `FACADE_HOME`. Scenarios set their own homes. Writes a summary and Cargo output, and fails on a test failure, a fallback write or a leftover process. |
+| `scripts/test-all.sh [<log> [-- <cargo test arguments>]]` | Clears inherited `FACADE_` and `CLAUDE_` variables and the repository-specific Git variables listed by `git rev-parse --local-env-vars`, such as `GIT_DIR`. Runs the workspace suite or the selected tests with a temporary `HOME` and a fallback `FACADE_HOME`. Each scenario sets its own Facade home. Writes a summary and saves Cargo output, logging standard error separately for selected tests. Fails if the tests fail, leave files in the temporary home or leave processes running. |
 | `scripts/leftovers.sh <TMPDIR> [<framework folder>]` | Lists the processes a test run left behind: those working in its `TMPDIR` or naming a Facade home inside it, and those working in `framework/` that outlived their parent |
 | `scripts\test-all.ps1 [<log>]` | The same on Windows, its temporary folder in `.test-temp\` beside the checkout, outside every checkout so that no test's Git reaches the repository. It builds first with the person's own folders, as any build does, then runs the tests with `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA` in its temporary folder, and lists only the processes started after the tests began |
 | `scripts\leftovers.ps1 <temporary folder> [<framework folder>] [-Since <time>]` | The same on Windows: reads each process's working folder and environment, and ends nothing. With `-Since`, a UTC file time, it counts only processes started since then |
@@ -160,11 +230,11 @@ for that ID with the same test home. Check both a saved route and a machine whos
 absent. The elevated Shell must remove only that machine's marked lines. The test uses process-local
 paths and leaves the machine's OpenSSH configuration untouched.
 
-For a general revocation I/O error (SEC-36, DAPI-38), the machines scenario
-`authorization::remove_reports_a_failed_revocation_with_the_completed_route` puts a directory at the test
-authorization lock path. It checks the error receipt for an IDE client with a saved route and a Terminal client
-after that route is gone. It retries from the Shell with the same full machine ID before and after repairing the
-lock, and checks the authorization file after each operation.
+On Unix, the `machines_add` scenario
+`authorization::dapi_38_sec_36_37_remove_reports_a_failed_revocation_with_the_completed_route` simulates a revocation
+I/O error by creating a directory at the authorization lock path (SEC-36, DAPI-38). It checks the error receipt for
+an IDE client with a saved route and a Terminal client after the route is gone. It retries the removal from Shell
+with the same full machine ID before and after repairing the lock, checking the authorization file each time.
 
 The TERM-48 checkpoint tests release a slot with multiple screens waiting, then give the later
 screen repeated output. The earlier request gets the slot and publishes without further output.
@@ -179,14 +249,12 @@ and check that the silent peer's daemon still answers locally.
 
 The stress test is `facade-stress`; [framework/README](../../../framework/README.md) says how to run it.
 
-### Where tests live
+### Test tools and data
 
 | What | Where |
 | --- | --- |
-| Unit tests | `#[cfg(test)]` modules beside the code, or a `tests.rs` child module, in `framework/crates/<crate>/src/` |
-| Crate integration tests | `framework/crates/base/tests/` (protocol files, guide examples, the daemon client, SSH homes, model text limits), `framework/crates/drivers/tests/` (`input_variants.rs`, `state.rs` and the recorded screens), `framework/crates/screen/tests/` |
-| Scenario tests | `framework/tests/tests/<target>.rs`, one target per area: `agents`, `attach`, `cli`, `help`, `keeper`, `lifecycle`, `machines`, `mcp`, `messages`, `protocol`, `recovery`, `reliability`, `resume`, `upgrade` and others |
-| Scenario support | `framework/tests/src/` (homes, terminals, machines, MCP and provider helpers); golden files in `framework/tests/golden/` |
+| Shared test helpers for a crate | `framework/crates/<crate>/src/test_support.rs` |
+| Scenario helpers and golden files | `framework/tests/src/` contains helpers for homes, terminals, machines, MCP and providers. Modules such as `builds` group helpers for related scenarios, including installation and takeover. Golden files are in `framework/tests/golden/`. |
 | The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/crates/drivers/src/fake/fake.json`, which the build includes when debug assertions are enabled or the `perf` feature is on |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |
 
@@ -194,7 +262,7 @@ The drivers tests in `input_box.rs` and the actor tests replay recorded frames w
 messages, scrolling, folds, repeated text and changed footers. They check where the box is,
 what it holds, where the symbol landed and whether the message left the box separately.
 The actor also exercises output arriving before a write, a human edit and the return of
-a previously visible frame. The `probes.rs` scenarios verify that delivery never types
+a previously visible frame. The `messages` scenarios verify that delivery never types
 a test space, an undo key or a response to a menu (MSG-29 through MSG-39).
 
 The message and provider scenarios compare the terminal's key stream with what the
@@ -207,21 +275,25 @@ resume with a verified relay, five-second renewals, and expiry with stalled and 
 CLIs. For START-63, exercise competing starts, a cancelled waiter, a declined model call and a
 daemon that recovers more starting runs than its current limit. Use native CLI runs on the target
 machine to assess startup latency and the concurrency limit.
-For the old v1 route and Shell checks, set `FACADE_TEST_RELEASE_003` to the absolute path of the
-verified 0.0.3 `facade` program with its adjacent relay. Run the ignored startup queue cases in
-`machines` and `prompts` through `cargo test -- --ignored --exact`, in an isolated home as for
-the other real-build checks. The old Shell scenario stamps the candidate with the workspace
-version and a dated build. It checks the daemon PID and build before and after filling the slot
-and again after the prior Shell receives its reply. The previous intermediary's method refusal
-must leave the final start reply intact.
+For the v1 route and Shell checks on Unix, set `FACADE_TEST_RELEASE_003` to the absolute path of the verified 0.0.3
+`facade` program. Keep its relay beside it. Use an isolated home as described in the
+[other real-build checks](../islands/engineering.md#compatibility-checks). Run each ignored startup queue scenario
+in `machines_versions` or `prompts` by its full name with
+`cargo test --locked -p facade-scenarios --test <target> <case> -- --ignored --exact`. Run Cargo directly because
+`test-all.sh` clears all inherited `FACADE_` variables, including `FACADE_TEST_RELEASE_003`.
+
+The old Shell scenario stamps the candidate with the workspace version and a dated build. It checks the daemon PID and
+build before and after filling the slot and again after the prior Shell receives its reply. The previous intermediary's
+method refusal must leave the final start reply intact.
 
 ### How to add a test
 
-1. Pick the lowest layer that can see the behavior: a unit test for one island's logic, a recorded screen for a CLI's
-   reader, a scenario for anything that crosses a process or protocol boundary (ENG-19).
+1. Choose the lowest layer that can observe the behavior. Use a unit test for the logic in one file, a recorded
+   screen for a CLI's screen reader and a scenario for behavior that crosses a process or protocol boundary (ENG-19).
+   See [Where a test goes](#where-a-test-goes) to find the right file.
 2. Keep a boundary case only for behavior the interface promises, at the entry point that exposes it (ENG-18).
 3. In a scenario, make the Facade home inside the test's `TMPDIR` with the helpers in `framework/tests/src/home.rs`;
    never touch the person's home (ENG-21, ENG-23). Use the test CLI, never a real one (ENG-24).
-4. Name the test for the behavior it proves, as the existing ones do, and cite a rule ID from the specs in its name
-   or comment where one applies.
+4. Name the test after the behavior it checks. If numbered rules apply, start the name with their IDs as shown in
+   [Where a test goes](#where-a-test-goes).
 5. Run it alone, then the crate's tests, then `scripts/test-all.sh`.

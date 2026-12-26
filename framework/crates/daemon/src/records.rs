@@ -588,10 +588,6 @@ const DEFAULT_NAMES: [&str; 140] = [
 ];
 
 #[cfg(test)]
-#[path = "../../../tests/support/catalog.rs"]
-mod catalog;
-
-#[cfg(test)]
 pub(crate) mod tests {
     use facade_base::model::agent::{ManagedAgentState, ToolsState};
 
@@ -842,7 +838,8 @@ pub(crate) mod tests {
             names, DEFAULT_NAMES,
             "the template lists the built-in names in order"
         );
-        let built_ins = catalog::names(|rule| rule["catalog"]["test_only"] != true);
+        let built_ins =
+            facade_drivers::test_support::names(|rule| rule["catalog"]["test_only"] != true);
         let mut remaining = built_ins.iter();
         for member in &settings.clis {
             assert!(
@@ -855,7 +852,7 @@ pub(crate) mod tests {
         let all: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
             all,
-            catalog::names(|_| true),
+            facade_drivers::test_support::names(|_| true),
             "omitted entries keep their defaults"
         );
         for entry in entries.iter().take(built_ins.len()) {

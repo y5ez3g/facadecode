@@ -211,19 +211,25 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::arguments::{check, problems, refused};
-    use crate::checks::{describes, noted_values, notes_native_effect};
-    use crate::composed::{resume, server_named};
-    use crate::launches::{
-        PERSON, RUN_TOKEN, cli, launch, launch_in, report, scratch, test_server, write,
+    use crate::test_support::{
+        PERSON, RUN_TOKEN, argument_problems, built_in, check_arguments, describes, given_file,
+        given_tools, launch, launch_in, noted_values, notes_native_effect, refused, report,
+        reports_its_session, resume, scratch, server_named, test_server, write, writes_session,
     };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("omp");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The extension loaded with `--extension` includes the session file path.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("omp", |launch| {
+            given_file(launch, "--extension", "facade-omp.mjs").is_some_and(writes_session)
+        });
     }
 
     #[test]
@@ -239,7 +245,7 @@ mod tests {
                 .contains(&"/tmp/person-private-overlay".to_owned())
         );
 
-        let rule = cli("omp");
+        let rule = built_in("omp");
         let server = test_server(Path::new("/nowhere/project"), Path::new("/tmp/runs/a3/run"));
         let resumed = resume(
             rule,
@@ -373,7 +379,7 @@ mod tests {
     #[test]
     fn an_option_only_a_standalone_launch_takes_is_refused_for_what_the_run_needs() {
         assert_eq!(
-            problems("omp", &["--trusted-extension=./mine.mjs"]),
+            argument_problems("omp", &["--trusted-extension=./mine.mjs"]),
             [
                 "clis.omp.args[0] is --trusted-extension, which is for a standalone launch. A \
                  managed run requires its session extension. Remove this argument"
@@ -387,14 +393,17 @@ mod tests {
     #[test]
     fn managed_options_refuse_what_only_a_standalone_launch_takes() {
         assert_eq!(
-            check("omp", &["--trusted-extension", "./mine.mjs"]),
+            check_arguments("omp", &["--trusted-extension", "./mine.mjs"]),
             Err(
                 "--trusted-extension is for a standalone launch. A managed Oh My Pi run requires \
                  its session extension. Run omp directly with this option."
                     .into()
             )
         );
-        assert_eq!(check("omp", &["--extension", "./mine.mjs"]), Ok(()));
+        assert_eq!(
+            check_arguments("omp", &["--extension", "./mine.mjs"]),
+            Ok(())
+        );
     }
 
     /// SEC-23: the notes show the fixed values and the configuration keys that the rule names,

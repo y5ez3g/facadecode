@@ -354,25 +354,31 @@ mod tests {
 
     use super::super::tests::{TITLE, agy_command, title_hook};
     use super::*;
-    use crate::arguments::{choice_args, chosen, refused};
-    use crate::checks::{
-        MINE, OwnServer, a_child_has_no_run_token, adds_to_environment, describes,
-        hooks_name_the_registered_cli, noted_values, servers, yolo_adds,
+    use crate::test_support::{
+        LaunchPolicy, MINE, OwnServer, PERSON, RUN_TOKEN, SESSION, Server, YOLO_FOLDER,
+        a_child_has_no_run_token, adds_to_environment, after, built_in, by_system, choice_args,
+        chosen, describes, entry, entry_problems, facade_server, given_file, given_tools,
+        home_environment, hooks_name_the_registered_cli, in_run, json_of, launch, launch_in,
+        launcher_text, noted_values, passed_settings, problem_at, refused, report, reporting,
+        reports_its_session, resume, scratch, servers, start, test_server, words, write, yolo_adds,
     };
-    use crate::composed::{LaunchPolicy, Server, facade_server, resume, start};
-    use crate::entries::{at, entry, problems};
-    use crate::launcher::launcher_text;
-    use crate::launches::{
-        PERSON, RUN_TOKEN, YOLO_FOLDER, after, by_system, cli, home_environment, in_run, launch,
-        launch_in, passed_settings, report, scratch, test_server, words, write,
-    };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
     fn a_start_is_given_the_tools() {
         let tools = given_tools("agy");
         assert!(tools.given(), "{tools:?}");
+    }
+
+    /// START-16. The title command in `settings.json` calls `facade hook title` with the session
+    /// file.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("agy", |launch| {
+            given_file(launch, "--settings", "settings.json").is_some_and(|text| {
+                json_of(text)["title"]["command"] == reporting("agy", "title", &[SESSION], &[])
+            })
+        });
     }
 
     /// The plugin's manifest names Facade Framework and the version that wrote it, never in the
@@ -400,7 +406,7 @@ mod tests {
     #[test]
     fn an_isolated_plugin_uses_its_own_root_without_touching_user_arguments() {
         let cli = crate::catalog().get("agy").unwrap().unwrap();
-        let workspace = facade_base::test_folder::TestFolder::new("rules-agy-private-plugin");
+        let workspace = facade_base::test_support::TestFolder::new("rules-agy-private-plugin");
         let cwd = workspace.join("workspace with spaces");
         std::fs::create_dir_all(&cwd).unwrap();
         let run = Path::new("private run");
@@ -629,8 +635,8 @@ mod tests {
                 .is_ok()
         );
         assert_eq!(
-            problems("agy", r#"{"args": ["--version"]}"#),
-            [at(
+            entry_problems("agy", r#"{"args": ["--version"]}"#),
+            [problem_at(
                 28,
                 "clis.agy.args[0] uses --version, which exits before a managed session can start"
             )]
@@ -779,7 +785,7 @@ mod tests {
             1
         );
 
-        let rule = cli("agy");
+        let rule = built_in("agy");
         let report = report();
         let server = test_server(&cwd, report.folder());
         let environment = BTreeMap::new();
@@ -960,7 +966,7 @@ mod tests {
 
     #[test]
     fn a_hook_gives_the_run_its_instructions() {
-        assert!(instructs_by_hook(cli("agy")));
+        assert!(instructs_by_hook(built_in("agy")));
     }
 
     /// Antigravity's merged settings, which may hold the person's keys, reach it in a file of the
@@ -1055,7 +1061,7 @@ mod tests {
     #[test]
     fn a_start_without_the_tools_still_reports_its_session() {
         let agy = start(
-            cli("agy"),
+            built_in("agy"),
             &words(&["x"]),
             Some(&report()),
             None,
@@ -1080,7 +1086,7 @@ mod tests {
     #[test]
     fn yolo_s_run_settings_join_the_person_s_own() {
         let folder = Path::new(YOLO_FOLDER);
-        let home = facade_base::test_folder::TestFolder::new("rules-yolosettings");
+        let home = facade_base::test_support::TestFolder::new("rules-yolosettings");
         let saved = home.join(".gemini/antigravity-cli");
         std::fs::create_dir_all(&saved).unwrap();
         std::fs::write(
@@ -1089,7 +1095,7 @@ mod tests {
         )
         .unwrap();
         let agy = start(
-            cli("agy"),
+            built_in("agy"),
             &[],
             Some(&report()),
             None,

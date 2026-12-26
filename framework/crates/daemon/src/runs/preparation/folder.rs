@@ -226,7 +226,7 @@ mod tests {
     /// A project entry refused as the run started shows in its launch notes, with why.
     #[test]
     fn a_refused_entry_shows_in_the_launch_notes() {
-        let run = crate::test_folder::TestFolder::new("run-entry-refused");
+        let run = facade_base::test_support::TestFolder::new("run-entry-refused");
         std::fs::write(run.join(LAUNCH_NOTES), r#"["Uses the facade server."]"#).unwrap();
         assert_eq!(launch_notes(&run), ["Uses the facade server."]);
         note_entry_refused(
@@ -246,7 +246,7 @@ mod tests {
     /// The run folders of agents without records go. Those of agents with records stay.
     #[test]
     fn a_run_without_a_record_loses_its_private_folder() {
-        let runs = crate::test_folder::TestFolder::new("runs-noted");
+        let runs = facade_base::test_support::TestFolder::new("runs-noted");
         let (gone, kept) = (RunFiles::new(&runs, "a1"), RunFiles::new(&runs, "a2"));
         gone.create().unwrap();
         kept.create().unwrap();
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_run_s_folder_is_new_and_private_and_only_one_counts() {
-        let runs = crate::test_folder::TestFolder::new("runs");
+        let runs = facade_base::test_support::TestFolder::new("runs");
         let (mut first, mut second) = (RunFiles::new(&runs, "a1"), RunFiles::new(&runs, "a1"));
         assert_ne!(
             first.folder, second.folder,

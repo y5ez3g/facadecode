@@ -1,16 +1,19 @@
-//! MSG-29, MSG-33, MSG-34. The input box learned from the message symbol, on recorded and composed
-//! screens. The recordings are contiguous excerpts of complete frames; their names give the
-//! program, version, terminal size and output record numbers. Temporary paths and usage figures
-//! have been replaced.
+//! MSG-34, MSG-60, MSG-61. Tests how the kernel learns and reads input boxes. The recordings also
+//! show whether the readers' shared limits work across CLIs.
 
-mod recorded;
-
+use facade_drivers::test_support::recorded;
+use facade_drivers::test_support::recorded::view_of;
+use facade_kernel::catalog::Cli;
 use facade_kernel::input_box::{
-    Content, Landing, Shape, Site, new_symbol, plain_landing, restored, visible,
+    Landing, MESSAGE_RUN_LENGTH, Shape, new_symbol, plain_landing, visible,
 };
-use facade_kernel::reading::Frame;
+use facade_kernel::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
 use facade_screen::Screen;
+use regex::bytes::Regex;
 use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 
 const SYMBOL: &str = "📨";
 
@@ -184,727 +187,537 @@ fn msg_34_recorded_boxes_across_wraps_folds_and_scrolling() {
     }
 }
 
-const RULE: &str = "────────────────────────────────────────";
+/// What the person typed into the drafts the recordings name.
+const TYPED: [(&str, &str); 6] = [
+    ("draft-short", "hello from facade"),
+    (
+        "draft-chinese",
+        "这是一段测试输入框读法的中文草稿，只打字不发送，录完就删掉谢谢。",
+    ),
+    (
+        "unsent-draft",
+        "draft 草稿: this unsent text stays in the input box and must never read as empty; \
+         这一行故意写长，在 120 列的终端里会换到第二行。",
+    ),
+    (
+        "draft-wrapped",
+        "The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the lazy \
+         dog. The quick brown fox jumps over the lazy dog. The quick brown fox jumps over the \
+         lazy dog. The quick brown fox jumps over.",
+    ),
+    (
+        "draft-multiline",
+        "line one of the draft line two of the draft line three of the draft",
+    ),
+    ("draft", "hello draft"),
+];
 
-/// An input box between two rules.
-fn ruled(above: &[&str], input: &str, below: &[&str]) -> String {
-    let mut rows: Vec<String> = above.iter().map(|s| (*s).to_owned()).collect();
-    rows.push(RULE.to_owned());
-    rows.extend(input.split('\n').map(str::to_owned));
-    rows.push(RULE.to_owned());
-    rows.extend(below.iter().map(|s| (*s).to_owned()));
-    rows.join("\n")
+/// Screens of an empty input.
+const EMPTY: [&str; 5] = [
+    "started",
+    "empty-after-answer",
+    "answered",
+    "cleared",
+    "ready",
+];
+
+/// Drafts one row high, that a box is learned from.
+const ONE_ROW: [&str; 2] = ["draft-short", "draft-chinese"];
+
+fn kind(screen: &Value) -> &str {
+    screen["label"].as_str().unwrap().split('/').nth(1).unwrap()
 }
 
-#[test]
-fn msg_33_the_box_is_found_after_output_moves_it_down() {
-    let before = ruled(
-        &["Claude Code", ""],
-        "❯ ",
-        &["  ? for shortcuts", "", "", "", ""],
-    );
-    let first = ruled(
-        &["Claude Code", ""],
-        "❯ 📨",
-        &["  ? for shortcuts", "", "", "", ""],
-    );
-    let (_, _, shape) = learned(40, &before, &first);
-    assert_eq!(shape.left, "❯ ");
-    let later = ruled(
-        &["Claude Code", "", "⏺ one", "⏺ two", "⏺ three"],
-        "❯ ",
-        &["  ? for shortcuts"],
-    );
-    let view = screen(40, &later, "");
-    assert_eq!(shape.find(&view), Some(Site { first: 6, below: 7 }));
-    assert_eq!(
-        shape.content(&view, &Site { first: 6, below: 7 }),
-        Content::Empty
-    );
+fn typed_text(kind: &str) -> Option<&'static str> {
+    TYPED
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .map(|(_, text)| *text)
 }
 
-#[test]
-fn msg_33_a_box_on_the_last_row_has_a_blank_row_below_it() {
-    let before = "status · auto · ◔ 1%\n\n› \n";
-    let first = "status · auto · ◔ 1%\n\n› 📨\n";
-    let (now, spot, shape) = learned(40, before, first);
-    assert_eq!((shape.above.as_str(), shape.below.as_str()), ("", ""));
-    assert_eq!(shape.landing(&now, spot), Landing::Empty);
-    let later = screen(
-        40,
-        "⠋ Thinking (3s)\nstatus · auto · ◔ 2%\n\n› fix it\n",
-        "",
-    );
-    let site = shape.find(&later).expect("the box");
-    assert_eq!(site, Site { first: 3, below: 4 });
-    assert_eq!(shape.text(&later, &site), "fix it");
+/// The box learned from an empty input and a one-row draft of the terminal's, if any pair
+/// shows one.
+fn box_of(screens: &[&Value]) -> Option<Shape> {
+    let empty = screens
+        .iter()
+        .filter(|screen| EMPTY.contains(&kind(screen)) && screen["expect"] != "interaction");
+    empty.into_iter().find_map(|empty| {
+        screens
+            .iter()
+            .filter(|screen| ONE_ROW.contains(&kind(screen)))
+            .find_map(|draft| Shape::typed(&view_of(empty).into(), &view_of(draft).into()))
+    })
 }
 
-/// MSG-33. A box learned over a blank row ends at the nearest blank row under it: the footer
-/// under that row is not in the box, which reads empty, and a symbol landing in it is alone.
-#[test]
-fn msg_33_a_footer_under_the_blank_row_below_a_box_is_not_in_it() {
-    let before = format!("fakecli\n\n{RULE}\n› \n\n  test-model default · /work");
-    let first = format!("fakecli\n\n{RULE}\n› 📨\n\n  test-model default · /work");
-    let (now, spot, shape) = learned(40, &before, &first);
-    assert_eq!(shape.below, "");
-    assert_eq!(shape.find(&now), Some(Site { first: 3, below: 4 }));
-    assert_eq!(shape.landing(&now, spot), Landing::Empty);
-    let later = screen(40, &before, "");
-    let site = shape.find(&later).expect("the box");
-    assert_eq!(shape.content(&later, &site), Content::Empty);
+fn read(shape: &Shape, screen: &Value) -> Option<String> {
+    shape
+        .card_line(&view_of(screen).into())
+        .map(|(text, cut)| match cut {
+            true => format!("…{text}"),
+            false => text,
+        })
 }
 
-/// MSG-29, MSG-33. OpenCode draws the left border on every row of the box, including the top and
-/// bottom edges. Blank lines anywhere in the draft, even several at the end, belong to the same
-/// box.
+#[derive(Default)]
+struct Count {
+    right: usize,
+    wrong: usize,
+    none: usize,
+    drafts: usize,
+    drafts_read: usize,
+    empty: usize,
+    empty_read: usize,
+}
+
+/// MSG-60, MSG-61. No terminal learns a box that reads its one-row drafts other than as typed;
+/// those whose one-row drafts say `learns_box` learn one, which reads every draft as typed and every
+/// empty input as nothing. Where the box shows something other than what the person typed, such as
+/// a paste's placeholder, the screen's `shown` is that line, or null where it reads as nothing.
+///
+/// Qoder's box changes with a status and a hidden cursor, Pi's has no left text, and the other
+/// terminals' recordings hold no one-row draft or none with an empty input that shows the same
+/// screen. Grok's hint after a command, drawn in a color while the cursor shows past the left text,
+/// is read with the line. Kiro CLI draws its paste marker in a color with the cursor hidden, as a
+/// hint, so that line reads as nothing.
 #[test]
-fn msg_33_empty_lines_do_not_end_a_box_with_a_border_on_every_row() {
-    let draw = |text: &str| {
-        let above = ["  ┃  sent before", "", "  ┃"].map(str::to_owned);
-        let below = ["  ┃", "  ┃  Build", "  ╹▀▀▀▀"].map(str::to_owned);
-        let text = text.split('\n').map(|line| format!("  ┃  {line}"));
-        let rows: Vec<String> = above.into_iter().chain(text).chain(below).collect();
-        rows.join("\n")
-    };
-    let (_, _, shape) = learned(40, &draw(""), &draw("📨"));
-    let empty = at(40, &draw(""), (3, 5));
-    let site = Site { first: 3, below: 4 };
-    assert_eq!(shape.find(&empty), Some(site.clone()));
-    assert_eq!(shape.content(&empty, &site), Content::Empty);
-    for draft in [
-        "one",
-        "one\n\ntwo",
-        "one\n\n",
-        "\n\none",
-        "\n\n",
-        "one\n\ntwo\n\n\n",
-    ] {
-        let rows = draft.split('\n').count();
-        let last = draft.rsplit('\n').next().unwrap();
-        let view = at(40, &draw(draft), (2 + rows, 5 + last.len()));
-        let site = shape.find(&view).expect("the box");
-        assert_eq!((site.first, site.below), (3, 3 + rows), "{draft:?}");
-        assert_eq!(shape.text(&view, &site), draft.trim_end(), "{draft:?}");
-        assert_eq!(shape.content(&view, &site), Content::Text, "{draft:?}");
+fn msg_60_61_the_recorded_screens_read_as_typed_in_a_learned_box() {
+    let mut counts: BTreeMap<String, Count> = BTreeMap::new();
+    let (mut learned_groups, mut expected_groups) = (Vec::new(), Vec::new());
+    for (cli, folder) in recorded::cases() {
+        let files = recorded::json_files(&folder.join("input")).into_iter();
+        let platforms = files.filter(|path| path.to_str().unwrap().ends_with("-platforms.json"));
+        let screens: Vec<Value> = platforms
+            .flat_map(|path| recorded::entries(&path))
+            .collect();
+        if screens.is_empty() {
+            continue;
+        }
+        let mut groups: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        for screen in &screens {
+            let group = screen["label"].as_str().unwrap().split('/').next().unwrap();
+            groups.entry(group).or_default().push(screen);
+        }
+        let count = counts.entry(cli.clone()).or_default();
+        for (group, screens) in groups {
+            if screens.iter().any(|screen| screen["learns_box"] == true) {
+                expected_groups.push(group.to_owned());
+            }
+            let Some(shape) = box_of(&screens) else {
+                count.none += 1;
+                println!("BOX\t{cli}\t{group}\tnone");
+                continue;
+            };
+            learned_groups.push(group.to_owned());
+            let right = screens
+                .iter()
+                .filter(|screen| ONE_ROW.contains(&kind(screen)))
+                .all(|screen| read(&shape, screen).as_deref() == typed_text(kind(screen)));
+            if right {
+                count.right += 1;
+            } else {
+                count.wrong += 1;
+            }
+            println!(
+                "BOX\t{cli}\t{group}\t{}\tleft {:?}\tabove {:?}\tbelow {:?}",
+                if right { "right" } else { "wrong" },
+                shape.left,
+                shape.above.chars().take(30).collect::<String>(),
+                shape.below.chars().take(40).collect::<String>(),
+            );
+            for screen in screens {
+                let read = read(&shape, screen);
+                let shown = screen.get("shown").map(Value::as_str);
+                let mark = match shown.or(typed_text(kind(screen)).map(Some)) {
+                    Some(text) => {
+                        count.drafts += 1;
+                        let same = read.as_deref() == text;
+                        count.drafts_read += usize::from(same);
+                        if same { "as typed" } else { "OTHER" }
+                    }
+                    None if EMPTY.contains(&kind(screen)) && screen["expect"] != "interaction" => {
+                        count.empty += 1;
+                        count.empty_read += usize::from(read.is_some());
+                        if read.is_some() {
+                            "EMPTY READ"
+                        } else {
+                            "empty"
+                        }
+                    }
+                    None => "",
+                };
+                println!("CARD\t{cli}\t{group}\t{}\t{mark}\t{read:?}", kind(screen));
+            }
+        }
     }
-}
-
-#[test]
-fn msg_33_a_ticking_timer_and_a_narrower_window_keep_the_box() {
-    let wide = "═".repeat(60);
-    let before = format!("── ⠋ Working 3s {wide}\n\n{wide}\nmodel · high");
-    let first = format!("── ⠋ Working 3s {wide}\n📨\n{wide}\nmodel · high");
-    let (_, _, shape) = learned(80, &before, &first);
-    assert_eq!(shape.left, "");
-    let half = "═".repeat(30);
-    let ticked = screen(
-        80,
-        &format!("── ⠙ Working 4s {half}\nfix it\n{half}\nmodel · high"),
-        "",
-    );
-    assert_eq!(shape.find(&ticked), Some(Site { first: 1, below: 2 }));
-    let narrow = "═".repeat(12);
-    let lost = screen(
-        80,
-        &format!("── ⠙ Working 4s {narrow}\nfix it\n{narrow}\nmodel · high"),
-        "",
-    );
-    assert_eq!(
-        shape.find(&lost),
-        None,
-        "a third of the edge rows is too little"
-    );
-}
-
-#[test]
-fn msg_29_a_draft_of_several_lines_makes_the_box_taller() {
-    let before = ruled(&["Claude Code"], "❯ ", &["  ? for shortcuts"]);
-    let first = ruled(&["Claude Code"], "❯ 📨", &["  ? for shortcuts"]);
-    let (_, _, shape) = learned(40, &before, &first);
-    let draft = ruled(
-        &["Claude Code"],
-        "❯ first line\n  second line\n\n  fourth",
-        &["  ? for shortcuts"],
-    );
-    let view = at(40, &draft, (5, 8));
-    let site = shape.find(&view).expect("the taller box");
-    assert_eq!(site, Site { first: 2, below: 6 });
-    assert_eq!(
-        shape.text(&view, &site),
-        "first line\nsecond line\n\nfourth"
-    );
-    assert_eq!(shape.content(&view, &site), Content::Text);
-}
-
-#[test]
-fn msg_29_the_cursor_tells_a_hint_from_text() {
-    let before = ruled(&["Claude Code"], "❯ ", &["  ? for shortcuts"]);
-    let first = ruled(&["Claude Code"], "❯ 📨", &["  ? for shortcuts"]);
-    let (_, _, shape) = learned(40, &before, &first);
-    let hint = ruled(
-        &["Claude Code"],
-        "❯ Try \"fix lint errors\"",
-        &["  ? for shortcuts"],
-    );
-    let site = Site { first: 2, below: 3 };
-    assert_eq!(
-        shape.content(&at(40, &hint, (2, 2)), &site),
-        Content::MaybeHint
-    );
-    assert_eq!(shape.content(&at(40, &hint, (2, 7)), &site), Content::Text);
-    assert_eq!(
-        shape.content(&screen(40, &hint, ""), &site),
-        Content::MaybeHint,
-        "no cursor"
-    );
-    let empty = ruled(&["Claude Code"], "❯ ", &["  ? for shortcuts"]);
-    assert_eq!(
-        shape.content(&at(40, &empty, (2, 2)), &site),
-        Content::Empty
-    );
-    let space = ruled(&["Claude Code"], "❯  ", &["  ? for shortcuts"]);
-    assert_eq!(
-        shape.content(&at(40, &space, (2, 3)), &site),
-        Content::Text,
-        "a space typed"
-    );
-}
-
-#[test]
-fn msg_29_with_the_cursor_hidden_a_box_shows_only_whether_it_holds_text() {
-    let block = "\x1b[7m \x1b[27m";
-    let before = format!("{RULE}\n > {block}\n{RULE}\n model");
-    let first = format!("{RULE}\n > 📨{block}\n{RULE}\n model");
-    let old = screen(40, &before, "");
-    let now = screen(40, &first, "");
-    let spot = new_symbol(&old, &now, SYMBOL).expect("the symbol");
-    let shape = Shape::learn(&now, spot.0, spot.1);
-    assert_eq!(shape.left, " > ");
-    let site = Site { first: 1, below: 2 };
-    let text = screen(40, &format!("{RULE}\n > fix it{block}\n{RULE}\n model"), "");
-    assert_eq!(shape.content(&text, &site), Content::MaybeHint);
-    assert_eq!(shape.content(&old, &site), Content::Empty);
-    let spaces = screen(40, &format!("{RULE}\n >    {block}\n{RULE}\n model"), "");
-    assert_eq!(
-        shape.content(&spaces, &site),
-        Content::Empty,
-        "spaces typed do not show"
-    );
-}
-
-#[test]
-fn msg_33_the_right_edge_and_the_left_border_are_not_text() {
-    let top = format!("  ╭{RULE}╮");
-    let bottom = format!("  ╰{RULE}╯");
-    let row = |text: &str| format!("  │ {text:<39}│");
-    let before = [top.clone(), row("❯ "), bottom.clone()].join("\n");
-    let first = [top.clone(), row("❯ 📨"), bottom.clone()].join("\n");
-    let (_, _, shape) = learned(50, &before, &first);
-    assert_eq!(shape.left, "  │ ❯ ");
-    let empty = screen(50, &before, "");
-    let site = shape.find(&empty).expect("the box");
-    assert_eq!(shape.content(&empty, &site), Content::Empty);
-    assert_eq!(
-        shape.content(&at(50, &before, (1, 6)), &site),
-        Content::Empty,
-        "the cursor right after the left text"
-    );
-    let two = [top, row("❯ one"), row("  two"), bottom].join("\n");
-    let view = screen(50, &two, "");
-    let site = shape.find(&view).expect("the taller box");
-    assert_eq!(shape.text(&view, &site), "one\ntwo");
-}
-
-#[test]
-fn msg_33_a_symbol_is_taken_back_once_its_row_shows_again_what_it_showed() {
-    let draft = ruled(&["Claude Code"], "❯ fix", &["  ? for shortcuts"]);
-    let shown = ruled(&["Claude Code"], "❯ fix📨", &["  ? for shortcuts"]);
-    let before = screen(40, &draft, "");
-    let now = screen(40, &shown, "");
-    let (row, _) = new_symbol(&before, &now, SYMBOL).expect("the symbol");
-    assert!(
-        !restored(&before, &now, row, SYMBOL),
-        "the symbol still shows"
-    );
-    assert!(restored(&before, &screen(40, &draft, ""), row, SYMBOL));
-    let erased = ruled(&["Claude Code"], "❯ fi", &["  ? for shortcuts"]);
-    assert!(
-        !restored(&before, &screen(40, &erased, ""), row, SYMBOL),
-        "a character of the draft went with it"
-    );
-}
-
-#[test]
-fn msg_33_a_symbol_lands_in_a_known_empty_box_right_after_its_left_text() {
-    let before = ruled(&["Claude Code"], "❯ ", &["  ? for shortcuts"]);
-    let first = ruled(&["Claude Code"], "❯ 📨", &["  ? for shortcuts"]);
-    let (now, spot, shape) = learned(40, &before, &first);
-    assert_eq!(shape.landing(&now, spot), Landing::Empty);
-    for draft in ["❯ fix the bug📨", "❯ 📨fix the bug"] {
-        let view = screen(
-            40,
-            &ruled(&["Claude Code"], draft, &["  ? for shortcuts"]),
-            "",
+    for (cli, count) in &counts {
+        println!(
+            "SUM\t{cli}\tboxes right {} wrong {} none {}\tdrafts as typed {}/{}\tempty read {}/{}",
+            count.right,
+            count.wrong,
+            count.none,
+            count.drafts_read,
+            count.drafts,
+            count.empty_read,
+            count.empty
         );
-        let old = screen(
-            40,
-            &ruled(
-                &["Claude Code"],
-                &draft.replace(SYMBOL, ""),
-                &["  ? for shortcuts"],
-            ),
-            "",
+    }
+    let wrong: Vec<&str> = counts
+        .iter()
+        .filter(|(_, count)| count.wrong > 0)
+        .map(|(cli, _)| cli.as_str())
+        .collect();
+    assert!(wrong.is_empty(), "boxes learned wrong: {wrong:?}");
+    assert!(!learned_groups.is_empty());
+    assert_eq!(learned_groups, expected_groups);
+    for (cli, count) in counts {
+        assert_eq!(
+            count.drafts_read, count.drafts,
+            "{cli}: drafts read otherwise"
         );
-        let spot = new_symbol(&old, &view, SYMBOL).expect(draft);
-        assert_eq!(shape.landing(&view, spot), Landing::Text, "{draft}");
+        assert_eq!(count.empty_read, 0, "{cli}: empty inputs read as text");
     }
-    // The symbol is the message's first character: a start prompt's can be a letter, which is
-    // not text in the box, while letters after it are.
-    let old = screen(40, &before, "");
-    let lettered = screen(
-        40,
-        &ruled(&["Claude Code"], "❯ f", &["  ? for shortcuts"]),
-        "",
+}
+
+/// `cases/terminals.json`: what a CLI's raw recordings, its `.log` and `.vt` files, do not say
+/// themselves.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Terminals {
+    /// Text that only the CLI's start page shows, where that page has its input higher on the screen
+    /// than the limit. A first box may stand there.
+    start_page: Option<String>,
+    /// The terminal of each raw recording, by its path in `cases`.
+    recordings: BTreeMap<String, Terminal>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Terminal {
+    cols: u16,
+    rows: u16,
+    /// Whether the CLI ran on Windows, where its rule may read some widths otherwise.
+    #[serde(default)]
+    windows: bool,
+}
+
+/// What is measured, and which recorded screens come closest to its limit.
+///
+/// Between two recorded screens of one terminal, the rows beside an empty input are least alike in
+/// Antigravity CLI, 66 percent, where `MATCH_PERCENT` asks for 50: 16 to spare. This is not measured
+/// here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Measure {
+    /// The row below an empty input, counting rows up from the last with text. It is the fifth in
+    /// Codex, in a narrow window where its footer wraps, and in Devin: 1 to spare. OpenCode's start
+    /// page has its box higher, where a message goes in as into a first box, which may stand
+    /// anywhere. In most CLIs the input and what is under it take four rows, so the upper two can
+    /// show the end of an answer.
+    BoxRow,
+    /// The row a dialog's hint shows in, counting rows with text from the lowest. OpenCode draws one
+    /// in the sixth: none to spare.
+    HintRow,
+    /// Characters in a row that the input shares with a message that went. The hints of Codex and
+    /// Kiro CLI share 2 with one: 5 to spare. A hint can share more with another message.
+    RunLeft,
+}
+
+impl Measure {
+    const ALL: [Measure; 3] = [Measure::BoxRow, Measure::HintRow, Measure::RunLeft];
+
+    /// The most that the readers take.
+    fn limit(self) -> usize {
+        match self {
+            Measure::BoxRow | Measure::HintRow => BOTTOM_ROWS,
+            Measure::RunLeft => MESSAGE_RUN_LENGTH - 1,
+        }
+    }
+}
+
+/// The largest of each measure for one CLI, with where it shows, and what is over its limit.
+#[derive(Default)]
+struct Measured {
+    start_page: Option<String>,
+    start_page_shown: bool,
+    largest: BTreeMap<Measure, (usize, String)>,
+    over: Vec<String>,
+}
+
+impl Measured {
+    fn take(&mut self, measure: Measure, value: usize, place: &str, limited: bool) {
+        if limited && value > measure.limit() {
+            let limit = measure.limit();
+            self.over
+                .push(format!("{place}: {measure:?} {value}, over {limit}"));
+        }
+        let largest = self.largest.entry(measure).or_default();
+        if largest.1.is_empty() || value > largest.0 {
+            *largest = (value, place.to_owned());
+        }
+    }
+
+    /// Measures a frame's hints, where it is a dialog. `asks` says that the recording is of a
+    /// dialog; any other frame counts as one where it reads as a wait.
+    fn frame(&mut self, cli: &Cli, frame: &Frame, asks: bool, place: &str) {
+        let dialogs = &cli.profile().reading.dialogs;
+        let texts: Vec<&str> = with_text(frame).map(|row| frame.line(row).trim()).collect();
+        // List controls count anywhere on the screen.
+        let listed = texts.iter().any(|text| dialogs.lists.is_match(text));
+        let hint = texts
+            .iter()
+            .position(|text| dialogs.controls.is_match(text) || dialogs.notices.is_match(text));
+        if let Some(under) = hint
+            && !listed
+            && (asks || read_wait(cli, frame).is_some())
+        {
+            self.take(Measure::HintRow, under + 1, place, true);
+        }
+    }
+
+    /// Measures how high the row below an input on `row` stands.
+    fn box_row(&mut self, frame: &Frame, row: usize, place: &str) {
+        let last = with_text(frame).next().unwrap_or(0);
+        let start_page = (self.start_page.as_deref())
+            .is_some_and(|text| with_text(frame).any(|row| frame.line(row).contains(text)));
+        self.start_page_shown |= start_page;
+        let below = (last + 1).saturating_sub(row + 1);
+        self.take(Measure::BoxRow, below, place, !start_page);
+    }
+}
+
+/// The rows with text, the lowest first.
+fn with_text(frame: &Frame) -> impl Iterator<Item = usize> {
+    (0..frame.rows.len())
+        .rev()
+        .filter(|&row| !frame.line(row).trim().is_empty())
+}
+
+/// The most characters in a row that two texts share, whitespace left out.
+fn shared_run(a: &str, b: &str) -> usize {
+    let [a, b] = [a, b].map(|text| visible(text).collect::<Vec<_>>());
+    let mut longest = 0;
+    let mut above = vec![0; b.len() + 1];
+    for x in &a {
+        let mut runs = vec![0; b.len() + 1];
+        for (at, y) in b.iter().enumerate() {
+            if x == y {
+                runs[at + 1] = above[at] + 1;
+                longest = longest.max(runs[at + 1]);
+            }
+        }
+        above = runs;
+    }
+    longest
+}
+
+/// The screens and terminal output of the JSON recording at `path`.
+fn measure_screens(measured: &mut Measured, cli: &Cli, name: &str, path: &Path) {
+    for (entry, view) in recorded::replay(path) {
+        let label = entry["label"].as_str().unwrap_or("");
+        let place = format!("{name} {label}");
+        let expect = entry["expect"].as_str().unwrap_or("");
+        let asks =
+            entry["hold"] == true || recorded::waits(&entry) || expect.starts_with("blocked:");
+        let frame = Frame::from(view);
+        measured.frame(cli, &frame, asks, &place);
+        let kind = label.split('/').nth(1).unwrap_or("");
+        let empty = expect == "usable" || !asks && EMPTY.contains(&kind);
+        if empty && entry["cursor"]["y"].is_u64() {
+            measured.box_row(&frame, frame.cursor.1, &place);
+        }
+    }
+}
+
+/// What a terminal recording holds, in order.
+enum Record<'a> {
+    Output(&'a [u8]),
+    Resize(u16, u16),
+    SyncEnd,
+}
+
+/// The records of a daemon screen log, or a terminal's output cut before each escape. A record
+/// ends where the next one starts, as some recordings had names replaced after their lengths were
+/// written.
+fn records(data: &[u8]) -> Vec<Record<'_>> {
+    const HEADER: &[u8] = b"facade screen log";
+    if !data.starts_with(HEADER) {
+        let mut cuts: Vec<usize> = (1..data.len()).filter(|&at| data[at] == 0x1b).collect();
+        cuts.insert(0, 0);
+        cuts.push(data.len());
+        let output = |cut: &[usize]| Record::Output(&data[cut[0]..cut[1]]);
+        return cuts.windows(2).map(output).collect();
+    }
+    let head = Regex::new(r"(?-u)\n(?:output \d+|resize (\d+) (\d+)|sync_end)(?:\n|$)").unwrap();
+    let number = |bytes: &[u8]| std::str::from_utf8(bytes).unwrap().parse().unwrap();
+    let mut records = Vec::new();
+    let mut at = HEADER.len();
+    while let Some(found) = head.captures_at(data, at) {
+        let whole = found.get(0).unwrap();
+        if whole.as_bytes().starts_with(b"\noutput") {
+            let next = head.find_at(data, whole.end());
+            at = next.map_or(data.len(), |next| next.start());
+            records.push(Record::Output(&data[whole.end()..at]));
+            continue;
+        }
+        records.push(match (found.get(1), found.get(2)) {
+            (Some(cols), Some(rows)) => {
+                Record::Resize(number(cols.as_bytes()), number(rows.as_bytes()))
+            }
+            _ => Record::SyncEnd,
+        });
+        // The line feed that ends this record starts the next one's head.
+        at = whole.end() - 1;
+    }
+    records
+}
+
+/// Replays terminal output, and measures each frame that shows other text than those before it.
+fn measure_output(
+    measured: &mut Measured,
+    cli: &Cli,
+    name: &str,
+    terminal: &Terminal,
+    data: &[u8],
+) {
+    let (cols, rows) = (terminal.cols, terminal.rows);
+    let to_row = Regex::new(r"(?-u)\x1b\[(\d+)(?:;\d+)?H").unwrap();
+    let lowest = to_row.captures_iter(data).map(|to| {
+        let row = std::str::from_utf8(to.get(1).unwrap().as_bytes()).unwrap();
+        row.parse::<u16>().unwrap()
+    });
+    assert!(
+        lowest.max().unwrap_or(0) <= rows,
+        "{name} is from a terminal of more than {rows} rows"
     );
-    let spot = new_symbol(&old, &lettered, "f").expect("the letter");
-    assert_eq!(
-        shape.landing(&lettered, spot),
-        Landing::Empty,
-        "a letter alone"
-    );
-    let old = screen(
-        40,
-        &ruled(&["Claude Code"], "❯ bug", &["  ? for shortcuts"]),
-        "",
-    );
-    let drafted = screen(
-        40,
-        &ruled(&["Claude Code"], "❯ fbug", &["  ? for shortcuts"]),
-        "",
-    );
-    let spot = new_symbol(&old, &drafted, "f").expect("the letter before a draft");
-    assert_eq!(
-        shape.landing(&drafted, spot),
-        Landing::Text,
-        "a letter before a draft"
-    );
-    let lower = ruled(&["Claude Code"], "❯ 📨\n  step 2", &["  ? for shortcuts"]);
-    let view = screen(40, &lower, "");
-    let old = screen(40, &lower.replace(SYMBOL, ""), "");
-    let spot = new_symbol(&old, &view, SYMBOL).expect("the symbol");
-    assert_eq!(
-        shape.landing(&view, spot),
-        Landing::Text,
-        "a digit on another row of the box"
-    );
-    // Marks or spaces before the symbol are a draft, as at a slash that opened a list of
-    // commands, or spaces a hidden cursor does not show.
-    for draft in ["❯ /📨", "❯    📨"] {
-        let view = screen(
-            40,
-            &ruled(&["Claude Code"], draft, &["  ? for shortcuts"]),
-            "",
+    let mut screen = Screen::new(cols, rows, 0);
+    screen.set_narrow_selector(terminal.windows && narrow_selector(cli));
+    let mut seen = HashSet::new();
+    let mut before: Option<Frame> = None;
+    let mut stored: Option<Shape> = None;
+    // A symbol can be new only in a frame that output wrote one for.
+    let mut written = false;
+    for (at, record) in records(data).into_iter().enumerate() {
+        match record {
+            Record::Output(bytes) => {
+                written |= bytes
+                    .windows(SYMBOL.len())
+                    .any(|at| at == SYMBOL.as_bytes());
+                screen.feed(bytes);
+            }
+            Record::Resize(cols, rows) => screen.resize(cols, rows),
+            Record::SyncEnd => drop(screen.end_synchronized_update()),
+        }
+        if !screen.output_frame_complete() {
+            continue;
+        }
+        let frame = Frame::from(screen.view());
+        let place = format!("{name} record {at}");
+        if seen.insert(frame.lines().to_vec()) {
+            measured.frame(cli, &frame, false, &place);
+        }
+        let symbol = before.as_ref().filter(|_| written).and_then(|before| {
+            let spot = new_symbol(before, &frame, SYMBOL)?;
+            let shown = stored.as_ref().filter(|shape| shape.find(&frame).is_some());
+            let landing = match shown {
+                Some(shape) => shape.landing(&frame, spot),
+                None => plain_landing(before, &frame, spot, stored.is_some()),
+            };
+            (landing == Landing::Empty).then_some(spot)
+        });
+        if let Some((row, cell)) = symbol {
+            measured.box_row(&frame, row, &place);
+            stored = Some(Shape::learn(&frame, row, cell));
+        }
+        before = Some(frame);
+        written = false;
+    }
+}
+
+/// The boxes of `input_box.json`: where each stands, and what it shows of its message after
+/// that went.
+fn measure_boxes(measured: &mut Measured, examples: Vec<Value>) {
+    for example in examples {
+        let recording = example["recording"].as_str().unwrap();
+        let place = format!("input_box.json {recording}");
+        let (before, _) = recording.split_once('×').expect("the size");
+        let digits = before.rfind(|c: char| !c.is_ascii_digit());
+        let cols = before[digits.map_or(0, |at| at + 1)..].parse().unwrap();
+        let frame = |text: &Value| {
+            let text = text.as_str()?;
+            let mut screen = Screen::new(cols, text.split('\n').count() as u16, 0);
+            screen.feed(text.replace('\n', "\r\n").as_bytes());
+            Some(Frame::from(screen.view()))
+        };
+        let first = frame(&example["first"]).unwrap();
+        let (row, cell) = new_symbol(&frame(&example["before"]).unwrap(), &first, SYMBOL).unwrap();
+        measured.box_row(&first, row, &place);
+        if let Some(after) = frame(&example["after"]) {
+            let shape = Shape::learn(&first, row, cell);
+            let site = shape.find(&after).expect("the box after the message went");
+            let left = shared_run(
+                &shape.text(&after, &site),
+                example["text"].as_str().unwrap(),
+            );
+            measured.take(Measure::RunLeft, left, &place, true);
+        }
+    }
+}
+
+/// MSG-33, MSG-35, MSG-59. What the readers' limits (`reading` in the kernel) must cover, measured
+/// on every recording in `tests/cases/<cli>/`: each distance and length is within its limit, so a
+/// CLI that needs more fails on its own recordings. Run with `--nocapture`, the test prints the
+/// largest of each per CLI and where it shows.
+#[test]
+fn every_recording_stays_within_the_readers_limits() {
+    let mut over = Vec::new();
+    let mut found = HashSet::new();
+    for (name, folder) in recorded::cases() {
+        let cli = facade_drivers::catalog().get(&name).unwrap().unwrap();
+        let file = folder.join("terminals.json");
+        let mut terminals = match file.is_file() {
+            true => serde_json::from_value(recorded::read_json(&file))
+                .unwrap_or_else(|err| panic!("{}: {err}", file.display())),
+            false => Terminals::default(),
+        };
+        let mut measured = Measured {
+            start_page: terminals.start_page.take(),
+            ..Measured::default()
+        };
+        for kind in ["agent", "dialogs", "input", "state"] {
+            for path in recorded::files(&folder.join(kind)) {
+                let file = path.file_name().unwrap().to_str().unwrap();
+                match path.extension().and_then(|extension| extension.to_str()) {
+                    Some("json") => measure_screens(&mut measured, cli, file, &path),
+                    Some("log" | "vt") => {
+                        let at = format!("{kind}/{file}");
+                        let terminal = terminals.recordings.remove(&at).unwrap_or_else(|| {
+                            panic!("{name}: give the terminal of {at} in cases/terminals.json")
+                        });
+                        let data = std::fs::read(&path).unwrap();
+                        measure_output(&mut measured, cli, file, &terminal, &data);
+                    }
+                    // The text of a message that a recording beside it shows.
+                    Some("txt") => {}
+                    _ => panic!("{}: no kind of recording", path.display()),
+                }
+            }
+        }
+        let gone: Vec<_> = terminals.recordings.keys().collect();
+        assert!(gone.is_empty(), "{name}: terminals.json names {gone:?}");
+        assert_eq!(
+            measured.start_page.is_some(),
+            measured.start_page_shown,
+            "{name}: no recording shows the start page"
         );
-        let old = screen(
-            40,
-            &ruled(
-                &["Claude Code"],
-                &draft.replace(SYMBOL, ""),
-                &["  ? for shortcuts"],
-            ),
-            "",
-        );
-        let spot = new_symbol(&old, &view, SYMBOL).expect(draft);
-        assert_eq!(shape.landing(&view, spot), Landing::Text, "{draft}");
+        let boxes = folder.join("input_box.json");
+        if boxes.is_file() {
+            measure_boxes(&mut measured, recorded::entries(&boxes));
+        }
+        for (measure, (value, place)) in &measured.largest {
+            println!("{name}\t{measure:?}\t{value}\t{}\t{place}", measure.limit());
+            found.insert(*measure as usize);
+        }
+        over.extend(measured.over.iter().map(|line| format!("{name}: {line}")));
     }
-    let menu = ruled(
-        &["Claude Code"],
-        "❯ ",
-        &["  Search: 📨", "  1. Sonnet", "  2. Opus"],
-    );
-    let view = screen(40, &menu, "");
-    let old = screen(40, &menu.replace(SYMBOL, ""), "");
-    let spot = new_symbol(&old, &view, SYMBOL).expect("the symbol");
-    assert_eq!(shape.landing(&view, spot), Landing::Outside);
-}
-
-#[test]
-fn msg_33_a_symbol_with_no_box_to_compare_needs_a_bare_row_a_blank_before_it_and_steady_neighbors()
-{
-    // The cursor stood where the symbol went: on the row it shows on, unless output moved it.
-    let moved = |before: &str, after: &str, stored: bool, rows_down: usize| {
-        let now = screen(40, after, "");
-        let spot = new_symbol(&screen(40, before, ""), &now, SYMBOL).expect(after);
-        let column = now.rows[spot.0][spot.1].column;
-        let old = at(40, before, (spot.0 - rows_down, column));
-        plain_landing(&old, &now, spot, stored)
-    };
-    let case = |before: &str, after: &str, stored: bool| moved(before, after, stored, 0);
-    let empty = ruled(&["Claude Code"], "❯ ", &["  ? for shortcuts"]);
-    let shown = ruled(&["Claude Code"], "❯ 📨", &["  ? for shortcuts"]);
-    assert_eq!(case(&empty, &shown, true), Landing::Empty);
-    let draft = ruled(&["Claude Code"], "❯ fix the bug", &["  ? for shortcuts"]);
-    let after = ruled(&["Claude Code"], "❯ fix the bug📨", &["  ? for shortcuts"]);
-    assert_eq!(
-        case(&draft, &after, false),
-        Landing::Text,
-        "letters before it"
-    );
-    let ahead = ruled(&["Claude Code"], "❯ 📨fix the bug", &["  ? for shortcuts"]);
-    assert_eq!(
-        case(&draft, &ahead, false),
-        Landing::Text,
-        "letters after it"
-    );
-    // Marks alone can be a draft, such as a slash that opened a list of commands: a box's left
-    // part ends in a blank or at the row's start.
-    let slash = ruled(&["Claude Code"], "❯ /", &["  ? for shortcuts"]);
-    let after_slash = ruled(&["Claude Code"], "❯ /📨", &["  ? for shortcuts"]);
-    assert_eq!(
-        case(&slash, &after_slash, false),
-        Landing::Text,
-        "a mark right before it"
-    );
-    let bare = format!("{RULE}\n\n{RULE}");
-    let bare_shown = format!("{RULE}\n📨\n{RULE}");
-    assert_eq!(
-        case(&bare, &bare_shown, false),
-        Landing::Empty,
-        "at the row's start"
-    );
-    // A menu's list changes as its search line takes a character.
-    let signs = "Select model\n  > \n  1. Sonnet\n  2. Opus\n  Esc to cancel";
-    let filtered = "Select model\n  > 📨\n  No matches\n\n  Esc to cancel";
-    assert_eq!(case(signs, filtered, false), Landing::Outside);
-    let deep = format!("{empty}\n1\n2\n3\n4\n5");
-    let deep_shown = format!("{shown}\n1\n2\n3\n4\n5");
-    assert_eq!(
-        case(&deep, &deep_shown, true),
-        Landing::Outside,
-        "far above the last text, where a stored box never stands"
-    );
-    assert_eq!(
-        case(&deep, &deep_shown, false),
-        Landing::Empty,
-        "a first box may stand there"
-    );
-    // Output printed above pushes the box down: the rows beside it move with it.
-    let pushed = ruled(
-        &["Claude Code", "Tools added", "  for this session"],
-        "❯ 📨",
-        &["  ? for shortcuts"],
-    );
-    assert_eq!(moved(&empty, &pushed, false, 2), Landing::Empty);
-    // Output that comes between the box and the row above it leaves nothing to compare.
-    let parted = format!("Claude Code\n{RULE}\nTools added\n❯ 📨\n{RULE}\n  ? for shortcuts");
-    assert_eq!(moved(&empty, &parted, false, 1), Landing::Outside);
-}
-
-/// MSG-33. A wrapped hint can start with a faint row and continue on a plain row. When the symbol
-/// replaces both rows, the reader still recognizes the empty box. Two similar cases give different
-/// results. If a list disappears below a search field with no hint, the symbol is outside the box.
-/// If the symbol pushes the first word of a draft onto the next row, it is beside text.
-#[test]
-fn msg_33_a_hint_that_wraps_goes_from_all_its_rows() {
-    let landing = |before: &str, after: &str| {
-        let (row, left) = (before.split('\n').enumerate())
-            .find_map(|(row, line)| Some((row, line.split_once('‸')?.0)))
-            .expect("the cursor");
-        let before = at(24, &before.replace('‸', ""), (row, left.chars().count()));
-        let now = screen(24, after, "");
-        let spot = new_symbol(&before, &now, SYMBOL).expect(after);
-        plain_landing(&before, &now, spot, false)
-    };
-    let edge = "─".repeat(24);
-    let ruled = |rows: &str| format!("answer\n{edge}\n{rows}\n{edge}\n  model");
-    let shown = ruled("❯ 📨");
-    let kiro = |rows: &str| format!("status\n\n{rows}\n\n");
-    let hint = "\x1b[2mType a message\x1b[m\n  \x1b[2mor a path\x1b[m";
-    let plain = "Type a message\n  or a path";
-    let sides = |rows: &str| format!("╭{0}╮\n{rows}\n╰{0}╯", "─".repeat(22));
-    for (before, after) in [
-        (ruled(&format!("❯ ‸{hint}")), shown.clone()),
-        (
-            ruled(&format!("❯ ‸{}", hint.replace("[2m", "[36m"))),
-            shown.clone(),
-        ),
-        (ruled(&format!("❯ ‸{plain}")), shown.clone()),
-        (
-            ruled("❯ ‸\x1b[2mType a message\x1b[m\n  or a path"),
-            shown.clone(),
-        ),
-        (kiro(&format!("› ‸{hint}")), kiro("› 📨")),
-        (
-            kiro("› ‸\x1b[36mdescribe a task\x1b[m\n  \x1b[36m↵\x1b[m"),
-            kiro("› 📨"),
-        ),
-        (
-            sides(&format!(
-                "│ ❯ ‸{:<26}│\n│   {:<26}│",
-                "\x1b[2mType a message\x1b[m", "\x1b[2mor a path\x1b[m"
-            )),
-            sides(&format!("│ ❯ {:<18}│", "📨")),
-        ),
-        // The CLI's status is directly below the hint and drawn in the same style.
-        (
-            format!("{edge}\n❯ ‸{hint}\n  \x1b[2mmodel · /work\x1b[m"),
-            format!("{edge}\n❯ 📨\n  \x1b[2mmodel · /work\x1b[m"),
-        ),
-    ] {
-        assert_eq!(landing(&before, &after), Landing::Empty, "{before}");
-    }
-    for (before, after, wanted) in [
-        // A list disappears when the search field above it takes the symbol.
-        (
-            ruled("❯ ‸\n  \x1b[36malpha\x1b[m\n  beta"),
-            shown.clone(),
-            Landing::Outside,
-        ),
-        (
-            ruled(&format!("❯ ‸{hint}")),
-            ruled("❯ 📨\n  No results"),
-            Landing::Outside,
-        ),
-        // The cursor was at the start of a draft whose first word is too wide to stay beside the
-        // symbol.
-        (
-            ruled("❯ ‸https://example.com/1\n  https://example.com/2"),
-            ruled("❯ 📨\n  https://example.com/1\n  https://example.com/2"),
-            Landing::Text,
-        ),
-    ] {
-        assert_eq!(landing(&before, &after), wanted, "{before}");
-    }
-}
-
-/// MSG-33. Codex clears the moving dots around its empty box on the first keystroke. The rows
-/// above and below the symbol still match if only the dots disappear. Changing the words beside
-/// the dots must still affect the comparison.
-#[test]
-fn msg_33_dots_around_an_empty_box_can_go_when_the_symbol_shows() {
-    let landing = |before: &str, now: &str| {
-        let [before, now] =
-            [(before, 2), (now, 4)].map(|(text, column)| at(125, text, (1, column)));
-        let spot = new_symbol(&before, &now, SYMBOL).expect("the symbol shows");
-        plain_landing(&before, &now, spot, false)
-    };
-    // Codex 0.180.0, macOS 125×30, outputs 125 and 127.
-    let macos = "⠁   ⠈         ⠄          ⢀      ⠁                ⠐      ⡀⠐  ⠄             ⢀ ⠄  ⠈      ⠄⠈   ⠠        ⡀    ⡀ ⠂ ⡀    ⠁     ⠐   ⡀
-› Ask Codex to do anything   ⠈       ⠂  ⠁                             ⠄    ⠂         ⠐ ⠁   ⢀            ⠄       ⠂
-        ⠐                                             ⠄⠂                   ⠈   ⠄    ⠂
-  GPT-6.3 Astra max · /work";
-    let shown = "\n› 📨\n\n  GPT-6.3 Astra max · /work";
-    assert_eq!(landing(macos, shown), Landing::Empty);
-    // Codex 0.177.4, Windows 125×30, outputs 277 and 282.
-    let windows = "                                ⠁       ⠁               ⡀   ⠄           ⠄   ⠄  ⠈   ⠄   ⠈            ⡀      ⠂ ⡀           ⠁
-› Ask Codex to do anything                                   ⠈                      ⠁  ⠁⠈  ⢀    ⠁       ⠄
-      ⠠                             ⠠        ⢀ ⢀     ⡀                         ⠄    ⠂                              ⡀
-  GPT-6.3-Astra max · /work";
-    let shown = "\n› 📨\n\n  GPT-6.3-Astra max · /work";
-    assert_eq!(landing(windows, shown), Landing::Empty);
-    let words = landing("⠁\n› \n⠂ 12 skills", "\n› 📨\n⠐ No results");
-    assert_eq!(words, Landing::Outside);
-}
-
-#[test]
-fn msg_35_a_tall_message_is_cleared_only_once_the_box_shows_without_it() {
-    const MESSAGE: &str = "📨 Message m1\nline 2\nline 3\nline 4\nthe last line ends here";
-    let before = ruled(&["Claude Code"], "❯ ", &["  ? for shortcuts"]);
-    let first = ruled(&["Claude Code"], "❯ 📨", &["  ? for shortcuts"]);
-    let (_, _, shape) = learned(40, &before, &first);
-    // The symbol and the box's upper edge went out of sight: no box shows, nothing is cleared.
-    let tall = "  line 2\n  line 3\n  line 4\n  the last line ends here\n".to_owned()
-        + RULE
-        + "\n  ? for shortcuts";
-    assert!(!shape.cleared(&at(40, &tall, (3, 25)), MESSAGE, None));
-    let kept = ruled(
-        &["Claude Code"],
-        "❯ 📨 Message m1\n  the last line",
-        &["  ? for shortcuts"],
-    );
-    assert!(!shape.cleared(&at(40, &kept, (3, 15)), MESSAGE, None));
-    let sent = ruled(
-        &["❯ 📨 Message m1", "  the last line", ""],
-        "❯ ",
-        &["  ? for shortcuts"],
-    );
-    assert!(shape.cleared(&at(40, &sent, (4, 2)), MESSAGE, None));
-    let hint = ruled(
-        &["❯ 📨 Message m1", ""],
-        "❯ Try \"edit\"",
-        &["  ? for shortcuts"],
-    );
-    assert!(
-        shape.cleared(&at(40, &hint, (3, 2)), MESSAGE, None),
-        "a hint once the message went"
-    );
-    let other = ruled(&["❯ 📨 Message m1", ""], "❯ more", &["  ? for shortcuts"]);
-    assert!(
-        !shape.cleared(&at(40, &other, (3, 6)), MESSAGE, None),
-        "a person's text"
-    );
-}
-
-/// MSG-35. The original hint counts as clear. A different hint that shares eight consecutive
-/// visible characters with the message does not.
-#[test]
-fn msg_35_the_hint_the_box_showed_before_the_message_is_not_the_message() {
-    const MESSAGE: &str = "📨 Message m1\nIs your message ready?";
-    let qoder = |input: &str| format!("Qoder\n{RULE}\n * {input}\n{RULE}\n Model · ctx 0%");
-    let (hint, other) = (
-        "  Type your message or @path/to/file",
-        "  Queue your message",
-    );
-    let before = screen(40, &qoder(hint), "");
-    let (_, _, shape) = learned(40, &qoder(hint), &qoder("📨"));
-    let shown = shape.hint(&before);
-    let cleared = |input: &str, hint: Option<&str>| {
-        shape.cleared(&screen(40, &qoder(input), ""), MESSAGE, hint)
-    };
-    assert!(cleared(hint, shown.as_deref()));
-    assert!(
-        !cleared(hint, None),
-        "the hint shares a run with the message"
-    );
-    assert!(!cleared("📨 Message m1", shown.as_deref()));
-    assert!(!cleared("Is your message ready?", shown.as_deref()));
-    assert!(!cleared(other, shown.as_deref()), "another hint");
-    assert!(cleared("", shown.as_deref()));
-}
-
-#[test]
-fn msg_33_a_new_symbol_is_one_the_screen_did_not_show() {
-    let old_line = "❯ 📨 Message m1 from a1";
-    let before = ruled(&[old_line, "⏺ done"], "❯ ", &["  ? for shortcuts"]);
-    let first = ruled(&[old_line, "⏺ done"], "❯ 📨", &["  ? for shortcuts"]);
-    let old = screen(40, &before, "");
-    let now = screen(40, &first, "");
-    assert_eq!(new_symbol(&old, &now, SYMBOL), Some((3, 2)));
-    let scrolled = ruled(&["⏺ done", old_line], "❯ ", &["  ? for shortcuts"]);
-    assert_eq!(new_symbol(&old, &screen(40, &scrolled, ""), SYMBOL), None);
-    let cursor_at = |above: &[&str], draft: &str, below: &[&str], column: usize| {
-        at(40, &ruled(above, draft, below), (above.len() + 1, column))
-    };
-    // Moving an unchanged row up or down does not make its final symbol new. In the second case,
-    // the cursor stays just after the symbol in the person's draft.
-    for (before, now) in [
-        (
-            cursor_at(&["start", "📨", "done"], "❯ draft", &[], 7),
-            cursor_at(&["📨", "done", "more"], "❯ draft", &[], 7),
-        ),
-        (
-            cursor_at(&["done"], "❯ 📨", &[""], 4),
-            cursor_at(&["done", "more"], "❯ 📨", &[], 4),
-        ),
-    ] {
-        assert_eq!(new_symbol(&before, &now, SYMBOL), None);
-    }
-    // The visible cursor immediately follows the new symbol in both cases. An old symbol occupied
-    // the same position in the first case and preceded the same words in the second.
-    let old_line = "📨 Message m1 from A";
-    for (before, now, spot) in [
-        (
-            cursor_at(&["", "> 📨", "", ""], "❯ ", &[], 2),
-            cursor_at(&[], "❯ 📨", &["", "", "", ""], 4),
-            (1, 2),
-        ),
-        (
-            cursor_at(&[old_line], "❯ Message m1 from A", &[], 2),
-            cursor_at(&[old_line], "❯ 📨Message m1 from A", &[], 4),
-            (2, 2),
-        ),
-    ] {
-        assert_eq!(new_symbol(&before, &now, SYMBOL), Some(spot));
-    }
-}
-
-/// MSG-33. Editing the text around an old symbol can move it to another row or column. The reader
-/// must still recognize it as an old symbol so the typist does not send Backspace.
-#[test]
-fn msg_33_an_old_symbol_is_not_new_because_the_text_around_it_changed() {
-    let box_with = |rows: &[&str], draft: &str| {
-        let view = ruled(rows, draft, &["  ? for shortcuts"]);
-        at(40, &view, (rows.len() + 1, draft.chars().count()))
-    };
-    for (was, is) in [
-        // The text after the symbol changes.
-        (
-            ["📨 Message m1 from A", "done"],
-            ["📨 Message m1 from Alice", "done"],
-        ),
-        // The symbol also moves up one row.
-        (
-            ["start", "📨 Message m1 from A"],
-            ["📨 Message m1 from Alice", "done"],
-        ),
-        // A longer prefix shifts the symbol one column to the right.
-        (
-            ["9s 📨 Message m1 from A", ""],
-            ["10s 📨 Message m1 from A", ""],
-        ),
-        // The count next to the symbol changes.
-        (["📨 3", ""], ["📨 4", ""]),
-        (["3 📨", ""], ["4 📨", ""]),
-    ] {
-        let (before, now) = (box_with(&was, "❯ draft"), box_with(&is, "❯ draft"));
-        assert_eq!(new_symbol(&before, &now, SYMBOL), None, "{is:?}");
-    }
-    // The time changes, but the cursor follows the same symbol in both frames.
-    let (before, now) = (
-        at(40, &ruled(&["done"], "❯ 📨            9:41", &[]), (2, 4)),
-        at(40, &ruled(&["done"], "❯ 📨            9:42", &[]), (2, 4)),
-    );
-    assert_eq!(new_symbol(&before, &now, SYMBOL), None);
-}
-
-/// MSG-33. With the cursor hidden, the text to the right helps distinguish a new symbol from an old
-/// one, even if the old symbol occupied the same position or the text around it changes in the same
-/// frame.
-#[test]
-fn msg_33_a_new_symbol_is_found_beside_old_ones_with_the_cursor_hidden() {
-    let hidden =
-        |above: &[&str], draft: &str, below: &[&str]| screen(40, &ruled(above, draft, below), "");
-    let footer = &["  ? for shortcuts"][..];
-    let old = "❯ 📨 Message m1 from A";
-    let changed = "❯ 📨 Message m1 from Alice";
-    for (case, before, now, symbol, spot) in [
-        (
-            "an old one changed above it",
-            hidden(&[old, ""], "❯ ", footer),
-            hidden(&[changed, ""], "❯ 📨", footer),
-            SYMBOL,
-            (3, 2),
-        ),
-        (
-            "output moved the box to where the old one stood",
-            hidden(&["", old, "", ""], "❯ ", footer),
-            hidden(&[], "❯ 📨", &["  ? for shortcuts", "", "", "", ""]),
-            SYMBOL,
-            (1, 2),
-        ),
-        (
-            "after a draft that has one",
-            hidden(&["done"], changed, footer),
-            hidden(&["done"], &format!("{changed}📨"), footer),
-            SYMBOL,
-            (2, changed.chars().count()),
-        ),
-        (
-            "a prompt's first letter, which the hint began with",
-            hidden(&["done"], "❯ Try \"edit\"", footer),
-            hidden(&["done"], "❯ T", footer),
-            "T",
-            (2, 2),
-        ),
-        (
-            "a letter that a changing footer has too",
-            hidden(&["done"], "❯ ", &["  100% context left"]),
-            hidden(&["done"], "❯ f", &["  99% context left"]),
-            "f",
-            (2, 2),
-        ),
-    ] {
-        assert_eq!(new_symbol(&before, &now, symbol), Some(spot), "{case}");
-    }
+    assert!(over.is_empty(), "over the limits:\n{}", over.join("\n"));
+    assert_eq!(found.len(), Measure::ALL.len(), "each measure is taken");
 }

@@ -27,14 +27,6 @@ fn reached(home: &TestHome) -> bool {
     socket_exists(&home.daemon_socket()) || home.path.join("framework").exists()
 }
 
-/// The copyable address Facade Framework gives the agent with this ID, such as `a1@host`.
-fn address(home: &TestHome, id: &str) -> String {
-    home.agent_record(id).expect("the agent is recorded")["address"]
-        .as_str()
-        .expect("an address")
-        .to_string()
-}
-
 /// LIFE-10, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]

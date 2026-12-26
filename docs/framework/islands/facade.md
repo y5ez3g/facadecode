@@ -395,8 +395,8 @@ Connect take their logout warning from the verified peer flag in the confirmed `
   `errors.rs` (Shell guidance), `commands.rs`, `attach.rs` and `attach/`, `hooks.rs`, `machine.rs`,
   `daemon_client.rs` and `upgrade.rs`.
 - **Tests.** `cargo test --locked -p facade` and the scenarios
-  `cargo test --locked -p facade-scenarios --test cli --test help` from `framework/`; Attach changes also run
-  `--test attach`. A change to what a person sees or types needs real-terminal acceptance as
+  `cargo test --locked -p facade-scenarios --test cli --test commands` from `framework/`; Attach changes also run
+  `--test 'attach*'`. A change to what a person sees or types needs real-terminal acceptance as
   [acceptance](../quality/acceptance.md) describes.
 - **Docs.** The [Shell interface](../spec/interfaces/shell.md) for commands, options, output and exit codes; the
   [terminals spec](../spec/terminals.md) for Attach; this page for module ownership.

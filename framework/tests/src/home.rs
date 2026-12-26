@@ -992,6 +992,26 @@ pub fn arguments(argv: &Path) -> Vec<String> {
     args
 }
 
+/// Kills the daemon, as a crash would, and waits for the next daemon the keeper starts.
+pub fn crash(home: &TestHome) {
+    let old = home.kill_daemon();
+    home.wait_for_daemon_after(old, secs(30))
+        .expect("the keeper starts the next daemon");
+}
+
+/// Submits `text` with Enter, as `facade type --enter` does.
+pub fn submit(home: &TestHome, name: &str, text: &str) {
+    home.run_facade_ok(&["type", name, text, "--enter"]);
+}
+
+/// The copyable address Facade Framework gives the agent with this ID, such as `a1@host`.
+pub fn address(home: &TestHome, id: &str) -> String {
+    home.agent_record(id).expect("the agent is recorded")["address"]
+        .as_str()
+        .expect("an address")
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{TestHome, socket_exists};

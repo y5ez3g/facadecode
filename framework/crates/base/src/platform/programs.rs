@@ -1117,7 +1117,7 @@ mod tests {
     use std::os::unix::fs::MetadataExt;
 
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     /// A source folder with both programs, `facade` holding `facade`.
     fn sources(folder: &Path, facade: &str) -> PathBuf {

@@ -3,12 +3,10 @@
 //! each way of typing, with the most bytes counted for it. The file need not name every CLI: what holds
 //! for any of them is checked for all.
 
-#[path = "../../../tests/support/catalog.rs"]
-mod catalog;
-
 use std::fmt::Write as _;
 
 use facade_base::key_input::{Key, NAMED_KEYS};
+use facade_drivers::test_support::names;
 use facade_kernel::typing::{
     self, Modes, TypedInput, console_time, encode, most_bytes, settle_time,
 };
@@ -115,7 +113,7 @@ fn each_cli_is_typed_into_with_the_recorded_bytes_and_waits() {
         }
     }
     // A release has no CLI for tests.
-    let tests = catalog::names(|rule| rule["catalog"]["test_only"] == true);
+    let tests = names(|rule| rule["catalog"]["test_only"] == true);
     let built = |cli: &str| facade_drivers::catalog().get(cli).unwrap().is_some();
     let left_out: Vec<_> = (tests.iter().filter(|cli| !built(cli)))
         .map(|cli| format!("cli {cli} "))

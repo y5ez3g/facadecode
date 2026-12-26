@@ -152,14 +152,14 @@ mod tests {
     use std::collections::BTreeMap;
 
     use facade_base::system::{SYSTEM, System};
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::catalog::direct_command;
     use facade_kernel::reading::still_starting;
     use facade_screen::Screen;
 
     use super::*;
-    use crate::recorded;
-    use crate::screens::{find, labeled, reach};
+    use crate::test_support::recorded;
+    use crate::test_support::{built_in, labeled, reach, wait_on};
 
     /// Pi's `pi.cmd` as its installer writes it, with `setup` choosing its Node.
     fn installed(setup: &str) -> String {
@@ -288,6 +288,26 @@ mod tests {
         }
     }
 
+    /// MSG-59. Dialogs that no recording holds, in the words an earlier version of the rules had
+    /// for them.
+    #[test]
+    fn msg_59_dialogs_that_no_recording_holds() {
+        let hooks =
+            "Warning: Global hooks/ directory found. Hooks have been renamed to extensions.";
+        for rows in [
+            vec![
+                "> zzz",
+                "",
+                "  No matching models",
+                "",
+                "  Escape/Ctrl+C to cancel",
+            ],
+            vec![hooks, "", "Press any key to continue..."],
+        ] {
+            assert!(wait_on("pi", 80, &rows).is_some(), "{rows:?}");
+        }
+    }
+
     /// Whether Pi still starts on a screen `cols` wide that shows `notices`, each as Pi draws it but
     /// for `\x1b[22m`, which ends the dim text, over its message input.
     fn starts(cols: u16, notices: &[&str]) -> bool {
@@ -297,7 +317,7 @@ mod tests {
         }
         let rule = "─".repeat(cols.into());
         screen.feed(format!("\x1b[20;1H\x1b[2m{rule}\r\n\x1b[0m\r\n\x1b[2m{rule}").as_bytes());
-        still_starting(find("pi"), &screen.view().into())
+        still_starting(built_in("pi"), &screen.view().into())
     }
 
     /// MSG-28. Recorded from Pi 1.5.1, which reports Idle while it downloads fd and puts the line
@@ -310,7 +330,7 @@ mod tests {
             ("pi-1.5.1/provisioned-draft", false),
         ] {
             let frame = recorded::view_of(&labeled("pi", "input", "pi", label)).into();
-            assert_eq!(still_starting(find("pi"), &frame), expected, "{label}");
+            assert_eq!(still_starting(built_in("pi"), &frame), expected, "{label}");
         }
     }
 

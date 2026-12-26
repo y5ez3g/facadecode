@@ -4,9 +4,6 @@
 //! session saved outside Facade Framework. The stand-in reads what the run was given where its CLI reads it
 //! and starts nothing when that is missing.
 
-#[path = "../support/catalog.rs"]
-mod catalog;
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -952,7 +949,11 @@ fn each_cli_is_listed_under_its_name() {
         .iter()
         .map(|row| row["cli"].as_str().unwrap())
         .collect();
-    assert_eq!(listed, catalog::names(|_| true), "every CLI in rule order");
+    assert_eq!(
+        listed,
+        facade_drivers::test_support::names(|_| true),
+        "every CLI in rule order"
+    );
     // What a model reads of the CLIs it can start.
     home.start_named_fake("ada", &[]);
     let mut ada = McpTestClient::open_configured(&home, "a1");
@@ -1356,12 +1357,10 @@ fn messages_of_every_size_reach_grok() {
 /// recording gives the right margin shared by the real transcript and frame.
 #[test]
 fn grok_takes_each_wrapped_message_once_when_its_transcript_fills() {
+    use facade_drivers::test_support::recorded;
     use unicode_width::UnicodeWidthStr;
 
-    let real: Value = facade_scenarios::serde_json::from_str(include_str!(
-        "../../crates/drivers/tests/cases/grok/input/grok-wrapped-message.json"
-    ))
-    .unwrap();
+    let real = recorded::read_json(&recorded::case("grok", "input/grok-wrapped-message.json"));
     let real = &real[0];
     let upper = real["rows"][0]["cells"].as_str().unwrap();
     let margin = real["cols"].as_u64().unwrap() as usize - upper.width();
@@ -1847,12 +1846,11 @@ fn grok_queues_a_fold_or_a_tail_until_its_session_opens() {
         let mut env = stand.protocol_env();
         env.insert("FAKECLI_KEYS", stand.keys_file().display().to_string());
         env.insert("FAKECLI_REDRAW", "1".into());
-        // MSG-34. The session opens after the message's Enter, which on Windows waits for each
-        // character of the text.
-        let grok = facade_drivers::catalog().get("grok").unwrap().unwrap();
-        let typing = facade_kernel::typing::console(grok, cfg!(windows));
-        let opens = secs(3) + facade_kernel::typing::console_time(typing, &text);
-        env.insert("FAKECLI_GROK_START_MS", opens.as_millis().to_string());
+        // MSG-34. Keep the session closed until delivery succeeds so the test can check that
+        // Enter queues the message.
+        let opens = stand.home.folder().join("session-opens");
+        env.insert("FAKECLI_GROK_START_MS", "600000".into());
+        env.insert("FAKECLI_GROK_START_GATE", opens.display().to_string());
         connect(&stand.home).call_ok(
             "agent.start",
             json!({
@@ -1864,6 +1862,7 @@ fn grok_queues_a_fold_or_a_tail_until_its_session_opens() {
         let sent = connect(&stand.home).call_ok("agent.send", json!({"to":"ada","text":text}));
         assert_eq!(sent["message"]["delivery"]["status"], "success", "{sent}");
         assert!(stand.home.submitted_messages().is_empty());
+        std::fs::write(&opens, "").unwrap();
         assert!(wait_until(secs(10), || !stand
             .home
             .submitted_messages()

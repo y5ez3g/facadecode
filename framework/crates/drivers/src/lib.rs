@@ -19,51 +19,8 @@ pub fn catalog() -> &'static Catalog {
     &CATALOG
 }
 
-#[cfg(test)]
-#[path = "../tests/support/arguments.rs"]
-mod arguments;
-#[cfg(test)]
-#[path = "../tests/support/checks.rs"]
-mod checks;
-#[cfg(test)]
-#[path = "../tests/support/composed.rs"]
-mod composed;
-#[cfg(test)]
-#[path = "../tests/support/entries.rs"]
-mod entries;
-#[cfg(test)]
-#[path = "../tests/support/launcher.rs"]
-mod launcher;
-#[cfg(test)]
-#[path = "../tests/support/launches.rs"]
-mod launches;
-#[cfg(test)]
-#[path = "../tests/support/node.rs"]
-mod node;
-#[cfg(test)]
-#[path = "../tests/recorded/mod.rs"]
-mod recorded;
-#[cfg(test)]
-#[path = "../tests/support/screens.rs"]
-mod screens;
-#[cfg(test)]
-#[path = "../tests/support/starts.rs"]
-mod starts;
-#[cfg(test)]
-#[path = "../tests/support/states.rs"]
-mod states;
-
-#[cfg(test)]
-#[path = "../../../tests/support/catalog.rs"]
-mod catalog;
-
-/// `cli`'s JSON.
-#[cfg(test)]
-fn rule_file(cli: &str) -> serde_json::Value {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let text = std::fs::read(src.join(cli).join(format!("{cli}.json"))).unwrap();
-    serde_json::from_slice(&text).unwrap()
-}
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 mod tests {
@@ -71,11 +28,10 @@ mod tests {
     use facade_kernel::session::resume_args;
     use facade_kernel::typing;
 
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
-    use crate::checks::{edited, registration};
-    use crate::launches::cli;
+    use crate::test_support::{built_in, edited, recorded, registration};
 
     #[test]
     fn a_rule_file_that_cannot_be_used_is_refused() {
@@ -154,11 +110,14 @@ mod tests {
     fn an_own_section_that_misses_a_field_is_refused() {
         // The fields that a driver can do without.
         let optional: [(&str, &str); 0] = [];
-        let with_own = catalog::names(|rule| rule.get("own").is_some());
+        let with_own = test_support::names(|rule| rule.get("own").is_some());
         assert!(with_own.iter().any(|cli| cli == "codex"));
         for cli in with_own {
             let cli: &'static str = cli.leak();
-            let own = rule_file(cli)["own"].as_object().unwrap().clone();
+            let own = test_support::rule_file(cli)["own"]
+                .as_object()
+                .unwrap()
+                .clone();
             for field in own.keys() {
                 // The only field of a section goes with it, as an empty section is refused.
                 let read = match own.len() {
@@ -173,6 +132,22 @@ mod tests {
                 let problem = format!("own: missing field `{field}`");
                 assert!(refused.starts_with(&problem), "{cli}: {refused}");
             }
+        }
+    }
+
+    /// Every driver rejects unknown fields in the `own` section of its CLI's rule file.
+    #[test]
+    fn an_own_section_with_an_unknown_field_is_refused() {
+        for cli in test_support::names(|_| true) {
+            let cli: &'static str = cli.leak();
+            let mut own = test_support::rule_file(cli)["own"].clone();
+            if own.is_null() {
+                own = json!({});
+            }
+            own["unknown"] = json!(true);
+            let refused = edited(cli, "/own", Some(own)).unwrap_err();
+            let problem = "own: unknown field `unknown`";
+            assert!(refused.starts_with(problem), "{cli}: {refused}");
         }
     }
 
@@ -193,13 +168,23 @@ mod tests {
         let without = edited("codex", "/session/prompt", None).unwrap();
         let words = ["-m", "gpt-5", "Fix the bug"].map(String::from);
         assert_eq!(replayable(without, &words), words);
-        assert_eq!(replayable(cli("codex"), &words), ["-m", "gpt-5"]);
+        assert_eq!(replayable(built_in("codex"), &words), ["-m", "gpt-5"]);
+    }
+
+    /// Every folder is a CLI of the catalog, so none is passed over. A CLI for tests is only in the
+    /// builds for them.
+    #[test]
+    fn every_folder_is_registered() {
+        let mut registered: Vec<&str> = catalog().clis().iter().map(|cli| cli.name()).collect();
+        registered.sort_unstable();
+        let built = |rule: &Value| recorded::TEST_BUILD || rule["catalog"]["test_only"] != true;
+        assert_eq!(registered, test_support::folders(built));
     }
 
     #[test]
     fn every_rule_file_reads_with_its_name_and_a_unique_program() {
-        let shipping = catalog::names(|rule| rule["catalog"]["test_only"] != true);
-        let tests = catalog::names(|rule| rule["catalog"]["test_only"] == true);
+        let shipping = test_support::names(|rule| rule["catalog"]["test_only"] != true);
+        let tests = test_support::names(|rule| rule["catalog"]["test_only"] == true);
         assert_eq!(super::catalog().shipping().collect::<Vec<_>>(), shipping);
         let test_build = cfg!(any(debug_assertions, feature = "perf"));
         assert!(tests.iter().any(|id| id == "fake"));
@@ -211,7 +196,7 @@ mod tests {
         assert_eq!(every[shipping.len()..], *enabled);
         assert_eq!(
             every,
-            catalog::names(|r| test_build || r["catalog"]["test_only"] != true)
+            test_support::names(|r| test_build || r["catalog"]["test_only"] != true)
         );
         // START-35. The former command remains available as a custom entry.
         assert!(super::catalog().get("agent").unwrap().is_none());
@@ -240,7 +225,7 @@ mod tests {
     #[test]
     fn resume_arguments_name_the_session_once_as_literal_text() {
         assert_eq!(
-            resume_args(cli("claude").profile(), "${session_id}$1").unwrap(),
+            resume_args(built_in("claude").profile(), "${session_id}$1").unwrap(),
             ["--resume", "${session_id}$1"],
             "the ID is filled in once, as text"
         );
@@ -296,7 +281,7 @@ mod tests {
 
     #[test]
     fn a_broken_catalog_never_runs_a_rule_s_name_as_a_program() {
-        let agy = registration("agy", "agy", &rule_file("agy"));
+        let agy = registration("agy", "agy", &test_support::rule_file("agy"));
         let broken = Catalog::new(vec![agy.with("agy", "{")].leak());
         assert!(
             broken.get("agy").is_err(),
@@ -317,7 +302,7 @@ mod tests {
             .collect();
         assert_eq!(
             from_hook,
-            catalog::names(|r| r["mcp"]["managed_instructions_from_hook"] == true
+            test_support::names(|r| r["mcp"]["managed_instructions_from_hook"] == true
                 && (r["catalog"]["test_only"] != true
                     || cfg!(any(debug_assertions, feature = "perf"))))
         );

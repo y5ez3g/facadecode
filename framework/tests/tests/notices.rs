@@ -34,10 +34,6 @@ fn reaches(home: &TestHome, name: &str, state: &str) -> Value {
     agent
 }
 
-fn submit(home: &TestHome, name: &str, text: &str) {
-    home.run_facade_ok(&["type", name, text, "--enter"]);
-}
-
 fn notices(home: &TestHome) -> Vec<String> {
     home.submitted_messages()
         .into_iter()

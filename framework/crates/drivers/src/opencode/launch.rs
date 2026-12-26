@@ -398,14 +398,12 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::arguments::{choice_args, chosen, refused};
-    use crate::checks::{OwnServer, adds_to_environment, describes, servers, yolo_adds};
-    use crate::composed::{facade_server, resume, start};
-    use crate::launches::{
-        PERSON, RUN_TOKEN, by_system, cli, cli as rule, home_environment, in_run, launch, report,
-        run_variables, words, write,
+    use crate::test_support::{
+        OwnServer, PERSON, RUN_TOKEN, adds_to_environment, built_in, built_in as rule, by_system,
+        choice_args, chosen, describes, facade_server, file_of, given_tools, home_environment,
+        in_run, json_of, launch, refused, report, reports_its_session, resume, run_variables,
+        servers, start, words, write, writes_session, yolo_adds,
     };
-    use crate::starts::given_tools;
 
     /// START-18. The tools are part of its start.
     #[test]
@@ -414,11 +412,23 @@ mod tests {
         assert!(tools.given(), "{tools:?}");
     }
 
+    /// START-16. The inline configuration selects the run's plugin. Its `tui.mjs` includes the
+    /// session file path.
+    #[test]
+    fn start_16_a_start_reports_its_session() {
+        reports_its_session("opencode", |launch| {
+            let config = launch.env.own.get("OPENCODE_CLI_CONFIG_CONTENT");
+            let plugins = config.map(|text| json_of(text)["plugins"].clone());
+            plugins == Some(json!([in_run("facade-session")]))
+                && file_of(launch, "facade-session/tui.mjs").is_some_and(writes_session)
+        });
+    }
+
     /// OpenCode's plugin writes the session its terminal shows, a page of a plugin's leaving it as
     /// it was, and no session away from one.
     #[test]
     fn the_plugin_writes_the_session_its_terminal_shows() {
-        let folder = facade_base::test_folder::TestFolder::new("rules-opencodeplugin");
+        let folder = facade_base::test_support::TestFolder::new("rules-opencodeplugin");
         let (session, plugin) = (folder.join("session"), folder.join("tui.mjs"));
         std::fs::write(&plugin, plugin_text(&session)).unwrap();
         let script = format!(
@@ -439,7 +449,7 @@ mod tests {
             module = json!(format!("file://{}", plugin.display())),
             file = json!(session),
         );
-        crate::node::run_with_node(&script);
+        crate::test_support::run_with_node(&script);
     }
 
     /// START-57. A child run keeps a `facade` server of the person's in OpenCode's inline
@@ -455,7 +465,7 @@ mod tests {
             for name in [CONFIG_VARIABLE, "OpenCode_Config_Content"] {
                 let mut child: BTreeMap<String, String> = run_variables().into_iter().collect();
                 child.insert(name.into(), theirs.into());
-                remove_run_environment(cli("opencode"), &mut child);
+                remove_run_environment(built_in("opencode"), &mut child);
                 assert_eq!(child.get(name).map(String::as_str), Some(theirs), "{name}");
             }
         }
@@ -469,13 +479,13 @@ mod tests {
         let theirs = r#"{"plugins": ["/mine/facade-session"], "tabs": {"enabled": true}}"#;
         let mut child: BTreeMap<String, String> = run_variables().into_iter().collect();
         child.insert(CLI_CONFIG_VARIABLE.into(), theirs.into());
-        remove_run_environment(cli("opencode"), &mut child);
+        remove_run_environment(built_in("opencode"), &mut child);
         assert_eq!(child[CLI_CONFIG_VARIABLE], theirs);
 
         let ours = json!(in_run("facade-session"));
         let both = format!(r#"{{"plugins":["/mine/facade-session",{ours}]}}"#);
         child.insert(CLI_CONFIG_VARIABLE.into(), both);
-        remove_run_environment(cli("opencode"), &mut child);
+        remove_run_environment(built_in("opencode"), &mut child);
         assert_eq!(
             child[CLI_CONFIG_VARIABLE],
             r#"{"plugins":["/mine/facade-session"]}"#
@@ -526,7 +536,7 @@ mod tests {
         );
         let mut started: BTreeMap<String, String> =
             one.env.own.into_iter().chain(run_variables()).collect();
-        remove_run_environment(cli("opencode"), &mut started);
+        remove_run_environment(built_in("opencode"), &mut started);
         assert_eq!(
             started["OPENCODE_CONFIG_CONTENT"], r#"{"permission":{"*":"ask"}}"#,
             "which means the same as the string"
@@ -629,7 +639,7 @@ mod tests {
         let mut child: BTreeMap<String, String> = run_variables().into_iter().collect();
         child.insert(mixed.into(), inline.clone());
         child.insert(mixed_cli.into(), plugins.clone());
-        remove_run_environment(cli("opencode"), &mut child);
+        remove_run_environment(built_in("opencode"), &mut child);
         if windows {
             assert_eq!((child.get(mixed), child.get(mixed_cli)), (None, None));
             assert_eq!(
@@ -666,7 +676,7 @@ mod tests {
         assert_eq!(config["instructions"], json!(["mine.md"]));
         config["instructions"] = json!(["mine.md", in_run("skills/facade/SKILL.md")]);
         child.insert("OPENCODE_CONFIG_CONTENT".into(), config.to_string());
-        remove_run_environment(cli("opencode"), &mut child);
+        remove_run_environment(built_in("opencode"), &mut child);
         assert_eq!(
             child["OPENCODE_CONFIG_CONTENT"], r#"{"instructions":["mine.md"]}"#,
             "an agent it starts gets the person's alone"
@@ -688,7 +698,7 @@ mod tests {
     /// of their `XDG_CONFIG_HOME` where that is a whole path, else of `~/.config`.
     #[test]
     fn opencode_reports_its_session_through_a_plugin_after_the_person_s_own() {
-        let home = facade_base::test_folder::TestFolder::new("rules-opencodesession");
+        let home = facade_base::test_support::TestFolder::new("rules-opencodesession");
         let config = home.join(".config/opencode");
         std::fs::create_dir_all(&config).unwrap();
         let ours = json!(in_run("facade-session"));
@@ -945,7 +955,11 @@ mod tests {
     #[test]
     fn the_rule_names_the_relay_s_native_host() {
         assert!(matches!(
-            cli("opencode").profile().mcp.native_relay_chain.as_deref(),
+            built_in("opencode")
+                .profile()
+                .mcp
+                .native_relay_chain
+                .as_deref(),
             Some([NativeRelayHost::ManagedExecutable])
         ));
     }

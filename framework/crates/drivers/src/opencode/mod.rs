@@ -171,16 +171,14 @@ mod tests {
     use std::collections::BTreeMap;
 
     use facade_base::model::error::Reason;
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::input_box::{Landing, Shape, new_symbol, plain_landing, text_on_other_rows};
     use facade_kernel::reading::{self, Frame};
     use facade_screen::Screen;
     use serde_json::json;
 
     use super::*;
-    use crate::checks::edited;
-    use crate::entries::entry;
-    use crate::screens::reach;
+    use crate::test_support::{edited, entry, reach, recorded, wait_on};
 
     fn shown(cols: u16, rows: u16, output: &str) -> Option<ScreenState> {
         let mut screen = Screen::new(cols, rows, 100);
@@ -237,7 +235,7 @@ mod tests {
     /// which the session does not show.
     #[test]
     fn msg_33_a_symbol_under_a_recorded_draft_lands_beside_text() {
-        let log = include_bytes!("../../tests/cases/opencode/agent/opencode-m8.log");
+        let log = std::fs::read(recorded::case("opencode", "agent/opencode-m8.log")).unwrap();
         let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
         let mut screen = Screen::new(125, 30, 0);
         let mut frames = Vec::new();
@@ -364,7 +362,7 @@ mod tests {
     #[test]
     fn the_recorded_screens_show_every_state_it_reads() {
         let shown = ["error", "none"];
-        assert_eq!(crate::screens::expected("opencode"), shown);
+        assert_eq!(crate::test_support::expected("opencode"), shown);
     }
 
     // OpenCode's dialogs on its screens.
@@ -378,6 +376,48 @@ mod tests {
             ("┃ View all integrations ctrl+a  Filter ctrl+f", 20),
         ] {
             assert_eq!(reach("opencode", row), rows, "{row}");
+        }
+    }
+
+    /// MSG-59, MSG-29. OpenCode's sidebar shows its words on the rows of the message input, also
+    /// beside the words that tell its shell mode or its permission question.
+    #[test]
+    fn msg_59_opencode_s_box_is_read_beside_its_sidebar() {
+        let edge = format!("  ╹{}", "▀".repeat(88));
+        let shows = |row: &str, beside: &str| {
+            let row = format!("  ┃  {row:<88}{beside}");
+            wait_on("opencode", 131, &["  ┃", "  ┃", "  ┃", &row, &edge, "  ~"]).is_some()
+        };
+        let asks = "Allow once   Always allow   Reject             ctrl+f fullscreen  ⇆ select  enter confirm";
+        for beside in ["", "~/Code/project", "src/index.ts            +12 -3"] {
+            assert!(shows("Shell", beside), "{beside}");
+            assert!(shows(asks, &format!("  {beside}")), "{beside}");
+            assert!(
+                !shows("Build auto · Big Pickle OpenCode", beside),
+                "{beside}"
+            );
+        }
+    }
+
+    /// MSG-59. Dialogs that no recording holds, in the words an earlier version of the rules had
+    /// for them.
+    #[test]
+    fn msg_59_dialogs_that_no_recording_holds() {
+        let title = "              Themes                                          esc";
+        let over = "  ┃  Ask      Sessions                       esc     ▀▀▀▀▀▀▀▀";
+        let search = "              Search";
+        for rows in [
+            vec![title, "", search, "", "              One"],
+            vec![over, "", search],
+        ] {
+            assert!(wait_on("opencode", 80, &rows).is_some(), "{rows:?}");
+        }
+        // OpenCode's footers name the key without a dialog.
+        for footer in [
+            "  ⬝⬝⬝⬝■■■■ esc interrupt                    ctrl+p commands",
+            "  /work/probe                                esc exit shell mode",
+        ] {
+            assert_eq!(wait_on("opencode", 80, &["  ┃", footer]), None, "{footer}");
         }
     }
 
@@ -463,7 +503,7 @@ mod tests {
 
         use facade_kernel::entries::select;
 
-        use crate::entries::entries;
+        use crate::test_support::entries;
 
         let home = TestFolder::new("opencode-home");
         let empty = home.join("empty");

@@ -172,7 +172,7 @@ async fn at_idle(
     usize,
     Arc<Messages>,
 ) {
-    let home = crate::test_folder::TestFolder::new(&format!("claude-{name}"));
+    let home = facade_base::test_support::TestFolder::new(&format!("claude-{name}"));
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "claude", 120, 30).await;
     let mut changes = actor.links.changes.subscribe();

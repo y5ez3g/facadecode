@@ -525,7 +525,7 @@ fn remove(file: &Path, folders: usize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use facade_kernel::project::{EntryFormat, recover};
     use serde_json::json;
 

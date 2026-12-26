@@ -87,8 +87,7 @@ fn list(
 
 #[cfg(test)]
 mod tests {
-    use crate::checks::{ID, native_mcp_evidence, replays, resumes_with};
-    use crate::starts::session_ids;
+    use crate::test_support::{ID, native_mcp_evidence, replays, resumes_with, session_ids};
 
     #[test]
     fn it_takes_only_the_session_ids_of_its_own_forms() {

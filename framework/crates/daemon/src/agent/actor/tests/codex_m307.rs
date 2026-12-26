@@ -58,7 +58,7 @@ fn replay(actor: &mut Actor, record: Option<&[u8]>) {
 #[tokio::test]
 async fn msg_34_codex_m307_gets_its_enter_over_letters_conpty_left_unprinted() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-m307-replay");
+    let home = facade_base::test_support::TestFolder::new("codex-m307-replay");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 120, 30).await;
     let program = crate::catalog::cli(Some("codex"));

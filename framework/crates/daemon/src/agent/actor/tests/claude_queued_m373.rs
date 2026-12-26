@@ -74,7 +74,7 @@ async fn a_half_drawn_frame_after_enter_sends_the_message_once() {
     .into_bytes();
     // The read after the half frame can come before or after what Facade wrote on that frame.
     for next_read_waits in [true, false] {
-        let home = crate::test_folder::TestFolder::new("claude-queued-m373");
+        let home = facade_base::test_support::TestFolder::new("claude-queued-m373");
         let (messages, _) = messages();
         let (mut actor, mut cli, settled) = start_m373(&home, &messages).await;
         let mut writes = Vec::new();
@@ -131,7 +131,7 @@ async fn no_read_that_ends_inside_a_frame_pastes_the_message_again() {
         let all = edit(records.concat());
         let end_of = |read: usize| edit(records[..read].concat()).len();
         for cut in (end_of(HALF_FRAME - 1) + 1..end_of(HALF_FRAME + 2)).step_by(53) {
-            let home = crate::test_folder::TestFolder::new("claude-queued-cut");
+            let home = facade_base::test_support::TestFolder::new("claude-queued-cut");
             let (messages, _) = messages();
             let (mut actor, mut cli, settled) = start_m373(&home, &messages).await;
             let mut writes = Vec::new();

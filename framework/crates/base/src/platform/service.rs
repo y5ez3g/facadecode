@@ -952,7 +952,7 @@ pub fn default_broken_pipe() {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     fn framework(test: &str) -> TestFolder {
         TestFolder::new(&format!("service-{test}"))

@@ -102,7 +102,7 @@ async fn replay_through_open_clear(
 async fn m129_confirms_after_the_native_close_and_releases_the_next_message() {
     let records = journal();
     for keep_timeout in [true, false] {
-        let home = crate::test_folder::TestFolder::new("opencode-m129-replay");
+        let home = facade_base::test_support::TestFolder::new("opencode-m129-replay");
         let (messages, _) = messages();
         let (mut actor, mut cli, first) = enter_ready(&home, &messages, &records).await;
         let next = queue_a_message(
@@ -162,7 +162,7 @@ async fn m129_a_native_turn_before_a_timed_out_update_stays_confirmed() {
             b"\x1b[?2026h\x1b[1;1H\x1b[?2026l".to_vec(),
         ),
     ] {
-        let home = crate::test_folder::TestFolder::new("opencode-m129-whole-frame");
+        let home = facade_base::test_support::TestFolder::new("opencode-m129-whole-frame");
         let (messages, _) = messages();
         let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
         replay_through_open_clear(&mut actor, &mut cli, &records).await;
@@ -184,7 +184,7 @@ async fn m129_a_native_turn_before_a_timed_out_update_stays_confirmed() {
 #[tokio::test]
 async fn m129_a_timed_out_repaint_before_enter_cannot_confirm_it() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("opencode-m129-before-enter");
+    let home = facade_base::test_support::TestFolder::new("opencode-m129-before-enter");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
 
@@ -208,7 +208,7 @@ async fn m129_a_timed_out_repaint_before_enter_cannot_confirm_it() {
 #[tokio::test]
 async fn m129_a_restored_draft_displaces_the_timed_out_clear() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("opencode-m129-restored-draft");
+    let home = facade_base::test_support::TestFolder::new("opencode-m129-restored-draft");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = enter_ready(&home, &messages, &records).await;
     issue_delivery(&mut actor).await;

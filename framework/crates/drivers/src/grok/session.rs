@@ -167,13 +167,13 @@ fn first_prompts(file: &Path, prompts: &mut BTreeMap<String, String>) -> Result<
 mod tests {
     use std::fs;
 
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use serde_json::json;
 
     use super::*;
-    use crate::checks::{ID, replays};
-    use crate::composed::{SessionReport, resume, start};
-    use crate::launches::{PERSON, cli as rule, report, words};
+    use crate::test_support::{
+        ID, PERSON, SessionReport, built_in as rule, replays, report, resume, start, words,
+    };
 
     const UNIFIED: &str = "d800a3ad-be2d-444d-aa27-ab4a86429fdc";
     const STABLE: &str = "32381e23-b039-43f1-b825-ebbecefeddc6";
@@ -452,7 +452,7 @@ mod tests {
         assert!(named.command.contains(&upper), "{:?}", named.command);
         let last = start(&["-s", other, "--session-id", &upper]);
         assert_eq!(last.new_session.as_deref(), Some(id));
-        let home = facade_base::test_folder::TestFolder::new("rules-grokspelling");
+        let home = facade_base::test_support::TestFolder::new("rules-grokspelling");
         let file = home.join(facade_kernel::session::SESSION_FILE);
         let recorded =
             facade_kernel::session::Reported::saved(named.new_session.as_deref().unwrap());

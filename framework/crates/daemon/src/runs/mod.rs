@@ -616,8 +616,8 @@ fn credential_digest(credential: &str) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn runs(test: &str) -> (Runs, crate::test_folder::TestFolder) {
-        let home = crate::test_folder::TestFolder::new(test);
+    fn runs(test: &str) -> (Runs, facade_base::test_support::TestFolder) {
+        let home = facade_base::test_support::TestFolder::new(test);
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();

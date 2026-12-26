@@ -512,7 +512,7 @@ fn text_parts(content: &Value) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use facade_base::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
     use serde_json::json;
 
     use super::*;

@@ -589,8 +589,8 @@ An answer to a command-line reply address returns `returned_to_request` after th
   `preparation/`), `records.rs`, `windows/`, `network/` with `network_operations.rs` and `machine_service.rs`,
   `guests/`, `lifecycle/`, `server/`, `mcp/` with `relays.rs`.
 - **Tests.** `cargo test --locked -p facade-daemon`, then the scenarios for the child: `--test reliability` (messages),
-  `--test keeper` and `--test upgrade` (runs, lifecycle), `--test machines` (network), `--test guests` and
-  `--test mcp` (guests, mcp), `--test protocol` (server), from `framework/`. See [testing](../quality/testing.md).
+  `--test keeper` and `--test takeover` (runs, lifecycle), `--test 'machines_*'` (network), `--test guests` and
+  `--test 'mcp*'` (guests, mcp), `--test protocol` (server), from `framework/`. See [testing](../quality/testing.md).
 - **Docs.** This page; the [Daemon API](../spec/interfaces/daemon-api.md) for wire changes; the
   [network spec](../spec/network.md), [messaging spec](../spec/messaging.md),
   [lifecycle spec](../spec/lifecycle.md) and [MCP interface](../spec/interfaces/mcp.md) for behavior a person or

@@ -54,8 +54,6 @@ mod service;
 mod startup_slots;
 mod stops;
 mod store;
-#[cfg(test)]
-mod testing;
 mod topics;
 mod waits;
 
@@ -89,9 +87,6 @@ use windows::Windows;
 
 #[doc(hidden)]
 pub use store::SCHEMA_VERSION as STORE_SCHEMA_VERSION;
-
-#[cfg(test)]
-pub(crate) use testing::test_folder;
 
 /// The queued agent changes allowed before a client must get a complete list instead.
 const MAX_QUEUED_AGENT_CHANGES: usize = 1024;

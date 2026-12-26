@@ -57,7 +57,7 @@ async fn take_back(actor: &mut Actor, cli: &mut TestCli, text: &str) {
 // message fails as a draft.
 #[tokio::test]
 async fn msg_29_a_first_message_takes_its_symbol_back_from_text_typed_after_enter() {
-    let home = crate::test_folder::TestFolder::new("draft-after-enter");
+    let home = facade_base::test_support::TestFolder::new("draft-after-enter");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     draw_input(&mut actor, "");
@@ -88,7 +88,7 @@ async fn msg_33_after_keys_that_leave_the_input_empty_the_message_goes_in_soon()
         (&b"?"[..], "", &b"\x1b"[..]),
         (b"\x1b[A", "an earlier line", b"\x1b[B"),
     ] {
-        let home = crate::test_folder::TestFolder::new("keys-left-it-empty");
+        let home = facade_base::test_support::TestFolder::new("keys-left-it-empty");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor(&home, &messages).await;
         draw_input(&mut actor, "");
@@ -115,7 +115,7 @@ async fn msg_33_after_keys_that_leave_the_input_empty_the_message_goes_in_soon()
 // MSG-33. An uncertain key the CLI does not draw: the check waits for the slowest draw.
 #[tokio::test]
 async fn msg_33_an_uncertain_key_without_a_frame_is_checked_after_the_slowest_draw() {
-    let home = crate::test_folder::TestFolder::new("uncertain-undrawn");
+    let home = facade_base::test_support::TestFolder::new("uncertain-undrawn");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     draw_input(&mut actor, "");
@@ -144,7 +144,7 @@ fn rating_prompt() -> String {
 // in once.
 #[tokio::test]
 async fn msg_29_a_key_a_prompt_above_the_input_took_lets_the_symbol_check_the_line() {
-    let home = crate::test_folder::TestFolder::new("prompt-took-key");
+    let home = facade_base::test_support::TestFolder::new("prompt-took-key");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
     read_output(&mut actor, &mut cli, rating_prompt().as_bytes()).await;
@@ -223,7 +223,7 @@ async fn msg_29_opencode_takes_no_message_on_an_empty_line_of_a_draft() {
     {
         for first_message in [true, false] {
             let case = format!("draft {at}, a first message: {first_message}");
-            let home = crate::test_folder::TestFolder::new("opencode-draft");
+            let home = facade_base::test_support::TestFolder::new("opencode-draft");
             let (messages, _) = messages();
             let (mut actor, mut cli) =
                 test_actor_sized(&home, &messages, "opencode", 125, 30).await;
@@ -325,7 +325,7 @@ async fn msg_33_a_message_goes_into_a_box_whose_hint_wraps() {
         let [empty, line, beside, back, erased, alone, cleared] = ends;
         for after_a_line in [false, true] {
             let case = format!("{name}, after a line: {after_a_line}");
-            let home = crate::test_folder::TestFolder::new("wrapped-hint");
+            let home = facade_base::test_support::TestFolder::new("wrapped-hint");
             let (messages, _) = messages();
             let (mut actor, mut cli) = test_actor_sized(&home, &messages, name, 20, 30).await;
             let in_time = || Instant::now() + Duration::from_secs(30);
