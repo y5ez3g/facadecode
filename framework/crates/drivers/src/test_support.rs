@@ -1095,6 +1095,16 @@ pub fn hooks_name_the_registered_cli(known: &str, named: &str) {
     if let Some(entry) = launch.entries.session {
         texts.extend(entry.add(&project.join(&entry.file), None).unwrap());
     }
+    // On Windows a command can be an encoded PowerShell script, which quotes each word.
+    let scripts: Vec<String> = (texts.iter())
+        .flat_map(|text| text.split("-EncodedCommand ").skip(1))
+        .filter_map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && !"+/=".contains(c));
+            powershell_script(&rest[..end.unwrap_or(rest.len())])
+        })
+        .map(|script| script.replace('\'', ""))
+        .collect();
+    texts.extend(scripts);
     assert!(
         texts.iter().any(|text| text.contains(named)),
         "{known}: {texts:?}"
@@ -1113,17 +1123,20 @@ pub fn launcher_text(server: &serde_json::Value) -> String {
     let encoded = args
         .iter()
         .position(|arg| *arg == "-EncodedCommand")
-        .and_then(|at| args.get(at + 1))
-        .and_then(|text| facade_base::base64::decode(text).ok());
-    match encoded {
-        Some(bytes) => {
-            let (pairs, rest) = bytes.as_chunks::<2>();
-            assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
-            let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
-            String::from_utf16(&units).expect("encoded PowerShell is UTF-16")
-        }
-        None => args.join(" "),
-    }
+        .and_then(|at| args.get(at + 1));
+    encoded
+        .and_then(|text| powershell_script(text))
+        .unwrap_or_else(|| args.join(" "))
+}
+
+/// The script in `encoded`, the word after PowerShell's `-EncodedCommand`; none where it is not
+/// base64.
+fn powershell_script(encoded: &str) -> Option<String> {
+    let bytes = facade_base::base64::decode(encoded).ok()?;
+    let (pairs, rest) = bytes.as_chunks::<2>();
+    assert!(rest.is_empty(), "encoded PowerShell is UTF-16");
+    let units: Vec<u16> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+    Some(String::from_utf16(&units).expect("encoded PowerShell is UTF-16"))
 }
 
 /// Runs `script`, an ES module, with Node, and returns whether it ran: false where this machine

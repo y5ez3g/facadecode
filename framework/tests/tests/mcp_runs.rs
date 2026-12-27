@@ -471,7 +471,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort_unstable();
-    assert_eq!(files, ["hooks.json", "mcp_config.json", "plugin.json"]);
+    assert_eq!(files, ["mcp_config.json", "plugin.json", "rules"]);
     assert!(!root.join(".agents/plugins.json").exists());
     assert!(!workspace.exists(), "the workspace is not written");
     let manifest: Value =
@@ -526,34 +526,6 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
                 .contains(facade_kernel::mcp::RUN_CREDENTIAL_ARG)
         );
     }
-    let hooks: Value =
-        serde_json::from_str(&std::fs::read_to_string(private.join("hooks.json")).unwrap())
-            .unwrap();
-    let hook = hooks["facade"]["PreInvocation"][0]["command"]
-        .as_str()
-        .unwrap_or_default();
-    // Quoted for sh on Unix ('…'), and for cmd.exe on Windows (@"…").
-    let program = hook
-        .split_once(" hook instructions agy ")
-        .map(|(program, _)| {
-            program
-                .trim_start_matches('@')
-                .trim_matches('"')
-                .trim_matches('\'')
-        });
-    assert_eq!(
-        program,
-        Some(
-            home.path
-                .join("framework")
-                .join("bin")
-                .join(program_name("facade"))
-                .display()
-                .to_string()
-                .as_str()
-        ),
-        "and its hook: {hook}"
-    );
     assert!(
         wait_until(secs(15), || row("ada")["tools_state"] == "available"),
         "{}",
@@ -575,11 +547,11 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         home.screen("ada")
     );
     home.run_facade_ok(&["send", "ada", "hello"]);
-    // The hook says where the agent works, as facade-mcp's instructions say it to the other CLIs.
+    // START-27: the plugin's rules say where the agent works, as facade-mcp's instructions say it to the other CLIs.
     let address = row("ada")["address"].as_str().unwrap().to_owned();
     let instructions = |messages: Vec<String>| {
         messages.iter().any(|message| {
-            message.starts_with("PreInvocation ")
+            message.starts_with("Rules ")
                 && message.contains(&format!("Your address is {address}."))
         })
     };
@@ -940,8 +912,8 @@ fn run_hook(home: &TestHome, hook: &str, cli: &str, input: &str, env: &[(&str, &
 }
 
 /// The hook that gives the model of a CLI that shows it no server's instructions those its run's
-/// start wrote in the run's folder: Muse Code's to the session the run starts, and Antigravity's
-/// to each invocation. An existing run's old skill stays out of the hook output.
+/// start wrote in the run's folder: Muse Code's to the session the run starts, and, in a run that an
+/// earlier version started, Antigravity's to each invocation. An existing run's old skill stays out of the hook output.
 #[test]
 fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() {
     let home = TestHome::new("instructionshook");
@@ -1057,11 +1029,11 @@ fn start_5_the_session_hook_of_a_muse_code_run_also_gives_its_instructions() {
     );
 }
 
-/// The instructions Muse Code's and Antigravity's runs take from their hook, which their start
-/// wrote, say where the run's agent works, as facade-mcp's instructions say it to the other CLIs:
+/// The instructions a Muse Code run takes from its hook, and an Antigravity run from its plugin's
+/// rules, say where the run's agent works, as facade-mcp's instructions say it to the other CLIs:
 /// its folder, machine, creator and the reach of its YOLO setting.
 #[test]
-fn the_instructions_hook_says_where_the_run_s_agent_works() {
+fn a_run_s_own_instructions_say_where_its_agent_works() {
     let home = TestHome::new("instructionsplace");
     let programs = home.project.parent().unwrap().join("programs");
     std::fs::create_dir_all(&programs).unwrap();
@@ -1096,18 +1068,19 @@ fn the_instructions_hook_says_where_the_run_s_agent_works() {
         let address = record["address"].as_str().unwrap();
         let (_, machine) = address.split_once('@').expect("a complete address");
         let run = [("FACADE_AGENT", id), ("MUSE_SESSION_ID", "s1")];
-        let given: Value = serde_json::from_str(&run_hook(
-            &home,
-            "instructions",
-            cli,
-            if cli == "muse" { starts } else { "{}" },
-            &run,
-        ))
-        .unwrap();
-        let told = given["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .or(given["injectSteps"][0]["ephemeralMessage"].as_str())
-            .unwrap_or_default();
+        let told = if cli == "muse" {
+            let printed = run_hook(&home, "instructions", cli, starts, &run);
+            let given: Value = serde_json::from_str(&printed).unwrap();
+            given["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        } else {
+            let runs = home.path.join("framework/runs").join(id);
+            let folder = std::fs::read_dir(runs).unwrap().next().unwrap().unwrap();
+            let rules = "agy-plugin/.agents/plugins/facade/rules/AGENTS.md";
+            std::fs::read_to_string(folder.path().join(rules)).unwrap()
+        };
         assert_eq!(
             told.lines().last().unwrap(),
             format!(

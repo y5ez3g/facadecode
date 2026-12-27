@@ -126,8 +126,8 @@
 //! `FAKECLI_LOOK=agy` draws Antigravity's screen as 1.4.12 does: its input frame between two rules
 //! after `> `, and its `/mcp` panel. As Antigravity does, it starts the server of the plugin in its
 //! folder's `.agents/plugins/facade/` only from that panel, which shows the server ready once
-//! started and closes on Escape, and it runs the plugin's `PreInvocation` hook as each message it
-//! takes begins a turn, logging what the hook gives the model. The panel shows the server ready
+//! started and closes on Escape. As each message it takes begins a turn, it logs the plugin's
+//! `rules/AGENTS.md`, which Antigravity puts in the prompt. The panel shows the server ready
 //! once it answered the start of its MCP session, and a turn that begins before that is logged as
 //! `turn without Facade Framework's server`. `FAKECLI_PANEL_DELAY_MS` starts the server that long after the
 //! panel opens, as a server that starts slowly does.
@@ -917,7 +917,7 @@ impl FakeCli {
             if !self.server_ready() {
                 self.log_line("turn without Facade Framework's server");
             }
-            self.run_plugin_hook();
+            self.log_plugin_rules();
         }
         if let Some(title) = first
             .trim()
@@ -1048,13 +1048,13 @@ impl FakeCli {
 
     /// Antigravity receives Facade's private plugin from an additional workspace root, named
     /// `facaderun` beside a project's own `facade` plugin.
-    fn plugin_file(name: &str) -> Option<serde_json::Value> {
+    fn plugin_folder() -> PathBuf {
         let words: Vec<_> = std::env::args_os()
             .skip(1)
             .take_while(|word| word != "--")
             .collect();
         let relative = std::path::Path::new(AGY_PLUGIN);
-        let folder = words
+        words
             .windows(2)
             .rev()
             .filter(|pair| pair[0] == "--add-dir")
@@ -1063,8 +1063,12 @@ impl FakeCli {
                 [root.join(".agents/plugins/facaderun"), root.join(relative)]
             })
             .find(|folder| folder.join("plugin.json").is_file())
-            .unwrap_or_else(|| relative.into());
-        let text = std::fs::read_to_string(folder.join(name)).ok()?;
+            .unwrap_or_else(|| relative.into())
+    }
+
+    /// The JSON file `name` of that plugin.
+    fn plugin_file(name: &str) -> Option<serde_json::Value> {
+        let text = std::fs::read_to_string(FakeCli::plugin_folder().join(name)).ok()?;
         serde_json::from_str(&text).ok()
     }
 
@@ -1109,33 +1113,11 @@ impl FakeCli {
         self.server.is_some() && self.server_answered.load(Ordering::SeqCst)
     }
 
-    /// Runs the plugin's `PreInvocation` hooks with the hook's input, `{}`, and logs what each
-    /// gives the model.
-    fn run_plugin_hook(&mut self) {
-        let Some(hooks) = FakeCli::plugin_file("hooks.json") else {
-            return;
-        };
-        for hook in hooks["facade"]["PreInvocation"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    /// Logs the plugin's rules, which Antigravity puts in the prompt.
+    fn log_plugin_rules(&mut self) {
+        if let Ok(rules) = std::fs::read_to_string(FakeCli::plugin_folder().join("rules/AGENTS.md"))
         {
-            let Some(command) = hook["command"].as_str() else {
-                continue;
-            };
-            let ran = shell_command(command)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .spawn();
-            let Ok(mut child) = ran else { continue };
-            if let Some(mut input) = child.stdin.take() {
-                let _ = input.write_all(b"{}");
-            }
-            let given = child
-                .wait_with_output()
-                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-                .unwrap_or_default();
-            self.log_line(&format!("PreInvocation {given}"));
+            self.log_line(&format!("Rules {rules}"));
         }
     }
 

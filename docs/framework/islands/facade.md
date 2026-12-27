@@ -324,8 +324,9 @@ hook writes the session file. The CLI's rule file names its executables; Base re
 A missing record or ancestry link, a nested CLI and a reused PID all leave the session untouched.
 It accepts and ignores the old `--skill` flag. `title` also passes the same input to the
 configured title command.
-`instructions <cli> [<file>]` reads the specified `instructions.md` file only after verifying the run folder (START-27). If the command omits the
-file, Shell uses `FACADE_AGENT` to locate the run folder. `approve <cli>` uses the rule for approval of
+Antigravity and Muse Code agents still running from earlier versions continue to use `instructions <cli> [<file>]`. If
+the command specifies an `instructions.md` file, the Shell verifies the run folder before reading the file (START-27).
+If the command omits the file, Shell uses `FACADE_AGENT` to locate the run folder. `approve <cli>` uses the rule for approval of
 Facade Framework tools. Drivers owns the CLI-specific input and output.
 
 Hooks read up to 1 MiB of input and wait up to one second for it. Hooks always exit 0. They read local run artifacts.

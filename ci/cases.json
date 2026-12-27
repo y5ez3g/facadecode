@@ -126,7 +126,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -138,7 +138,7 @@
         "extension/vscode/src/test/integration/journey.it.ts",
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ],
       "test": {
@@ -156,7 +156,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -178,7 +178,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -189,7 +189,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -200,7 +200,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -211,7 +211,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -222,7 +222,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -233,7 +233,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -244,7 +244,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -255,7 +255,7 @@
       "existing_tests": [
         "framework/tests/tests/providers.rs:932",
         "framework/tests/tests/configuration.rs:1140",
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "extension/vscode/src/test/integration/journey.it.ts:171"
       ]
     },
@@ -665,7 +665,7 @@
       "stage": "pr",
       "existing_tests": [
         "extension/vscode/src/test/integration/mcp.it.ts",
-        "framework/tests/tests/mcp_runs.rs:1356",
+        "framework/tests/tests/mcp_runs.rs:1329",
         "framework/tests/tests/prompts.rs:334",
         "extension/vscode/src/test/integration/mcp.it.ts:349"
       ],
@@ -2906,7 +2906,7 @@
       "assertion": "Create exactly one managed child from the caller's desired folder and CLI environment and compare the returned address with the actual new run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1356",
+        "framework/tests/tests/mcp_runs.rs:1329",
         "framework/tests/tests/mcp.rs:1162",
         "framework/tests/tests/guests.rs"
       ],
@@ -3426,7 +3426,7 @@
       "assertion": "Launch each managed built-in beside the person's existing Facade Framework MCP entry and verify the run gets Facade Framework's tools without the retired skill.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1472",
+        "framework/tests/tests/mcp_runs.rs:1445",
         "framework/crates/drivers/src/claude/launch.rs:637",
         "framework/crates/drivers/src/opencode/launch.rs:662"
       ],
@@ -3917,7 +3917,7 @@
       "assertion": "Check the approval hook emits approval for Facade Framework's own recognized tools and leaves unrelated tool requests undecided.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1127"
+        "framework/tests/tests/mcp_runs.rs:1100"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3930,13 +3930,13 @@
       "assertion": "Send the CLI hook request and check its formatted response delivers the agent's saved instructions and folder context to the matching run.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/mcp_runs.rs:1064",
-        "framework/tests/tests/mcp_runs.rs:946"
+        "framework/tests/tests/mcp_runs.rs:1036",
+        "framework/tests/tests/mcp_runs.rs:918"
       ],
       "test": {
         "runner": "framework-scenario",
         "target": "mcp_runs",
-        "name": "the_instructions_hook_says_where_the_run_s_agent_works"
+        "name": "a_run_s_own_instructions_say_where_its_agent_works"
       }
     },
     {

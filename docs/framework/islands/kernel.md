@@ -526,8 +526,9 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - `Relay::entry` puts `--run-credential` with the token for that run into the run's MCP server arguments. `runtime`
     supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits the token,
     the command, the environment and file contents.
-  - Managed instructions reach Muse Code through the run's session hook (`Run::start_hook`), Pi through
-    its run extension, and Antigravity through its PreInvocation hook. Copilot reads them from a file
+  - Muse Code's session hook (`Run::start_hook`) supplies the managed instructions and reports the session. Pi receives
+    the instructions through its run extension. Antigravity includes the contents of the plugin's `rules/AGENTS.md` in
+    the model prompt. Copilot reads them from a file
     in the run's private folder (START-5). Other managed clients
     receive instructions from the MCP server. The Pi run extension registers its tools with
     deferred exposure. The person's Pi configuration governs exposure for their own entries.
