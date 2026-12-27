@@ -396,18 +396,30 @@ impl<'a> Run<'a> {
         &self,
         variables: impl IntoIterator<Item = (&'v str, &'v str)>,
     ) -> Option<String> {
+        self.start_hook(variables, false)
+    }
+
+    /// The same command, which where `instructs` also gives the model the run's instructions, for a
+    /// CLI that takes them from this hook (START-5).
+    pub fn start_hook<'v>(
+        &self,
+        variables: impl IntoIterator<Item = (&'v str, &'v str)>,
+        instructs: bool,
+    ) -> Option<String> {
         let file = self.session_file?.to_string_lossy();
         let profile = self.profile();
         let args = [
             HookArg::Literal(&file),
             HookArg::Word("--cli"),
             HookArg::Word(&profile.catalog.cli),
+            HookArg::Word("--instructions"),
         ];
+        let args = &args[..if instructs { 4 } else { 3 }];
         Some(hook_command(
             profile,
             self.hook_host(),
             "session-start",
-            &args,
+            args,
             variables,
         ))
     }

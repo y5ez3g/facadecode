@@ -789,6 +789,14 @@ mod tests {
         )
     }
 
+    /// The same hook in a run with the tools, which also gives the instructions (START-5).
+    pub(super) fn muse_start_hook() -> String {
+        muse_hook(
+            "session-start '/home/.facade/framework/runs/a3/1f/session' --cli muse --instructions",
+            "'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' 'muse' '--instructions'",
+        )
+    }
+
     #[test]
     fn a_console_line_break_goes_as_the_key_the_rule_names() {
         breaks_lines_with("muse", LineBreakKey::ShiftEnter, KeyRecord::SHIFT_ENTER);

@@ -307,8 +307,9 @@ post-exit grace period. A removal or lost connection uses the corresponding Shel
 
 #### hooks
 
-`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>]`, `session-prompt <file> <cli>`
+`hooks.rs` handles the CLI's managed hooks. `session-start [<file>] [--skill] [--cli <cli>] [--instructions]`, `session-prompt <file> <cli>`
 and `title <file> [command] [--cli <cli>]` write the session report only to the current run's private session file.
+With `--instructions`, `session-start` also prints the run's managed instructions for Muse Code (START-5).
 Kiro's shared hook calls `session-start` without a session file. It uses `FACADE_RUN` to locate the run folder
 (START-36). When Grok Build's shared hook or a hook from an earlier version calls `session-start` without a file, it
 uses `FACADE_AGENT` to find the agent's current run.

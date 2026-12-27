@@ -526,7 +526,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - `Relay::entry` puts `--run-credential` with the token for that run into the run's MCP server arguments. `runtime`
     supplies the token. The debug output of a `Run`, its `Relay`, a `LaunchPlan` and a `CommandLine` omits the token,
     the command, the environment and file contents.
-  - Managed instructions reach Muse Code through the run's own SessionStart hook, Pi through
+  - Managed instructions reach Muse Code through the run's session hook (`Run::start_hook`), Pi through
     its run extension, and Antigravity through its PreInvocation hook. Copilot reads them from a file
     in the run's private folder (START-5). Other managed clients
     receive instructions from the MCP server. The Pi run extension registers its tools with
@@ -610,7 +610,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
   - Each hook command ends with `--home` and the run's Facade home (`Run::hook_host`, START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
-    `FACADE_AGENT` in its `instructions`, `session-start` and `approve` hooks.
+    `FACADE_AGENT` in its `session-start` and `approve` hooks.
   - On Windows, the person's own Antigravity title command, when enabled, goes into Facade Framework's
     encoded title command as one literal argument. A command with a double quote, CR or LF
     stays as it is. As with settings Facade Framework cannot read, Facade Framework adds nothing to the run's settings

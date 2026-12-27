@@ -1859,7 +1859,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
             .as_str()
             .map(str::to_string);
         let instructions = "instructions.md";
-        if hook.contains(" hook instructions muse") {
+        if hook.contains(" hook instructions muse") || hook.contains(" --cli muse --instructions") {
             assert_eq!(context, Some(own(instructions)), "{cli}'s hook `{hook}`");
         } else if hook.contains(" hook instructions agy") {
             assert_eq!(

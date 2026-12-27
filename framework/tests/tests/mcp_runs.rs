@@ -365,15 +365,16 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
             .is_some_and(|credential| !credential.is_empty())
     );
     let hook = given(&ada, "hooks").unwrap();
-    // On Windows the command is encoded PowerShell, its script `& '…' 'hook' 'instructions' 'muse'`.
-    let command = hook["SessionStart"][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
+    // One hook reports the session and gives the instructions. On Windows its command is encoded
+    // PowerShell, its script `& '…' 'hook' 'session-start' …`.
+    let starts = hook["SessionStart"].as_array().unwrap();
+    assert_eq!(starts.len(), 1, "{hook}");
+    let command = starts[0]["hooks"][0]["command"].as_str().unwrap();
     #[cfg(windows)]
     let command = powershell_script(command).unwrap_or_default();
     assert!(
-        command.contains(" hook instructions muse --home ")
-            || command.contains("'hook' 'instructions' 'muse' '--home' "),
+        command.contains(" --cli muse --instructions --home ")
+            || command.contains(" '--cli' 'muse' '--instructions' '--home' "),
         "{hook}"
     );
     assert_eq!(
@@ -1000,6 +1001,60 @@ fn the_instructions_hook_gives_the_run_s_own_session_its_agent_s_instructions() 
         "the instructions alone"
     );
     assert_eq!(run_hook(&home, "instructions", "agy", "{}", &[]), "{}");
+}
+
+/// START-5, START-17: one hook at a Muse Code session's start both reports the run's own session and
+/// gives the model the run's instructions. For another session, such as a subagent's, it does
+/// neither, and without `--instructions` it only reports.
+#[test]
+fn start_5_the_session_hook_of_a_muse_code_run_also_gives_its_instructions() {
+    let home = TestHome::new("starthook");
+    let folder = home.path.join("framework/runs/a3/5a1f00d1c0ffee00");
+    std::fs::create_dir_all(&folder).unwrap();
+    let instructions = "You are Facade agent a3.";
+    std::fs::write(folder.join("instructions.md"), instructions).unwrap();
+    let file = folder.join("session");
+    let own = "86da4482-2bae-4a45-b193-a5664c19826a";
+    let run = |session: &str, instructs: &[&str]| {
+        std::fs::write(&file, "").unwrap();
+        let mut hook = home
+            .command(&test_binaries().facade)
+            .args(["hook", "session-start"])
+            .arg(&file)
+            .args(["--cli", "muse"])
+            .args(instructs)
+            .env("FACADE_AGENT", "a3")
+            .env("MUSE_SESSION_ID", own)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = json!({ "hook_event_name": "SessionStart", "session_id": session });
+        write!(hook.stdin.take().unwrap(), "{input}").unwrap();
+        let output = hook.wait_with_output().unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let saved = std::fs::read_to_string(&file).unwrap();
+        (String::from_utf8(output.stdout).unwrap(), saved)
+    };
+    let (printed, saved) = run(own, &["--instructions"]);
+    let given: Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(
+        given["hookSpecificOutput"]["additionalContext"],
+        instructions
+    );
+    assert!(saved.contains(own), "{saved}");
+    let (printed, saved) = run(own, &[]);
+    assert_eq!(printed, "");
+    assert!(saved.contains(own), "{saved}");
+    let another = "96da4482-2bae-4a45-b193-a5664c19826b";
+    assert_eq!(
+        run(another, &["--instructions"]),
+        (String::new(), String::new())
+    );
 }
 
 /// The instructions Muse Code's and Antigravity's runs take from their hook, which their start
