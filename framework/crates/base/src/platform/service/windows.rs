@@ -36,9 +36,9 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use super::{Candidate, Locked, STARTUP_CHANNEL, Service, StartupChannel, StartupReport};
+use crate::platform::process::{birth, fork_lock, own_identity};
 use crate::platform::socket_paths::ClientSocket;
 use crate::platform::startup::{self, Attempt};
-use crate::platform::unix_process::{birth, fork_lock, own_identity};
 use crate::process::ProcessIdentity;
 
 /// How often a start's channel is checked for its report.

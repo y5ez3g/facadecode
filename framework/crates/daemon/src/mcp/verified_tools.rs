@@ -2,14 +2,15 @@
 
 use std::time::{Duration, Instant};
 
-use facade_base::address::selector::{self, MessageAddress};
+use facade_base::address::{self, MessageAddress};
 use facade_base::api_v1::daemon::{
-    self as wire, AgentKind, AgentListArgs, AgentRef, AgentState, AgentTarget, AgentTargetArgs,
-    AgentTypeArgs, DaemonCall, ScreenArgs, SingleMachineScope, StartArgs, StopAcceptance,
-    StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
+    self as wire, AgentListArgs, AgentRef, AgentTarget, AgentTargetArgs, AgentTypeArgs, DaemonCall,
+    ScreenArgs, SingleMachineScope, StartArgs, StopAcceptance, StopAcceptedItem, StopArgs,
+    StopSelection, TerminalInput,
 };
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::jsonrpc::decode_arguments;
+use facade_base::model::agent::{AgentKind, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineIdentity;
 use facade_base::model::message::MessageRef;
@@ -213,7 +214,10 @@ async fn start(
         Ok(started) => {
             // START-65: where Facade Framework there runs outside a desktop, the result says so.
             let warning = started.outside_desktop.and_then(|reason| {
-                facade_base::outside_desktop_warning_for_agents(reason, &started.agent.address)
+                facade_base::texts::outside_desktop_warning_for_agents(
+                    reason,
+                    &started.agent.address,
+                )
             });
             let agent = started.agent;
             let mut result = json!({
@@ -508,7 +512,7 @@ fn parse_read(
     args: &ReadMessagesArgs,
 ) -> Result<(Option<MessageAddress<'_>>, Option<MessageAddress<'_>>), ErrorBody> {
     let parse = |input| {
-        selector::parse_message_address(input)
+        address::parse_message_address(input)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))
     };
     let after = args.after.as_deref().map(parse).transpose()?;

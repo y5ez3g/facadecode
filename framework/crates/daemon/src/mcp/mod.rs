@@ -277,7 +277,7 @@ impl Relay {
 
 /// The tools in catalog order, each bound to its action by the definition's name.
 static TOOLS: LazyLock<Vec<ToolEntry>> = LazyLock::new(|| {
-    let definitions: Vec<Value> = serde_json::from_str(facade_base::tools::DEFINITIONS)
+    let definitions: Vec<Value> = serde_json::from_str(facade_base::texts::tools::DEFINITIONS)
         .expect("the tool definitions are JSON");
     definitions
         .into_iter()

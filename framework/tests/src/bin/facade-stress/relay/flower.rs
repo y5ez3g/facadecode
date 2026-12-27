@@ -312,7 +312,7 @@ pub(crate) fn run(options: &SuiteOptions) -> Result<bool> {
         return sites::run(options, plan);
     }
     // Each watched process holds a descriptor until it ends.
-    facade_base::limits::raise_open_files();
+    facade_base::system::raise_open_files();
     fs::create_dir_all(&options.out)?;
     let root = plan
         .root

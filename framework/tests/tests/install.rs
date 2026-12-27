@@ -1004,7 +1004,7 @@ fn machine_list_shows_the_version_and_the_api_keeps_the_build() {
 #[test]
 #[cfg(unix)]
 fn install_only_refuses_linked_program_directories() {
-    let selected = facade_base::build_id();
+    let selected = facade_base::build::id();
     for link in ["bin".into(), format!("bin/{selected}")] {
         let home = TestHome::new("linked-program-directory");
         let isolated = home.folder().join("unselected-program-directory");
@@ -1039,12 +1039,12 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
     }
     let database = core.join("facade.db");
     std::fs::write(&database, b"saved records").unwrap();
-    let stale = facade_base::unix_process::own_identity().unwrap();
+    let stale = facade_base::process::own_identity().unwrap();
     let stale = json!({ "pid": stale.pid, "birth": stale.birth }).to_string();
     let record = core.join("daemon.lock");
     std::fs::write(&record, &stale).unwrap();
 
-    let held = facade_base::service::lock_keeper_if_unowned(&core)
+    let held = facade_base::test_support::lock_keeper_if_unowned(&core)
         .unwrap()
         .unwrap();
     let deferred = home.run_facade(&["daemon", "--install-only"]);
@@ -1103,7 +1103,7 @@ fn install_keeps_core_custody_and_repairs_legacy_launchers() {
         for name in ["facade", "facade-mcp"] {
             let link = std::fs::read_link(bin.join(name)).unwrap();
             let build = link.iter().next().unwrap().to_str().unwrap();
-            assert!(facade_base::compare_builds(build, build).is_some());
+            assert!(facade_base::build::compare(build, build).is_some());
             let launcher = bin.join(name).canonicalize().unwrap();
             let selected = home.path.join("framework/bin").join(name);
             assert_eq!(launcher, selected.canonicalize().unwrap());

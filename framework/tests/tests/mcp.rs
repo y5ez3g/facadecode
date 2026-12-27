@@ -616,7 +616,7 @@ fn mcp_2_facade_mcp_serves_its_agent_until_its_input_ends() {
     };
     assert_eq!(
         answered(1)["result"]["instructions"],
-        facade_base::instructions::for_connection()
+        facade_base::texts::instructions::for_connection()
     );
     assert_eq!(
         answered(2)["result"]["tools"].as_array().map(Vec::len),

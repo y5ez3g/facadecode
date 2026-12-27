@@ -60,10 +60,10 @@ It never does these:
 #### Depends on
 
 - `facade-base` provides `model` (`ErrorBody`), `system` (`SYSTEM`, `env_var`, `set_env_var`, `remove_env_var`,
-  `same_variable`, `home_folder_in`), `files` (`real_path`, `folder_key`) and `time` (`iso_time`,
-  `parse_iso_time`). The drivers use `programs` to find programs, compare paths and quote commands. The Muse
-  Code driver also uses `start` (`StartCommand`), `instructions` and `tools`. The Oh My Pi driver uses `tools`,
-  and the Antigravity plugin uses `version()`.
+  `same_variable`, `home_folder_in`), `files` (`real_path`, `same_path`, `folder_key`) and `time` (`iso_time`,
+  `parse_iso_time`). The drivers use `programs` to locate executables and quote commands. The Muse Code driver
+  also uses `launch` (`LaunchCommand`), `texts::instructions` and `texts::tools`. The Oh My Pi driver uses
+  `texts::tools`, and the Antigravity plugin uses `build::version()`.
 - `facade-kernel` defines the traits each CLI's `Driver` implements and the `Registration` type used to register the
   CLI. It also provides shared functions and types. The kernel passes a
   [Frame](../../../framework/crates/kernel/src/reading.rs) to drivers that interpret the CLI's screen layout. They

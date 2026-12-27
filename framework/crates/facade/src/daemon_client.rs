@@ -15,10 +15,11 @@ use facade_base::api_v1::{
     ApiVersion, ApiVersions, ErrorBody, NoArgs, Request, ServerMessage, encode_line, keeper,
     read_server_message,
 };
-use facade_base::paths::{ClientSocket, allow_timeout_on_hangup};
+use facade_base::process::{Presence, presence};
 use facade_base::service::{self, Candidate, Report, Service};
-use facade_base::unix_process::{Presence, presence};
-use facade_base::{programs, startup};
+use facade_base::sockets::{ClientSocket, allow_timeout_on_hangup};
+use facade_base::test_points;
+use facade_base::{install, startup};
 
 use crate::errors::{self, Problem, ServeFailure};
 
@@ -100,7 +101,7 @@ pub(super) fn report_project_restore_warnings(client: &DaemonClient) {
 fn first_connection(deadline: Option<Instant>) -> Result<DaemonClient, ConnectFailure> {
     let client = connect_with_takeover(Purpose::Command(deadline), &|| false, &mut |_| true)?;
     // A test can hold a command here, after its hello and before its call.
-    service::gate_for_test("command-connected");
+    test_points::gate_for_test("command-connected");
     Ok(client)
 }
 
@@ -124,7 +125,7 @@ pub(super) fn probe() -> anyhow::Result<Option<DaemonClient>> {
     let socket = facade_base::paths::daemon_socket().map_err(explicit)?;
     let until = Instant::now() + RUNNING_TIMEOUT;
     let client = connect_local(&socket, until, &mut |_| true).map_err(explicit)?;
-    if client.is_none() && services_running(&facade_base::paths::framework_dir()?)? {
+    if client.is_none() && services_running(&facade_base::paths::framework_folder()?)? {
         return Err(explicit(anyhow::anyhow!(errors::daemon_slow(
             true,
             RUNNING_TIMEOUT.as_secs()
@@ -214,10 +215,10 @@ fn connect_with_takeover(
     cancelled: &dyn Fn() -> bool,
     opening: &mut dyn FnMut(&ClientSocket) -> bool,
 ) -> Result<DaemonClient, ConnectFailure> {
-    let ours = facade_base::build_id();
+    let ours = facade_base::build::id();
     // LIFE-43: asked before a sleeping home wakes, and again of the daemon that answers.
-    if let Some(selected) = programs::current_build() {
-        programs::refuse_over_release(&ours, &selected).map_err(permanent)?;
+    if let Some(selected) = install::selected_build() {
+        install::refuse_over_release(&ours, &selected).map_err(permanent)?;
     }
     let mut client = reach_daemon(
         if purpose == Purpose::Install {
@@ -231,12 +232,12 @@ fn connect_with_takeover(
         |socket, until| connect_local(socket, until, opening),
     )?;
     let running = &client.hello_result.build;
-    programs::refuse_over_release(&ours, running).map_err(permanent)?;
-    let selected = programs::current_build();
-    if !facade_base::takes_over(&ours, running)
-        || selected
-            .as_deref()
-            .is_some_and(|selected| selected != ours && !facade_base::takes_over(&ours, selected))
+    install::refuse_over_release(&ours, running).map_err(permanent)?;
+    let selected = install::selected_build();
+    if !facade_base::build::takes_over(&ours, running)
+        || selected.as_deref().is_some_and(|selected| {
+            selected != ours && !facade_base::build::takes_over(&ours, selected)
+        })
     {
         return Ok(client);
     }
@@ -260,7 +261,7 @@ fn connect_with_takeover(
                 |socket, until| {
                     Ok(connect_local(socket, until, opening)?.filter(|client| {
                         let build = &client.hello_result.build;
-                        build == &ours || facade_base::takes_over(build, &ours)
+                        build == &ours || facade_base::build::takes_over(build, &ours)
                     }))
                 },
             )
@@ -312,17 +313,18 @@ fn ask_to_take_over(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<DaemonUpgradeResult, ConnectFailure> {
     let running = client.hello_result.build.clone();
-    let program = facade_base::this_program().map_err(permanent)?;
+    let program = facade_base::build::this_program().map_err(permanent)?;
     // A pre-split daemon must order the offer before it can drain its runs. Give
     // it a legacy install name for these same binaries. The next daemon publishes
     // and reports the real Framework build when it starts.
     let legacy_floor = selected
         .filter(|build| {
-            !facade_base::is_framework_build(build) && facade_base::takes_over(build, &running)
+            !facade_base::build::is_framework(build)
+                && facade_base::build::takes_over(build, &running)
         })
         .unwrap_or(&running);
-    let build =
-        facade_base::legacy_handover_build(ours, legacy_floor).unwrap_or_else(|| ours.to_owned());
+    let build = facade_base::build::legacy_takeover_build(ours, legacy_floor)
+        .unwrap_or_else(|| ours.to_owned());
     let upgrade = DaemonUpgradeArgs {
         program: program.display().to_string(),
         build,
@@ -361,7 +363,8 @@ fn ask_to_take_over(
             .and_then(|agents| serde_json::from_value(agents.clone()).ok())
             .unwrap_or_default();
         let mut message = errors::takeover_refused(ours, &running, &error);
-        if facade_base::version_of(ours) == facade_base::version_of(&running)
+        if facade_base::build::version_numbers(ours)
+            == facade_base::build::version_numbers(&running)
             && error
                 .downcast_ref::<ErrorBody>()
                 .is_some_and(|body| body.data.reason == "refused")
@@ -443,7 +446,7 @@ fn takeover_versions(supported: &[ApiVersion]) -> ApiVersions {
 /// The keeper one attempt started, if any, and its startup report.
 #[derive(Default)]
 struct StartedKeeper {
-    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<programs::KeeperLaunch>>>,
+    worker: Option<std::sync::mpsc::Receiver<anyhow::Result<service::KeeperStart>>>,
     candidate: Option<Candidate>,
     retry: Option<Instant>,
 }
@@ -462,10 +465,10 @@ impl StartedKeeper {
         std::thread::Builder::new()
             .name("start-keeper".into())
             .spawn(move || {
-                if let Err(std::sync::mpsc::SendError(Ok(programs::KeeperLaunch {
+                if let Err(std::sync::mpsc::SendError(Ok(service::KeeperStart {
                     candidate: Some(candidate),
                     ..
-                }))) = project.send(programs::start_keeper())
+                }))) = project.send(service::start_keeper())
                 {
                     candidate.into_process().reap_in_background();
                 }
@@ -475,7 +478,7 @@ impl StartedKeeper {
         Ok(())
     }
 
-    fn take(&mut self, launch: programs::KeeperLaunch) {
+    fn take(&mut self, launch: service::KeeperStart) {
         if let Some(why) = launch.desktop_failure {
             let _ = DESKTOP_FAILURE.set(why);
         }
@@ -551,7 +554,7 @@ impl Drop for StartedKeeper {
 }
 /// Opens the socket for an SSH machine hello. A passive link leaves a sleeping service idle.
 pub(super) fn machine_socket(wake: bool) -> anyhow::Result<Option<ClientSocket>> {
-    if !wake && !services_running(&facade_base::paths::framework_dir()?)? {
+    if !wake && !services_running(&facade_base::paths::framework_folder()?)? {
         return Ok(None);
     }
     let socket = reach_daemon(
@@ -600,7 +603,7 @@ impl WaitMode {
 }
 
 fn startup_error(failure: startup::Failure) -> ConnectFailure {
-    service::gate_for_test("startup-before-failure-report");
+    test_points::gate_for_test("startup-before-failure-report");
     let why = format!("{}: {}", failure.stage, failure.reason);
     permanent(Unstarted {
         hidden: errors::see_log(&why, &failure.log),
@@ -630,7 +633,7 @@ static DESKTOP_FAILURE: OnceLock<String> = OnceLock::new();
 /// Records a completed diagnostic after the command has written it to stderr.
 pub(super) fn acknowledge_startup_failure() {
     if let Some(dispatch) = DISPATCHED_FAILURE.get()
-        && let Ok(home) = facade_base::paths::framework_dir()
+        && let Ok(home) = facade_base::paths::framework_folder()
     {
         let _ = startup::acknowledge(&home, dispatch);
     }
@@ -665,12 +668,12 @@ fn reach_daemon<T>(
     let home = if mode.starts() {
         service::create_private_home()
     } else {
-        facade_base::paths::framework_dir()
+        facade_base::paths::framework_folder()
     }
     .map_err(permanent)?;
     let logs = home.join("logs");
     let socket = facade_base::paths::daemon_socket().map_err(permanent)?;
-    service::gate_for_test("startup-before-observing-daemon");
+    test_points::gate_for_test("startup-before-observing-daemon");
     let first = Instant::now();
     let fallback = startup::Budget::fresh();
     let fixed = if mode.observes() {
@@ -748,7 +751,7 @@ fn reach_daemon<T>(
                     };
                     followed_daemon = daemon.filter(|daemon| attempt.follows(daemon));
                     if followed_daemon.is_some() {
-                        service::gate_for_test("startup-following-daemon");
+                        test_points::gate_for_test("startup-following-daemon");
                     }
                 }
                 (budget, stage) = attempt.status();
@@ -768,7 +771,7 @@ fn reach_daemon<T>(
         {
             return Err(startup_error(failure));
         }
-        service::gate_for_test("startup-before-daemon-probe");
+        test_points::gate_for_test("startup-before-daemon-probe");
         let may_serve = holders.as_ref().is_none_or(|(daemon, _)| daemon.is_some());
         if !handoff_busy && should_probe_daemon(may_serve, deadline, Instant::now()) {
             let connected = match open(&socket, deadline) {
@@ -800,7 +803,7 @@ fn reach_daemon<T>(
                 return Ok(connected);
             }
         }
-        service::gate_for_test("startup-after-daemon-probe");
+        test_points::gate_for_test("startup-after-daemon-probe");
         if mode == WaitMode::Locked && !handoff_busy {
             match startup::peek_failure(&home) {
                 Ok(Some(failure)) => return Err(startup_error(failure)),
@@ -888,8 +891,8 @@ fn reach_daemon<T>(
 
 /// Background startup succeeds as soon as there is a verified living daemon holding the lock.
 pub(super) fn detach(installed_relay: bool) -> anyhow::Result<i32> {
-    programs::validate_running_build()?;
-    let home = facade_base::paths::framework_dir()?;
+    install::check_this_build()?;
+    let home = facade_base::paths::framework_folder()?;
     let accepted = reach_daemon(
         WaitMode::Locked,
         &|| false,
@@ -897,7 +900,7 @@ pub(super) fn detach(installed_relay: bool) -> anyhow::Result<i32> {
         None,
         |_, _| {
             let accepted = startup::accept_detach(&home);
-            service::gate_for_test("startup-after-detach-probe");
+            test_points::gate_for_test("startup-after-detach-probe");
             Ok(accepted?)
         },
     )
@@ -909,7 +912,7 @@ pub(super) fn detach(installed_relay: bool) -> anyhow::Result<i32> {
     }
     if installed_relay {
         let selected = facade_base::paths::facade_home()?;
-        let active = facade_base::paths::active_installation_home(&selected);
+        let active = facade_base::service::active_installation_home(&selected);
         let key = facade_base::paths::home_key(active.as_deref().unwrap_or(&selected));
         println_or_end!("facade-startup-home-key {key}");
     }
@@ -924,7 +927,7 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
     let [generation, pid, birth] = words else {
         anyhow::bail!("missing startup identity")
     };
-    let home = facade_base::paths::framework_dir()?;
+    let home = facade_base::paths::framework_folder()?;
     let attempt = startup::Attempt::of(&home, generation)
         .context("the startup attempt is no longer readable")?;
     let original = facade_base::process::ProcessIdentity {
@@ -990,7 +993,7 @@ pub(super) fn await_startup(words: &[String]) -> anyhow::Result<i32> {
 }
 
 fn await_unreported_startup() -> anyhow::Result<i32> {
-    let home = facade_base::paths::framework_dir()?;
+    let home = facade_base::paths::framework_folder()?;
     let fallback = startup::Budget::fresh();
     let mut followed = None;
     let mut end = fallback.end();
@@ -1063,7 +1066,7 @@ fn services_running(framework: &Path) -> std::io::Result<bool> {
 
 /// Selects a sleeping home's programs or waits for an admitted live takeover.
 pub(super) fn takeover() -> anyhow::Result<i32> {
-    if programs::select_running_if_idle()?.is_none()
+    if install::select_running_if_idle()?.is_none()
         && let Err(failure) = connect_with_takeover(Purpose::Install, &|| false, &mut |_| true)
     {
         let error = anyhow::Error::from(failure);
@@ -1083,13 +1086,13 @@ pub(super) fn takeover() -> anyhow::Result<i32> {
 }
 
 pub(super) fn install_only() -> anyhow::Result<i32> {
-    programs::select_running()?;
+    install::select_running()?;
     repair_legacy_launchers()?;
     Ok(0)
 }
 
 fn repair_legacy_launchers() -> anyhow::Result<()> {
-    if let Some(notice) = programs::repair_legacy_launchers()?
+    if let Some(notice) = install::repair_legacy_launchers()?
         .as_ref()
         .and_then(legacy_notice)
     {
@@ -1100,14 +1103,14 @@ fn repair_legacy_launchers() -> anyhow::Result<()> {
 
 /// What the person hears about the launchers an earlier Facade left in `core/bin`: nothing once
 /// they start this one, else why they still start the earlier one and what to do about it.
-fn legacy_notice(upgrade: &programs::LegacyUpgrade) -> Option<String> {
+fn legacy_notice(upgrade: &install::LegacyUpgrade) -> Option<String> {
     let reason = match &upgrade.status {
-        programs::LegacyStatus::Migrated => return None,
-        programs::LegacyStatus::Active(agents) => format!(
+        install::LegacyStatus::Migrated => return None,
+        install::LegacyStatus::Active(agents) => format!(
             "The previous version of Facade Framework still has running agents: {}.",
             agents.join(", ")
         ),
-        programs::LegacyStatus::Deferred(reason) => reason.clone(),
+        install::LegacyStatus::Deferred(reason) => reason.clone(),
     };
     Some(format!(
         "{reason} The launchers in {} still start that version.\n  \
@@ -1230,16 +1233,16 @@ pub(crate) mod tests {
     fn only_launchers_left_on_the_earlier_facade_are_reported() {
         let bin = PathBuf::from("/home/me/.facade/core/bin");
         let notice = |status| {
-            legacy_notice(&programs::LegacyUpgrade {
+            legacy_notice(&install::LegacyUpgrade {
                 bin: bin.clone(),
                 status,
             })
         };
-        assert_eq!(notice(programs::LegacyStatus::Migrated), None);
+        assert_eq!(notice(install::LegacyStatus::Migrated), None);
         let advice = "The launchers in /home/me/.facade/core/bin still start that version.\n  \
                       Tip: Let its agents finish or stop them, then run the installer again.";
         assert_eq!(
-            notice(programs::LegacyStatus::Active(vec![
+            notice(install::LegacyStatus::Active(vec![
                 "a1".into(),
                 "a4".into()
             ]))
@@ -1251,7 +1254,7 @@ pub(crate) mod tests {
         let reason = "Could not stop the idle daemon for the previous version of Facade Framework: \
                       Operation not permitted.";
         assert_eq!(
-            notice(programs::LegacyStatus::Deferred(reason.into())).unwrap(),
+            notice(install::LegacyStatus::Deferred(reason.into())).unwrap(),
             format!("{reason} {advice}")
         );
     }

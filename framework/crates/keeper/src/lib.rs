@@ -28,6 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use facade_base::service::{self, Locked, Service, StartupChannel};
 use facade_base::startup::Attempt;
+use facade_base::test_points;
 
 #[cfg(unix)]
 use keeper::Keeper;
@@ -76,7 +77,7 @@ fn prepare(
 ) -> anyhow::Result<Option<Keeper>> {
     service::close_inherited(channel, lease.as_ref())?;
     facade_base::perf::start("keeper");
-    service::gate_for_test("startup-before-keeper-lock");
+    test_points::gate_for_test("startup-before-keeper-lock");
     let framework = service::create_private_home()?;
     let startup = Attempt::inherited(&framework);
     if lease.is_some()

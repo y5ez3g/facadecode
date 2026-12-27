@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::api_v1::daemon::OutsideDesktop;
+use crate::model::machine::OutsideDesktop;
 use crate::platform::system::{SYSTEM, System, env_var};
 
 /// Why this daemon runs outside a desktop session, read once as it starts (START-65): from the
@@ -420,7 +420,7 @@ mod imp {
             let account = TokenUserSid::current()
                 .and_then(|sid| sid.to_sid_string())
                 .context("this account's SID could not be read")?;
-            let nonce = crate::random_u64();
+            let nonce = crate::system::random_u64();
             let name = task_name(nonce);
             let definition = task_definition(&account, &console_host, &program, &home_hex);
             let file = framework.join(format!("desktop-task-{nonce:016x}.xml"));
@@ -496,7 +496,7 @@ mod imp {
             let marker = folder.join("ran");
             let system = super::super::super::windows::system_folder().unwrap();
             let account = TokenUserSid::current().unwrap().to_sid_string().unwrap();
-            let name = task_name(crate::random_u64());
+            let name = task_name(crate::system::random_u64());
             // cmd.exe stands in for the console host: `/d /c` and an echo in place of the program.
             let definition = super::super::task_definition(
                 &account,

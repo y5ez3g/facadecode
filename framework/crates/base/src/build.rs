@@ -14,12 +14,12 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Orders stable builds by version line, version and source commit time. The Framework line
 /// starts again at 0.0.1 and sorts after the builds from before the split, including 0.1.x.
 /// Build hashes identify sources without affecting their rank.
-pub fn compare_builds(left: &str, right: &str) -> Option<Ordering> {
+pub fn compare(left: &str, right: &str) -> Option<Ordering> {
     Some(build_order(left)?.cmp(&build_order(right)?))
 }
 
 fn build_order(build: &str) -> Option<(bool, [u64; 3], Option<u64>)> {
-    let version = version_of(build)?;
+    let version = version_numbers(build)?;
     let Some((_, source)) = build.split_once('+') else {
         return Some((false, version, None));
     };
@@ -43,20 +43,20 @@ fn build_order(build: &str) -> Option<(bool, [u64; 3], Option<u64>)> {
 }
 
 /// Whether this is a valid build of the Framework line after the product versions split.
-pub fn is_framework_build(build: &str) -> bool {
+pub fn is_framework(build: &str) -> bool {
     build_order(build).is_some_and(|(framework, _, _)| framework)
 }
 
 /// The source commit time in a valid dated build, regardless of its version line.
-pub fn build_time(build: &str) -> Option<u64> {
+pub fn commit_time(build: &str) -> Option<u64> {
     build_order(build)?.2
 }
 
 /// A name a pre-split 0.1.x installation can order ahead of its current build. Use it only
 /// to hand the actual Framework binaries to pre-split code for installation or takeover.
 /// The replacement daemon installs and reports its marked Framework identity.
-pub fn legacy_handover_build(framework: &str, legacy: &str) -> Option<String> {
-    if !is_framework_build(framework) {
+pub fn legacy_takeover_build(framework: &str, legacy: &str) -> Option<String> {
+    if !is_framework(framework) {
         return None;
     }
     let (false, [0, 1, _], time) = build_order(legacy)? else {
@@ -73,28 +73,28 @@ pub fn legacy_handover_build(framework: &str, legacy: &str) -> Option<String> {
         return Some(legacy.to_owned());
     }
     let time = time.map_or(Some(0), |time| time.checked_add(1))?;
-    Some(format!("{}+{time}.{hash}", build_version(legacy)))
+    Some(format!("{}+{time}.{hash}", version_text(legacy)))
 }
 
 /// Whether a running Facade Framework of build `running` can hand over to the newer build
 /// (NET-36, LIFE-43).
 pub fn takes_over(newer: &str, running: &str) -> bool {
-    compare_builds(newer, running) == Some(Ordering::Greater) && !needs_own_home(newer, running)
+    compare(newer, running) == Some(Ordering::Greater) && !needs_own_home(newer, running)
 }
 
 /// Whether `build` is a development build, which has no source commit time, and newer than the
 /// release `installed`. It cannot replace the release (LIFE-43), so it runs only in a home of its
 /// own.
 pub fn needs_own_home(build: &str, installed: &str) -> bool {
-    compare_builds(build, installed) == Some(Ordering::Greater)
-        && build_time(build).is_none()
-        && build_time(installed).is_some()
+    compare(build, installed) == Some(Ordering::Greater)
+        && commit_time(build).is_none()
+        && commit_time(installed).is_some()
 }
 
 /// The version `build` names, its three numbers before any `+` (`[0, 2, 1]` for `0.2.1+4f2a`).
 /// None unless there are exactly three numbers.
-pub fn version_of(build: &str) -> Option<[u64; 3]> {
-    let numbers: Vec<u64> = build_version(build)
+pub fn version_numbers(build: &str) -> Option<[u64; 3]> {
+    let numbers: Vec<u64> = version_text(build)
         .split('.')
         .map(str::parse)
         .collect::<Result<_, _>>()
@@ -104,7 +104,7 @@ pub fn version_of(build: &str) -> Option<[u64; 3]> {
 
 /// This build's identity: [`VERSION`] and the Framework marker, followed by the source commit
 /// time and hash from `FACADE_BUILD` or `dev`. In a test, the build the test has it play.
-pub fn build_id() -> String {
+pub fn id() -> String {
     if let Some(played) = played() {
         return played.build.clone();
     }
@@ -117,13 +117,15 @@ pub fn build_id() -> String {
 }
 
 /// The version text in a build ID, including any pre-release suffix.
-pub fn build_version(build: &str) -> &str {
+pub fn version_text(build: &str) -> &str {
     build.split_once('+').map_or(build, |(version, _)| version)
 }
 
-/// This build's version without its commit.
+/// Returns the build's version without the commit information. If a test simulates another build,
+/// this function returns that build's version. [`VERSION`] always gives the version compiled into
+/// the program.
 pub fn version() -> String {
-    build_version(&build_id()).to_owned()
+    version_text(&id()).to_owned()
 }
 
 /// The program a service installs to run as this one: this program, or in a test, the test's
@@ -223,11 +225,11 @@ mod tests {
     /// A build's version is its three numbers before any `+`.
     #[test]
     fn a_build_s_version_is_its_numbers() {
-        assert_eq!(version_of("0.2.1"), Some([0, 2, 1]));
-        assert_eq!(version_of("0.10.0+4f2a"), Some([0, 10, 0]));
-        assert!(version_of("0.10.0") > version_of("0.9.9"));
+        assert_eq!(version_numbers("0.2.1"), Some([0, 2, 1]));
+        assert_eq!(version_numbers("0.10.0+4f2a"), Some([0, 10, 0]));
+        assert!(version_numbers("0.10.0") > version_numbers("0.9.9"));
         for build in ["", "0.2", "0.2.1.4", "x.2.1", "0.2.1-rc"] {
-            assert_eq!(version_of(build), None, "{build}");
+            assert_eq!(version_numbers(build), None, "{build}");
         }
     }
 
@@ -277,20 +279,20 @@ mod tests {
             ("0.1.6+framework.1.a", "0.1.0+framework.999999.old"),
             ("0.1.7", "0.1.6+999999.old"),
         ] {
-            assert_eq!(compare_builds(new, old), Some(Ordering::Greater));
-            assert_eq!(compare_builds(old, new), Some(Ordering::Less));
+            assert_eq!(compare(new, old), Some(Ordering::Greater));
+            assert_eq!(compare(old, new), Some(Ordering::Less));
         }
         assert_eq!(
-            compare_builds("0.0.1+framework.1.a", "0.0.1+framework.1.b"),
+            compare("0.0.1+framework.1.a", "0.0.1+framework.1.b"),
             Some(Ordering::Equal)
         );
         assert!(takes_over("0.0.1+framework.1.a", "0.0.1+framework.dev"));
-        assert!(is_framework_build("0.1.6+framework.dev"));
-        assert!(!is_framework_build("0.1.6+framework"));
-        assert_eq!(build_time("0.0.1+framework.dev"), None);
-        assert_eq!(build_time("0.0.1+framework.42.a"), Some(42));
+        assert!(is_framework("0.1.6+framework.dev"));
+        assert!(!is_framework("0.1.6+framework"));
+        assert_eq!(commit_time("0.0.1+framework.dev"), None);
+        assert_eq!(commit_time("0.0.1+framework.42.a"), Some(42));
         for invalid in ["0.0.1+framework.2", "0.0.1-rc1+framework.1.a"] {
-            assert_eq!(compare_builds(invalid, invalid), None);
+            assert_eq!(compare(invalid, invalid), None);
         }
     }
 
@@ -298,14 +300,14 @@ mod tests {
     fn the_legacy_install_name_sorts_between_the_old_and_actual_build() {
         let old = "0.1.6+1795920106.28030b7d7";
         let new = "0.0.1+framework.1795925000.a";
-        let handover = legacy_handover_build(new, old).unwrap();
-        assert_eq!(version_of(&handover), Some([0, 1, 6]));
-        assert_eq!(build_time(&handover), Some(1795920107));
-        assert!(!is_framework_build(&handover));
+        let handover = legacy_takeover_build(new, old).unwrap();
+        assert_eq!(version_numbers(&handover), Some([0, 1, 6]));
+        assert_eq!(commit_time(&handover), Some(1795920107));
+        assert!(!is_framework(&handover));
         assert!(takes_over(&handover, old));
         assert!(takes_over(new, &handover));
-        assert_eq!(legacy_handover_build(new, &handover), Some(handover));
-        assert_eq!(legacy_handover_build(old, old), None);
-        assert_eq!(legacy_handover_build(new, new), None);
+        assert_eq!(legacy_takeover_build(new, &handover), Some(handover));
+        assert_eq!(legacy_takeover_build(old, old), None);
+        assert_eq!(legacy_takeover_build(new, new), None);
     }
 }

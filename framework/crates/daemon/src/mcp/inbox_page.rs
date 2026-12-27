@@ -1,6 +1,6 @@
 //! The inline part of an inbox snapshot, selected before Post settles its delivery.
 
-use facade_base::address::selector;
+use facade_base::address;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::machine::MachineIdentity;
 use facade_base::model::message::{FACADE, HUMAN, Message, MessagesSnapshot, sender_role_label};
@@ -73,7 +73,7 @@ fn view(
         FACADE => FACADE.to_string(),
         HUMAN | "command_line" if message.command_line_reply => {
             let machine = machine_selector(mailbox, machines)?;
-            selector::format_command_reply_address(&message.message_id, &machine)
+            address::format_command_reply_address(&message.message_id, &machine)
         }
         HUMAN | "command_line" => "command_line".to_string(),
         id => qualified(

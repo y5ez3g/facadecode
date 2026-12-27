@@ -7,10 +7,9 @@ use std::time::Duration;
 use facade_base::api_v1::daemon::{AgentsChange, AgentsSnapshot};
 use facade_base::api_v1::{
     Size, Topic,
-    daemon::{self as wire, AttachmentInfo, AttachmentKind, Caller},
+    daemon::{self as wire, Caller},
 };
-use facade_base::model::agent::AgentRef;
-use facade_base::model::agent::AgentsUpdate;
+use facade_base::model::agent::{AgentRef, AgentsUpdate, AttachmentInfo, AttachmentKind};
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_base::{
     jsonrpc::decode_arguments,
@@ -738,7 +737,7 @@ fn shell_exit_status(exit: &ProcessExit) -> Option<i32> {
     exit.code.or_else(|| {
         exit.signal
             .as_deref()
-            .and_then(facade_base::unix_process::signal_number)
+            .and_then(facade_base::process::signal_number)
             .map(|number| 128 + number)
     })
 }

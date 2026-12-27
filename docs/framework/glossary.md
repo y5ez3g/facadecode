@@ -393,8 +393,8 @@ stay.
 | launch command | `CommandLine`, `CommandLineRule` |
 | start, not launch | `service::launch`, `Supervisor::launch`, `launch_with_settings` |
 | send, not post | `Messages::post`, `Posted` |
-| folder, not dir | `paths::framework_dir`, `socket_dir` |
-| take over or drain, not hand over | `hand_over` (takeover), `handed_over_cleanly`, `HANDOVER_TIME` |
+| folder, not dir | `socket_dir` |
+| take over or drain, not hand over | `hand_over` (takeover), `handed_over_cleanly` |
 | ended, not gone | `daemon_gone` (keeper) |
 | response or reply, not answer | `TypingAnswer`, `StartAnswer`, `hello_answer`, `closing_answered`, `answer_to`, `settled_answer` |
 | scrollback, not history | `HistoryKeeper` (screen) |
@@ -402,11 +402,10 @@ stay.
 | commands, not mailbox | an actor's `mailbox` |
 | resume, not restart | screen's `restart.rs`, `leave_for_restart`, `reset_for_restart` |
 | one meaning for settle | the kernel's `settle_time`, how long a draft must stay still |
-| a name that reads alone | `programs::Held` (the programs a daemon holds open); the daemon's `Sender` (who said something), which shares its name with channel senders |
-| `_TIMEOUT`, not `_TIME`, `_WAIT` or `_WITHIN` | `QUIET_TIME`, `DRAIN_TIME`, `CLOSING_TIME`, `HANDOVER_TIME`, `COMMAND_TIME`, `DELIVERY_TIME`, `READY_WAIT`, `RESPONSE_WAIT`, `SAID_WAIT`, `CLOSING_ANSWERED_WITHIN` |
-| `MAX_`, not `_LIMIT` or `MOST_` | `READ_LIMIT`, `ADD_LIMIT`, `TURN_LIMIT`, `OUTBOX_LIMIT`, `SESSION_FILE_LIMIT`, `MAX_MESSAGES_LIMIT` |
+| a name that reads alone | the daemon's `Sender` (who said something), which shares its name with channel senders |
+| `_TIMEOUT`, not `_TIME`, `_WAIT` or `_WITHIN` | `COMMAND_TIME`, `DELIVERY_TIME`, `READY_WAIT`, `RESPONSE_WAIT`, `SAID_WAIT`, `CLOSING_ANSWERED_WITHIN` |
+| `MAX_`, not `_LIMIT` or `MOST_` | `READ_LIMIT`, `ADD_LIMIT`, `TURN_LIMIT`, `OUTBOX_LIMIT`, `SESSION_FILE_LIMIT` |
 | `_DELAY` or a threshold, not `_AFTER` or `AFTER_` | `ENTER_DRAWN_AFTER`, `HEALTHY_AFTER`, `CHECKPOINT_AFTER_BYTES` |
 | `_INTERVAL`, not `_EVERY` | `FOLLOW_EVERY` |
-| process, not one system's name, for code on every system | `unix_process` |
 | console, not terminal, for the person's | facade's `terminal_size`, `RESTORE_TERMINAL_SEQUENCE` |
 | machine and machine session, not peer and link | the network's `Peer`, `peer`, `links`, `pending_links` and `close_link`; the hidden command `facade machine link` |

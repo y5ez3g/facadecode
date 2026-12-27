@@ -233,7 +233,7 @@ Windows differences:
 | Facade Extension | Person | No | An editor terminal tab attached to the daemon's screen | The extension host's terminal environment, `TERM_PROGRAM=vscode`, `FACADE_HOME`, `CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1` |
 
 Sources: `framework/crates/daemon/src/service.rs` `start_request()`, `framework/crates/daemon/src/service.rs`
-`shell_unattended()`, `framework/crates/base/src/start.rs` `carry_unattended()`,
+`shell_unattended()`, `framework/crates/base/src/launch.rs` `carry_unattended()`,
 `framework/crates/daemon/src/operations.rs` `resume()`, `framework/crates/facade/src/main.rs` `require_console()`,
 `framework/crates/daemon/src/command_line.rs` `launch_context()`, `framework/crates/daemon/src/resume.rs`
 `resume_environment()`, `framework/crates/kernel/src/runtime/runs/preparation/environment.rs` `creator_environment()`,

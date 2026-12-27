@@ -4,8 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use facade_base::model::error::ErrorBody;
-use facade_base::process::ProcessIdentity;
-use facade_base::unix_process;
+use facade_base::process::{self, ProcessIdentity};
 
 use crate::guests::RelayProcess;
 use crate::store::NativeRelayTable;
@@ -110,7 +109,7 @@ impl Bindings {
     fn predates_migration(&self, process: &ProcessIdentity) -> bool {
         self.table
             .cutoff()
-            .is_some_and(|cutoff| unix_process::born_before(&process.birth, cutoff))
+            .is_some_and(|cutoff| process::born_before(&process.birth, cutoff))
     }
 
     pub(crate) fn sweep(&self) {
@@ -141,7 +140,7 @@ impl Ancestry {
     pub(super) fn read_through(&mut self, depth: usize) {
         while self.parents.len() < depth && !self.reached_end {
             let child = self.parents.last().unwrap_or(&self.relay);
-            if let Ok(Some(parent)) = unix_process::parent_identity(child) {
+            if let Ok(Some(parent)) = process::parent_identity(child) {
                 self.parents.push(parent);
             } else {
                 self.reached_end = true;

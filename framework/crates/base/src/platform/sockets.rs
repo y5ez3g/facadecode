@@ -9,8 +9,6 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use super::socket_paths::ClientSocket;
-
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -81,7 +79,8 @@ impl ServerPeer {
 
 /// A connection inside this process: the client's end, and the daemon's to serve. For the daemon's
 /// own MCP tools.
-pub fn pair() -> io::Result<(ClientSocket, ServerSocket)> {
+#[cfg(any(test, feature = "test-support"))]
+pub fn pair() -> io::Result<(super::socket_paths::ClientSocket, ServerSocket)> {
     imp::pair().map(|(client, server)| (client, ServerSocket(server)))
 }
 

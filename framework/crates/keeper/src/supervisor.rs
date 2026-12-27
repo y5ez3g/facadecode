@@ -6,9 +6,8 @@ use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{self, Observed, ProcessIdentity, ProcessObservation};
 use facade_base::service::{self, Service};
-use facade_base::unix_process::{self, Observed, ProcessObservation};
 use nix::sys::signal::Signal;
 use nix::unistd::Pid;
 
@@ -145,14 +144,14 @@ impl Supervisor {
             Some(attempt) => attempt,
             None => Attempt::begin(&self.framework)?,
         };
-        let (launcher, candidate) = facade_base::programs::start_daemon(&self.framework, &startup)?;
+        let (launcher, candidate) = facade_base::service::start_daemon(&self.framework, &startup)?;
         let (process, report) = candidate.into_parts();
         let pid = process.pid();
         let _ = startup.record("keeper", "daemon process created");
         self.startup = Some(startup.clone());
         // A daemon that died instantly has no birth to read. The keeper is still its parent and
         // reaps it by pid, so an empty birth is harmless here.
-        let birth = unix_process::birth(pid)?.unwrap_or_default();
+        let birth = process::birth(pid)?.unwrap_or_default();
         let process = ProcessIdentity { pid, birth };
         let _ = startup.daemon_created(&process);
         log(
@@ -251,8 +250,8 @@ impl Supervisor {
     /// any retired daemons that have exited.
     pub(super) fn reap(&mut self) -> Option<String> {
         self.retired
-            .retain(|pid| unix_process::reap_child(pid.as_raw()).is_none());
-        let exit = unix_process::reap_child(self.forked_pid()?.as_raw())?;
+            .retain(|pid| process::reap_child(pid.as_raw()).is_none());
+        let exit = process::reap_child(self.forked_pid()?.as_raw())?;
         Some(match (exit.code, exit.signal) {
             (Some(code), _) => format!("ended with code {code}"),
             (None, Some(signal)) => format!("ended by {signal}"),

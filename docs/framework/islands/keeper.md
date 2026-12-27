@@ -70,15 +70,15 @@ It never does these:
   - platform:
     - `service` (locks, peer proof, `StartupChannel`, inherited descriptors, private
       home);
-    - `descriptors` (lines with descriptors);
-    - `unix_process` (birth, group signals, process observation, child exits);
-    - `limits`, `paths`, `programs::start_daemon`;
+    - `terminal_lines` (lines with descriptors);
+    - `process` (birth, group signals, process observation, child exits);
+    - `system::raise_open_files`, `paths`, `service::start_daemon`;
   - `log` (writes a line and prunes the service's own log), `time`.
 - **On Windows:** `sockets::server_pipe`, `service::authenticate_client`,
   `terminal_lines::{PeerProcess, add_terminal, take_terminal, PreparedTerminal, InvalidTerminalEnvelope}`,
   `terminal::PtyMaster`,
-  `unix_process::WaitPacket`, `programs::{quoted_command, bin_dir, CONPTY_FOLDER,
-  clean_takeover_published}`.
+  `process::WaitPacket`, `programs::quoted_command`, `install::{bin_dir, CONPTY_FOLDER}`,
+  `service::clean_end_left_newer_build`.
 - **Third party:** `serde`, `serde_json`, `anyhow`; on Unix `nix`, `libc`, `signal-hook`; on Windows
   `windows-sys`.
 - **The ConPTY package** (`framework/vendor/conpty/`): `build.rs` selects `win-x64` for Windows
@@ -275,7 +275,7 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 **Whoever starts it**
 
 - A command that cannot reach the daemon and finds no daemon or keeper running
-  uses `facade_base::programs::start_keeper()` (`crates/facade/src/daemon_client.rs`).
+  uses `facade_base::service::start_keeper()` (`crates/facade/src/daemon_client.rs`).
 - The daemon uses `facade_base::service::launch` with the published `facade` launcher when it
   replaces an ended keeper (`crates/kernel/src/runtime/runs/keeper_link`).
 - Both read the startup report on `FACADE_STARTUP_CHANNEL`: `started`, `contention` or
@@ -299,7 +299,7 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 
 **Programs it starts**
 
-- The selected daemon build through `facade_base::programs::start_daemon(framework, attempt)`.
+- The selected daemon build through `facade_base::service::start_daemon(framework, attempt)`.
 - The CLIs named by `agent.start`.
 
 **Environment it reads:** `FACADE_STARTUP_CHANNEL`, and `FACADE_HOME` through

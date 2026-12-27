@@ -9,15 +9,15 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::paths::{
+use crate::sockets::{
     ClientSocket, allow_timeout_on_hangup, clear_client_timeouts, connect_client_until,
     is_connection_lost,
 };
 
 use super::daemon::{
     self, AgentSend, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams,
-    ClientKind, ClosingParams, HANDOVER_TIME, HelloParams, HelloResult, StartQueuedParams,
-    StopAcceptedParams, StopArgs, WatchEndedParams, WatchParams, WatchResult, methods,
+    ClientKind, ClosingParams, HelloParams, HelloResult, StartQueuedParams, StopAcceptedParams,
+    StopArgs, TAKEOVER_TIMEOUT, WatchEndedParams, WatchParams, WatchResult, methods,
 };
 use super::{
     ApiVersions, CallParams, ErrorBody, NoArgs, Notification, Operation, Request, Response,
@@ -30,7 +30,7 @@ const TAKEOVER_POLL: Duration = Duration::from_millis(100);
 /// The time a client gives a newer build to answer once it takes over: the old daemon hands over,
 /// then the keeper gets 10 seconds to start the new one.
 pub fn takeover_timeout() -> Duration {
-    HANDOVER_TIME + Duration::from_secs(10)
+    TAKEOVER_TIMEOUT + Duration::from_secs(10)
 }
 
 /// A call the daemon's end cut off before its answer: what it did is not known.
@@ -73,7 +73,7 @@ impl DaemonClient {
         let Some(writer) = connect_transport(socket, until, opening)? else {
             return Ok(None);
         };
-        crate::service::gate_for_test("startup-before-native-hello");
+        crate::test_points::gate_for_test("startup-before-native-hello");
         let Ok(time) = remaining(until) else {
             return Ok(None);
         };
@@ -117,7 +117,7 @@ impl DaemonClient {
             methods::HELLO,
             HelloParams {
                 api_versions: offered.clone(),
-                build: crate::build_id(),
+                build: crate::build::id(),
                 kind,
                 machine: None,
                 foreground: false,
@@ -609,7 +609,7 @@ pub(crate) fn core_active_agents(
     let hello = exchange(
         HELLO_ID,
         methods::HELLO,
-        serde_json::json!({ "protocol": [1, 1], "build": crate::build_id(), "kind": "terminal" }),
+        serde_json::json!({ "protocol": [1, 1], "build": crate::build::id(), "kind": "terminal" }),
     )?;
     anyhow::ensure!(
         hello["pid"] == pid && hello["protocol"] == 1,

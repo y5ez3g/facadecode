@@ -29,8 +29,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use facade_base::api_v1::{Size, daemon::AttachmentInfo};
+use facade_base::api_v1::Size;
 use facade_base::key_input::{PASTE_END, PASTE_START};
+use facade_base::model::agent::AttachmentInfo;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::message::Sender;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};

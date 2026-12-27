@@ -249,7 +249,10 @@ fn cold_ssh_fixture(build: &str) -> (TestHome, TestHome, std::path::PathBuf) {
     let program = folder.join("facade");
     copy_executable(&programs.facade, &program);
     // machine add runs its own executable as the link helper. Both must read the same ID.
-    let stamp = folder.join(format!("facade{}", facade_base::TEST_BUILD_SUFFIX));
+    let stamp = folder.join(format!(
+        "facade{}",
+        facade_base::test_support::TEST_BUILD_SUFFIX
+    ));
     std::fs::write(stamp, format!("{build}\n")).unwrap();
     install_program(&folder, "facade-mcp", &programs.mcp);
     install_machine_ssh(&[("laptop", &local), ("devbox", &remote)], &program);

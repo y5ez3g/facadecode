@@ -16,7 +16,9 @@ use facade_base::model::agent::Stopper;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::service::{self, Report, RestartBackoff, Service};
+use facade_base::task;
 use facade_base::terminal::PtyMaster;
+use facade_base::test_points;
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
@@ -198,7 +200,7 @@ impl KeeperLink {
                     ))
                 }
                 Ok(copy) => {
-                    service::gate_for_test("after-run-start-response");
+                    test_points::gate_for_test("after-run-start-response");
                     let identity = ProcessIdentity {
                         pid: process.pid,
                         birth: process.birth,
@@ -230,7 +232,7 @@ impl KeeperLink {
         }
         drop(reservation);
         if started.is_ok() {
-            service::pause_for_test("after-run-start");
+            test_points::pause_for_test("after-run-start");
         }
         started
     }
@@ -264,7 +266,7 @@ impl KeeperLink {
             caller: if was_stopping { None } else { caller },
             save_creator_stop,
         };
-        service::gate_for_test("before-keeper-stop");
+        test_points::gate_for_test("before-keeper-stop");
         let result = keeper
             .stop(
                 &StopArgs {
@@ -296,7 +298,7 @@ impl KeeperLink {
             .cloned()
             .or_else(|| self.runs.identity(id))
             .is_some_and(|process| {
-                service::blocking_in_place(|| {
+                task::blocking_in_place(|| {
                     facade_base::stop_receipt::exists(&self.framework, id, &process)
                 })
                 .unwrap_or_else(|error| {
@@ -325,7 +327,7 @@ impl KeeperLink {
         master: PtyMaster,
         links: RunLinks,
     ) -> StartedRun {
-        let process = facade_base::unix_process::own_identity().unwrap();
+        let process = facade_base::process::own_identity().unwrap();
         let run = Run {
             identity: process.clone(),
             master: master.try_clone().unwrap(),
@@ -554,7 +556,7 @@ impl KeeperLink {
             };
             match result {
                 Ok(keeper) => {
-                    service::gate_for_test("before-accepting-startup-keeper-hello");
+                    test_points::gate_for_test("before-accepting-startup-keeper-hello");
                     if service::live_holder(&self.framework, Service::Keeper)?.as_ref()
                         != Some(&holder)
                     {
@@ -893,7 +895,7 @@ impl KeeperLink {
         }
         let home = self.home.clone();
         let candidate = tokio::task::spawn_blocking(move || {
-            let program = facade_base::programs::keeper_program(&home)?;
+            let program = facade_base::service::keeper_program(&home)?;
             service::launch(Service::Keeper, &home, &program, &[])
         })
         .await?

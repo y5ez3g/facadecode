@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::process::ProcessIdentity;
 
 use super::files;
+use super::process::{Presence, own_identity, presence};
 use super::service::{self, Service};
-use super::unix_process::{Presence, own_identity, presence};
 
 mod wait;
 pub use wait::StartupWait;
@@ -174,7 +174,7 @@ pub fn now() -> u64 {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub use super::unix_process::monotonic_now as now;
+pub use super::process::monotonic_now as now;
 
 fn nanos(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
@@ -222,7 +222,7 @@ fn replace(path: &Path, data: &[u8]) -> io::Result<()> {
     let temp = path.with_extension(format!(
         "{}.{}.tmp",
         std::process::id(),
-        crate::random_u64()
+        crate::system::random_u64()
     ));
     let written = (|| {
         files::private_options()
@@ -385,7 +385,7 @@ impl Attempt {
 
     fn begin_locked(framework: &Path) -> io::Result<Self> {
         let root = directory(framework);
-        let generation = format!("{:016x}", crate::random_u64());
+        let generation = format!("{:016x}", crate::system::random_u64());
         let directory = root.join(&generation);
         files::create_private_folder(&directory)?;
         let origin = Origin {
@@ -430,7 +430,7 @@ impl Attempt {
         let image = LaunchImage {
             build: build.to_owned(),
             path: image.to_string_lossy().into_owned(),
-            may_drop_lease: cfg!(unix) && service == Service::Keeper && build != crate::build_id(),
+            may_drop_lease: cfg!(unix) && service == Service::Keeper && build != crate::build::id(),
         };
         save(
             &self.directory.join(format!("image-{}", service.command())),
@@ -547,7 +547,7 @@ impl Attempt {
     }
 
     pub fn candidate(&self, pid: u32) -> io::Result<()> {
-        if let Some(birth) = super::unix_process::birth(pid)? {
+        if let Some(birth) = super::process::birth(pid)? {
             self.record_candidate(ProcessIdentity { pid, birth })?;
         }
         Ok(())
@@ -1061,7 +1061,7 @@ fn take_failure(
             }
             let dispatch = DispatchedFailure {
                 failure,
-                serial: crate::random_u64(),
+                serial: crate::system::random_u64(),
             };
             save(&sent, &dispatch)?;
             fs::remove_file(&path)?;
@@ -1236,10 +1236,10 @@ mod tests {
 
     impl Home {
         fn new() -> Self {
-            Self(
-                std::env::temp_dir()
-                    .join(format!("facade-startup-test-{:016x}", crate::random_u64())),
-            )
+            Self(std::env::temp_dir().join(format!(
+                "facade-startup-test-{:016x}",
+                crate::system::random_u64()
+            )))
         }
     }
 

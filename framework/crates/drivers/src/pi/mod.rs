@@ -6,7 +6,7 @@ mod session;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use facade_base::programs;
+use facade_base::programs::on_path;
 use facade_base::system::env_var;
 use facade_kernel::arguments::path_argument;
 use facade_kernel::catalog::{Env, Profile, Program, Registration};
@@ -142,7 +142,7 @@ fn command(file: &Path, env: &Env, cwd: &Path) -> Option<Vec<String>> {
 /// `node` on the start's `PATH`, where it is a program of its own (`.exe` or `.com`), never a
 /// version manager's `.cmd` or `.bat`.
 fn node_on_path(env: &Env, cwd: &Path) -> Option<PathBuf> {
-    let node = programs::on_path("node", env_var(env, "PATH"), cwd)?;
+    let node = on_path("node", env_var(env, "PATH"), cwd)?;
     let extension = node.extension()?.to_string_lossy().to_ascii_lowercase();
     ["exe", "com"].contains(&extension.as_str()).then_some(node)
 }

@@ -1,53 +1,102 @@
-//! What Facade Framework's programs share.
+//! Shared data types, protocols and operating system services for Facade Framework.
 //!
-//! - Daemon and keeper messages, framing and the blocking daemon client ([`api_v1`]).
-//! - Agent, machine, message, terminal and error data ([`model`]).
-//! - What differs between operating systems: which one this is, watching processes, terminals,
-//!   the services' sockets and start, installing programs, private files and the person's
-//!   console ([`system`], [`unix_process`], [`terminal`], [`terminal_lines`], [`sockets`],
-//!   [`service`], [`programs`], [`files`], [`console`], [`paths`]).
-//! - The settings file ([`settings`]), and the texts a model reads ([`instructions`], [`tools`]).
-//! - Here: which build this is, the Facade home, timestamps and the log line, and the records
-//!   of measurement builds ([`perf`]).
+//! Each public item has one path. The crate exports the measurement macros at its root.
+//!
+//! - Protocols — [`api_v1`], [`address`] and [`base64`]
+//! - Shared data — [`model`], [`settings`], [`texts`], [`key_input`] and [`stop_receipt`]
+//! - Facade Framework — [`build`], [`paths`], [`install`], [`launch`], [`service`], [`startup`]
+//!   and [`log`]
+//! - Operating system — [`system`], [`process`], [`programs`], [`files`], [`time`], [`task`],
+//!   [`sockets`], [`terminal`], [`terminal_lines`] and [`ssh`]
+//! - The person's terminal — [`console`] and [`clipboard`]
+//! - Testing and measurement — [`test_points`], [`perf`] and `test_support` (when enabled)
 
-mod build;
 mod line;
 mod platform;
 mod protocol;
-mod texts;
-mod whitespace;
 
+pub mod build;
 pub mod key_input;
+pub mod launch;
 pub mod log;
 pub mod model;
 pub mod paths;
 pub mod perf;
 pub mod process;
 pub mod settings;
-pub mod start;
 pub mod stop_receipt;
+pub mod texts;
 pub mod time;
 
-pub use build::{
-    TEST_BUILD_SUFFIX, VERSION, build_id, build_time, build_version, compare_builds,
-    is_framework_build, legacy_handover_build, needs_own_home, take_test_build, takes_over,
-    this_program, version, version_of,
-};
-pub use platform::modules::*;
-pub use protocol::{address, api_v1, base64, jsonrpc, operations};
-pub use texts::{instructions, outside_desktop_warning, outside_desktop_warning_for_agents, tools};
+pub use platform::{clipboard, console, files, ssh, startup, system, terminal, terminal_lines};
+pub use protocol::{address, api_v1, base64, jsonrpc};
 
-/// Eight random bytes from the operating system, for keys and names nobody may guess. Panics if
-/// the system cannot give them, which a supported system never fails to, as the standard library
-/// does for its own keys.
-pub fn random_u64() -> u64 {
-    platform::random_u64()
+/// Installs and selects Facade Framework's programs in the Facade home, with one folder per build.
+pub mod install {
+    pub use crate::platform::install::{
+        UpgradeDownloadFailure, latest_stable, legacy_package_failure, release_build,
+        upgrade_command,
+    };
+    pub use crate::platform::programs::{
+        CONPTY_FOLDER, HeldPrograms, LegacyStatus, LegacyUpgrade, bin_dir, check_this_build,
+        install_running, is_copied_relay, launcher, point_launchers_at, refuse_over_release,
+        repair_legacy_launchers, run_in_selected_home, select_for_takeover, select_running,
+        select_running_if_idle, selected_build, stage_for_takeover,
+    };
 }
 
-#[cfg(test)]
-#[test]
-fn two_random_numbers_differ() {
-    assert_ne!(random_u64(), random_u64());
+/// Locates executables and builds commands.
+pub mod programs {
+    pub use crate::platform::programs::{
+        command, direct_command, display_command, has_native_executable_header, on_path,
+        program_name, program_of, runnable,
+    };
+    #[cfg(windows)]
+    pub use crate::platform::programs::{is_batch_command, quoted_command};
+}
+
+/// Manages locks, startup and shutdown for the keeper and the daemon in a Facade home.
+pub mod service {
+    #[cfg(windows)]
+    pub use crate::platform::programs::clean_end_left_newer_build;
+    pub use crate::platform::programs::{
+        KeeperStart, keeper_program, mark_clean_end, outside_desktop, start_daemon, start_keeper,
+        take_clean_end,
+    };
+    pub use crate::platform::service::{
+        Candidate, Locked, Report, RestartBackoff, Service, ServiceProcess, StartupChannel,
+        StartupReport, active_installation_home, alternate_daemon_socket, authenticate_client,
+        authenticate_server, close_inherited, create_private_home, installed_facade_home, launch,
+        live_holder, lock_home, take_startup_lease, termination_requested,
+    };
+}
+
+/// Provides the client and server ends of connections to the keeper and the daemon.
+pub mod sockets {
+    pub use crate::platform::socket_paths::{
+        ClientSocket, allow_timeout_on_hangup, clear_client_timeouts, connect_client_until,
+        is_connection_lost, shutdown_write_if_supported,
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    pub use crate::platform::sockets::pair;
+    #[cfg(windows)]
+    pub use crate::platform::sockets::server_pipe;
+    pub use crate::platform::sockets::{
+        DaemonListener, ServerPeer, ServerReader, ServerSocket, ServerWriter,
+    };
+}
+
+/// Lets a task run blocking work on the current thread.
+pub mod task {
+    pub use crate::platform::service::blocking_in_place;
+}
+
+/// Lets scenario tests pause a debug build, record when it reaches a given point or simulate a
+/// failure.
+pub mod test_points {
+    #[cfg(debug_assertions)]
+    pub use crate::platform::service::failing_for_test;
+    pub use crate::platform::service::{gate_for_test, mark_for_test, pause_for_test};
 }
 
 #[cfg(any(test, feature = "test-support"))]

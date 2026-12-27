@@ -6,8 +6,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use facade_base::paths::ClientSocket;
 use facade_base::service::{Locked, Service, lock_home};
+use facade_base::sockets::ClientSocket;
 use facade_scenarios::serde_json::json;
 use facade_scenarios::*;
 
@@ -19,7 +19,7 @@ fn the_keeper_refuses_every_process_but_its_own_daemon_at_hello() {
     let home = TestHome::new("keeperwire");
     let agent = home.start_fake("w1");
     // This test is not the daemon holding the daemon lock: the keeper closes it before a word.
-    let mut stranger = facade_base::paths::ClientSocket::connect(home.keeper_socket()).unwrap();
+    let mut stranger = facade_base::sockets::ClientSocket::connect(home.keeper_socket()).unwrap();
     stranger
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
@@ -116,8 +116,11 @@ fn keeper_v1_native_fixture() {
         project: std::env::current_dir().unwrap(),
         fake_log: std::env::var_os("FAKECLI_LOG").unwrap().into(),
     };
-    let installed =
-        facade_base::programs::install(&test_binaries().facade, &facade_base::build_id()).unwrap();
+    let installed = facade_base::test_support::install_program(
+        &test_binaries().facade,
+        &facade_base::build::id(),
+    )
+    .unwrap();
     let framework = home.path.join("framework");
     std::fs::create_dir_all(framework.join("logs")).unwrap();
     assert!(matches!(
@@ -649,7 +652,7 @@ fn life_16_a_replacement_keeper_ends_the_processes_a_cli_leaves() {
 #[cfg(target_os = "macos")]
 #[test]
 fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
-    use facade_base::responsibility::responsible_for;
+    use facade_base::test_support::responsible_for;
     let home = TestHome::new("ownresponsible");
     // The copies a release installs, not the links tests otherwise ask for, so that the keeper's
     // file is the fixed one itself.
@@ -671,7 +674,7 @@ fn on_macos_the_keeper_answers_for_itself_and_every_agent() {
     let fixed = home.path.join("framework/bin/.keeper/facade");
     let fixed = fixed.canonicalize().expect("the keeper's fixed file");
     let file_of = |pid: i32| {
-        facade_base::unix_process::executable(&process_identity(pid))
+        facade_base::process::executable(&process_identity(pid))
             .unwrap()
             .expect("a running process")
     };
@@ -789,7 +792,7 @@ fn a_keeper_dying_after_the_daemon_registered_a_start_hands_the_run_over() {
     #[cfg(unix)]
     let cli = shell;
     #[cfg(windows)]
-    let cli = facade_base::unix_process::parent(shell as u32)
+    let cli = facade_base::test_support::parent_process(shell as u32)
         .unwrap()
         .expect("the shell's launcher") as i32;
     let cli_process = process_identity(cli);

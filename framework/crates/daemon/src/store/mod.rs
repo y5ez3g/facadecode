@@ -26,7 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use facade_base::model::machine::WindowDescription;
 use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
-use facade_base::{files, settings, unix_process};
+use facade_base::{files, process, settings};
 use facade_base::{model::machine::WindowRef, model::message::Message};
 use facade_kernel::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
@@ -371,9 +371,9 @@ impl Store {
             initialize(&mut connection, held)
                 .map_err(|err| anyhow::anyhow!("could not initialize {}: {err}", path.display()))?;
         }
-        let native_relay_scope = unix_process::birth_scope().ok();
+        let native_relay_scope = process::birth_scope().ok();
         let cutoff = (!held.is_empty())
-            .then(unix_process::own_identity)
+            .then(process::own_identity)
             .and_then(Result::ok);
         let legacy_relays = native_relay_scope
             .as_deref()
@@ -600,8 +600,8 @@ impl Store {
         notice: Option<&Message>,
     ) -> anyhow::Result<(bool, Option<Message>)> {
         #[cfg(debug_assertions)]
-        if facade_base::service::failing_for_test("fail-exit-commit") {
-            facade_base::service::mark_for_test("failed-exit-commit");
+        if facade_base::test_points::failing_for_test("fail-exit-commit") {
+            facade_base::test_points::mark_for_test("failed-exit-commit");
             anyhow::bail!("the exit store is temporarily unavailable");
         }
         self.transaction(
@@ -658,7 +658,7 @@ impl Store {
         command: Option<&str>,
     ) -> anyhow::Result<()> {
         #[cfg(debug_assertions)]
-        if facade_base::service::failing_for_test("fail-restart-commit") {
+        if facade_base::test_points::failing_for_test("fail-restart-commit") {
             anyhow::bail!("the agent store is temporarily unavailable");
         }
         self.with(
@@ -804,7 +804,7 @@ impl Store {
         session: Option<&str>,
     ) -> anyhow::Result<()> {
         #[cfg(debug_assertions)]
-        if facade_base::service::failing_for_test("fail-session-commit") {
+        if facade_base::test_points::failing_for_test("fail-session-commit") {
             anyhow::bail!("the agent store is temporarily unavailable");
         }
         self.with(
@@ -967,7 +967,7 @@ impl Store {
         migrate(&mut connection, None, settings::Settings::default).unwrap();
         Arc::new(Store {
             connection: Mutex::new(connection),
-            native_relay_scope: unix_process::birth_scope().ok(),
+            native_relay_scope: process::birth_scope().ok(),
             legacy_relay_cutoff: None,
             connection_locks: AtomicUsize::new(0),
         })
@@ -1277,8 +1277,8 @@ fn snapshot_launch_options(
 }
 
 pub(super) fn machine_uuid() -> String {
-    let first = facade_base::random_u64();
-    let second = facade_base::random_u64();
+    let first = facade_base::system::random_u64();
+    let second = facade_base::system::random_u64();
     format!(
         "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
         first >> 32,

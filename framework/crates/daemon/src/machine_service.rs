@@ -3,10 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use facade_base::address::{
-    is_machine_name,
-    selector::{self as addresses, MachineSelector},
-};
+use facade_base::address::{self as addresses, MachineSelector, is_machine_name};
 use facade_base::api_v1::{self, ApiVersion, daemon as wire};
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::error::{ErrorBody, Reason};
@@ -799,7 +796,7 @@ impl Daemon {
 
 pub(crate) fn project_machine_query(row: &mut MachineQueryResult, visible: &[MachineIdentity]) {
     row.selector = machine_address_part(&row.machine_id, visible)
-        .unwrap_or_else(|_| addresses::exact_machine_selector(&row.machine_id));
+        .unwrap_or_else(|_| addresses::full_machine_id(&row.machine_id));
     row.short_id =
         addresses::display_machine_id(&row.machine_id, visible).unwrap_or_else(|_| "-".into());
 }
@@ -852,7 +849,7 @@ pub(crate) fn identities(rows: &[wire::MachineInfo]) -> Vec<MachineIdentity> {
 pub(crate) fn offline_machine(identity: MachineIdentity) -> wire::MachineInfo {
     wire::MachineInfo {
         short_id: facade_base::address::short_machine_id(&identity.machine_id),
-        selector: addresses::exact_machine_selector(&identity.machine_id),
+        selector: addresses::full_machine_id(&identity.machine_id),
         state: wire::MachineState::Unreachable,
         last_seen: None,
         ssh_error: None,

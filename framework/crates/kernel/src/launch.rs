@@ -10,8 +10,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use facade_base::launch::LaunchCommand;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::start::StartCommand;
 use facade_base::system::{SYSTEM, System, env_var};
 use regex::{Captures, Regex};
 use schemars::JsonSchema;
@@ -290,7 +290,7 @@ pub trait Launch {
     /// `scoped_effort` is the plan's ([`LaunchPlan::scoped_effort`]).
     fn check(
         &self,
-        _command: &StartCommand<String>,
+        _command: &LaunchCommand<String>,
         _env: &Env,
         _scoped_effort: bool,
         _origin: LaunchOrigin,
@@ -680,7 +680,7 @@ pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, 
 /// argument to the program as it is.
 pub fn check(
     cli: &Cli,
-    command: &StartCommand<String>,
+    command: &LaunchCommand<String>,
     env: &Env,
     scoped_effort: bool,
     origin: LaunchOrigin,
@@ -822,8 +822,8 @@ fn picked_session(profile: &Profile, words: &[String]) -> Option<(String, Vec<St
 
 /// A random UUID, version 4, in lowercase.
 fn random_uuid() -> String {
-    let high = facade_base::random_u64();
-    let low = facade_base::random_u64();
+    let high = facade_base::system::random_u64();
+    let low = facade_base::system::random_u64();
     let high = (high & !0xf000) | 0x4000;
     let low = (low & !(0b11 << 62)) | (0b10 << 62);
     format!(

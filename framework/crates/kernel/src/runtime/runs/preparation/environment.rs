@@ -45,7 +45,7 @@ pub(super) fn build(
     own: &BTreeMap<String, String>,
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let replace_logon =
-        |env: &mut BTreeMap<_, _>| facade_base::programs::replace_logon_variables(env, own);
+        |env: &mut BTreeMap<_, _>| facade_base::system::replace_logon_variables(env, own);
     environment::build(inherited, cwd, home, id, catalog(), replace_logon)
 }
 
@@ -369,7 +369,10 @@ mod tests {
     }
 
     fn test_runs() -> PathBuf {
-        std::env::temp_dir().join(format!("facade-wiring-{:016x}", facade_base::random_u64()))
+        std::env::temp_dir().join(format!(
+            "facade-wiring-{:016x}",
+            facade_base::system::random_u64()
+        ))
     }
 
     fn record_wiring(

@@ -680,10 +680,10 @@ pub fn remote_install_command(
 }
 
 fn release_version(build: &str) -> Result<&str, SshArgumentError> {
-    if crate::compare_builds(build, build).is_none() {
+    if crate::build::compare(build, build).is_none() {
         return Err(SshArgumentError::Version);
     }
-    Ok(crate::build_version(build))
+    Ok(crate::build::version_text(build))
 }
 
 fn unix_pinned_command(
@@ -808,7 +808,7 @@ pub fn bootstrap_action(
     may_install: bool,
 ) -> Result<BootstrapAction, SshArgumentError> {
     match probe {
-        RemoteProbe::Installed(remote) => match crate::compare_builds(remote, local) {
+        RemoteProbe::Installed(remote) => match crate::build::compare(remote, local) {
             Some(Ordering::Greater) => Ok(BootstrapAction::UpgradeLocal),
             Some(Ordering::Less) if may_install => Ok(BootstrapAction::Install),
             Some(_) => Ok(BootstrapAction::Serve),
@@ -1284,7 +1284,7 @@ fn ssh_pipe(access: u32) -> std::io::Result<(std::os::windows::io::OwnedHandle, 
     let name = format!(
         r"\\.\pipe\facade-ssh-{}-{:016x}",
         std::process::id(),
-        super::random_u64()
+        super::system::random_u64()
     );
     let ours = super::sockets::owner_only_pipe(
         std::ffi::OsStr::new(&name),
@@ -1307,7 +1307,8 @@ mod tests {
 
     #[test]
     fn net_58_the_control_folder_is_made_again_and_removed_only_when_empty() {
-        let home = std::env::temp_dir().join(format!("facade-ssh-test-{}", crate::random_u64()));
+        let home =
+            std::env::temp_dir().join(format!("facade-ssh-test-{}", crate::system::random_u64()));
         let folder = ssh_control_dir(&home).unwrap().unwrap();
         std::fs::remove_dir(&folder).unwrap();
         assert_eq!(ssh_control_dir(&home).unwrap().unwrap(), folder);

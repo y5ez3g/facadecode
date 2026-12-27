@@ -413,7 +413,7 @@ fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
     assert!(output.status.success(), "{}", stderr(&output));
     let next_version = stdout(&output);
     let next_build = next_version.trim().strip_prefix("facade ").unwrap();
-    assert!(facade_base::takes_over(next_build, &old));
+    assert!(facade_base::build::takes_over(next_build, &old));
 
     home.fault("hold-message-enter", "");
     let keys = home.folder().join("creator-keys");

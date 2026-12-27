@@ -17,7 +17,7 @@ use std::io::Write as _;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub use crate::whitespace::is_space;
+use crate::texts::is_space;
 
 /// The settings file's name, in the Facade home.
 pub const SETTINGS_FILE: &str = "facade.json";

@@ -10,7 +10,7 @@ use super::{
     AgentRef, AgentTarget, AgentType, AgentTypeArgs, AttachResize, CallParams, ScreenBuffer,
     TerminalInput, methods,
 };
-use crate::operations::Operation;
+use crate::api_v1::Operation;
 use crate::process::ProcessExit;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

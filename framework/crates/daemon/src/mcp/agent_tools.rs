@@ -16,7 +16,7 @@ pub(super) fn check_start(arguments: &Map<String, Value>, problems: &mut Problem
         let blank = arguments
             .get(field)
             .and_then(Value::as_str)
-            .is_some_and(|value| value.chars().all(facade_base::settings::is_space));
+            .is_some_and(|value| value.chars().all(facade_base::texts::is_space));
         if blank {
             problems.add(format!(
                 "{field} must not be blank; omit it to use the configured default"

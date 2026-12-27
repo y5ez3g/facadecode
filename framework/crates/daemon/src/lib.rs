@@ -63,15 +63,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use facade_base::api_v1::{ApiVersion, daemon as wire};
+use facade_base::install::HeldPrograms;
 use facade_base::model::agent::AgentsUpdate;
 use facade_base::model::error::ErrorBody;
-use facade_base::model::machine::new_boot_id;
+use facade_base::model::{agent::AgentKind, machine::OutsideDesktop};
 use facade_base::process::ProcessState;
-use facade_base::programs::Held;
-use facade_base::service::{
-    self as base_service, Locked, StartupChannel, blocking_in_place, gate_for_test, pause_for_test,
-};
+use facade_base::service::{self as base_service, Locked, StartupChannel};
 use facade_base::startup::DaemonProgress;
+use facade_base::system::random_uuid;
+use facade_base::task::blocking_in_place;
+use facade_base::test_points::{gate_for_test, pause_for_test};
 use facade_kernel::runtime::{BegunPastes, Busy, Connected, Recovery, Runtime};
 use tokio::sync::{broadcast, mpsc, watch};
 
@@ -292,7 +293,7 @@ pub(crate) struct Daemon {
     watch_ends: Mutex<HashMap<u64, topics::ViewerBinding>>,
     /// Why this daemon runs on Windows in a login without a desktop, read as it starts; each start
     /// and resume result carries it (START-65).
-    outside_desktop: Option<wire::OutsideDesktop>,
+    outside_desktop: Option<OutsideDesktop>,
     /// Set as the daemon starts to serve.
     other_machine: std::sync::OnceLock<Arc<dyn OtherMachine>>,
 }
@@ -336,7 +337,7 @@ impl LifecycleActivity for Daemon {
                 }
                 let reference = info.reference();
                 let address = self.agent_address(&reference).unwrap_or_else(|_| {
-                    facade_base::address::selector::format_agent_address(
+                    facade_base::address::format_agent_address(
                         &reference.agent_id,
                         &reference.machine_id,
                     )
@@ -345,7 +346,7 @@ impl LifecycleActivity for Daemon {
                 Some(wire::AgentLabel {
                     reference: api::wire_ref(&label.reference),
                     address: label.address,
-                    kind: wire::AgentKind::Managed,
+                    kind: AgentKind::Managed,
                     name: label.name,
                     cli: label.cli,
                     state: label.state,
@@ -421,13 +422,13 @@ pub fn unsearched_machines(input: &str, machines: &[Unsearched<'_>]) -> Option<S
 
 /// Reads the committed name of the local machine while its daemon is sleeping.
 pub fn offline_machine_name() -> Option<String> {
-    Store::offline_machine_name(&facade_base::paths::framework_dir().ok()?)
+    Store::offline_machine_name(&facade_base::paths::framework_folder().ok()?)
 }
 
 /// The current committed process for a shared session hook. Reads existing store fields only;
 /// a missing, ended or unreadable run supplies no identity and starts no service (LIFE-48).
 pub fn session_hook_run(agent: &str, rule: &str) -> Option<facade_base::process::ProcessIdentity> {
-    Store::session_hook_run(&facade_base::paths::framework_dir().ok()?, agent, rule)
+    Store::session_hook_run(&facade_base::paths::framework_folder().ok()?, agent, rule)
 }
 
 /// The other machine's side of a `machine.remove` with a scope, asked over the saved connection
@@ -451,7 +452,7 @@ pub fn run(other_machine: Arc<dyn OtherMachine>) -> anyhow::Result<()> {
     base_service::close_inherited(channel.as_ref(), None)
         .map_err(|err| failed(&mut channel, err.into()))?;
     facade_base::perf::start("daemon");
-    facade_base::limits::raise_open_files();
+    facade_base::system::raise_open_files();
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     // The daemon owns one runtime sizing policy for all platforms (ARCH-6).
     builder
@@ -475,7 +476,7 @@ pub fn run(other_machine: Arc<dyn OtherMachine>) -> anyhow::Result<()> {
             .await
             .map_err(|err| {
                 if let (Some(progress), Ok(framework)) =
-                    (progress, facade_base::paths::framework_dir())
+                    (progress, facade_base::paths::framework_folder())
                 {
                     let _ = progress.failed(&framework, &format!("{err:#}"));
                 }
@@ -555,8 +556,8 @@ async fn start_and_serve(
     facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
     lifecycle::take_clean_end(&framework);
-    let program = facade_base::programs::install_running()?;
-    let held = Arc::new(Held::open(&program, &facade_base::build_id())?);
+    let program = facade_base::install::install_running()?;
+    let held = Arc::new(HeldPrograms::open(&program, &facade_base::build::id())?);
     startup.advance("connecting to the keeper")?;
     // As written: the keeper's socket is named after the home's spelling.
     let home = facade_base::paths::facade_home()?;
@@ -567,7 +568,7 @@ async fn start_and_serve(
         .unwrap_or_default();
     // The launchers every run names point at this build once the keeper is found; the folder of the
     // build it runs from stays.
-    facade_base::programs::point_launchers_at(&facade_base::build_id(), &keeper_build)?;
+    facade_base::install::point_launchers_at(&facade_base::build::id(), &keeper_build)?;
     facade_base::perf_mark!("c6.daemon.keeper_found", "");
     startup.advance("opening the store")?;
     let progress = recovery::RecoveryProgress::start();
@@ -588,9 +589,9 @@ async fn start_and_serve(
     let network = Network::new(
         wire::ConnectedMachine {
             machine_id: opened.machine_id.clone(),
-            boot_id: new_boot_id(),
+            boot_id: random_uuid(),
             name: opened.machine_name,
-            build: facade_base::build_id(),
+            build: facade_base::build::id(),
             ssh_cleans_processes: facade_base::system::ssh_cleans_processes(Duration::from_secs(1))
                 .await,
         },
@@ -600,7 +601,7 @@ async fn start_and_serve(
     let (daemon, recovery) = Daemon::new(&framework, store, opened.machine_id, network, connected);
     let daemon = Arc::new(daemon);
     let _ = daemon.other_machine.set(other_machine);
-    if daemon.outside_desktop == Some(wire::OutsideDesktop::TaskFailed)
+    if daemon.outside_desktop == Some(OutsideDesktop::TaskFailed)
         && let Some(why) = facade_base::startup::Attempt::inherited(&framework)
             .and_then(|attempt| attempt.desktop_failure())
     {
@@ -787,7 +788,7 @@ impl Daemon {
             login_inventory: command_line::LoginInventory::default(),
             results: mcp::results_folder(framework),
             watch_ends: Mutex::default(),
-            outside_desktop: facade_base::programs::outside_desktop(framework),
+            outside_desktop: facade_base::service::outside_desktop(framework),
             other_machine: std::sync::OnceLock::new(),
             messages,
             send_store: tokio::sync::Mutex::default(),

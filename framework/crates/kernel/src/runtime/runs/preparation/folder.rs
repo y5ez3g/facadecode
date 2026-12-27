@@ -30,7 +30,7 @@ pub struct RunFiles {
 impl RunFiles {
     /// A new folder for a run of agent `id`: `<runs>/<id>/<random>`, which [`is_run_folder`] knows.
     pub(super) fn new(runs: &Path, id: &str) -> Self {
-        let name = format!("{:016x}", facade_base::random_u64());
+        let name = format!("{:016x}", facade_base::system::random_u64());
         Self {
             folder: Some(runs.join(id).join(name)),
             ..Self::default()
@@ -353,7 +353,7 @@ mod tests {
         assert!(session_file(first.path()).exists());
         for folder in [first.path(), &first.path().join("plugin")] {
             assert!(
-                facade_base::files::is_private(folder).unwrap(),
+                facade_base::test_support::is_private(folder).unwrap(),
                 "{}",
                 folder.display()
             );
@@ -364,7 +364,7 @@ mod tests {
             first.path().join("plugin/index.mjs"),
         ] {
             assert!(
-                facade_base::files::is_private(&file).unwrap(),
+                facade_base::test_support::is_private(&file).unwrap(),
                 "{}",
                 file.display()
             );

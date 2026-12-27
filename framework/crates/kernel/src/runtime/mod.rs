@@ -41,17 +41,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use facade_base::api_v1::daemon::{AttachmentInfo, KeeperInfo};
+use facade_base::api_v1::daemon::KeeperInfo;
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::api_v1::{ApiVersion, Size};
-use facade_base::model::agent::{ManagedAgentState, Stopper};
+use facade_base::install::HeldPrograms;
+use facade_base::model::agent::{AttachmentInfo, ManagedAgentState, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::DeliveryFailure;
 use facade_base::process::{ProcessExit, ProcessIdentity};
-use facade_base::programs::Held;
-use facade_base::service::{blocking_in_place, gate_for_test, mark_for_test};
 use facade_base::startup::DaemonProgress;
+use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
+use facade_base::test_points::{gate_for_test, mark_for_test};
 use facade_kernel::catalog::Cli;
 use facade_kernel::history::SavedSession;
 use facade_kernel::launch::LaunchOrigin;
@@ -138,7 +139,7 @@ pub struct Connected {
 
 impl Connected {
     /// The Facade home `home`, with no keeper yet.
-    fn new(home: &Path, programs: Arc<Held>) -> Connected {
+    fn new(home: &Path, programs: Arc<HeldPrograms>) -> Connected {
         let (runs, reports) = Runs::new(home, programs);
         Connected {
             runs,
@@ -206,7 +207,7 @@ impl Runtime {
     /// daemon's own. `home` is taken as written, as the names of its sockets are.
     pub async fn connect(
         home: &Path,
-        programs: Arc<Held>,
+        programs: Arc<HeldPrograms>,
         startup: &DaemonProgress,
     ) -> anyhow::Result<Connected> {
         let mut connected = Connected::new(home, programs);
@@ -416,7 +417,7 @@ impl StartReservation {
 #[cfg(any(test, feature = "test-support"))]
 impl Connected {
     /// The Facade home `home`, whose keeper was not looked for.
-    pub fn unconnected(home: &Path, programs: Arc<Held>) -> Connected {
+    pub fn unconnected(home: &Path, programs: Arc<HeldPrograms>) -> Connected {
         Self::new(home, programs)
     }
 }
@@ -546,7 +547,7 @@ fn run_links(
 
 /// When `process` started, or now where the system will not say.
 fn started_at(process: &ProcessIdentity) -> Instant {
-    facade_base::unix_process::started_at(process)
+    facade_base::process::started_at(process)
         .ok()
         .flatten()
         .map_or_else(Instant::now, agent::instant_of)

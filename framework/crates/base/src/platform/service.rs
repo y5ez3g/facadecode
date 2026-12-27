@@ -36,13 +36,13 @@ use nix::errno::Errno;
 #[cfg(unix)]
 use nix::fcntl::{FcntlArg, FdFlag, Flock, FlockArg};
 
-use super::programs::same_path;
+use super::files::same_path;
+use super::process::{Presence, presence};
+#[cfg(unix)]
+use super::process::{birth, fork_lock, own_identity};
 use super::socket_paths::ClientSocket;
 #[cfg(unix)]
 use super::startup::{self, Attempt};
-use super::unix_process::{Presence, presence};
-#[cfg(unix)]
-use super::unix_process::{birth, fork_lock, own_identity};
 use crate::process::{ProcessExit, ProcessIdentity};
 
 #[cfg(windows)]
@@ -287,8 +287,22 @@ pub fn alternate_daemon_socket(home: &Path) -> anyhow::Result<Option<(PathBuf, P
     }
 }
 
+/// The Facade home that contains the running executable, for an installed Shell or service.
+pub fn installed_facade_home() -> Option<PathBuf> {
+    let home = crate::paths::installation_home(crate::paths::facade_home().ok().as_deref())?;
+    Some(active_installation_home(&home).unwrap_or(home))
+}
+
+/// The v1 spelling used by the daemon of this physical installation, if its lock proves one.
+pub fn active_installation_home(home: &Path) -> Option<PathBuf> {
+    let physical = home.canonicalize().ok()?;
+    let (running, _) = running_daemon_home(home).ok().flatten()?;
+    (running.is_absolute() && running.canonicalize().ok().as_ref() == Some(&physical))
+        .then_some(running)
+}
+
 /// The home spelling in the environment of the identified daemon that holds this home's lock.
-pub(crate) fn running_daemon_home(home: &Path) -> io::Result<Option<(PathBuf, ProcessIdentity)>> {
+fn running_daemon_home(home: &Path) -> io::Result<Option<(PathBuf, ProcessIdentity)>> {
     let Some(holder) = live_holder(&home.join("framework"), Service::Daemon)? else {
         return Ok(None);
     };
@@ -296,14 +310,14 @@ pub(crate) fn running_daemon_home(home: &Path) -> io::Result<Option<(PathBuf, Pr
 }
 
 pub(super) fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
-    let environment = super::unix_process::environment(daemon).ok().flatten()?;
+    let environment = super::process::environment(daemon).ok().flatten()?;
     crate::paths::home_from(|name| super::system::env_var(&environment, name).map(Into::into)).ok()
 }
 
 /// At the daemon's start, while the keeper's lock file names no keeper: the keeper's lock, where no
 /// process holds it. The daemon keeps it through its recovery, so that no keeper starts meanwhile.
 /// None where another process holds it.
-#[cfg(unix)]
+#[cfg(all(unix, any(test, feature = "test-support")))]
 pub fn lock_keeper_if_unowned(framework: &Path) -> anyhow::Result<Option<Flock<File>>> {
     try_lock_unowned(framework, Service::Keeper)
 }
@@ -311,7 +325,7 @@ pub fn lock_keeper_if_unowned(framework: &Path) -> anyhow::Result<Option<Flock<F
 /// Checks that the process at the other end of `stream` is this user's and holds `service`'s
 /// lock, by its process ID and birth value. Returns its identity, or why it is not that process.
 #[cfg(unix)]
-pub fn authenticate(
+pub fn authenticate_client(
     stream: &impl AsFd,
     framework: &Path,
     service: Service,
@@ -761,7 +775,7 @@ pub fn open_fds() -> io::Result<Vec<RawFd>> {
 
 /// `framework/<name>`, where there is a home.
 fn test_file(name: &str) -> Option<PathBuf> {
-    Some(crate::paths::framework_dir().ok()?.join(name))
+    Some(crate::paths::framework_folder().ok()?.join(name))
 }
 
 /// Makes the file `framework/<marker>`, and returns `framework/` where this call made it first.
@@ -945,7 +959,7 @@ pub fn authenticate_server(
     service: Service,
 ) -> Result<ProcessIdentity, String> {
     #[cfg(unix)]
-    return authenticate(socket, framework, service);
+    return authenticate_client(socket, framework, service);
     #[cfg(windows)]
     windows::server_identity(socket, framework, service)
 }
@@ -969,16 +983,6 @@ pub async fn termination_requested() {
     }
     #[cfg(windows)]
     std::future::pending::<()>().await;
-}
-
-/// Lets a write to output that closed early end this command, as a Unix command's does: Unix puts
-/// SIGPIPE's action back to its default; Windows does nothing. Call it before any thread starts.
-pub fn default_broken_pipe() {
-    #[cfg(unix)]
-    // SAFETY: called before any thread starts; it only puts SIGPIPE's default action back.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
 }
 
 #[cfg(all(test, unix))]
@@ -1064,7 +1068,7 @@ mod tests {
         ));
         assert_eq!(
             lock_record(&framework, Service::Daemon).unwrap(),
-            Some(super::super::unix_process::own_identity().unwrap())
+            Some(super::super::process::own_identity().unwrap())
         );
         assert_eq!(
             live_holder(&framework, Service::Daemon).unwrap(),
@@ -1098,16 +1102,16 @@ mod tests {
         let framework = framework("peer");
         let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
         assert!(
-            authenticate(&ours, &framework, Service::Keeper).is_err(),
+            authenticate_client(&ours, &framework, Service::Keeper).is_err(),
             "no record names the peer"
         );
         assert!(matches!(
             lock_home(&framework, Service::Keeper).unwrap(),
             Locked::Held
         ));
-        let me = super::super::unix_process::own_identity().unwrap();
+        let me = super::super::process::own_identity().unwrap();
         assert_eq!(
-            authenticate(&ours, &framework, Service::Keeper),
+            authenticate_client(&ours, &framework, Service::Keeper),
             Ok(me.clone())
         );
         std::fs::write(
@@ -1120,7 +1124,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            authenticate(&theirs, &framework, Service::Keeper).is_err(),
+            authenticate_client(&theirs, &framework, Service::Keeper).is_err(),
             "a record with another birth names another process"
         );
     }

@@ -4,18 +4,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use facade_base::address::selector::{AgentAddress, AgentKey, parse_agent_address};
+use facade_base::address::{AgentAddress, AgentKey, parse_agent_address};
 use facade_base::api_v1::{
-    NoArgs, Operation, Size,
+    self, NoArgs, Operation, Size,
     daemon::{self as wire, Caller},
 };
+use facade_base::launch::LaunchColors;
 use facade_base::model::agent::{HowEnded, ManagedAgent, is_session_id};
 use facade_base::model::{
     agent::SessionMatch,
     machine::{MachineQueryResult, MachineState},
 };
 use facade_base::process::ProcessState;
-use facade_base::start::LaunchColors;
 use facade_base::{
     jsonrpc::decode_arguments,
     model::error::{ErrorBody, Reason},
@@ -685,7 +685,7 @@ impl Daemon {
         let input = args
             .target
             .reference
-            .trim_matches(facade_base::settings::is_space);
+            .trim_matches(facade_base::texts::is_space);
         let syntax = exact_session
             .is_none()
             .then(|| parse_agent_address(input))
@@ -931,7 +931,7 @@ impl Daemon {
     ) -> Result<wire::ResumeTarget, ErrorBody> {
         let input = selector
             .reference
-            .trim_matches(facade_base::settings::is_space);
+            .trim_matches(facade_base::texts::is_space);
         let syntax = parse_agent_address(input)
             .map_err(|error| ErrorBody::invalid_argument(error.to_string()))?;
         let agent = match self.resume_key(syntax, id)? {
@@ -1051,7 +1051,7 @@ impl Daemon {
         let request = wire::ForwardParams {
             route: Vec::new(),
             caller: caller.clone(),
-            request: wire::ForwardRequest::Call(wire::CallParams {
+            request: wire::ForwardRequest::Call(api_v1::CallParams {
                 op: wire::AgentResume::NAME.into(),
                 args: value_of(wire::ResumeArgs { target, size, env }),
             }),

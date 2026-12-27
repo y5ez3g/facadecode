@@ -52,14 +52,14 @@ impl Keeper {
         let greeted = self.link.as_ref().is_some_and(Link::is_greeted);
         match runtime::admit(request, greeted, terminal.is_some())? {
             AdmittedRequest::Hello(api_version) => {
-                facade_base::service::gate_for_test("before-keeper-hello");
+                facade_base::test_points::gate_for_test("before-keeper-hello");
                 let link = self.link.as_mut().expect("serving the daemon's request");
                 link.greet(api_version);
                 self.post(&Response::ok(
                     id,
                     HelloResult {
                         api_version,
-                        build: facade_base::build_id(),
+                        build: facade_base::build::id(),
                         agents: self.clis.values().map(Cli::as_held).collect(),
                         stop_receipts: true,
                     },
@@ -133,7 +133,7 @@ impl Keeper {
             .ok_or_else(|| not_held(&args.agent_id))?;
         runtime::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
         cli.begin_stop(Instant::now());
-        facade_base::service::gate_for_test("keeper-stop-accepted");
+        facade_base::test_points::gate_for_test("keeper-stop-accepted");
         Ok(())
     }
 

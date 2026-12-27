@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{self, ApiVersion, Operation, daemon as wire};
+use facade_base::launch::LaunchColors;
 use facade_base::model::agent::AgentCreator;
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
@@ -24,7 +25,6 @@ use facade_base::model::terminal::TerminalColors;
 use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
 use facade_base::sockets::{ServerReader, ServerWriter};
-use facade_base::start::LaunchColors;
 use facade_base::{
     jsonrpc::decode_arguments,
     model::error::{ErrorBody, Reason},
@@ -184,7 +184,7 @@ impl AgentAction {
         }
     }
 
-    fn call(self, reference: &AgentRef) -> wire::CallParams {
+    fn call(self, reference: &AgentRef) -> api_v1::CallParams {
         let target = wire::AgentTarget::Reference(api::wire_ref(reference));
         match self {
             Self::Inspect => api::call::<wire::AgentInspect>(wire::AgentTargetArgs { target }),
@@ -239,7 +239,7 @@ impl server::Service for Daemon {
     ) -> Result<(wire::HelloResult, Client, ()), api_v1::ErrorBody> {
         let result = wire::HelloResult {
             api_version,
-            build: facade_base::build_id(),
+            build: facade_base::build::id(),
             machine_id: self.machine_id.clone(),
             pid: std::process::id(),
             agent_count: self.active_count() as u64,
@@ -751,7 +751,7 @@ impl Daemon {
         let colors = args
             .env
             .as_mut()
-            .and_then(facade_base::start::take_terminal_colors)
+            .and_then(facade_base::launch::take_terminal_colors)
             .filter(|_| matches!(caller, Caller::Terminal { .. } | Caller::Agent { .. }));
         let machine = api::single_machine(args.scope.take());
         let name = incoming
@@ -1056,7 +1056,7 @@ impl Daemon {
             return Err(Reach::refusal(&reference.agent_id));
         }
         records::lookup(
-            facade_base::address::selector::AgentKey::Number(&reference.agent_id),
+            facade_base::address::AgentKey::Number(&reference.agent_id),
             &reach,
             operation,
             &[self.lookup_candidate(&agent)?],
@@ -1664,7 +1664,7 @@ impl Daemon {
                 facade_base::settings::create_missing(&file);
                 file.display().to_string()
             },
-            build: facade_base::build_id(),
+            build: facade_base::build::id(),
             daemon_pid: std::process::id(),
             keeper_pid: self.runtime.keeper().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
@@ -1787,7 +1787,7 @@ pub(crate) fn shell_launch_colors(
     caller: &Caller,
     env: Option<&mut std::collections::BTreeMap<String, String>>,
 ) -> Option<LaunchColors> {
-    env.and_then(facade_base::start::take_terminal_colors)
+    env.and_then(facade_base::launch::take_terminal_colors)
         .filter(|_| matches!(caller, Caller::Terminal { .. }))
 }
 
@@ -1796,7 +1796,7 @@ pub(crate) fn shell_unattended(
     caller: &Caller,
     env: Option<&mut std::collections::BTreeMap<String, String>>,
 ) -> bool {
-    env.is_some_and(facade_base::start::take_unattended)
+    env.is_some_and(facade_base::launch::take_unattended)
         && matches!(caller, Caller::Terminal { .. })
 }
 
@@ -1807,9 +1807,9 @@ pub(crate) fn launch_environment(
 ) -> Option<std::collections::BTreeMap<String, String>> {
     let mut env = std::collections::BTreeMap::new();
     if let Some(colors) = colors {
-        facade_base::start::carry_terminal_colors(&mut env, colors);
+        facade_base::launch::carry_terminal_colors(&mut env, colors);
     }
-    facade_base::start::carry_unattended(&mut env, unattended);
+    facade_base::launch::carry_unattended(&mut env, unattended);
     (!env.is_empty()).then_some(env)
 }
 
@@ -1939,7 +1939,7 @@ fn start_folders_default_only_when_omitted() {
 }
 
 pub(crate) fn not_listed(id: &str) -> ErrorBody {
-    facade_base::service::mark_for_test("refused-mcp-hello");
+    facade_base::test_points::mark_for_test("refused-mcp-hello");
     let message = format!("The agent this client acts for, {id}, is not listed");
     ErrorBody::new(Reason::NotFound, message)
 }

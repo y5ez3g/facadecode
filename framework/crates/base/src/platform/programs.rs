@@ -15,17 +15,17 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail, ensure};
-use tokio::io::AsyncReadExt;
 
 #[cfg(unix)]
 use std::fs::{OpenOptions, Permissions};
 #[cfg(unix)]
 use std::os::unix::fs::{FileExt, OpenOptionsExt, PermissionsExt, symlink};
+
+use super::files::same_path;
 
 mod desktop;
 mod legacy;
@@ -224,49 +224,6 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     }
 }
 
-/// Runs `command` without input and returns how it ended and at most `max` bytes of what it wrote;
-/// None where that took longer than `limit`. Then, and where the caller stops waiting, it is killed:
-/// on macOS and Linux with every process in the group it gets for this, on Windows alone. What a
-/// command that ends in time leaves running stays.
-pub async fn output_within(
-    mut command: tokio::process::Command,
-    limit: Duration,
-    max: u64,
-) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut command = Timed(command.spawn()?);
-    let stdout = command.0.stdout.take();
-    let ended = async {
-        let mut output = Vec::new();
-        if let Some(stdout) = stdout {
-            stdout.take(max).read_to_end(&mut output).await?;
-        }
-        // Reaped last: until then no other process or group can get its ID.
-        Ok((command.0.wait().await?, output))
-    };
-    tokio::time::timeout(limit, ended).await.ok().transpose()
-}
-
-/// A command under way, killed when dropped unless it was waited for.
-struct Timed(tokio::process::Child);
-
-// Its process group goes with it.
-#[cfg(unix)]
-impl Drop for Timed {
-    fn drop(&mut self) {
-        if let Some(group) = self.0.id().and_then(|pid| i32::try_from(pid).ok()) {
-            // SAFETY: kill takes plain numbers. The command is not reaped, so the group is its own.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-        }
-    }
-}
-
 // Facade Framework's installed programs.
 
 /// `framework/bin/`, where the programs are installed.
@@ -286,14 +243,6 @@ pub fn launcher(program: &str) -> anyhow::Result<PathBuf> {
     Ok(Bin::here()?.0.join(file))
 }
 
-/// Whether two paths lead to one file or folder.
-pub fn same_path(first: &Path, second: &Path) -> bool {
-    first == second
-        || first
-            .canonicalize()
-            .is_ok_and(|first| second.canonicalize().is_ok_and(|second| first == second))
-}
-
 /// Whether `file` is the `facade-mcp` launcher in one of `folders` of the Facade home `home`, where
 /// launchers are copies: on Windows. On Unix they are links, which [`same_path`] follows.
 pub fn is_copied_relay(file: &Path, home: &Path, folders: &[&str]) -> bool {
@@ -305,8 +254,8 @@ pub fn is_copied_relay(file: &Path, home: &Path, folders: &[&str]) -> bool {
 /// the installed `facade` for a daemon starting under its service lock. Publication follows
 /// keeper admission.
 pub fn install_running() -> anyhow::Result<PathBuf> {
-    let program = crate::this_program()?;
-    let build = crate::build_id();
+    let program = crate::build::this_program()?;
+    let build = crate::build::id();
     let bin = Bin::here()?;
     let installed = bin.build(&build)?.join(PROGRAMS[0]);
     if bin.current().as_deref() == Some(&build) && installed.is_file() {
@@ -326,19 +275,20 @@ pub fn install_running() -> anyhow::Result<PathBuf> {
 
 /// Installs `program`, a `facade` of build `build`, with the `facade-mcp` beside it, and returns
 /// the installed `facade`.
+#[cfg(any(test, feature = "test-support"))]
 pub fn install(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
     Bin::here()?.install(program, build)
 }
 
 /// The build the launchers point at, if any.
-pub fn current_build() -> Option<String> {
+pub fn selected_build() -> Option<String> {
     Bin::here().ok()?.current()
 }
 
 /// Fails where `build` is a development build that would have to replace the release `installed` in
 /// this home (LIFE-43), and says to use another home.
 pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
-    if crate::needs_own_home(build, installed) {
+    if crate::build::needs_own_home(build, installed) {
         bail!(
             "Development build {build} cannot replace release {installed} in {}.\n  Tip: Set FACADE_HOME to the absolute path of a temporary folder, then try again.",
             crate::paths::facade_home()?.display()
@@ -348,8 +298,8 @@ pub fn refuse_over_release(build: &str, installed: &str) -> anyhow::Result<()> {
 }
 
 /// Checks the invoked build before a daemon command can take service locks.
-pub fn validate_running_build() -> anyhow::Result<()> {
-    Bin::here()?.validate_build(&crate::build_id())
+pub fn check_this_build() -> anyhow::Result<()> {
+    Bin::here()?.validate_build(&crate::build::id())
 }
 
 /// Selects this candidate in a sleeping home, or returns the launcher already selected there.
@@ -385,11 +335,11 @@ pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
 
     let bin = Bin::here()?;
     let launcher = bin.0.join(PROGRAMS[0]);
-    let build = crate::build_id();
+    let build = crate::build::id();
     if !bin.should_select(&build)? {
         return Ok(Some(launcher));
     }
-    let framework = crate::paths::framework_dir()?;
+    let framework = crate::paths::framework_folder()?;
     let live = || -> io::Result<bool> {
         Ok(service::live_holder(&framework, Service::Daemon)?.is_some()
             || service::live_holder(&framework, Service::Keeper)?.is_some()
@@ -404,7 +354,7 @@ pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
         if live()? {
             return Ok(None);
         }
-        bin.install_set(&crate::this_program()?, &build)?;
+        bin.install_set(&crate::build::this_program()?, &build)?;
         bin.point_at(&build, &[])?;
     }
     Ok(Some(launcher))
@@ -412,7 +362,7 @@ pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
 
 /// What starting the keeper for a sleeping home did.
 #[derive(Default)]
-pub struct KeeperLaunch {
+pub struct KeeperStart {
     /// The keeper this command started, if it started one.
     pub candidate: Option<crate::service::Candidate>,
     /// Why the account's desktop session could not start the services, which this command then
@@ -422,25 +372,26 @@ pub struct KeeperLaunch {
 
 /// Selects the installed programs and commits one keeper candidate for a sleeping home. On Windows,
 /// a command in a login without a desktop has the account's desktop session start it (NET-56).
-pub fn start_keeper() -> anyhow::Result<KeeperLaunch> {
-    use crate::service::{self, Service};
+pub fn start_keeper() -> anyhow::Result<KeeperStart> {
+    use crate::service::Service;
     use crate::startup::Attempt;
+    use crate::test_points;
 
     let bin = Bin::here()?;
-    let framework = crate::paths::framework_dir()?;
+    let framework = crate::paths::framework_folder()?;
     let Some(reservation) = Attempt::reserve(&framework)? else {
-        return Ok(KeeperLaunch::default());
+        return Ok(KeeperStart::default());
     };
     let attempt = &reservation.attempt;
     let Some(lock) = bin.try_lock()? else {
-        return Ok(KeeperLaunch::default());
+        return Ok(KeeperStart::default());
     };
 
     let selected = (|| -> anyhow::Result<()> {
-        service::gate_for_test("startup-selecting-programs");
-        let build = crate::build_id();
+        test_points::gate_for_test("startup-selecting-programs");
+        let build = crate::build::id();
         if bin.should_select(&build)? {
-            bin.install_set(&crate::this_program()?, &build)?;
+            bin.install_set(&crate::build::this_program()?, &build)?;
             if crate::startup::live(&framework)? {
                 return Ok(());
             }
@@ -455,19 +406,19 @@ pub fn start_keeper() -> anyhow::Result<KeeperLaunch> {
     }
 
     if crate::startup::live(&framework)? {
-        return Ok(KeeperLaunch::default());
+        return Ok(KeeperStart::default());
     }
     attempt.record("launcher", "programs selected")?;
     #[cfg(windows)]
     let (reservation, desktop_failure) =
         match desktop::start_in_desktop(&bin, &framework, reservation)? {
             Some(kept) => kept,
-            None => return Ok(KeeperLaunch::default()),
+            None => return Ok(KeeperStart::default()),
         };
     #[cfg(unix)]
     let desktop_failure = None;
     let attempt = &reservation.attempt;
-    service::gate_for_test("startup-before-keeper-create");
+    test_points::gate_for_test("startup-before-keeper-create");
     let candidate = launch_selected(&bin, Service::Keeper, attempt, Some(&reservation.lease));
     let (_, candidate) = match candidate {
         Ok(candidate) => candidate,
@@ -476,10 +427,10 @@ pub fn start_keeper() -> anyhow::Result<KeeperLaunch> {
             return Err(error);
         }
     };
-    service::mark_for_test(&format!("keeper-created-{}", candidate.pid()));
-    service::gate_for_test("startup-after-keeper-create");
+    test_points::mark_for_test(&format!("keeper-created-{}", candidate.pid()));
+    test_points::gate_for_test("startup-after-keeper-create");
     attempt.candidate(candidate.pid())?;
-    Ok(KeeperLaunch {
+    Ok(KeeperStart {
         candidate: Some(candidate),
         desktop_failure,
     })
@@ -515,14 +466,21 @@ fn launch_selected(
     let launch = |build: &str| {
         let start = |image: &Path| {
             attempt.image(service, build, image)?;
-            crate::service::launch_with_startup(service, &home, image, &[], Some(attempt), lease)
-                .with_context(|| {
-                    format!(
-                        "Could not start {} from {}",
-                        service.command(),
-                        image.display()
-                    )
-                })
+            crate::platform::service::launch_with_startup(
+                service,
+                &home,
+                image,
+                &[],
+                Some(attempt),
+                lease,
+            )
+            .with_context(|| {
+                format!(
+                    "Could not start {} from {}",
+                    service.command(),
+                    image.display()
+                )
+            })
         };
         let image = bin.build(build)?.join(PROGRAMS[0]);
         let held =
@@ -593,8 +551,8 @@ pub fn select_for_takeover(program: &Path, build: &str, running: &[String]) -> a
 const CLEAN_END: &str = "clean-end";
 
 /// Records that this build drained its terminal output before the takeover.
-pub fn mark_clean_takeover(framework: &Path) -> io::Result<()> {
-    std::fs::write(framework.join(CLEAN_END), crate::build_id())
+pub fn mark_clean_end(framework: &Path) -> io::Result<()> {
+    std::fs::write(framework.join(CLEAN_END), crate::build::id())
 }
 
 /// Takes the previous daemon's note before recovering its terminals.
@@ -604,13 +562,13 @@ pub fn take_clean_end(framework: &Path) -> bool {
 
 /// Checks that a cleanly ended daemon left a newer published build to start.
 #[cfg(windows)]
-pub fn clean_takeover_published(framework: &Path) -> bool {
+pub fn clean_end_left_newer_build(framework: &Path) -> bool {
     let Ok(previous) = std::fs::read_to_string(framework.join(CLEAN_END)) else {
         return false;
     };
     Bin(framework.join("bin"))
         .current()
-        .is_some_and(|current| crate::takes_over(&current, &previous))
+        .is_some_and(|current| crate::build::takes_over(&current, &previous))
 }
 
 fn takeover_eligible(bin: &Bin, build: &str) -> anyhow::Result<bool> {
@@ -648,7 +606,7 @@ pub fn point_launchers_at(build: &str, running: &[String]) -> anyhow::Result<()>
 /// Runs an ordinary Shell command through the target launcher if the invoked program belongs to
 /// another home that supplied this shell's PATH.
 pub fn run_in_selected_home() -> anyhow::Result<Option<i32>> {
-    let program = crate::this_program()?;
+    let program = crate::build::this_program()?;
     let Some(installed_bin) = crate::paths::installed_bin(&program) else {
         return Ok(None);
     };
@@ -738,7 +696,7 @@ impl Bin {
             return Ok(true);
         };
         refuse_over_release(candidate, &current)?;
-        match crate::compare_builds(candidate, &current) {
+        match crate::build::compare(candidate, &current) {
             Some(order) => Ok(order == Ordering::Greater),
             None => bail!(
                 "Could not compare Facade Framework {candidate} with selected version {current} at {}.\n  Tip: Please use stable versions for both.",
@@ -749,7 +707,7 @@ impl Bin {
 
     fn validate_build(&self, build: &str) -> anyhow::Result<()> {
         ensure!(
-            crate::compare_builds(build, build).is_some(),
+            crate::build::compare(build, build).is_some(),
             "Facade Framework version {build} at {} is invalid or a prerelease.\n  Tip: Please use a stable version.",
             self.0.join(PROGRAMS[0]).display()
         );
@@ -909,7 +867,7 @@ impl Bin {
 
 /// A build's programs, held open by the daemon since it installed them, so that what the person
 /// deletes while it runs can be put back: macOS cannot open a deleted file again by its path.
-pub struct Held {
+pub struct HeldPrograms {
     /// The programs' folder the build was installed in, where it is put back.
     bin: Bin,
     build: String,
@@ -935,11 +893,11 @@ fn open_held(program: &Path) -> io::Result<File> {
     }
 }
 
-impl Held {
+impl HeldPrograms {
     /// Opens `program`, the installed `facade` of build `build`, and the `facade-mcp` beside it
     /// where there is one. `program` is in its build's folder, `<bin>/<build>/facade`: what is
     /// missing is put back in that `<bin>`, never in another home's.
-    pub fn open(program: &Path, build: &str) -> io::Result<Held> {
+    pub fn open(program: &Path, build: &str) -> io::Result<HeldPrograms> {
         let Some(bin) = program.parent().and_then(Path::parent) else {
             let message = format!("{} is not in a build's folder", program.display());
             return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
@@ -949,7 +907,7 @@ impl Held {
         let server = server.and_then(|server| open_held(&server).ok());
         let mut programs = vec![(PROGRAMS[0], facade)];
         programs.extend(server.map(|server| (PROGRAMS[1], server)));
-        Ok(Held {
+        Ok(HeldPrograms {
             bin: Bin(bin.to_path_buf()),
             build: build.to_string(),
             programs,
@@ -1082,12 +1040,12 @@ fn mark_changed(folder: &Path) -> io::Result<()> {
 }
 
 /// In a test of a debug build: puts the file that names the build `source` plays
-/// ([`crate::TEST_BUILD_SUFFIX`]) beside `target` as well, or removes one there where `source` has
-/// none, so that `target` plays the same build.
+/// ([`crate::build::TEST_BUILD_SUFFIX`]) beside `target` as well, or removes one there where
+/// `source` has none, so that `target` plays the same build.
 fn carry_test_build(source: &Path, target: &Path) -> io::Result<()> {
     let beside = |program: &Path| {
         let mut name = program.file_name().unwrap_or_default().to_os_string();
-        name.push(crate::TEST_BUILD_SUFFIX);
+        name.push(crate::build::TEST_BUILD_SUFFIX);
         program.with_file_name(name)
     };
     let (from, to) = (beside(source), beside(target));
@@ -1202,59 +1160,6 @@ mod tests {
             .collect();
         names.sort();
         names
-    }
-
-    /// A command that takes too long ends with the processes it started, even where it ended itself
-    /// and one of them still holds its output. What one that ends in time leaves running stays.
-    #[tokio::test]
-    async fn a_timed_command_ends_with_what_it_started_only_at_its_limit() {
-        let folder = TestFolder::new("programs-timed");
-        let script = |script: &str| {
-            let mut command = tokio::process::Command::from(command("/bin/sh"));
-            command
-                .args(["-c", script])
-                .current_dir(&folder)
-                .env("FACADE_HOME", &folder);
-            command
-        };
-        let runs = |pid: u32| {
-            let found = crate::unix_process::snapshot(pid).unwrap();
-            found.is_some_and(|found| found.exited != Some(true))
-        };
-        let child = folder.join("child");
-        for then in ["wait", "exit 0"] {
-            // A busy machine may not have started the child by a short limit.
-            let mut limit = Duration::from_millis(200);
-            let pid = loop {
-                let started = script(&format!("sleep 60 & echo $! > child; {then}"));
-                assert_eq!(output_within(started, limit, 64).await.unwrap(), None);
-                let started = std::fs::read_to_string(&child).unwrap_or_default();
-                if let Ok(pid) = started.trim().parse() {
-                    break pid;
-                }
-                limit *= 3;
-                assert!(limit < Duration::from_secs(60), "the child did not start");
-            };
-            std::fs::remove_file(&child).unwrap();
-            let until = SystemTime::now() + Duration::from_secs(5);
-            while runs(pid) {
-                assert!(SystemTime::now() < until, "'{then}' left its child running");
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        }
-
-        let in_time = script("sleep 60 >/dev/null & echo $!; echo more; exit 3");
-        let (status, output) = output_within(in_time, Duration::from_secs(60), 64)
-            .await
-            .unwrap()
-            .expect("it ends in time");
-        let output = String::from_utf8(output).unwrap();
-        let (pid, rest) = output.split_once('\n').unwrap();
-        assert_eq!((status.code(), rest), (Some(3), "more\n"));
-        let pid: u32 = pid.parse().unwrap();
-        assert!(runs(pid), "it ended in time, so its child stays");
-        // SAFETY: the test started this process, which runs.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
     }
 
     /// Makes every folder in `bin` an hour old, so that only the rules keep it.
@@ -1488,7 +1393,7 @@ mod tests {
             .install(&sources(&folder, "facade"), "0.2.0")
             .unwrap();
         Bin(bin.clone()).point_at("0.2.0", &[]).unwrap();
-        let held = Held::open(&installed, "0.2.0").unwrap();
+        let held = HeldPrograms::open(&installed, "0.2.0").unwrap();
         let first = std::fs::metadata(&installed).unwrap().ino();
         held.restore().unwrap();
         assert_eq!(

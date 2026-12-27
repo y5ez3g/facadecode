@@ -5,6 +5,12 @@ use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
+pub use super::limits::raise_open_files;
+#[cfg(target_os = "linux")]
+pub use super::limits::{exhausted_inotify_limit, visible_inotify_descriptors};
+pub use super::programs::replace_logon_variables;
+pub use super::random::{random_u64, random_uuid};
+
 /// The operating systems Facade Framework builds for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System {
@@ -124,7 +130,7 @@ pub async fn login_environment(timeout: Duration) -> anyhow::Result<BTreeMap<Str
             command.arg("-l");
         }
         command.args(["-c", COMMAND]);
-        let (status, output) = super::programs::output_within(command, timeout, u64::MAX)
+        let (status, output) = super::process::output_within(command, timeout, u64::MAX)
             .await?
             .context("the login shell did not return its environment in time")?;
         anyhow::ensure!(status.success(), "the login shell exited with {status}");

@@ -388,7 +388,7 @@ fn mcp_7_a_relay_replay_past_its_first_deadline_answers_only_an_existing_receipt
         );
         relay.tool_answer(id)
     };
-    let now = facade_base::unix_process::monotonic_now();
+    let now = facade_base::process::monotonic_now();
     let past = now.saturating_sub(31_000_000_000);
     let refused = launch(&mut relay, 90, past, "planned", "past deadline");
     assert_eq!(refused["reason"], "timeout", "{refused}");
@@ -416,7 +416,7 @@ fn mcp_7_term_16_a_relay_replay_past_its_first_deadline_writes_no_keys() {
     let from = home.start_named_fake("from", &[]);
     let to = home.start_named_fake("to", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let mut relay = McpTestClient::relay_configured(&home, &from.id);
-    let now = facade_base::unix_process::monotonic_now();
+    let now = facade_base::process::monotonic_now();
     let press = |relay: &mut McpTestClient, id: u64, at: u64, key: &str| {
         relay.write(
             &json!({

@@ -8,8 +8,9 @@ use std::sync::Arc;
 use facade_base::api_v1::keeper::HeldAgent;
 use facade_base::model::agent::{ManagedAgentState, Stopper};
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState};
-use facade_base::service::{blocking_in_place, mark_for_test};
+use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
+use facade_base::test_points::mark_for_test;
 use facade_screen::TerminalColors;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
@@ -367,7 +368,7 @@ impl Runtime {
         let started = process
             .as_ref()
             .and_then(|process| {
-                facade_base::unix_process::started_at(process)
+                facade_base::process::started_at(process)
                     .ok()
                     .flatten()
                     .or_else(|| facade_base::time::parse_iso_time(&record.created_at))

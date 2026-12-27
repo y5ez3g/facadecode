@@ -543,7 +543,7 @@ fn codex_agents_a_driver_starts_get_the_daemon_s_codex_home_and_no_key() {
     check("start_agent", &capture.read().1);
 
     let pid = driver_record["pid"].as_i64().unwrap() as i32;
-    let terminal = facade_base::unix_process::environment(&process_identity(pid))
+    let terminal = facade_base::process::environment(&process_identity(pid))
         .unwrap()
         .expect("the driver CLI's environment");
     let started = home
@@ -636,7 +636,7 @@ fn shell_start_and_resume_from_a_managed_run_keep_only_explicit_updater_values()
         assert_eq!(source_capture[key], generated, "{source_name}");
         let source_agent = record(&home, &source_name);
         let pid = source_agent["pid"].as_i64().unwrap() as i32;
-        let source_env = facade_base::unix_process::environment(&process_identity(pid))
+        let source_env = facade_base::process::environment(&process_identity(pid))
             .unwrap()
             .expect("the source CLI's environment");
         assert_eq!(

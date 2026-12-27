@@ -4,7 +4,7 @@ use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 
-use crate::platform::descriptors::{DescriptorLines, send_line};
+use super::descriptors::{DescriptorLines, send_line};
 use crate::platform::terminal::PtyMaster;
 use crate::process::ProcessIdentity;
 

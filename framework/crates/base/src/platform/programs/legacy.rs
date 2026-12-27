@@ -8,9 +8,10 @@ use anyhow::{Context, ensure};
 
 use super::{Bin, LegacyStatus, LegacyUpgrade, PROGRAMS};
 use crate::api_v1::daemon_client::core_active_agents;
-use crate::paths::{connect_client_until, legacy_daemon_socket_for};
+use crate::platform::service::{self, Service};
+use crate::platform::socket_paths::legacy_daemon_socket_for;
 use crate::process::ProcessIdentity;
-use crate::service::{self, Service};
+use crate::sockets::connect_client_until;
 
 const CORE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const CORE_LOCK_CHECK_INTERVAL: Duration = Duration::from_millis(20);
@@ -135,7 +136,7 @@ fn reserve_core_until(core: &Path, until: Instant) -> anyhow::Result<(CoreLock, 
 
 #[cfg(unix)]
 fn stop_daemon(identity: &ProcessIdentity) -> io::Result<()> {
-    use crate::unix_process::{Observed, ProcessObservation};
+    use crate::process::{Observed, ProcessObservation};
     if let Observed::Watching(process) = ProcessObservation::open(identity)? {
         process.signal(nix::sys::signal::Signal::SIGTERM)?;
     }
@@ -144,7 +145,7 @@ fn stop_daemon(identity: &ProcessIdentity) -> io::Result<()> {
 
 #[cfg(windows)]
 fn stop_daemon(identity: &ProcessIdentity) -> io::Result<()> {
-    crate::unix_process::terminate(identity)
+    crate::process::terminate(identity)
 }
 
 fn directory_exists(path: &Path) -> anyhow::Result<bool> {
@@ -167,8 +168,8 @@ fn select_framework(previous: &Bin, bin: &Bin, build: &str) -> anyhow::Result<()
     let old = previous.current();
     let selection = old
         .as_deref()
-        .and_then(|old| crate::legacy_handover_build(build, old))
-        .or_else(|| crate::legacy_handover_build(build, "0.1.6"))
+        .and_then(|old| crate::build::legacy_takeover_build(build, old))
+        .or_else(|| crate::build::legacy_takeover_build(build, "0.1.6"))
         .unwrap_or_else(|| {
             // An unstamped pre-split build can share the original Core's version.
             if build.contains('+') {

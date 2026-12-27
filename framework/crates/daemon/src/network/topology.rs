@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use facade_base::address::selector::exact_machine_selector;
-use facade_base::address::{is_machine_name, short_machine_id};
+use facade_base::address::{full_machine_id, is_machine_name, short_machine_id};
 use facade_base::api_v1::daemon::{
     AdvertiseParams, ConnectedMachine, ConnectionKind, ConnectionState, MachineConnection,
     MachineInfo, MachineState, MachineTransport, SshTransport, methods,
@@ -195,7 +194,7 @@ impl Topology {
     pub(super) fn runs_older(&self, machine: &str) -> bool {
         self.saved.contains_key(machine)
             && self.direct_link(machine).is_some_and(|link| {
-                facade_base::compare_builds(&link.remote.build, &self.local.build)
+                facade_base::build::compare(&link.remote.build, &self.local.build)
                     == Some(std::cmp::Ordering::Less)
             })
     }
@@ -565,7 +564,7 @@ impl Topology {
             short_id: short_machine_id(&self.local.machine_id),
             boot_id: Some(self.local.boot_id.clone()),
             name: self.local.name.clone(),
-            selector: exact_machine_selector(&self.local.machine_id),
+            selector: full_machine_id(&self.local.machine_id),
             state: MachineState::Online,
             last_seen: None,
             ssh_error: None,

@@ -302,7 +302,7 @@ impl RunRegistry {
                         return RecordedExit::Repeated;
                     }
                     run.exit = Some(exit.clone());
-                    facade_base::service::mark_for_test("recorded-run-exit");
+                    facade_base::test_points::mark_for_test("recorded-run-exit");
                     let delivery = run.links.clone().map(|links| {
                         let (stopped, stopped_by) = match &mut run.stop {
                             StopState::Confirmed(caller) => (true, caller.take()),
@@ -335,7 +335,7 @@ impl RunRegistry {
                         return RecordedExit::Repeated;
                     }
                     start.exit = Some(exit.clone());
-                    facade_base::service::mark_for_test("exit-before-registration");
+                    facade_base::test_points::mark_for_test("exit-before-registration");
                     (
                         RecordedExit::Kept,
                         Some((

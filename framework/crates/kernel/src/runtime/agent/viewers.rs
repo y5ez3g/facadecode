@@ -5,7 +5,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use facade_base::api_v1::{Size, daemon::AttachmentInfo};
+use facade_base::api_v1::Size;
+use facade_base::model::agent::AttachmentInfo;
 use facade_base::process::{ProcessExit, ProcessState};
 use facade_screen::{ParsedOutput, Screen};
 use tokio::sync::{mpsc, oneshot, watch};

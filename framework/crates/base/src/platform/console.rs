@@ -1,5 +1,8 @@
-//! The person's console while attach shows an agent: what crossterm's raw mode leaves out. Attach's
-//! own threads call these; nothing here starts a thread.
+//! Handles console input and settings that raw mode in `crossterm` does not cover. Attach calls
+//! these functions from its own threads. This module starts no threads. Commands that only print
+//! output also use [`default_broken_pipe`].
+
+mod arrows;
 
 use std::io;
 use std::time::Instant;
@@ -12,6 +15,8 @@ use unix as imp;
 mod windows;
 #[cfg(windows)]
 use windows as imp;
+
+pub use arrows::{Arrows, arrows, sees_keys};
 
 /// The console modes that make keys travel as bytes. Enter before crossterm's optional raw mode
 /// so Windows saves the original console modes. Windows enables virtual terminal input and output
@@ -139,5 +144,15 @@ impl Iterator for ConsoleSignals {
     /// Waits for the next signal; None once none can come.
     fn next(&mut self) -> Option<ConsoleSignal> {
         self.0.next()
+    }
+}
+
+/// Lets a write to output that closed early end this command, as a Unix command's does: Unix puts
+/// SIGPIPE's action back to its default; Windows does nothing. Call it before any thread starts.
+pub fn default_broken_pipe() {
+    #[cfg(unix)]
+    // SAFETY: called before any thread starts; it only puts SIGPIPE's default action back.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }

@@ -5,22 +5,24 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use facade_base::address::default_machine_name;
-use facade_base::address::selector::{exact_machine_selector, parse_machine_selector};
+use facade_base::address::{default_machine_name, full_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    AgentCreator, AgentInfo, AgentInspect, AgentKind, AgentList, AgentListArgs, AgentListEntry,
-    AgentRename, AgentResume, AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentState,
-    AgentStopper, AgentTarget, AgentTargetArgs, AgentType, AgentTypeArgs, AttachmentKind,
-    BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep, InspectResult,
-    MachineIdentity, MachineList, MachineQuery, MachineState, OutsideDesktop, ProcessState,
-    QueryStatus, RenameArgs, ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope,
-    ScreenArgs, SendArgs, SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult,
-    StopAcceptance, StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
+    AgentInfo, AgentInspect, AgentList, AgentListArgs, AgentListEntry, AgentRename, AgentResume,
+    AgentResumeList, AgentScreen, AgentSend, AgentStart, AgentTarget, AgentTargetArgs, AgentType,
+    AgentTypeArgs, BatchStopAccepted, CliList, CliListArgs, DaemonStatus, FolderScope, InputStep,
+    InspectResult, MachineList, MachineQuery, MachineState, ProcessState, QueryStatus, RenameArgs,
+    ResumeArgs, ResumeCandidate, ResumeListArgs, ResumeTarget, Scope, ScreenArgs, SendArgs,
+    SendWait, SingleMachineScope, StartArgs, StatusArgs, StatusResult, StopAcceptance,
+    StopAcceptedItem, StopArgs, StopSelection, TerminalInput,
 };
 use facade_base::api_v1::daemon_client::{Cut, DaemonClient, upgrading};
 use facade_base::api_v1::{NoArgs, Size};
 use facade_base::model::agent::{HowEnded, StateReason, ToolsReason, WaitKind};
 use facade_base::model::terminal::{InputState, display_line, plain};
+use facade_base::model::{
+    agent::{AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentKind},
+    machine::{MachineIdentity, OutsideDesktop},
+};
 use facade_base::time::parse_iso_time;
 use unicode_width::UnicodeWidthStr;
 
@@ -111,8 +113,8 @@ pub(crate) fn start(
 /// START-65: warns where Facade Framework on the agent's machine runs on Windows in a login
 /// without a desktop.
 fn warn_outside_desktop(agent: &AgentInfo, reason: Option<OutsideDesktop>) {
-    let warning =
-        reason.and_then(|reason| facade_base::outside_desktop_warning(reason, &agent.address));
+    let warning = reason
+        .and_then(|reason| facade_base::texts::outside_desktop_warning(reason, &agent.address));
     if let Some([fact, tip]) = warning {
         eprintln!("Warning: {fact}\n  Tip: {tip}");
     }
@@ -172,7 +174,7 @@ fn start_folder(
             if local {
                 // Keep the resolved folder on this machine if its name changes.
                 if machine.is_some() {
-                    machine = Some(exact_machine_selector(&client.hello_result.machine_id));
+                    machine = Some(full_machine_id(&client.hello_result.machine_id));
                 }
                 std::path::absolute(folder)?.to_string_lossy().into_owned()
             } else {
@@ -716,12 +718,12 @@ fn agent_selector(agent: &str) -> AgentTargetArgs {
 }
 
 pub(crate) fn status(client: &mut DaemonClient) -> anyhow::Result<()> {
-    let launcher = facade_base::programs::launcher("facade-mcp")
+    let launcher = facade_base::install::launcher("facade-mcp")
         .ok()
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| "facade-mcp".into());
-    let cli_version = facade_base::build_id();
+    let cli_version = facade_base::build::id();
     let result = client.call::<DaemonStatus>(StatusArgs {
         scope: Some(SingleMachineScope::Local),
     })?;
@@ -755,8 +757,8 @@ fn made_request_id() -> String {
 
 fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
     let mut env = environment();
-    facade_base::start::carry_terminal_colors(&mut env, &terminal.colors);
-    facade_base::start::carry_unattended(&mut env, terminal.unattended);
+    facade_base::launch::carry_terminal_colors(&mut env, &terminal.colors);
+    facade_base::launch::carry_unattended(&mut env, terminal.unattended);
     env
 }
 
@@ -1156,10 +1158,10 @@ mod tests {
     use super::*;
     use crate::errors::machine_query_unanswered;
     use crate::test_support::{before, now, trimmed};
-    use facade_base::api_v1::daemon::{AgentInfo, InspectResult};
     use facade_base::api_v1::daemon::{
-        AgentListEntry, AgentListResult, AttachmentInfo, AttachmentKind, StatusResult,
+        AgentInfo, AgentListEntry, AgentListResult, InspectResult, StatusResult,
     };
+    use facade_base::model::agent::{AttachmentInfo, AttachmentKind};
     use serde_json::{Value, json};
     use std::collections::HashMap;
 

@@ -4,11 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use facade_base::address::selector::{
-    AgentAddress, AgentKey, parse_agent_address, parse_machine_selector,
-};
+use facade_base::address::{AgentAddress, AgentKey, parse_agent_address, parse_machine_selector};
 use facade_base::api_v1::daemon::Caller;
-use facade_base::api_v1::{Operation, daemon as wire};
+use facade_base::api_v1::{self, Operation, daemon as wire};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineState;
 use facade_base::{
@@ -555,7 +553,7 @@ impl Daemon {
         &self,
         target: &str,
         caller: &Caller,
-        call: wire::CallParams,
+        call: api_v1::CallParams,
         from_name: Option<String>,
         start_result: Option<wire::MessageRef>,
         deadline: Option<Instant>,
@@ -575,7 +573,7 @@ impl Daemon {
         &self,
         target: &str,
         caller: &Caller,
-        call: wire::CallParams,
+        call: api_v1::CallParams,
     ) -> Result<Value, ErrorBody> {
         let deadline = Instant::now() + START_RECEIPT_WAIT;
         let receipt = async {
@@ -885,7 +883,7 @@ fn observe_agent_reply(
 
 pub(crate) fn machine_selector(
     text: &str,
-) -> Result<facade_base::address::selector::MachineSelector<'_>, ErrorBody> {
+) -> Result<facade_base::address::MachineSelector<'_>, ErrorBody> {
     parse_machine_selector(text).map_err(|error| ErrorBody::invalid_argument(error.to_string()))
 }
 
@@ -940,7 +938,7 @@ pub(crate) mod tests {
     use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
 
-    use facade_base::programs::Held;
+    use facade_base::install::HeldPrograms;
     use serde_json::json;
 
     use crate::agents::AgentHandle;
@@ -957,9 +955,9 @@ pub(crate) mod tests {
         let network = Network::new(
             wire::ConnectedMachine {
                 machine_id: HOLDER.into(),
-                boot_id: facade_base::model::machine::new_boot_id(),
+                boot_id: facade_base::system::random_uuid(),
                 name: "holder".into(),
-                build: facade_base::build_id(),
+                build: facade_base::build::id(),
                 ssh_cleans_processes: None,
             },
             None,
@@ -969,7 +967,7 @@ pub(crate) mod tests {
         let program = folder.join("bin").join("test-build").join("facade");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, []).unwrap();
-        let held = Arc::new(Held::open(&program, "test-build").unwrap());
+        let held = Arc::new(HeldPrograms::open(&program, "test-build").unwrap());
         let framework = folder.join("framework");
         std::fs::create_dir_all(&framework).unwrap();
         let connected = Connected::unconnected(folder, held);

@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use facade_base::api_v1::daemon::{self as wire, AgentKind};
+use facade_base::api_v1::daemon as wire;
 use facade_base::model::agent::{AgentRef, AgentsUpdate, ManagedAgent};
 use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{ProcessIdentity, ProcessState};
-use facade_base::{system, unix_process};
+use facade_base::{process, system};
 use facade_kernel::catalog::Cli;
 use facade_kernel::mcp::{self as cli_mcp, NativeRelayHost};
 use facade_kernel::project;
@@ -566,7 +567,7 @@ impl Daemon {
                                 ),
                             )
                             .await?;
-                        facade_base::jsonrpc::decode_arguments::<wire::CliListResult>(value)
+                        facade_base::jsonrpc::decode_arguments::<CliListResult>(value)
                     }
                 };
                 let result = match tokio::time::timeout_at(deadline, lookup).await {
@@ -846,7 +847,7 @@ impl Daemon {
         ) else {
             return;
         };
-        let parents = unix_process::ancestors(evidence.process.pid);
+        let parents = process::ancestors(evidence.process.pid);
         let managed = self.agent_infos().into_iter().find(|info| {
             !info.guest
                 && info.cli == managed_cli.name()
@@ -861,7 +862,7 @@ impl Daemon {
                             .flatten()
                             .is_some_and(|kept| {
                                 kept.process.pid == pid
-                                    && unix_process::birth(pid).ok().flatten().as_ref()
+                                    && process::birth(pid).ok().flatten().as_ref()
                                         == Some(&kept.process.birth)
                             })
                 })
@@ -885,7 +886,7 @@ impl Daemon {
         let join = GuestJoin {
             process: evidence.process.clone(),
             app: app
-                .map(|name| name.trim_matches(facade_base::settings::is_space))
+                .map(|name| name.trim_matches(facade_base::texts::is_space))
                 .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
                 .map(str::to_owned),
             cwd: evidence.cwd.clone(),
@@ -925,7 +926,7 @@ fn native_host_matches(
     observed: &ProcessIdentity,
     managed: &ProcessIdentity,
 ) -> bool {
-    let executable = |process| unix_process::executable(process).ok().flatten();
+    let executable = |process| process::executable(process).ok().flatten();
     cli_mcp::native_host_matches(expected, executable(observed).as_deref(), || {
         executable(managed)
     })
@@ -941,13 +942,13 @@ fn native_session_matches(
     cli_mcp::native_session_matches(
         cli,
         info.session.as_deref(),
-        || unix_process::environment(relay).ok().flatten(),
+        || process::environment(relay).ok().flatten(),
         |session, env| cli_mcp::session_evidence(cli, session, env, meta),
         |id| {
-            let Some(managed_env) = unix_process::environment(managed).ok().flatten() else {
+            let Some(managed_env) = process::environment(managed).ok().flatten() else {
                 return Ok(false);
             };
-            let Some(started_at) = unix_process::started_at(managed).ok().flatten() else {
+            let Some(started_at) = process::started_at(managed).ok().flatten() else {
                 return Ok(false);
             };
             session::is_live(
@@ -1055,7 +1056,7 @@ fn unknown_credential(evidence: &RelayEvidence) -> ErrorBody {
 fn relay_process(peer_pid: Option<u32>) -> Result<RelayProcess, ErrorBody> {
     let unread = || ErrorBody::invalid_argument("The relay's process cannot be read");
     let pid = peer_pid.ok_or_else(unread)?;
-    let birth = blocking_in_place(|| unix_process::birth(pid))
+    let birth = blocking_in_place(|| process::birth(pid))
         .ok()
         .flatten()
         .ok_or_else(unread)?;

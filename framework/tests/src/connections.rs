@@ -1,6 +1,6 @@
 //! Line-by-line daemon and keeper protocol connections for scenario tests.
 
-use facade_base::paths::ClientSocket;
+use facade_base::sockets::ClientSocket;
 use facade_base::terminal::PtyMaster;
 use facade_base::terminal_lines::{LineReceiver, LineSender};
 use std::collections::{HashMap, HashSet};

@@ -185,7 +185,7 @@ fn term_28_31_attach_gives_the_mouse_to_a_cli_that_asks_for_it() {
 #[test]
 fn term_28_the_wheel_scrolls_while_the_terminal_app_has_the_mouse() {
     let home = TestHome::new("attach-host-mouse");
-    if !facade_base::desktop::sees_keys() {
+    if !facade_base::console::sees_keys() {
         return;
     }
     let mut term = TestTerminal::spawn(

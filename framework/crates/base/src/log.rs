@@ -59,7 +59,7 @@ pub fn prune(path: &Path, now: SystemTime) -> io::Result<()> {
     }
     crate::files::create_private_file(&pruned)?.write_all(contents.as_bytes())?;
     std::fs::rename(pruned, path)?;
-    crate::service::redirect_stderr(path)
+    crate::platform::service::redirect_stderr(path)
 }
 
 /// A line without a timestamp belongs to the preceding entry.

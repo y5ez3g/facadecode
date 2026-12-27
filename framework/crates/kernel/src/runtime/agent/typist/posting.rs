@@ -367,7 +367,7 @@ impl Typist {
         if batch.posting.body_sent
             && !batch.enter_written
             && now < deadline
-            && facade_base::service::failing_for_test("hold-message-enter")
+            && facade_base::test_points::failing_for_test("hold-message-enter")
         {
             self.batch = Some(batch);
             return Step::wait(Some((now + READ_INTERVAL).min(deadline)));
@@ -587,7 +587,7 @@ impl Typist {
             self.batch = Some(batch);
             return Step::wait(Some(deadline));
         }
-        facade_base::service::pause_for_test("before-message-enter");
+        facade_base::test_points::pause_for_test("before-message-enter");
         batch.posting.was_working = self.native_working;
         self.send_submission(batch)
     }

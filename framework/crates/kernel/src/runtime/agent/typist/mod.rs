@@ -18,8 +18,8 @@ use super::reading::Reading;
 use facade_base::api_v1::daemon::InputStep;
 use facade_base::key_input::{Key, MAX_INPUT_BYTES, MAX_KEYS};
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::service::gate_for_test;
 use facade_base::system::{SYSTEM, System};
+use facade_base::test_points::gate_for_test;
 use facade_base::{
     model::agent::WaitKind,
     model::message::{DeliveryFailure, Sender, TextWritten, failure_warning},

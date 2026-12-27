@@ -970,7 +970,7 @@ fn a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover() {
     let version_line = stdout(&version);
     let next_build = version_line.trim().strip_prefix("facade ").unwrap();
     assert!(
-        facade_base::takes_over(next_build, CURRENT_BUILD),
+        facade_base::build::takes_over(next_build, CURRENT_BUILD),
         "{version_line}"
     );
     let session = "065e033f-12fe-4bac-9870-dc4e3d4971af";
@@ -1687,7 +1687,7 @@ fn every_cli_s_run_keeps_its_process_and_tools_through_a_takeover_and_its_hooks_
         let line = arguments_of(&command_of(process.pid as i32)).join("\n");
         let mut given = vec![line];
         given.extend(
-            facade_base::unix_process::environment(process)
+            facade_base::process::environment(process)
                 .unwrap()
                 .unwrap_or_default()
                 .into_iter()

@@ -11,8 +11,8 @@ use super::super::frame::{
 };
 use super::{
     AgentCreator, AgentKind, AgentRemoval, AgentState, AgentStopper, AttachmentInfo, CreatorKind,
-    Delivery, InputInfo, MachineQuery, ProcessState, PromptOutcome, Said, StateDetail, ToolsReason,
-    ToolsState,
+    Delivery, InputInfo, MachineQuery, OutsideDesktop, ProcessState, PromptOutcome, Said,
+    StateDetail, ToolsReason, ToolsState,
 };
 use crate::key_input::{Key, paste_bytes};
 use crate::process::ProcessExit;
@@ -366,20 +366,6 @@ pub struct ResumeResult {
     pub from_saved_session: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outside_desktop: Option<OutsideDesktop>,
-}
-
-/// Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
-/// some CLIs cannot find their programs or sign-ins (START-65).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum OutsideDesktop {
-    // Its account had no signed-in desktop session when it started.
-    SignedOut,
-    // The scheduled task that would have started it in the desktop failed.
-    TaskFailed,
-    #[serde(other)]
-    #[schemars(skip)]
-    Unknown,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

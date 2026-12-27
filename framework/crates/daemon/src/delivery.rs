@@ -19,10 +19,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use facade_base::address::selector as addresses;
+use facade_base::address as addresses;
 use facade_base::api_v1::daemon as wire;
 use facade_base::api_v1::daemon::Caller;
-use facade_base::model::agent::AgentLabel;
+use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
 use facade_base::model::message::{
     COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
     FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
@@ -448,7 +448,7 @@ impl Daemon {
                     Cow::Owned(api::agent_ref(reference.clone()).exact_address())
                 }
             };
-            let target = target.trim_matches(facade_base::settings::is_space);
+            let target = target.trim_matches(facade_base::texts::is_space);
             let table = self.store.message_table();
             let retained = if let Some(request) = request {
                 let _store = self.send_store_turn(control.relay.as_deref()).await;
@@ -674,10 +674,10 @@ impl Daemon {
                     return Err(ErrorBody::refused("The machine reported a different agent"));
                 }
                 label.address = self.agent_address(&recipient)?;
-                label.kind = if label.state == wire::AgentState::Online {
-                    wire::AgentKind::Guest
+                label.kind = if label.state == AgentState::Online {
+                    AgentKind::Guest
                 } else {
-                    wire::AgentKind::Managed
+                    AgentKind::Managed
                 };
             }
             // Over a one-way connection, the reply can arrive only while this connection stays open.

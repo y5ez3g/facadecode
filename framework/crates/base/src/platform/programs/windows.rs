@@ -744,7 +744,7 @@ mod tests {
         std::fs::create_dir(&bin).unwrap();
         let selection = bin.join(CURRENT_BUILD);
         let note = home.join(super::super::CLEAN_END);
-        let published = || super::super::clean_takeover_published(&home);
+        let published = || super::super::clean_end_left_newer_build(&home);
 
         std::fs::write(&selection, "0.1.7").unwrap();
         assert!(!published());

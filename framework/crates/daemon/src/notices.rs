@@ -6,7 +6,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use facade_base::address::selector as addresses;
+use facade_base::address as addresses;
 use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{

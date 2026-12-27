@@ -1,8 +1,7 @@
 //! Translates daemon wire values at the boundary with stored and in-process records.
 
 use facade_base::api_v1::{self, Operation, daemon as wire};
-use facade_base::model::agent::AgentLabel;
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::{AgentKind, AgentLabel, AgentRef, AgentState};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineQueryStatus;
 use facade_base::model::machine::MachineState;
@@ -252,10 +251,10 @@ pub(crate) fn wire_label(label: AgentLabel) -> wire::AgentLabel {
     wire::AgentLabel {
         reference: wire_ref(&label.reference),
         address: label.address,
-        kind: if label.state == wire::AgentState::Online {
-            wire::AgentKind::Guest
+        kind: if label.state == AgentState::Online {
+            AgentKind::Guest
         } else {
-            wire::AgentKind::Managed
+            AgentKind::Managed
         },
         name: label.name,
         cli: label.cli,
@@ -309,8 +308,8 @@ pub(crate) fn wire_message_ref(
     }
 }
 
-pub(crate) fn call<O: Operation>(args: O::Args) -> wire::CallParams {
-    wire::CallParams {
+pub(crate) fn call<O: Operation>(args: O::Args) -> api_v1::CallParams {
+    api_v1::CallParams {
         op: O::NAME.into(),
         args: value_of(args),
     }

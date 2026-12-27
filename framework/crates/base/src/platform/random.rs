@@ -39,3 +39,23 @@ pub fn random_u64() -> u64 {
         _ => panic!("no random bytes: NTSTATUS {status:#x}"),
     }
 }
+
+/// Returns a random version 4 UUID as a lowercase string.
+pub fn random_uuid() -> String {
+    let first = random_u64();
+    let second = random_u64();
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+        first >> 32,
+        (first >> 16) & 0xffff,
+        (first & 0x0fff) | 0x4000,
+        ((second >> 48) & 0x3fff) | 0x8000,
+        second & 0xffff_ffff_ffff,
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn two_random_numbers_differ() {
+    assert_ne!(random_u64(), random_u64());
+}

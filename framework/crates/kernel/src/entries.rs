@@ -16,8 +16,9 @@ use std::sync::LazyLock;
 
 use facade_base::model::error::{ErrorBody, ProgramNotOnPath, Reason};
 use facade_base::programs::{on_path, program_of, runnable};
-use facade_base::settings::{Json, Member, Node, Settings, is_space};
+use facade_base::settings::{Json, Member, Node, Settings};
 use facade_base::system::{env_var, same_variable};
+use facade_base::texts::is_space;
 use regex::{Captures, Regex};
 
 use crate::arguments::{check_managed_options, untold_session};

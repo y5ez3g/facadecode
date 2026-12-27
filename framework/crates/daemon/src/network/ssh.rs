@@ -6,7 +6,7 @@ use std::process::ExitStatus;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use facade_base::address::{selector::exact_machine_selector, short_machine_id};
+use facade_base::address::{full_machine_id, short_machine_id};
 use facade_base::api_v1::daemon::{MachineQuery, MachineState, QueryStatus, SshInteraction};
 use facade_base::api_v1::{ErrorBody, MAX_LINE_BYTES};
 use facade_base::model::machine::{ExecutionOutcome, MachineIdentity, Unreached};
@@ -313,7 +313,7 @@ impl Pipes {
         facade_base::perf_mark!("c6.login_probe.end", machine);
         // NET-53. Unstamped builds share an ID with older binaries that lack the serve flag.
         let early = if identified == Some(SavedReader::UnixCommand)
-            && facade_base::build_time(build).is_some()
+            && facade_base::build::commit_time(build).is_some()
             && is_uuid_v4(machine)
             && let Some(command) = cold_unix_bootstrap_command(
                 ssh.config.remote_home.as_deref(),
@@ -829,7 +829,7 @@ pub(super) fn project_route_failure(error: &mut ErrorBody, target: &MachineIdent
     sleeping.retain(|row| row.state == MachineState::Sleeping && is_uuid_v4(&row.machine_id));
     for row in &mut sleeping {
         row.short_id = short_machine_id(&row.machine_id);
-        row.selector = exact_machine_selector(&row.machine_id);
+        row.selector = full_machine_id(&row.machine_id);
         row.status = QueryStatus::Unavailable;
         row.build = None;
         row.last_seen = row

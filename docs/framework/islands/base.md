@@ -84,9 +84,9 @@ display text.
 
 The crate root holds what all four parts use: which build this is (`build.rs`), the process types
 both protocols carry (`process.rs`), the home and its key (`paths.rs`), the line limit
-(`line.rs`), timestamps (`time.rs`) and service logs (`log.rs`). It declares the four parts as
-private modules and re-exports their modules at the root, so callers see one flat
-`facade_base::<module>` namespace.
+(`line.rs`), timestamps (`time.rs`) and service logs (`log.rs`). `platform` and `protocol` are private,
+and the root re-exports their modules, so callers see one flat `facade_base::<module>` namespace. Each
+public item has one path there.
 
 ```mermaid
 graph TD
@@ -95,11 +95,11 @@ graph TD
   platform --> root
   settings --> root
   root -. "pub use socket paths, ClientSocket" .-> platform
-  protocol -. "paths::ClientSocket, connect_client_until, is_connection_lost" .-> root
+  protocol -. "sockets::ClientSocket, connect_client_until, is_connection_lost" .-> root
 ```
 
-The root re-exports the socket paths, the client's socket, its bounded open helper and
-`is_connection_lost` from platform under `paths`. Protocol's daemon client reaches the socket
+The root re-exports the socket paths from platform under `paths`, and the client's socket, its bounded
+open helper and `is_connection_lost` under `sockets`. Protocol's daemon client reaches the socket
 through the root.
 
 There are no handles or events: each part is plain functions and types, and a part reaches
@@ -129,10 +129,10 @@ Windows.
   up to 253 descriptors on Linux and 512 on macOS, sized by the respective kernel's rights limits. This
   gives Base room to close excess descriptors. Windows transfers duplicates of the terminal's native handles.
   The Unix open-file limit attempts are 65,536, 10,240 and 4,096, bounded by the hard limit.
-  [Descriptor receiver](../../../framework/crates/base/src/platform/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/limits.rs)
+  [Descriptor receiver](../../../framework/crates/base/src/platform/terminal_lines/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/limits.rs)
 - Base's process observation helpers share a 250 ms check interval. A Unix helper checks process state
   between descriptor waits or checks the process record when Linux has no pidfd. Keeper uses its own native
-  exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/unix_process.rs) · [Windows process observation](../../../framework/crates/base/src/platform/unix_process/windows.rs) · [Keeper loop](keeper.md#the-loop)
+  exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/process.rs) · [Windows process observation](../../../framework/crates/base/src/platform/process/windows.rs) · [Keeper loop](keeper.md#the-loop)
 - Local startup deadlines use `CLOCK_MONOTONIC_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and
   `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
   Darwin clock gives startup records the editor's time base. Performance records use `CLOCK_UPTIME_RAW`
@@ -154,29 +154,28 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 **The Shell and the daemon**
 
-- `start::LaunchColors` holds the reported foreground, background, cursor and ANSI colors 0–15 as
+- `launch::LaunchColors` holds the reported foreground, background, cursor and ANSI colors 0–15 as
   optional 8-bit sRGB triples. `carry_terminal_colors` writes a nonempty sample into a private launch
   context in the existing v1 `env` field. `take_terminal_colors` removes the reserved entry before
-  decoding it and returns only a valid, nonempty sample. The daemon also uses `start::LAUNCH_CONTEXT`
+  decoding it and returns only a valid, nonempty sample. The daemon also uses `launch::LAUNCH_CONTEXT`
   to strip that entry from inherited CLI environments. The public terminal color DTO keeps its existing
   format.
 
 **Every program**
-- Build and version helpers include `build_id()`, `version()`, `VERSION`, `build_version(build)`,
-  `version_of(build)`, `compare_builds(left, right)`, `takes_over(newer, running)` and
-  `needs_own_home(build, installed)`. `needs_own_home` returns true if a development build is newer
-  than the installed release.
+- `build`: `id()`, `version()`, `VERSION`, `version_text(build)`, `version_numbers(build)`,
+  `commit_time(build)`, `is_framework(build)`, `compare(left, right)` and `takes_over(newer, running)`.
+  `needs_own_home(build, installed)` returns true if a development build is newer than the installed
+  release.
   Builds from the Framework version line carry `+framework.<time>.<hash>` or
   `+framework.dev`. They sort after every pre-split build. Within each line, compare
   the stable version and then the source commit time. Equal ranks keep the selected set.
   Call `take_test_build()` first in `main`.
   Tests can make a program play another build through a script or a file beside the program.
-  `this_program()` locates the program. `install` and `point_launchers_at` carry the file named with
+  `this_program()` locates the program. An installation carries the file named with
   `TEST_BUILD_SUFFIX` beside it.
-- `paths::{facade_home, framework_dir, home_key, daemon_socket, keeper_socket, daemon_socket_for,
-  keeper_socket_for}`, `socket_dir` on Unix; `paths::ClientSocket`, a blocking client's end
-  (Unix's `UnixStream`; on Windows a named pipe's, which checks the server's user), and
-  `paths::is_connection_lost(error)`.
+- `paths::{facade_home, framework_folder, home_key, daemon_socket, keeper_socket, daemon_socket_for,
+  keeper_socket_for}`; `sockets::ClientSocket`, a blocking client's end (Unix's `UnixStream`; on
+  Windows a named pipe's, which checks the server's user), and `sockets::is_connection_lost(error)`.
 - `system::{SYSTEM, System, env_var, set_env_var, remove_env_var, home_folder_in}` — the current operating
   system for decisions at run time, functions that read, set and remove environment variables according to
   the system's naming rules and the home folder that programs use.
@@ -185,34 +184,35 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   stderr lock covers replacement and reopening, and continuation lines follow their dated entry.
 - `time::{iso_time, iso_now, parse_iso_time}`: UTC, to the millisecond.
 - `process::{ProcessIdentity, ProcessExit, ProcessState, EndReason}`.
-- `random_u64()`.
+- `system::{random_u64, random_uuid}`.
 
 **The keeper and the daemon** (services)
 
-- `programs::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
-  home. `programs::start_daemon(framework, attempt)` starts the selected daemon build and records
-  each attempted image path in the supplied startup attempt. `programs::keeper_program(home)` gives
+- `service::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
+  home. `service::start_daemon(framework, attempt)` starts the selected daemon build and records
+  each attempted image path in the supplied startup attempt. `service::keeper_program(home)` gives
   the program that the daemon of `home` starts a keeper from.
 - A pre-split daemon can only rank the build names it already understands. To use its
   normal takeover and drain, Shell offers the Framework pair under a name ranked after that
   daemon's build. The replacement publishes its actual marked build after starting with the
   keeper. A migrated Core launcher uses a name the archived extension can still order, and
   executes the selected Framework pair.
-- `programs::mark_clean_takeover(framework)` records the departing daemon's build ID.
-  `programs::take_clean_end(framework)` consumes the note and reports whether it removed it.
-  On Windows, the keeper uses `programs::clean_takeover_published(framework)` to check for a
+- `service::mark_clean_end(framework)` records the departing daemon's build ID.
+  `service::take_clean_end(framework)` consumes the note and reports whether it removed it.
+  On Windows, the keeper uses `service::clean_end_left_newer_build(framework)` to check for a
   published build newer than the one in the note. The check leaves the note available for recovery.
-- `service`: `create_private_home`, `lock_home(framework, Service)`, `lock_record`, `live_holder`,
+- `service`: `create_private_home`, `lock_home(framework, Service)`, `live_holder`,
   `launch(service, home, program, words) -> Candidate`, whose service gets `home` as its
   `FACADE_HOME` and its log there, and `Candidate::into_process() ->
   ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
-  `authenticate_server(socket, framework, service)`, `termination_requested()`, `redirect_stderr(file)`,
-  `blocking_in_place`, and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`,
-  `failing_for_test`). Unix only: `authenticate`, `peer`, `close_inherited_fds`,
-  `lock_keeper_if_unowned`; Windows only: `authenticate_client`.
-- `unix_process` (named before Windows): identities and births, `presence`, `ProcessObservation`,
+  `authenticate_client(socket, framework, service)`, `authenticate_server(socket, framework, service)`
+  and `termination_requested()`.
+- `task::blocking_in_place` runs blocking work inside a task.
+- `test_points::{gate_for_test, mark_for_test, pause_for_test, failing_for_test}` hold, mark or fail a
+  step of a debug build for a scenario test.
+- `process`: identities and births, `presence`, `ProcessObservation`,
   `environment(identity)`, `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups
-  (`group_members`, `signal_group`), `reap_child`, `peer_pid(socket)`; Windows only: `WaitPacket`,
+  (`signal_group`), `reap_child`; Windows only: `WaitPacket`,
   and `AsHandle` on `ProcessObservation`.
   `signal_group` sends no signal if the only remaining group member is the leader and it has exited,
   even though Linux would accept it. On macOS, `EPERM` can mean the group exited between verification
@@ -220,6 +220,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `signal_group` confirms the leader's identity and exit state, requires it in the kernel's group
   listing and checks the exit of each remaining member. Inconclusive evidence preserves the
   original signal error.
+  On timeout, `output_within(command, limit, max)` kills the command's entire process group on macOS
+  and Linux and only the command on Windows.
 - `terminal`: `PtyMaster`, the side of a terminal Facade Framework holds (a PTY master on Unix; on Windows a
   pseudo console's input, output and signal pipe ends and the CLI's job); `PtyIo`, how the daemon
   reads and writes one, with `stop_reading` and `let_go_before_stop`. A caller can ask `write` for the
@@ -236,7 +238,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `KeyRecord` and `key_down_records` encode console keys. `KeyRecord::press_len` and
   `key_down_records_len` count the encoded bytes. `test_terminal` gives tests both sides of a terminal.
 - `terminal_lines::{LineSender, LineReceiver}` carry keeper lines and their optional terminal.
-  Unix uses `descriptors::{send_line, DescriptorLines}` to associate a descriptor with its frame.
+  On Unix `send_line` and `DescriptorLines` associate a descriptor with its frame.
   On Windows the authenticated link carries the resource in the `terminal` member.
   `take_terminal` extracts one owned resource and passes the stripped bytes to the protocol
   decoder. `InvalidTerminalEnvelope::request_id()` exposes a proved request ID if available.
@@ -244,17 +246,17 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   the full line and reclaims the copies when dropped before commit.
 - `sockets::{DaemonListener, ServerSocket, ServerReader, ServerWriter, ServerPeer, pair}`: the
   daemon's side of its socket; `server_pipe` on Windows, for the keeper.
-- `limits::raise_open_files()`, which does nothing on Windows.
+- `system::raise_open_files()`, which does nothing on Windows.
 - `api_v1::keeper` supplies hello, the typed operation decoder, launch DTOs and exit notifications.
   [Keeper reference](../spec/interfaces/keeper-api.md)
 
 **The daemon**
-- `address::selector` parses public CLI and MCP selectors and formats machine-qualified references.
+- `address` parses public CLI and MCP selectors and formats machine-qualified references.
   Agent and message numbers accept the legacy `#` prefix. An explicit `id:` machine
   selector matches a hexadecimal ID prefix independently of machine names.
   `parse_command_reply_address` recognizes `cN` and the legacy `#cN`, with an optional machine selector for Send.
   `format_command_reply_address` uses the assigned message ID and its machine selector to print `cN@machine`.
-  `address::mcp` selects a machine by its full ID.
+  `machine_id_selector` selects a machine by its full ID.
   `ssh` extracts the destination from the supplied OpenSSH login arguments and keeps the original
   arguments in their order. A supplied home gives the platform directly. A saved route can remember
   its reader. When both are absent, native OpenSSH reads the server identification before the login.
@@ -303,23 +305,21 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `api_v1` supplies shared bounded line framing, `Size`, and the JSON-RPC error envelope.
   A stable reason and optional object details carry information for callers, such as the settings
   entry behind a refusal or an endpoint's supported API versions.
-- `operations::{Operation, Topic, EmptyResult}` and `api_v1::NoArgs`.
-- `programs`: `install`, `install_running`, `point_launchers_at(build, running)`, `launcher`,
-  `Held` (`open`, `restore`, `facade_mcp`, `facade_launcher`), and path lookup:
+- `api_v1::{Operation, Topic, EmptyResult, NoArgs}`.
+- `install`: `install_running`, `point_launchers_at(build, running)`, `launcher`, `HeldPrograms`
+  (`facade_mcp`, `facade_launcher`) and `CONPTY_FOLDER`.
+- `programs`, the lookup of a command's program:
   `program_of(command, env, cwd)`, `on_path(program, path, folder)`, `runnable(file)`,
   `direct_command(program, env, cwd)`, `program_name(path)`; `command(program)`, which opens no
-  window on Windows; `output_within(command, limit, max)`;
-  `CONPTY_FOLDER`; on Windows, `quoted_command` for the keeper.
-  On timeout, `output_within(command, limit, max)` kills the command's entire process group on macOS
-  and Linux and only the command on Windows.
+  window on Windows; on Windows, `quoted_command` for the keeper.
 - `files`: `create_private_file`, `create_private_folder(_all)`, `private_options`,
-  `make_private`, `is_private` (Unix modes; nothing on Windows, where files inherit their folder's
+  `make_private` (Unix modes; nothing on Windows, where files inherit their folder's
   access), `sync_to_disk`, `sync_folder`, `real_path`, `folder_key`, `valid_folder_name` for one path component on
   the running machine.
-- `settings::{read, settings_file, shown, is_space, location_in, Settings, SourceLocation}`. The settings path
+- `settings::{read, settings_file, shown, location_in, Settings, SourceLocation}`. The settings path
   is available before the file exists.
-- `instructions::{for_connection, for_managed, ManagedRun, Creator}` and
-  `tools::DEFINITIONS` describe Facade API v1's MCP entry point and its eight tools.
+- `texts::instructions::{for_connection, for_managed, ManagedRun, Creator}` and
+  `texts::tools::DEFINITIONS` describe Facade API v1's MCP entry point and its eight tools.
 
 **The `facade` program**
 - `api_v1::daemon_client::DaemonClient` is the blocking terminal client for authenticated local
@@ -329,8 +329,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   the given deadline. `reconnect_until` uses the same path and the saved Terminal socket.
   `call_until` uses the caller's absolute deadline for request writes and response reads on the
   negotiated connection. Shell captures its launch environment.
-- `programs::{install_running, current_build, point_launchers_at, launcher, start_keeper}` manages
-  the installed services. `service::{create_private_home, live_holder}` prepares the home and
+- `install::{selected_build, launcher}` and `service::start_keeper` manage the installed services.
+  `service::{create_private_home, live_holder}` prepares the home and
   observes services. `service::alternate_daemon_socket` gives Shell the endpoint and lock identity of
   a running daemon that uses a different path to the same home, for example through a symbolic link
   (LIFE-44).
@@ -368,14 +368,15 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 - `clipboard::copy`: puts text on the clipboard of the computer the person sits at, through pbcopy or
   the Wayland and X11 clipboard programs, for terminals that ignore OSC 52. It does nothing over SSH,
   where that is another computer's, and on Windows.
-- `desktop::{sees_keys, arrows}`: whether Up and Down are down on the keyboard the person types on,
+- `console::{sees_keys, arrows}`: whether Up and Down are down on the keyboard the person types on,
   for a terminal that sends the same bytes for them and for the wheel. It uses the session's key state
   on macOS and the desktop's on Windows, without a permission, and loads their libraries only when
   asked. It sees no keys on Linux, over SSH, outside a desktop session, or in a terminal that
   another computer can show: tmux, Screen, Zellij and VS Code's remote terminals.
 
 **The kernel**
-- `settings::{Settings, Member, Json, is_space}`: the kernel reads the CLI entries of `clis`.
+- `settings::{Settings, Member, Json}`: the kernel reads the CLI entries of `clis`.
+- `texts::is_space`: what separates words in a name or a text.
 - The shared input types in `model::terminal` and `model::agent::is_session_id` for session
   identifiers.
 
@@ -388,7 +389,7 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 
 - Dependencies inside the crate run one way: texts uses protocol; protocol, platform and settings
   use only the crate root; platform never uses protocol, and protocol uses of platform only
-  `paths::{ClientSocket, connect_client_until, is_connection_lost}`, which the root re-exports.
+  `sockets::{ClientSocket, connect_client_until, is_connection_lost}`, which the root re-exports.
 - Every branch by operating system in the crate is in `platform/`, and outside it only `rules`
   reads `system::SYSTEM`. Each public module of platform has the same items with the same
   signatures on every system, unless its documentation says an item is Unix's or Windows' alone.
@@ -397,7 +398,7 @@ time; in debug builds, `FACADE_TEST_BUILD` and `FACADE_TEST_PROGRAM`.
 - A build takes over from a running one only when both versions are three numbers and its own are
   higher. The command and the daemon both use `takes_over` to check that the proposed build ranks
   higher and that a development build replaces only another development build. Both use
-  `programs::refuse_over_release` to report the error.
+  `install::refuse_over_release` to report the error.
 - An authenticated connection selects the highest common version offered in hello. The daemon
   and keeper support sets each begin at `[1]`. Daemon hello lists operations and topics available
   to that caller. The external MCP relay keeps its own `relay:1` boundary. Its authenticated
@@ -430,7 +431,7 @@ The daemon and keeper types and framing, and a blocking daemon client.
   and identity, so it can reach the daemon that takes over; a call whose request ID makes it safe
   to repeat, such as a send or a start, goes again to the daemon that responds next.
 - **Never does:** touches processes, locks, the socket folder or file permissions; uses platform
-  but `paths::{ClientSocket, connect_client_until, is_connection_lost}`, settings or texts.
+  but `sockets::{ClientSocket, connect_client_until, is_connection_lost}`, settings or texts.
 - **Interface** `api_v1` exports the current wire boundary. The generator verifies both endpoint
   schemas and guide examples. Run `FACADE_REGENERATE=1 cargo test -p facade-base --test protocol_files`
   to refresh the checked-in output.
@@ -442,9 +443,9 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   (`socket_paths.rs`); the daemon's listener (`sockets.rs`); the services' locks, logs and start
   (`service.rs`); on macOS, starting the keeper as its own responsible process and checking that
   it is (`responsibility.rs`); `framework/bin/` (`programs.rs`); process observation, groups, environments and
-  `FORK_LOCK` (`unix_process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
+  `FORK_LOCK` (`process.rs`); terminals (`terminal.rs`); on Windows, the terminal I/O
   thread, its completion port and wait completion packets (`io_thread.rs`); keeper lines that
-  carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`descriptors.rs`);
+  carry a terminal (`terminal_lines.rs`) and, on Unix, descriptors over sockets (`terminal_lines/descriptors.rs`);
   the person's console (`console.rs`); private files
   and folder keys (`files.rs`); SSH arguments and subprocess I/O (`ssh.rs`); the published
   installer commands (`install.rs`); the open-file limit and Linux inotify capacity (`limits.rs`);
@@ -454,8 +455,8 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
   there before Windows. On Windows the terminal I/O thread, one thread shared by every terminal, around one
   completion port, takes terminal reads and writes.
-  Both `terminal` and `unix_process` use the private `io_thread` module, which uses neither;
-  `unix_process` re-exports its `WaitPacket` for the keeper. Received descriptors are close-on-exec
+  Both `terminal` and `process` use the private `io_thread` module, which uses neither;
+  `process` re-exports its `WaitPacket` for the keeper. Received descriptors are close-on-exec
   before any child can start: atomically on Linux, under
   `FORK_LOCK` elsewhere. A process is known by its ID and birth, never its ID alone, and a group
   is signalled only while a member shows it is the same group. The socket folder is this user's
@@ -468,13 +469,13 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   launcher's path, never a build's program, so its next hook or MCP server is the current build's.
   Selection publishes complete higher-ranked program sets in the resolved home. Equal or lower
   arrivals leave the selected files and launchers in place.
-  `Held` puts back what the person deleted in the `framework/bin/` it opened the build from, never in
+  `HeldPrograms` puts back what the person deleted in the `framework/bin/` it opened the build from, never in
   another home's.
 - **Never does:** uses protocol, settings or texts. The lock record is written with `serde_json`
   directly, not through the protocol's framing.
-- **Interface:** the `system`, `service`, `unix_process`, `terminal`, `terminal_lines`,
-  `sockets`, `descriptors`, `programs`, `files`, `ssh`, `install`, `console` and `limits` modules
-  above, and the socket paths and client's socket through `paths`.
+- **Interface:** the `system`, `service`, `process`, `terminal`, `terminal_lines`, `sockets`,
+  `programs`, `files`, `ssh`, `install` and `console` modules above, and the socket paths through
+  `paths`.
 
 #### settings
 
@@ -487,7 +488,7 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   and column; nothing is guessed and no default stands in.
 - **CLI entries:** The kernel interprets the entries in `clis`.
 - **Interface:** `read() -> Result<Settings, String>`, `read_file`, `parse(text, shown)`,
-  `settings_file()`, `shown(file)`, `is_space(char)`, `Settings`, and the parsed JSON (`Json`,
+  `settings_file()`, `shown(file)`, `Settings`, and the parsed JSON (`Json`,
   `Node`, `Member`) that the kernel reads entries from. `Settings::source_location(at)` gives the kernel
   the file and 1-based line and UTF-16 column of a CLI entry's key or value, using offsets from
   the parsed JSON.
@@ -546,8 +547,8 @@ Read the code in this order:
    [out-of-offer test](../../../framework/crates/base/tests/daemon_client.rs) (`api_v1_client_refuses_a_selected_version_outside_its_offer`) verifies the refusal.
    `src/protocol/api_v1/frame.rs` defines the shared error envelope and bounded framing.
 4. `src/platform/service.rs`: `lock_home`, `launch`, `StartupChannel`; then `programs.rs`:
-   `point_launchers_at`, `Held`.
-5. `src/platform/unix_process.rs`: `ProcessObservation`, `signal_group`.
+   `point_launchers_at`, `HeldPrograms`.
+5. `src/platform/process.rs`: `ProcessObservation`, `signal_group`.
 6. `src/texts/instructions.rs`: `for_connection`; `tests/protocol_files.rs` for how `framework/protocol/`
    is made.
 

@@ -527,8 +527,8 @@ impl Drop for Guest {
 /// read. The scenario `DaemonTestClient` looks for answers every 50 ms, which would be part of
 /// what is measured.
 struct Wire {
-    input: facade_base::paths::ClientSocket,
-    output: BufReader<facade_base::paths::ClientSocket>,
+    input: facade_base::sockets::ClientSocket,
+    output: BufReader<facade_base::sockets::ClientSocket>,
     next: u64,
     hello: Value,
 }
@@ -549,7 +549,7 @@ impl Wire {
     fn open_socket(socket: &Path) -> std::io::Result<Wire> {
         let until = Instant::now() + secs(60);
         let input = loop {
-            match facade_base::paths::ClientSocket::connect(socket) {
+            match facade_base::sockets::ClientSocket::connect(socket) {
                 Ok(input) => break input,
                 Err(err) if Instant::now() >= until => return Err(err),
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),

@@ -253,18 +253,18 @@ pub struct MachineQueryResult {
     pub error: Option<String>,
 }
 
-/// A random UUID v4 for this daemon's lifetime.
-pub fn new_boot_id() -> String {
-    let first = crate::random_u64();
-    let second = crate::random_u64();
-    format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        first >> 32,
-        (first >> 16) & 0xffff,
-        (first & 0x0fff) | 0x4000,
-        ((second >> 48) & 0x3fff) | 0x8000,
-        second & 0xffff_ffff_ffff,
-    )
+/// Why Facade Framework on the agent's machine runs on Windows in a login without a desktop, where
+/// some CLIs cannot find their programs or sign-ins (START-65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutsideDesktop {
+    // Its account had no signed-in desktop session when it started.
+    SignedOut,
+    // The scheduled task that would have started it in the desktop failed.
+    TaskFailed,
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[cfg(test)]

@@ -12,8 +12,10 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use facade_base::files::same_path;
+use facade_base::install::is_copied_relay;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::{is_copied_relay, on_path, program_of, same_path};
+use facade_base::programs::{on_path, program_of};
 use facade_base::system::{env_var, remove_env_var, same_variable, set_env_var};
 use facade_kernel::catalog::{Env, Profile};
 use facade_kernel::config::{merge_settings, parse_jsonc, project_folders, read_config};
@@ -854,7 +856,7 @@ mod tests {
         let root = scratch("devin-native-mcp-precedence");
         let (home, project, folder) = (root.join("home"), root.join("project"), root.join("run"));
         let cwd = project.join("child");
-        let relay = home.join(facade_base::programs::PROGRAMS[1]);
+        let relay = home.join(facade_base::test_support::PROGRAMS[1]);
         let shared = project.join(".devin/mcp_config.json");
         let personal = project.join(".devin/mcp_config.local.json");
         std::fs::create_dir_all(&cwd).unwrap();
@@ -894,7 +896,7 @@ mod tests {
     fn sec_42_devin_leaves_the_entry_of_another_home_and_says_why() {
         let root = scratch("devin-other-home");
         let (cwd, folder) = (root.join("project"), root.join("run"));
-        let relay = root.join(facade_base::programs::PROGRAMS[1]);
+        let relay = root.join(facade_base::test_support::PROGRAMS[1]);
         write(relay.clone(), "");
         let relay = relay.to_str().unwrap();
         let file = cwd.join(PROJECT_ENTRY_FILE);
@@ -927,7 +929,7 @@ mod tests {
         let root = scratch("devin-import-fallback");
         let (home, cwd, folder) = (root.join("home"), root.join("project"), root.join("run"));
         let user = root.join("config");
-        let relay = home.join(facade_base::programs::PROGRAMS[1]);
+        let relay = home.join(facade_base::test_support::PROGRAMS[1]);
         let cursor = cwd.join(".cursor/mcp.json");
         let opencode = cwd.join("opencode.json");
         let zed = cwd.join(".zed/settings.json");
@@ -1016,7 +1018,7 @@ mod tests {
             // The installed relay has a drive and an executable suffix on Windows.
             let relay = home
                 .join(".facade/framework/bin")
-                .join(facade_base::programs::PROGRAMS[1]);
+                .join(facade_base::test_support::PROGRAMS[1]);
             write(relay.clone(), "");
             let imported = json!({"mcpServers": {
                 "facade": {"command": relay},

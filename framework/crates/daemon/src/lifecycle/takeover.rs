@@ -7,8 +7,8 @@
 //! 2. Install the build, settle the relay effects and await their closing confirmations. Point
 //!    the launchers at the build only after the relay cut is confirmed.
 //! 3. Drain: new calls answer `upgrading`; an attached terminal's keys go on; calls under way get
-//!    up to [`DRAIN_TIME`], but sends do not wait, as the store keeps their messages for the next
-//!    daemon; a message whose paste began is settled first.
+//!    up to [`DRAIN_TIMEOUT`], but sends do not wait, as the store keeps their messages for the
+//!    next daemon; a message whose paste began is settled first.
 //! 4. Note the clean end, so that the next daemon goes on writing each screen's log; say `closing`
 //!    on every connection past hello; exit. The keeper starts the daemon again from the launcher,
 //!    which is the new build now.
@@ -17,8 +17,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use facade_base::api_v1::daemon::{CLOSING_TIME, DRAIN_TIME, QUIET_TIME};
-use facade_base::api_v1::daemon::{DaemonUpgradeArgs, DaemonUpgradeResult, SUPPORTED_API_VERSIONS};
+use facade_base::api_v1::daemon::{
+    CLOSING_TIMEOUT, DRAIN_TIMEOUT, DaemonUpgradeArgs, DaemonUpgradeResult, QUIET_TIMEOUT,
+    SUPPORTED_API_VERSIONS,
+};
 use facade_base::api_v1::{
     ApiVersions, ErrorBody, ErrorData, ProtocolMismatchDetails, highest_common,
 };
@@ -35,7 +37,7 @@ static HANDED_OVER_CLEANLY: AtomicBool = AtomicBool::new(false);
 /// Takes the clean-end note of the daemon before, if it left one: each screen log is then whole,
 /// so recovery goes on writing it, and what the CLIs wrote meanwhile waits in their terminals.
 pub(crate) fn take_clean_end(framework: &Path) {
-    if facade_base::programs::take_clean_end(framework) {
+    if facade_base::service::take_clean_end(framework) {
         HANDED_OVER_CLEANLY.store(true, Ordering::SeqCst);
     }
 }
@@ -111,10 +113,10 @@ impl Lifecycle {
         args: &DaemonUpgradeArgs,
         activity: &impl LifecycleActivity,
     ) -> Result<(DaemonUpgradeResult, RelayFreeze), ErrorBody> {
-        let ours = facade_base::build_id();
-        facade_base::programs::refuse_over_release(&args.build, &ours)
+        let ours = facade_base::build::id();
+        facade_base::install::refuse_over_release(&args.build, &ours)
             .map_err(|error| operation_error(Reason::Refused, error.to_string()))?;
-        if !facade_base::takes_over(&args.build, &ours) {
+        if !facade_base::build::takes_over(&args.build, &ours) {
             return Err(operation_error(
                 Reason::Refused,
                 format!(
@@ -179,7 +181,7 @@ impl Lifecycle {
             .collect();
         let (program, build) = (args.program.clone(), args.build.clone());
         let installed = crate::blocking(move || {
-            facade_base::programs::stage_for_takeover(Path::new(&program), &build)
+            facade_base::install::stage_for_takeover(Path::new(&program), &build)
         })
         .await
         .map_err(|error| install_error(args, &error))?;
@@ -190,7 +192,7 @@ impl Lifecycle {
             .map_err(crate::api::project_error)?;
         let build = args.build.clone();
         crate::blocking(move || {
-            facade_base::programs::select_for_takeover(&installed, &build, &builds)
+            facade_base::install::select_for_takeover(&installed, &build, &builds)
         })
         .await
         .map_err(|error| install_error(args, &error))?;
@@ -220,30 +222,30 @@ impl Lifecycle {
         _relays: RelayFreeze,
     ) {
         crate::gate_for_test("upgrade-draining");
-        let drain_deadline = tokio::time::Instant::now() + DRAIN_TIME;
+        let drain_deadline = tokio::time::Instant::now() + DRAIN_TIMEOUT;
         // A paste that began is settled first, its agent reading meanwhile, and no other begins:
         // no message is delivered without its outcome known.
         let pastes = activity.pause_pastes().await;
-        self.settle(DRAIN_TIME).await;
+        self.settle(DRAIN_TIMEOUT).await;
         pastes.wait_settled(drain_deadline).await;
         crate::gate_for_test("upgrade-drained");
         // Every agent stops reading its terminal, so its screen log holds every byte read and the
         // next daemon reads the rest. Where all did in time, the end is clean.
         if activity
-            .quiesce_agents(tokio::time::Instant::now() + QUIET_TIME)
+            .quiesce_agents(tokio::time::Instant::now() + QUIET_TIMEOUT)
             .await
-            && let Ok(framework) = facade_base::paths::framework_dir()
+            && let Ok(framework) = facade_base::paths::framework_folder()
         {
-            let _ = facade_base::programs::mark_clean_takeover(&framework);
+            let _ = facade_base::service::mark_clean_end(&framework);
         }
         crate::gate_for_test("upgrade-quiet");
         self.closing_to.send_replace(Some(build));
-        self.connections_closed(CLOSING_TIME).await;
+        self.connections_closed(CLOSING_TIMEOUT).await;
         // The keys an attached terminal sent until it answered `closing` reach their agents, which
         // write them before this daemon ends.
-        self.settle(QUIET_TIME).await;
+        self.settle(QUIET_TIMEOUT).await;
         activity
-            .quiesce_agents(tokio::time::Instant::now() + QUIET_TIME)
+            .quiesce_agents(tokio::time::Instant::now() + QUIET_TIMEOUT)
             .await;
         crate::gate_for_test("upgrade-before-end");
         self.finish_and_exit(activity.as_ref()).await

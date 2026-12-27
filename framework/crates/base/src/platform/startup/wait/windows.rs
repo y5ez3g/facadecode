@@ -108,9 +108,10 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
-        let home = Home(
-            std::env::temp_dir().join(format!("facade-startup-wake-{:016x}", crate::random_u64())),
-        );
+        let home = Home(std::env::temp_dir().join(format!(
+            "facade-startup-wake-{:016x}",
+            crate::system::random_u64()
+        )));
         std::fs::create_dir(&home.0).unwrap();
         let mut observation = DirectoryChanges::open(&home.0).unwrap();
         let until = || Instant::now() + Duration::from_secs(3);

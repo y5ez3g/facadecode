@@ -710,11 +710,11 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
     );
     let identity = facade_base::process::ProcessIdentity {
         pid: agent.pid as u32,
-        birth: facade_base::unix_process::birth(agent.pid as u32)
+        birth: facade_base::process::birth(agent.pid as u32)
             .unwrap()
             .expect("the CLI runs"),
     };
-    let env = facade_base::unix_process::environment(&identity)
+    let env = facade_base::process::environment(&identity)
         .unwrap()
         .expect("the CLI's environment");
     let hook = env

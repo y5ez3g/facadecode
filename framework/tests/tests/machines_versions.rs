@@ -764,7 +764,7 @@ fn released_builds_keep_saved_cold_dials_compatible() {
         let caller_build = caller_hello["build"].as_str().unwrap();
         let peer_build = peer_hello["build"].as_str().unwrap();
         assert_eq!(
-            facade_base::compare_builds(caller_build, peer_build),
+            facade_base::build::compare(caller_build, peer_build),
             Some(caller.cmp(&peer)),
             "{caller_build} versus {peer_build}"
         );
@@ -1221,7 +1221,7 @@ fn legacy_local_stops(prior: &Path, revision: &str) {
     assert_eq!(after["pid"], before["pid"]);
     println!(
         "{}",
-        json!({ "direction": "candidate v1 client directly to old daemon", "source_build": facade_base::build_id(),
+        json!({ "direction": "candidate v1 client directly to old daemon", "source_build": facade_base::build::id(),
             "source_pid": std::process::id(), "exit": exit,
             "started_at": started_at, "finished_at": iso_now(),
             "before": {"build":before["build"],"pid":before["pid"]},
@@ -1252,12 +1252,12 @@ fn legacy_local_stops(prior: &Path, revision: &str) {
     let reply = stdout(&output);
     assert!(reply.starts_with("Stopping takeover-worker "), "{reply}");
     let after = older.hello_result().unwrap();
-    assert_eq!(after["build"], facade_base::build_id());
+    assert_eq!(after["build"], facade_base::build::id());
     assert_ne!(after["pid"], before["pid"]);
     older.wait_for_agent_end("takeover-worker");
     println!(
         "{}",
-        json!({ "direction": "candidate Shell default local entry", "source_build": facade_base::build_id(),
+        json!({ "direction": "candidate Shell default local entry", "source_build": facade_base::build::id(),
             "source_pid": source_pid,
             "started_at": started_at, "finished_at": iso_now(),
             "before": {"build":before["build"],"pid":before["pid"]},
@@ -1567,7 +1567,10 @@ fn net_4_an_upgraded_home_retires_a_replaced_hop_from_a_released_store() {
     // upgraded reader can wake an older installed peer.
     let candidate_build = "0.0.4+framework.1.feed";
     std::fs::write(
-        folder.join(format!("facade{}", facade_base::TEST_BUILD_SUFFIX)),
+        folder.join(format!(
+            "facade{}",
+            facade_base::test_support::TEST_BUILD_SUFFIX
+        )),
         candidate_build,
     )
     .unwrap();

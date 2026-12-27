@@ -149,8 +149,10 @@ struct LoginHome(std::path::PathBuf);
 #[cfg(any(unix, windows))]
 impl LoginHome {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("facade-ssh-login-{}", facade_base::random_u64()));
+        let path = std::env::temp_dir().join(format!(
+            "facade-ssh-login-{}",
+            facade_base::system::random_u64()
+        ));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -236,8 +238,10 @@ fn the_remote_login_drops_the_local_lc_all_but_keeps_the_profiles() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let home =
-        std::env::temp_dir().join(format!("facade-ssh-locale-{}", facade_base::random_u64()));
+    let home = std::env::temp_dir().join(format!(
+        "facade-ssh-locale-{}",
+        facade_base::system::random_u64()
+    ));
     std::fs::create_dir(&home).unwrap();
     let after_login = |reader, input: &[u8], arriving: &str, profile: &str| {
         std::fs::write(home.join(".profile"), profile).unwrap();

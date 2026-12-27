@@ -151,8 +151,9 @@ mod tests {
     use std::path::Path;
     use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
 
-    use crate::paths::ClientSocket;
-    use crate::platform::{random_u64, sockets};
+    use crate::platform::sockets;
+    use crate::sockets::ClientSocket;
+    use crate::system::random_u64;
 
     #[test]
     fn sec_15_pipe_owner_must_match_the_account_sid() {

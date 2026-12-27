@@ -380,8 +380,9 @@ mod tests {
     use std::path::Path;
 
     use super::ClientSocket;
+    use crate::platform::sockets;
     use crate::platform::windows_token::TokenUserSid;
-    use crate::platform::{random_u64, sockets};
+    use crate::system::random_u64;
 
     /// DAPI-3, SEC-15: a client opens the daemon's pipe only where its server runs as the client's
     /// own account. Naming another account as the client's makes the test's own pipe another

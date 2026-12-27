@@ -7,8 +7,7 @@ use std::time::Instant;
 
 use facade_base::api_v1;
 use facade_base::api_v1::daemon as wire;
-use facade_base::api_v1::daemon::AgentKind;
-use facade_base::model::agent::AgentRef;
+use facade_base::model::agent::{AgentKind, AgentRef};
 use facade_base::model::error::ErrorBody;
 use serde_json::Value;
 use tokio::sync::Mutex;

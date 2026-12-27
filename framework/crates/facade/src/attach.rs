@@ -19,13 +19,13 @@ use facade_base::api_v1::daemon::{
 use facade_base::api_v1::daemon_client::{
     Cut, DaemonClient, takeover_timeout, transient_transport,
 };
-use facade_base::api_v1::{ErrorBody, ProcessExit, Size, Topic};
+use facade_base::api_v1::{ErrorBody, Size, Topic};
 use facade_base::console::{
     ConsoleRead, ConsoleReader, ConsoleSignal, ConsoleSignals, PointerAction, VtModes,
 };
-use facade_base::paths::{ClientSocket, allow_timeout_on_hangup, clear_client_timeouts};
-use facade_base::unix_process::signal_number;
-use facade_base::{base64, clipboard, desktop, service, system};
+use facade_base::process::{ProcessExit, signal_number};
+use facade_base::sockets::{ClientSocket, allow_timeout_on_hangup, clear_client_timeouts};
+use facade_base::{base64, clipboard, console, system, test_points};
 use facade_screen::{ParsedOutput, REDRAW_SCROLLBACK_ROWS, Screen, SelectionView};
 use unicode_width::UnicodeWidthChar;
 
@@ -532,7 +532,7 @@ fn follow_agent(
                 terminal.set_mouse(MouseOwner::Host)
             });
         }
-        service::mark_for_test("attach-disconnected");
+        test_points::mark_for_test("attach-disconnected");
         if input.is_detached() {
             return Ok(AttachEnd::Detached);
         }
@@ -548,7 +548,7 @@ fn follow_agent(
         if let Some(end) = show_snapshot(&mut screen, input)? {
             return Ok(end);
         }
-        service::mark_for_test("attach-reconnected");
+        test_points::mark_for_test("attach-reconnected");
     }
 }
 
@@ -809,7 +809,7 @@ fn follow_signals(signals: ConsoleSignals) {
             drop(terminal);
             // A test holds the exit here, as a loaded machine can, while the agent's output
             // keeps coming.
-            service::gate_for_test("attach-restored");
+            test_points::gate_for_test("attach-restored");
         } else {
             drop(terminal.console.take());
         }
@@ -899,9 +899,9 @@ fn read_keys(
             };
             // Before anything can wait: a key can be up again soon.
             let arrows = if host_tells_the_wheel() {
-                desktop::arrows()
+                console::arrows()
             } else {
-                desktop::Arrows::default()
+                console::Arrows::default()
             };
             if keys.is_empty() {
                 continue;
@@ -1321,7 +1321,7 @@ impl AgentInput {
         if queue.connection.is_none() {
             queue.reconnect_loss.disconnected += keys.len();
             // The reconnect failure scenario waits for this point before releasing its peer.
-            service::mark_for_test("attach-buffered-input");
+            test_points::mark_for_test("attach-buffered-input");
             return;
         }
         if queue.waiting_key_bytes + keys.len() > MAX_QUEUED_KEY_BYTES {
@@ -1520,7 +1520,7 @@ fn host_tells_the_wheel() -> bool {
         let sends_the_wheel = system::SYSTEM == system::System::Windows
             || program_is(MACOS_TERMINAL)
             || program_is(VS_CODE);
-        sends_the_wheel && desktop::sees_keys()
+        sends_the_wheel && console::sees_keys()
     })
 }
 
@@ -1719,7 +1719,7 @@ impl Display {
         &mut self,
         input: &AgentInput,
         keys: &[u8],
-        arrows: desktop::Arrows,
+        arrows: console::Arrows,
         mouse: &mut LocalMouseInput,
         copy_key: &mut Option<CopyKey>,
     ) -> std::io::Result<()> {
@@ -2448,7 +2448,7 @@ fn restoration(alternate: bool, cli_title_shown: bool) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use crate::Opening;
-    use facade_base::api_v1::ProcessExit;
+    use facade_base::process::ProcessExit;
     use facade_base::sockets::{self, ServerSocket};
     use serde_json::json;
     use tokio::io::{AsyncBufReadExt, BufReader};

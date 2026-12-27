@@ -140,7 +140,7 @@ A run reports six events:
 - **Never does:** touch the database; know an agent's actor; interpret a CLI (asks the kernel's other modules);
   end the keeper.
 - **Interface** (`runtime` only):
-  - Created once: `Runs::new(home, Arc<Held>) -> (Runs, UnboundedReceiver<RunEvent>)`.
+  - Created once: `Runs::new(home, Arc<HeldPrograms>) -> (Runs, UnboundedReceiver<RunEvent>)`.
   - What the keeper reports: `RunEvent::StopAccepted(StopAccepted)`, for `confirm_stop`, and
     `RunEvent::Exited { id, exit }`, for `record_exit`.
   - Where a run reports: `RunLinks { exit, events }`, given per run. `ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>`
@@ -267,7 +267,7 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
-- **Interface** (runs only): `Want::resolve`, `Preparation::new(home, Arc<Held>)`, `restore_environment`,
+- **Interface** (runs only): `Want::resolve`, `Preparation::new(home, Arc<HeldPrograms>)`, `restore_environment`,
   `creator_environment`, `check_version`, `session_to_resume`,
   `prepare(id, &Launch) -> Result<PreparedRun, ErrorBody>`,
   `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,

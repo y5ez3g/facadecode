@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, hash_map::Entry};
 use std::sync::Arc;
 
 use facade_base::api_v1::daemon::Caller;
-use facade_base::instructions::{self, Creator, ManagedRun};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessState;
+use facade_base::texts::instructions::{self, Creator, ManagedRun};
 use facade_base::{model::agent::AgentRef, model::message::MessageRef};
 use facade_base::{
     model::agent::{ManagedAgent, ManagedAgentState, ToolsState},
@@ -502,7 +502,7 @@ impl Daemon {
         let given = args
             .name
             .as_deref()
-            .map(|name| name.trim_matches(facade_base::settings::is_space))
+            .map(|name| name.trim_matches(facade_base::texts::is_space))
             .filter(|name| !name.is_empty());
         let name = match given {
             Some(name) => name.to_string(),
@@ -886,11 +886,9 @@ impl Daemon {
                     machine_id: self.machine_id.clone(),
                 };
                 let address = self.agent_address(&reference).unwrap_or_else(|_| {
-                    facade_base::address::selector::format_agent_address(
+                    facade_base::address::format_agent_address(
                         &reference.agent_id,
-                        &facade_base::address::selector::exact_machine_selector(
-                            &reference.machine_id,
-                        ),
+                        &facade_base::address::full_machine_id(&reference.machine_id),
                     )
                 });
                 format!(
@@ -1140,7 +1138,7 @@ impl Daemon {
         name: &str,
     ) -> Result<(ManagedAgent, String), ErrorBody> {
         let id = agent.id().to_string();
-        let name = name.trim_matches(facade_base::settings::is_space);
+        let name = name.trim_matches(facade_base::texts::is_space);
         let reserved = name.is_empty();
         let name = match name {
             "" => self.reserve_name(command_line::settings_names().as_deref()),

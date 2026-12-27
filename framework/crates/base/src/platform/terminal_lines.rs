@@ -1,7 +1,7 @@
 //! Keeper protocol lines that may carry a terminal, for the daemon's side of the keeper link.
 //!
 //! A line carries at most one terminal. On Unix the terminal's master goes with the line's first
-//! byte (`SCM_RIGHTS`, through [`super::descriptors`]). On Windows it is the line's top-level
+//! byte (`SCM_RIGHTS`, through `descriptors`). On Windows it is the line's top-level
 //! `terminal` member, `{"input": …, "output": …, "signal": …, "job": …}`: each value is a handle
 //! that the sender duplicated into the receiving process before it wrote the line, and `signal` is
 //! absent where the sender had let go of its copy for a stop. The sender retains ownership until
@@ -14,6 +14,8 @@ use super::terminal::PtyMaster;
 use crate::process::ProcessIdentity;
 
 #[cfg(unix)]
+mod descriptors;
+#[cfg(unix)]
 mod unix;
 #[cfg(unix)]
 use unix as imp;
@@ -22,6 +24,8 @@ mod windows;
 #[cfg(windows)]
 use windows as imp;
 
+#[cfg(unix)]
+pub use descriptors::{DescriptorLines, send_line};
 #[cfg(windows)]
 pub use windows::{
     InvalidTerminalEnvelope, PeerProcess, PreparedTerminal, add_terminal, take_terminal,

@@ -15,8 +15,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use facade_base::model::error::ErrorBody;
-use facade_base::process::{ProcessIdentity, ProcessState};
-use facade_base::unix_process::{self, Presence};
+use facade_base::process::{self, Presence, ProcessIdentity, ProcessState};
 use facade_base::{
     model::agent::{ManagedAgent, ManagedAgentState, StateDetail, StateReason, ToolsState},
     model::machine::location_id,
@@ -115,7 +114,7 @@ impl Guests {
 
     /// Restores live relay guests and the hook sessions still within their retention period.
     pub(crate) fn restore(&self, kept_since: &str) -> anyhow::Result<Restored> {
-        let started = unix_process::boot_time().map(facade_base::time::iso_time);
+        let started = process::boot_time().map(facade_base::time::iso_time);
         let mut restored = Restored {
             listed: Vec::new(),
             ended: Vec::new(),
@@ -128,8 +127,7 @@ impl Guests {
                         .as_deref()
                         .is_some_and(|started| record.heard_at.as_str() < started);
                     if !rebooted
-                        && blocking_in_place(|| unix_process::presence(&process))?
-                            != Presence::Ended
+                        && blocking_in_place(|| process::presence(&process))? != Presence::Ended
                     {
                         members.push(record);
                         continue;

@@ -320,14 +320,17 @@ pub fn key_down_records_len(text: &str) -> usize {
 
 /// A terminal whose CLI side a unit test plays: its Facade Framework side, and the CLI's. Unix: a PTY whose
 /// sides no child inherits, its CLI side raw. Windows: pipes.
+#[cfg(any(test, feature = "test-support"))]
 pub fn test_terminal(cols: u16, rows: u16) -> io::Result<(PtyMaster, TestCli)> {
     let (master, cli) = imp::test_terminal(cols, rows)?;
     Ok((PtyMaster(master), TestCli(cli)))
 }
 
 /// The CLI's side of a [`test_terminal`].
+#[cfg(any(test, feature = "test-support"))]
 pub struct TestCli(imp::TestCli);
 
+#[cfg(any(test, feature = "test-support"))]
 impl TestCli {
     /// Another end of the same CLI side, so that a test can read on a thread of its own.
     pub fn try_clone(&self) -> io::Result<TestCli> {

@@ -341,7 +341,7 @@ impl Lifecycle {
                 &format!("idle for {} seconds; exiting", IDLE_EXIT_DELAY.as_secs()),
             );
             closing.send_replace(true);
-            facade_base::service::mark_for_test("acceptance-pause-requested");
+            facade_base::test_points::mark_for_test("acceptance-pause-requested");
             if paused.wait_for(|paused| *paused).await.is_err() {
                 return;
             }

@@ -42,7 +42,7 @@ async fn inotify_hint() -> Option<String> {
 
 #[cfg(target_os = "linux")]
 async fn inotify_hint() -> Option<String> {
-    use facade_base::limits;
+    use facade_base::system;
     use std::time::{Duration, Instant};
     use tokio::sync::Mutex;
     use tokio::task::spawn_blocking;
@@ -56,7 +56,7 @@ async fn inotify_hint() -> Option<String> {
     // One scan for this daemon's account when timeouts arrive together. Each failing run still
     // confirms saturation with the kernel before it can use the count.
     static SAMPLE: Mutex<Option<Sample>> = Mutex::const_new(None);
-    let limit = spawn_blocking(limits::exhausted_inotify_limit)
+    let limit = spawn_blocking(system::exhausted_inotify_limit)
         .await
         .ok()??;
     let mut sample = SAMPLE.lock().await;
@@ -66,7 +66,7 @@ async fn inotify_hint() -> Option<String> {
     {
         return Some(inotify_words(limit, previous.visible));
     }
-    let visible = spawn_blocking(limits::visible_inotify_descriptors)
+    let visible = spawn_blocking(system::visible_inotify_descriptors)
         .await
         .ok()
         .flatten();

@@ -74,8 +74,8 @@ fn plugin(entry: &ServerEntry) -> [(String, String); 2] {
 
 /// An allowance for each of the server's tools.
 fn approval() -> Map<String, Value> {
-    let definitions: Vec<Value> =
-        serde_json::from_str(facade_base::tools::DEFINITIONS).expect("Facade's tools are JSON");
+    let definitions: Vec<Value> = serde_json::from_str(facade_base::texts::tools::DEFINITIONS)
+        .expect("Facade's tools are JSON");
     (definitions.iter())
         .filter_map(|tool| tool["name"].as_str())
         .map(|tool| (format!("{TOOL_PREFIX}{tool}"), json!("allow")))

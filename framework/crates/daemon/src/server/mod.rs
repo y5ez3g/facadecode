@@ -234,7 +234,7 @@ fn operation_error(reason: &str, message: impl Into<String>) -> ErrorBody {
 pub(crate) fn bind() -> anyhow::Result<DaemonListener> {
     let path = facade_base::paths::daemon_socket()?;
     let listener = DaemonListener::bind(&path)?;
-    let build = facade_base::build_id();
+    let build = facade_base::build::id();
     log(
         "info",
         &format!("daemon {build} listening on {}", path.display()),
@@ -299,7 +299,7 @@ mod tests {
     use std::time::Duration;
 
     use facade_base::api_v1::daemon::SUPPORTED_API_VERSIONS;
-    use facade_base::paths::ClientSocket;
+    use facade_base::sockets::ClientSocket;
     use serde_json::json;
     use std::io::{BufRead, BufReader, Write};
 

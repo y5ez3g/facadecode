@@ -356,7 +356,7 @@ const PROVIDERS: [&Provider; 5] = [&DEVIN, &GROK, &KIRO, &QODER, &OMP];
 /// The names of the tools Facade Framework gives a run.
 fn facade_tools() -> Vec<String> {
     let definitions: Vec<Value> =
-        facade_scenarios::serde_json::from_str(facade_base::tools::DEFINITIONS).unwrap();
+        facade_scenarios::serde_json::from_str(facade_base::texts::tools::DEFINITIONS).unwrap();
     definitions
         .iter()
         .filter_map(|tool| Some(tool["name"].as_str()?.to_string()))
@@ -1929,7 +1929,7 @@ fn an_agent_devin_starts_gets_the_person_s_configuration_folder() {
     stand.start(None, None, (120, 30));
     stand.reads("ada", "tools_state", "available");
     let pid = stand.row("ada")["pid"].as_i64().unwrap() as i32;
-    let devin = facade_base::unix_process::environment(&process_identity(pid))
+    let devin = facade_base::process::environment(&process_identity(pid))
         .unwrap()
         .unwrap();
     assert_eq!(PathBuf::from(&devin["XDG_CONFIG_HOME"]), own);

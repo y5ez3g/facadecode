@@ -336,7 +336,7 @@ impl Drop for Link {
 
 /// Ends `got` with the link's end; an end that is not the daemon closing its side is logged.
 fn closed(got: &mut Vec<Inbound>, error: io::Error) {
-    if !facade_base::paths::is_connection_lost(&error) {
+    if !facade_base::sockets::is_connection_lost(&error) {
         log("warn", &format!("reading from the daemon failed: {error}"));
     }
     got.push(Inbound::Closed);

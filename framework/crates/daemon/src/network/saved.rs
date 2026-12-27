@@ -3,8 +3,7 @@
 use std::borrow::Cow;
 use std::time::SystemTime;
 
-use facade_base::address::selector::exact_machine_selector;
-use facade_base::address::short_machine_id;
+use facade_base::address::{full_machine_id, short_machine_id};
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
     Caller, ConnectedMachine, MachineConnection, MachineInfo, MachineQuery, MachineState,
@@ -173,7 +172,7 @@ impl Network {
             state.publish(&self.0.events, None);
         } else if attempt == RouteAttempt::Wake && !saved.installing {
             // A start or resume waits behind a weaker attempt, which cannot upgrade the machine.
-            facade_base::service::mark_for_test("wake-behind-weaker-attempt");
+            facade_base::test_points::mark_for_test("wake-behind-weaker-attempt");
         }
     }
 
@@ -418,7 +417,7 @@ impl Saved {
             waiter.complete(Ok(remote.clone()));
         }
         let older =
-            facade_base::compare_builds(&remote.build, local) == Some(std::cmp::Ordering::Less);
+            facade_base::build::compare(&remote.build, local) == Some(std::cmp::Ordering::Less);
         for (wanted, waiter) in std::mem::take(&mut self.wake_waiters) {
             if !older || wanted != RouteAttempt::Wake {
                 waiter.complete(Ok(remote.clone()));
@@ -450,7 +449,7 @@ impl Saved {
     }
 
     fn selector(&self) -> String {
-        exact_machine_selector(&self.config.machine_id)
+        full_machine_id(&self.config.machine_id)
     }
 
     fn sleeping_row(&self) -> MachineQuery {

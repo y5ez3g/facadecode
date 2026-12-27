@@ -400,7 +400,7 @@ mod tests {
             })
         );
         let displayed = refusal["data"]["address"].as_str().unwrap();
-        let parsed = facade_base::address::selector::parse_message_address(displayed).unwrap();
+        let parsed = facade_base::address::parse_message_address(displayed).unwrap();
         assert_eq!(parsed.message_id, "m7");
         assert!(
             parsed

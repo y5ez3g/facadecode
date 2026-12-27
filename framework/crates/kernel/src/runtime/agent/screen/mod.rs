@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
-use facade_base::service::blocking_in_place;
+use facade_base::task::blocking_in_place;
 use facade_kernel::reading::Frame;
 use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
 use tokio::task::JoinHandle;
@@ -313,7 +313,7 @@ impl ScreenLog {
             Ok(Ok(cleanup)) => {
                 let keep = self.mark_published();
                 self.cleaned_up(keep, cleanup);
-                facade_base::service::mark_for_test(&format!(
+                facade_base::test_points::mark_for_test(&format!(
                     "checkpoint-published-{}",
                     self.agent_id
                 ));
@@ -730,7 +730,7 @@ impl LoggedScreen {
             journal.finish().await;
             self.log_closed = true;
         }
-        facade_base::service::mark_for_test(&format!("screen-dropped-{}", self.id));
+        facade_base::test_points::mark_for_test(&format!("screen-dropped-{}", self.id));
     }
     /// Loads a released screen on a blocking thread; takes no lock.
     pub(crate) async fn hold(&mut self) -> bool {
@@ -760,7 +760,7 @@ impl LoggedScreen {
                 Ok(Ok((screen, title))) => {
                     self.keep_screen(screen);
                     self.title = title;
-                    facade_base::service::mark_for_test(&format!("screen-loaded-{}", self.id));
+                    facade_base::test_points::mark_for_test(&format!("screen-loaded-{}", self.id));
                 }
                 result => {
                     let failure = match result {
@@ -1451,14 +1451,14 @@ mod tests {
         drop(recover_quietly(&dir, None));
         for folder in [dir.parent().unwrap(), &dir] {
             assert!(
-                facade_base::files::is_private(folder).unwrap(),
+                facade_base::test_support::is_private(folder).unwrap(),
                 "{}",
                 folder.display()
             );
         }
         for name in generations(&dir) {
             assert!(
-                facade_base::files::is_private(&dir.join(&name)).unwrap(),
+                facade_base::test_support::is_private(&dir.join(&name)).unwrap(),
                 "{name}"
             );
         }

@@ -256,7 +256,7 @@ connection is lost and when the attachment ends.
 Where `host_tells_the_wheel` holds, the terminal app keeps its own selection, copying and right click for a CLI that
 leaves the mouse alone. On its alternate screen the app sends the wheel as Up and Down. Attach enables alternate
 scroll in Windows terminals and application cursor keys in macOS Terminal so they send those keys.
-`attach/mouse.rs` uses Base's `desktop::arrows` to tell wheel steps from keys the person pressed. Wheel steps browse
+`attach/mouse.rs` uses Base's `console::arrows` to tell wheel steps from keys the person pressed. Wheel steps browse
 the CLI's scrollback, and cursor keys reach it in the form it asked for. A Win32 record with the enhanced flag comes
 from the keyboard whatever its state is by then. The reader asks the keyboard before it waits for anything, because
 a key can be up again soon. A key's last repeat within 150 ms of a press is still that key. This needs the keyboard

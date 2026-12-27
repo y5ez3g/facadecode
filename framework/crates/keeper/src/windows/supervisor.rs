@@ -8,9 +8,8 @@ use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{self, Observed, ProcessIdentity, ProcessObservation, WaitPacket};
 use facade_base::service::{self, Service};
-use facade_base::unix_process::{self, Observed, ProcessObservation, WaitPacket};
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, OpenProcess, PROCESS_TERMINATE, TerminateProcess,
 };
@@ -150,14 +149,14 @@ impl Supervisor {
             Some(attempt) => attempt,
             None => Attempt::begin(&self.framework)?,
         };
-        let (launcher, candidate) = facade_base::programs::start_daemon(&self.framework, &startup)?;
+        let (launcher, candidate) = facade_base::service::start_daemon(&self.framework, &startup)?;
         let (process, report) = candidate.into_parts();
         let pid = process.pid();
         let _ = startup.record("keeper", "daemon process created");
         self.startup = Some(startup.clone());
         let started = process;
         // Holding the process keeps its ID, so a daemon that died at once still has a birth here.
-        let birth = unix_process::birth(pid)?.unwrap_or_default();
+        let birth = process::birth(pid)?.unwrap_or_default();
         let process = ProcessIdentity { pid, birth };
         let _ = startup.daemon_created(&process);
         let handle = started.as_handle().try_clone_to_owned()?;
@@ -287,7 +286,7 @@ impl Supervisor {
             && self
                 .watched()
                 .is_some_and(|watched| watched.last_ping.is_some())
-            && facade_base::programs::clean_takeover_published(&self.framework)
+            && facade_base::service::clean_end_left_newer_build(&self.framework)
         {
             self.phase = Phase::Down(now);
             self.backoff = MIN_RESTART_DELAY;

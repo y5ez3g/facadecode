@@ -825,7 +825,7 @@ impl Drop for TestHome {
 impl TestHome {
     /// Reads daemon details from hello, or None if no daemon responds.
     pub fn hello_result(&self) -> Option<Value> {
-        let stream = facade_base::paths::ClientSocket::connect(self.daemon_socket()).ok()?;
+        let stream = facade_base::sockets::ClientSocket::connect(self.daemon_socket()).ok()?;
         stream.set_read_timeout(Some(secs(5))).ok()?;
         let mut writer = stream.try_clone().ok()?;
         let mut reader = BufReader::new(stream);

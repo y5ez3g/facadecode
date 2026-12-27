@@ -17,8 +17,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use facade_base::api_v1::keeper::{AgentChange, methods, project_error};
-use facade_base::api_v1::{ErrorBody, Notification, ProcessExit, Response};
+use facade_base::api_v1::{ErrorBody, Notification, Response};
 use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
+use facade_base::process::ProcessExit;
 use facade_base::terminal_lines::InvalidTerminalEnvelope;
 use serde::Serialize;
 
@@ -63,7 +64,7 @@ impl Keeper {
             "info",
             &format!(
                 "build {} serving on {}",
-                facade_base::build_id(),
+                facade_base::build::id(),
                 socket.display()
             ),
         );

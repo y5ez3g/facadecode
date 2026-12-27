@@ -1,9 +1,9 @@
 //! Generates JSON Schema, TypeScript types, and the generated regions of the interface documents
 //! from Rust types.
 
+use facade_base::api_v1::OperationVisitor;
 use facade_base::api_v1::{self, ApiVersion, EmptyResult, ErrorBody, NoArgs, Operation, Topic};
 use facade_base::api_v1::{daemon, keeper};
-use facade_base::operations::OperationVisitor;
 use schemars::{JsonSchema, SchemaGenerator};
 use serde_json::{Map, Value, json};
 

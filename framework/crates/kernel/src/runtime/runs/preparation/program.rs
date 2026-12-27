@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
+use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
-use facade_base::service::blocking_in_place;
-use facade_base::start::StartCommand;
 use facade_base::system::set_env_var;
+use facade_base::task::blocking_in_place;
 use facade_kernel::arguments::{check_managed_options, replay_choices};
 use facade_kernel::catalog::{Cli, direct_command};
 use facade_kernel::entries::{Entry, LaunchOptions};
@@ -128,9 +128,9 @@ impl Resolved {
     pub(super) fn started_with(
         &self,
         args: impl IntoIterator<Item = String>,
-    ) -> StartCommand<String> {
+    ) -> LaunchCommand<String> {
         let command = self.command.iter().cloned().chain(args).collect();
-        StartCommand::from_words(command, self.folder.clone())
+        LaunchCommand::from_words(command, self.folder.clone())
     }
 
     /// START-68: refuses a version that the CLI's driver does not support. The program is asked in
@@ -158,7 +158,7 @@ impl Resolved {
             .envs(env);
         let limit = left.map_or(VERSION_TIMEOUT, |left| left.min(VERSION_TIMEOUT));
         facade_base::perf_count!("spawn.version", 1);
-        let answer = facade_base::programs::output_within(command, limit, MAX_VERSION_BYTES).await;
+        let answer = facade_base::process::output_within(command, limit, MAX_VERSION_BYTES).await;
         if let Ok(Some((status, output))) = answer
             && status.success()
             && let Ok(output) = String::from_utf8(output)

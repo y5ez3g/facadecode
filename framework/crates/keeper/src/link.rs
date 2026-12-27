@@ -9,9 +9,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use facade_base::api_v1::{ApiVersion, MAX_LINE_BYTES, encode_line};
-use facade_base::descriptors::{DescriptorLines, send_line};
 use facade_base::process::ProcessIdentity;
 use facade_base::service::{self, Service};
+use facade_base::terminal_lines::{DescriptorLines, send_line};
 use serde::Serialize;
 
 use crate::log;
@@ -42,7 +42,7 @@ impl Link {
     /// Accepts `socket` only if its peer is a process of this user whose pid and birth match the
     /// record in `framework/daemon.lock`. Anyone else is turned away and logged.
     pub(super) fn prove(socket: UnixStream, framework: &Path) -> Option<Link> {
-        let daemon = match service::authenticate(&socket, framework, Service::Daemon) {
+        let daemon = match service::authenticate_client(&socket, framework, Service::Daemon) {
             Ok(daemon) => daemon,
             Err(reason) => {
                 log("warn", &format!("turned away a connection: {reason}"));

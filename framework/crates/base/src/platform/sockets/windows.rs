@@ -6,7 +6,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, IntoRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
@@ -32,6 +32,7 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::platform::socket_paths::ClientSocket;
 use crate::platform::windows_token::{Local, TokenUserSid};
 
@@ -262,10 +263,10 @@ fn connected(pipe: &OwnedHandle) -> bool {
         )
 }
 
-/// Tells pipes of `pair` apart within this process.
-static PAIRS: AtomicU64 = AtomicU64::new(0);
-
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn pair() -> io::Result<(ClientSocket, Socket)> {
+    // Tells pipes of `pair` apart within this process.
+    static PAIRS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let number = PAIRS.fetch_add(1, Ordering::Relaxed);
     let name = format!(
         r"\\.\pipe\facade-framework-pair-{}-{number}",
@@ -295,7 +296,7 @@ mod tests {
         let name = format!(
             r"\\.\pipe\facade-framework-test-{}-{:016x}",
             std::process::id(),
-            crate::platform::random_u64()
+            crate::system::random_u64()
         );
         let path = Path::new(&name);
         let pipe = server_pipe(path).unwrap();

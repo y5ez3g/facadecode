@@ -7,8 +7,7 @@ pub mod daemon;
 pub mod daemon_client;
 pub mod keeper;
 
-pub use crate::operations::{EmptyResult, Operation, Topic};
-pub use crate::process::ProcessExit;
+pub use super::operations::{EmptyResult, Operation, OperationVisitor, Topic};
 pub use frame::{
     CallParams, ErrorBody, ErrorData, MAX_LINE_BYTES, MachineMessage, MalformedRequest, NoArgs,
     Notification, ProtocolMismatchDetails, Request, RequestRead, Response, ResponseBody,

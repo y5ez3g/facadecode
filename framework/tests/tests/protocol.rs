@@ -8,7 +8,7 @@
 use std::io::{ErrorKind, Write};
 use std::process::{Command, Output, Stdio};
 
-use facade_base::paths::ClientSocket;
+use facade_base::sockets::ClientSocket;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -56,7 +56,7 @@ fn hello_selects_api_version_and_advertises_the_session_catalog() {
         let result = &welcome["result"];
         assert_eq!(welcome["id"], 1, "{welcome}");
         assert_eq!(result["api_version"], 1, "{welcome}");
-        assert_eq!(result["build"], facade_base::build_id(), "{welcome}");
+        assert_eq!(result["build"], facade_base::build::id(), "{welcome}");
         assert_eq!(result["agent_count"], 1, "{welcome}");
         assert!(result["machine_id"].is_string(), "{welcome}");
         assert!(

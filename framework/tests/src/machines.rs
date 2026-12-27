@@ -554,8 +554,8 @@ impl Drop for MachineLink {
 
 /// Relays the real handoff between two daemons and records each side of the machine protocol.
 pub struct ObservedMachineLink {
-    pub front_socket: facade_base::paths::ClientSocket,
-    pub peer_socket: facade_base::paths::ClientSocket,
+    pub front_socket: facade_base::sockets::ClientSocket,
+    pub peer_socket: facade_base::sockets::ClientSocket,
     pub pumps: Option<[std::thread::JoinHandle<()>; 2]>,
     pub from_front: std::sync::mpsc::Receiver<ObservedFrame>,
     pub from_peer: std::sync::mpsc::Receiver<ObservedFrame>,
@@ -640,7 +640,7 @@ impl ObservedMachineLink {
             ))
         });
         let relay = |mut source: ManualReadClient,
-                     mut target: facade_base::paths::ClientSocket,
+                     mut target: facade_base::sockets::ClientSocket,
                      front: bool| {
             let (observed, frames) = std::sync::mpsc::channel();
             let probe = probe.clone();

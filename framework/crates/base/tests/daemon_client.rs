@@ -206,7 +206,7 @@ fn check_machine_handoff(bounded_call: bool) {
             json!({
                 "jsonrpc": "2.0", "id": 1, "method": "hello",
                 "params": {
-                    "api_versions": [1], "build": facade_base::build_id(), "kind": "terminal"
+                    "api_versions": [1], "build": facade_base::build::id(), "kind": "terminal"
                 }
             }),
         );

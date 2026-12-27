@@ -17,10 +17,10 @@ use super::reading::Reading;
 use facade_base::api_v1::Size;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::Sender;
-use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
-use facade_base::service::{blocking_in_place, gate_for_test};
+use facade_base::process::{self, ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::system::{SYSTEM, System};
-use facade_base::unix_process;
+use facade_base::task::blocking_in_place;
+use facade_base::test_points::gate_for_test;
 use facade_base::{
     model::agent::{ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind},
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputState},
@@ -1025,7 +1025,7 @@ impl Actor {
         }
         // Input sent after a resize must not reach the CLI before the new size.
         if self.pending_size.is_some() || bytes > self.room() {
-            facade_base::service::mark_for_test("input-without-room");
+            facade_base::test_points::mark_for_test("input-without-room");
             return Err(InputRejection::Backpressured(input));
         }
         match input {
@@ -3015,7 +3015,7 @@ impl Actor {
             self.terminal
                 .finish_observing_submission(submission.through);
             if !confirmed || !submission.over_draft || self.typed_line.is_some() {
-                facade_base::service::mark_for_test("submission-untaken");
+                facade_base::test_points::mark_for_test("submission-untaken");
             }
         }
         self.submitting.len() != count
@@ -3177,7 +3177,7 @@ impl Actor {
         let now = Instant::now();
         let process = self.start_process.as_ref();
         self.startup_at = self.state.advance_startup(now, process.is_some(), || {
-            unix_process::cpu_time(process?).ok().flatten()
+            process::cpu_time(process?).ok().flatten()
         });
         if self.readiness.waiting_for_input() && self.state.start_bound() != prior_bound {
             self.ready_at = Some(now);

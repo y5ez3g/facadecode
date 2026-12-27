@@ -17,20 +17,20 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::frame::{ErrorBody, ProtocolMismatchDetails, decode_arguments, present, present_object};
-use super::versions::{ApiVersion, ApiVersions, decode_hello_offer, highest_common};
-
-pub use super::frame::CallParams;
-pub use super::frame::NoArgs;
-pub use crate::model::agent::{
-    AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentInfo, AttachmentKind, CliInfo,
-    CreatorKind, Said, SessionMatch, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
+use super::EmptyResult;
+use super::frame::{
+    CallParams, ErrorBody, NoArgs, ProtocolMismatchDetails, decode_arguments, present,
+    present_object,
 };
-pub use crate::model::error::AgentRemoval;
-pub use crate::model::machine::{CliListResult, LocationKind, MachineIdentity};
-pub use crate::model::message::{Delivery, PromptOutcome};
-pub use crate::model::terminal::{InputInfo, ScreenBuffer};
-pub use crate::operations::EmptyResult;
+use super::versions::{ApiVersion, ApiVersions, decode_hello_offer, highest_common};
+use crate::model::agent::{
+    AgentCreator, AgentKind, AgentState, AgentStopper, AttachmentInfo, CreatorKind, Said,
+    StateDetail, ToolsReason, ToolsState, WaitKind,
+};
+use crate::model::error::AgentRemoval;
+use crate::model::machine::{CliListResult, LocationKind, OutsideDesktop};
+use crate::model::message::{Delivery, PromptOutcome};
+use crate::model::terminal::{InputInfo, ScreenBuffer};
 
 pub use agents::*;
 pub use attach::*;
@@ -58,20 +58,20 @@ pub mod methods {
 
 /// How long the calls under way have to finish once a daemon hands over to a newer build,
 /// `daemon.upgrade`.
-pub const DRAIN_TIME: Duration = Duration::from_secs(3);
+pub const DRAIN_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long the agents of a daemon handing over have to stop reading their terminals, writing what
 /// is queued for them first.
-pub const QUIET_TIME: Duration = Duration::from_millis(500);
+pub const QUIET_TIMEOUT: Duration = Duration::from_millis(500);
 /// How long the connections of a daemon handing over have to answer `closing` before it ends.
-pub const CLOSING_TIME: Duration = Duration::from_millis(300);
+pub const CLOSING_TIMEOUT: Duration = Duration::from_millis(300);
 /// The longest a daemon takes to hand over once it answers `daemon.upgrade`, before the keeper
 /// starts the new daemon: its drain, its agents going quiet, its connections' `closing`, and the
 /// keys attached terminals sent until they answered.
-pub(super) const HANDOVER_TIME: Duration = DRAIN_TIME
-    .saturating_add(QUIET_TIME)
-    .saturating_add(CLOSING_TIME)
-    .saturating_add(QUIET_TIME)
-    .saturating_add(QUIET_TIME);
+pub(super) const TAKEOVER_TIMEOUT: Duration = DRAIN_TIMEOUT
+    .saturating_add(QUIET_TIMEOUT)
+    .saturating_add(CLOSING_TIMEOUT)
+    .saturating_add(QUIET_TIMEOUT)
+    .saturating_add(QUIET_TIMEOUT);
 
 pub const SUPPORTED_API_VERSIONS: &[ApiVersion] = &[ApiVersion::MIN];
 

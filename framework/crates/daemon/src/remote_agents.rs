@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use facade_base::address::selector::format_agent_address;
+use facade_base::address::format_agent_address;
 use facade_base::api_v1::{
     self, Topic,
     daemon::{

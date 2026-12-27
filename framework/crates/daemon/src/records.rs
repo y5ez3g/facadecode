@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
-use facade_base::address::selector::AgentKey;
+use facade_base::address::AgentKey;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
@@ -567,13 +567,13 @@ fn default_name<'a>(taken: impl Iterator<Item = &'a str>, names: Option<&[String
         .filter(|name| !taken.contains(&name.to_lowercase()))
         .collect();
     let choices = if free.is_empty() { pool } else { &free };
-    let pick = facade_base::random_u64() % choices.len() as u64;
+    let pick = facade_base::system::random_u64() % choices.len() as u64;
     choices[pick as usize].to_owned()
 }
 
 /// `name` without the spaces the editor trims.
 fn trimmed(name: &str) -> &str {
-    name.trim_matches(facade_base::settings::is_space)
+    name.trim_matches(facade_base::texts::is_space)
 }
 
 /// The names agents get when they are started without one: short ASCII machine terms with distinct

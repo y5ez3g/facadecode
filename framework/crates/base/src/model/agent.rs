@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::address::mcp::exact_machine_selector;
+use crate::address::machine_id_selector;
 use crate::process::{EndReason, ProcessExit, ProcessState};
 
 use super::machine::WindowRef;
@@ -470,7 +470,7 @@ impl AgentRef {
         format!(
             "#{}@{}",
             self.agent_id,
-            exact_machine_selector(&self.machine_id)
+            machine_id_selector(&self.machine_id)
         )
     }
 }

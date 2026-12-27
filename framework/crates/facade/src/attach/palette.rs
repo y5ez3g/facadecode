@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use facade_base::console::{ConsoleRead, ConsoleReader};
-use facade_base::start::LaunchColors;
+use facade_base::launch::LaunchColors;
 
 use super::{ConsoleLease, escapes};
 

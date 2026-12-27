@@ -12,7 +12,7 @@ const CHECKSUMS: &str = "SHA256SUMS";
 /// Selects the full ID of a newer stable build advertised by the release origins.
 pub fn latest_stable(current: &str) -> Result<Option<String>> {
     ensure!(
-        crate::compare_builds(current, current).is_some(),
+        crate::build::compare(current, current).is_some(),
         "invalid local build {current}"
     );
     let website = format!("{WEBSITE}/{VERSION_FILE}");
@@ -51,7 +51,7 @@ pub fn latest_stable(current: &str) -> Result<Option<String>> {
             bail!("{url}: did not redirect to a stable Facade release tag");
         };
         ensure!(
-            crate::compare_builds(&build, current).is_some_and(|order| order != Ordering::Greater),
+            crate::build::compare(&build, current).is_some_and(|order| order != Ordering::Greater),
             "{url}: release {tag} is newer than this build, but {VERSION_FILE} returned HTTP 404 from both origins"
         );
         return Ok(None);
@@ -59,7 +59,7 @@ pub fn latest_stable(current: &str) -> Result<Option<String>> {
 
     let [website, github] = responses.map(|response| response.and_then(Response::version));
     let selected = newest_marker(website, github)?;
-    Ok(crate::takes_over(&selected, current).then_some(selected))
+    Ok(crate::build::takes_over(&selected, current).then_some(selected))
 }
 
 /// Resolves the dated BUILD marker for one numeric release tag. None when both origins answer
@@ -84,9 +84,9 @@ pub fn release_build(version: &str) -> Result<Option<String>> {
             let (url, response) = result?;
             let build = response.version()?;
             ensure!(
-                crate::build_version(&build) == version
-                    && crate::build_time(&build).is_some()
-                    && crate::is_framework_build(&build) == framework,
+                crate::build::version_text(&build) == version
+                    && crate::build::commit_time(&build).is_some()
+                    && crate::build::is_framework(&build) == framework,
                 "{url}: expected a dated BUILD for release {version}, found {build}"
             );
             Ok(build)
@@ -105,7 +105,7 @@ pub fn release_build(version: &str) -> Result<Option<String>> {
 
 fn newest_marker(website: Result<String>, github: Result<String>) -> Result<String> {
     let selected = match (website, github) {
-        (Ok(one), Ok(two)) if crate::takes_over(&two, &one) => two,
+        (Ok(one), Ok(two)) if crate::build::takes_over(&two, &one) => two,
         (Ok(version), _) | (_, Ok(version)) => version,
         (Err(website), Err(github)) => bail!("facadecode.com: {website:#}. GitHub: {github:#}"),
     };
@@ -116,7 +116,7 @@ pub(super) fn stable_version(version: &str) -> Option<[u64; 3]> {
     if !version.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
         return None;
     }
-    crate::version_of(version)
+    crate::build::version_numbers(version)
 }
 
 /// Which release asset failed and the HTTP status observed during acquisition.
@@ -199,7 +199,7 @@ impl Response {
             .or_else(|| self.text.strip_suffix('\n'))
             .unwrap_or(&self.text);
         ensure!(
-            crate::compare_builds(version, version) == Some(Ordering::Equal),
+            crate::build::compare(version, version) == Some(Ordering::Equal),
             "invalid stable build in {VERSION_FILE}"
         );
         Ok(version.to_owned())

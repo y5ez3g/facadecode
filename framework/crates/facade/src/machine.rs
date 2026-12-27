@@ -21,7 +21,7 @@ use facade_base::api_v1::{
     decode_arguments, encode_line, read_machine_message, read_request,
 };
 use facade_base::model::terminal::display_name;
-use facade_base::paths::{ClientSocket, shutdown_write_if_supported};
+use facade_base::sockets::{ClientSocket, shutdown_write_if_supported};
 use facade_base::ssh::{self, BootstrapAction, RemoteLoginShell, RemoteSystem, SshMode};
 use serde::Deserialize;
 
@@ -558,7 +558,7 @@ fn bootstrap_ssh(
     let ssh_args = &target.ssh_args;
     let destination = ssh_destination(target)?;
     let home = target.home.as_deref();
-    let build = &facade_base::build_id();
+    let build = &facade_base::build::id();
     let may_install = matches!(
         bootstrap,
         Bootstrap::Serve | Bootstrap::Admin(ssh::SshAdminMode::Enroll)

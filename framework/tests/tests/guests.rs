@@ -671,7 +671,7 @@ fn a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own() {
             McpTestClient::open_guest(&home, cli, &[("FACADE_AGENT", &run), (variable, &nested)]);
         assert_eq!(
             server.initialized()["result"]["instructions"],
-            facade_base::instructions::for_connection(),
+            facade_base::texts::instructions::for_connection(),
             "{cli}: the nested session receives the Guest instructions"
         );
         assert_eq!(tools(&mut server), 8, "{cli}: the nested session's server");
@@ -698,11 +698,11 @@ fn a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own() {
 
 /// The environment of the process `pid` names, as the system has it.
 fn environment_of(pid: u32) -> std::collections::BTreeMap<String, String> {
-    let birth = facade_base::unix_process::birth(pid)
+    let birth = facade_base::process::birth(pid)
         .unwrap()
         .expect("the process runs");
     let identity = facade_base::process::ProcessIdentity { pid, birth };
-    facade_base::unix_process::environment(&identity)
+    facade_base::process::environment(&identity)
         .unwrap()
         .expect("its environment")
 }
@@ -899,7 +899,7 @@ fn a_relay_whose_run_credential_matches_no_run_is_refused_and_never_a_guest() {
     let (guest, joined) = member(&home);
     assert_eq!(
         guest.initialized()["result"]["instructions"],
-        facade_base::instructions::for_connection()
+        facade_base::texts::instructions::for_connection()
     );
     assert_eq!(joined["type"], "guest", "{joined}");
 }

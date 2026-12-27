@@ -1,7 +1,8 @@
 //! Validation and formatting for Shell selectors and public MCP addresses.
 
-pub mod mcp;
-pub mod selector;
+mod selector;
+
+pub use selector::*;
 
 pub fn is_machine_name(name: &str) -> bool {
     let mut bytes = name.bytes();
@@ -20,6 +21,11 @@ fn is_number(input: &str, prefix: char) -> bool {
 
 fn compact_id(machine_id: &str) -> String {
     machine_id.replace('-', "").to_ascii_lowercase()
+}
+
+/// Selects this machine by its full ID without hyphens.
+pub fn machine_id_selector(machine_id: &str) -> String {
+    format!("id:{}", compact_id(machine_id))
 }
 
 /// The first eight hex digits of the full machine ID. It can be shared by several machines.

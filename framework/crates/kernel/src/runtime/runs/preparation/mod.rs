@@ -13,9 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use facade_base::install::HeldPrograms;
+use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
-use facade_base::programs::{Held, display_command};
-use facade_base::start::StartCommand;
+use facade_base::programs::display_command;
 use facade_kernel::catalog::Cli;
 use facade_kernel::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::mcp::Relay;
@@ -38,7 +39,7 @@ pub(crate) struct Preparation {
     /// The daemon's own environment, copied as this was created.
     own: BTreeMap<String, String>,
     folders: PathBuf,
-    held: Arc<Held>,
+    held: Arc<HeldPrograms>,
     placed: placed::Placed,
     entries: entry::Entries,
 }
@@ -46,7 +47,7 @@ pub(crate) struct Preparation {
 impl Preparation {
     /// Creates preparation for the runs of the Facade home `home`, with held programs, and copies
     /// this process's environment.
-    pub(crate) fn new(home: PathBuf, held: Arc<Held>) -> Preparation {
+    pub(crate) fn new(home: PathBuf, held: Arc<HeldPrograms>) -> Preparation {
         let framework = home.join("framework");
         Self {
             // Facade Framework 0.0.1 wrote its records in a folder of this name.
@@ -399,7 +400,7 @@ impl Preparation {
 
 /// The command of `launch` as people see it, its program found in `env`.
 pub(super) fn shown_command(
-    launch: &StartCommand<String>,
+    launch: &LaunchCommand<String>,
     env: &BTreeMap<String, String>,
     credential: Option<&str>,
 ) -> Option<String> {
@@ -409,7 +410,7 @@ pub(super) fn shown_command(
 }
 
 fn new_credential() -> String {
-    use facade_base::random_u64;
+    use facade_base::system::random_u64;
 
     format!(
         "{:016x}{:016x}{:016x}{:016x}",
@@ -443,12 +444,12 @@ mod tests {
         let bin = home.join("framework/bin");
         let build = bin.join("test");
         std::fs::create_dir_all(&build).unwrap();
-        for program in facade_base::programs::PROGRAMS {
+        for program in facade_base::test_support::PROGRAMS {
             std::fs::write(bin.join(program), "program").unwrap();
             std::fs::write(build.join(program), "program").unwrap();
         }
-        let facade = build.join(facade_base::programs::PROGRAMS[0]);
-        let held = Held::open(&facade, "test").unwrap();
+        let facade = build.join(facade_base::test_support::PROGRAMS[0]);
+        let held = HeldPrograms::open(&facade, "test").unwrap();
         Preparation::new(home.to_path_buf(), Arc::new(held))
     }
 
@@ -827,7 +828,7 @@ mod tests {
         }
         let child = child.expect("the version command started its child");
         let until = std::time::Instant::now() + Duration::from_secs(5);
-        while facade_base::unix_process::snapshot(child)
+        while facade_base::process::snapshot(child)
             .unwrap()
             .is_some_and(|found| found.exited != Some(true))
         {

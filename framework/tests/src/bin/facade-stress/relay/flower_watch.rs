@@ -8,9 +8,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Result, ensure};
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{self, Presence, ProcessIdentity};
 use facade_base::time::{iso_now, parse_iso_time};
-use facade_base::unix_process::{self, Presence};
 use facade_scenarios::perf;
 use serde_json::{Value, json};
 
@@ -315,7 +314,7 @@ fn observe(
 }
 
 fn service_sample(identity: &ProcessIdentity) -> Result<Value> {
-    if unix_process::presence(identity)? == Presence::Ended {
+    if process::presence(identity)? == Presence::Ended {
         return Ok(json!({"identity":identity,"ended":true}));
     }
     let path = PathBuf::from(format!("/proc/{}", identity.pid));
@@ -341,7 +340,7 @@ fn service_sample(identity: &ProcessIdentity) -> Result<Value> {
     };
     let result = read();
     // Discard a read crossing exit or PID reuse.
-    match unix_process::presence(identity)? {
+    match process::presence(identity)? {
         Presence::Ended => Ok(json!({"identity":identity,"ended":true})),
         Presence::Inconclusive => anyhow::bail!("service identity observation inconclusive"),
         Presence::Running => result,

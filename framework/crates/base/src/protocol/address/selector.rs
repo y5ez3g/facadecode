@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::whitespace::is_space;
+use crate::texts::is_space;
 
 use crate::model::machine::MachineIdentity;
 
@@ -221,7 +221,7 @@ pub fn format_command_reply_address(message_id: &str, machine: &str) -> String {
 
 /// The full machine ID, with no address prefix. Use `display_machine_selector` for a checked
 /// public selector.
-pub fn exact_machine_selector(machine_id: &str) -> String {
+pub fn full_machine_id(machine_id: &str) -> String {
     machine_id.to_ascii_lowercase()
 }
 
@@ -253,7 +253,7 @@ pub fn display_machine_id(
     if unique(&short) {
         return Ok(short);
     }
-    let full = exact_machine_selector(machine_id);
+    let full = full_machine_id(machine_id);
     if unique(&full) {
         return Ok(full);
     }

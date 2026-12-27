@@ -18,8 +18,8 @@ pub const MAX_MESSAGE_CHARS: usize = 8000;
 /// Antigravity, takes within a delivery.
 pub const MAX_MESSAGE_LINES: usize = 540;
 /// The default and largest number of messages in a page of the `messages` topic.
-pub const DEFAULT_MESSAGES_LIMIT: u16 = 100;
-pub const MAX_MESSAGES_LIMIT: u16 = 200;
+pub const DEFAULT_MESSAGES: u16 = 100;
+pub const MAX_MESSAGES: u16 = 200;
 /// The most message IDs one `messages` watch selects.
 pub const MAX_MESSAGE_IDS: usize = 100;
 

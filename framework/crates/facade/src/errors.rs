@@ -8,14 +8,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use facade_base::address::selector::{
-    AgentAddress, AgentKey, format_message_address, parse_agent_address,
+use facade_base::address::{
+    AgentAddress, AgentKey, default_machine_name, format_message_address, parse_agent_address,
+    short_machine_id,
 };
-use facade_base::address::{default_machine_name, short_machine_id};
 use facade_base::api_v1::ErrorBody;
 use facade_base::api_v1::daemon::{
-    AgentKind, AgentLabel, AgentState, MachineIdentity, MachineQuery, MachineState, MessageRef,
-    QueryStatus, SendResult, SendWait, SessionMatch,
+    AgentLabel, MachineQuery, MachineState, MessageRef, QueryStatus, SendResult, SendWait,
 };
 use facade_base::api_v1::daemon_client::Cut;
 use facade_base::model::error::ProgramNotOnPath;
@@ -24,6 +23,10 @@ use facade_base::model::message::{
     DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus,
 };
 use facade_base::model::terminal::display_line;
+use facade_base::model::{
+    agent::{AgentKind, AgentState, SessionMatch},
+    machine::MachineIdentity,
+};
 use serde::de::DeserializeOwned;
 
 use crate::single_line;

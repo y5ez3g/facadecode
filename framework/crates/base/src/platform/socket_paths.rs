@@ -52,7 +52,7 @@ fn connect_unix_client_until(path: &Path, until: Instant) -> io::Result<ClientSo
         #[cfg(target_os = "macos")]
         let _forks = loop {
             connect_time_left(until)?;
-            match super::unix_process::FORK_LOCK.try_lock() {
+            match super::process::FORK_LOCK.try_lock() {
                 Ok(guard) => break guard,
                 Err(std::sync::TryLockError::Poisoned(error)) => break error.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => {

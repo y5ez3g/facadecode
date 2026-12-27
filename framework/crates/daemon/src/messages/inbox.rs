@@ -9,11 +9,11 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::MessageRef;
 #[cfg(test)]
 use facade_base::model::message::{MAX_MESSAGE_IDS, MessagesWatchArgs};
-use facade_base::{
-    model::machine::WindowRef,
-    model::message::{
-        DEFAULT_MESSAGES_LIMIT, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
-        MAX_MESSAGES_LIMIT, Message, MessagesSnapshot, TextWritten,
+use facade_base::model::{
+    machine::WindowRef,
+    message::{
+        DEFAULT_MESSAGES, Delivery, DeliveryFailure, DeliveryStatus, FACADE, MAX_MESSAGES, Message,
+        MessagesSnapshot, TextWritten,
     },
 };
 use tokio::sync::broadcast::error::RecvError;
@@ -99,7 +99,7 @@ impl Messages {
         let mut wait = read.wait_until.map(|until| (until, self.subscribe()));
         let mut reply_wait = None;
         let deliveries = &self.deliveries;
-        let limit = usize::from(DEFAULT_MESSAGES_LIMIT);
+        let limit = usize::from(DEFAULT_MESSAGES);
         let mut room = None;
 
         'read: loop {
@@ -421,7 +421,7 @@ impl Messages {
     #[cfg(test)]
     pub(crate) fn take(&self, owner: &str) -> Result<Vec<Message>, ErrorBody> {
         let undelivered = MessagesWatchArgs {
-            limit: Some(MAX_MESSAGES_LIMIT),
+            limit: Some(MAX_MESSAGES),
             ..MessagesWatchArgs::default()
         };
         let mut taken = Vec::new();
@@ -566,11 +566,11 @@ fn page_cursor(messages: &mut Vec<Message>, limit: usize) -> Option<String> {
 }
 
 fn last_limit(last: u16) -> Result<u16, ErrorBody> {
-    if (1..=MAX_MESSAGES_LIMIT).contains(&last) {
+    if (1..=MAX_MESSAGES).contains(&last) {
         Ok(last)
     } else {
         Err(ErrorBody::invalid_argument(format!(
-            "last must be between 1 and {MAX_MESSAGES_LIMIT}"
+            "last must be between 1 and {MAX_MESSAGES}"
         )))
     }
 }
@@ -578,12 +578,12 @@ fn last_limit(last: u16) -> Result<u16, ErrorBody> {
 /// The page size `args` ask for.
 #[cfg(test)]
 fn page_limit(args: &MessagesWatchArgs) -> Result<u16, ErrorBody> {
-    let limit = args.limit.unwrap_or(DEFAULT_MESSAGES_LIMIT);
-    if (1..=MAX_MESSAGES_LIMIT).contains(&limit) {
+    let limit = args.limit.unwrap_or(DEFAULT_MESSAGES);
+    if (1..=MAX_MESSAGES).contains(&limit) {
         Ok(limit)
     } else {
         Err(ErrorBody::invalid_argument(format!(
-            "limit must be between 1 and {MAX_MESSAGES_LIMIT}"
+            "limit must be between 1 and {MAX_MESSAGES}"
         )))
     }
 }

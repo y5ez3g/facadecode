@@ -660,11 +660,11 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use facade_base::model::error::Reason;
-    use facade_base::{
-        model::agent::ManagedAgent,
-        model::message::{
-            DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus,
-            MAX_MESSAGES_LIMIT, Message, MessagesSnapshot, MessagesWatchArgs, TextWritten,
+    use facade_base::model::{
+        agent::ManagedAgent,
+        message::{
+            DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, MAX_MESSAGES,
+            Message, MessagesSnapshot, MessagesWatchArgs, TextWritten,
         },
     };
     use tokio::sync::watch;
@@ -1679,7 +1679,7 @@ pub(crate) mod tests {
     #[test]
     fn a_take_hands_over_every_page_of_what_was_not_delivered() {
         let (post, _store) = messages();
-        let count = u64::from(MAX_MESSAGES_LIMIT) * 2 + 1;
+        let count = u64::from(MAX_MESSAGES) * 2 + 1;
         for number in 1..=count {
             self::post(&post, number, "a2");
         }

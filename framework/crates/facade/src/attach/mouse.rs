@@ -3,8 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use facade_base::console::PointerAction;
-use facade_base::desktop::Arrows;
+use facade_base::console::{Arrows, PointerAction};
 
 use super::win32_key_prefix;
 

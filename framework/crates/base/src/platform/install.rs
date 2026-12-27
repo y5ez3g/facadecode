@@ -98,7 +98,7 @@ pub(super) fn script_urls(pinned: Option<(&str, &str)>, extension: &str) -> [Str
         Some((version, build)) => tagged_asset_urls(
             version,
             &format!("install.{extension}"),
-            crate::is_framework_build(build),
+            crate::build::is_framework(build),
         ),
         None => [
             format!("{RELEASES}/latest/download/install.{extension}"),

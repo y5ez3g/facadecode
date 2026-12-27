@@ -110,7 +110,7 @@ impl Host {
             );
         }
         let command = |args: &[&str]| {
-            let active = facade_base::paths::active_installation_home(&home);
+            let active = facade_base::service::active_installation_home(&home);
             command_in(
                 active.as_deref().unwrap_or(&home),
                 &workdir,
@@ -125,7 +125,7 @@ impl Host {
             stderr(&daemon).trim()
         );
         let socket_home =
-            facade_base::paths::active_installation_home(&home).unwrap_or_else(|| home.clone());
+            facade_base::service::active_installation_home(&home).unwrap_or_else(|| home.clone());
         let wire = Wire::open_socket(&facade_base::paths::daemon_socket_for(&socket_home)?)
             .context("connect to the prepared test daemon")?;
         let reader = Reader::open(&home)?;
@@ -428,7 +428,7 @@ impl Drop for Host {
 }
 
 pub(super) fn command(home: &Path, workdir: &Path, args: &[&str]) -> Command {
-    let active = facade_base::paths::active_installation_home(home);
+    let active = facade_base::service::active_installation_home(home);
     command_in(active.as_deref().unwrap_or(home), workdir, args, None)
 }
 

@@ -14,7 +14,7 @@ pub(crate) const MAX_LOG_LINES: u32 = 200;
 
 /// The daemon's log file.
 fn log_file() -> anyhow::Result<PathBuf> {
-    Ok(facade_base::paths::framework_dir()?
+    Ok(facade_base::paths::framework_folder()?
         .join("logs")
         .join("daemon.log"))
 }

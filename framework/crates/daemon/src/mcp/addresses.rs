@@ -1,6 +1,6 @@
 //! Copyable MCP addresses from the machine information a tool already has.
 
-use facade_base::address::{mcp::exact_machine_selector, selector};
+use facade_base::address::{self, machine_id_selector};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::{MachineIdentity, WindowRef};
 
@@ -17,8 +17,8 @@ impl Addresses<'_> {
             .machines
             .iter()
             .find(|machine| machine.machine_id == machine_id)
-            .and_then(|machine| selector::display_machine_selector(machine, self.machines).ok())
-            .unwrap_or_else(|| exact_machine_selector(machine_id));
+            .and_then(|machine| address::display_machine_selector(machine, self.machines).ok())
+            .unwrap_or_else(|| machine_id_selector(machine_id));
         format!("{id}@{selector}")
     }
 
@@ -70,7 +70,7 @@ pub(super) fn machine_selector(
         .iter()
         .find(|machine| machine.machine_id == machine_id)
         .unwrap_or(&unnamed);
-    selector::display_machine_selector(machine, machines).map_err(|error| {
+    address::display_machine_selector(machine, machines).map_err(|error| {
         ErrorBody::new(
             Reason::AmbiguousReference,
             format!(

@@ -74,7 +74,7 @@ struct RelayFrame {
 impl RelayRequest {
     fn first_arrival(&self, local_arrival: Instant) -> Instant {
         let age = Duration::from_nanos(
-            facade_base::unix_process::monotonic_now().saturating_sub(self.first_line_ns),
+            facade_base::process::monotonic_now().saturating_sub(self.first_line_ns),
         );
         Instant::now()
             .checked_sub(age)
@@ -331,10 +331,11 @@ async fn initialize(relay: &Relay, params: &Value) -> Result<Value, Refused> {
                 "Could not load the managed agent's instructions".into(),
             )
         })?;
-    let instructions = instructions.unwrap_or_else(facade_base::instructions::for_connection);
+    let instructions =
+        instructions.unwrap_or_else(facade_base::texts::instructions::for_connection);
     let reply = json!({
         "protocolVersion": version, "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": { "name": "facade", "version": facade_base::VERSION },
+        "serverInfo": { "name": "facade", "version": facade_base::build::VERSION },
         "instructions": instructions,
     });
     if let Some(acquire) = acquire {
@@ -401,8 +402,7 @@ async fn call_tool(
 
 #[cfg(test)]
 mod tests {
-    use facade_base::api_v1::daemon::AgentKind;
-    use facade_base::model::agent::AgentRef;
+    use facade_base::model::agent::{AgentKind, AgentRef};
 
     use super::super::{ActorIdentity, verified::AuthenticatedActor};
     use super::*;
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(answer["result"]["serverInfo"]["name"], "facade");
         assert_eq!(
             answer["result"]["instructions"],
-            facade_base::instructions::for_connection()
+            facade_base::texts::instructions::for_connection()
         );
         let newest = answered(
             r#"{"jsonrpc":"2.0","id":"x","method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#,
@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn the_tool_list_matches_the_shipped_catalog() {
         let answer = answered(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        let shipped: Value = serde_json::from_str(facade_base::tools::DEFINITIONS).unwrap();
+        let shipped: Value = serde_json::from_str(facade_base::texts::tools::DEFINITIONS).unwrap();
         assert_eq!(answer["result"]["tools"], shipped);
     }
 

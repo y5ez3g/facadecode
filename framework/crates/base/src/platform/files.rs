@@ -97,6 +97,14 @@ pub fn make_private(path: &Path) -> io::Result<()> {
     std::fs::metadata(path).map(drop)
 }
 
+/// Whether two paths lead to one file or folder.
+pub fn same_path(first: &Path, second: &Path) -> bool {
+    first == second
+        || first
+            .canonicalize()
+            .is_ok_and(|first| second.canonicalize().is_ok_and(|second| first == second))
+}
+
 /// Whether neither the group nor others have any access to `path` on Unix; always true on
 /// Windows.
 pub fn is_private(path: &Path) -> io::Result<bool> {

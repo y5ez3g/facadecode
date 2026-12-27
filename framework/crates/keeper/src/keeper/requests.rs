@@ -12,11 +12,9 @@ use std::time::Instant;
 use facade_base::api_v1::keeper::{
     HelloResult, KeeperCall, StartArgs, StartResult, StopArgs, SyncArgs, project_error,
 };
-use facade_base::api_v1::{
-    ApiVersion, EmptyResult, ErrorBody, ProcessExit, Request, Response, parse_request,
-};
+use facade_base::api_v1::{ApiVersion, EmptyResult, ErrorBody, Request, Response, parse_request};
 use facade_base::model::error::{ErrorBody as RuntimeError, Reason};
-use facade_base::process::ProcessIdentity;
+use facade_base::process::{ProcessExit, ProcessIdentity};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -95,7 +93,7 @@ impl Keeper {
         let has_terminal = attached.is_some();
         match runtime::admit(request, greeted, has_terminal)? {
             AdmittedRequest::Hello(api_version) => {
-                facade_base::service::gate_for_test("before-keeper-hello");
+                facade_base::test_points::gate_for_test("before-keeper-hello");
                 Ok(self.hello(api_version))
             }
             AdmittedRequest::Call(call) => match call {
@@ -120,7 +118,7 @@ impl Keeper {
         }
         Handled::result(HelloResult {
             api_version,
-            build: facade_base::build_id(),
+            build: facade_base::build::id(),
             agents: self.clis.values().map(Cli::as_held).collect(),
             stop_receipts: true,
         })
@@ -146,7 +144,7 @@ impl Keeper {
             .ok_or_else(|| not_held(&args.agent_id))?;
         runtime::accept_creator_stop(&self.framework, &args, cli.process(), cli.is_stopping())?;
         cli.begin_stop(Instant::now());
-        facade_base::service::gate_for_test("keeper-stop-accepted");
+        facade_base::test_points::gate_for_test("keeper-stop-accepted");
         Ok(Handled::nothing())
     }
 

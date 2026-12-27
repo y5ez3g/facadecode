@@ -122,6 +122,48 @@ impl Drop for TestFolder {
     }
 }
 
+// Test access to internal functions and constants in the base crate.
+
+/// The file names of `facade` and `facade-mcp`, in that order, including the `.exe` suffix on
+/// Windows.
+pub const PROGRAMS: [&str; 2] = crate::platform::programs::PROGRAMS;
+
+/// Append this suffix to the program's file name to find the file that specifies which build to
+/// simulate.
+pub const TEST_BUILD_SUFFIX: &str = crate::build::TEST_BUILD_SUFFIX;
+
+/// Installs `program`, a `facade` of build `build`, with the `facade-mcp` beside it, and returns
+/// the installed `facade`.
+pub fn install_program(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
+    crate::platform::programs::install(program, build)
+}
+
+/// On Unix, checks that `path` grants no permissions to the group or others. On Windows, returns
+/// `true` if the metadata for `path` can be read.
+pub fn is_private(path: &Path) -> io::Result<bool> {
+    crate::files::is_private(path)
+}
+
+/// Returns the parent PID recorded for `pid`, or `None` if no such process exists.
+pub fn parent_process(pid: u32) -> io::Result<Option<u32>> {
+    crate::platform::process::parent(pid)
+}
+
+/// Returns the PID of the process macOS holds responsible for `pid`, if known.
+#[cfg(target_os = "macos")]
+pub fn responsible_for(pid: u32) -> Option<u32> {
+    crate::platform::responsibility::responsible_for(pid)
+}
+
+/// Tries to acquire the keeper's lock without changing its ownership record. Returns `None` if
+/// another process holds it.
+#[cfg(unix)]
+pub fn lock_keeper_if_unowned(
+    framework: &Path,
+) -> anyhow::Result<Option<nix::fcntl::Flock<std::fs::File>>> {
+    crate::platform::service::lock_keeper_if_unowned(framework)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

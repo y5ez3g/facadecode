@@ -19,11 +19,12 @@ use facade_base::api_v1::{
     ServerMessage, encode_line, read_server_message,
 };
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::paths::ClientSocket;
 use facade_base::process::ProcessIdentity;
 use facade_base::service::{self, Service};
+use facade_base::sockets::ClientSocket;
 use facade_base::terminal::PtyMaster;
 use facade_base::terminal_lines::{LineReceiver, LineSender};
+use facade_base::test_points;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -418,7 +419,7 @@ impl KeeperClient {
     pub fn ping(self: &Arc<Self>) {
         let connection = Arc::clone(self);
         tokio::spawn(async move {
-            service::gate_for_test("before-first-keeper-ping");
+            test_points::gate_for_test("before-first-keeper-ping");
             let mut closed = connection.closed();
             while !*closed.borrow() {
                 let _ = connection
@@ -442,7 +443,7 @@ impl KeeperClient {
             .map_err(|error| ConnectError::Unreachable(format!("{error:#}")))?;
         let socket = match startup {
             Some(startup) => {
-                facade_base::paths::connect_client_until(&address, startup.budget().deadline())
+                facade_base::sockets::connect_client_until(&address, startup.budget().deadline())
             }
             None => ClientSocket::connect(address),
         }
@@ -626,7 +627,7 @@ impl super::KeeperLink {
     ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-        let identity = facade_base::unix_process::own_identity().unwrap();
+        let identity = facade_base::process::own_identity().unwrap();
         let (client, peer) = facade_base::sockets::pair().unwrap();
         let mut peer = BufReader::new(peer);
         let hello = KeeperClient::hello(
@@ -698,7 +699,7 @@ mod tests {
         let mut listener = DaemonListener::bind(&socket).unwrap();
         let keeper =
             tokio::spawn(async move { refuse_hello(listener.accept().await.unwrap()).await });
-        let identity = facade_base::unix_process::own_identity().unwrap();
+        let identity = facade_base::process::own_identity().unwrap();
         let (events, _) = mpsc::unbounded_channel();
         let wakeup = watch::channel(0).0;
         let refused = KeeperClient::connect(&home, &identity, events, wakeup, None).await;
@@ -711,7 +712,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_hello_closes_both_socket_threads() {
         let (client, server) = facade_base::sockets::pair().unwrap();
-        let identity = facade_base::unix_process::own_identity().unwrap();
+        let identity = facade_base::process::own_identity().unwrap();
         let peer_task = tokio::spawn(async move {
             let mut server = refuse_hello(server).await;
             let mut byte = [0];

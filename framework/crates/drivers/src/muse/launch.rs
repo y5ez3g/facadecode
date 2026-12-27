@@ -11,12 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use facade_base::instructions::qualify_managed_tools;
-use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::programs::{is_copied_relay, on_path, program_name, program_of, same_path};
+use facade_base::files::same_path;
+use facade_base::install::is_copied_relay;
 #[cfg(windows)]
-use facade_base::start::StartCommand;
+use facade_base::launch::LaunchCommand;
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::programs::{on_path, program_name, program_of};
 use facade_base::system::{env_var, same_variable};
+use facade_base::texts::instructions::qualify_managed_tools;
 use facade_kernel::arguments::{ArgsGrammar, key_parts, spans, without_spans};
 #[cfg(windows)]
 use facade_kernel::catalog::Env;
@@ -77,7 +79,7 @@ impl Launch for Driver {
     #[cfg(windows)]
     fn check(
         &self,
-        command: &StartCommand<String>,
+        command: &LaunchCommand<String>,
         env: &Env,
         scoped_effort: bool,
         origin: LaunchOrigin,
@@ -301,7 +303,7 @@ fn scoped_effort_error(why: UnscopedEffort, origin: LaunchOrigin) -> ErrorBody {
 /// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
 #[cfg(windows)]
 fn check_scoped_launch(
-    launch: &StartCommand<String>,
+    launch: &LaunchCommand<String>,
     env: &BTreeMap<String, String>,
     scoped_effort: bool,
     origin: LaunchOrigin,

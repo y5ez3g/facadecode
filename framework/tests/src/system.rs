@@ -698,9 +698,9 @@ pub fn program_of(pid: i32) -> Option<PathBuf> {
 fn environment_of(pid: i32) -> Option<std::collections::BTreeMap<String, String>> {
     let identity = facade_base::process::ProcessIdentity {
         pid: pid as u32,
-        birth: facade_base::unix_process::birth(pid as u32).ok()??,
+        birth: facade_base::process::birth(pid as u32).ok()??,
     };
-    facade_base::unix_process::environment(&identity).ok()?
+    facade_base::process::environment(&identity).ok()?
 }
 
 /// Whether a service listens at `socket`: its socket file, or on Windows its named pipe, whose

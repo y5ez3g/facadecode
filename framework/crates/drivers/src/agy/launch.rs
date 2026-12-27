@@ -78,7 +78,7 @@ fn plugin_files(name: &str, relay: &Relay) -> Vec<(String, String)> {
         env: vec![("FACADE_HOME", relay.home)],
     };
     let manifest =
-        json!({ "name": name, "description": plugin_description(&facade_base::version()) });
+        json!({ "name": name, "description": plugin_description(&facade_base::build::version()) });
     let servers = json!({ "mcpServers": { SERVER: command_entry(&entry) } });
     vec![
         ("plugin.json".into(), pretty(manifest)),
@@ -361,7 +361,10 @@ mod tests {
         let manifest: Value = serde_json::from_str(&files[0].1).unwrap();
         let description = manifest["description"].as_str().unwrap();
         assert!(
-            description.starts_with(&format!("Facade Framework {}: ", facade_base::version())),
+            description.starts_with(&format!(
+                "Facade Framework {}: ",
+                facade_base::build::version()
+            )),
             "{description}"
         );
         assert!(

@@ -803,7 +803,7 @@ fn status_on_an_empty_home_starts_the_service() {
 /// A sleeping home's status starts its services, as any agent command does, to list what they
 /// see.
 fn assert_status_starts_the_service(home: &TestHome) {
-    let version = facade_base::build_id();
+    let version = facade_base::build::id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)), "{out}");
     assert!(
@@ -834,7 +834,7 @@ fn assert_status_shows_running(home: &TestHome) {
     let keeper = hello["keeper"]["pid"].as_i64().unwrap();
     let local = connect(home).call_ok("machine.list", json!({}))["machines"][0].clone();
     let name = local["name"].as_str().unwrap();
-    let version = facade_base::build_id();
+    let version = facade_base::build::id();
     let (out, err, code) = said(&home.run_facade(&["status"]));
     assert_eq!((err.as_str(), code), ("", Some(0)));
     assert_eq!(
@@ -908,7 +908,7 @@ fn version_flags_and_retired_commands_reach_no_facade() {
         assert_eq!(
             said(&home.run_facade(&[flag])),
             (
-                format!("facade {}\n", facade_base::build_id()),
+                format!("facade {}\n", facade_base::build::id()),
                 String::new(),
                 Some(0)
             )

@@ -34,14 +34,13 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use facade_base::address::default_machine_name;
-use facade_base::address::selector::{exact_machine_selector, format_agent_address};
+use facade_base::address::{default_machine_name, format_agent_address, full_machine_id};
 use facade_base::api_v1::NoArgs;
 use facade_base::api_v1::daemon::{AgentRef, AgentTarget, MachineList, Scope, StopSelection};
 use facade_base::api_v1::daemon_client::DaemonClient;
+use facade_base::launch::LaunchColors;
 use facade_base::model::terminal::DEFAULT_TERMINAL_SIZE;
 use facade_base::process::{EndReason, ProcessExit};
-use facade_base::start::LaunchColors;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -105,11 +104,11 @@ fn perf_process(command: &Command) -> Option<&'static str> {
 }
 
 fn main() {
-    facade_base::take_test_build();
+    facade_base::build::take_test_build();
     facade_drivers::catalog().install();
     let given = std::env::var_os("FACADE_HOME").filter(|home| !home.is_empty());
     if given.is_none() {
-        select_home(facade_base::paths::installed_facade_home());
+        select_home(facade_base::service::installed_facade_home());
     }
     let arguments = match cli::parse() {
         Ok(arguments) => arguments,
@@ -139,7 +138,7 @@ fn main() {
         Command::Hook { home, .. } => home.clone().map(|home| hooks::NamedHome {
             foreign: given
                 .map(PathBuf::from)
-                .filter(|given| !facade_base::programs::same_path(given, &home)),
+                .filter(|given| !facade_base::files::same_path(given, &home)),
             home,
         }),
         _ => None,
@@ -164,7 +163,7 @@ fn main() {
                     | MachineAction::SshAdmin { .. }
             }
     ) {
-        facade_base::service::default_broken_pipe();
+        facade_base::console::default_broken_pipe();
     }
     let hidden = matches!(
         command,
@@ -209,7 +208,7 @@ fn dispatch(command: Command, hook_home: Option<hooks::NamedHome>) -> anyhow::Re
                     | MachineAction::SshAdmin { .. }
                     | MachineAction::AuthorizedKeys { .. }
             }
-    ) && let Some(code) = facade_base::programs::run_in_selected_home()?
+    ) && let Some(code) = facade_base::install::run_in_selected_home()?
     {
         return Ok(code);
     }
@@ -245,7 +244,7 @@ fn launch_environment() -> (BTreeMap<String, String>, Vec<String>) {
 
 fn agent_address(reference: &AgentRef, machine: Option<&str>) -> String {
     let selector = machine.map_or_else(
-        || Cow::Owned(exact_machine_selector(&reference.machine_id)),
+        || Cow::Owned(full_machine_id(&reference.machine_id)),
         Cow::Borrowed,
     );
     format_agent_address(&reference.agent_id, &selector)
@@ -561,7 +560,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
             Ok(0)
         }
         Command::PrintVersion => {
-            println_or_end!("facade {}", facade_base::build_id());
+            println_or_end!("facade {}", facade_base::build::id());
             Ok(0)
         }
         Command::Hook { event, .. } => {
@@ -587,7 +586,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
                 std::env::var_os("FACADE_STARTUP_SELECT_HOME").is_some_and(|value| value == "1");
             if installed_relay {
                 let home = facade_base::paths::facade_home()?;
-                select_home(facade_base::paths::active_installation_home(&home));
+                select_home(facade_base::service::active_installation_home(&home));
                 // SAFETY: detecting the launcher home precedes starting any service.
                 unsafe { std::env::remove_var("FACADE_STARTUP_SELECT_HOME") };
             }
@@ -598,7 +597,7 @@ fn run(command: Command, hook_home: Option<&hooks::NamedHome>) -> anyhow::Result
             ..
         } => daemon_client::await_startup(&words),
         Command::Daemon { .. } => {
-            facade_base::programs::validate_running_build()?;
+            facade_base::install::check_this_build()?;
             facade_daemon::run(std::sync::Arc::new(machine::OverSsh)).map(|()| 0)
         }
         Command::Machine { action } => {

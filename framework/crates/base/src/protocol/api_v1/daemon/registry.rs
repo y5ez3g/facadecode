@@ -2,7 +2,7 @@
 
 use super::super::frame::{ErrorBody, decode_arguments};
 use super::*;
-use crate::operations::{Operation, Topic};
+use crate::api_v1::{Operation, Topic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryAccess {

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
-use facade_base::paths::ClientSocket;
+use facade_base::sockets::ClientSocket;
 use serde_json::{Value, json};
 
 use crate::*;

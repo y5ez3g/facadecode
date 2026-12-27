@@ -3,11 +3,12 @@
 
 use std::time::Instant;
 
-use facade_base::address::selector;
+use facade_base::address;
 use facade_base::api_v1;
 use facade_base::api_v1::daemon::{
-    AgentKind, AgentTarget, DaemonCall, ReplyTo, SendArgs, SendResult, SendWait,
+    AgentTarget, DaemonCall, ReplyTo, SendArgs, SendResult, SendWait,
 };
+use facade_base::model::agent::AgentKind;
 use facade_base::model::message::{
     DeliveredVia, DeliveryFailure, DeliveryStatus, TextWritten, check_message_text,
 };
@@ -141,7 +142,7 @@ fn send_failure(wire: &api_v1::ErrorBody) -> Value {
     let delivered = error.data.delivered_via.take().and_then(delivered_word);
     let mut failure = envelope::refusal(&error);
     if let Some(reference) = reference {
-        failure["data"]["id"] = json!(selector::format_message_address(
+        failure["data"]["id"] = json!(address::format_message_address(
             &reference.message_id,
             &reference.machine_id
         ));

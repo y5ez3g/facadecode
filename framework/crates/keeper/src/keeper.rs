@@ -13,7 +13,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use facade_base::api_v1::keeper::{AgentChange, methods};
-use facade_base::api_v1::{ErrorBody, Notification, ProcessExit, Response};
+use facade_base::api_v1::{ErrorBody, Notification, Response};
+use facade_base::process::ProcessExit;
 use serde::Serialize;
 
 use crate::cli::{Cli, exit_unknown};
@@ -58,7 +59,7 @@ impl Keeper {
     /// CLIs will inherit, and the socket (any file already at that path is left over from a dead
     /// keeper, since this one holds the lock).
     pub(super) fn bind(framework: PathBuf, startup: Option<Attempt>) -> anyhow::Result<Keeper> {
-        facade_base::limits::raise_open_files();
+        facade_base::system::raise_open_files();
         // SAFETY: SIG_IGN installs no handler code.
         unsafe {
             libc::signal(libc::SIGPIPE, libc::SIG_IGN);
@@ -73,7 +74,7 @@ impl Keeper {
             "info",
             &format!(
                 "build {} serving on {}",
-                facade_base::build_id(),
+                facade_base::build::id(),
                 socket.display()
             ),
         );

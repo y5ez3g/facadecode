@@ -1436,7 +1436,7 @@ mod tests {
             ));
         }
         write_session_file(&path, saved(ID).as_ref()).unwrap();
-        assert!(files::is_private(&path).unwrap());
+        assert!(facade_base::test_support::is_private(&path).unwrap());
         assert_eq!(
             fs::read_dir(&dir).unwrap().count(),
             1,

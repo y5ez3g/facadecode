@@ -75,7 +75,7 @@ async fn begin_quiet_command(
     commands: &mut mpsc::Receiver<AgentCommand>,
 ) -> (oneshot::Receiver<()>, Instant) {
     let (reply, received) = oneshot::channel();
-    let deadline = Instant::now() + facade_base::api_v1::daemon::QUIET_TIME;
+    let deadline = Instant::now() + facade_base::api_v1::daemon::QUIET_TIMEOUT;
     send.send(AgentCommand::Quiesce { reply }).await.unwrap();
     assert!(actor.take_command(commands.recv().await.unwrap()).await);
     (received, deadline)

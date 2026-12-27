@@ -7,14 +7,14 @@ use std::process::Stdio;
 
 use anyhow::{Context, anyhow, bail, ensure};
 use facade_base::api_v1::daemon::AgentLabel;
-use facade_base::{install, paths, programs};
+use facade_base::{install, paths};
 
 use crate::single_line;
 
 pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
     let home = paths::facade_home()?;
-    let launcher = programs::launcher("facade")?;
-    let selected = programs::current_build().filter(|_| launcher.is_file());
+    let launcher = install::launcher("facade")?;
+    let selected = install::selected_build().filter(|_| launcher.is_file());
     if let Some(version) = version {
         let build = install::release_build(version)
             .map_err(|error| {
@@ -30,7 +30,7 @@ pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
                 )
             })?;
         if let Some(current) = selected.as_deref() {
-            let rank = facade_base::compare_builds(&build, current).with_context(|| {
+            let rank = facade_base::build::compare(&build, current).with_context(|| {
                 format!(
                     "Could not compare the selected build {current} at {}",
                     launcher.display()
@@ -43,7 +43,7 @@ pub(crate) fn run(version: Option<&str>) -> anyhow::Result<()> {
         return install_version(&build, &home, selected.as_deref());
     }
 
-    let current = selected.clone().unwrap_or_else(facade_base::build_id);
+    let current = selected.clone().unwrap_or_else(facade_base::build::id);
     if let Some(build) = install::latest_stable(&current)
         .context("Could not check for updates from GitHub or facadecode.com")?
     {
@@ -59,7 +59,7 @@ fn up_to_date(current: &str, launcher: &Path) -> anyhow::Result<()> {
             launcher,
             &format!(
                 "Facade Framework {} is already installed{}.",
-                facade_base::build_version(current),
+                facade_base::build::version_text(current),
                 build_note(current)
             ),
         );
@@ -85,9 +85,9 @@ fn matching_package() -> &'static str {
 }
 
 fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::Result<()> {
-    let version = facade_base::build_version(build);
+    let version = facade_base::build::version_text(build);
     ensure!(
-        facade_base::build_time(build).is_some(),
+        facade_base::build::commit_time(build).is_some(),
         "Could not verify a dated build ID for release {version}.\n  Tip: {}",
         matching_package()
     );
@@ -166,7 +166,7 @@ fn install_version(build: &str, home: &Path, previous: Option<&str>) -> anyhow::
                 } else {
                     format!(
                         "Facade Framework {} is already installed{}.",
-                        facade_base::build_version(selected),
+                        facade_base::build::version_text(selected),
                         build_note(selected)
                     )
                 };
@@ -241,7 +241,7 @@ fn receipt_parts(line: &str) -> Option<(bool, &str, &str)> {
         .strip_prefix("Facade Code Framework ")
         .or_else(|| receipt.strip_prefix("Facade "))?
         .split_once(separator)?;
-    (facade_base::compare_builds(build, build).is_some() && !bin.is_empty())
+    (facade_base::build::compare(build, build).is_some() && !bin.is_empty())
         .then_some((installed, build, bin))
 }
 
@@ -264,9 +264,9 @@ fn present(launcher: &Path, headline: &str) {
 
 /// `Updated Facade Framework 0.1.5 → 0.1.6 (build e13e14f).`, or for the same version, its two builds.
 fn updated(previous: Option<&str>, selected: &str) -> String {
-    let version = facade_base::build_version(selected);
+    let version = facade_base::build::version_text(selected);
     let arrow = marks().1;
-    match previous.map(|previous| (previous, facade_base::build_version(previous))) {
+    match previous.map(|previous| (previous, facade_base::build::version_text(previous))) {
         None => format!(
             "Installed Facade Framework {version}{}.",
             build_note(selected)

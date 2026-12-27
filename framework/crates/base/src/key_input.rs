@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn the_mcp_schema_advertises_the_public_keys_and_limit() {
-        let tools: Vec<Value> = serde_json::from_str(crate::tools::DEFINITIONS).unwrap();
+        let tools: Vec<Value> = serde_json::from_str(crate::texts::tools::DEFINITIONS).unwrap();
         let tool = tools
             .iter()
             .find(|tool| tool["name"] == "press_keys")

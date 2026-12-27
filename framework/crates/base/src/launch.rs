@@ -71,13 +71,13 @@ pub fn take_terminal_colors(env: &mut BTreeMap<String, String>) -> Option<Launch
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StartCommand<F> {
+pub struct LaunchCommand<F> {
     pub program: String,
     pub args: Vec<String>,
     pub folder: F,
 }
 
-impl<F> StartCommand<F> {
+impl<F> LaunchCommand<F> {
     /// Splits a legacy command vector. An empty vector leaves an empty program for the
     /// receiving operation to refuse.
     pub fn from_words(command: Vec<String>, folder: F) -> Self {

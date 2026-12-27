@@ -3017,7 +3017,7 @@ mod tests {
             Some("three"),
             "the newest change is written last"
         );
-        assert!(facade_base::files::is_private(&file).unwrap());
+        assert!(facade_base::test_support::is_private(&file).unwrap());
         std::fs::write(&file, "{").unwrap();
         assert_eq!(read_kept(&file), Kept::default());
         let (kept, changes) = watch::channel(Kept::new_run(ToolsGiven::Injected));

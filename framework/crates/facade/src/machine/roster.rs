@@ -3,14 +3,14 @@
 use std::time::SystemTime;
 
 use anyhow::Context as _;
-use facade_base::address::selector::{display_machine_id, parse_machine_selector};
+use facade_base::address::{display_machine_id, parse_machine_selector};
 use facade_base::api_v1::daemon::{
-    MachineIdentity, MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs,
-    MachineRename, MachineRenameArgs, MachineState, RemovalScope, RemovalStatus,
-    RemovalThereStatus,
+    MachineInfo, MachineList, MachineQuery, MachineRemove, MachineRemoveArgs, MachineRename,
+    MachineRenameArgs, MachineState, RemovalScope, RemovalStatus, RemovalThereStatus,
 };
 use facade_base::api_v1::daemon_client::DaemonClient;
 use facade_base::api_v1::{ErrorBody, NoArgs};
+use facade_base::model::machine::MachineIdentity;
 use facade_base::model::terminal::display_name;
 use facade_base::time::parse_iso_time;
 use serde::Deserialize;
@@ -59,7 +59,7 @@ pub(super) fn list(daemon: &mut DaemonClient) -> anyhow::Result<()> {
             let version = machine
                 .build
                 .as_deref()
-                .map_or("-", facade_base::build_version);
+                .map_or("-", facade_base::build::version_text);
             vec![
                 machine.name.clone(),
                 id,

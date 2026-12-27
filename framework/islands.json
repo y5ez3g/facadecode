@@ -116,61 +116,62 @@
 			"gives": [
 				{
 					"to": ["facade"],
-					"for": "Connect to the daemon and other machines, and access the person's terminal and clipboard.",
+					"for": "Install and start Facade Framework, connect to the daemon and other machines, and access the person's terminal and clipboard.",
 					"names": [
-						"address", "api_v1", "base64", "build_id", "build_time", "build_version", "clipboard",
-						"compare_builds", "console", "desktop", "install", "is_framework_build", "key_input",
-						"legacy_handover_build", "log", "model", "outside_desktop_warning", "paths", "perf",
-						"perf_mark", "perf_mark_at", "perf_now", "process", "programs", "service", "settings",
-						"ssh", "start", "startup", "system", "take_test_build", "takes_over", "this_program",
-						"time", "unix_process", "version_of"
+						"address", "api_v1", "base64", "build", "clipboard", "console", "files::same_path",
+						"install", "key_input", "launch", "log", "model", "paths", "perf", "perf_mark",
+						"perf_mark_at", "perf_now", "process", "programs::command", "service", "settings::shown",
+						"sockets", "ssh", "startup", "system", "test_points", "texts", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
-					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
 				},
 				{
 					"to": ["daemon"],
 					"for": "Use the communication protocols, read settings and connect to clients and other machines.",
 					"names": [
-						"address", "api_v1", "base64", "build_id", "build_time", "compare_builds", "files",
-						"instructions", "jsonrpc", "key_input", "limits", "log", "model",
-						"outside_desktop_warning_for_agents", "paths", "perf", "perf_count", "perf_mark",
-						"perf_mark_at", "perf_now", "process", "programs", "random_u64", "service", "settings",
-						"sockets", "ssh", "start", "startup", "system", "takes_over", "time", "tools",
-						"unix_process", "VERSION"
+						"address", "api_v1", "base64", "build", "files", "install", "jsonrpc", "key_input",
+						"launch", "log", "model", "paths", "perf", "perf_count", "perf_mark", "perf_mark_at",
+						"perf_now", "process", "programs::command", "service", "settings", "sockets", "ssh",
+						"startup", "system", "task", "test_points", "texts", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
-					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report. `random_u64` panics if the operating system cannot supply random bytes."
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
 				},
 				{
 					"to": ["kernel"],
 					"for": "Use the keeper protocol, locate programs, manage files and handle terminal input and output.",
 					"names": [
-						"api_v1", "base64", "files", "key_input", "limits", "log", "model", "paths", "perf",
-						"perf_count", "perf_mark", "perf_thread", "process", "programs", "random_u64", "service",
-						"settings", "start", "startup", "stop_receipt", "system", "terminal", "terminal_lines",
-						"time", "unix_process"
+						"api_v1", "base64", "files", "install::HeldPrograms", "key_input", "launch", "log",
+						"model", "paths", "perf", "perf_count", "perf_mark", "perf_thread", "process", "programs",
+						"service", "settings", "sockets", "startup", "stop_receipt", "system", "task", "terminal",
+						"terminal_lines", "test_points", "texts", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
-					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report. `random_u64` panics if the operating system cannot supply random bytes."
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
 				},
 				{
 					"to": ["keeper"],
 					"for": "Use the keeper protocol and manage processes and terminals.",
 					"names": [
-						"api_v1", "build_id", "descriptors", "limits", "log", "model", "paths", "perf",
-						"perf_count", "perf_mark", "process", "programs", "random_u64", "service", "sockets",
-						"start", "startup", "stop_receipt", "terminal", "terminal_lines", "time", "unix_process"
+						"api_v1", "build::id", "install", "launch", "log", "model", "paths", "perf", "perf_count",
+						"perf_mark", "process", "programs", "service", "sockets", "startup", "stop_receipt",
+						"system", "terminal", "terminal_lines", "test_points", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
-					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report. `random_u64` panics if the operating system cannot supply random bytes."
+					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
 				},
 				{
 					"to": ["drivers"],
 					"for": "Look up files, programs, system information, times and text.",
 					"names": [
-						"files", "instructions", "model", "programs", "start", "system", "time", "tools",
-						"version"
+						"build::version", "files::folder_key", "files::real_path", "files::same_path",
+						"install::is_copied_relay", "launch::LaunchCommand", "model",
+						"programs::has_native_executable_header", "programs::is_batch_command",
+						"programs::on_path", "programs::program_name", "programs::program_of",
+						"programs::quoted_command", "system::env_var", "system::home_folder_in",
+						"system::remove_env_var", "system::same_variable", "system::set_env_var",
+						"system::SYSTEM", "system::System", "texts", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
 					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."

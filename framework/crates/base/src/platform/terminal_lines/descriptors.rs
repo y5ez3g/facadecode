@@ -7,7 +7,7 @@
 //! took is closed.
 //!
 //! Received descriptors are close-on-exec before any child can start: atomically on Linux, and
-//! elsewhere under [`super::unix_process::FORK_LOCK`].
+//! elsewhere under [`crate::platform::process::FORK_LOCK`].
 
 use std::{
     collections::VecDeque,
@@ -276,7 +276,7 @@ fn receive(
             if !nonblocking {
                 poll(stream.as_raw_fd(), libc::POLLIN, -1)?;
             }
-            super::unix_process::fork_lock()
+            crate::platform::process::fork_lock()
         };
         let mut data = libc::iovec {
             iov_len: chunk.len(),
@@ -297,7 +297,7 @@ fn receive(
             }
         }
         #[cfg(not(target_os = "linux"))]
-        super::service::gate_for_test("after-rights-receipt");
+        crate::platform::service::gate_for_test("after-rights-receipt");
         // SAFETY: recvmsg filled `header`'s control buffer and reported its length.
         let fds = unsafe { rights_in(&header) };
         #[cfg(not(target_os = "linux"))]
@@ -544,7 +544,7 @@ mod tests {
         if std::env::var_os("FACADE_RIGHTS_TEST_CHILD").is_none() {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
-                    "platform::descriptors::tests::maximum_and_extra_rights_are_all_owned_and_closed",
+                    "platform::terminal_lines::descriptors::tests::maximum_and_extra_rights_are_all_owned_and_closed",
                     "--exact",
                     "--test-threads=1",
                 ])
@@ -592,7 +592,7 @@ mod tests {
     fn a_fork_during_rights_receipt_waits_until_close_on_exec_is_set() {
         use std::os::unix::fs::MetadataExt;
         use std::time::{Duration, Instant};
-        const TEST: &str = "platform::descriptors::tests::\
+        const TEST: &str = "platform::terminal_lines::descriptors::tests::\
                             a_fork_during_rights_receipt_waits_until_close_on_exec_is_set";
         if let Some(sentinel) = std::env::var_os("FACADE_FORK_PROBE") {
             let metadata = std::fs::metadata(sentinel).unwrap();
@@ -629,7 +629,7 @@ mod tests {
             );
             return;
         }
-        let framework = crate::paths::framework_dir().unwrap();
+        let framework = crate::paths::framework_folder().unwrap();
         let sentinel = framework.join("sentinel");
         let file = std::fs::File::create(&sentinel).unwrap();
         let (ours, theirs) = UnixStream::pair().unwrap();
@@ -647,7 +647,7 @@ mod tests {
         let (starting, arrived) = std::sync::mpsc::channel();
         let fork = std::thread::spawn(move || {
             starting.send(()).unwrap();
-            let _forks = super::super::unix_process::fork_lock();
+            let _forks = crate::platform::process::fork_lock();
             std::process::Command::new(std::env::current_exe().unwrap())
                 .args([TEST, "--exact", "--test-threads=1"])
                 .env("FACADE_FORK_PROBE", sentinel)
@@ -656,7 +656,7 @@ mod tests {
         });
         arrived.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(
-            super::super::unix_process::FORK_LOCK.try_lock().is_err(),
+            crate::platform::process::FORK_LOCK.try_lock().is_err(),
             "receipt must exclude a concurrent spawn"
         );
         std::fs::write(framework.join("release-after-rights-receipt"), "").unwrap();

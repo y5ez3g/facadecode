@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, Weak};
 
-use facade_base::api_v1::daemon::DRAIN_TIME;
+use facade_base::api_v1::daemon::DRAIN_TIMEOUT;
 use facade_base::model::error::{ErrorBody, Reason};
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
 use tokio::time::Instant;
@@ -41,7 +41,7 @@ impl RelayDrain {
     /// Freezes effects, then closes each admitted relay on its own outbox. The caller retains the
     /// freeze until publication either fails or the old daemon exits.
     pub(super) async fn prepare(&self, build: &str) -> Result<RelayFreeze, ErrorBody> {
-        facade_base::service::mark_for_test("upgrade-relay-preparing");
+        facade_base::test_points::mark_for_test("upgrade-relay-preparing");
         let settled = async {
             let effects = self.effects.clone().write_owned().await;
             let links: Vec<_> = self
@@ -64,7 +64,7 @@ impl RelayDrain {
             }
             Some(freeze)
         };
-        tokio::time::timeout_at(Instant::now() + DRAIN_TIME, settled)
+        tokio::time::timeout_at(Instant::now() + DRAIN_TIMEOUT, settled)
             .await
             .ok()
             .flatten()

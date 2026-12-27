@@ -230,7 +230,7 @@ async fn track<R, F>(
             && session != &saved
         {
             if last {
-                facade_base::service::gate_for_test("before-last-session-commit");
+                facade_base::test_points::gate_for_test("before-last-session-commit");
             }
             if report(SessionReport::New(session.clone())).await {
                 saved = session.clone();

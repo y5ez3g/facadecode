@@ -514,7 +514,7 @@ fn unread_dedicated_shell_attach_closes_and_allows_natural_idle_exit() {
                     if matches!(
                         error.kind(),
                         ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
-                    ) || facade_base::paths::is_connection_lost(&error) =>
+                    ) || facade_base::sockets::is_connection_lost(&error) =>
                 {
                     closed = Some(error);
                     true

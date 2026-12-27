@@ -2,8 +2,7 @@
 
 use std::sync::Arc;
 
-use facade_base::process::ProcessIdentity;
-use facade_base::unix_process::{self, Presence};
+use facade_base::process::{self, Presence, ProcessIdentity};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::Store;
@@ -143,7 +142,7 @@ impl NativeRelayTable {
         let ended: Vec<_> = keys
             .into_iter()
             .filter(|(saved_scope, relay)| {
-                saved_scope != scope || matches!(unix_process::presence(relay), Ok(Presence::Ended))
+                saved_scope != scope || matches!(process::presence(relay), Ok(Presence::Ended))
             })
             .collect();
         if ended.is_empty() {
@@ -194,7 +193,7 @@ mod tests {
     #[test]
     fn a_native_relay_key_keeps_its_original_run_until_that_relay_ends() {
         let table = Store::in_memory().native_relay_table();
-        let relay = unix_process::own_identity().unwrap();
+        let relay = process::own_identity().unwrap();
         let reused = ProcessIdentity {
             pid: relay.pid,
             birth: format!("{}_previous", relay.birth),

@@ -28,11 +28,11 @@ use facade_base::api_v1::{
     daemon::KeeperInfo,
     keeper::{HeldAgent, StartArgs},
 };
+use facade_base::install::HeldPrograms;
+use facade_base::launch::LaunchCommand;
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
-use facade_base::programs::Held;
-use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
 use facade_kernel::catalog::Cli;
 use facade_kernel::project::{ProjectEntry, Withdrawal};
@@ -91,7 +91,7 @@ pub(crate) enum RunEvent {
 /// A run ready for the keeper.
 pub(crate) struct PreparedRun {
     /// The keeper's command line, including arguments private to this run.
-    launch: StartCommand<String>,
+    launch: LaunchCommand<String>,
     /// The running platform's display command with injected credentials removed.
     pub(crate) launch_command: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
@@ -115,7 +115,7 @@ impl PreparedRun {
     /// A run that a test starts on a terminal of its own.
     pub(crate) fn of_test(tools: ToolsGiven) -> PreparedRun {
         PreparedRun {
-            launch: StartCommand::from_words(Vec::new(), String::new()),
+            launch: LaunchCommand::from_words(Vec::new(), String::new()),
             launch_command: None,
             env: BTreeMap::new(),
             captures: false,
@@ -245,7 +245,10 @@ pub(crate) struct Runs {
 impl Runs {
     /// The runs of the Facade home `home`, and what the keeper reports of them, for
     /// [`Runs::confirm_stop`] and [`Runs::record_exit`].
-    pub(crate) fn new(home: &Path, held: Arc<Held>) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
+    pub(crate) fn new(
+        home: &Path,
+        held: Arc<HeldPrograms>,
+    ) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
         let (events, reports) = mpsc::unbounded_channel();
         let runs = Runs {
             link: KeeperLink::new(home.to_path_buf(), events),
@@ -536,7 +539,7 @@ impl Runs {
     /// an error where the system will not say. Blocking.
     pub fn environment_of(&self, id: &str) -> std::io::Result<Option<BTreeMap<String, String>>> {
         match self.link.running_process(id) {
-            Some(process) => facade_base::unix_process::environment(&process),
+            Some(process) => facade_base::process::environment(&process),
             None => Ok(None),
         }
     }
@@ -634,7 +637,7 @@ mod tests {
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();
-        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
+        let held = Arc::new(HeldPrograms::open(&source.join("facade"), "test").unwrap());
         Runs::new(home, held).0
     }
 

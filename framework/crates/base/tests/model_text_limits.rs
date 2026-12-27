@@ -1,6 +1,6 @@
 //! MCP-2, MCP-3: The MCP text must fit the clients' model-context limits.
 
-use facade_base::{instructions, tools};
+use facade_base::texts::{instructions, tools};
 use serde_json::Value;
 
 #[test]

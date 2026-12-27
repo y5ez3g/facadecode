@@ -13,8 +13,8 @@ use std::{
 
 use facade_base::api_v1::keeper::{self, KeeperCall, StartArgs, StopArgs, methods};
 use facade_base::api_v1::{ApiVersion, ErrorBody, Request};
+use facade_base::launch::LaunchCommand;
 use facade_base::process::ProcessIdentity;
-use facade_base::start::StartCommand;
 use facade_base::startup::Attempt;
 
 /// From a stop's hang-up to its kill, unless the CLI ends first.
@@ -92,7 +92,7 @@ pub(crate) fn accept_creator_stop(
 /// The resolved start the keeper executes.
 pub(crate) struct KeeperStartArgs {
     pub(crate) agent: String,
-    pub(crate) launch: StartCommand<String>,
+    pub(crate) launch: LaunchCommand<String>,
     pub(crate) env: BTreeMap<String, String>,
     pub(crate) cols: u16,
     pub(crate) rows: u16,
@@ -102,7 +102,7 @@ impl From<StartArgs> for KeeperStartArgs {
     fn from(args: StartArgs) -> Self {
         Self {
             agent: args.agent_id,
-            launch: StartCommand::from_words(args.command, args.cwd),
+            launch: LaunchCommand::from_words(args.command, args.cwd),
             env: args.env,
             cols: args.size.cols,
             rows: args.size.rows,

@@ -36,7 +36,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use facade_base::process::ProcessIdentity;
-use facade_base::{log, paths, programs, unix_process};
+use facade_base::{files::same_path, log, paths, process};
 use facade_kernel::catalog::{Catalog, Cli};
 use facade_kernel::environment::{self, RUN_FOLDER};
 use facade_kernel::launch::INSTRUCTIONS_FILE;
@@ -119,7 +119,7 @@ impl NamedHome {
     /// its runs. The run itself can be gone.
     fn holds(&self, file: &Path) -> bool {
         (file.ancestors().nth(3))
-            .is_some_and(|runs| programs::same_path(runs, &self.framework().join("runs")))
+            .is_some_and(|runs| same_path(runs, &self.framework().join("runs")))
     }
 
     /// Notes that the hook was given `received`, a run's file or the home of a run's environment,
@@ -236,15 +236,15 @@ fn session_hook_is_current_run(cli: &str, agent: Option<&str>) -> bool {
     let Some(expected) = facade_daemon::session_hook_run(agent, cli) else {
         return false;
     };
-    let Some(image) = unix_process::executable(&expected).ok().flatten() else {
+    let Some(image) = process::executable(&expected).ok().flatten() else {
         return false;
     };
-    let Ok(mut child) = unix_process::own_identity() else {
+    let Ok(mut child) = process::own_identity() else {
         return false;
     };
     let parents = std::iter::from_fn(|| {
-        let parent = unix_process::parent_identity(&child).ok().flatten()?;
-        let image = unix_process::executable(&parent).ok().flatten();
+        let parent = process::parent_identity(&child).ok().flatten()?;
+        let image = process::executable(&parent).ok().flatten();
         child = parent.clone();
         Some((parent, image))
     });
@@ -340,7 +340,7 @@ fn retitle(file: &Path, command: Option<&str>, cli: Option<&str>) {
 
 /// The canonical runs root in the selected Facade home.
 fn runs_root() -> Option<PathBuf> {
-    paths::framework_dir()
+    paths::framework_folder()
         .ok()?
         .join("runs")
         .canonicalize()
