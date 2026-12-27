@@ -45,10 +45,14 @@ of work into several items, each has its own record and DRI, and the Release Man
 3. **ENG-3** Every commit builds, and cargo leaves its `Cargo.lock` as it is: `framework/scripts/check-each-commit.sh`
    checks both. If cargo changes a lockfile after a squash, run `cargo metadata --offline` from the workspace at that
    revision, stage the resulting lockfile and amend that commit.
-4. **ENG-4** A commit's title is `<crate or module>: <what it does>`. Its body says what the island owns, how it is
-   split, and what behavior changed. Commit messages, code and comments say what the code does: no process words,
-   such as freeze, spec or step, and no links to planning files. The one exception is the trailer
-   `Change: FW-<n>`, which names the commit's record in the [change register](../changes/README.md) (REL-13).
+4. **ENG-4** Use `<island>: <what it does>` for the commit title. Use the full name of the island in
+   [`framework/islands.json`](../../../framework/islands.json), such as `kernel` for a crate or `kernel/runtime` for
+   an island inside a crate. If a change spans several islands, choose the one with primary responsibility. If it
+   affects no island, use the folder name, such as `tests`, `ci` or `docs/framework`. In the body, explain what the
+   affected part owns, how it is organized and what behavior changed. Commit messages, code and comments describe
+   what the code does. Do not use process terms such as freeze, spec or step. Do not link to planning files. The
+   only exception is the `Change: FW-<n>` trailer, which identifies the commit's record in the
+   [change register](../changes/README.md) (REL-13).
 
 #### Islands
 
@@ -175,7 +179,7 @@ current compatibility boundaries.
 | ENG-1 | WHEN a trade-off is decided, THE agent MUST apply the owner's product principles. WHEN fixing an observed problem, THE agent MUST look for related occurrences and choose a scalable fix for long-term architecture and maintenance using evidence. | the `product-principles` skill | none | implemented |
 | ENG-2 | A branch MUST be its base plus its commits in a straight line, one logical change per commit, with no merge, work-in-progress or `fixup!` commits. | `git rebase --autosquash` by the DRI; integration by the Release Manager | none | implemented |
 | ENG-3 | WHEN a branch is delivered, EVERY commit MUST build AND leave `Cargo.lock` unchanged. | `framework/scripts/check-each-commit.sh` | the `each-commit` job ("Framework at each commit") in `.github/workflows/framework-check.yml` | implemented |
-| ENG-4 | THE commit title MUST be `<crate or module>: <what it does>`, AND commit messages, code and comments MUST NOT use process words or link planning files, apart from the `Change:` trailer. | review | none | implemented |
+| ENG-4 | THE commit title MUST use the format `<island>: <what it does>`. THE prefix MUST be the full name of the island with primary responsibility, as listed in `framework/islands.json`, or the folder name if the change affects no island. Except for the `Change:` trailer, commit messages, code and comments MUST NOT use process terms or link to planning files. | review | none | implemented |
 | ENG-5 | WHEN a release is reviewed, THE Architecture and quality Reviewer MUST check the rules between islands with the reference checks. | [Reference checks](#reference-checks) | none | implemented |
 | ENG-6 | WHEN platform code appears outside base's platform, the keeper and the relay, THE reviewer MUST accept it only for formatting, as the repair-command text does. | `framework/crates/facade/src/errors.rs` `repair_command` | none | implemented |
 | ENG-7 | THE database format, daemon API and keeper API versions MUST stay independent, AND the application MUST own SQLite's `user_version`. | `framework/crates/daemon/src/store/mod.rs` `migrate`; `framework/crates/base/src/protocol/api_v1/` | `framework/crates/base/tests/protocol_files.rs` | implemented |

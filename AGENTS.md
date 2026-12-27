@@ -151,10 +151,13 @@ documentation README says how its pages and rules are written: Writing these doc
 - **Facade Extension:** a branch is `main` and then one commit per island, in a straight line, with no merge commits,
   no work in progress and no `fixup!` left.
 - In both, fix a commit with `fixup! <its title>`, then squash with `git rebase --autosquash <base>`.
-- **Commit messages** for Facade Framework and Facade Extension: the title is `<crate or module>: <what it does>`,
-  such as `daemon: …`, `panel: …`, `extension tests: …` or `docs/extension: …`. The body says what the changed part
-  owns, how it is split and what behavior changed, citing the rule IDs. Like code and comments, it says what the code
-  does, with no process words such as freeze, spec or step, and no links to planning files (ENG-4).
+- **Commit messages** for Facade Framework and Facade Extension use the title format `<island>: <what it does>`.
+  Examples include `daemon: …`, `panel: …`, `extension tests: …` and `docs/extension: …`. For Facade Framework, use
+  the full name of the island with primary responsibility, as listed in `framework/islands.json`. A nested island's
+  name includes its parent, as in `kernel/runtime`. Use the folder name if the change affects no island. In the
+  body, cite the relevant rule IDs and explain what the affected part owns, how it is organized and what behavior
+  changed. Commit messages, code and comments describe what the code does. Do not use process terms such as freeze,
+  spec or step. Do not link to planning files (ENG-4).
 - Working files, such as plans, freezes, reviews and progress notes, stay in `docs/plans/<feature>/` and are never
   committed (ENG-11). The [Framework](docs/framework/changes/README.md) and
   [Extension](docs/extension/changes/README.md) change registers are tracked in Git.

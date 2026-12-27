@@ -174,7 +174,9 @@ per record:
 Change: FW-12
 ```
 
-A commit SHOULD implement one record. Commit titles keep the form `<crate/module>: <what it does>`.
+A commit SHOULD implement one record. Its title starts with the full name of the island with primary responsibility,
+as listed in `framework/islands.json`, or the folder name if no island changes (ENG-4). Readers can use the commit
+titles to trace a record to the islands involved.
 
 ## 6. Enforcement
 
