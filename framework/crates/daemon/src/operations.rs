@@ -999,7 +999,7 @@ impl Daemon {
             )));
         }
         // A resume is a new launch: YOLO and the entry come from the settings file as it is now,
-        // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16, ).
+        // the entry of the same kind as the agent ran (LIFE-24, LIFE-25, SET-16).
         let settings = command_line::read_settings()?;
         let yolo = settings.yolo;
         let details = crate::blocking_in_place(|| self.store.launch_details(&id))
