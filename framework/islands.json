@@ -68,7 +68,8 @@
 					"to": ["daemon"],
 					"for": "Look up a CLI's entry in `facade.json`, its saved sessions, launch options and MCP tools. Help identify which run, if any, a relay connection belongs to.",
 					"names": [
-						"arguments", "catalog", "entries", "history", "launch", "mcp", "project", "session"
+						"rules::arguments", "rules::catalog", "rules::entries", "rules::history", "rules::launch",
+						"rules::mcp", "rules::project", "rules::session"
 					],
 					"promises": "These operations read data and compute results without changing the data.",
 					"on_error": "Operations that can fail report errors in their return values. The caller decides how to handle each error and what to report."
@@ -77,8 +78,9 @@
 					"to": ["drivers"],
 					"for": "Implement the five traits for each CLI's `Driver` and call the algorithms that CLIs share.",
 					"names": [
-						"arguments", "catalog", "config", "environment", "history", "launch", "mcp", "project",
-						"reading", "session"
+						"rules::arguments", "rules::catalog", "rules::config", "rules::environment",
+						"rules::history", "rules::launch", "rules::mcp", "rules::project", "rules::reading",
+						"rules::session"
 					],
 					"promises": "All methods in the five traits except `Launch::prepare` have default implementations. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
 					"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
@@ -86,7 +88,7 @@
 				{
 					"to": ["facade"],
 					"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
-					"names": ["catalog", "environment", "launch", "session"],
+					"names": ["rules::catalog", "rules::environment", "rules::launch", "rules::session"],
 					"promises": "When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. The only file in a run folder that a hook can change is the session file.",
 					"on_error": "If a hook cannot find its run, it does nothing. If the run belongs to another Facade home, the hook leaves it untouched and logs the mismatch in `hook.log`. Hooks always exit with status 0 so they do not block the CLI."
 				}

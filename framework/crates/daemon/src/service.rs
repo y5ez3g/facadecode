@@ -30,7 +30,7 @@ use facade_base::{
     model::agent::ManagedAgentState,
     model::terminal::{InputInfo, InputState, ScreenBuffer},
 };
-use facade_kernel::launch::LaunchOrigin;
+use facade_kernel::rules::launch::LaunchOrigin;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::BufReader;

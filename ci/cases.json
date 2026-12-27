@@ -2999,7 +2999,7 @@
       "assertion": "An authenticated agent start confirms a recognized Claude trust choice once when the target home enables YOLO. YOLO off and an unrecognized choice do not confirm trust.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:1007"
+        "framework/tests/tests/yolo.rs:1008"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3039,7 +3039,7 @@
       "assertion": "A Claude start by a person in Shell or VS Code leaves its folder trust prompt pending with YOLO enabled. Only the person's explicit Down and Enter reach the fake CLI.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/yolo.rs:864"
+        "framework/tests/tests/yolo.rs:865"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3427,7 +3427,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/mcp_runs.rs:1445",
-        "framework/crates/drivers/src/claude/launch.rs:637",
+        "framework/crates/drivers/src/claude/launch.rs:639",
         "framework/crates/drivers/src/opencode/launch.rs:662"
       ],
       "test": {
@@ -3574,7 +3574,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/attach.rs:889",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3603,7 +3603,7 @@
       "assertion": "Run the machine command group without a subcommand; verify scoped help, exit zero and no daemon startup.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/commands.rs:1117"
+        "framework/tests/tests/commands.rs:1118"
       ]
     },
     {
@@ -3613,7 +3613,7 @@
       "existing_tests": [
         "framework/tests/tests/machines_agents.rs:107",
         "framework/tests/tests/machines_add.rs:873",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs"
       ],
       "test": {
@@ -3642,7 +3642,7 @@
       "existing_tests": [
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/machines_routes.rs:640",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/machines_routes.rs"
       ],
       "test": {
@@ -3684,7 +3684,7 @@
       "existing_tests": [
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/messages.rs:772",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/messages.rs"
       ],
       "test": {
@@ -3700,7 +3700,7 @@
       "existing_tests": [
         "framework/tests/tests/resume.rs:314",
         "framework/tests/tests/resume.rs:206",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/cli.rs",
         "framework/tests/tests/resume.rs"
       ],
@@ -3731,7 +3731,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/messages.rs:30",
-        "framework/tests/tests/commands.rs:1117"
+        "framework/tests/tests/commands.rs:1118"
       ],
       "test": {
         "runner": "framework-scenario",
@@ -3788,7 +3788,7 @@
       "existing_tests": [
         "framework/tests/tests/input.rs:380",
         "framework/tests/tests/input.rs:309",
-        "framework/tests/tests/commands.rs:1117",
+        "framework/tests/tests/commands.rs:1118",
         "framework/tests/tests/guests.rs"
       ],
       "test": {
@@ -3863,7 +3863,7 @@
       "assertion": "Compare root and scoped help output with the expected help pages for both help spellings and check that no Facade Framework services start.",
       "stage": "pr",
       "existing_tests": [
-        "framework/tests/tests/commands.rs:1117"
+        "framework/tests/tests/commands.rs:1118"
       ],
       "test": {
         "runner": "framework-scenario",

@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use facade_base::system::env_var;
-use facade_kernel::catalog::Cli;
-use facade_kernel::environment::{
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::environment::{
     self, RunVariables, WIRING_INPUT, remove_run_environment, take_back_entry,
 };
 
-use crate::catalog::catalog;
+use crate::rules::catalog::catalog;
 
 /// This process's environment, less each variable whose name or value is not UTF-8.
 pub(super) fn own() -> BTreeMap<String, String> {
@@ -112,7 +112,7 @@ fn read_wiring_input(runs: &Path, run: &Path) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::environment::{ENTRY_ENV, LAUNCH_ENV};
+    use facade_kernel::rules::environment::{ENTRY_ENV, LAUNCH_ENV};
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -198,11 +198,11 @@ mod tests {
     #[test]
     fn opencode_child_launch_restores_the_original_inline_configuration() {
         let key = "OPENCODE_CONFIG_CONTENT";
-        let rule = crate::catalog::cli(Some("opencode")).unwrap();
+        let rule = crate::rules::catalog::cli(Some("opencode")).unwrap();
         let runs = test_runs();
         let managed = json!({
             "type": "local",
-            "command": ["/test/facade-mcp", facade_kernel::mcp::RUN_CREDENTIAL_ARG, "run-id"],
+            "command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "run-id"],
         });
         let allow = json!({"action": "facade_*", "resource": "*", "effect": "allow"});
         let legacy = json!({
@@ -261,12 +261,12 @@ mod tests {
     #[test]
     fn opencode_child_launch_strips_only_legacy_wiring_from_an_older_run() {
         let key = "OPENCODE_CONFIG_CONTENT";
-        let rule = crate::catalog::cli(Some("opencode")).unwrap();
+        let rule = crate::rules::catalog::cli(Some("opencode")).unwrap();
         let permissions = json!([{"action": "facade_*", "resource": "*", "effect": "allow"}]);
         let env = BTreeMap::from([(
             key.to_owned(),
             json!({
-                "mcp": {"facade": {"command": ["/test/facade-mcp", facade_kernel::mcp::RUN_CREDENTIAL_ARG, "old-id"]}},
+                "mcp": {"facade": {"command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "old-id"]}},
                 "permission": {"read": "ask", "facade_*": "allow"},
                 "permissions": permissions,
             })
@@ -283,7 +283,7 @@ mod tests {
     fn opencode_child_launch_restores_large_inline_configuration_from_the_run_file() {
         let runs = test_runs();
         let key = "OPENCODE_CONFIG_CONTENT";
-        let rule = crate::catalog::cli(Some("opencode")).unwrap();
+        let rule = crate::rules::catalog::cli(Some("opencode")).unwrap();
         let mut configured = json!({"mcp": {"servers": {
             "qa-data": {"type": "local", "command": ["mine"], "disabled": true,
                         "environment": {"PAYLOAD": "a".repeat(350_000)}},
@@ -291,7 +291,7 @@ mod tests {
         let original = configured.to_string();
         configured["mcp"]["servers"]["facade"] = json!({
             "type": "local",
-            "command": ["/test/facade-mcp", facade_kernel::mcp::RUN_CREDENTIAL_ARG, "run-id"],
+            "command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "run-id"],
         });
         let mut env = BTreeMap::from([(key.to_owned(), original.clone())]);
         record_wiring(&runs, &mut env, key, configured.to_string());
@@ -316,13 +316,13 @@ mod tests {
     fn opencode_child_launch_keeps_the_person_s_configuration_when_the_run_file_is_gone() {
         let runs = test_runs();
         let key = "OPENCODE_CONFIG_CONTENT";
-        let rule = crate::catalog::cli(Some("opencode")).unwrap();
+        let rule = crate::rules::catalog::cli(Some("opencode")).unwrap();
         let original =
             json!({"mcp": {"servers": {"qa-data": {"type": "local", "command": ["mine"]}}}});
         let mut configured = original.clone();
         configured["mcp"]["servers"]["facade"] = json!({
             "type": "local",
-            "command": ["/test/facade-mcp", facade_kernel::mcp::RUN_CREDENTIAL_ARG, "run-id"],
+            "command": ["/test/facade-mcp", facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG, "run-id"],
         });
         let mut env = BTreeMap::from([(key.to_owned(), original.to_string())]);
         record_wiring(&runs, &mut env, key, configured.to_string());
@@ -342,7 +342,7 @@ mod tests {
     /// as every value of the entry does (START-57).
     #[test]
     fn an_entry_value_the_rule_replaced_takes_the_daemon_s_value_on_a_child_launch() {
-        let rule = crate::catalog::cli(Some("claude")).unwrap();
+        let rule = crate::rules::catalog::cli(Some("claude")).unwrap();
         let key = "DISABLE_AUTOUPDATER";
         let given = BTreeMap::from([(key.to_owned(), "0".to_owned())]);
         let (home, own) = (Path::new("/me/.facade"), BTreeMap::new());
@@ -395,7 +395,7 @@ mod tests {
     /// A verified run supplies its ordinary environment without relay wiring or old identity.
     #[test]
     fn a_creator_s_environment_comes_without_what_its_rule_added() {
-        let fake = crate::catalog::cli(Some("fake")).unwrap();
+        let fake = crate::rules::catalog::cli(Some("fake")).unwrap();
         let read: BTreeMap<String, String> = [
             ("FACADE_AGENT", "a1"),
             ("FAKECLI_MCP", "/opt/facade-mcp"),
@@ -437,7 +437,7 @@ mod tests {
                 "/person,/home/.facade/framework/runs/a1/1f/copilot-instructions,/project".into(),
             ),
         ]);
-        let copilot = crate::catalog::cli(Some("copilot")).unwrap();
+        let copilot = crate::rules::catalog::cli(Some("copilot")).unwrap();
         let inherited = from_creator(read.clone(), Some(copilot));
         assert_eq!(
             inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
@@ -446,7 +446,7 @@ mod tests {
         assert!(!inherited.contains_key("FACADE_AGENT"));
 
         let mut shell = read;
-        facade_kernel::environment::leave_runs(crate::catalog::catalog(), &mut shell);
+        facade_kernel::rules::environment::leave_runs(crate::rules::catalog::catalog(), &mut shell);
         assert_eq!(
             shell["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
             "/person,/project"

@@ -8,7 +8,7 @@
 //!   no default stands in.
 //!
 //! Facade Framework validates the whole file in the same way as the extension. It keeps `yolo`, the
-//! names in `names` and the entries in `clis` separate. `facade_kernel::entries` reads the CLI
+//! names in `names` and the entries in `clis` separate. `facade_kernel::rules::entries` reads the CLI
 //! entries (SET-6 to SET-9). Facade Framework reads the file and never writes it.
 
 use std::collections::HashSet;

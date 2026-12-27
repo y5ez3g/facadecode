@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use facade_base::files::real_path;
-use facade_kernel::catalog::{Profile, Program, Registration};
-use facade_kernel::project::{Project, RecoveredProject};
-use facade_kernel::reading::Reading;
-use facade_kernel::session::HookHost;
+use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::project::{Project, RecoveredProject};
+use facade_kernel::rules::reading::Reading;
+use facade_kernel::rules::session::HookHost;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -189,7 +189,7 @@ fn prune(folder: &Path, parents: usize) {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::config::encoded_powershell;
+    use facade_kernel::rules::config::encoded_powershell;
 
     use super::*;
     use crate::test_support::{by_system, in_run, words};

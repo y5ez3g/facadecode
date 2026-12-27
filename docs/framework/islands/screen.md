@@ -64,10 +64,10 @@ It never does these:
 | Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
-| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/reading.rs` |
+| Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/rules/reading.rs` |
 | Daemon | `TerminalColors`, for the colors a launch brings | `daemon/src/presence.rs` |
 | Shell Attach | Viewport redraws, scrollback and selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
-| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/input_box.rs`, `kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs` |
+| Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/rules/input_box.rs`, `kernel/src/rules/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
 
 The [Interface](#interface) lists each call.
@@ -342,7 +342,7 @@ is set.
   word OSC 7501 uses; the kernel's agent state turns it into a `WaitKind`.
 - `view() -> ScreenView`, and `revision()`, which changes whenever what a view shows can have changed.
 
-**Kernel and Drivers** (`kernel/src/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols, continues,
+**Kernel and Drivers** (`kernel/src/rules/reading.rs`, `drivers/src/<cli>/mod.rs`): `ScreenView { rows, cols, continues,
 cursor, cursor_visible, synchronized_update }` and each cell's `text()`, `column`, and attributes identify
 dialogs and the CLI state on screen. Cells with equal terminal colors have the same color ID.
 `background` is absent for the default background. `output_frame_complete` checks for a

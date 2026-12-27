@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use facade_kernel::environment;
+use facade_kernel::rules::environment;
 use facade_scenarios::resume::*;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
@@ -533,9 +533,9 @@ fn input(event: &str, session: &str, more: Value) -> String {
 
 /// The session file of agent `id`'s run, which Facade Framework names in its CLI's session-start hook.
 fn hook_session_file(home: &TestHome, id: &str) -> PathBuf {
-    facade_kernel::session::run_folder(&home.path.join("framework/runs"), id)
+    facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), id)
         .expect("the agent has one run")
-        .join(facade_kernel::session::SESSION_FILE)
+        .join(facade_kernel::rules::session::SESSION_FILE)
 }
 
 /// The session the daemon has recorded for this agent.

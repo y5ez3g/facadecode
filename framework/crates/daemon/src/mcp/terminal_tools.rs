@@ -4,7 +4,7 @@
 use facade_base::api_v1::ErrorBody;
 use facade_base::key_input::{KeyProblem, NAMED_KEYS, key_problems};
 use facade_base::model::terminal::first_control;
-use facade_kernel::mcp::truncation_marks;
+use facade_kernel::rules::mcp::truncation_marks;
 use serde_json::{Map, Value, json};
 
 use super::{Problems, envelope};

@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use facade_base::model::agent::ManagedAgentState;
-use facade_kernel::catalog::Cli;
-use facade_kernel::reading;
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::reading;
 
 #[derive(PartialEq, Eq)]
 enum Appearance {
@@ -86,7 +86,7 @@ mod tests {
     use ManagedAgentState::*;
 
     fn glyph() -> Glyph {
-        Glyph::new(crate::catalog::cli(Some("claude")))
+        Glyph::new(crate::rules::catalog::cli(Some("claude")))
     }
 
     #[test]

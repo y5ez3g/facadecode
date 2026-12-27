@@ -53,15 +53,15 @@ use facade_base::startup::DaemonProgress;
 use facade_base::task::blocking_in_place;
 use facade_base::terminal::PtyMaster;
 use facade_base::test_points::{gate_for_test, mark_for_test};
-use facade_kernel::catalog::Cli;
-use facade_kernel::history::SavedSession;
-use facade_kernel::launch::LaunchOrigin;
-use facade_kernel::session;
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::history::SavedSession;
+use facade_kernel::rules::launch::LaunchOrigin;
+use facade_kernel::rules::session;
 use facade_screen::{Reading, TerminalColors};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use crate::catalog;
+use crate::rules::catalog;
 use agent::{
     ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MessageTyping,
     ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,

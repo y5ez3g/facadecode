@@ -9,10 +9,10 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::catalog::{Env, Profile};
-use facade_kernel::config::{powershell_word, read_config, shell_word};
-use facade_kernel::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
-use facade_kernel::mcp::{Relay, SERVER, stdio_entry};
+use facade_kernel::rules::catalog::{Env, Profile};
+use facade_kernel::rules::config::{powershell_word, read_config, shell_word};
+use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
+use facade_kernel::rules::mcp::{Relay, SERVER, stdio_entry};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -185,7 +185,7 @@ fn notice(run: &Run) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::mcp::instructs_by_hook;
+    use facade_kernel::rules::mcp::instructs_by_hook;
     use serde_json::Value;
 
     use crate::test_support::{

@@ -765,8 +765,8 @@ fn terminal_environment(terminal: &LaunchConsole) -> BTreeMap<String, String> {
 /// Pass the shell's environment to the daemon for local launches.
 fn environment() -> BTreeMap<String, String> {
     let (mut variables, left_out) = crate::launch_environment();
-    facade_kernel::environment::leave_runs(
-        facade_kernel::catalog::Catalog::installed(),
+    facade_kernel::rules::environment::leave_runs(
+        facade_kernel::rules::catalog::Catalog::installed(),
         &mut variables,
     );
     if !left_out.is_empty() {

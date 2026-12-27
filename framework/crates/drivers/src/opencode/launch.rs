@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, remove_env_var, set_env_var};
-use facade_kernel::catalog::{Env, Profile};
-use facade_kernel::config::{config_home, parse_jsonc};
-use facade_kernel::launch::{FilePart, Launch, LaunchPlan, Run};
-use facade_kernel::mcp::{
+use facade_kernel::rules::catalog::{Env, Profile};
+use facade_kernel::rules::config::{config_home, parse_jsonc};
+use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, Run};
+use facade_kernel::rules::mcp::{
     CALL_SECONDS, RUN_CREDENTIAL_ARG, SERVER, ServerEntry, env_object, runs_facade_mcp,
 };
 use serde_json::{Map, Value, json};
@@ -392,9 +392,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    use facade_kernel::environment::{owns_wiring_value, remove_run_environment};
-    use facade_kernel::launch::{CommandLine, GivenTools};
-    use facade_kernel::mcp::{NativeRelayHost, RUN_CREDENTIAL_ARG};
+    use facade_kernel::rules::environment::{owns_wiring_value, remove_run_environment};
+    use facade_kernel::rules::launch::{CommandLine, GivenTools};
+    use facade_kernel::rules::mcp::{NativeRelayHost, RUN_CREDENTIAL_ARG};
     use serde_json::{Value, json};
 
     use super::*;
@@ -813,7 +813,7 @@ mod tests {
         // Facade Framework's plugin comes out of the environment a child would start with; the person's stay.
         let mut child: BTreeMap<String, String> =
             launch.env.own.into_iter().chain(run_variables()).collect();
-        facade_kernel::environment::remove_run_environment(rule("opencode"), &mut child);
+        facade_kernel::rules::environment::remove_run_environment(rule("opencode"), &mut child);
         assert_eq!(
             serde_json::from_str::<Value>(&child[OPENCODE_CLI_CONFIG]).unwrap(),
             json!({ "plugins": ["mine"], "theme": "dark", "tabs": disabled_tabs_with_mode })

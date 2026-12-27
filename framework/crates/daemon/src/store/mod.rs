@@ -26,7 +26,7 @@ use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
 use facade_base::{files, process, settings};
 use facade_base::{model::machine::WindowRef, model::message::Message};
-use facade_kernel::entries::{self, LaunchOptions};
+use facade_kernel::rules::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, Row, params};
 
@@ -1313,7 +1313,7 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
         creator_stop,
         rule: optional(row, "rule"),
         session: optional::<String>(row, "session").filter(|session| {
-            facade_kernel::session::registered_id(crate::catalog::catalog(), session)
+            facade_kernel::rules::session::registered_id(crate::catalog::catalog(), session)
                 .is_some_and(|id| id == *session)
         }),
         windows: membership::read(connection, &agent_id)?,

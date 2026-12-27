@@ -3,11 +3,11 @@
 
 use facade_drivers::test_support::recorded;
 use facade_drivers::test_support::recorded::view_of;
-use facade_kernel::catalog::Cli;
-use facade_kernel::input_box::{
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::input_box::{
     Landing, MESSAGE_RUN_LENGTH, Shape, new_symbol, plain_landing, visible,
 };
-use facade_kernel::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
+use facade_kernel::rules::reading::{BOTTOM_ROWS, Frame, narrow_selector, read_wait};
 use facade_screen::Screen;
 use regex::bytes::Regex;
 use serde::Deserialize;

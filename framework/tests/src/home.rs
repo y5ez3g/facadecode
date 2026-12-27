@@ -521,7 +521,7 @@ impl TestHome {
 
     /// The folder of agent `id`'s run.
     pub fn run_folder(&self, id: &str) -> PathBuf {
-        facade_kernel::session::run_folder(&self.path.join("framework/runs"), id)
+        facade_kernel::rules::session::run_folder(&self.path.join("framework/runs"), id)
             .expect("the agent has one run folder")
     }
 

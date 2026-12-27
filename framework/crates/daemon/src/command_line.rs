@@ -1,8 +1,8 @@
 //! What a run's command line is made of, before the runtime prepares it: its configured CLI entry
 //! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
 //!
-//! `facade_kernel::entries` reads the entry and prepares arguments to save and replay.
-//! `facade_kernel::arguments` parses the command line. `facade_kernel::runtime` finds the program
+//! `facade_kernel::rules::entries` reads the entry and prepares arguments to save and replay.
+//! `facade_kernel::rules::arguments` parses the command line. `facade_kernel::runtime` finds the program
 //! ([`Want::resolve`]), adds the variables and arguments of the run itself, such as those of its
 //! tools, and assembles the final command line.
 
@@ -18,11 +18,11 @@ use facade_base::model::agent::{CliInfo, Overrides};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::CliListResult;
 use facade_base::settings::Settings;
-use facade_kernel::arguments;
-use facade_kernel::catalog::Cli;
-use facade_kernel::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::rules::arguments;
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::rules::session;
 use facade_kernel::runtime::{Resolved, Want};
-use facade_kernel::session;
 
 use crate::catalog::catalog;
 

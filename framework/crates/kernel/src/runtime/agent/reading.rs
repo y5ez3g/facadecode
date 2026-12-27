@@ -3,8 +3,8 @@
 use super::person::KeyText;
 use facade_base::model::agent::WaitKind;
 use facade_base::model::terminal::{InputInfo, InputState};
-use facade_kernel::catalog::Cli;
-use facade_kernel::reading::{self, Frame};
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::reading::{self, Frame};
 use facade_screen::Screen;
 
 #[derive(Clone, Debug)]

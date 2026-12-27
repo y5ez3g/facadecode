@@ -12,16 +12,18 @@
 mod runtime;
 
 /// The library's catalog, with the CLIs of the drivers crate installed on first use.
-mod catalog {
-    use facade_kernel::catalog::{self as installed, Catalog, Cli};
+mod rules {
+    pub(crate) mod catalog {
+        use facade_kernel::rules::catalog::{self as installed, Catalog, Cli};
 
-    pub(crate) fn catalog() -> &'static Catalog {
-        facade_drivers::catalog().install();
-        installed::catalog()
-    }
+        pub(crate) fn catalog() -> &'static Catalog {
+            facade_drivers::catalog().install();
+            installed::catalog()
+        }
 
-    pub(crate) fn cli(rule: Option<&str>) -> Option<&'static Cli> {
-        catalog();
-        installed::cli(rule)
+        pub(crate) fn cli(rule: Option<&str>) -> Option<&'static Cli> {
+            catalog();
+            installed::cli(rule)
+        }
     }
 }

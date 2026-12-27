@@ -39,9 +39,9 @@ async fn muse_windows_first_enter(
     text: &str,
 ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
     let (mut actor, mut cli) = test_actor_sized(home, messages, "muse", 120, 30).await;
-    let program = crate::catalog::cli(Some("muse"));
+    let program = crate::rules::catalog::cli(Some("muse"));
     // Use Muse's Windows console settings on every host playing the recorded output.
-    let console = facade_kernel::typing::ConsoleTyping {
+    let console = facade_kernel::rules::typing::ConsoleTyping {
         per_char: Duration::from_millis(1),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
@@ -94,10 +94,10 @@ async fn codex_windows_first_enter(
     text: &str,
 ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
     let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
-    let program = crate::catalog::cli(Some("codex"));
+    let program = crate::rules::catalog::cli(Some("codex"));
     // Codex's Windows console settings, on every host playing the recorded output, without the
     // key that ends a paste burst, as recorded.
-    let console = facade_kernel::typing::ConsoleTyping {
+    let console = facade_kernel::rules::typing::ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
@@ -324,8 +324,8 @@ async fn enter_goes_after_a_full_last_row(
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, cli_name, 60, 40).await;
     actor.typist = Typist::new(
-        Some(crate::catalog::cli(Some(cli_name)).unwrap()),
-        Some(facade_kernel::typing::ConsoleTyping {
+        Some(crate::rules::catalog::cli(Some(cli_name)).unwrap()),
+        Some(facade_kernel::rules::typing::ConsoleTyping {
             per_char: Duration::from_millis(3),
             records_above_bmp: true,
             line_break: Some(line_break),
@@ -615,8 +615,8 @@ async fn codex_submits_once_while_working() {
     // Codex's paste burst (MSG-33).
     send_body(&mut actor, &mut cli, &frame("a")).await;
     let mut paste = BODY.to_vec();
-    let codex = crate::catalog::cli(Some("codex")).unwrap();
-    if let Some(key) = facade_kernel::typing::console(codex, SYSTEM == System::Windows)
+    let codex = crate::rules::catalog::cli(Some("codex")).unwrap();
+    if let Some(key) = facade_kernel::rules::typing::console(codex, SYSTEM == System::Windows)
         .and_then(|console| console.burst_end_key)
     {
         key.write_press(&mut paste);
@@ -669,11 +669,11 @@ async fn codex_console_paste(
     let delivery_time = Duration::from_secs(30);
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(home, &messages, "codex", 120, 30).await;
-    let program = crate::catalog::cli(Some("codex"));
-    let console = &facade_kernel::typing::rule(program.unwrap()).windows;
+    let program = crate::rules::catalog::cli(Some("codex"));
+    let console = &facade_kernel::rules::typing::rule(program.unwrap()).windows;
     actor.typist = Typist::new(
         program,
-        Some(facade_kernel::typing::ConsoleTyping {
+        Some(facade_kernel::rules::typing::ConsoleTyping {
             per_char: Duration::from_millis(console.per_char_ms),
             records_above_bmp: console.records_above_bmp,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
@@ -949,10 +949,13 @@ async fn msg_37_an_omp_message_expiring_inside_a_record_closes_its_paste_with_ke
     let home = facade_base::test_support::TestFolder::new("actor-omp-expires-in-record");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
-    let program = crate::catalog::cli(Some("omp"));
+    let program = crate::rules::catalog::cli(Some("omp"));
     actor
         .typist
-        .set_typing(facade_kernel::typing::key_records(program.unwrap(), true));
+        .set_typing(facade_kernel::rules::typing::key_records(
+            program.unwrap(),
+            true,
+        ));
     draw_input(&mut actor, "");
     let content = format!(
         "{}🙂{}🙂{}",
@@ -1695,9 +1698,9 @@ mod codex_m307 {
         let home = facade_base::test_support::TestFolder::new("codex-m307-replay");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_sized(&home, &messages, "codex", 120, 30).await;
-        let program = crate::catalog::cli(Some("codex"));
+        let program = crate::rules::catalog::cli(Some("codex"));
         // Codex's Windows console typing, on every host playing the recorded output.
-        let console = facade_kernel::typing::ConsoleTyping {
+        let console = facade_kernel::rules::typing::ConsoleTyping {
             per_char: Duration::from_millis(3),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
@@ -1861,8 +1864,8 @@ mod codex_w264_a1 {
         deadline: Instant,
     ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, u64) {
         let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
-        let program = crate::catalog::cli(Some("codex"));
-        let console = facade_kernel::typing::ConsoleTyping {
+        let program = crate::rules::catalog::cli(Some("codex"));
+        let console = facade_kernel::rules::typing::ConsoleTyping {
             per_char: Duration::from_millis(3),
             records_above_bmp: true,
             line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),

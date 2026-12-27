@@ -471,8 +471,8 @@ async fn msg_30_enter_follows_a_pasted_answer_without_more_output() {
 /// records, as Oh My Pi's does on Windows, the CLI reads those.
 fn pasted(cli_name: &str, text: &str) -> Vec<u8> {
     let paste = format!("\x1b[200~{text}\x1b[201~");
-    let cli = crate::catalog::cli(Some(cli_name)).unwrap();
-    match facade_kernel::typing::key_records(cli, SYSTEM == System::Windows) {
+    let cli = crate::rules::catalog::cli(Some(cli_name)).unwrap();
+    match facade_kernel::rules::typing::key_records(cli, SYSTEM == System::Windows) {
         Some(_) => facade_base::terminal::key_down_records(&paste),
         None => paste.into_bytes(),
     }
@@ -1262,10 +1262,13 @@ async fn msg_30_no_message_goes_into_a_cli_in_its_shell_mode() {
 /// refused.
 #[tokio::test]
 async fn term_17_the_rest_of_a_message_keeps_its_room_until_the_terminal_has_it() {
-    use facade_kernel::typing::TypedInput::{Body, Paste, Submit, Symbol};
-    let program = crate::catalog::cli(Some("omp")).unwrap();
-    for encoding in [None, facade_kernel::typing::key_records(program, true)] {
-        let size = |input| facade_kernel::typing::most_bytes(encoding, input);
+    use facade_kernel::rules::typing::TypedInput::{Body, Paste, Submit, Symbol};
+    let program = crate::rules::catalog::cli(Some("omp")).unwrap();
+    for encoding in [
+        None,
+        facade_kernel::rules::typing::key_records(program, true),
+    ] {
+        let size = |input| facade_kernel::rules::typing::most_bytes(encoding, input);
         let used = |actor: &Actor| MAX_INPUT_BYTES - actor.room();
         let home = facade_base::test_support::TestFolder::new("room-for-the-rest");
         let (messages, _) = messages();
@@ -1844,7 +1847,7 @@ async fn muse_wait_ignores_paint_elsewhere_on_the_cursor_row() {
     let home = facade_base::test_support::TestFolder::new("actor-muse-old-box-row-write");
     let (messages, _) = messages();
     let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-    let program = crate::catalog::cli(Some("muse"));
+    let program = crate::rules::catalog::cli(Some("muse"));
     actor.cli = program;
     actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
     actor.typist = Typist::new(program, None, messages.delivery_handle());
@@ -1888,7 +1891,7 @@ async fn muse_wait_stays_settled_through_clean_handover() {
     let before = facade_base::test_support::TestFolder::new("actor-muse-before-handover");
     let after = facade_base::test_support::TestFolder::new("actor-muse-after-handover");
     let (messages, _) = messages();
-    let program = crate::catalog::cli(Some("muse"));
+    let program = crate::rules::catalog::cli(Some("muse"));
     let composer = plain_claude_frame("", "");
     let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
     old.cli = program;
@@ -1983,7 +1986,7 @@ async fn muse_active_question_survives_replay(
     let after =
         facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-new"));
     let (messages, _) = messages();
-    let program = crate::catalog::cli(Some("muse"));
+    let program = crate::rules::catalog::cli(Some("muse"));
     let composer = plain_claude_frame("", "");
     let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
     old.cli = program;
@@ -2052,7 +2055,7 @@ async fn an_answer_that_asks_a_question_releases_delivery_after_a_fresh_composer
     let home = facade_base::test_support::TestFolder::new("actor-answered-question-delivery");
     let (messages, _) = messages();
     let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-    let program = crate::catalog::cli(Some("muse"));
+    let program = crate::rules::catalog::cli(Some("muse"));
     actor.cli = program;
     actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
     actor.typist = Typist::new(program, None, messages.delivery_handle());

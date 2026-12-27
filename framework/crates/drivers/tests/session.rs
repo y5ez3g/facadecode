@@ -1,6 +1,6 @@
 //! The session IDs that the CLIs write.
 
-use facade_kernel::session::registered_id;
+use facade_kernel::rules::session::registered_id;
 
 const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

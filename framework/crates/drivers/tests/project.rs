@@ -1,15 +1,15 @@
 //! The current build must recognize and remove the shared project entries that earlier versions
 //! created for the same Facade home.
 
-use facade_kernel::project::recover;
+use facade_kernel::rules::project::recover;
 #[cfg(windows)]
-use facade_kernel::project::{EntryFormat, ProjectEntry};
-use facade_kernel::session::{HookHost, encoded_powershell_words};
+use facade_kernel::rules::project::{EntryFormat, ProjectEntry};
+use facade_kernel::rules::session::{HookHost, encoded_powershell_words};
 
 /// The entry that gives the tools to the runs of `cli` in one project.
 #[cfg(windows)]
 fn tools_entry(
-    cli: &facade_kernel::catalog::Cli,
+    cli: &facade_kernel::rules::catalog::Cli,
     program: &str,
     facade: &str,
 ) -> Option<ProjectEntry> {

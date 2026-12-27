@@ -214,9 +214,9 @@ The keeper connection, the run registry, and starts not yet registered.
 A run's command line, environment, folder, plugin, workspace configuration and session following.
 `runs/preparation/` (`mod.rs`, `entry.rs`, `environment.rs`, `folder.rs`, `placed.rs`, `program.rs`, `session.rs`).
 
-- **Owns:** composing a run's command line from its profile (`facade_kernel::launch::plan`) with a fresh credential for
+- **Owns:** composing a run's command line from its profile (`facade_kernel::rules::launch::plan`) with a fresh credential for
   the private relay and the managed instructions. `program.rs` finds the entry's program once for a launch, with what a
-  wrapper runs in its place (`facade_kernel::catalog::direct_command`), and checks the CLI's version. Preparation starts
+  wrapper runs in its place (`facade_kernel::rules::catalog::direct_command`), and checks the CLI's version. Preparation starts
   exactly that command. `session.rs` decides which session a resume continues, from the agent's record, the last run's
   session file and the CLI's history (LIFE-24). Preparation builds the run's environment from the client's by the rule
   of `env` in [`StartArgs`](../spec/interfaces/daemon-api.md) and `FACADE_HOME`. It owns private run folders

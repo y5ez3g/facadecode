@@ -4,11 +4,13 @@
 use std::path::{Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::arguments::{path_argument, spans, values, without_spans};
-use facade_kernel::catalog::Profile;
-use facade_kernel::config::{merge_settings, parse_jsonc, parse_jsonc_strict, project_files};
-use facade_kernel::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
-use facade_kernel::mcp::{
+use facade_kernel::rules::arguments::{path_argument, spans, values, without_spans};
+use facade_kernel::rules::catalog::Profile;
+use facade_kernel::rules::config::{
+    merge_settings, parse_jsonc, parse_jsonc_strict, project_files,
+};
+use facade_kernel::rules::launch::{FilePart, GivenTools, Launch, LaunchPlan, Run, RunServer};
+use facade_kernel::rules::mcp::{
     CALL_SECONDS, MCP_CONFIG, MCP_FILE, SERVER, mcp_config, runs_facade_mcp, stdio_entry,
 };
 use serde_json::{Value, json};

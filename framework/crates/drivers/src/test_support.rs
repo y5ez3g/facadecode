@@ -9,18 +9,18 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::system::{SYSTEM, System};
 use facade_base::terminal::KeyRecord;
 use facade_base::test_support::TestFolder;
-use facade_kernel::arguments::{Refused, check_managed_options, replayable};
-use facade_kernel::catalog::{Catalog, Cli, Env, Registration};
-use facade_kernel::config::merge_settings;
-use facade_kernel::entries::{Entry, find, read, select};
-use facade_kernel::environment::remove_run_environment;
-use facade_kernel::launch::{CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan};
-use facade_kernel::mcp::{Relay, session_evidence};
-use facade_kernel::reading::{
+use facade_kernel::rules::arguments::{Refused, check_managed_options, replayable};
+use facade_kernel::rules::catalog::{Catalog, Cli, Env, Registration};
+use facade_kernel::rules::config::merge_settings;
+use facade_kernel::rules::entries::{Entry, find, read, select};
+use facade_kernel::rules::environment::remove_run_environment;
+use facade_kernel::rules::launch::{CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan};
+use facade_kernel::rules::mcp::{Relay, session_evidence};
+use facade_kernel::rules::reading::{
     Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
 };
-use facade_kernel::session::{HookArg, HookHost, canonical_id, hook_command, resume_args};
-use facade_kernel::typing::{self, LineBreakKey};
+use facade_kernel::rules::session::{HookArg, HookHost, canonical_id, hook_command, resume_args};
+use facade_kernel::rules::typing::{self, LineBreakKey};
 use facade_screen::Screen;
 use serde_json::{Value, json};
 
@@ -99,7 +99,7 @@ const HOOK: &str =
 /// The session-start hook of `cli`'s runs in these tests, for the shell `cli` runs it with.
 pub fn hook(cli: &str) -> String {
     if SYSTEM == System::Windows && cli != "claude" {
-        facade_kernel::config::encoded_powershell(&format!(
+        facade_kernel::rules::config::encoded_powershell(&format!(
             "& '/opt/facade' 'hook' 'session-start' '/home/.facade/framework/runs/a3/1f/session' '--cli' '{cli}' '--home' '/home/.facade'; exit $LASTEXITCODE"
         ))
     } else {

@@ -4,7 +4,7 @@
 //! The default state reader must work even before anyone types. In a single frame, `input_edge`
 //! looks for a border or uses the prompt and cursor position to locate the input box. Its edge
 //! tells the reader where to look for signs of activity. For message delivery,
-//! [`input_box`](crate::input_box) checks where the message symbol appeared and tracks that box
+//! [`input_box`](crate::rules::input_box) checks where the message symbol appeared and tracks that box
 //! across frames.
 //!
 //! Readers share one [`Frame`] so they see the same cells and cursor position when checking the
@@ -28,8 +28,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use unicode_width::UnicodeWidthStr;
 
-use crate::catalog::{Cli, Profile, given};
-use crate::rule_text::Wrong;
+use crate::rules::catalog::{Cli, Profile, given};
+use crate::rules::rule_text::Wrong;
 
 /// Number of rows to search, counting up from the last row with text. For the row below a stored
 /// input box, count all rows (MSG-33). For key hints in dialogs and hints about searching or
@@ -1102,7 +1102,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::catalog::{Catalog, tests::catalog};
+    use crate::rules::catalog::{Catalog, tests::catalog};
 
     #[test]
     fn a_capture_pattern_has_exactly_one_capture() {

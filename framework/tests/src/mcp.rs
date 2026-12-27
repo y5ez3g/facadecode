@@ -119,8 +119,9 @@ impl McpTestClient {
     }
 
     fn configured_command(home: &TestHome, agent: &str) -> Command {
-        let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), agent)
-            .expect("the fake CLI has one run directory");
+        let run =
+            facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), agent)
+                .expect("the fake CLI has one run directory");
         let text = std::fs::read_to_string(run.join("mcp.json"))
             .expect("the fake CLI has a generated MCP configuration");
         let config: Value = serde_json::from_str(&text).expect("the run's MCP file is JSON");

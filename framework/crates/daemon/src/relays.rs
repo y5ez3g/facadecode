@@ -16,10 +16,10 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::{agent::AgentKind, machine::CliListResult};
 use facade_base::process::{ProcessIdentity, ProcessState};
 use facade_base::{process, system};
-use facade_kernel::catalog::Cli;
-use facade_kernel::mcp::{self as cli_mcp, NativeRelayHost};
-use facade_kernel::project;
-use facade_kernel::session;
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::mcp::{self as cli_mcp, NativeRelayHost};
+use facade_kernel::rules::project;
+use facade_kernel::rules::session;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 

@@ -18,14 +18,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::arguments::{Added, ArgsGrammar, Choices, chooses_session, named_session, replayable};
-use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
-use crate::config::{merge_settings, toml_string};
-use crate::environment::{EnvironmentRule, RunVariables, Variable};
-use crate::mcp::{Relay, SERVER};
-use crate::project::ProjectEntries;
-use crate::rule_text::Wrong;
-use crate::session::{self, Capture, HookArg, HookHost, hook_command};
+use crate::rules::arguments::{
+    Added, ArgsGrammar, Choices, chooses_session, named_session, replayable,
+};
+use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
+use crate::rules::config::{merge_settings, toml_string};
+use crate::rules::environment::{EnvironmentRule, RunVariables, Variable};
+use crate::rules::mcp::{Relay, SERVER};
+use crate::rules::project::ProjectEntries;
+use crate::rules::rule_text::Wrong;
+use crate::rules::session::{self, Capture, HookArg, HookHost, hook_command};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";
@@ -454,7 +456,7 @@ pub struct LaunchPlan {
     /// Files in the run's folder.
     pub files: Vec<RunFile>,
     /// The entries that the runs in one project share, made as
-    /// [`Project::recover`](crate::project::Project::recover) makes them for the same programs, so
+    /// [`Project::recover`](crate::rules::project::Project::recover) makes them for the same programs, so
     /// that a run found after a restart keeps using those it started with. They hold no run's
     /// identity.
     pub entries: ProjectEntries,
@@ -1132,11 +1134,11 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::catalog::tests::{Plain, profile_json};
-    use crate::catalog::{Program, Registration};
-    use crate::project::Project;
-    use crate::reading::Reading;
-    use crate::session::Session;
+    use crate::rules::catalog::tests::{Plain, profile_json};
+    use crate::rules::catalog::{Program, Registration};
+    use crate::rules::project::Project;
+    use crate::rules::reading::Reading;
+    use crate::rules::session::Session;
 
     /// Gives the tools and reports its session, or cannot, as its fields say.
     #[derive(Deserialize)]

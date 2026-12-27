@@ -9,14 +9,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use facade_base::model::error::ErrorBody;
 use facade_base::texts::tools;
 use facade_base::time::iso_time;
-use facade_kernel::catalog::{Env, Profile};
-use facade_kernel::environment::Role;
-use facade_kernel::history::{
+use facade_kernel::rules::catalog::{Env, Profile};
+use facade_kernel::rules::environment::Role;
+use facade_kernel::rules::history::{
     self, Folder, History, SavedSession, columns, integer, read_index, saved_file, text, title,
     unix_time, uuid,
 };
-use facade_kernel::mcp::SERVER;
-use facade_kernel::session::{HookEvent, HookOutcome, RunStart, Session};
+use facade_kernel::rules::mcp::SERVER;
+use facade_kernel::rules::session::{HookEvent, HookOutcome, RunStart, Session};
 use serde_json::{Value, json};
 
 use super::{Driver, MANAGED_ALIAS};
@@ -35,7 +35,7 @@ impl Session for Driver {
         pid: u32,
         started: SystemTime,
     ) -> Result<bool, ErrorBody> {
-        let Some(data) = facade_kernel::config::data_folder(env, folder) else {
+        let Some(data) = facade_kernel::rules::config::data_folder(env, folder) else {
             return Ok(false);
         };
         let scope = Folder::new(folder, Some(session));
@@ -317,7 +317,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use facade_base::test_support::TestFolder;
-    use facade_kernel::session::{approval_reply, find, is_live, list};
+    use facade_kernel::rules::session::{approval_reply, find, is_live, list};
     use serde_json::{Value, json};
 
     use crate::test_support::{ID, built_in, replays, resumes_with};

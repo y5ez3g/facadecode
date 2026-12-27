@@ -163,7 +163,9 @@ impl EchoProbe {
                     {
                         return None;
                     }
-                    if facade_kernel::reading::read_wait(cli, &screen.view().into()).is_some() {
+                    if facade_kernel::rules::reading::read_wait(cli, &screen.view().into())
+                        .is_some()
+                    {
                         return None;
                     }
                     let shown = screen.visible_text();

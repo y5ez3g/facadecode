@@ -2,10 +2,10 @@
 //! symbol showed in an empty box, then one Enter once the paste showed and the box stood still.
 //! Only a receipt advances a delivery to its next write.
 
-use facade_kernel::input_box::{
+use facade_kernel::rules::input_box::{
     self, Content, Landing, Shape, new_symbol, plain_landing, text_on_other_rows,
 };
-use facade_kernel::reading::Frame;
+use facade_kernel::rules::reading::Frame;
 
 use super::*;
 

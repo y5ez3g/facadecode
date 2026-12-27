@@ -128,7 +128,10 @@ impl Input {
 
     /// The most bytes this input writes into the terminal, as the `console` takes them where the
     /// CLI reads console input records.
-    pub fn most_bytes(&self, console: Option<facade_kernel::typing::ConsoleTyping>) -> usize {
+    pub fn most_bytes(
+        &self,
+        console: Option<facade_kernel::rules::typing::ConsoleTyping>,
+    ) -> usize {
         match self {
             Input::Raw(keys) => keys.len(),
             Input::Typed(typing) => typing.most_bytes(console),

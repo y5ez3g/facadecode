@@ -6,11 +6,11 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::history::{
+use facade_kernel::rules::history::{
     Folder, History, SavedSession, directory_entries, prompt_text, read_transcript, stores_at,
     title, uuid,
 };
-use facade_kernel::session::{
+use facade_kernel::rules::session::{
     HookEvent, HookOutcome, Reported, Session, SessionChange, hook_transcript,
 };
 use serde_json::Value;
@@ -190,7 +190,9 @@ fn user_prompt(row: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::session::{HookRules, Reported, session_from_hook, session_from_prompt};
+    use facade_kernel::rules::session::{
+        HookRules, Reported, session_from_hook, session_from_prompt,
+    };
 
     use crate::test_support::replays;
 

@@ -358,7 +358,7 @@ fn mcp_2_start_5_a_muse_code_run_gets_its_server_by_c_unless_its_project_names_o
         .as_array()
         .expect("the managed relay arguments");
     assert_eq!(args.len(), 2);
-    assert_eq!(args[0], facade_kernel::mcp::RUN_CREDENTIAL_ARG);
+    assert_eq!(args[0], facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG);
     assert!(
         args[1]
             .as_str()
@@ -455,8 +455,8 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
     let private_root = |name: &str| {
         let address = row(name)["address"].as_str().unwrap().to_owned();
         let (id, _) = address.split_once('@').unwrap();
-        let run =
-            facade_kernel::session::run_folder(&home.path.join("framework/runs"), id).unwrap();
+        let run = facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), id)
+            .unwrap();
         run.join(AGY_PLUGIN_ROOT)
     };
     let workspace = home.project.join(".agents");
@@ -511,7 +511,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
         let script = powershell_script(&line).expect("the plugin's launcher script");
         assert!(script.contains(&launcher), "the plugin names the launcher");
         assert!(
-            script.contains(facade_kernel::mcp::RUN_CREDENTIAL_ARG),
+            script.contains(facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG),
             "{script}"
         );
     }
@@ -523,7 +523,7 @@ fn sec_21_an_antigravity_run_gets_the_plugin_and_readies_its_tools_before_its_fi
             entry["args"][1]
                 .as_str()
                 .unwrap()
-                .contains(facade_kernel::mcp::RUN_CREDENTIAL_ARG)
+                .contains(facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG)
         );
     }
     assert!(

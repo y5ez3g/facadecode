@@ -9,8 +9,8 @@ use facade_base::terminal::{KeyRecord, key_down_records, key_down_records_len};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{Cli, given};
-use crate::rule_text::Wrong;
+use crate::rules::catalog::{Cli, given};
+use crate::rules::rule_text::Wrong;
 
 /// [`PASTE_START`] as text.
 const OPENER: &str = "\x1b[200~";
@@ -449,7 +449,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::catalog::tests::catalog;
+    use crate::rules::catalog::tests::catalog;
 
     const PLAIN: Modes = Modes {
         bracketed_paste: false,

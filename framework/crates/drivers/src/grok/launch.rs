@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
-use facade_kernel::catalog::Profile;
-use facade_kernel::config::{folder_named, home, project_folders, read_config};
-use facade_kernel::launch::{Launch, LaunchPlan, Run};
-use facade_kernel::mcp::{RUN_TOKEN, SERVER};
-use facade_kernel::project::checked_in;
+use facade_kernel::rules::catalog::Profile;
+use facade_kernel::rules::config::{folder_named, home, project_folders, read_config};
+use facade_kernel::rules::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::rules::mcp::{RUN_TOKEN, SERVER};
+use facade_kernel::rules::project::checked_in;
 use serde_json::Value;
 
 use super::{Driver, project_entry, session_entry};
@@ -110,8 +110,8 @@ mod tests {
 
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::launch::{GivenTools, LaunchOrigin};
-    use facade_kernel::mcp::Relay;
+    use facade_kernel::rules::launch::{GivenTools, LaunchOrigin};
+    use facade_kernel::rules::mcp::Relay;
     use serde_json::json;
 
     use super::super::PROJECT_ENTRY_FILE;

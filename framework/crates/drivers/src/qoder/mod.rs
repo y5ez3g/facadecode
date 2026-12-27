@@ -6,9 +6,9 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::catalog::{Env, Profile, Program, Registration};
-use facade_kernel::project::Project;
-use facade_kernel::reading::Reading;
+use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::project::Project;
+use facade_kernel::rules::reading::Reading;
 use serde::Deserialize;
 
 pub(super) const REGISTRATION: Registration =

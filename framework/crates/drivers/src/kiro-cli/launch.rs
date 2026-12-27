@@ -6,12 +6,12 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::arguments::ArgsGrammar;
-use facade_kernel::config::parse_jsonc;
-use facade_kernel::environment::RUN_FOLDER;
-use facade_kernel::launch::{Launch, LaunchPlan, Run};
-use facade_kernel::mcp::RUN_TOKEN;
-use facade_kernel::project::checked_in;
+use facade_kernel::rules::arguments::ArgsGrammar;
+use facade_kernel::rules::config::parse_jsonc;
+use facade_kernel::rules::environment::RUN_FOLDER;
+use facade_kernel::rules::launch::{Launch, LaunchPlan, Run};
+use facade_kernel::rules::mcp::RUN_TOKEN;
+use facade_kernel::rules::project::checked_in;
 use serde_json::Value;
 
 use super::{Driver, PROFILE, config_dir, project_entry, retire, saved_profile};
@@ -136,8 +136,8 @@ fn managed_profile(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::test_support::TestFolder;
-    use facade_kernel::launch::LaunchOrigin;
-    use facade_kernel::mcp::Relay;
+    use facade_kernel::rules::launch::LaunchOrigin;
+    use facade_kernel::rules::mcp::Relay;
     use serde_json::Value;
 
     use super::super::PROJECT_ENTRY_FILE;
@@ -193,7 +193,7 @@ mod tests {
                 own.map(|(name, value)| (name.into(), value.into())).into()
             );
             assert!(plan.captures && plan.files.is_empty());
-            facade_kernel::environment::remove_run_environment(cli, &mut env);
+            facade_kernel::rules::environment::remove_run_environment(cli, &mut env);
             assert!(env.is_empty(), "{env:?}");
         }
         let entry = first.entries.tools.unwrap();
@@ -216,9 +216,9 @@ mod tests {
         }
         let hook = agent["hooks"][0]["action"]["command"].as_str().unwrap();
         let words = if cfg!(windows) {
-            facade_kernel::session::encoded_powershell_words(hook)
+            facade_kernel::rules::session::encoded_powershell_words(hook)
         } else {
-            facade_kernel::session::shell_words(hook)
+            facade_kernel::rules::session::shell_words(hook)
         };
         let event = ["hook", "session-start", "--cli", "kiro-cli", "--home"];
         assert_eq!(words.unwrap(), [&[facade][..], &event, &[home]].concat());

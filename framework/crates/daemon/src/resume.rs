@@ -18,10 +18,10 @@ use facade_base::model::{
 };
 use facade_base::process::ProcessState;
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_kernel::entries;
-use facade_kernel::history::SavedSession;
-use facade_kernel::launch::LaunchOrigin;
-use facade_kernel::session;
+use facade_kernel::rules::entries;
+use facade_kernel::rules::history::SavedSession;
+use facade_kernel::rules::launch::LaunchOrigin;
+use facade_kernel::rules::session;
 
 use crate::api::decode_value;
 use crate::catalog::{self, catalog};
@@ -369,7 +369,7 @@ impl Daemon {
             self.agent_projection(candidates.iter().map(|(_, info, ..)| info), &mut addresses)?;
         for (agent, info, session, cli, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
-            if facade_kernel::session::requires_saved_session(cli)
+            if facade_kernel::rules::session::requires_saved_session(cli)
                 && self
                     .native_session(&agent, &info, &login, launch.options.as_ref())
                     .await
@@ -596,8 +596,11 @@ impl Daemon {
                 ..
             } => {
                 if cli.is_empty()
-                    || facade_kernel::session::registered_id(crate::catalog::catalog(), &session)
-                        .as_deref()
+                    || facade_kernel::rules::session::registered_id(
+                        crate::catalog::catalog(),
+                        &session,
+                    )
+                    .as_deref()
                         != Some(session.as_str())
                     || !Path::new(&folder).is_absolute()
                 {
@@ -1184,7 +1187,7 @@ fn session_selector<'a>(
 ) -> Option<(Option<&'a str>, String)> {
     if let Some((cli, id)) = input.rsplit_once(':')
         && !cli.is_empty()
-        && facade_kernel::session::registered_id(crate::catalog::catalog(), id).as_deref()
+        && facade_kernel::rules::session::registered_id(crate::catalog::catalog(), id).as_deref()
             == Some(id)
     {
         return Some((Some(cli), id.to_owned()));
@@ -1199,7 +1202,7 @@ fn session_selector<'a>(
 }
 
 fn unqualified_session_id(input: &str) -> Option<String> {
-    facade_kernel::session::registered_id(crate::catalog::catalog(), input).or_else(|| {
+    facade_kernel::rules::session::registered_id(crate::catalog::catalog(), input).or_else(|| {
         (input.len() == 8 && is_session_id(input)).then(|| {
             if input.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 input.to_ascii_lowercase()

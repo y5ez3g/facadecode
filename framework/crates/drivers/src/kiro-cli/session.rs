@@ -5,8 +5,8 @@ use std::path::Path;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::time::parse_iso_time;
-use facade_kernel::history::{Folder, History, SavedSession, metadata, title};
-use facade_kernel::session::{Session, SessionRule};
+use facade_kernel::rules::history::{Folder, History, SavedSession, metadata, title};
+use facade_kernel::rules::session::{Session, SessionRule};
 
 use super::{Driver, config_dir, metadata_in};
 

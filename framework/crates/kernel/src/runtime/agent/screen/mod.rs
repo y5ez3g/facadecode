@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
 use facade_base::task::blocking_in_place;
-use facade_kernel::reading::Frame;
+use facade_kernel::rules::reading::Frame;
 use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
 use tokio::task::JoinHandle;
 
@@ -362,7 +362,8 @@ impl ScreenLog {
 /// system (TERM-45).
 pub fn narrows_selector(rule: Option<&str>) -> bool {
     facade_base::system::SYSTEM == facade_base::system::System::Windows
-        && crate::catalog::cli(rule).is_some_and(facade_kernel::reading::narrow_selector)
+        && crate::rules::catalog::cli(rule)
+            .is_some_and(facade_kernel::rules::reading::narrow_selector)
 }
 
 /// An agent's screen and log; changes reach disk before they reach the terminal engine.

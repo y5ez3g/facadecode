@@ -6,10 +6,10 @@ use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use facade_kernel::launch;
-use facade_kernel::session::SESSION_FILE;
+use facade_kernel::rules::launch;
+use facade_kernel::rules::session::SESSION_FILE;
 
-use crate::catalog::catalog;
+use crate::rules::catalog::catalog;
 
 pub(super) const LAUNCH_NOTES: &str = "launch-notes.json";
 /// Where versions before 0.1.2 noted an answered trust question: an empty file of its own.
@@ -61,8 +61,8 @@ impl RunFiles {
             let path = session_file(at);
             let reported = session
                 .as_deref()
-                .map(facade_kernel::session::Reported::saved);
-            facade_kernel::session::write_session_file(&path, reported.as_ref())
+                .map(facade_kernel::rules::session::Reported::saved);
+            facade_kernel::rules::session::write_session_file(&path, reported.as_ref())
                 .map_err(|error| anyhow::anyhow!("could not write {}: {error}", path.display()))?;
         }
         for (name, text) in &self.contents {
@@ -145,7 +145,7 @@ pub(super) fn session_file(folder: &Path) -> PathBuf {
 }
 
 pub(super) fn find(runs: &Path, id: &str) -> Option<PathBuf> {
-    facade_kernel::session::run_folder(runs, id)
+    facade_kernel::rules::session::run_folder(runs, id)
 }
 
 const TRUSTED: &str = "Answered the workspace trust prompt because YOLO was on.";

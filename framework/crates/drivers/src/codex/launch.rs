@@ -10,10 +10,12 @@ use std::path::Path;
 use facade_base::files::real_path;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
-use facade_kernel::arguments::{ArgsGrammar, ChoiceValue, without_spans};
-use facade_kernel::config::{folder_named, home, inline_toml, read_toml_config, toml_string};
-use facade_kernel::launch::{Launch, LaunchPlan, Run, toml_folder};
-use facade_kernel::mcp::{
+use facade_kernel::rules::arguments::{ArgsGrammar, ChoiceValue, without_spans};
+use facade_kernel::rules::config::{
+    folder_named, home, inline_toml, read_toml_config, toml_string,
+};
+use facade_kernel::rules::launch::{Launch, LaunchPlan, Run, toml_folder};
+use facade_kernel::rules::mcp::{
     CALL_SECONDS, LEFT_AS_IT_IS, SERVER, ServerEntry, foreign_server, is_server_program,
 };
 use serde_json::json;
@@ -322,12 +324,12 @@ fn git_checkout(dir: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::config::shell_word;
-    use facade_kernel::environment::RunVariables;
-    use facade_kernel::launch::{CommandLine, GivenTools};
-    use facade_kernel::mcp::RUN_CREDENTIAL_ARG;
-    use facade_kernel::project::ProjectEntries;
-    use facade_kernel::session::{encoded_powershell_words, shell_words};
+    use facade_kernel::rules::config::shell_word;
+    use facade_kernel::rules::environment::RunVariables;
+    use facade_kernel::rules::launch::{CommandLine, GivenTools};
+    use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
+    use facade_kernel::rules::project::ProjectEntries;
+    use facade_kernel::rules::session::{encoded_powershell_words, shell_words};
 
     use super::*;
     use crate::test_support::{
@@ -595,7 +597,7 @@ mod tests {
             )
         );
         assert_eq!(
-            facade_kernel::config::inline_toml(&toml::Value::Float(1.0)).unwrap(),
+            facade_kernel::rules::config::inline_toml(&toml::Value::Float(1.0)).unwrap(),
             "1.0",
             "a float stays a float"
         );

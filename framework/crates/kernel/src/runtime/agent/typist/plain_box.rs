@@ -1,8 +1,8 @@
 //! MSG-33. Compares the box at the terminal's cursor across two frames. Even without a stored box,
 //! the typist can tell when the same box reads empty after a draft disappears.
 
-use facade_kernel::input_box::{hint_rows, visible};
-use facade_kernel::reading::Frame;
+use facade_kernel::rules::input_box::{hint_rows, visible};
+use facade_kernel::rules::reading::Frame;
 use facade_screen::VisibleCell;
 
 /// MSG-33. Returns `true` if the box reads empty in `now` but did not in `before`, the frame just

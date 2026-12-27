@@ -7,8 +7,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use facade_kernel::input_box::{CardRead, Shape};
-use facade_kernel::reading::Frame;
+use facade_kernel::rules::input_box::{CardRead, Shape};
+use facade_kernel::rules::reading::Frame;
 use tokio::time::Instant;
 
 use super::person::{SinceEnter, TypedLine};

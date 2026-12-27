@@ -1,7 +1,7 @@
 //! Tracks the input box across frames and reads its contents (MSG-29, MSG-33, MSG-35). The typist
 //! decides what to write and when.
 //!
-//! The state reader in [`reading`](crate::reading) can locate an input box before anyone types.
+//! The state reader in [`reading`](crate::rules::reading) can locate an input box before anyone types.
 //! To deliver a message, the typist must know where the message symbol appeared and whether the
 //! box contains a draft. [`Shape::learn`] records the text to the left of the symbol and the rows
 //! above and below it. [`Shape::find`] matches that text against later frames to locate the same
@@ -16,7 +16,7 @@ use std::ops::Range;
 use facade_screen::VisibleCell;
 use serde::{Deserialize, Serialize};
 
-use crate::reading::{BOTTOM_ROWS, Frame};
+use crate::rules::reading::{BOTTOM_ROWS, Frame};
 
 /// The reader ignores whitespace. Two rows match if twice the length of their longest common
 /// subsequence is at least this percentage of their combined lengths (MSG-33). All CLIs use the

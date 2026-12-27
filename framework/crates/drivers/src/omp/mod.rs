@@ -6,11 +6,11 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::same_variable;
-use facade_kernel::catalog::{Program, Registration};
-use facade_kernel::config::{read_config, read_toml_config};
-use facade_kernel::mcp::{MCP_FILE, SERVER, is_server_program};
-use facade_kernel::project::Project;
-use facade_kernel::reading::Reading;
+use facade_kernel::rules::catalog::{Program, Registration};
+use facade_kernel::rules::config::{read_config, read_toml_config};
+use facade_kernel::rules::mcp::{MCP_FILE, SERVER, is_server_program};
+use facade_kernel::rules::project::Project;
+use facade_kernel::rules::reading::Reading;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -91,7 +91,7 @@ fn starts_relay(server: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::project::guest_reply;
+    use facade_kernel::rules::project::guest_reply;
     use serde_json::json;
 
     use crate::test_support::{built_in, reach, scratch, wait_on, write};

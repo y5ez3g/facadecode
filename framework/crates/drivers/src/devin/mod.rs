@@ -9,11 +9,13 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
-use facade_kernel::catalog::{Env, Profile, Program, Registration};
-use facade_kernel::config::config_home;
-use facade_kernel::project::{Project, ProjectEntries, ProjectEntry, RecoveredProject, shared};
-use facade_kernel::reading::Reading;
-use facade_kernel::session::HookHost;
+use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::config::config_home;
+use facade_kernel::rules::project::{
+    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared,
+};
+use facade_kernel::rules::reading::Reading;
+use facade_kernel::rules::session::HookHost;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 

@@ -230,19 +230,20 @@ framework
 │   └── texts       what a model reads: instructions and tool definitions
 ├── screen     a headless terminal for one agent
 ├── kernel     running a CLI, independent of CLI names: the driver interface, what every CLI shares, the running agents
-│   ├── catalog       built-in CLI registrations, program rules and version checks
-│   ├── config        CLI configuration files, settings and shell quoting
-│   ├── environment   environment variables and inheritance across runs
-│   ├── arguments     argument parsing, model selection and effort settings
-│   ├── entries       the clis table in facade.json and program lookup
-│   ├── launch        the command, environment changes, files and notes for a run
-│   ├── project       configuration entries shared by runs in the same project
-│   ├── mcp           MCP server entries and checks that match relays to runs
-│   ├── session       session reports, hooks, the run's session file and saved session lookup
-│   ├── history       shared readers for CLI session histories and transcripts
-│   ├── reading       screen frames, CLI state and waits
-│   ├── input_box     tracking the input box and its contents across frames
-│   ├── typing        terminal input encoding for keys, pastes and messages
+│   ├── rules         what Facade Framework knows about each CLI
+│   │   ├── catalog       built-in CLI registrations, program rules and version checks
+│   │   ├── config        CLI configuration files, settings and shell quoting
+│   │   ├── environment   environment variables and inheritance across runs
+│   │   ├── arguments     argument parsing, model selection and effort settings
+│   │   ├── entries       the clis table in facade.json and program lookup
+│   │   ├── launch        the command, environment changes, files and notes for a run
+│   │   ├── project       configuration entries shared by runs in the same project
+│   │   ├── mcp           MCP server entries and checks that match relays to runs
+│   │   ├── session       session reports, hooks, the run's session file and saved session lookup
+│   │   ├── history       shared readers for CLI session histories and transcripts
+│   │   ├── reading       screen frames, CLI state and waits
+│   │   ├── input_box     tracking the input box and its contents across frames
+│   │   └── typing        terminal input encoding for keys, pastes and messages
 │   └── runtime       the running agents, and the one interface the daemon uses for them
 │       ├── events        what a run reports, and the receipts for what is to be saved
 │       ├── ledger        what the typist asks and tells the daemon's messages
@@ -311,13 +312,15 @@ Project preparation holds MCP and hook files separately, with the same per-file 
    on one connection. Each daemon part uses its table handle; the daemon layer decides when to publish a committed
    result. Every file and folder in the home has one owner. [Storage](daemon.md#storage-format-and-migrations)
 4. **ARCH-4** **Rust visibility defines the available interface.** A parent declares its children privately.
-   It exposes only the items its siblings need and uses the narrowest visibility that allows access. The base and
-   kernel crates are exceptions. Other crates use their public modules directly. In the base crate, `lib.rs`
-   declares some modules public and re-exports selected modules and other items from private modules. Other crates
-   can refer to either kind of public module as `facade_base::<module>`. In the kernel crate, `lib.rs` declares all
-   its modules public and re-exports nothing. Other crates use each item's module path, as in
-   `facade_kernel::reading::read_wait`. Reviewers check that each use of a crate-visible item follows the parent's
-   approved dependencies.
+   It exposes only the items its siblings need and uses the narrowest visibility that allows access. The base and kernel
+   crates may declare public child modules. In the kernel, the `rules` and `runtime` modules may do so as well. Other
+   crates use these public modules directly. In the base crate, `lib.rs` declares some modules public and re-exports
+   selected modules and other items from private modules. Other crates can refer to either kind of public module as
+   `facade_base::<module>`. In the kernel crate, `lib.rs` and `rules/mod.rs` use `pub mod` to expose the modules other
+   crates need. Neither file re-exports any items. `runtime/mod.rs` exposes only the items the daemon needs. It declares
+   `ledger` as a public module and re-exports selected items from private modules. Other
+   crates use each item's module path, as in `facade_kernel::rules::reading::read_wait`. Reviewers check that each use
+   of a crate-visible item follows the parent's approved dependencies.
 5. **ARCH-5** **Locks.** Only the daemon nests locks, in the order [daemon](daemon.md) gives: its layer's
    first, a part's after. The keeper and the relay take no locks. The keeper has one thread. The relay has one
    steady thread on macOS and Linux and two on Windows, its loop and standard-input reader. A temporary worker
@@ -417,9 +420,9 @@ The daemon's layer calls its islands in a fixed order so state can be recovered 
 | ARCH-1 | WHEN an operation has effects in two sibling islands, THE parent island MUST order them and give each child only a narrow handle, channel sender or closure. | `framework/crates/daemon/src/lib.rs` `Daemon`; `framework/crates/daemon/src/store/mod.rs` `Store::find_start` | none | implemented |
 | ARCH-2 | WHEN a child island reports to its parent, THE child MUST use a return value, a channel its parent gave it, a trait its parent implements or closures its parent gave it. | `framework/crates/kernel/src/runtime/events.rs` `Event`; `framework/crates/kernel/src/runtime/ledger.rs` `Ledger`; `framework/crates/daemon/src/server/mod.rs` `Service` | none | implemented |
 | ARCH-3 | THE store MUST own all SQL, migrations and transactions on one connection, AND every file and folder in the home MUST have one owner island. | `framework/crates/daemon/src/store/mod.rs` `Store::open` | none | implemented |
-| ARCH-4 | WHERE the parent island is neither base nor the kernel, THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` MUST declare its modules public and MUST NOT re-export any items. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. | each crate's `lib.rs` and `mod.rs`; `framework/crates/base/src/lib.rs`; `framework/crates/kernel/src/lib.rs` | none | implemented |
+| ARCH-4 | WHERE the parent island is not one of the four exceptions (the base crate, the kernel crate and the kernel's `rules` and `runtime` modules), THE parent island MUST declare its children privately and expose only the items its siblings need, with the narrowest visibility that allows access. THE base crate's `lib.rs` MUST expose its interface through public modules and re-exports from private modules. THE kernel's `lib.rs` and `rules/mod.rs` MUST use `pub mod` to expose the modules other crates need and MUST NOT re-export any items. THE kernel's `runtime/mod.rs` MUST expose only the items the daemon needs. WHEN another crate refers to a kernel item, THE crate MUST use the item's module path. | each crate's `lib.rs` and `mod.rs`; `framework/crates/base/src/lib.rs`; `framework/crates/kernel/src/lib.rs`; `framework/crates/kernel/src/rules/mod.rs`; `framework/crates/kernel/src/runtime/mod.rs` | none | implemented |
 | ARCH-5 | WHERE locks nest, THE daemon MUST take its layer's lock before a part's; THE keeper and THE relay MUST NOT take locks. | [daemon](daemon.md#invariants); `framework/crates/keeper/src/keeper.rs` `Keeper::turn`; `framework/crates/relay/src/relay.rs` `run` | none | implemented |
-| ARCH-6 | THE platform module of base, the keeper and the relay MUST own OS-specific behavior, AND drivers MUST own CLI-specific behavior, AND the kernel MUST hold what every CLI shares without naming a CLI. | `framework/crates/base/src/platform/`; `framework/crates/drivers/src/lib.rs` `catalog`; `framework/crates/kernel/src/catalog.rs` `Catalog::get`; `framework/crates/facade/src/errors.rs` `repair_command` | `framework/crates/drivers/tests/boundary.rs` `arch_6_shared_code_leaves_cli_choices_to_the_drivers`, `arch_6_the_kernel_and_the_daemon_name_no_cli_and_no_option_of_one`, `arch_6_only_the_kernel_and_the_drivers_read_a_cli_s_json`; `framework/crates/drivers/tests/boundary.rs` `arch_6_the_schema_has_no_field_for_one_cli_alone` | implemented |
+| ARCH-6 | THE platform module of base, the keeper and the relay MUST own OS-specific behavior, AND drivers MUST own CLI-specific behavior, AND the kernel MUST hold what every CLI shares without naming a CLI. | `framework/crates/base/src/platform/`; `framework/crates/drivers/src/lib.rs` `catalog`; `framework/crates/kernel/src/rules/catalog.rs` `Catalog::get`; `framework/crates/facade/src/errors.rs` `repair_command` | `framework/crates/drivers/tests/boundary.rs` `arch_6_shared_code_leaves_cli_choices_to_the_drivers`, `arch_6_the_kernel_and_the_daemon_name_no_cli_and_no_option_of_one`, `arch_6_only_the_kernel_and_the_drivers_read_a_cli_s_json`; `framework/crates/drivers/tests/boundary.rs` `arch_6_the_schema_has_no_field_for_one_cli_alone` | implemented |
 | ARCH-7 | WHEN an island's interface fails where a client will see it, THE island MUST return the protocol's `ErrorBody` with a `Reason`. | `framework/crates/base/src/protocol/api_v1/frame.rs` `ErrorBody` | none | implemented |
 | ARCH-8 | THE daemon MUST identify agents and messages by machine ID and number, never by a process ID or a local path. | `framework/crates/base/src/protocol/address/selector.rs`; `framework/crates/base/src/model/` | none | implemented |
 | ARCH-9 | WHEN an agent starts, THE daemon MUST commit the launch and any first prompt together before it creates the actor, publishes the run and starts prompt delivery. | `framework/crates/daemon/src/operations.rs` `Daemon::start_in` | `framework/tests/tests/prompts.rs` `start_agent_s_prompt_goes_first_without_a_success_notice`; `framework/tests/tests/reliability.rs` `a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart` | implemented |
@@ -446,7 +449,7 @@ The [island table](#islands) lists each crate's responsibilities and dependencie
 | --- | --- | --- |
 | [`facade-base`](base.md) | [`model`, `api_v1` and platform exports](../../../framework/crates/base/src/lib.rs) (`lib.rs`) | [`-p facade-base --test protocol_files`](../../../framework/crates/base/tests/protocol_files.rs) |
 | [`facade-screen`](screen.md) | [`Screen` and `ScreenView`](../../../framework/crates/screen/src/lib.rs) | `-p facade-screen --lib` |
-| [`facade-kernel`](kernel.md) | [`Catalog`, `Cli`, `Registration` and `Driver`](../../../framework/crates/kernel/src/catalog.rs); [`Runtime` and `Agent`](../../../framework/crates/kernel/src/runtime/mod.rs) for the running agents | `-p facade-kernel`, [`-p facade-kernel --lib the_schema`](../../../framework/crates/kernel/src/catalog.rs), [`-p facade-kernel --test runtime`](../../../framework/crates/kernel/tests/runtime.rs) |
+| [`facade-kernel`](kernel.md) | [`Catalog`, `Cli`, `Registration` and `Driver`](../../../framework/crates/kernel/src/rules/catalog.rs); [`Runtime` and `Agent`](../../../framework/crates/kernel/src/runtime/mod.rs) for the running agents | `-p facade-kernel`, [`-p facade-kernel --lib the_schema`](../../../framework/crates/kernel/src/rules/catalog.rs), [`-p facade-kernel --test runtime`](../../../framework/crates/kernel/tests/runtime.rs) |
 | [`facade-drivers`](drivers.md) | [`catalog`](../../../framework/crates/drivers/src/lib.rs), which `facade` installs as the kernel's catalog | [`-p facade-drivers --test reading`](../../../framework/crates/drivers/tests/reading.rs), [`-p facade-drivers --test input_box`](../../../framework/crates/drivers/tests/input_box.rs) |
 | [`facade-keeper`](keeper.md) | [`facade_keeper::serve`](../../../framework/crates/keeper/src/lib.rs) and the independent [Keeper API](../spec/interfaces/keeper-api.md) | [`-p facade-scenarios --test keeper`](../../../framework/tests/tests/keeper.rs) (`keeper_v1_handshake_and_native_terminal_ownership`) |
 | [`facade-relay`](relay.md) | [`facade-mcp`](../../../framework/crates/relay/src/main.rs) and the [relay connection](../spec/interfaces/daemon-api.md) | [`-p facade-scenarios --test mcp_relay`](../../../framework/tests/tests/mcp_relay.rs) |

@@ -24,11 +24,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal, is_uuid};
-use crate::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
-use crate::environment::background_job_variables;
-use crate::history::{Folder, History, SavedSession, uuid};
-use crate::rule_text::Wrong;
+use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal, is_uuid};
+use crate::rules::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
+use crate::rules::environment::background_job_variables;
+use crate::rules::history::{Folder, History, SavedSession, uuid};
+use crate::rules::rule_text::Wrong;
 
 /// What the session file is called inside a run's folder.
 pub const SESSION_FILE: &str = "session";
@@ -1086,10 +1086,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::catalog::tests::{Plain, catalog, plain_launch, profile_json};
-    use crate::catalog::{Program, Registration};
-    use crate::project::Project;
-    use crate::reading::Reading;
+    use crate::rules::catalog::tests::{Plain, catalog, plain_launch, profile_json};
+    use crate::rules::catalog::{Program, Registration};
+    use crate::rules::project::Project;
+    use crate::rules::reading::Reading;
 
     const ID: &str = "86da4482-2bae-4a45-b193-a5664c19826a";
 

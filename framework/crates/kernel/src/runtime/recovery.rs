@@ -23,7 +23,7 @@ use super::{
     EndCause, Events, Installed, Left, RunCredential, RunEnd, RunId, Runtime, StartSlot, Status,
     log, run_links,
 };
-use crate::catalog;
+use crate::rules::catalog;
 
 /// How many agents come back at once: bounds the keeper's requests and the memory that replaying
 /// their screens takes.

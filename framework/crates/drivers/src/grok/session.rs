@@ -10,11 +10,11 @@ use std::time::Duration;
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::env_var;
-use facade_kernel::history::{
+use facade_kernel::rules::history::{
     Folder, History, SavedSession, directory_entries, metadata, read_metadata, read_metadata_bytes,
     title, unix_time, uuid,
 };
-use facade_kernel::session::Session;
+use facade_kernel::rules::session::Session;
 use serde::Deserialize;
 
 use super::Driver;
@@ -346,14 +346,14 @@ mod tests {
         let first = start(Some(&report));
         let id = first.new_session.clone().unwrap();
         assert_eq!(
-            facade_kernel::session::canonical_id(rule("grok"), &id).as_deref(),
+            facade_kernel::rules::session::canonical_id(rule("grok"), &id).as_deref(),
             Some(id.as_str())
         );
         assert_eq!(&id[14..15], "4", "a version 4 UUID: {id}");
         assert!(first.captures);
         assert_eq!(
             first.entries.session,
-            facade_kernel::project::recover(rule("grok"), None, "facade-mcp", HOST)
+            facade_kernel::rules::project::recover(rule("grok"), None, "facade-mcp", HOST)
                 .entries
                 .session
         );
@@ -453,13 +453,13 @@ mod tests {
         let last = start(&["-s", other, "--session-id", &upper]);
         assert_eq!(last.new_session.as_deref(), Some(id));
         let home = facade_base::test_support::TestFolder::new("rules-grokspelling");
-        let file = home.join(facade_kernel::session::SESSION_FILE);
+        let file = home.join(facade_kernel::rules::session::SESSION_FILE);
         let recorded =
-            facade_kernel::session::Reported::saved(named.new_session.as_deref().unwrap());
-        facade_kernel::session::write_session_file(&file, Some(&recorded)).unwrap();
+            facade_kernel::rules::session::Reported::saved(named.new_session.as_deref().unwrap());
+        facade_kernel::rules::session::write_session_file(&file, Some(&recorded)).unwrap();
         assert_eq!(
-            facade_kernel::session::read_session_file(crate::catalog(), &file),
-            facade_kernel::session::SessionFile::Session(id.into())
+            facade_kernel::rules::session::read_session_file(crate::catalog(), &file),
+            facade_kernel::rules::session::SessionFile::Session(id.into())
         );
     }
 

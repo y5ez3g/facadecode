@@ -187,6 +187,6 @@ impl Verified {
 
 fn credential(relay: &Relay) -> Option<&str> {
     relay.hello.args.windows(2).find_map(|pair| {
-        (pair[0] == facade_kernel::mcp::RUN_CREDENTIAL_ARG).then_some(pair[1].as_str())
+        (pair[0] == facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG).then_some(pair[1].as_str())
     })
 }

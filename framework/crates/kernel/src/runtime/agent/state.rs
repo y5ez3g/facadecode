@@ -14,9 +14,9 @@ use facade_base::{
     },
     model::terminal::{display_line, display_name},
 };
-use facade_kernel::catalog::Cli;
-use facade_kernel::input_box::Shape;
-use facade_kernel::reading::{
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::input_box::Shape;
+use facade_kernel::rules::reading::{
     self, BaseState, Frame, FrameReading, ScreenState, StateSource as Source, wait_kind,
 };
 use facade_screen::{ReportedState, Screen, StatusEvent, StatusReport};
@@ -1124,7 +1124,7 @@ mod tests {
     /// Grok Build: its MCP client replaces its first connection as it opens the session,
     /// and its sign-in screen offers to continue signed out, which these tests use.
     fn grok() -> &'static Cli {
-        crate::catalog::cli(Some("grok")).unwrap()
+        crate::rules::catalog::cli(Some("grok")).unwrap()
     }
 
     use super::*;
@@ -1145,7 +1145,7 @@ mod tests {
             ..Kept::default()
         };
         StateTracker::new(
-            cli.map(|name| crate::catalog::cli(Some(name)).unwrap()),
+            cli.map(|name| crate::rules::catalog::cli(Some(name)).unwrap()),
             started,
             kept,
             None,
@@ -1635,7 +1635,7 @@ mod tests {
     /// is a live initializer of the run.
     fn devin_after_replacement(kept: Kept, started: Instant) -> StateTracker {
         let mut devin = StateTracker::new(
-            crate::catalog::cli(Some("devin")),
+            crate::rules::catalog::cli(Some("devin")),
             started,
             kept,
             None,
@@ -1657,7 +1657,7 @@ mod tests {
     fn a_deferred_catalog_listed_before_daemon_replacement_is_available_after_the_reconnect() {
         let started = Instant::now();
         let mut before = StateTracker::new(
-            crate::catalog::cli(Some("devin")),
+            crate::rules::catalog::cli(Some("devin")),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1803,7 +1803,7 @@ mod tests {
     fn a_ready_cli_whose_tools_miss_the_start_bound_logs_why_it_is_in_error() {
         let started = Instant::now();
         let mut a88 = StateTracker::new(
-            crate::catalog::cli(Some("opencode")),
+            crate::rules::catalog::cli(Some("opencode")),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2142,7 +2142,7 @@ mod tests {
         let now = Instant::now();
         let given = |tools| {
             StateTracker::new(
-                crate::catalog::cli(Some("fake")),
+                crate::rules::catalog::cli(Some("fake")),
                 now,
                 Kept::new_run(tools),
                 None,
@@ -2479,7 +2479,7 @@ mod tests {
     fn a_question_on_the_screen_waits_for_the_person_and_holds_the_bounds() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            crate::catalog::cli(Some("fake")),
+            crate::rules::catalog::cli(Some("fake")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2593,7 +2593,7 @@ mod tests {
     fn a_startup_confirmation_restarts_the_bound_after_the_person_answers() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            crate::catalog::cli(Some("qoder")),
+            crate::rules::catalog::cli(Some("qoder")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2631,7 +2631,7 @@ mod tests {
     fn a_screen_permission_does_not_reopen_an_expired_tool_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            crate::catalog::cli(Some("qoder")),
+            crate::rules::catalog::cli(Some("qoder")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2664,7 +2664,7 @@ mod tests {
     fn tools_a_start_could_not_ready_read_connecting_while_the_cli_asks() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            crate::catalog::cli(Some("agy")),
+            crate::rules::catalog::cli(Some("agy")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2696,7 +2696,7 @@ mod tests {
         let now = Instant::now();
         let start = || {
             StateTracker::new(
-                crate::catalog::cli(Some("fake")),
+                crate::rules::catalog::cli(Some("fake")),
                 now,
                 Kept::new_run(ToolsGiven::NotInjected),
                 None,
@@ -2723,7 +2723,7 @@ mod tests {
         );
         unasked.asked();
         let mut kept = StateTracker::new(
-            crate::catalog::cli(Some("fake")),
+            crate::rules::catalog::cli(Some("fake")),
             now,
             unasked.kept(),
             None,

@@ -367,13 +367,13 @@ fn skip_hook_line(error: &clap::Error) -> ! {
             .as_deref()
             .and_then(std::ffi::OsStr::to_str)
             .and_then(|cli| {
-                facade_kernel::catalog::Catalog::installed()
+                facade_kernel::rules::catalog::Catalog::installed()
                     .get(cli)
                     .ok()
                     .flatten()
             })
             .and_then(|cli| {
-                use facade_kernel::session::{RunStart, run_start_reply};
+                use facade_kernel::rules::session::{RunStart, run_start_reply};
                 run_start_reply(cli, &RunStart::default())
             })
     {

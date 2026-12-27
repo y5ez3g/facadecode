@@ -7,9 +7,9 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use facade_base::programs::has_native_executable_header;
-use facade_kernel::catalog::{Profile, Program, Registration};
-use facade_kernel::project::Project;
-use facade_kernel::reading::{
+use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::project::Project;
+use facade_kernel::rules::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
     StateSource,
 };
@@ -163,8 +163,10 @@ impl Driver {
 mod tests {
     use facade_base::model::error::Reason;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::input_box::{Landing, Shape, new_symbol, plain_landing, text_on_other_rows};
-    use facade_kernel::reading::{self, Frame};
+    use facade_kernel::rules::input_box::{
+        Landing, Shape, new_symbol, plain_landing, text_on_other_rows,
+    };
+    use facade_kernel::rules::reading::{self, Frame};
     use facade_screen::Screen;
     use serde_json::json;
 
@@ -485,7 +487,7 @@ mod tests {
         use std::collections::BTreeMap;
         use std::os::unix::fs::PermissionsExt;
 
-        use facade_kernel::entries::select;
+        use facade_kernel::rules::entries::select;
 
         use crate::test_support::entries;
 

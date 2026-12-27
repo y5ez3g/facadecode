@@ -25,9 +25,9 @@ use facade_base::{
     model::agent::{ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind},
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputState},
 };
-use facade_kernel::catalog::Cli;
-use facade_kernel::reading;
-use facade_kernel::typing;
+use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::reading;
+use facade_kernel::rules::typing;
 use facade_screen::{CursorRowWrites, InputEvent, ParsedOutput, StatusEvent, TerminalColors};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -139,7 +139,7 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         ..
     } = start;
     // The agent reads its CLI by what this build has under the rule's name.
-    let cli = crate::catalog::cli(rule.as_deref());
+    let cli = crate::rules::catalog::cli(rule.as_deref());
     if let ScreenStart::Recovered { log: Some(log), .. } = &screen {
         links.shared.record.lock().unwrap().status.title = log.recovered_title.clone();
     }
@@ -3402,7 +3402,7 @@ mod tests {
 
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, TextWritten};
     use facade_base::terminal::{PtyMaster, TestCli, test_terminal};
-    use facade_kernel::input_box::{Shape, new_symbol};
+    use facade_kernel::rules::input_box::{Shape, new_symbol};
     use facade_screen::Screen;
 
     use super::*;

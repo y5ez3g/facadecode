@@ -1,6 +1,6 @@
 //! `facade hook …`: what a CLI's hooks run. A hook reads its input from standard input, at most
 //! 1 MiB and for at most one second, prints its output in the format of the CLI it names, as
-//! `facade_kernel::session` gives it, and never stands in the CLI's way: it exits 0 whatever happens.
+//! `facade_kernel::rules::session` gives it, and never stands in the CLI's way: it exits 0 whatever happens.
 //!
 //! Hooks of a run Facade Framework started:
 //!
@@ -37,10 +37,10 @@ use std::time::Duration;
 
 use facade_base::process::ProcessIdentity;
 use facade_base::{files::same_path, log, paths, process};
-use facade_kernel::catalog::{Catalog, Cli};
-use facade_kernel::environment::{self, RUN_FOLDER};
-use facade_kernel::launch::INSTRUCTIONS_FILE;
-use facade_kernel::session::{self, HookRules, Reported, RunStart, SessionChange};
+use facade_kernel::rules::catalog::{Catalog, Cli};
+use facade_kernel::rules::environment::{self, RUN_FOLDER};
+use facade_kernel::rules::launch::INSTRUCTIONS_FILE;
+use facade_kernel::rules::session::{self, HookRules, Reported, RunStart, SessionChange};
 use serde_json::Value;
 
 /// The most hook input read.

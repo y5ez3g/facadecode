@@ -693,8 +693,9 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         );
     }
     let args: Vec<String> = serde_json::from_slice(&std::fs::read(args_file).unwrap()).unwrap();
-    let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), &agent.id)
-        .expect("the fake CLI has one run directory");
+    let run =
+        facade_kernel::rules::session::run_folder(&home.path.join("framework/runs"), &agent.id)
+            .expect("the fake CLI has one run directory");
     let config_file = run.join("mcp.json");
     assert!(
         args.windows(2)
