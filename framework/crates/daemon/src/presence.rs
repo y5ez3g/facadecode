@@ -1,6 +1,6 @@
 //! Restores and retires Guests, validates an editor's terminal colors and maps a launch's.
 
-use facade_base::launch::LaunchColors;
+use facade_base::api_v1::daemon as wire;
 use facade_base::model::error::ErrorBody;
 use facade_base::{
     model::agent::{AgentsUpdate, ManagedAgent},
@@ -82,8 +82,8 @@ impl Daemon {
 }
 
 /// Launch colors in the form the screen uses for its query replies.
-pub(crate) fn launch_colors(colors: LaunchColors) -> facade_screen::TerminalColors {
-    let LaunchColors {
+pub(crate) fn launch_colors(colors: TerminalColors) -> facade_screen::TerminalColors {
+    let TerminalColors {
         foreground,
         background,
         cursor,
@@ -98,14 +98,14 @@ pub(crate) fn launch_colors(colors: LaunchColors) -> facade_screen::TerminalColo
 }
 
 /// The screen's current terminal colors as launch colors for a child agent.
-pub(crate) fn launch_color_sample(colors: facade_screen::TerminalColors) -> LaunchColors {
+pub(crate) fn launch_color_sample(colors: facade_screen::TerminalColors) -> TerminalColors {
     let facade_screen::TerminalColors {
         foreground,
         background,
         cursor,
         ansi,
     } = colors;
-    LaunchColors {
+    TerminalColors {
         foreground,
         background,
         cursor,
@@ -116,7 +116,7 @@ pub(crate) fn launch_color_sample(colors: facade_screen::TerminalColors) -> Laun
 /// `colors` as the screen replies with them; a color that is not `#` and six hexadecimal digits
 /// is refused.
 pub(crate) fn terminal_colors(
-    colors: &TerminalColors,
+    colors: &wire::TerminalColors,
 ) -> Result<facade_screen::TerminalColors, ErrorBody> {
     let color = |name: &str, text: &Option<String>| -> Result<Option<[u8; 3]>, ErrorBody> {
         let Some(text) = text else {

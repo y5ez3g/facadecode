@@ -23,13 +23,10 @@ use facade_base::address as addresses;
 use facade_base::api_v1::daemon as wire;
 use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentState};
+use facade_base::model::error::{ErrorBody, Reason, SendFailure};
 use facade_base::model::message::{
     COMMAND_LINE_LABEL, DeliveredVia, Delivery, DeliveryFailure, DeliveryStatus, FACADE,
     FACADE_LABEL, Message, SendOutcome, Sender, TextWritten,
-};
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{ErrorBody, Reason, SendFailure},
 };
 use facade_base::{
     model::agent::AgentRef, model::machine::ExecutionOutcome, model::message::MessageRef,
@@ -39,6 +36,7 @@ use tokio::time::Instant;
 
 use crate::agents::AgentHandle;
 use crate::api;
+use crate::api::decode_value;
 use crate::command_replies::{Answer, CommandWait};
 use crate::lifecycle::{RelayLink, Work};
 use crate::messages::{
@@ -658,7 +656,7 @@ impl Daemon {
             };
             let mut result: wire::SendResult = tokio::select! {
                 biased;
-                result = delivering => decode_arguments(result?)?,
+                result = delivering => decode_value(result?)?,
                 () = cancel.requested() => return Err(send_unconfirmed()),
             };
             let candidate = result.expected_reply_to.take().filter(|_| {
@@ -846,7 +844,7 @@ impl Daemon {
                 () = cancel.requested() => Err(send_unconfirmed()),
             };
             self.result_waits.release(&owed_reply);
-            decode_arguments::<facade_base::api_v1::EmptyResult>(response?)?;
+            decode_value::<facade_base::api_v1::EmptyResult>(response?)?;
         }
         let now = facade_base::time::iso_now();
         let message = Message {

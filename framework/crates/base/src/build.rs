@@ -85,7 +85,7 @@ pub fn takes_over(newer: &str, running: &str) -> bool {
 /// Whether `build` is a development build, which has no source commit time, and newer than the
 /// release `installed`. It cannot replace the release (LIFE-43), so it runs only in a home of its
 /// own.
-pub fn needs_own_home(build: &str, installed: &str) -> bool {
+pub(crate) fn needs_own_home(build: &str, installed: &str) -> bool {
     compare(build, installed) == Some(Ordering::Greater)
         && commit_time(build).is_none()
         && commit_time(installed).is_some()

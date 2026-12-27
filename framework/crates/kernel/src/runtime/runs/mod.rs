@@ -91,7 +91,7 @@ pub(crate) enum RunEvent {
 /// A run ready for the keeper.
 pub(crate) struct PreparedRun {
     /// The keeper's command line, including arguments private to this run.
-    launch: LaunchCommand<String>,
+    launch: LaunchCommand,
     /// The running platform's display command with injected credentials removed.
     pub(crate) launch_command: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
@@ -637,7 +637,9 @@ mod tests {
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();
-        let held = Arc::new(HeldPrograms::open(&source.join("facade"), "test").unwrap());
+        let held = Arc::new(
+            facade_base::test_support::hold_programs(&source.join("facade"), "test").unwrap(),
+        );
         Runs::new(home, held).0
     }
 

@@ -92,7 +92,7 @@ pub(crate) fn accept_creator_stop(
 /// The resolved start the keeper executes.
 pub(crate) struct KeeperStartArgs {
     pub(crate) agent: String,
-    pub(crate) launch: LaunchCommand<String>,
+    pub(crate) launch: LaunchCommand,
     pub(crate) env: BTreeMap<String, String>,
     pub(crate) cols: u16,
     pub(crate) rows: u16,

@@ -127,7 +127,10 @@ pub(super) fn try_lock_unowned(folder: &Path, service: Service) -> anyhow::Resul
 }
 
 /// The identity in `service`'s lock file; None where the file is missing, empty or incomplete.
-pub fn lock_record(framework: &Path, service: Service) -> io::Result<Option<ProcessIdentity>> {
+pub(crate) fn lock_record(
+    framework: &Path,
+    service: Service,
+) -> io::Result<Option<ProcessIdentity>> {
     let mut file = match File::open(framework.join(service.lock_name())) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         opened => opened?,
@@ -138,7 +141,7 @@ pub fn lock_record(framework: &Path, service: Service) -> io::Result<Option<Proc
 }
 
 /// Points this process's standard error at `file`, appended to and made where it is missing.
-pub fn redirect_stderr(file: &Path) -> io::Result<()> {
+pub(crate) fn redirect_stderr(file: &Path) -> io::Result<()> {
     static REBOUND_STDERR: Mutex<Option<OwnedHandle>> = Mutex::new(None);
 
     let log = OpenOptions::new().append(true).create(true).open(file)?;
@@ -168,7 +171,7 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
 /// detached, without a window, out of its starter's job where that job lets it leave, its output
 /// appended to its log in that home, with a startup channel, inheriting those two handles alone. Its
 /// `FACADE_HOME` is `home` as written, which its sockets are named after.
-pub fn launch(
+pub(crate) fn launch(
     service: Service,
     home: &Path,
     program: &Path,
@@ -177,7 +180,7 @@ pub fn launch(
     launch_with_startup(service, home, program, words, None, None)
 }
 
-pub fn launch_with_startup(
+pub(crate) fn launch_with_startup(
     service: Service,
     home: &Path,
     program: &Path,

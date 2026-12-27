@@ -38,8 +38,8 @@ use facade_base::address::{default_machine_name, format_agent_address, full_mach
 use facade_base::api_v1::NoArgs;
 use facade_base::api_v1::daemon::{AgentRef, AgentTarget, MachineList, Scope, StopSelection};
 use facade_base::api_v1::daemon_client::DaemonClient;
-use facade_base::launch::LaunchColors;
 use facade_base::model::terminal::DEFAULT_TERMINAL_SIZE;
+use facade_base::model::terminal::TerminalColors;
 use facade_base::process::{EndReason, ProcessExit};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -419,7 +419,7 @@ fn local_machine_name() -> String {
 /// The person's terminal at a launch.
 struct LaunchConsole {
     size: (u16, u16),
-    colors: LaunchColors,
+    colors: TerminalColors,
     unattended: bool,
     /// The console a launch in the foreground keeps for its view.
     view: Option<attach::Probe>,
@@ -429,7 +429,7 @@ impl LaunchConsole {
     fn without_terminal(unattended: bool) -> Self {
         Self {
             size: DEFAULT_TERMINAL_SIZE,
-            colors: LaunchColors::default(),
+            colors: TerminalColors::default(),
             unattended,
             view: None,
         }

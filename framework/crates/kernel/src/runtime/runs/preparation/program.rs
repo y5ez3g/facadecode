@@ -125,10 +125,7 @@ impl Resolved {
     }
 
     /// Its program, started with `args`.
-    pub(super) fn started_with(
-        &self,
-        args: impl IntoIterator<Item = String>,
-    ) -> LaunchCommand<String> {
+    pub(super) fn started_with(&self, args: impl IntoIterator<Item = String>) -> LaunchCommand {
         let command = self.command.iter().cloned().chain(args).collect();
         LaunchCommand::from_words(command, self.folder.clone())
     }

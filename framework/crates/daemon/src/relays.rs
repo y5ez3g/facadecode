@@ -567,7 +567,7 @@ impl Daemon {
                                 ),
                             )
                             .await?;
-                        facade_base::jsonrpc::decode_arguments::<CliListResult>(value)
+                        api::decode_value::<CliListResult>(value)
                     }
                 };
                 let result = match tokio::time::timeout_at(deadline, lookup).await {

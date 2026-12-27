@@ -290,7 +290,7 @@ pub trait Launch {
     /// `scoped_effort` is the plan's ([`LaunchPlan::scoped_effort`]).
     fn check(
         &self,
-        _command: &LaunchCommand<String>,
+        _command: &LaunchCommand,
         _env: &Env,
         _scoped_effort: bool,
         _origin: LaunchOrigin,
@@ -680,7 +680,7 @@ pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, 
 /// argument to the program as it is.
 pub fn check(
     cli: &Cli,
-    command: &LaunchCommand<String>,
+    command: &LaunchCommand,
     env: &Env,
     scoped_effort: bool,
     origin: LaunchOrigin,
@@ -816,24 +816,8 @@ fn picked_session(profile: &Profile, words: &[String]) -> Option<(String, Vec<St
     } else if chooses_session(profile, words) {
         return None;
     }
-    let id = random_uuid();
+    let id = facade_base::system::random_uuid();
     Some((id.clone(), session::with_id(new, &id)))
-}
-
-/// A random UUID, version 4, in lowercase.
-fn random_uuid() -> String {
-    let high = facade_base::system::random_u64();
-    let low = facade_base::system::random_u64();
-    let high = (high & !0xf000) | 0x4000;
-    let low = (low & !(0b11 << 62)) | (0b10 << 62);
-    format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        high >> 32,
-        (high >> 16) & 0xffff,
-        high & 0xffff,
-        low >> 48,
-        low & 0xffff_ffff_ffff
-    )
 }
 
 /// Whether the run's own server gives it `tools` and holds its credential.

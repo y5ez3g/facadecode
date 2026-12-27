@@ -20,8 +20,6 @@ pub const MAX_MESSAGE_LINES: usize = 540;
 /// The default and largest number of messages in a page of the `messages` topic.
 pub const DEFAULT_MESSAGES: u16 = 100;
 pub const MAX_MESSAGES: u16 = 200;
-/// The most message IDs one `messages` watch selects.
-pub const MAX_MESSAGE_IDS: usize = 100;
 
 /// Refuses text a message cannot carry, saying why: blank text, more than [`MAX_MESSAGE_CHARS`]
 /// characters or [`MAX_MESSAGE_LINES`] lines, a control character other than tab and line breaks,
@@ -102,7 +100,7 @@ pub struct WindowDelivery {
 
 impl WindowDelivery {
     /// Encodes the SQLite and MCP grouping.
-    pub fn from_outcomes(outcomes: impl IntoIterator<Item = WindowDeliveryOutcome>) -> Self {
+    pub(crate) fn from_outcomes(outcomes: impl IntoIterator<Item = WindowDeliveryOutcome>) -> Self {
         let mut delivery = Self {
             delivered: Vec::new(),
             not_delivered: Vec::new(),
@@ -517,7 +515,7 @@ impl Delivery {
 
     /// Why the message to `to` was not delivered, in words:
     /// `the delivery deadline passed before #a2 received the message`.
-    pub fn failure_reason(&self, to: &str) -> String {
+    pub(crate) fn failure_reason(&self, to: &str) -> String {
         match self.reason.unwrap_or(DeliveryFailure::Unknown) {
             DeliveryFailure::Ended => format!("{to} ended before the message was delivered"),
             DeliveryFailure::InputDraft => format!(
@@ -684,28 +682,6 @@ pub enum DeliveredVia {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-/// Arguments for the `messages` topic: which messages of the inbox to read. Without `ids` or `all`,
-/// the messages not yet delivered.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
-pub struct MessagesWatchArgs {
-    /// These messages, by ID (`m4` or `#m4`): 1 to 100. Excludes `all` and `cursor`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ids: Option<Vec<String>>,
-    /// Every message in the inbox, delivered or not: messages are kept 30 days.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub all: bool,
-    /// Continues the previous page of the same selection from its `next_cursor`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
-    /// The most messages in a page, 1 to 200. Defaults to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<u16>,
-    /// The newest messages of the selection, this many, 1 to 200, in one page. Excludes `ids`,
-    /// `cursor` and `limit`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last: Option<u16>,
 }
 
 /// The inbox at the start of a `messages` watch.

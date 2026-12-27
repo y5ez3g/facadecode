@@ -9,23 +9,21 @@ use facade_base::api_v1::{
     self, NoArgs, Operation, Size,
     daemon::{self as wire, Caller},
 };
-use facade_base::launch::LaunchColors;
 use facade_base::model::agent::{HowEnded, ManagedAgent, is_session_id};
+use facade_base::model::error::{ErrorBody, Reason};
+use facade_base::model::terminal::TerminalColors;
 use facade_base::model::{
     agent::SessionMatch,
     machine::{MachineQueryResult, MachineState},
 };
 use facade_base::process::ProcessState;
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{ErrorBody, Reason},
-};
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use facade_kernel::entries;
 use facade_kernel::history::SavedSession;
 use facade_kernel::launch::LaunchOrigin;
 use facade_kernel::session;
 
+use crate::api::decode_value;
 use crate::catalog::{self, catalog};
 use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
@@ -66,7 +64,7 @@ struct ResumeRequest {
     target: ResumeSelector,
     machine_id: Option<String>,
     env: BTreeMap<String, String>,
-    colors: Option<LaunchColors>,
+    colors: Option<TerminalColors>,
     unattended: bool,
     cols: u16,
     rows: u16,
@@ -146,7 +144,7 @@ impl ResumeCandidate {
 }
 
 fn received_candidates(value: serde_json::Value) -> Result<Vec<ResumeCandidate>, ErrorBody> {
-    decode_arguments::<Vec<wire::ResumeCandidate>>(value)?
+    decode_value::<Vec<wire::ResumeCandidate>>(value)?
         .into_iter()
         .map(ResumeCandidate::received)
         .collect()
@@ -207,7 +205,7 @@ impl Daemon {
                     .collect();
                 (items, machines)
             } else {
-                let reply: ResumeListReply = decode_arguments(
+                let reply: ResumeListReply = decode_value(
                     self.network_call::<wire::AgentResumeList>(
                         id,
                         caller,
@@ -969,7 +967,7 @@ impl Daemon {
                 folder: folder.clone(),
             });
         }
-        let reply: ResumeListReply = decode_arguments(
+        let reply: ResumeListReply = decode_value(
             self.network_call::<wire::AgentResumeList>(
                 id,
                 caller,
@@ -1074,7 +1072,7 @@ impl Daemon {
             }
             result = forwarding => result?,
         };
-        let mut result: wire::ResumeResult = decode_arguments(reply)?;
+        let mut result: wire::ResumeResult = decode_value(reply)?;
         if result.agent.reference.machine_id != id
             || expected_agent.is_some_and(|agent_id| result.agent.reference.agent_id != agent_id)
         {

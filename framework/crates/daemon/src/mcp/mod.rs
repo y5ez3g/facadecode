@@ -25,10 +25,10 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::task::Poll;
 use std::time::Instant;
 
+use crate::api::decode_value;
 use crate::delivery::SendOrder;
 use crate::lifecycle::RelayLink;
 use crate::server::Outbox;
-use facade_base::jsonrpc::decode_arguments;
 use facade_base::model::error::{ErrorBody, Reason};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -76,7 +76,7 @@ pub(crate) struct RelayHelloParams {
 impl RelayHelloParams {
     /// The hello in `params`, where it is of the relay contract this daemon speaks.
     pub(crate) fn decode(params: Value) -> Result<RelayHelloParams, ErrorBody> {
-        let hello: RelayHelloParams = decode_arguments(params)?;
+        let hello: RelayHelloParams = decode_value(params)?;
         if hello.relay != RELAY_CONTRACT {
             let message = format!(
                 "Facade Framework requires relay contract {RELAY_CONTRACT}, but received {}; restart the CLI",

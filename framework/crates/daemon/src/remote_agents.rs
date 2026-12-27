@@ -11,12 +11,13 @@ use facade_base::api_v1::{
         self as wire, AgentInfo, AgentMachineState, AgentSyncState, AgentsChange, AgentsSnapshot,
     },
 };
+use facade_base::model::error::Reason;
 use facade_base::model::machine::{MachineResponseState, MachineStateRow};
-use facade_base::{jsonrpc::decode_arguments, model::error::Reason};
 use tokio::task::AbortHandle;
 
 use crate::Daemon;
 use crate::api;
+use crate::api::decode_value;
 use crate::machine_service::{identities, machine_address_part};
 use crate::network::RequestFailure;
 use crate::service::value_of;
@@ -245,7 +246,7 @@ impl Daemon {
             .await?;
         facade_base::perf_mark!("c6.agents.snapshot", machine_id);
         let received_at = subscription.received_at;
-        let snapshot: AgentsSnapshot = decode_arguments(std::mem::take(&mut subscription.snapshot))
+        let snapshot: AgentsSnapshot = decode_value(std::mem::take(&mut subscription.snapshot))
             .map_err(|error| {
                 RequestFailure::Failed(api::project_error(error), Some(received_at))
             })?;
@@ -278,7 +279,7 @@ impl Daemon {
         while let Some(change) = subscription.next_with_receipt().await {
             let change = change?;
             let received_at = change.received_at;
-            let mut change: AgentsChange = decode_arguments(change.value).map_err(|error| {
+            let mut change: AgentsChange = decode_value(change.value).map_err(|error| {
                 RequestFailure::Failed(api::project_error(error), Some(received_at))
             })?;
             let mut view = self.remote_agents.lock().unwrap();

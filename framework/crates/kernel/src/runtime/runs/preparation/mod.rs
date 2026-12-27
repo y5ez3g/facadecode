@@ -400,7 +400,7 @@ impl Preparation {
 
 /// The command of `launch` as people see it, its program found in `env`.
 pub(super) fn shown_command(
-    launch: &LaunchCommand<String>,
+    launch: &LaunchCommand,
     env: &BTreeMap<String, String>,
     credential: Option<&str>,
 ) -> Option<String> {
@@ -449,7 +449,7 @@ mod tests {
             std::fs::write(build.join(program), "program").unwrap();
         }
         let facade = build.join(facade_base::test_support::PROGRAMS[0]);
-        let held = HeldPrograms::open(&facade, "test").unwrap();
+        let held = facade_base::test_support::hold_programs(&facade, "test").unwrap();
         Preparation::new(home.to_path_buf(), Arc::new(held))
     }
 

@@ -138,6 +138,12 @@ pub fn install_program(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
     crate::platform::programs::install(program, build)
 }
 
+/// Keeps `program` (the installed `facade` for `build`) open along with the `facade-mcp` beside it,
+/// if available.
+pub fn hold_programs(program: &Path, build: &str) -> io::Result<crate::install::HeldPrograms> {
+    crate::install::HeldPrograms::open(program, build)
+}
+
 /// On Unix, checks that `path` grants no permissions to the group or others. On Windows, returns
 /// `true` if the metadata for `path` can be read.
 pub fn is_private(path: &Path) -> io::Result<bool> {

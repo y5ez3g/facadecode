@@ -894,12 +894,10 @@ impl KeeperLink {
             );
         }
         let home = self.home.clone();
-        let candidate = tokio::task::spawn_blocking(move || {
-            let program = facade_base::service::keeper_program(&home)?;
-            service::launch(Service::Keeper, &home, &program, &[])
-        })
-        .await?
-        .context("could not start a keeper")?;
+        let candidate =
+            tokio::task::spawn_blocking(move || service::start_keeper_for_daemon(&home))
+                .await?
+                .context("could not start a keeper")?;
         let pid = candidate.pid();
         facade_base::log::write("daemon", "info", &format!("started keeper {pid}"));
         let (report, process) = tokio::task::spawn_blocking(move || {

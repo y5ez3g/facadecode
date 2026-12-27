@@ -158,7 +158,7 @@ pub fn daemon_socket_for(home: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// The endpoint used by the daemon from before the Core-to-Framework rename.
-pub fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
+pub(crate) fn legacy_daemon_socket_for(home: &Path) -> PathBuf {
     let key = home_key(home);
     #[cfg(unix)]
     return PathBuf::from(format!("/tmp/facade-core-{}/daemon-{key}.sock", uid()));
@@ -204,7 +204,7 @@ fn uid() -> u32 {
 /// The folder is what keeps other users' processes from the daemon's socket: the daemon checks no
 /// peer's user itself (DAPI-3, SEC-14).
 #[cfg(unix)]
-pub fn socket_dir() -> anyhow::Result<PathBuf> {
+pub(crate) fn socket_dir() -> anyhow::Result<PathBuf> {
     user_socket_dir(Path::new("/tmp"), uid())
 }
 

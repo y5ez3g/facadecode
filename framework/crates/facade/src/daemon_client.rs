@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use facade_base::api_v1::daemon::{
     self, AgentLabel, DaemonUpgrade, DaemonUpgradeArgs, DaemonUpgradeResult,
 };
@@ -1066,7 +1066,7 @@ fn services_running(framework: &Path) -> std::io::Result<bool> {
 
 /// Selects a sleeping home's programs or waits for an admitted live takeover.
 pub(super) fn takeover() -> anyhow::Result<i32> {
-    if install::select_running_if_idle()?.is_none()
+    if !install::select_if_idle()?
         && let Err(failure) = connect_with_takeover(Purpose::Install, &|| false, &mut |_| true)
     {
         let error = anyhow::Error::from(failure);
@@ -1086,7 +1086,11 @@ pub(super) fn takeover() -> anyhow::Result<i32> {
 }
 
 pub(super) fn install_only() -> anyhow::Result<i32> {
-    install::select_running()?;
+    ensure!(
+        install::select_if_idle()?,
+        "Services for {} are still running.\n  Tip: Run 'facade daemon --takeover' with the version you want to install, or stop the services before installing.",
+        install::launcher("facade")?.display()
+    );
     repair_legacy_launchers()?;
     Ok(0)
 }

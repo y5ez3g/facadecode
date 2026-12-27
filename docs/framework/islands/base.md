@@ -154,7 +154,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 **The Shell and the daemon**
 
-- `launch::LaunchColors` holds the reported foreground, background, cursor and ANSI colors 0–15 as
+- `model::terminal::TerminalColors` holds the reported foreground, background, cursor and ANSI colors 0–15 as
   optional 8-bit sRGB triples. `carry_terminal_colors` writes a nonempty sample into a private launch
   context in the existing v1 `env` field. `take_terminal_colors` removes the reserved entry before
   decoding it and returns only a valid, nonempty sample. The daemon also uses `launch::LAUNCH_CONTEXT`
@@ -190,8 +190,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 - `service::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
   home. `service::start_daemon(framework, attempt)` starts the selected daemon build and records
-  each attempted image path in the supplied startup attempt. `service::keeper_program(home)` gives
-  the program that the daemon of `home` starts a keeper from.
+  each attempted image path in the supplied startup attempt.
+  `service::start_keeper_for_daemon(home)` starts a keeper for the daemon already running in
+  `home`.
 - A pre-split daemon can only rank the build names it already understands. To use its
   normal takeover and drain, Shell offers the Framework pair under a name ranked after that
   daemon's build. The replacement publishes its actual marked build after starting with the
@@ -202,9 +203,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Windows, the keeper uses `service::clean_end_left_newer_build(framework)` to check for a
   published build newer than the one in the note. The check leaves the note available for recovery.
 - `service`: `create_private_home`, `lock_home(framework, Service)`, `live_holder`,
-  `launch(service, home, program, words) -> Candidate`, whose service gets `home` as its
-  `FACADE_HOME` and its log there, and `Candidate::into_process() ->
-  ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
+  `Candidate`, a service just started, which gets `home` as its `FACADE_HOME` and its log there,
+  `Candidate::into_process() -> ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
   `authenticate_client(socket, framework, service)`, `authenticate_server(socket, framework, service)`
   and `termination_requested()`.
 - `task::blocking_in_place` runs blocking work inside a task.
@@ -306,8 +306,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   A stable reason and optional object details carry information for callers, such as the settings
   entry behind a refusal or an endpoint's supported API versions.
 - `api_v1::{Operation, Topic, EmptyResult, NoArgs}`.
-- `install`: `install_running`, `point_launchers_at(build, running)`, `launcher`, `HeldPrograms`
-  (`facade_mcp`, `facade_launcher`) and `CONPTY_FOLDER`.
+- `install`: `install_this_build() -> HeldPrograms` (`facade_mcp`, `facade_launcher`),
+  `point_launchers_at(build, running)`, `launcher` and, on Windows, `conpty_folder`.
 - `programs`, the lookup of a command's program:
   `program_of(command, env, cwd)`, `on_path(program, path, folder)`, `runnable(file)`,
   `direct_command(program, env, cwd)`, `program_name(path)`; `command(program)`, which opens no
@@ -329,7 +329,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   the given deadline. `reconnect_until` uses the same path and the saved Terminal socket.
   `call_until` uses the caller's absolute deadline for request writes and response reads on the
   negotiated connection. Shell captures its launch environment.
-- `install::{selected_build, launcher}` and `service::start_keeper` manage the installed services.
+- `install::{select_if_idle, selected_build, launcher}` and `service::start_keeper` manage the
+  installed services.
   `service::{create_private_home, live_holder}` prepares the home and
   observes services. `service::alternate_daemon_socket` gives Shell the endpoint and lock identity of
   a running daemon that uses a different path to the same home, for example through a symbolic link

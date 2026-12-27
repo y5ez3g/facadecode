@@ -630,7 +630,6 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use facade_base::api_v1::daemon::ConnectedMachine;
-    use facade_base::install::HeldPrograms;
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, FACADE, Message};
     use facade_base::terminal::{TestCli, test_terminal};
     use facade_base::test_support::TestFolder;
@@ -662,7 +661,7 @@ pub(crate) mod tests {
         };
         let program = folder.join("facade-fixture");
         std::fs::write(&program, []).unwrap();
-        let held = Arc::new(HeldPrograms::open(&program, "fixture").unwrap());
+        let held = Arc::new(facade_base::test_support::hold_programs(&program, "fixture").unwrap());
         let framework = folder.join("framework");
         std::fs::create_dir_all(&framework).unwrap();
         let (daemon, recovery) = Daemon::new(

@@ -4,7 +4,7 @@
 
 /// Nanoseconds on this machine's monotonic clock.
 #[cfg(unix)]
-pub fn now_ns() -> u64 {
+pub(crate) fn now_ns() -> u64 {
     #[cfg(target_os = "macos")]
     const CLOCK: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
     #[cfg(not(target_os = "macos"))]
@@ -20,7 +20,7 @@ pub fn now_ns() -> u64 {
 
 /// Nanoseconds on this machine's monotonic clock.
 #[cfg(windows)]
-pub fn now_ns() -> u64 {
+pub(crate) fn now_ns() -> u64 {
     use windows_sys::Win32::System::Performance::{
         QueryPerformanceCounter, QueryPerformanceFrequency,
     };

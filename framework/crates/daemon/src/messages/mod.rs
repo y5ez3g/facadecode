@@ -664,12 +664,13 @@ pub(crate) mod tests {
         agent::ManagedAgent,
         message::{
             DeliveredVia, Delivery, DeliveryFailure, DeliverySeen, DeliveryStatus, MAX_MESSAGES,
-            Message, MessagesSnapshot, MessagesWatchArgs, TextWritten,
+            Message, MessagesSnapshot, TextWritten,
         },
     };
     use tokio::sync::watch;
     use tokio::time::Instant;
 
+    use super::inbox::MessagesWatchArgs;
     use super::*;
     use crate::store::{AgentRecord, Store};
     use crate::{DELIVERY_TIME, delivery_ceiling, delivery_limit};

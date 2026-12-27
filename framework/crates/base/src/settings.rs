@@ -167,7 +167,7 @@ pub fn create_missing(file: &Path) {
 
 /// The settings `file` holds now, or every problem that keeps them from being read, as one text:
 /// every default where it does not exist.
-pub fn read_file(file: &Path) -> Result<Settings, String> {
+pub(crate) fn read_file(file: &Path) -> Result<Settings, String> {
     let shown = shown(file);
     let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,

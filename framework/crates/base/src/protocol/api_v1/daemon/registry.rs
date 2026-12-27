@@ -81,7 +81,7 @@ macro_rules! operations {
             $( visitor.operation::<$marker>(EntryAccess { local: $local, forwarded: $forwarded }); )*
         }
 
-        pub fn operation_access(name: &str) -> Option<EntryAccess> {
+        pub(crate) fn operation_access(name: &str) -> Option<EntryAccess> {
             match name {
                 $( $marker::NAME => Some(EntryAccess { local: $local, forwarded: $forwarded }), )*
                 _ => None,
@@ -182,7 +182,7 @@ macro_rules! topics {
             $( visitor.topic::<$marker>(EntryAccess { local: $local, forwarded: $forwarded }); )*
         }
 
-        pub fn topic_access(name: &str) -> Option<EntryAccess> {
+        pub(crate) fn topic_access(name: &str) -> Option<EntryAccess> {
             match name {
                 $( $marker::NAME => Some(EntryAccess { local: $local, forwarded: $forwarded }), )*
                 _ => None,

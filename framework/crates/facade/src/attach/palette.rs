@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use facade_base::console::{ConsoleRead, ConsoleReader};
-use facade_base::launch::LaunchColors;
+use facade_base::model::terminal::TerminalColors;
 
 use super::{ConsoleLease, escapes};
 
@@ -32,7 +32,7 @@ const MAX_VALUE_LEN: usize = 64;
 
 #[derive(Default)]
 pub(crate) struct Probe {
-    pub(crate) colors: LaunchColors,
+    pub(crate) colors: TerminalColors,
     lease: Option<ConsoleLease>,
     reader: Option<ConsoleReader>,
     keys: Vec<u8>,
@@ -93,7 +93,7 @@ impl Probe {
 
     /// Reads the colors for a launch that leaves the console to the shell. What the person typed
     /// meanwhile goes back to the shell.
-    pub(crate) fn read_colors() -> io::Result<LaunchColors> {
+    pub(crate) fn read_colors() -> io::Result<TerminalColors> {
         let mut probe = Self::read_queries(QUERIES.len(), false)?;
         let lease = probe.lease.take();
         let colors = probe.colors;
@@ -199,7 +199,7 @@ impl Replies {
         &mut self,
         input: &[u8],
         keys: &mut Vec<u8>,
-        mut colors: Option<&mut LaunchColors>,
+        mut colors: Option<&mut TerminalColors>,
     ) {
         self.pending.extend_from_slice(input);
         let mut bytes = self.pending.as_slice();
@@ -505,7 +505,7 @@ mod tests {
 
     #[test]
     fn color_replies_can_arrive_in_pieces_between_keys() {
-        let mut colors = LaunchColors::default();
+        let mut colors = TerminalColors::default();
         let mut replies = Replies::awaiting_queries(QUERIES.len(), false);
         let mut keys = Vec::new();
         replies.take_replies(
@@ -531,7 +531,7 @@ mod tests {
 
     #[test]
     fn the_device_attributes_end_the_wait() {
-        let mut colors = LaunchColors::default();
+        let mut colors = TerminalColors::default();
         let mut replies = Replies::awaiting_queries(QUERIES.len(), false);
         let mut keys = Vec::new();
         replies.take_replies(

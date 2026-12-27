@@ -51,7 +51,7 @@ pub use windows::{birth, monotonic_now, presence};
 /// The exit `status` reports, where it reports one: by its code, or by its signal, named alike on
 /// every system.
 #[cfg(unix)]
-pub fn exit_from_status(status: WaitStatus) -> Option<ProcessExit> {
+pub(crate) fn exit_from_status(status: WaitStatus) -> Option<ProcessExit> {
     let (code, signal) = match status {
         WaitStatus::Exited(_, code) => (Some(code), None),
         WaitStatus::Signaled(_, signal, _) => (None, Some(signal.as_str().to_string())),
@@ -230,7 +230,7 @@ pub fn presence(identity: &ProcessIdentity) -> io::Result<Presence> {
 
 /// How often `/proc/<pid>/stat` is read while a process is watched without a process descriptor.
 #[cfg(unix)]
-pub const PROC_POLL_INTERVAL: Duration = Duration::from_millis(250);
+pub(crate) const PROC_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// How the system lets a process be watched, or that it has ended already.
 #[cfg(unix)]
@@ -284,7 +284,7 @@ impl ProcessObservation {
     }
 
     /// The descriptor that becomes readable when the process ends. None where there is none: then
-    /// ask [`ProcessObservation::ended`] every [`PROC_POLL_INTERVAL`].
+    /// ask [`ProcessObservation::ended`] every `PROC_POLL_INTERVAL`.
     #[cfg(unix)]
     pub fn descriptor(&self) -> Option<BorrowedFd<'_>> {
         self.exit_event.as_ref().map(AsFd::as_fd)
@@ -386,7 +386,7 @@ pub enum GroupSignal {
 
 /// The processes in process group `group`.
 #[cfg(unix)]
-pub fn group_members(group: i32) -> io::Result<Vec<ProcessIdentity>> {
+pub(crate) fn group_members(group: i32) -> io::Result<Vec<ProcessIdentity>> {
     os::group_members(group)
 }
 
@@ -519,7 +519,7 @@ pub fn log_group_signal(
 // Where a process comes from.
 
 /// The parent of process `pid`; None where no process has that ID.
-pub fn parent(pid: u32) -> io::Result<Option<u32>> {
+pub(crate) fn parent(pid: u32) -> io::Result<Option<u32>> {
     os::parent(pid)
 }
 
@@ -686,7 +686,7 @@ pub fn boot_time() -> Option<SystemTime> {
 
 /// The process at the other end of a Unix socket; None where the kernel does not say.
 #[cfg(unix)]
-pub fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
+pub(crate) fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
     use nix::sys::socket::getsockopt;
     #[cfg(target_os = "linux")]
     let pid = getsockopt(&socket, nix::sys::socket::sockopt::PeerCredentials)
@@ -699,10 +699,10 @@ pub fn peer_pid(socket: BorrowedFd<'_>) -> Option<u32> {
 
 /// Held by every fork in this process. Where received descriptors cannot be made close-on-exec
 /// atomically, receiving them holds it too, so no child inherits one in between.
-pub static FORK_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static FORK_LOCK: Mutex<()> = Mutex::new(());
 
 /// Takes [`FORK_LOCK`], also after a thread panicked holding it.
-pub fn fork_lock() -> MutexGuard<'static, ()> {
+pub(crate) fn fork_lock() -> MutexGuard<'static, ()> {
     FORK_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -17,12 +17,20 @@ use serde_json::{Map, Value};
 use super::daemon::AgentLabel;
 use super::versions::ApiVersions;
 
-pub use crate::jsonrpc::{MAX_LINE_BYTES, encode_line};
+pub use crate::line::MAX_LINE_BYTES;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
 enum JsonRpc {
     #[serde(rename = "2.0")]
     V2,
+}
+
+/// Encodes a message as JSON followed by a newline.
+pub fn encode_line<T: Serialize>(value: &T) -> Vec<u8> {
+    let mut line = Vec::new();
+    serde_json::to_writer(&mut line, value).expect("protocol value must serialize");
+    line.push(b'\n');
+    line
 }
 
 fn to_json(value: impl Serialize) -> Value {
@@ -182,7 +190,7 @@ pub struct ProtocolMismatchDetails {
 }
 
 impl ErrorBody {
-    pub fn parse_error(message: impl Into<String>) -> Self {
+    pub(crate) fn parse_error(message: impl Into<String>) -> Self {
         Self::new(-32700, "invalid_argument", message)
     }
 

@@ -94,7 +94,7 @@ impl fmt::Display for SshArgumentError {
 impl std::error::Error for SshArgumentError {}
 
 /// Native Windows OpenSSH does not support ControlMaster.
-pub const fn ssh_supports_control_master() -> bool {
+pub(crate) const fn ssh_supports_control_master() -> bool {
     cfg!(not(windows))
 }
 
@@ -538,7 +538,7 @@ impl RemoteLoginShell {
     }
 }
 
-pub const REMOTE_PLATFORM_PROBE: &[u8] = b"echo \"facade-platform-%OS%-$PSHOME\"\n";
+pub(crate) const REMOTE_PLATFORM_PROBE: &[u8] = b"echo \"facade-platform-%OS%-$PSHOME\"\n";
 
 /// Probes the authenticated stream. On Unix, switch from the login shell to a
 /// POSIX reader before sending the multiline bootstrap.

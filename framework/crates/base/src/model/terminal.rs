@@ -10,18 +10,24 @@ pub const DEFAULT_SCREEN_LINES: u16 = 50;
 pub const MAX_SCREEN_LINES: u16 = 2000;
 
 /// How Antigravity marks a long argument it cut to its last 8,000 characters before passing it on.
-pub const CUT_MARK: &str = "[Earlier output truncated]";
+pub(crate) const CUT_MARK: &str = "[Earlier output truncated]";
 
-/// The colors an editor window's terminals draw with, each `#rrggbb`. An agent of the window
-/// replies to its CLI's OSC 10, 11 and 12 queries with them; a color left out gets no reply.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// The reported subset of a terminal's colors as 8-bit sRGB triples.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct TerminalColors {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub foreground: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<[u8; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "empty_ansi_palette")]
+    pub ansi: [Option<[u8; 3]>; 16],
+}
+
+fn empty_ansi_palette(colors: &[Option<[u8; 3]>; 16]) -> bool {
+    colors.iter().all(Option::is_none)
 }
 
 /// Says where `text` first has a control character other than a tab or a line break, which typed

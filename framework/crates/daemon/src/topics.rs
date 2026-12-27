@@ -10,17 +10,15 @@ use facade_base::api_v1::{
     daemon::{self as wire, Caller},
 };
 use facade_base::model::agent::{AgentRef, AgentsUpdate, AttachmentInfo, AttachmentKind};
+use facade_base::model::error::{AgentRemoval, ErrorBody, Reason};
 use facade_base::process::{ProcessExit, ProcessState};
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{AgentRemoval, ErrorBody, Reason},
-};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::agents::AgentHandle;
 use crate::api;
+use crate::api::decode_value;
 use crate::machine_service::AgentAddresses;
 use crate::network::WatchRoute;
 use crate::records::{OperationTarget, Reach};
@@ -445,7 +443,7 @@ impl Daemon {
             self.remote_screen_error(&reference, api::received_error(error.into()))
         })?;
         let mut snapshot: wire::ScreenSnapshot =
-            decode_arguments(std::mem::take(&mut subscription.snapshot))?;
+            decode_value(std::mem::take(&mut subscription.snapshot))?;
         if snapshot.reference.machine_id != reference.machine_id
             || snapshot.reference.agent_id != reference.agent_id
         {

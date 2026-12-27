@@ -39,11 +39,11 @@ pub use windows::{is_batch_command, on_path, program_of, quoted_command, runnabl
 
 /// Facade Framework's programs by file name: `facade`, then its MCP server, which lies beside it.
 #[cfg(unix)]
-pub const PROGRAMS: [&str; 2] = ["facade", "facade-mcp"];
+pub(crate) const PROGRAMS: [&str; 2] = ["facade", "facade-mcp"];
 
 /// Facade Framework's programs by file name: `facade.exe`, then its MCP server, which lies beside it.
 #[cfg(windows)]
-pub const PROGRAMS: [&str; 2] = ["facade.exe", "facade-mcp.exe"];
+pub(crate) const PROGRAMS: [&str; 2] = ["facade.exe", "facade-mcp.exe"];
 
 /// The folder in `bin` that holds the keeper's fixed file on macOS (START-66). Its name starts with
 /// a dot, so no build is named so and cleaning up builds leaves it.
@@ -52,7 +52,8 @@ const KEEPER_FOLDER: &str = ".keeper";
 
 /// The folder beside a build's programs that holds the ConPTY package, which Windows terminals
 /// need.
-pub const CONPTY_FOLDER: &str = "conpty";
+#[cfg(windows)]
+const CONPTY_FOLDER: &str = "conpty";
 
 /// How long a build's folder is kept after it last changed, whatever else holds: a build installed
 /// to become the next one is not removed before it does.
@@ -226,14 +227,15 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
 
 // Facade Framework's installed programs.
 
-/// `framework/bin/`, where the programs are installed.
-pub fn bin_dir() -> anyhow::Result<PathBuf> {
-    Ok(Bin::here()?.0)
+/// Returns the path to this build's ConPTY package folder on Windows.
+#[cfg(windows)]
+pub fn conpty_folder() -> anyhow::Result<PathBuf> {
+    Ok(Bin::here()?.0.join(crate::build::id()).join(CONPTY_FOLDER))
 }
 
 /// The launcher of `program`, `facade` or `facade-mcp`: the path a run is given, with the system's
 /// suffix for programs (`facade.exe` on Windows). A name that has the suffix already, as
-/// [`PROGRAMS`]' do, is taken as it is.
+/// `PROGRAMS`' do, is taken as it is.
 pub fn launcher(program: &str) -> anyhow::Result<PathBuf> {
     let suffix = std::env::consts::EXE_SUFFIX;
     let file = match program.strip_suffix(suffix) {
@@ -250,10 +252,17 @@ pub fn is_copied_relay(file: &Path, home: &Path, folders: &[&str]) -> bool {
         && (folders.iter()).any(|folder| same_path(file, &home.join(folder).join(PROGRAMS[1])))
 }
 
-/// Installs this build's programs, the running program and the `facade-mcp` beside it, and returns
-/// the installed `facade` for a daemon starting under its service lock. Publication follows
-/// keeper admission.
-pub fn install_running() -> anyhow::Result<PathBuf> {
+/// Installs this build's programs and holds them open. The daemon calls this function while holding
+/// its service lock. It updates the launchers only after connecting to the keeper or confirming
+/// that none is running.
+pub fn install_this_build() -> anyhow::Result<HeldPrograms> {
+    let program = install_running()?;
+    Ok(HeldPrograms::open(&program, &crate::build::id())?)
+}
+
+/// Installs the running `facade` and the `facade-mcp` beside it. Returns the path to the installed
+/// `facade`.
+fn install_running() -> anyhow::Result<PathBuf> {
     let program = crate::build::this_program()?;
     let build = crate::build::id();
     let bin = Bin::here()?;
@@ -276,7 +285,7 @@ pub fn install_running() -> anyhow::Result<PathBuf> {
 /// Installs `program`, a `facade` of build `build`, with the `facade-mcp` beside it, and returns
 /// the installed `facade`.
 #[cfg(any(test, feature = "test-support"))]
-pub fn install(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn install(program: &Path, build: &str) -> anyhow::Result<PathBuf> {
     Bin::here()?.install(program, build)
 }
 
@@ -302,17 +311,6 @@ pub fn check_this_build() -> anyhow::Result<()> {
     Bin::here()?.validate_build(&crate::build::id())
 }
 
-/// Selects this candidate in a sleeping home, or returns the launcher already selected there.
-pub fn select_running() -> anyhow::Result<PathBuf> {
-    let launcher = launcher(PROGRAMS[0])?;
-    select_running_if_idle()?.with_context(|| {
-        format!(
-            "Services for {} are still running.\n  Tip: Run 'facade daemon --takeover' with the version you want to install, or stop the services before installing.",
-            launcher.display()
-        )
-    })
-}
-
 pub struct LegacyUpgrade {
     pub bin: PathBuf,
     pub status: LegacyStatus,
@@ -329,15 +327,16 @@ pub fn repair_legacy_launchers() -> anyhow::Result<Option<LegacyUpgrade>> {
     legacy::repair(&Bin::here()?)
 }
 
-/// Selects a sleeping home's programs. None means a live service must admit the replacement.
-pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
+/// Switches the home's launchers to this build only if neither service is running or starting.
+/// Returns `true` if the switch succeeds or the launchers already point to this build or a newer
+/// one. Returns `false` if a service is running or starting and prevents a required switch.
+pub fn select_if_idle() -> anyhow::Result<bool> {
     use crate::service::{self, Service};
 
     let bin = Bin::here()?;
-    let launcher = bin.0.join(PROGRAMS[0]);
     let build = crate::build::id();
     if !bin.should_select(&build)? {
-        return Ok(Some(launcher));
+        return Ok(true);
     }
     let framework = crate::paths::framework_folder()?;
     let live = || -> io::Result<bool> {
@@ -347,17 +346,17 @@ pub fn select_running_if_idle() -> anyhow::Result<Option<PathBuf>> {
                 .is_some_and(|attempt| attempt.launching().unwrap_or(true)))
     };
     if live()? {
-        return Ok(None);
+        return Ok(false);
     }
     let _lock = bin.lock()?;
     if bin.should_select(&build)? {
         if live()? {
-            return Ok(None);
+            return Ok(false);
         }
         bin.install_set(&crate::build::this_program()?, &build)?;
         bin.point_at(&build, &[])?;
     }
-    Ok(Some(launcher))
+    Ok(true)
 }
 
 /// What starting the keeper for a sleeping home did.
@@ -512,10 +511,17 @@ fn launch_selected(
     })
 }
 
+/// Finds the keeper executable for `home` and starts a keeper for the daemon already running there.
+/// If neither service is running, use [`start_keeper`].
+pub fn start_keeper_for_daemon(home: &Path) -> anyhow::Result<crate::service::Candidate> {
+    let program = keeper_program(home)?;
+    super::service::launch(crate::service::Service::Keeper, home, &program, &[])
+}
+
 /// The program a keeper that the daemon of the Facade home `home` starts runs from: on macOS the
 /// home's one fixed file, given the selected build's `facade` first, as macOS remembers folder
 /// access by the path of the keeper's program (START-66); elsewhere the home's `facade` launcher.
-pub fn keeper_program(home: &Path) -> anyhow::Result<PathBuf> {
+fn keeper_program(home: &Path) -> anyhow::Result<PathBuf> {
     let bin = Bin::of(home);
     #[cfg(target_os = "macos")]
     {
@@ -897,7 +903,7 @@ impl HeldPrograms {
     /// Opens `program`, the installed `facade` of build `build`, and the `facade-mcp` beside it
     /// where there is one. `program` is in its build's folder, `<bin>/<build>/facade`: what is
     /// missing is put back in that `<bin>`, never in another home's.
-    pub fn open(program: &Path, build: &str) -> io::Result<HeldPrograms> {
+    pub(crate) fn open(program: &Path, build: &str) -> io::Result<HeldPrograms> {
         let Some(bin) = program.parent().and_then(Path::parent) else {
             let message = format!("{} is not in a build's folder", program.display());
             return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
@@ -918,7 +924,7 @@ impl HeldPrograms {
     /// Puts back what is missing of this build's programs, their folders, and the launchers. The
     /// launchers keep naming another build's programs, as while a newer build is on trial; they
     /// are pointed here only where one of them is missing.
-    pub fn restore(&self) -> anyhow::Result<()> {
+    pub(crate) fn restore(&self) -> anyhow::Result<()> {
         let _alone = self
             .restoring
             .lock()

@@ -9,7 +9,6 @@ use facade_base::api_v1::daemon::{
     StopSelection, TerminalInput,
 };
 use facade_base::api_v1::{NoArgs, Size};
-use facade_base::jsonrpc::decode_arguments;
 use facade_base::model::agent::{AgentKind, AgentState};
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineIdentity;
@@ -23,6 +22,7 @@ use super::{
     ActorIdentity, InboxAnswer, InboxOutput, Relay, Tool, ToolCall, agent_tools, envelope,
     message_tools, optional, terminal_tools, text, validate,
 };
+use crate::api::decode_value;
 use crate::delivery::SendTurn;
 use crate::messages::{InboxRead, read_before_deadline};
 use crate::service::{CallResult, launch_environment};
@@ -425,7 +425,7 @@ async fn read(
     if cancel.is_requested() {
         return ToolReply::Cancelled;
     }
-    let args: ReadMessagesArgs = match decode_arguments(Value::Object(arguments)) {
+    let args: ReadMessagesArgs = match decode_value(Value::Object(arguments)) {
         Ok(args) => args,
         Err(error) => return envelope::refusal(&error).into(),
     };

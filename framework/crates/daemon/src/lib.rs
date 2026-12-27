@@ -63,7 +63,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use facade_base::api_v1::{ApiVersion, daemon as wire};
-use facade_base::install::HeldPrograms;
 use facade_base::model::agent::AgentsUpdate;
 use facade_base::model::error::ErrorBody;
 use facade_base::model::{agent::AgentKind, machine::OutsideDesktop};
@@ -556,8 +555,7 @@ async fn start_and_serve(
     facade_base::perf_mark!("c6.daemon.locked", "");
     let startup = startup.as_ref().expect("the daemon holds its lock");
     lifecycle::take_clean_end(&framework);
-    let program = facade_base::install::install_running()?;
-    let held = Arc::new(HeldPrograms::open(&program, &facade_base::build::id())?);
+    let held = Arc::new(facade_base::install::install_this_build()?);
     startup.advance("connecting to the keeper")?;
     // As written: the keeper's socket is named after the home's spelling.
     let home = facade_base::paths::facade_home()?;

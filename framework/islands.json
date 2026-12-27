@@ -128,19 +128,19 @@
 				},
 				{
 					"to": ["daemon"],
-					"for": "Use the communication protocols, read settings and connect to clients and other machines.",
+					"for": "Install this build and hold its programs open. Use the communication protocols, read settings and connect to clients and other machines.",
 					"names": [
-						"address", "api_v1", "base64", "build", "files", "install", "jsonrpc", "key_input",
-						"launch", "log", "model", "paths", "perf", "perf_count", "perf_mark", "perf_mark_at",
-						"perf_now", "process", "programs::command", "service", "settings", "sockets", "ssh",
-						"startup", "system", "task", "test_points", "texts", "time"
+						"address", "api_v1", "base64", "build", "files", "install", "key_input", "launch", "log",
+						"model", "paths", "perf", "perf_count", "perf_mark", "perf_mark_at", "perf_now",
+						"process", "programs::command", "service", "settings", "sockets", "ssh", "startup",
+						"system", "task", "test_points", "texts", "time"
 					],
-					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
+					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions. `install::install_this_build` leaves the launchers unchanged. The daemon calls `install::point_launchers_at` only after it has connected to the keeper or confirmed that no keeper is running.",
 					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."
 				},
 				{
 					"to": ["kernel"],
-					"for": "Use the keeper protocol, locate programs, manage files and handle terminal input and output.",
+					"for": "Use the keeper protocol, start a keeper, locate programs, manage files and handle terminal input and output.",
 					"names": [
 						"api_v1", "base64", "files", "install::HeldPrograms", "key_input", "launch", "log",
 						"model", "paths", "perf", "perf_count", "perf_mark", "perf_thread", "process", "programs",
@@ -154,9 +154,9 @@
 					"to": ["keeper"],
 					"for": "Use the keeper protocol and manage processes and terminals.",
 					"names": [
-						"api_v1", "build::id", "install", "launch", "log", "model", "paths", "perf", "perf_count",
-						"perf_mark", "process", "programs", "service", "sockets", "startup", "stop_receipt",
-						"system", "terminal", "terminal_lines", "test_points", "time"
+						"api_v1", "build::id", "install::conpty_folder", "launch", "log", "model", "paths",
+						"perf", "perf_count", "perf_mark", "process", "programs", "service", "sockets", "startup",
+						"stop_receipt", "system", "terminal", "terminal_lines", "test_points", "time"
 					],
 					"promises": "Base provides data and access to operating system services. The caller makes the policy decisions.",
 					"on_error": "Most operations report errors in their return values. The caller decides how to handle each error and what to report. `system::random_u64` and `system::random_uuid` panic if the operating system cannot supply random bytes. `log::write` and `log::append` silently drop lines they cannot write."

@@ -79,7 +79,7 @@ impl Launch for Driver {
     #[cfg(windows)]
     fn check(
         &self,
-        command: &LaunchCommand<String>,
+        command: &LaunchCommand,
         env: &Env,
         scoped_effort: bool,
         origin: LaunchOrigin,
@@ -303,7 +303,7 @@ fn scoped_effort_error(why: UnscopedEffort, origin: LaunchOrigin) -> ErrorBody {
 /// writing launch notes or sending the command to the keeper. The refusal needs no argument text.
 #[cfg(windows)]
 fn check_scoped_launch(
-    launch: &LaunchCommand<String>,
+    launch: &LaunchCommand,
     env: &BTreeMap<String, String>,
     scoped_effort: bool,
     origin: LaunchOrigin,

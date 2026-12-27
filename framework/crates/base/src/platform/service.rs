@@ -81,12 +81,12 @@ impl Service {
     }
 
     /// The `facade` command that runs the service.
-    pub fn command(self) -> &'static str {
+    pub(crate) fn command(self) -> &'static str {
         self.names()[0]
     }
 
     /// The service's lock file in `framework/`.
-    pub fn lock_name(self) -> &'static str {
+    pub(crate) fn lock_name(self) -> &'static str {
         self.names()[1]
     }
 
@@ -247,7 +247,10 @@ pub fn lock_home(framework: &Path, service: Service) -> anyhow::Result<Locked> {
 
 /// The identity in `service`'s lock file; None where the file is missing, empty or incomplete.
 #[cfg(unix)]
-pub fn lock_record(framework: &Path, service: Service) -> io::Result<Option<ProcessIdentity>> {
+pub(crate) fn lock_record(
+    framework: &Path,
+    service: Service,
+) -> io::Result<Option<ProcessIdentity>> {
     LockFile::of(framework, service).record()
 }
 
@@ -318,7 +321,7 @@ pub(super) fn daemon_home(daemon: &ProcessIdentity) -> Option<PathBuf> {
 /// process holds it. The daemon keeps it through its recovery, so that no keeper starts meanwhile.
 /// None where another process holds it.
 #[cfg(all(unix, any(test, feature = "test-support")))]
-pub fn lock_keeper_if_unowned(framework: &Path) -> anyhow::Result<Option<Flock<File>>> {
+pub(crate) fn lock_keeper_if_unowned(framework: &Path) -> anyhow::Result<Option<Flock<File>>> {
     try_lock_unowned(framework, Service::Keeper)
 }
 
@@ -351,14 +354,14 @@ pub fn authenticate_client(
 /// The process at the other end of a Unix socket, as the kernel tells it.
 #[derive(Clone, Copy, Debug)]
 #[cfg(unix)]
-pub struct Peer {
+pub(crate) struct Peer {
     pub uid: u32,
     pub pid: u32,
 }
 
 /// The user and process at the other end of `stream`, from the kernel.
 #[cfg(unix)]
-pub fn peer(stream: &impl AsFd) -> io::Result<Peer> {
+pub(crate) fn peer(stream: &impl AsFd) -> io::Result<Peer> {
     use nix::sys::socket::getsockopt;
     #[cfg(target_os = "linux")]
     let (uid, pid) = {
@@ -381,7 +384,7 @@ pub fn peer(stream: &impl AsFd) -> io::Result<Peer> {
 /// missing: where a service whose log file was replaced writes from then on. Blocks while it
 /// opens the file.
 #[cfg(unix)]
-pub fn redirect_stderr(file: &Path) -> io::Result<()> {
+pub(crate) fn redirect_stderr(file: &Path) -> io::Result<()> {
     let log = OpenOptions::new()
         .append(true)
         .create(true)
@@ -398,7 +401,7 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
 /// that home, with a startup channel. Its `FACADE_HOME` is `home` as written, which its sockets are
 /// named after.
 #[cfg(unix)]
-pub fn launch(
+pub(crate) fn launch(
     service: Service,
     home: &Path,
     program: &Path,
@@ -408,7 +411,7 @@ pub fn launch(
 }
 
 #[cfg(unix)]
-pub fn launch_with_startup(
+pub(crate) fn launch_with_startup(
     service: Service,
     home: &Path,
     program: &Path,
@@ -657,7 +660,7 @@ impl StartupChannel {
     }
 
     #[cfg(unix)]
-    pub fn raw_fd(&self) -> RawFd {
+    pub(crate) fn raw_fd(&self) -> RawFd {
         self.0.as_raw_fd()
     }
 
@@ -690,15 +693,15 @@ pub struct RestartBackoff {
 }
 
 impl RestartBackoff {
-    pub const FIRST_DELAY: Duration = Duration::from_millis(500);
-    pub const MAX_DELAY: Duration = Duration::from_secs(30);
+    pub(crate) const FIRST_DELAY: Duration = Duration::from_millis(500);
+    pub(crate) const MAX_DELAY: Duration = Duration::from_secs(30);
     /// How long a service runs before its delay starts over.
-    pub const HEALTHY_AFTER: Duration = Duration::from_secs(60);
+    pub(crate) const HEALTHY_AFTER: Duration = Duration::from_secs(60);
     /// How long a start waits for the service's report.
     pub const STARTUP_REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
     /// Sets the next start at `now` plus the delay, and returns that delay; each one doubles the
-    /// next, up to [`Self::MAX_DELAY`].
+    /// next, up to `MAX_DELAY`.
     pub fn schedule(&mut self, now: Instant) -> Duration {
         let next = (self.delay * 2).min(Self::MAX_DELAY);
         let delay = std::mem::replace(&mut self.delay, next);
@@ -707,7 +710,7 @@ impl RestartBackoff {
     }
 
     /// Starts the delay over where the service has run since `since` for
-    /// [`Self::HEALTHY_AFTER`].
+    /// `HEALTHY_AFTER`.
     pub fn healthy(&mut self, since: Instant, now: Instant) {
         if now.saturating_duration_since(since) < Self::HEALTHY_AFTER {
             return;
@@ -730,7 +733,7 @@ impl Default for RestartBackoff {
 /// Closes the descriptors this process inherited above standard error, but those in `keep`, before
 /// they can pass to another process.
 #[cfg(unix)]
-pub fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
+pub(crate) fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
     if cfg!(debug_assertions) && test_file("fail-fd-enumeration").is_some_and(|file| file.exists())
     {
         return Err(io::Error::other(
@@ -757,7 +760,7 @@ pub fn close_inherited_fds(keep: &[RawFd]) -> io::Result<()> {
 /// The descriptors open in this process, as the system lists them. The listing's own descriptor is
 /// among them, closed by the time they are returned.
 #[cfg(unix)]
-pub fn open_fds() -> io::Result<Vec<RawFd>> {
+pub(crate) fn open_fds() -> io::Result<Vec<RawFd>> {
     let listing = if cfg!(target_os = "linux") {
         "/proc/self/fd"
     } else {
@@ -918,7 +921,7 @@ fn exit_of(status: std::process::ExitStatus) -> ProcessExit {
 
 /// Lets go of what this process inherited from the one that started it, but `keep`, before any of
 /// it can pass to another process: Unix closes every descriptor above standard error; Windows does
-/// nothing, as a service inherits only what [`launch`] chose.
+/// nothing, as a service inherits only what `launch` chose.
 pub fn close_inherited(keep: Option<&StartupChannel>, lease: Option<&File>) -> io::Result<()> {
     #[cfg(unix)]
     return close_inherited_fds(

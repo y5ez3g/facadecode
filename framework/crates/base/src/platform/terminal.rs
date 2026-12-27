@@ -255,7 +255,7 @@ impl KeyRecord {
     }
 
     /// Appends the key going down.
-    pub fn write_down(self, bytes: &mut Vec<u8>) {
+    pub(crate) fn write_down(self, bytes: &mut Vec<u8>) {
         self.write(true, bytes);
     }
 

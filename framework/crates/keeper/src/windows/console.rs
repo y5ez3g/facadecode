@@ -13,7 +13,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
 
-use facade_base::install::{self, CONPTY_FOLDER};
+use facade_base::install::conpty_folder;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::programs;
 use facade_base::terminal::PtyMaster;
@@ -80,13 +80,11 @@ impl ConPty {
     /// Loads `conpty.dll` from this build's ConPTY folder, searching only there and System32 for
     /// what it needs. It finds the console host, `OpenConsole.exe`, beside itself.
     pub(super) fn load() -> Result<ConPty, ErrorBody> {
-        let folder = install::bin_dir()
-            .map(|bin| bin.join(facade_base::build::id()).join(CONPTY_FOLDER))
-            .map_err(|err| {
-                unavailable(format!(
-                    "Could not find Facade Framework's programs: {err:#}"
-                ))
-            })?;
+        let folder = conpty_folder().map_err(|err| {
+            unavailable(format!(
+                "Could not find Facade Framework's programs: {err:#}"
+            ))
+        })?;
         let missing = |detail: String| {
             unavailable(format!(
                 "Could not load the console package in {} ({detail}). Reinstall Facade Framework to \

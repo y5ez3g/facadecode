@@ -23,9 +23,17 @@ use std::time::Duration;
 
 use facade_base::files::{folder_key, real_path};
 use facade_base::model::error::{ErrorBody, Reason};
-#[cfg(test)]
-use facade_base::model::machine::Worktree;
 use facade_base::model::machine::{Kept, LocationKind, WorkingLocation, location_id};
+
+/// A new worktree: its branch and where the branch starts.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct Worktree {
+    /// The new branch, which must not exist yet.
+    pub(crate) branch: String,
+    /// The commit the branch starts from, as Git reads it: `HEAD`, a branch, a tag, or a commit.
+    pub(crate) base_ref: String,
+}
 
 /// The longest a question to Git may take.
 const READ_LIMIT: Duration = Duration::from_secs(10);

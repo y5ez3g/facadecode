@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{self, ApiVersion, Operation, daemon as wire};
-use facade_base::launch::LaunchColors;
 use facade_base::model::agent::AgentCreator;
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
@@ -16,6 +15,7 @@ use facade_base::model::agent::AgentStopper;
 use facade_base::model::agent::CreatorKind;
 use facade_base::model::agent::ManagedAgent;
 use facade_base::model::agent::Stopper;
+use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::location_id;
 use facade_base::model::message::StartOutcome;
 use facade_base::model::message::{Message, Sender, sender_role_label};
@@ -25,10 +25,6 @@ use facade_base::model::terminal::TerminalColors;
 use facade_base::model::terminal::display_name;
 use facade_base::process::ProcessState;
 use facade_base::sockets::{ServerReader, ServerWriter};
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{ErrorBody, Reason},
-};
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
 use facade_base::{
     model::agent::ManagedAgentState,
@@ -42,6 +38,7 @@ use tokio::sync::watch;
 
 use crate::agents::AgentHandle;
 use crate::api;
+use crate::api::decode_value;
 use crate::delivery::SendControl;
 use crate::lifecycle::{Work, WorkGuard};
 use crate::machine_service::{AgentAddresses, MachineStream};
@@ -137,7 +134,7 @@ pub(crate) enum CallResult {
     Listed(wire::AgentListResult),
     Started(Box<wire::StartResult>),
     Stopped(wire::BatchStopResult),
-    Inspected(Box<wire::InspectResult>, LaunchColors),
+    Inspected(Box<wire::InspectResult>, TerminalColors),
     Screen(wire::ScreenText),
     Typed(wire::TypeResult),
     Sent(Box<wire::SendResult>),
@@ -711,7 +708,7 @@ impl Daemon {
             InternalDeliverWaitNotice(args) if forwarded => {
                 self.deliver_wait_notice(
                     caller,
-                    decode_arguments(value_of(args))?,
+                    decode_value(value_of(args))?,
                     incoming.and_then(|call| call.remaining),
                 )
                 .await?;
@@ -813,7 +810,7 @@ impl Daemon {
                 Err(_) if has_key => self.forward_start_receipt(&machine, caller, call).await?,
                 Err(error) => return Err(error),
             };
-            let mut result: wire::StartResult = decode_arguments(result)?;
+            let mut result: wire::StartResult = decode_value(result)?;
             // Over a one-way connection, the start result can arrive only while it stays open.
             if let Some(owed) = owed
                 && let Some(hold) = self.network.hold_route(&machine)
@@ -1071,7 +1068,7 @@ impl Daemon {
         mut response: Value,
     ) -> Result<Value, ErrorBody> {
         if operation == wire::AgentScreen::NAME {
-            let mut screen: wire::ScreenText = decode_arguments(response)?;
+            let mut screen: wire::ScreenText = decode_value(response)?;
             if api::agent_ref(screen.reference.clone()) != *reference {
                 return Err(ErrorBody::refused("The machine reported a different agent"));
             }
@@ -1088,7 +1085,7 @@ impl Daemon {
             response["agent"]["address"] = value_of(self.agent_address(reference)?);
         }
         if operation == wire::AgentInspect::NAME && response["started_by"]["kind"] == "agent" {
-            let info: wire::AgentInfo = decode_arguments(response["agent"].clone())?;
+            let info: wire::AgentInfo = decode_value(response["agent"].clone())?;
             if let Some(creator) = info.creator {
                 response["started_by"]["address"] =
                     value_of(self.agent_address(&api::agent_ref(creator))?);
@@ -1096,7 +1093,7 @@ impl Daemon {
         }
         // LIFE-15: the stopping agent's address in this machine's view, as for its creator.
         if operation == wire::AgentInspect::NAME && response["stopped_by"]["kind"] == "agent" {
-            let info: wire::AgentInfo = decode_arguments(response["agent"].clone())?;
+            let info: wire::AgentInfo = decode_value(response["agent"].clone())?;
             if let Some(stopper) = info
                 .state_detail
                 .and_then(|detail| detail.stopped_by)
@@ -1108,7 +1105,7 @@ impl Daemon {
         if operation == wire::AgentType::NAME
             && let Some(agent) = response.get_mut("agent").filter(|agent| !agent.is_null())
         {
-            let mut label: AgentLabel = decode_arguments(agent.take())?;
+            let mut label: AgentLabel = decode_value(agent.take())?;
             self.project_agent_label(reference, &mut label)?;
             *agent = value_of(api::wire_label(label));
         }
@@ -1445,7 +1442,7 @@ impl Daemon {
             };
             return Ok(CallResult::Inspected(
                 Box::new(result),
-                LaunchColors::default(),
+                TerminalColors::default(),
             ));
         }
         let runs = agent.runs()?;
@@ -1786,7 +1783,7 @@ pub(crate) fn stored_message(message: wire::Message) -> Message {
 pub(crate) fn shell_launch_colors(
     caller: &Caller,
     env: Option<&mut std::collections::BTreeMap<String, String>>,
-) -> Option<LaunchColors> {
+) -> Option<TerminalColors> {
     env.and_then(facade_base::launch::take_terminal_colors)
         .filter(|_| matches!(caller, Caller::Terminal { .. }))
 }
@@ -1802,7 +1799,7 @@ pub(crate) fn shell_unattended(
 
 /// The only environment a start or resume forwards to another machine.
 pub(crate) fn launch_environment(
-    colors: Option<&LaunchColors>,
+    colors: Option<&TerminalColors>,
     unattended: bool,
 ) -> Option<std::collections::BTreeMap<String, String>> {
     let mut env = std::collections::BTreeMap::new();
@@ -1819,12 +1816,7 @@ pub(crate) fn terminal_colors(
 ) -> Result<Option<facade_screen::TerminalColors>, ErrorBody> {
     match colors {
         Some(colors) if matches!(caller, Caller::Ide { .. }) => {
-            crate::presence::terminal_colors(&TerminalColors {
-                foreground: colors.foreground,
-                background: colors.background,
-                cursor: colors.cursor,
-            })
-            .map(Some)
+            crate::presence::terminal_colors(&colors).map(Some)
         }
         Some(_) => Err(ErrorBody::refused("Only an editor sets terminal colors")),
         None => Ok(None),

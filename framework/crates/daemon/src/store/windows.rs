@@ -4,14 +4,12 @@
 #[cfg(test)]
 use std::sync::Arc;
 
-#[cfg(test)]
-use facade_base::model::machine::WindowDescription;
 use rusqlite::Connection;
 #[cfg(test)]
 use rusqlite::params;
 
 #[cfg(test)]
-use super::{Store, WindowRow, log};
+use super::{Store, WindowDescription, WindowRow, log};
 
 pub(super) fn add_table(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
@@ -114,7 +112,6 @@ impl WindowTable {
                             workspace,
                             folders: serde_json::from_str(&folders)?,
                             branch_prefix,
-                            colors: None,
                             env: None,
                         },
                     })
@@ -144,7 +141,6 @@ mod tests {
             workspace: Some(workspace.into()),
             folders: vec!["/work/app".into(), "/work/lib".into()],
             branch_prefix: Some("user1/".into()),
-            colors: None,
             env: None,
         }
     }

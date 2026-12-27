@@ -139,7 +139,7 @@ pub struct DescriptorLines {
 }
 
 impl DescriptorLines {
-    pub fn new(stream: UnixStream) -> Self {
+    pub(crate) fn new(stream: UnixStream) -> Self {
         DescriptorLines {
             stream,
             nonblocking: false,
@@ -162,9 +162,9 @@ impl DescriptorLines {
     }
 
     /// The next line without its newline, with the stream offset it began at, for
-    /// [`DescriptorLines::take`]; None at the stream's end. A line longer than [`MAX_LINE_BYTES`]
-    /// is an `InvalidData` error. A line's descriptors must be taken before the next line is read,
-    /// which may close them.
+    /// [`DescriptorLines::take_carried`]; None at the stream's end. A line longer than
+    /// [`MAX_LINE_BYTES`] is an `InvalidData` error. A line's descriptors must be taken before the
+    /// next line is read, which may close them.
     pub fn next_line(&mut self) -> io::Result<Option<(u64, Vec<u8>)>> {
         while !self.pending.contains(&b'\n') {
             let too_long = self.pending.len() >= MAX_LINE_BYTES;
@@ -213,7 +213,8 @@ impl DescriptorLines {
     /// Takes the `count` descriptors of the line that began at `begin`: those of the read its first
     /// byte came in. Where that read brought another count, or the kernel dropped some, they are
     /// closed and the error is the count that came. A line that expects none takes none.
-    pub fn take(&mut self, begin: u64, count: usize) -> Result<Vec<OwnedFd>, usize> {
+    #[cfg(test)]
+    fn take(&mut self, begin: u64, count: usize) -> Result<Vec<OwnedFd>, usize> {
         let began_in_first = self
             .reads
             .front()

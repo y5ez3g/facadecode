@@ -7,8 +7,6 @@ use std::time::SystemTime;
 
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::MessageRef;
-#[cfg(test)]
-use facade_base::model::message::{MAX_MESSAGE_IDS, MessagesWatchArgs};
 use facade_base::model::{
     machine::WindowRef,
     message::{
@@ -27,6 +25,28 @@ use super::{
 };
 use crate::store::{CommandRequest, Gone, InboxPage};
 use crate::{Cancel, an_hour_ago, blocking_in_place, pause_for_test, send_route_cutoff};
+
+/// The most message IDs one `messages` watch selects.
+#[cfg(test)]
+const MAX_MESSAGE_IDS: usize = 100;
+
+/// Arguments for the `messages` topic: which messages of the inbox to read. Without `ids` or `all`,
+/// the messages not yet delivered.
+#[cfg(test)]
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MessagesWatchArgs {
+    /// These messages, by ID (`m4` or `#m4`): 1 to 100. Excludes `all` and `cursor`.
+    pub(crate) ids: Option<Vec<String>>,
+    /// Every message in the inbox, delivered or not: messages are kept 30 days.
+    pub(crate) all: bool,
+    /// Continues the previous page of the same selection from its `next_cursor`.
+    pub(crate) cursor: Option<String>,
+    /// The most messages in a page, 1 to 200. Defaults to 100.
+    pub(crate) limit: Option<u16>,
+    /// The newest messages of the selection, this many, 1 to 200, in one page. Excludes `ids`,
+    /// `cursor` and `limit`.
+    pub(crate) last: Option<u16>,
+}
 
 /// Selection for an inbox read. Cursors name local inbox messages, replies use stable references.
 #[derive(Default)]

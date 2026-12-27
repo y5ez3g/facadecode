@@ -19,7 +19,7 @@ use super::service::{self, Service};
 mod wait;
 pub use wait::StartupWait;
 
-pub const NO_PROGRESS: Duration = Duration::from_secs(75);
+pub(crate) const NO_PROGRESS: Duration = Duration::from_secs(75);
 pub const TOTAL: Duration = Duration::from_secs(180);
 /// How long a command may still be following a startup attempt. This exceeds [`TOTAL`].
 const FOLLOWED_FOR: Duration = Duration::from_secs(10 * 60);
@@ -124,7 +124,7 @@ impl Budget {
         self.started.saturating_add(nanos(TOTAL))
     }
 
-    pub fn idle(self) -> u64 {
+    pub(crate) fn idle(self) -> u64 {
         self.advanced.saturating_add(nanos(NO_PROGRESS))
     }
 
@@ -144,7 +144,7 @@ impl Budget {
         self.exhausted_at(now())
     }
 
-    pub fn exhausted_at(self, at: u64) -> bool {
+    pub(crate) fn exhausted_at(self, at: u64) -> bool {
         at >= self.end()
     }
 
@@ -537,7 +537,8 @@ impl Attempt {
 
     /// Records why the desktop session could not start the services (NET-56), which the daemon
     /// this attempt starts reports with each start and resume (START-65).
-    pub fn note_desktop_failure(&self, why: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    pub(crate) fn note_desktop_failure(&self, why: &str) -> io::Result<()> {
         save(&self.directory.join("desktop-failure"), &why)
     }
 
@@ -546,14 +547,14 @@ impl Attempt {
         load(&self.directory.join("desktop-failure"))
     }
 
-    pub fn candidate(&self, pid: u32) -> io::Result<()> {
+    pub(crate) fn candidate(&self, pid: u32) -> io::Result<()> {
         if let Some(birth) = super::process::birth(pid)? {
             self.record_candidate(ProcessIdentity { pid, birth })?;
         }
         Ok(())
     }
 
-    pub fn daemon_progress(
+    pub(crate) fn daemon_progress(
         &self,
         identity: &ProcessIdentity,
         stage: &str,
@@ -672,7 +673,7 @@ impl Attempt {
         (budget, "selecting programs".to_owned())
     }
 
-    pub fn ticket(&self, identity: &ProcessIdentity) -> Ticket {
+    pub(crate) fn ticket(&self, identity: &ProcessIdentity) -> Ticket {
         let budget = self.status().0;
         Ticket {
             generation: self.generation.clone(),
@@ -1192,7 +1193,7 @@ fn delete_old_attempts_at(framework: &Path, at: u64) -> io::Result<()> {
     first_error
 }
 
-pub fn live(framework: &Path) -> io::Result<bool> {
+pub(crate) fn live(framework: &Path) -> io::Result<bool> {
     Ok(service::live_holder(framework, Service::Keeper)?.is_some()
         || service::live_holder(framework, Service::Daemon)?.is_some())
 }

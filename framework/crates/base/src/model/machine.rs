@@ -1,45 +1,11 @@
 //! Machine identity, routes, and window and location data.
 
-use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::agent::CliInfo;
-use super::terminal::TerminalColors;
-
-/// The recorded description of a logical editor window.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct WindowDescription {
-    /// The editor window instance's ID. It survives reloads and changes when the window reopens.
-    #[serde(rename = "id")]
-    pub instance_id: String,
-    /// The window's name.
-    #[serde(rename = "label")]
-    pub name: String,
-    /// `local`, or the remote authority, such as `ssh-remote+devbox`, of a window whose user
-    /// interface is on another computer.
-    pub environment: String,
-    /// A workspace the daemon can use to bind a reopened window to an earlier logical window.
-    /// Omitted for a window with no workspace.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    /// The window's folders, as absolute paths, in the editor's order. Each is a location, and so
-    /// is every checkout of a Git repository one of them is in.
-    #[serde(default)]
-    pub folders: Vec<String>,
-    /// The window's Git branch prefix, which a new worktree's folder name leaves out. Omitted where
-    /// none is set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch_prefix: Option<String>,
-    /// The colors supplied for agents' terminal color queries. An omitted color gets no reply.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colors: Option<TerminalColors>,
-    /// The environment that the editor provided for the window's agents.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub env: Option<BTreeMap<String, String>>,
-}
 
 /// A place an agent can work: a window's folder, or a checkout of a Git repository one of its
 /// folders is in.
@@ -105,15 +71,6 @@ pub struct Kept {
     /// The folder it made, an absolute path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-}
-
-/// A new worktree: its branch and where the branch starts.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct Worktree {
-    /// The new branch, which must not exist yet.
-    pub branch: String,
-    /// The commit the branch starts from, as Git reads it: `HEAD`, a branch, a tag, or a commit.
-    pub base_ref: String,
 }
 
 /// A machine's persistent identity and current display name.

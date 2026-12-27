@@ -2,14 +2,12 @@
 
 use facade_base::api_v1::{self, Operation, daemon as wire};
 use facade_base::model::agent::{AgentKind, AgentLabel, AgentRef, AgentState};
+use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineQueryStatus;
 use facade_base::model::machine::MachineState;
 use facade_base::model::message::DeliveredVia;
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{ErrorBody, Reason},
-};
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::operations::StartRequest;
@@ -24,6 +22,11 @@ pub(crate) fn error(reason: &str, message: impl Into<String>) -> api_v1::ErrorBo
             details: None,
         },
     }
+}
+
+/// Decodes the JSON `value`, such as a reply from another machine, into the requested type.
+pub(crate) fn decode_value<T: DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
+    serde_json::from_value(value).map_err(|err| ErrorBody::invalid_argument(err.to_string()))
 }
 
 pub(crate) fn project_error(error: ErrorBody) -> api_v1::ErrorBody {
@@ -154,7 +157,7 @@ pub(crate) fn received_error(error: api_v1::ErrorBody) -> ErrorBody {
         );
     }
     details.insert("reason".into(), Value::String(error.data.reason));
-    let data = decode_arguments(Value::Object(details))
+    let data = decode_value(Value::Object(details))
         .unwrap_or_else(|_| ErrorBody::new(Reason::Unavailable, "").data);
     ErrorBody {
         code: error.code,

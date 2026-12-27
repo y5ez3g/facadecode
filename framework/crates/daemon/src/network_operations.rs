@@ -7,12 +7,9 @@ use std::time::{Duration, SystemTime};
 use facade_base::address::{AgentAddress, AgentKey, parse_agent_address, parse_machine_selector};
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{self, Operation, daemon as wire};
+use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::machine::MachineQueryResult;
 use facade_base::model::machine::MachineState;
-use facade_base::{
-    jsonrpc::decode_arguments,
-    model::error::{ErrorBody, Reason},
-};
 use facade_base::{
     model::agent::AgentRef,
     model::machine::{ExecutionOutcome, MachineIdentity, MachineQueryStatus, Unavailable},
@@ -23,6 +20,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::api;
+use crate::api::decode_value;
 use crate::machine_service::{offline_machine, project_machine_query};
 use crate::network::{QueryRoute, RequestFailure, START_RECEIPT_WAIT, TargetReply, TargetRequest};
 use crate::records::{self, LookupCandidate, OperationTarget, Reach};
@@ -872,7 +870,7 @@ fn observe_agent_reply(
     received_at: SystemTime,
 ) -> Result<Vec<wire::AgentLookupCandidate>, ErrorBody> {
     row.last_seen = Some(facade_base::time::iso_time(received_at));
-    let records = decode_arguments(value);
+    let records = decode_value(value);
     row.status = if records.is_ok() {
         MachineQueryStatus::Answered
     } else {
@@ -938,7 +936,6 @@ pub(crate) mod tests {
     use std::sync::atomic::Ordering;
     use std::time::UNIX_EPOCH;
 
-    use facade_base::install::HeldPrograms;
     use serde_json::json;
 
     use crate::agents::AgentHandle;
@@ -967,7 +964,8 @@ pub(crate) mod tests {
         let program = folder.join("bin").join("test-build").join("facade");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, []).unwrap();
-        let held = Arc::new(HeldPrograms::open(&program, "test-build").unwrap());
+        let held =
+            Arc::new(facade_base::test_support::hold_programs(&program, "test-build").unwrap());
         let framework = folder.join("framework");
         std::fs::create_dir_all(&framework).unwrap();
         let connected = Connected::unconnected(folder, held);
@@ -1158,7 +1156,7 @@ pub(crate) mod tests {
         agent.remove("session_name");
         agent.get_mut("reference").unwrap()["machine_id"] = json!("older");
         let mut queried = QueriedAgents::default();
-        queried.add_peer_records("older", decode_arguments(reply).unwrap(), true);
+        queried.add_peer_records("older", decode_value(reply).unwrap(), true);
         let rows = agent_list_result(HOLDER, queried).agents;
         assert_eq!(rows[0].reference.machine_id, "older");
         assert_eq!(rows[0].session_name.as_deref(), Some("Conversation 1"));

@@ -11,6 +11,8 @@
 //! - The person's terminal — [`console`] and [`clipboard`]
 //! - Testing and measurement — [`test_points`], [`perf`] and `test_support` (when enabled)
 
+#![warn(unreachable_pub)]
+
 mod line;
 mod platform;
 mod protocol;
@@ -29,7 +31,7 @@ pub mod texts;
 pub mod time;
 
 pub use platform::{clipboard, console, files, ssh, startup, system, terminal, terminal_lines};
-pub use protocol::{address, api_v1, base64, jsonrpc};
+pub use protocol::{address, api_v1, base64};
 
 /// Installs and selects Facade Framework's programs in the Facade home, with one folder per build.
 pub mod install {
@@ -37,11 +39,13 @@ pub mod install {
         UpgradeDownloadFailure, latest_stable, legacy_package_failure, release_build,
         upgrade_command,
     };
+    #[cfg(windows)]
+    pub use crate::platform::programs::conpty_folder;
     pub use crate::platform::programs::{
-        CONPTY_FOLDER, HeldPrograms, LegacyStatus, LegacyUpgrade, bin_dir, check_this_build,
-        install_running, is_copied_relay, launcher, point_launchers_at, refuse_over_release,
-        repair_legacy_launchers, run_in_selected_home, select_for_takeover, select_running,
-        select_running_if_idle, selected_build, stage_for_takeover,
+        HeldPrograms, LegacyStatus, LegacyUpgrade, check_this_build, install_this_build,
+        is_copied_relay, launcher, point_launchers_at, refuse_over_release,
+        repair_legacy_launchers, run_in_selected_home, select_for_takeover, select_if_idle,
+        selected_build, stage_for_takeover,
     };
 }
 
@@ -60,13 +64,13 @@ pub mod service {
     #[cfg(windows)]
     pub use crate::platform::programs::clean_end_left_newer_build;
     pub use crate::platform::programs::{
-        KeeperStart, keeper_program, mark_clean_end, outside_desktop, start_daemon, start_keeper,
-        take_clean_end,
+        KeeperStart, mark_clean_end, outside_desktop, start_daemon, start_keeper,
+        start_keeper_for_daemon, take_clean_end,
     };
     pub use crate::platform::service::{
         Candidate, Locked, Report, RestartBackoff, Service, ServiceProcess, StartupChannel,
         StartupReport, active_installation_home, alternate_daemon_socket, authenticate_client,
-        authenticate_server, close_inherited, create_private_home, installed_facade_home, launch,
+        authenticate_server, close_inherited, create_private_home, installed_facade_home,
         live_holder, lock_home, take_startup_lease, termination_requested,
     };
 }

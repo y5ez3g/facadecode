@@ -22,8 +22,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[cfg(test)]
-use facade_base::model::machine::WindowDescription;
 use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
 use facade_base::{files, process, settings};
@@ -96,6 +94,30 @@ const SCHEMA: &str = "
 
 fn log(level: &str, message: &str) {
     facade_base::log::write("daemon", level, message);
+}
+
+/// The recorded description of a logical editor window.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WindowDescription {
+    /// The editor window instance's ID. It survives reloads and changes when the window reopens.
+    pub(crate) instance_id: String,
+    /// The window's name.
+    pub(crate) name: String,
+    /// `local`, or the remote authority, such as `ssh-remote+devbox`, of a window whose user
+    /// interface is on another computer.
+    pub(crate) environment: String,
+    /// A workspace the daemon can use to bind a reopened window to an earlier logical window.
+    /// Omitted for a window with no workspace.
+    pub(crate) workspace: Option<String>,
+    /// The window's folders, as absolute paths, in the editor's order. Each is a location, and so
+    /// is every checkout of a Git repository one of them is in.
+    pub(crate) folders: Vec<String>,
+    /// The window's Git branch prefix, which a new worktree's folder name leaves out. Omitted where
+    /// none is set.
+    pub(crate) branch_prefix: Option<String>,
+    /// The environment that the editor provided for the window's agents.
+    pub(crate) env: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// A logical editor window, in allocation order, and the instance last bound to it.
@@ -1169,7 +1191,7 @@ fn initialize(connection: &mut Connection, held: &[String]) -> rusqlite::Result<
     let machine_name = facade_base::address::default_machine_name(&hostname);
     transaction.execute(
         "INSERT INTO machine (singleton, machine_id, name) VALUES (1, ?1, ?2)",
-        params![machine_uuid(), machine_name],
+        params![facade_base::system::random_uuid(), machine_name],
     )?;
     transaction.commit()
 }
@@ -1274,19 +1296,6 @@ fn snapshot_launch_options(
         [serde_json::to_string(&LaunchOptions::default())?],
     )?;
     Ok(())
-}
-
-pub(super) fn machine_uuid() -> String {
-    let first = facade_base::system::random_u64();
-    let second = facade_base::system::random_u64();
-    format!(
-        "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
-        first >> 32,
-        (first >> 16) & 0xffff,
-        (first & 0x0fff) | 0x4000,
-        ((second >> 48) & 0x3fff) | 0x8000,
-        second & 0xffff_ffff_ffff,
-    )
 }
 
 /// Every record this build can read, and every agent ID in the table.
