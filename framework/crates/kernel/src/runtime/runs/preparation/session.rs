@@ -1,7 +1,7 @@
 //! Follows the session a run's CLI reports. A report counts once whoever is told says that it is
-//! saved. Unchanged files need only a metadata check, unless the file names a session its CLI has
-//! not saved yet: that one is read every second until it is saved. A report that was not saved is
-//! made again with the next read.
+//! saved; one that was not is made again with the next read. The follower rereads an unchanged file
+//! at the next check if the CLI has not yet saved the reported session or the last read failed. Only
+//! the first read failure in a series schedules a retry without CLI output.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -63,7 +63,9 @@ impl Follower {
     }
 }
 
-pub(super) async fn read(id: &str, file: PathBuf, logged: &mut bool) -> Option<Option<String>> {
+/// Reads the session file once. Returns `None` if the file is missing or unreadable. The
+/// `unreadable` flag suppresses repeated warnings until a read succeeds.
+pub(super) async fn read(id: &str, file: PathBuf, unreadable: &mut bool) -> Option<Option<String>> {
     match tokio::task::spawn_blocking(move || {
         facade_kernel::session::read_session_file(crate::catalog::catalog(), &file)
     })
@@ -71,16 +73,16 @@ pub(super) async fn read(id: &str, file: PathBuf, logged: &mut bool) -> Option<O
     .ok()?
     {
         facade_kernel::session::SessionFile::Session(session) => {
-            *logged = false;
+            *unreadable = false;
             Some(Some(session))
         }
         facade_kernel::session::SessionFile::NoSession => {
-            *logged = false;
+            *unreadable = false;
             Some(None)
         }
         facade_kernel::session::SessionFile::Missing => None,
         facade_kernel::session::SessionFile::Unreadable(why) => {
-            if !*logged {
+            if !*unreadable {
                 facade_base::log::write(
                     "daemon",
                     "warn",
@@ -88,7 +90,7 @@ pub(super) async fn read(id: &str, file: PathBuf, logged: &mut bool) -> Option<O
                         "could not read the session file of {id}: {why}; keeping its last session"
                     ),
                 );
-                *logged = true;
+                *unreadable = true;
             }
             None
         }
@@ -142,7 +144,7 @@ async fn track<R, F>(
 {
     let mut previous = None;
     let mut reported = None;
-    let mut logged = false;
+    let mut unreadable = false;
     let mut confirmed = false;
     // A start reads at once and once more a second later; a recovery read the file already.
     let mut soon = matches!(first, FirstRead::Now);
@@ -156,8 +158,13 @@ async fn track<R, F>(
         // read sees it saved, as the file itself does not change then.
         let unsaved = reported == Some(None) && current.is_some_and(|(_, size)| size > 0);
         if last || unsaved || previous.as_ref() != Some(&current) {
-            reported = read(&id, file.clone(), &mut logged).await;
-            previous = Some(current);
+            let first_failure = !unreadable;
+            reported = read(&id, file.clone(), &mut unreadable).await;
+            // START-16. A temporary lock can clear without changing the file's modification time or
+            // size. Retry once without output so a persistently unreadable file does not keep
+            // waking an idle run.
+            previous = (!unreadable).then_some(current);
+            soon |= unreadable && first_failure;
         }
         if let Some(session) = &reported
             && session != &saved
@@ -185,5 +192,79 @@ async fn track<R, F>(
             return;
         }
         until_due(&mut ended, &mut output, std::mem::take(&mut soon)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use tokio::sync::mpsc;
+    use tokio::time::timeout;
+
+    use super::*;
+
+    const SESSION: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    /// Blocks reads of `file` until the caller invokes the returned closure. The file's
+    /// modification time and size stay the same.
+    #[cfg(unix)]
+    fn hold(file: &Path) -> impl FnOnce() + use<> {
+        use std::os::unix::fs::PermissionsExt;
+        let file = file.to_owned();
+        let set = move |mode| {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(0o000);
+        move || set(0o600)
+    }
+
+    #[cfg(windows)]
+    fn hold(file: &Path) -> impl FnOnce() + use<> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        let held = options.read(true).share_mode(0).open(file).unwrap();
+        move || drop(held)
+    }
+
+    /// START-16. After a failed read, the follower retries one second later even without CLI output.
+    /// If that retry fails, the next output triggers another check. The file stays unchanged
+    /// throughout.
+    #[tokio::test(start_paused = true)]
+    async fn start_16_a_session_file_that_could_not_be_read_is_read_again() {
+        for (failures, comes_by_itself) in [(1, true), (2, false)] {
+            let folder = facade_base::test_support::TestFolder::new("session-held");
+            let file = folder.join("session");
+            std::fs::write(&file, format!("{SESSION}\n")).unwrap();
+            let let_go = hold(&file);
+            let (reports, mut reported) = mpsc::unbounded_channel();
+            let report = move |report: SessionReport| {
+                if let SessionReport::New(session) = report {
+                    reports.send(session).unwrap();
+                }
+                std::future::ready(true)
+            };
+            let (output, changes) = watch::channel(());
+            let first = FirstRead::AfterOutput;
+            let follower = Follower::start("a1".into(), file, None, changes, first, report);
+            output.send_replace(());
+            // Restore access halfway between the last failed read and the next possible retry.
+            tokio::time::sleep(READ_INTERVAL * failures + READ_INTERVAL / 2).await;
+            let_go();
+            let mut session = timeout(READ_INTERVAL * 60, reported.recv()).await;
+            assert_eq!(
+                session.is_ok(),
+                comes_by_itself,
+                "after {failures} failed reads"
+            );
+            if session.is_err() {
+                output.send_replace(());
+                session = timeout(READ_INTERVAL * 2, reported.recv()).await;
+            }
+            let session = session.expect("a report after the next output").flatten();
+            assert_eq!(session.as_deref(), Some(SESSION));
+            follower.run_ended();
+            follower.finished().await;
+        }
     }
 }

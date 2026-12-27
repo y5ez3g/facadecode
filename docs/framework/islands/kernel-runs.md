@@ -223,12 +223,14 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   ownership record and current files still match. A run-owned workspace file has a private ownership record with its
   canonical workspace, relative path and content digest. Preparation publishes a complete file without replacing
   existing content. It removes the owned file, and the folders that leaves empty, on exit, failed launch, replacement
-  and orphan cleanup. Edits or substitutions leave the file alone. The session file is checked by its modified time and
-  size a second after the run's terminal gives output, as a CLI saves its session while it works: at most once a second
-  while output goes on, once more a quiet second after it, and nothing while the run is idle. It is read when they
-  change, when it names a session its CLI has not saved yet, and once more after the run ends; a session that was not
-  saved is reported again a second later. The reason a run has no tools goes into its launch notes and the daemon log on
-  one line, with the run's credential taken out.
+  and orphan cleanup. Edits or substitutions leave the file alone. The session follower checks the file's modification
+  time and size one second after the CLI produces output. It checks at most once a second while output continues and
+  once more after a second of silence. At each check, the follower reads the file if either value has changed, the
+  previous read failed or the CLI has not yet saved the reported session. It also reads the file once more when the run
+  ends. After the first failed read, the follower retries one second later even if the CLI produces no output. If that
+  retry fails, further checks during the run require CLI output. The follower does not keep polling an idle agent. A
+  session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
+  notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
 - **Interface** (runs only): `Preparation::new(folders, Arc<Held>)`,
   `prepare(&Launch, RunKind) -> Result<PreparedRun, ErrorBody>`, `replace_folders`, `recover_project_files`,
