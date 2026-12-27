@@ -553,8 +553,8 @@ fn remove(file: &Path, folders: usize) -> io::Result<()> {
 mod tests {
     use super::*;
     use facade_base::test_support::TestFolder;
+    use facade_kernel::rules::hooks::HookHost;
     use facade_kernel::rules::project::{EntryFormat, recover};
-    use facade_kernel::rules::session::HookHost;
     use serde_json::json;
 
     /// Where Grok Build's project file holds the shared server.

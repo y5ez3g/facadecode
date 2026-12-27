@@ -239,7 +239,8 @@ framework
 │   │   ├── launch        the command, environment changes, files and notes for a run
 │   │   ├── project       configuration entries shared by runs in the same project
 │   │   ├── mcp           MCP server entries and checks that match relays to runs
-│   │   ├── session       session reports, hooks, the run's session file and saved session lookup
+│   │   ├── hooks         hook commands, input and output
+│   │   ├── session       session reports, the run's session file and saved session lookup
 │   │   ├── history       shared readers for CLI session histories and transcripts
 │   │   ├── reading       screen frames, CLI state and waits
 │   │   ├── input_box     tracking the input box and its contents across frames

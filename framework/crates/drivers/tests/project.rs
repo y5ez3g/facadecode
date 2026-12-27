@@ -1,10 +1,10 @@
 //! The current build must recognize and remove the shared project entries that earlier versions
 //! created for the same Facade home.
 
+use facade_kernel::rules::hooks::{HookHost, hook_command_words};
 use facade_kernel::rules::project::recover;
 #[cfg(windows)]
 use facade_kernel::rules::project::{EntryFormat, ProjectEntry};
-use facade_kernel::rules::session::{HookHost, encoded_powershell_words};
 
 /// The entry that gives the tools to the runs of `cli` in one project.
 #[cfg(windows)]
@@ -23,7 +23,7 @@ fn tools_entry(
 /// The `text` of an entry with its hook command as words. Windows encodes that command.
 fn readable(text: &str) -> String {
     text.split('"')
-        .map(|part| encoded_powershell_words(part).map_or(part.into(), |words| words.join(" ")))
+        .map(|part| hook_command_words(part).map_or(part.into(), |words| words.join(" ")))
         .collect::<Vec<String>>()
         .join("\"")
 }

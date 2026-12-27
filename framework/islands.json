@@ -97,11 +97,10 @@
 					"to": ["drivers"],
 					"for": "Use shared functions to read CLI settings and saved sessions, parse arguments and build MCP server entries and hook commands.",
 					"names": [
-						"rules::arguments", "rules::config", "rules::history", "rules::launch::toml_folder",
-						"rules::mcp", "rules::project::check_entry", "rules::project::shared_entry",
-						"rules::session::encoded_powershell_words", "rules::session::hook_command",
-						"rules::session::hook_transcript", "rules::session::HookArg", "rules::session::HookHost",
-						"rules::session::shell_words"
+						"rules::arguments", "rules::config", "rules::history", "rules::hooks::hook_command",
+						"rules::hooks::hook_command_words", "rules::hooks::hook_transcript",
+						"rules::hooks::HookArg", "rules::hooks::HookHost", "rules::launch::toml_folder",
+						"rules::mcp", "rules::project::check_entry", "rules::project::shared_entry"
 					],
 					"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
 					"on_error": "A missing file is not an error. The readers treat CLI settings files they cannot read or parse as missing. If reading session history fails, the call returns an `ErrorBody` that identifies the affected path. The readers treat session history data as missing if it is invalid JSON or exceeds a size limit. If an entry cannot be added to a project file, `check_entry` returns the reason."
@@ -109,9 +108,14 @@
 				{
 					"to": ["facade"],
 					"for": "Install the CLI catalog, handle calls from CLI hooks and clean up the environment a new run inherits from another run.",
-					"names": ["rules::catalog", "rules::environment", "rules::launch", "rules::session"],
-					"promises": "When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. The only file in a run folder that a hook can change is the session file.",
-					"on_error": "If a hook cannot find its run, it does nothing. If the run belongs to another Facade home, the hook leaves it untouched and logs the mismatch in `hook.log`. Hooks always exit with status 0 so they do not block the CLI."
+					"names": [
+						"rules::catalog::Catalog", "rules::catalog::Cli", "rules::environment::leave_runs",
+						"rules::environment::RUN_FOLDER", "rules::hooks::HookRules", "rules::hooks::save_session",
+						"rules::launch::INSTRUCTIONS_FILE", "rules::session::run_folder",
+						"rules::session::SESSION_FILE", "rules::session::SessionChange"
+					],
+					"promises": "`facade` installs the catalog once at startup. Subsequent queries through `Cli` and `Catalog` leave the data unchanged. When a session hook names a CLI, it reads only that CLI's rule file. For compatibility with older versions, a session hook that omits the CLI name reads all built-in rule files. Only `save_session` changes a file. It updates the session file in the run's folder.",
+					"on_error": "If a hook finds no matching run, it leaves the session file unchanged. If the run belongs to another Facade home, the hook also logs the mismatch in `hook.log`. The caller must verify the run folder before calling `save_session`. If the write fails, `save_session` returns the I/O error. `facade` ignores that error. Hooks always exit with status 0 so they do not block the CLI."
 				}
 			]
 		},

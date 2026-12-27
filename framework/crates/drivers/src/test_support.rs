@@ -14,12 +14,13 @@ use facade_kernel::rules::catalog::{Catalog, Cli, Env, Registration};
 use facade_kernel::rules::config::merge_settings;
 use facade_kernel::rules::entries::{Entry, find, read, select};
 use facade_kernel::rules::environment::remove_run_environment;
+use facade_kernel::rules::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::rules::launch::{CommandLine, GivenTools, LaunchOrigin, Run, RunServer, plan};
 use facade_kernel::rules::mcp::Relay;
 use facade_kernel::rules::reading::{
     Frame, FrameReading, ScreenState, control_row, read_frame, read_wait,
 };
-use facade_kernel::rules::session::{HookArg, HookHost, hook_command, resume_args};
+use facade_kernel::rules::session::resume_args;
 use facade_kernel::rules::typing::{self, LineBreakKey};
 use facade_screen::Screen;
 use serde_json::{Value, json};

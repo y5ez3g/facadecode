@@ -17,12 +17,12 @@ mod session;
 use std::path::Path;
 
 use facade_kernel::rules::catalog::{Profile, Program};
+use facade_kernel::rules::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::rules::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::rules::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
 use facade_kernel::rules::reading::Reading;
-use facade_kernel::rules::session::{HookArg, HookHost, hook_command};
 use serde::Deserialize;
 use serde_json::json;
 

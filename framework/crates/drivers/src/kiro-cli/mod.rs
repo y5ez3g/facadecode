@@ -15,12 +15,13 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::history::{Folder, directory_entries, read_metadata};
+use facade_kernel::rules::hooks::{HookArg, HookHost, hook_command};
 use facade_kernel::rules::mcp::SERVER;
 use facade_kernel::rules::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
 use facade_kernel::rules::reading::Reading;
-use facade_kernel::rules::session::{HookArg, HookHost, SessionRule, hook_command};
+use facade_kernel::rules::session::SessionRule;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

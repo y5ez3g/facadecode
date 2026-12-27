@@ -102,13 +102,14 @@ production code, excluding `catalog`.
 | 1 | `typing` | Encodes keys, pastes and parts of messages as terminal input | — | [Interface](#interface) |
 | 2 | `history` | Defines `SavedSession` and provides shared functions for reading session files, transcripts and SQLite indexes | `config` | [sessions](#sessions) |
 | 2 | `input_box` | Locates the input box where text appeared and reads its contents in later frames | `reading` | [input_box](#input_box) |
-| 3 | `session` | Handles CLI hooks and session reports, maintains the run's session file and looks up saved sessions | `config`, `history` | [sessions](#sessions) |
+| 3 | `session` | Interprets session reports, maintains the run's session file and looks up saved sessions | `history` | [sessions](#sessions) |
 | 4 | `arguments` | Parses CLI arguments and handles model and effort options | `config`, `session` | [command_line](#command_line) |
+| 4 | `hooks` | Builds hook commands for a CLI, interprets hook input and prepares hook output | `config`, `environment`, `session` | [sessions](#sessions), [wiring](#wiring) |
 | 4 | `mcp` | Builds MCP server entries and helps the daemon match relays to managed runs | `config`, `environment` | [wiring](#wiring) |
 | 5 | `entries` | Reads the `clis` table in `facade.json` and resolves the program, arguments and environment for a launch | `arguments`, `session` | [command_line](#command_line) |
-| 5 | `project` | Defines how to add, recognize and remove shared project entries, including entries from earlier versions | `config`, `environment`, `mcp` | [wiring](#wiring) |
-| 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
-| 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
+| 5 | `project` | Defines how to add, recognize and remove shared project entries, including entries from earlier versions | `config`, `environment`, `hooks`, `mcp` | [wiring](#wiring) |
+| 6 | `launch` | Builds the command line, environment changes, files and notes for a start or resume | `arguments`, `config`, `environment`, `hooks`, `mcp`, `project`, `session` | [command_line](#command_line), [wiring](#wiring) |
+| 7 | `runtime::runs` | Prepares a run's files, starts and stops it through the keeper and follows its session | `entries`, `environment`, `hooks`, `launch`, `mcp`, `project`, `session` | [runs](kernel-runs.md) |
 | 8 | `runtime::agent` | Holds a running agent's terminal, screen and state, and types into it | `input_box`, `reading`, `runs`, `typing` | [agent](kernel-agent.md) |
 | 9 | `runtime` | Joins the two parts, follows each run to its end and is what the daemon uses of them. Both parts use its `RunId`, `Launch`, `Ledger` and event stream | `agent`, `history`, `launch`, `runs` | [runtime](kernel-runs.md#runtime) |
 
@@ -225,13 +226,11 @@ delegates CLI-specific operations to methods on `Driver`.
 
 **facade** (`facade hook …` and the environment the Shell sends with a start request)
 
-- The `session` module defines the input keys and output for each CLI's hooks. `RunStart` supplies `run_start_reply`
-  with the start hook's input, the run's own session and the instructions. `title_command` builds the command and
-  arguments that `facade hook title` uses to run the person's title command in the system shell.
-- `session::session_from_hook`, `session::session_from_prompt`, `session::title_hook`, `session::approval_reply`,
-  `session::is_hook_process`, `session::owns_session`, `session::write_session_file`, `session::run_folder`,
-  `launch::INSTRUCTIONS_FILE`, `environment::own_session_variable`, `environment::approval_server_variable` and
-  `environment::background_job_variables`.
+- The `hooks` module interprets hook input and formats hook output for each CLI. `HookRules::session_start`,
+  `HookRules::session_prompt` and `HookRules::title` each return a `SessionChange`. `hooks::save_session` applies that
+  change to the run's session file. `Cli::run_start_output` and `Cli::approval_output` format what the hook prints.
+- `Cli::needs_hook_process`, `Cli::is_hook_process`, `HookRules::background_job_variables`, `session::run_folder`,
+  `session::SESSION_FILE`, `launch::INSTRUCTIONS_FILE` and `environment::RUN_FOLDER`.
 - The Shell uses `environment::leave_runs` to prepare the environment it sends to the daemon with a start request.
 - `environment::leave_runs(catalog, env)`: puts back the configuration folder that a Devin run an earlier build started
   replaced, in the environment a child launch from that run uses; runs now leave it as it is. It also removes a Copilot
@@ -501,12 +500,11 @@ the native stores with shared helpers from the kernel's `history.rs`.
 - **Interface:**
   - Within the kernel: `SessionRule::check` validates the resume template, and `launch` calls `session::resume_args(profile, session)` to fill in the session ID.
   - `facade hook` (`hooks.rs`):
-    - `session_from_hook(rules, input) -> Option<Option<Reported>>` reads a `SessionStart` hook's `session_id` and `transcript_path`. `session::title_hook(rules, input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `Some(None)` or `SessionChange::Clear` means no session is selected, and `None` or `SessionChange::Ignore` means leave the file alone.
-    - For Qoder runs started by earlier versions, `session_from_prompt(cli, input) -> Option<Reported>` asks the driver to extract the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
-    - The reported session is then written with `write_session_file`.
+    - `HookRules::session_start(input) -> SessionChange` reads a `SessionStart` hook's `session_id` and `transcript_path`. `HookRules::title(input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `SessionChange::Set` carries the reported session. `SessionChange::Clear` means no session is selected. `SessionChange::Ignore` leaves the file unchanged.
+    - For Qoder runs started by earlier versions, `HookRules::session_prompt(input) -> SessionChange` asks the driver to extract the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
+    - `save_session(rules, run, change, env)` applies the change to the session file. It records a session only if `Session::owns_session` confirms that the session belongs to the run.
     - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` names the session file in the run folder.
-    - `rules.owns_session(env, session)` checks whether the reported session belongs to the run. The hook records only sessions that belong to the run.
-    - `environment::own_session_variable(cli)` returns the name of the variable that holds the CLI's current session ID. `RunStart` passes that ID to the driver.
+    - `environment::own_session_variable(cli)` returns the name of the variable that holds the CLI's current session ID. `Cli::run_start_output` reads that ID and passes it to the driver in `RunStart`.
     - `rules.background_job_variables()` returns the names of variables that identify background jobs. Hooks that run in background jobs do not report sessions.
   - The daemon and `runtime`:
     - Run preparation finds the file with `run_folder` and `SESSION_FILE`, and writes the session a resume continues with `write_session_file(path, Some(&Reported::saved(id)))`. `WriteFailure::NotWritten` fails the start; `NotDurable` is logged.
@@ -625,7 +623,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
     on Unix and `C:\<session-flags>\config.toml` on Windows, with a literal `C:` regardless of the run's drive.
     Hooks already in `hooks.json` keep Codex's one-time review.
   - Each hook command is written in a form its CLI hands intact to the program that runs it
-    (the kernel's `session::hook_command`). The supported forms include encoded PowerShell for Codex and
+    (the kernel's `hooks::hook_command`). The supported forms include encoded PowerShell for Codex and
     Muse Code, POSIX and cmd.exe, with either `facade` or `facade.exe` as the program.
   - Each hook command ends with `--home` and the run's Facade home (`Run::hook_host`, START-67).
   - Muse Code runs hooks without the run's environment. Facade Framework includes the run's
@@ -679,7 +677,7 @@ run. The kernel also defines the formats of Facade Framework's hooks.
   - The kernel's `Catalog::legacy_run_matches` tells the daemon whether a relay carries the marker of a run started
     under an earlier protocol. The function calls `project::serves_guest` to determine whether the CLI's Guest entry can
     serve a managed run.
-  - `facade hook` uses the kernel's `run_start_reply`, `approval_reply`, `owns_session` and
+  - `facade hook` uses the kernel's `run_start_output`, `approval_output`, `save_session` and
     `background_job_variables`. A run reads its instructions from `INSTRUCTIONS_FILE`.
     On `PermissionRequest`, Muse Code's driver approves calls to Facade Framework tools on the run's server. If the run
     uses an alias because another installation owns the name `facade`, the `PreToolUse` hook blocks calls to that

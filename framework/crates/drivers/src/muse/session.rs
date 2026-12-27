@@ -47,13 +47,13 @@ impl Session for Driver {
     }
 
     fn on_hook(&self, event: &HookEvent) -> HookOutcome {
-        let reply = match event {
+        let output = match event {
             HookEvent::Instructions(start) => run_start(start),
-            HookEvent::Approve { input, server } => output(input, *server),
+            HookEvent::Approve { input, server } => approval(input, *server),
             HookEvent::Prompt { .. } | HookEvent::Title { .. } => None,
         };
         HookOutcome {
-            reply,
+            output,
             ..HookOutcome::default()
         }
     }
@@ -96,7 +96,7 @@ fn session_start_context(context: &str) -> String {
 
 /// The reply to the hook `input`: approval for a tool of the run's server and, where that server
 /// took another name, a block on the other installation's tool that names the run's instead.
-fn output(input: &Value, managed_server: Option<&str>) -> Option<String> {
+fn approval(input: &Value, managed_server: Option<&str>) -> Option<String> {
     let name = managed_server.filter(|name| {
         *name == MANAGED_ALIAS
             || name
@@ -317,13 +317,12 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use facade_base::test_support::TestFolder;
-    use facade_kernel::rules::session::approval_reply;
     use serde_json::{Value, json};
 
     use crate::test_support::{ID, built_in, replays, resumes_with};
 
     fn approval_output(name: &str, input: &Value, server: Option<&str>) -> Option<String> {
-        approval_reply(built_in(name), input, server)
+        built_in(name).approval_output(input, |_| server.map(String::from))
     }
 
     #[test]

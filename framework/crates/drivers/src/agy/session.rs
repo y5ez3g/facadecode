@@ -25,7 +25,7 @@ impl Session for Driver {
     fn on_hook(&self, event: &HookEvent) -> HookOutcome {
         match event {
             HookEvent::Instructions(start) => HookOutcome {
-                reply: Some(match start.instructions {
+                output: Some(match start.instructions {
                     Some(instructions) => {
                         json!({"injectSteps":[{"ephemeralMessage":instructions}]}).to_string()
                     }
@@ -108,20 +108,15 @@ fn contains_folder(uris: &str, scope: &Folder<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use facade_kernel::rules::session::{HookRules, RunStart, run_start_reply, title_hook};
+    use facade_kernel::rules::hooks::HookRules;
 
     use super::*;
     use crate::test_support::{ID, built_in, native_mcp_evidence, replays, resumes_with};
 
     #[test]
     fn antigravity_s_hooks_answer_in_its_own_format() {
-        let start = RunStart {
-            input: None,
-            own_session: None,
-            instructions: Some("hi"),
-        };
         assert_eq!(
-            run_start_reply(built_in("agy"), &start),
+            built_in("agy").run_start_output(None, Some("hi"), |_| None),
             Some(json!({ "injectSteps": [{ "ephemeralMessage": "hi" }] }).to_string())
         );
     }
@@ -130,7 +125,7 @@ mod tests {
     /// input changes nothing.
     #[test]
     fn antigravity_s_title_names_the_conversation_it_shows() {
-        let title = |input: &str| title_hook(HookRules::Every(crate::catalog()), input.as_bytes());
+        let title = |input: &str| HookRules::Every(crate::catalog()).title(input.as_bytes());
         let input = format!(
             r#"{{"product":"antigravity","session_id":"","conversation_id":"{}","agent_state":"idle"}}"#,
             ID.to_uppercase()

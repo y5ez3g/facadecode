@@ -25,6 +25,7 @@ use facade_kernel::rules::catalog::Env;
 use facade_kernel::rules::catalog::Profile;
 use facade_kernel::rules::config::{parse_jsonc, project_files, read_config};
 use facade_kernel::rules::environment::Role;
+use facade_kernel::rules::hooks::{HookArg, hook_command, hook_command_words};
 use facade_kernel::rules::launch::{
     FilePart, GivenTools, INSTRUCTIONS_FILE, Launch, LaunchOrigin, LaunchPlan, NoteAt, Run,
     RunServer,
@@ -32,7 +33,6 @@ use facade_kernel::rules::launch::{
 use facade_kernel::rules::mcp::{
     MCP_FILE, Relay, SERVER, ServerEntry, command_entry, is_server_program,
 };
-use facade_kernel::rules::session::{HookArg, encoded_powershell_words, hook_command, shell_words};
 use serde_json::{Value, json};
 
 use super::{Driver, MANAGED_ALIAS, settings_file};
@@ -390,7 +390,7 @@ fn guest_group(group: &Value) -> bool {
 
 /// Earlier installations used a shell command or encoded PowerShell, with an optional Facade home.
 fn guest_hook(command: &str) -> bool {
-    let Some(words) = encoded_powershell_words(command).or_else(|| shell_words(command)) else {
+    let Some(words) = hook_command_words(command) else {
         return false;
     };
     let words = match words.as_slice() {

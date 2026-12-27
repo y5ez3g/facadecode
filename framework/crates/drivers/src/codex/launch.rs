@@ -349,10 +349,10 @@ fn inline_toml(value: &toml::Value) -> Option<String> {
 mod tests {
     use facade_kernel::rules::config::shell_word;
     use facade_kernel::rules::environment::RunVariables;
+    use facade_kernel::rules::hooks::hook_command_words;
     use facade_kernel::rules::launch::{CommandLine, GivenTools};
     use facade_kernel::rules::mcp::RUN_CREDENTIAL_ARG;
     use facade_kernel::rules::project::ProjectEntries;
-    use facade_kernel::rules::session::{encoded_powershell_words, shell_words};
 
     use super::*;
     use crate::test_support::{
@@ -670,9 +670,7 @@ mod tests {
             let command = table["hooks"]["SessionStart"][0]["hooks"][0]["command"]
                 .as_str()
                 .unwrap();
-            encoded_powershell_words(command)
-                .or_else(|| shell_words(command))
-                .unwrap()
+            hook_command_words(command).unwrap()
         };
         let codex = launch("codex", &["fix it"], &[]);
         let without_tools = start(

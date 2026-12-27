@@ -16,6 +16,7 @@ pub mod project;
 
 // Session: hooks, saved sessions and their files.
 pub mod history;
+pub mod hooks;
 pub mod session;
 
 // Typing: what is typed into the terminal.

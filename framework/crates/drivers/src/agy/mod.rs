@@ -13,9 +13,9 @@ use std::time::SystemTime;
 
 use facade_base::files::real_path;
 use facade_kernel::rules::catalog::{Profile, Program};
+use facade_kernel::rules::hooks::HookHost;
 use facade_kernel::rules::project::{Project, RecoveredProject};
 use facade_kernel::rules::reading::Reading;
-use facade_kernel::rules::session::HookHost;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 

@@ -22,10 +22,11 @@ use crate::rules::arguments::{Added, ArgsGrammar, Choices, chooses_session, name
 use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::rules::config::{merge_settings, toml_string};
 use crate::rules::environment::{EnvironmentRule, RunVariables, Variable};
+use crate::rules::hooks::{HookArg, HookHost, hook_command};
 use crate::rules::mcp::{Relay, SERVER};
 use crate::rules::project::ProjectEntries;
 use crate::rules::rule_text::Wrong;
-use crate::rules::session::{self, Capture, HookArg, HookHost, hook_command};
+use crate::rules::session::{self, Capture};
 
 /// Where a hook reads the instructions for its run.
 pub const INSTRUCTIONS_FILE: &str = "instructions.md";

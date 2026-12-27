@@ -18,9 +18,9 @@ use serde_json::{Map, Value, json};
 use crate::rules::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
 use crate::rules::config::toml_string;
 use crate::rules::environment::{RUN_FOLDER, own_session_variable};
+use crate::rules::hooks::HookHost;
 use crate::rules::mcp::{RUN_TOKEN, SERVER, launcher};
 use crate::rules::rule_text::Wrong;
-use crate::rules::session::HookHost;
 
 /// What the runs in one project share.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -10,9 +10,8 @@ use facade_kernel::rules::history::{
     Folder, History, SavedSession, directory_entries, prompt_text, read_transcript, stores_at,
     title, uuid,
 };
-use facade_kernel::rules::session::{
-    HookEvent, HookOutcome, Reported, Session, SessionChange, hook_transcript,
-};
+use facade_kernel::rules::hooks::hook_transcript;
+use facade_kernel::rules::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
 use serde_json::Value;
 
 use super::{Driver, PROMPT_HOOK, config_dir};
@@ -190,9 +189,8 @@ fn user_prompt(row: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use facade_base::system::{SYSTEM, System};
-    use facade_kernel::rules::session::{
-        HookRules, Reported, session_from_hook, session_from_prompt,
-    };
+    use facade_kernel::rules::hooks::HookRules;
+    use facade_kernel::rules::session::{Reported, SessionChange};
 
     use crate::test_support::replays;
 
@@ -217,31 +215,28 @@ mod tests {
             "permission_mode": "yolo",
             "prompt": "Local session capture check.",
         });
-        let cli = |name| crate::catalog().get(name).unwrap().unwrap();
+        let prompt = |cli, input: &str| {
+            HookRules::Of(crate::catalog().get(cli).unwrap().unwrap())
+                .session_prompt(input.as_bytes())
+        };
         let payload = input.to_string();
         assert_eq!(
-            session_from_prompt(cli("qoder"), payload.as_bytes()),
-            Some(Reported {
+            prompt("qoder", &payload),
+            SessionChange::Set(Reported {
                 id: ID.into(),
                 saved_in: Some(transcript.into())
             })
         );
         assert_eq!(
-            session_from_hook(HookRules::Every(crate::catalog()), payload.as_bytes()),
-            None
+            HookRules::Every(crate::catalog()).session_start(payload.as_bytes()),
+            SessionChange::Ignore
         );
-        assert_eq!(session_from_prompt(cli("claude"), payload.as_bytes()), None);
+        assert_eq!(prompt("claude", &payload), SessionChange::Ignore);
         input["transcript_path"] = serde_json::Value::Null;
-        assert_eq!(
-            session_from_prompt(cli("qoder"), input.to_string().as_bytes()),
-            None
-        );
+        assert_eq!(prompt("qoder", &input.to_string()), SessionChange::Ignore);
         input["transcript_path"] = transcript.into();
         input["agent_id"] = "subagent".into();
-        assert_eq!(
-            session_from_prompt(cli("qoder"), input.to_string().as_bytes()),
-            None
-        );
+        assert_eq!(prompt("qoder", &input.to_string()), SessionChange::Ignore);
     }
 
     /// START-64: a start's words keep all but the CLI's own choice of a session.

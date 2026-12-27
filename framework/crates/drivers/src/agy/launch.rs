@@ -15,9 +15,9 @@ use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
 use facade_kernel::rules::arguments::{spans, values, without_spans};
 use facade_kernel::rules::config::{home, merge_settings, parse_jsonc};
+use facade_kernel::rules::hooks::{HookArg, hook_command};
 use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, NoteAt, Run};
 use facade_kernel::rules::mcp::{RUN_TOKEN, Relay, SERVER, ServerEntry, command_entry, launcher};
-use facade_kernel::rules::session::{HookArg, hook_command};
 use serde_json::{Map, Value, json};
 
 use super::{Driver, PLUGIN_FOLDER, PLUGIN_ROOT};

@@ -215,11 +215,7 @@ mod tests {
             assert!(!text.contains(private), "{private}");
         }
         let hook = agent["hooks"][0]["action"]["command"].as_str().unwrap();
-        let words = if cfg!(windows) {
-            facade_kernel::rules::session::encoded_powershell_words(hook)
-        } else {
-            facade_kernel::rules::session::shell_words(hook)
-        };
+        let words = facade_kernel::rules::hooks::hook_command_words(hook);
         let event = ["hook", "session-start", "--cli", "kiro-cli", "--home"];
         assert_eq!(words.unwrap(), [&[facade][..], &event, &[home]].concat());
     }

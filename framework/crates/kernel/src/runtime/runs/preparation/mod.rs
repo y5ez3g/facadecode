@@ -18,12 +18,13 @@ use facade_base::launch::LaunchCommand;
 use facade_base::model::error::ErrorBody;
 use facade_base::programs::display_command;
 use facade_kernel::rules::catalog::Cli;
+use facade_kernel::rules::hooks::HookHost;
 use facade_kernel::rules::launch::{self, GivenTools, Run, redacted};
 use facade_kernel::rules::mcp::Relay;
 use facade_kernel::rules::project::{
     self, ProjectEntries, ProjectEntry, RecoveredProject, Withdrawal,
 };
-use facade_kernel::rules::session::{self as cli_session, HookHost};
+use facade_kernel::rules::session as cli_session;
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
 use crate::runtime::Launch;
@@ -551,7 +552,7 @@ mod tests {
         let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
         let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
         let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
-        let hook = facade_kernel::rules::session::shell_words(hook.as_str().unwrap()).unwrap();
+        let hook = facade_kernel::rules::hooks::hook_command_words(hook.as_str().unwrap()).unwrap();
         assert_eq!(hook[hook.len() - 2..], ["--home", named]);
     }
 
