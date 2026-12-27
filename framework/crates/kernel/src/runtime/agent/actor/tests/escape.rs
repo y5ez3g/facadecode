@@ -320,6 +320,9 @@ async fn draft_after_split_focus(
         .typist
         .draft_deadline()
         .expect("the paste has a deadline");
+    // Pause the clock so slow terminal I/O cannot use up the 50 ms the actor allows
+    // for the rest of the focus report after Escape.
+    let (keep, held) = hold_clock();
     write_raw_escape(&mut actor, &mut cli).await;
     if menu_between {
         actor.person.goes_on(Instant::now());
@@ -347,7 +350,6 @@ async fn draft_after_split_focus(
     assert_eq!(bytes, tail);
     assert!(!actor.person.lone_escape());
 
-    tokio::time::pause();
     tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
     if menu_between {
         let draft = format!("\x1b[?25h{}", plain_claude_frame("a message", ""));
@@ -355,6 +357,8 @@ async fn draft_after_split_focus(
     }
     assert!(shown(&actor).contains("a message"));
     actor.type_next();
+    drop(keep);
+    held.await.unwrap();
     (actor, settled)
 }
 

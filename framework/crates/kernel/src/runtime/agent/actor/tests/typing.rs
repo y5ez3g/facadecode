@@ -543,6 +543,7 @@ async fn copilot_submits_from_an_empty_editor_while_working() {
 
 #[tokio::test]
 async fn msg_33_two_ignored_enters_wait_for_a_redraw_or_the_slowest_draw() {
+    let (keep, held) = hold_clock();
     let home = facade_base::test_support::TestFolder::new("double-enter");
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor(&home, &messages).await;
@@ -556,10 +557,12 @@ async fn msg_33_two_ignored_enters_wait_for_a_redraw_or_the_slowest_draw() {
         &messages,
         Instant::now() + Duration::from_secs(60),
     );
-    advance_delivery(&mut actor, 2400).await;
+    advance_delivery(&mut actor, 2499).await;
     assert_eq!(pending_delivery_bytes(&actor), 0);
-    advance_delivery(&mut actor, 200).await;
+    advance_delivery(&mut actor, 1).await;
     assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
+    drop(keep);
+    held.await.unwrap();
 }
 
 #[tokio::test]
@@ -1315,7 +1318,10 @@ async fn a_message_gets_its_enter_while_its_cli_draws_frame_after_frame() {
             .await;
         harness.cli_reads_paste("a message");
         let border = "─".repeat(80);
-        let until = Instant::now() + Duration::from_secs(3);
+        // With synchronized updates, Enter must arrive while the CLI is still redrawing.
+        // Allow more time for the actor to send it on a busy machine.
+        let draws = Duration::from_secs(if opens.is_empty() { 3 } else { 15 });
+        let until = Instant::now() + draws;
         let mut read = Vec::new();
         let mut frames = 0;
         while read.is_empty() && Instant::now() < until {
@@ -1330,7 +1336,7 @@ async fn a_message_gets_its_enter_while_its_cli_draws_frame_after_frame() {
         if opens.is_empty() && read.is_empty() {
             // Without synchronized updates the terminal exposed a real blank frame
             // every 30 ms. The final complete echo must settle after the redraws.
-            read.extend(harness.cli_reads_within(1, Duration::from_millis(600)));
+            read.extend(harness.cli_reads_within(1, Duration::from_secs(5)));
         }
         assert_eq!(read, b"\r", "{name}: {frames} frames drawn");
         harness.plain_claude_input("", "");

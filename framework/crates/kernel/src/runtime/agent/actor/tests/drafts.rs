@@ -415,6 +415,7 @@ async fn msg_33_a_swallowed_enter_cannot_expose_a_folded_command_to_delivery() {
 
 #[tokio::test]
 async fn msg_33_a_persons_enter_needs_a_later_input_frame_or_the_slowest_draw() {
+    let (keep, held) = hold_clock();
     for source in [DraftInput::Raw, DraftInput::Typed] {
         for redraw in [true, false] {
             let home = facade_base::test_support::TestFolder::new("post-enter");
@@ -434,11 +435,6 @@ async fn msg_33_a_persons_enter_needs_a_later_input_frame_or_the_slowest_draw() 
                 Instant::now() + Duration::from_secs(60),
             );
             advance_delivery(&mut actor, 2400).await;
-            assert_eq!(
-                pending_delivery_bytes(&actor),
-                0,
-                "the input has not been drawn"
-            );
             if redraw {
                 read_output(
                     &mut actor,
@@ -447,11 +443,21 @@ async fn msg_33_a_persons_enter_needs_a_later_input_frame_or_the_slowest_draw() 
                 )
                 .await;
             }
-            advance_delivery(&mut actor, 200).await;
+            // After this redraw, the input rows must stay unchanged for 200 ms. Without a
+            // redraw, only 100 ms remain of the 2.5-second wait after Enter.
+            let left = if redraw { 200 } else { 100 };
+            advance_delivery(&mut actor, left - 1).await;
+            assert_eq!(
+                pending_delivery_bytes(&actor),
+                0,
+                "the input has not been drawn"
+            );
             advance_delivery(&mut actor, 1).await;
             assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
         }
     }
+    drop(keep);
+    held.await.unwrap();
 }
 
 #[tokio::test]
