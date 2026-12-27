@@ -319,7 +319,7 @@ migration, including fresh initialization, and has no production reader for it.
 The [agent screen](kernel-agent.md#screen) and [state](kernel-agent.md#state) own their durable files. The [screen log
 reader](../../../framework/crates/kernel/src/runtime/agent/screen/codec.rs) (`LogReader`) accepts the plain header and
 the header requiring the same generation's checkpoint. Recovery can [fall back to the preceding
-generation](../../../framework/crates/kernel/src/runtime/agent/screen/tests.rs)
+generation](../../../framework/crates/kernel/src/runtime/agent/screen/mod.rs)
 (`a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing`). The [Keeper](../spec/interfaces/keeper-api.md) and
 daemon hold live native resources during execution and recovery. They exchange native copies on authenticated links.
 

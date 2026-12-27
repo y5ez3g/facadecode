@@ -249,3 +249,57 @@ impl LogReader {
         Ok(Some(record))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs::OpenOptions;
+
+    use super::*;
+    use crate::runtime::agent::screen::ScreenLog;
+    use crate::runtime::agent::screen::disk::log_path;
+    use crate::runtime::agent::screen::tests::{Recorder, recover_quietly, temp_dir};
+
+    #[test]
+    fn a_record_is_written_whole_through_short_and_interrupted_writes() {
+        /// Takes at most three bytes per write and fails every other write with EINTR.
+        struct Stingy(Vec<u8>, bool);
+        impl Write for Stingy {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.1 = !self.1;
+                if self.1 {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let taken = bytes.len().min(3);
+                self.0.extend_from_slice(&bytes[..taken]);
+                Ok(taken)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = Stingy(Vec::new(), false);
+        let records = [
+            output_record(b"\x1b[31mred\xe2\x82"),
+            resize_record(40, 12),
+            output_record(b"\xacx"),
+        ];
+        for record in &records {
+            ScreenLog::write_record(&mut out, record).unwrap();
+        }
+        assert_eq!(out.0, records.concat());
+    }
+
+    #[test]
+    fn a_record_length_too_large_to_add_to_is_a_bad_record() {
+        let (_folder, dir) = temp_dir("hugelength");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let mut log = OpenOptions::new()
+            .append(true)
+            .open(log_path(&dir, 1))
+            .unwrap();
+        writeln!(log, "output {}", u64::MAX - 1).unwrap();
+        drop((log, recorder));
+        assert_eq!(recover_quietly(&dir, None).screen.text(10), ["FIRST"]);
+    }
+}

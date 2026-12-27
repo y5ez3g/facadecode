@@ -20,8 +20,6 @@ mod startup_diagnostic;
 mod startup_window;
 mod state;
 mod terminal;
-#[cfg(test)]
-mod tests;
 mod typist;
 mod viewers;
 

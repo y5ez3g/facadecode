@@ -476,3 +476,646 @@ impl Saved {
         Ok((output, length, cleanup))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::agent::screen::admission::Writers;
+    use crate::runtime::agent::screen::tests::{
+        Recorder, copy_dir, generations, make_undeletable, numbered_lines, recover_quietly, state,
+        temp_dir,
+    };
+    use crate::runtime::agent::screen::{CHECKPOINT_AFTER_BYTES, LoggedScreen, MAX_FEED_BYTES};
+
+    #[test]
+    fn a_crash_inside_the_last_record_drops_only_that_record() {
+        let (_folder, dir) = temp_dir("truncated");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        // Older checkpoints kept the title in metadata alone.
+        let checkpoint = Checkpoint::capture_with_title(&recorder.screen, Some("checkpoint title"));
+        write_checkpoint(&dir, 1, &checkpoint).unwrap();
+        let (screen, title) = load(&dir, "a1", false).unwrap();
+        assert_eq!(title.as_deref(), Some("checkpoint title"));
+        let mut viewer = Screen::new(40, 6, SCROLLBACK_ROWS);
+        let drawn = viewer.feed(&screen.redraw(false, false));
+        assert_eq!(drawn.title_change.as_deref(), Some("checkpoint title"));
+
+        recorder.output(b"first line\r\n\x1b]0;a title\x07");
+        recorder.resize(30, 6);
+        recorder.output(b"second line\r\n");
+        let complete = state(&recorder.screen);
+        let length = std::fs::metadata(log_path(&dir, 1)).unwrap().len();
+        recorder.output(b"third \xe2\x82\xac line\r\n");
+        let last = std::fs::metadata(log_path(&dir, 1)).unwrap().len();
+        let copy = dir.with_file_name("a1-copy");
+        for cut in length..last {
+            copy_dir(&dir, &copy);
+            OpenOptions::new()
+                .write(true)
+                .open(log_path(&copy, 1))
+                .unwrap()
+                .set_len(cut)
+                .unwrap();
+            let recovered = recover_quietly(&copy, None);
+            assert_eq!(
+                state(&recovered.screen),
+                complete,
+                "log cut at byte {cut} of {last}"
+            );
+        }
+        copy_dir(&dir, &copy);
+        let recovered = recover_quietly(&copy, None);
+        assert_eq!(state(&recovered.screen), state(&recorder.screen));
+        assert_eq!(
+            recovered.log.unwrap().recovered_title.as_deref(),
+            Some("a title")
+        );
+        let (screen, title) = load(&copy, "a1", false).unwrap();
+        assert_eq!(title.as_deref(), Some("a title"));
+        let mut viewer = Screen::new(30, 6, SCROLLBACK_ROWS);
+        let drawn = viewer.feed(&screen.redraw(false, false));
+        assert_eq!(drawn.title_change.as_deref(), Some("a title"));
+    }
+
+    /// The log of agent a1 in `dir`'s generation `generation`, and its length.
+    fn log_length(dir: &Path, generation: u64) -> u64 {
+        std::fs::metadata(log_path(dir, generation)).unwrap().len()
+    }
+
+    #[test]
+    fn after_a_clean_end_output_goes_on_in_the_published_log_and_a_crash_recovery_gives_the_same_screen()
+     {
+        let (_folder, dir) = temp_dir("cleanend");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(&numbered_lines(0, 20));
+        recorder.resize(30, 6);
+        recorder.output(b"before the takeover \xe2\x82\xac\r\n");
+        let Recorder { screen, log } = recorder;
+        drop(log);
+        let (files, length) = (generations(&dir), log_length(&dir, 1));
+        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {}, false);
+        assert_eq!(state(&recovered.screen), state(&screen));
+        assert_eq!(
+            (generations(&dir), log_length(&dir, 1)),
+            (files.clone(), length),
+            "a clean end's recovery writes nothing"
+        );
+        let mut next = Recorder {
+            screen: recovered.screen,
+            log: recovered.log.expect("the log goes on"),
+        };
+        next.output(b"after the takeover\r\n");
+        next.resize(40, 6);
+        assert!(
+            log_length(&dir, 1) > length && generations(&dir) == files,
+            "the output goes on in the published log"
+        );
+        // A crash now: the next recovery replays both daemons' output from the same checkpoint.
+        let copy = dir.with_file_name("a1-copy");
+        copy_dir(&dir, &copy);
+        assert_eq!(
+            state(&recover_quietly(&copy, None).screen),
+            state(&next.screen)
+        );
+        // A crash inside a record the new daemon appended drops only that record.
+        let (complete, whole) = (state(&next.screen), log_length(&dir, 1));
+        next.output(b"cut \xe2\x82\xac short\r\n");
+        for cut in whole..log_length(&dir, 1) {
+            copy_dir(&dir, &copy);
+            OpenOptions::new()
+                .write(true)
+                .open(log_path(&copy, 1))
+                .unwrap()
+                .set_len(cut)
+                .unwrap();
+            assert_eq!(
+                state(&recover_quietly(&copy, None).screen),
+                complete,
+                "log cut at byte {cut}"
+            );
+        }
+    }
+
+    #[test]
+    fn files_a_clean_end_does_not_leave_are_folded_as_after_a_crash() {
+        let (_folder, dir) = temp_dir("notclean");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"whole\r\n");
+        let complete = state(&recorder.screen);
+        let whole = log_length(&dir, 1);
+        recorder.output(b"cut short\r\n");
+        let copy = dir.with_file_name("a1-copy");
+        // A log whose last record is cut: the new daemon appends nothing after it, and the fold
+        // drops that record.
+        copy_dir(&dir, &copy);
+        OpenOptions::new()
+            .write(true)
+            .open(log_path(&copy, 1))
+            .unwrap()
+            .set_len(whole + 3)
+            .unwrap();
+        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {}, false);
+        assert_eq!(state(&recovered.screen), complete);
+        assert_eq!(
+            recovered.log.as_ref().map(|log| log.generation),
+            Some(2),
+            "{:?}",
+            generations(&copy)
+        );
+        // A log after the published one that follows unlogged output, which no replay reads: a fold
+        // deletes it, so the published log is not appended to with that log after it.
+        copy_dir(&dir, &copy);
+        create_log(&copy, 2, true).unwrap();
+        let recovered = recover_after_clean_end(&copy, "a1", None, &|| {}, false);
+        assert_eq!(
+            recovered.log.as_ref().map(|log| log.generation),
+            Some(3),
+            "{:?}",
+            generations(&copy)
+        );
+        assert!(!log_path(&copy, 2).exists(), "{:?}", generations(&copy));
+        // A checkpoint under way when that daemon ended: its log goes on after the published one's,
+        // and the two are folded.
+        let _job = recorder.capture();
+        recorder.output(b"in the next generation\r\n");
+        let recovered = recover_after_clean_end(&dir, "a1", None, &|| {}, false);
+        assert_eq!(state(&recovered.screen), state(&recorder.screen));
+        assert_eq!(
+            recovered.log.as_ref().map(|log| log.generation),
+            Some(3),
+            "{:?}",
+            generations(&dir)
+        );
+    }
+
+    #[test]
+    fn a_damaged_published_checkpoint_falls_back_to_the_generation_before_it() {
+        let (_folder, dir) = temp_dir("fallback");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(&numbered_lines(0, 40));
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(&numbered_lines(40, 80));
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(&numbered_lines(80, 90));
+        // After the second publication, generations 2 and 3 remain: the fallback and the current
+        // one.
+        assert_eq!(
+            generations(&dir),
+            ["2.checkpoint", "2.log", "3.checkpoint", "3.log", "current"]
+        );
+        let mut damaged = std::fs::read(checkpoint_path(&dir, 3)).unwrap();
+        let middle = damaged.len() / 2;
+        damaged[middle] ^= 1;
+        std::fs::write(checkpoint_path(&dir, 3), damaged).unwrap();
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(state(&recovered.screen), state(&recorder.screen));
+        assert_eq!(
+            generations(&dir),
+            ["4.checkpoint", "4.log", "current"],
+            "the fold leaves one checkpoint and one log"
+        );
+    }
+
+    #[test]
+    fn a_resize_after_a_checkpoint_replays_at_the_sizes_the_output_had() {
+        let (_folder, dir) = temp_dir("resize");
+        let mut recorder = Recorder::new(&dir, 80, 10);
+        recorder.output(
+            b"\x1b[2;70Hfar right\x1b[5;1Hwide line that is longer than forty columns, so it wraps \
+              when narrow\r\n",
+        );
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(b"\x1b[3;60Hlater\x1b[3;62H\x1b[K\x1b[8;1Hbefore resize");
+        recorder.resize(40, 10);
+        recorder.output(
+            b"\x1b[1;35Hedge\x1b[6;1H\x1b[2Kafter resize, a line longer than forty columns",
+        );
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(state(&recovered.screen), state(&recorder.screen));
+    }
+
+    #[test]
+    fn saved_size_is_the_size_recovery_restores_with_resizes_logged_after_the_checkpoint() {
+        // After a restart, an ended agent takes its size from `saved_size`, which follows the chain
+        // `replay` follows on its own.
+        let (_folder, dir) = temp_dir("savedsize");
+        let mut recorder = Recorder::new(&dir, 80, 10);
+        recorder.output(b"before\r\n");
+        recorder.resize(60, 12);
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        assert_eq!(saved_size(&dir), (60, 12), "the checkpoint's size");
+        recorder.resize(100, 30);
+        recorder.output(b"after\r\n");
+        recorder.resize(90, 25);
+        assert_eq!(
+            saved_size(&dir),
+            (90, 25),
+            "the last size logged after the checkpoint"
+        );
+        // A checkpoint taken and not yet published: the chain goes on into the next generation's
+        // log.
+        let _never_published = recorder.capture();
+        recorder.resize(70, 20);
+        assert_eq!(
+            saved_size(&dir),
+            (70, 20),
+            "the last size logged in the next generation's log"
+        );
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(
+            (recovered.screen.cols(), recovered.screen.rows()),
+            (70, 20),
+            "the size recovery restores"
+        );
+    }
+
+    #[test]
+    fn the_logged_size_is_the_agent_s_size_and_the_terminal_s_counts_only_without_a_checkpoint() {
+        let (_folder, dir) = temp_dir("loggedsize");
+        let mut recorder = Recorder::new(&dir, 80, 10);
+        recorder.output(b"some text\r\n");
+        recorder.resize(60, 12);
+        // A terminal left one column narrower by a recovery that ended inside its nudge does not
+        // change the agent's size.
+        for _ in 0..3 {
+            let recovered = recover_quietly(&dir, Some((59, 12)));
+            assert_eq!((recovered.screen.cols(), recovered.screen.rows()), (60, 12));
+        }
+        let empty = dir.with_file_name("a2");
+        let recovered = recover_quietly(&empty, Some((59, 12)));
+        assert_eq!(
+            (recovered.screen.cols(), recovered.screen.rows()),
+            (59, 12),
+            "without a checkpoint, the terminal's size is all there is"
+        );
+    }
+
+    #[test]
+    fn crashes_before_a_fold_is_published_never_replay_a_line_twice() {
+        let (_folder, dir) = temp_dir("refold");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(&numbered_lines(0, 60));
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(&numbered_lines(60, 90));
+        // Leave an unfinished sequence so recovery must keep the records after its checkpoint.
+        recorder.output(b"tail \x1b[3");
+        let expected = state(&recorder.screen);
+        let copy = dir.with_file_name("a1-copy");
+        let mut candidate: Option<String> = None;
+        for attempt in 0..4 {
+            // Simulate a recovery that deletes an unpublished candidate, writes its replacement,
+            // and ends before publishing it.
+            copy_dir(&dir, &copy);
+            let _ = recover_quietly(&copy, None);
+            let folded = std::fs::read_to_string(copy.join("current"))
+                .unwrap()
+                .trim()
+                .to_string();
+            if let Some(earlier) = candidate.replace(folded.clone()) {
+                assert!(
+                    folded.parse::<u64>().unwrap() > earlier.parse::<u64>().unwrap(),
+                    "recovery chooses a checkpoint number above every file on disk"
+                );
+                std::fs::remove_file(dir.join(format!("{earlier}.checkpoint"))).unwrap();
+                std::fs::remove_file(dir.join(format!("{earlier}.log"))).unwrap();
+            }
+            for file in [format!("{folded}.checkpoint"), format!("{folded}.log")] {
+                std::fs::copy(copy.join(&file), dir.join(&file)).unwrap();
+            }
+            copy_dir(&dir, &copy);
+            let recovered = recover_quietly(&copy, None);
+            assert_eq!(state(&recovered.screen), expected, "attempt {attempt}");
+            assert_eq!(
+                generations(&copy).len(),
+                3,
+                "the next recovery deletes the unpublished candidate: {:?}",
+                generations(&copy)
+            );
+        }
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(state(&recovered.screen), expected);
+        assert_eq!(generations(&dir).len(), 3, "{:?}", generations(&dir));
+    }
+
+    #[test]
+    fn an_unfinished_state_is_kept_raw_so_a_third_recovery_equals_the_original_chain() {
+        let cases: [(&[u8], &[u8]); 4] = [
+            (
+                b"main text\r\n\x1b[?1049h\x1b[2;3Halternate",
+                b" more\x1b[?1049lback on main",
+            ),
+            (b"plain \x1b[3", b"1mRED\x1b[0m done"),
+            (b"euro \xe2\x82", b"\xac sign"),
+            (b"\x1b[?2026hhalf a fr", b"ame\x1b[?2026l shown"),
+        ];
+        for (case, (unfinished, continuation)) in cases.iter().enumerate() {
+            let (_folder, dir) = temp_dir(&format!("unfinished{case}"));
+            let mut recorder = Recorder::new(&dir, 40, 6);
+            recorder.output(&numbered_lines(0, 30));
+            let job = recorder.capture();
+            recorder.finish(job).unwrap();
+            recorder.output(&numbered_lines(30, 40));
+            recorder.output(unfinished);
+            let second = recover_quietly(&dir, None);
+            drop(second);
+            let mut third = recover_quietly(&dir, None);
+            third.screen.feed(continuation);
+            recorder.output(continuation);
+            assert_eq!(state(&third.screen), state(&recorder.screen), "case {case}");
+        }
+    }
+
+    #[test]
+    fn a_synchronized_update_the_daemon_ended_is_replayed_where_it_ended() {
+        // Follow the synchronized-update end with a resize, a title change, or the rest of an
+        // unfinished sequence.
+        let after_end: [&[&[u8]]; 3] = [
+            &[b"RESIZE"],
+            &[b"\x1b]0;new title\x07", b"\x1b[?2026l"],
+            &[b"\x1b[3", b"1mRED\x1b[0m"],
+        ];
+        for (case, steps) in after_end.iter().enumerate() {
+            let (_folder, dir) = temp_dir(&format!("syncend{case}"));
+            let mut recorder = Recorder::new(&dir, 80, 6);
+            recorder.output(b"\x1b]0;old title\x07\x1b[?2026h\x1b[1;70HMARK");
+            if case == 2 {
+                recorder.output(steps[0]);
+            }
+            assert!(recorder.screen.synchronized_update_deadline().is_some());
+            recorder.end_sync();
+            match case {
+                0 => recorder.resize(40, 6),
+                1 => recorder.output(steps[0]),
+                _ => recorder.output(steps[1]),
+            }
+            recorder.output(b"\x1b[?2026l tail");
+            let recovered = recover_quietly(&dir, None);
+            assert_eq!(
+                state(&recovered.screen),
+                state(&recorder.screen),
+                "case {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fold_whose_unclean_records_would_fill_a_log_checkpoints_where_they_do() {
+        let (_folder, dir) = temp_dir("foldcap");
+        let mut recorder = Recorder::new(&dir, 80, 6);
+        recorder.output(b"MAIN\r\n\x1b[?1049hALT");
+        // Fill the first log without reaching a clean point. Test a crash there, then another after
+        // an unpublished forced checkpoint and a second full log.
+        let chunk = vec![0u8; 64 * 1024];
+        while !recorder.log.must_force_checkpoint() {
+            recorder.output(&chunk);
+        }
+        let one_log = dir.with_file_name("a1-one-log");
+        copy_dir(&dir, &one_log);
+        let _never_published = recorder.capture();
+        while recorder.log.log_bytes + MAX_RECORD_BYTES <= MAX_LOG_BYTES {
+            recorder.output(&chunk);
+        }
+        let two_logs = dir.with_file_name("a1-two-logs");
+        copy_dir(&dir, &two_logs);
+        for copy in [&one_log, &two_logs] {
+            let recovered = recover_quietly(copy, None);
+            assert_eq!(recovered.screen.text(6), recorder.screen.text(6));
+            let folded =
+                std::fs::metadata(log_path(copy, recovered.log.as_ref().unwrap().generation))
+                    .unwrap()
+                    .len();
+            assert!(
+                folded + MAX_RECORD_BYTES <= MAX_LOG_BYTES,
+                "{}: the folded log holds {folded} bytes, too many for the next record",
+                copy.display()
+            );
+            // The actor can keep appending without sealing the log. Recovery must include those
+            // records and keep the combined log within its limit.
+            let (mut log, mut screen) = (recovered.log.unwrap(), recovered.screen);
+            log.append_output(b"\r\nAFTER");
+            screen.feed(b"\r\nAFTER");
+            assert!(log.file.is_some(), "the log was sealed");
+            drop(log);
+            let again = recover_quietly(copy, None);
+            assert_eq!(again.screen.text(6), screen.text(6));
+            let refolded = std::fs::metadata(log_path(copy, again.log.unwrap().generation))
+                .unwrap()
+                .len();
+            assert!(
+                refolded <= folded + output_record(b"\r\nAFTER").len() as u64,
+                "the log grew from {folded} to {refolded} bytes"
+            );
+        }
+        // Once the CLI is back on the main screen, the fold starts from that clean point instead,
+        // and keeps the main screen.
+        recorder.output(b"\x1b[?1049lBACK");
+        recover_quietly(&dir, None);
+        assert_eq!(
+            recover_quietly(&dir, None).screen.text(6),
+            recorder.screen.text(6)
+        );
+    }
+
+    #[test]
+    fn a_fold_that_cannot_be_published_is_removed_and_its_generation_created_again() {
+        let (_folder, dir) = temp_dir("foldfailed");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(b"SECOND\r\n");
+        std::fs::create_dir(dir.join("current.next")).unwrap();
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(recovered.screen.text(10), ["FIRST", "SECOND"]);
+        // Recovery synced the folder first and deleted generation 1, below the one it started from;
+        // the failed fold is removed.
+        assert_eq!(
+            generations(&dir),
+            ["2.checkpoint", "2.log", "current", "current.next"]
+        );
+        std::fs::remove_dir(dir.join("current.next")).unwrap();
+        let (mut log, mut screen) = (recovered.log.unwrap(), recovered.screen);
+        assert!(log.file.is_none(), "the log starts sealed");
+        screen.feed(b"THIRD\r\n");
+        let job = log
+            .prepare_checkpoint(Checkpoint::capture(&screen))
+            .expect("expected a log for the checkpoint");
+        assert_eq!(
+            job.generation, 3,
+            "retry the same checkpoint and log number"
+        );
+        let cleanup = job.run().unwrap();
+        log.finish_checkpoint(Ok(Ok(cleanup)));
+        assert_eq!(
+            generations(&dir),
+            ["2.checkpoint", "2.log", "3.checkpoint", "3.log", "current"],
+            "the recovered checkpoint and log remain as the fallback"
+        );
+        let mut damaged = std::fs::read(checkpoint_path(&dir, 3)).unwrap();
+        damaged[30] ^= 1;
+        std::fs::write(checkpoint_path(&dir, 3), damaged).unwrap();
+        assert_eq!(
+            recover_quietly(&dir, None).screen.text(10),
+            ["FIRST", "SECOND"]
+        );
+    }
+
+    #[test]
+    fn a_fold_published_before_its_cleanup_fails_stays_published() {
+        let (_folder, dir) = temp_dir("foldcleanup");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(b"SECOND\r\n");
+        // Prevent deletion of the oldest log. Cleanup must still delete the other obsolete
+        // generations before returning the error.
+        make_undeletable(&log_path(&dir, 1));
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(recovered.screen.text(10), ["FIRST", "SECOND"]);
+        assert!(
+            recovered.log.as_ref().is_some_and(|log| log.file.is_some()),
+            "the fold is published, so the actor logs into it"
+        );
+        drop(recovered);
+        assert_eq!(
+            recover_quietly(&dir, None).screen.text(10),
+            ["FIRST", "SECOND"]
+        );
+    }
+
+    #[test]
+    fn replaying_a_long_run_of_resizes_reports_progress() {
+        let (_folder, dir) = temp_dir("resizeprogress");
+        let mut recorder = Recorder::new(&dir, 80, 24);
+        let mut logged = 0;
+        for rows in [24, 25].into_iter().cycle() {
+            recorder.log.append_resize(80, rows);
+            logged += resize_record(80, rows).len() as u64;
+            if logged > CHECKPOINT_AFTER_BYTES {
+                break;
+            }
+        }
+        let reports = std::cell::Cell::new(0);
+        recover(&dir, "a1", None, &|| reports.set(reports.get() + 1), false);
+        assert!(
+            reports.get() >= 1,
+            "no progress over {logged} bytes of resizes"
+        );
+    }
+
+    /// Reads `left` bytes from `inner`, then fails, to simulate a disk read failure.
+    struct FailingAfter {
+        inner: File,
+        left: usize,
+    }
+
+    impl Read for FailingAfter {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.left == 0 {
+                return Err(io::Error::other("a disk read failed"));
+            }
+            let wanted = buffer.len().min(self.left);
+            let read = self.inner.read(&mut buffer[..wanted])?;
+            self.left -= read;
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn a_recovery_whose_log_fails_inside_a_record_leaves_the_files_to_the_next_one() {
+        let (_folder, dir) = temp_dir("readfailure");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(b"SECOND\r\n");
+        recorder.output(&vec![0u8; MAX_FEED_BYTES]);
+        drop(recorder);
+        let files = || {
+            generations(&dir)
+                .iter()
+                .map(|name| (name.clone(), std::fs::read(dir.join(name)).unwrap()))
+                .collect::<Vec<_>>()
+        };
+        let before = files();
+        // Generation 2's log fails after its first 8192 bytes, inside the body of its second
+        // record.
+        let failing = log_path(&dir, 2);
+        let recovered = recover_with(
+            &dir,
+            "a1",
+            None,
+            &|| {},
+            &|path| {
+                let file = File::open(path)?;
+                Ok(if path == failing {
+                    Box::new(FailingAfter {
+                        inner: file,
+                        left: 8192,
+                    }) as Box<dyn Read>
+                } else {
+                    Box::new(file)
+                })
+            },
+            false,
+        );
+        assert!(
+            recovered.screen.text(10).is_empty() && recovered.log.is_none(),
+            "a read error is not a damaged record"
+        );
+        assert_eq!(files(), before);
+        assert_eq!(
+            recover_quietly(&dir, None).screen.text(10),
+            ["FIRST", "SECOND"]
+        );
+    }
+
+    /// TERM-45: a screen for a CLI that draws an emoji with U+FE0F one column wide stays so when it
+    /// is read again from its checkpoint and log, loaded, held with its log or recovered.
+    #[tokio::test]
+    async fn term_45_a_screen_read_from_its_files_keeps_a_selected_emoji_narrow() {
+        static WRITERS: Writers = Writers::new();
+        let (_folder, dir) = temp_dir("narrow-selector");
+        // Where the letter after the emoji stands on each of the first two rows.
+        let columns = |screen: &Screen| {
+            let view = screen.view();
+            [0, 1].map(|row| {
+                let letter = view.rows[row].iter().find(|cell| cell.text() == "x");
+                letter.map(|cell| cell.column)
+            })
+        };
+        let mut logged = LoggedScreen::create(dir.clone(), "a1", 40, 6).await;
+        logged.set_narrow_selector(true);
+        logged.feed("\u{2708}\u{fe0f}x\r\n".as_bytes());
+        logged.log.as_mut().unwrap().output_since_capture = CHECKPOINT_AFTER_BYTES;
+        logged.log.as_mut().unwrap().log_bytes = MAX_LOG_BYTES;
+        logged.checkpoint_with_writers(&WRITERS);
+        let written = logged.checkpoint_written().await;
+        logged.finish_checkpoint(written);
+        // The first row now comes from the checkpoint, and the second from the log after it.
+        logged.feed("\u{2708}\u{fe0f}x".as_bytes());
+        assert_eq!(columns(logged.screen()), [Some(1), Some(1)]);
+
+        for with_log in [false, true] {
+            logged.let_go().await;
+            let held = if with_log {
+                logged.hold_with_log().await
+            } else {
+                logged.hold().await
+            };
+            assert!(held);
+            assert_eq!(columns(logged.screen()), [Some(1), Some(1)], "{with_log}");
+        }
+        logged.let_go().await;
+        let wide = load(&dir, "a1", false).unwrap().0;
+        assert_eq!(columns(&wide), [Some(2), Some(2)]);
+        let recovered = recover(&dir, "a1", None, &|| {}, true);
+        assert_eq!(columns(&recovered.screen), [Some(1), Some(1)]);
+    }
+}

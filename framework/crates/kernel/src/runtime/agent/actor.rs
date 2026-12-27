@@ -3386,38 +3386,40 @@ enum KeysFrom {
 
 #[cfg(test)]
 mod tests {
-    use super::super::SLOWEST_DRAW;
-    mod claude_exit;
-    mod claude_queued_m373;
-    mod codex_m307;
-    mod codex_w264_a1;
-    mod devin_m121;
-    mod devin_moved_probe;
-    mod dialog;
+    mod dialogs;
     mod drafts;
-    mod kiro_windows_probe;
-    mod m129;
-    mod said_hint;
-    mod typed_line;
-    mod views;
+    mod escape;
+    mod receipt;
+    mod runs;
+    mod said;
+    mod startup;
+    mod typing;
 
+    use std::io;
     use std::path::Path;
+    use std::sync::mpsc as std_mpsc;
     use std::time::SystemTime;
 
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, TextWritten};
-    use facade_base::terminal::{TestCli, test_terminal};
+    use facade_base::terminal::{PtyMaster, TestCli, test_terminal};
     use facade_kernel::input_box::{Shape, new_symbol};
+    use facade_screen::Screen;
 
     use super::*;
-    use crate::runtime::agent::tests::{claude_trust_frame, plain_claude_frame, record};
+    use crate::runtime::agent::screen::ScreenLog;
+    use crate::runtime::agent::state::Kept;
+    use crate::runtime::agent::typist::{MessageTyping, TypingAnswer};
+    use crate::runtime::agent::viewers::{ViewerSnapshot, viewer_channel};
     use crate::runtime::agent::{
-        Kept, MessageTyping, StateStart, Status, ToolsConnection, ToolsStage,
+        AgentHandle, MAX_QUEUED_COMMANDS, SCROLLBACK_ROWS, SLOWEST_DRAW, START_TIMEOUT, StateStart,
+        Status, ToolsConnection, ToolsStage, screen as screen_log, spawn_with_trust, viewers,
     };
     use crate::runtime::events::Events;
     use crate::runtime::ledger::Ledger;
     use crate::runtime::ledger::tests::{
         Messages, RESPONSE_GRACE, Settled, message, messages, number, post_new,
     };
+    use crate::runtime::runs::ToolsGiven;
 
     /// A message is ready to paste, and the test controls the terminal afterward.
     async fn pending_paste(folder: &Path) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
@@ -3505,86 +3507,6 @@ mod tests {
         events.next_now().map(|_| actor.links.shared.show())
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn start_42_a_live_initializer_releases_the_prompt_without_a_screen_state() {
-        let home = facade_base::test_support::TestFolder::new("prompt-initializer");
-        let (messages, _) = messages();
-        let (mut actor, _cli) = test_actor(&home, &messages).await;
-        actor
-            .state
-            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
-        actor.record_state();
-        assert!(!actor.start_prompt_ready());
-        let mut connection = ToolsConnections::new(actor.run, true);
-        connection.initialized = 1;
-        actor.links.tools.send_replace(connection);
-        assert!(actor.start_prompt_ready());
-        connection.accepting = false;
-        actor.links.tools.send_replace(connection);
-        assert!(!actor.start_prompt_ready());
-        connection.accepting = true;
-        connection.run += 1;
-        actor.links.tools.send_replace(connection);
-        assert!(!actor.start_prompt_ready());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn startup_error_publishes_before_its_slow_diagnosis() {
-        let home = facade_base::test_support::TestFolder::new("actor-slow-startup-diagnosis");
-        let (messages, _) = messages();
-        let (mut actor, _cli) = test_actor(&home, &messages).await;
-        let started = Instant::now();
-        actor
-            .state
-            .restarted(started, crate::runtime::runs::ToolsGiven::Injected);
-        let (release, diagnostic) = oneshot::channel::<String>();
-        actor.startup_diagnostic =
-            StartupDiagnostic::Checking(tokio::spawn(async move { diagnostic.await.ok() }));
-        actor.record_state();
-        assert!(!actor.start_prompt_ready());
-        assert_eq!(actor.state_at, Some(started + super::super::START_TIMEOUT));
-        let mut events = reports(&mut actor);
-
-        tokio::time::advance(super::super::START_TIMEOUT).await;
-        actor.publish_state();
-        let status =
-            published(&actor, &mut events).expect("the startup error is reported at the deadline");
-        assert_eq!(status.state, ManagedAgentState::Error);
-        assert_eq!(status.tools_reason, Some(ToolsReason::NotConnected));
-        let detail = status.state_detail.unwrap();
-        assert_eq!(
-            (detail.reason, detail.text),
-            (Some(StateReason::NotReady), None),
-            "a CLI that has not finished starting is not ready (START-44)"
-        );
-        assert!(actor.start_prompt_ready());
-
-        let hint = "The account reached its inotify instance limit";
-        release.send(hint.to_owned()).unwrap();
-        actor.startup_diagnostic.finish().await;
-        actor.publish_state();
-        let status = published(&actor, &mut events)
-            .expect("the completed diagnosis updates the startup error");
-        assert_eq!(status.state, ManagedAgentState::Error);
-        assert_eq!(
-            status.state_detail.unwrap().text,
-            Some(format!(
-                "its CLI's activity could not be determined within 30 seconds of startup. {hint}"
-            ))
-        );
-    }
-
-    // Muse 1.4.25 on Windows, 120 columns by 30 rows. The composer and its cursor are
-    // from the recording. The clock and the CLI's responses to the new keys are controlled.
-    const MUSE_WINDOWS_DRAFT: &str = "📨 Message m35 from command line · no reply address: answer in your terminal\n\
-         perf-busy-25-11\ncount from 1 to 300, one number per line, no tools";
-
-    fn muse_windows_output() -> Vec<&'static [u8]> {
-        recorded_output(include_bytes!(
-            "../../../../drivers/tests/cases/muse/agent/muse-1.4.25-win32-delivery.log"
-        ))
-    }
-
     /// The output records of a screen log, in order.
     fn recorded_output(log: &'static [u8]) -> Vec<&'static [u8]> {
         let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
@@ -3603,21 +3525,6 @@ mod tests {
         .collect()
     }
 
-    async fn replay_muse_output(actor: &mut Actor, cli: &mut TestCli, frames: &[&[u8]]) {
-        for &frame in frames {
-            if frame.len() < 1000 {
-                read_output(actor, cli, frame).await;
-            } else {
-                // A full recorded redraw can fill the Darwin PTY before the actor reads.
-                let mut writer = cli.try_clone().unwrap();
-                let bytes = frame.to_owned();
-                let writing = tokio::task::spawn_blocking(move || writer.write_output(&bytes));
-                read_buffered_frames(actor, frame.len()).await;
-                writing.await.unwrap().unwrap();
-            }
-        }
-    }
-
     // MSG-33. Journals made before split pastes lack the intermediate echo. Add
     // just that frame at the recorded insertion point and replay the rest unchanged.
     async fn replay_header(actor: &mut Actor, cli: &mut TestCli, first: char) {
@@ -3633,743 +3540,6 @@ mod tests {
         let bytes = intent.write.clone();
         issue_delivery(actor).await;
         expect_cli_input(cli, &bytes);
-    }
-
-    async fn paste_into(actor: &mut Actor, cli: &mut TestCli, text: &str, first: &str) {
-        until_offered(actor).await;
-        let header = actor
-            .pending_delivery
-            .as_ref()
-            .expect("first character")
-            .write
-            .clone();
-        issue_delivery(actor).await;
-        expect_cli_input(cli, &header);
-        read_output(actor, cli, first.as_bytes()).await;
-        until_offered(actor).await;
-        let body = actor
-            .pending_delivery
-            .as_ref()
-            .expect("response to the signal");
-        assert!(matches!(body.kind, DeliveryWrite::Body));
-        let tail = &text[text.chars().next().unwrap().len_utf8()..];
-        let pad = if text.ends_with('\n') { "" } else { " " };
-        let expected = format!("\x1b[200~{}{pad}\x1b[201~", tail.replace('\n', "\r"));
-        assert_eq!(body.write, expected.as_bytes());
-        issue_delivery(actor).await;
-        expect_cli_input(cli, expected.as_bytes());
-    }
-
-    async fn muse_windows_first_enter(
-        home: &Path,
-        messages: &Messages,
-        frames: &[&[u8]],
-        deadline: Instant,
-        text: &str,
-    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
-        let (mut actor, mut cli) = test_actor_sized(home, messages, "muse", 120, 30).await;
-        let program = crate::catalog::cli(Some("muse"));
-        // Use Muse's Windows console settings on every host playing the recorded output.
-        let console = facade_kernel::typing::ConsoleTyping {
-            per_char: Duration::from_millis(1),
-            records_above_bmp: true,
-            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-            burst_end_key: None,
-            key_records: false,
-        };
-        actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
-        // The earlier startup records negotiate terminal modes. Begin with the empty composer.
-        replay_muse_output(&mut actor, &mut cli, &frames[6..24]).await;
-        let (kept, settled) = post_new(messages, message(0, "a1"));
-        actor.typist.deliver(MessageTyping::new(
-            text.into(),
-            number(&kept),
-            deadline,
-            Submission {
-                text: text.into(),
-                sender: Sender::person(),
-            },
-        ));
-        until_offered(&mut actor).await;
-        let paste = actor.pending_delivery.as_ref().unwrap();
-        assert!(matches!(paste.kind, DeliveryWrite::Paste));
-        let bytes = paste.write.clone();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &bytes);
-        replay_header(&mut actor, &mut cli, text.chars().next().unwrap()).await;
-        replay_muse_output(&mut actor, &mut cli, &frames[24..123]).await;
-        actor.type_next();
-        tokio::time::advance(Duration::from_millis(900)).await;
-        actor.type_next();
-        let enter = actor.pending_delivery.as_ref().expect("the first Enter");
-        assert!(matches!(enter.kind, DeliveryWrite::Submit));
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-        (actor, cli, settled)
-    }
-
-    // Codex 0.174.0 on Windows, 120 columns by 30 rows, typed with no wait before Enter: Codex
-    // took Enter as a line break. The working directory in the recording is renamed.
-    const CODEX_WINDOWS_DRAFT: &str = "📨 Message m1 from command line\n\
-         FW272 smoke: call your exec tool once with exactly this code: \
-         text(ALL_TOOLS.map(t => t.name).join('\\n')) Then reply with exactly DONE.";
-
-    /// Types the recorded Codex draft into the recorded empty input and issues its first Enter.
-    async fn codex_windows_first_enter(
-        home: &Path,
-        messages: &Messages,
-        frames: &[&[u8]],
-        deadline: Instant,
-        text: &str,
-    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
-        let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
-        let program = crate::catalog::cli(Some("codex"));
-        // Codex's Windows console settings, on every host playing the recorded output, without the
-        // key that ends a paste burst, as recorded.
-        let console = facade_kernel::typing::ConsoleTyping {
-            per_char: Duration::from_millis(3),
-            records_above_bmp: true,
-            line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-            burst_end_key: None,
-            key_records: false,
-        };
-        actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
-        replay_muse_output(&mut actor, &mut cli, &frames[..107]).await;
-        // Codex asked for the terminal's device attributes as it started; the answer went first.
-        expect_cli_input(&mut cli, b"\x1b[?6c");
-        let (kept, settled) = post_new(messages, message(0, "a1"));
-        actor.typist.deliver(MessageTyping::new(
-            text.into(),
-            number(&kept),
-            deadline,
-            Submission {
-                text: text.into(),
-                sender: Sender::person(),
-            },
-        ));
-        until_offered(&mut actor).await;
-        let paste = actor.pending_delivery.as_ref().unwrap();
-        assert!(matches!(paste.kind, DeliveryWrite::Paste));
-        let bytes = paste.write.clone();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &bytes);
-        replay_header(&mut actor, &mut cli, text.chars().next().unwrap()).await;
-        replay_muse_output(&mut actor, &mut cli, &frames[107..113]).await;
-        for _ in 0..400 {
-            actor.type_next();
-            if actor.pending_delivery.is_some() {
-                break;
-            }
-            tokio::time::advance(Duration::from_millis(5)).await;
-        }
-        let enter = actor.pending_delivery.as_ref().expect("the first Enter");
-        assert!(matches!(enter.kind, DeliveryWrite::Submit));
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-        (actor, cli, settled)
-    }
-
-    /// MSG-35, MSG-36, MSG-37, MSG-54. Windows Codex 0.174.0 shifted the whole message up
-    /// one row and inserted a blank line. Do not retry or report success on that screen.
-    #[tokio::test(start_paused = true)]
-    async fn codex_on_windows_line_break_is_never_recorded_as_delivered() {
-        let (keep_clock, blocked) = hold_clock();
-        let home = facade_base::test_support::TestFolder::new("actor-codex-line-break");
-        let (messages, _) = messages();
-        let frames = recorded_output(include_bytes!(
-            "../../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
-        ));
-        assert_eq!(frames.len(), 116);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let (mut actor, mut cli, settled) =
-            codex_windows_first_enter(&home, &messages, &frames, deadline, CODEX_WINDOWS_DRAFT)
-                .await;
-        replay_muse_output(&mut actor, &mut cli, &frames[113..]).await;
-        // The text moved up a row and still shows: the box is not empty (MSG-35).
-        tokio::time::advance(Duration::from_secs(6)).await;
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none() && settled.borrow().is_none());
-        let mut wrote = Vec::new();
-        tokio::time::advance(deadline - Instant::now()).await;
-        for _ in 0..50 {
-            actor.type_next();
-            if let Some(write) = actor.pending_delivery.as_ref() {
-                let bytes = write.write.clone();
-                issue_delivery(&mut actor).await;
-                expect_cli_input(&mut cli, &bytes);
-                wrote.extend(bytes);
-            }
-            if settled.borrow().is_some() {
-                break;
-            }
-            tokio::time::advance(Duration::from_millis(100)).await;
-        }
-        // The reading does not show the draft as the message's own, so the typist leaves it.
-        assert!(wrote.is_empty(), "{wrote:?}");
-        assert!(
-            matches!(
-                settled.borrow().as_ref(),
-                Some(Settled::Kept(message))
-                    if message.delivery.status == DeliveryStatus::Failure
-                        && message.delivery.reason
-                            == Some(DeliveryFailure::SubmissionUnconfirmed)
-            ),
-            "{:?}",
-            settled.borrow()
-        );
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    /// MSG-36, MSG-37. Leave the draft alone and release the next delivery after Enter.
-    #[tokio::test(start_paused = true)]
-    async fn muse_leaves_both_added_blank_rows_after_an_intervening_edit() {
-        // The PTY uses the real clock. Hold Tokio's clock until the test advances it.
-        let (keep_clock, blocked) = hold_clock();
-        let home = facade_base::test_support::TestFolder::new("actor-muse-blank-row");
-        let (messages, _) = messages();
-        let frames = muse_windows_output();
-        assert_eq!(frames.len(), 299);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let (mut actor, mut cli, first) =
-            muse_windows_first_enter(&home, &messages, &frames, deadline, MUSE_WINDOWS_DRAFT).await;
-        // No fresh output after Enter yet, so the deadline is the only wake.
-        assert_eq!(actor.typist_at, Some(deadline));
-
-        let redraw = std::str::from_utf8(frames[123]).unwrap();
-        let after = redraw.replace("\x1b[8;3H", "\x1b[8;4H");
-        let two_blank_rows = redraw
-            .replace("\x1b[10;1H", "\x1b[11;1H")
-            .replace("\x1b[9;1H", "\x1b[9;1H  \x1b[10;1H");
-        let text_on_row = redraw.replace("\x1b[9;1H", "x\x1b[9;1H");
-        for other in [&after, &two_blank_rows, &text_on_row] {
-            replay_muse_output(&mut actor, &mut cli, &[other.as_bytes()]).await;
-            assert!(actor.pending_delivery.is_none());
-        }
-        replay_muse_output(&mut actor, &mut cli, &frames[123..153]).await;
-        tokio::time::advance(Duration::from_millis(1199)).await;
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        tokio::time::advance(Duration::from_millis(1)).await;
-        actor.type_next();
-        assert!(
-            actor.pending_delivery.is_none(),
-            "Enter must not be repeated"
-        );
-
-        // A further redraw adds a second blank row and puts the caret at its start.
-        let second_break = two_blank_rows.replace("\x1b[8;3H", "\x1b[9;3H");
-        replay_muse_output(&mut actor, &mut cli, &[second_break.as_bytes()]).await;
-        tokio::time::advance(Duration::from_millis(1200)).await;
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        assert!(first.borrow().is_none());
-
-        tokio::time::advance(deadline - Instant::now()).await;
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none(), "no Backspace goes");
-        assert!(matches!(
-            first.borrow().as_ref(),
-            Some(Settled::Kept(message))
-                if message.delivery.status == DeliveryStatus::Failure
-                    && message.delivery.enter_written == Some(true)
-        ));
-
-        let next = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(5),
-        );
-        until_offered(&mut actor).await;
-        assert!(actor.pending_delivery.is_some() && next.borrow().is_none());
-        // The person empties the composer.
-        let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        issue_delivery(&mut actor).await;
-        send_body(&mut actor, &mut cli, "\x1b[5;3Ha").await;
-        expect_cli_input(&mut cli, BODY);
-        read_output(&mut actor, &mut cli, b"\x1b[5;3Ha message \x1b[5;13H").await;
-        // The second message also waits out its Windows transfer estimate.
-        let remaining = actor.typist_at.expect("the body is settling") - Instant::now();
-        assert!(remaining >= Duration::from_millis(200));
-        tokio::time::advance(remaining).await;
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-        read_output(&mut actor, &mut cli, b"\x1b[5;3H          \x1b[5;3H").await;
-        tokio::time::advance(Duration::from_millis(200)).await;
-        actor.type_next();
-        assert!(was_delivered(&next));
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    /// MSG-33: on their recorded Windows screens, Muse Code and Codex get a message that ends in
-    /// line breaks and other whitespace as the same keys as the message without them, the space
-    /// after its last visible character included. The first Enter goes over the drawn draft, and
-    /// Muse Code's emptied composer delivers the message.
-    #[tokio::test(start_paused = true)]
-    async fn msg_33_a_message_that_ends_in_line_breaks_is_submitted_on_windows() {
-        let (keep_clock, blocked) = hold_clock();
-        let muse = muse_windows_output();
-        let codex = recorded_output(include_bytes!(
-            "../../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-line-break.log"
-        ));
-        for ending in ["\n", "\r\n", "\r", "\n\n\n", " \n\t"] {
-            let home = facade_base::test_support::TestFolder::new("actor-muse-final-line-break");
-            let (posts, _) = messages();
-            let deadline = Instant::now() + Duration::from_secs(30);
-            let text = format!("{MUSE_WINDOWS_DRAFT}{ending}");
-            let (mut actor, mut cli, settled) =
-                muse_windows_first_enter(&home, &posts, &muse, deadline, &text).await;
-            replay_muse_output(&mut actor, &mut cli, &muse[123..125]).await;
-            let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
-            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-            tokio::time::advance(Duration::from_millis(1782)).await;
-            actor.type_next();
-            assert!(actor.pending_delivery.is_none(), "{ending:?}");
-            assert!(was_delivered(&settled), "{ending:?}");
-
-            let home = facade_base::test_support::TestFolder::new("actor-codex-final-line-break");
-            let (posts, _) = messages();
-            let deadline = Instant::now() + Duration::from_secs(30);
-            let text = format!("{CODEX_WINDOWS_DRAFT}{ending}");
-            codex_windows_first_enter(&home, &posts, &codex, deadline, &text).await;
-        }
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    /// Types `text` into `cli`'s recorded Windows console screens 60 columns wide: `frames` up to
-    /// `begins` come before the message and the rest as it is typed. Enter goes.
-    async fn enter_goes_after_a_full_last_row(
-        cli_name: &str,
-        line_break: facade_base::terminal::KeyRecord,
-        frames: &[&[u8]],
-        begins: usize,
-        text: String,
-    ) {
-        let home = facade_base::test_support::TestFolder::new("actor-full-row");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_sized(&home, &messages, cli_name, 60, 40).await;
-        actor.typist = Typist::new(
-            Some(crate::catalog::cli(Some(cli_name)).unwrap()),
-            Some(facade_kernel::typing::ConsoleTyping {
-                per_char: Duration::from_millis(3),
-                records_above_bmp: true,
-                line_break: Some(line_break),
-                burst_end_key: None,
-                key_records: false,
-            }),
-            messages.delivery_handle(),
-        );
-        for bytes in &frames[..begins] {
-            replay_terminal_output(&mut actor, bytes);
-        }
-        let _ = read_queued_input(&mut actor, &mut cli).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-
-        let (kept, _settled) = post_new(&messages, message(0, "a1"));
-        actor.typist.deliver(MessageTyping::new(
-            text.clone(),
-            number(&kept),
-            Instant::now() + Duration::from_secs(30),
-            Submission {
-                text: text.clone(),
-                sender: Sender::person(),
-            },
-        ));
-        until_offered(&mut actor).await;
-        let paste = actor.pending_delivery.as_ref().unwrap();
-        assert!(matches!(paste.kind, DeliveryWrite::Paste));
-        let bytes = paste.write.clone();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &bytes);
-        replay_header(&mut actor, &mut cli, text.chars().next().unwrap()).await;
-        replay_muse_output(&mut actor, &mut cli, &frames[begins..]).await;
-        for _ in 0..400 {
-            actor.type_next();
-            if actor.pending_delivery.is_some() {
-                break;
-            }
-            tokio::time::advance(Duration::from_millis(5)).await;
-        }
-        let enter = actor.pending_delivery.as_ref().expect("the first Enter");
-        assert!(matches!(enter.kind, DeliveryWrite::Submit), "{text:?}");
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-    }
-
-    /// MSG-33, MSG-34. On a Windows console in a terminal 60 columns wide, as recorded, a message's
-    /// last row and the space after it can fill the input's width: Codex 0.174.0 and Grok Build
-    /// then draw the caret on the blank row under it, with no terminal wrap or line feed. Enter
-    /// goes, also for a message that ended in a line break, which is typed without it. Grok's
-    /// second message fills the row by itself, and Grok leaves its space out.
-    #[tokio::test(start_paused = true)]
-    async fn msg_34_a_message_that_fills_its_last_row_is_submitted_on_windows() {
-        let (keep_clock, blocked) = hold_clock();
-        let codex = recorded_output(include_bytes!(
-            "../../../../drivers/tests/cases/codex/agent/codex-0.174.0-win32-full-row.log"
-        ));
-        assert_eq!(codex.len(), 432);
-        for ending in ["", "\n"] {
-            let text = format!(
-                "📨 Message m38 from command line\n\
-                 width 60 try 1 : reply with one word in the terminal: ok{ending}"
-            );
-            let shift_enter = facade_base::terminal::KeyRecord::SHIFT_ENTER;
-            enter_goes_after_a_full_last_row("codex", shift_enter, &codex, 419, text).await;
-        }
-        let grok = recorded_output(include_bytes!(
-            "../../../../drivers/tests/cases/grok/agent/grok-win32-full-row.log"
-        ));
-        assert_eq!(grok.len(), 104);
-        for (frames, begins, number, letters) in [(&grok[..76], 74, 7, 40), (&grok[..], 103, 8, 41)]
-        {
-            for ending in ["", "\n"] {
-                let text = format!(
-                    "📨 Message m{number} from command line\nReply OK {}{ending}",
-                    "a".repeat(letters)
-                );
-                let alt_enter = facade_base::terminal::KeyRecord::ALT_ENTER;
-                enter_goes_after_a_full_last_row("grok", alt_enter, frames, begins, text).await;
-            }
-        }
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    /// MSG-36. A completed submission gets only one Enter.
-    #[tokio::test(start_paused = true)]
-    async fn muse_receives_a_single_enter_when_the_composer_empties() {
-        let (keep_clock, blocked) = hold_clock();
-        let home = facade_base::test_support::TestFolder::new("actor-muse-empty-after-enter");
-        let (messages, _) = messages();
-        let frames = muse_windows_output();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let (mut actor, mut cli, settled) =
-            muse_windows_first_enter(&home, &messages, &frames, deadline, MUSE_WINDOWS_DRAFT).await;
-        replay_muse_output(&mut actor, &mut cli, &frames[123..125]).await;
-        let empty = "\x1b[5;1H\x1b[J❯ \x1b[6;1H─\x1b[119b\x1b[5;3H";
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        tokio::time::advance(Duration::from_millis(1782)).await;
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        tokio::time::advance(Duration::from_millis(200)).await;
-        actor.type_next();
-        assert!(was_delivered(&settled));
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    async fn starting_grok(folder: &Path, messages: &Messages) -> (Actor, TestCli) {
-        let (mut actor, cli) = test_actor_sized(folder, messages, "grok", 120, 40).await;
-        actor
-            .state
-            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
-        actor.untouched_input = true;
-        actor.before_input_box = true;
-        actor.state_changed = true;
-        (actor, cli)
-    }
-
-    fn grok_startup_frame(status: &str) -> String {
-        synchronized(&format!(
-            "\x1b[33;1H\x1b[2K{status}\x1b[35;1H  ╭{}╮\x1b[36;1H  │ ❯ \
-             \x1b[36;118H│\x1b[37;1H  ╰{} Grok 4.7 ─╯\x1b[36;7H",
-            "─".repeat(114),
-            "─".repeat(103),
-        ))
-    }
-
-    #[tokio::test]
-    async fn startup_reads_the_usable_screen_when_verified_tools_arrive() {
-        let home = facade_base::test_support::TestFolder::new("grok-ready-screen");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = starting_grok(&home, &messages).await;
-        let frame = grok_startup_frame("");
-        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-        actor.end_turn().await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.state,
-            ManagedAgentState::Starting,
-        );
-        assert!(actor.screen_status_at.is_some());
-
-        actor.links.tools.send_modify(|connections| {
-            connections.verified = true;
-            connections.listed = 1;
-        });
-        // START-42, START-46: the tools watch wakes the actor before the screen timer.
-        actor.links.tools_connections.changed().await.unwrap();
-        actor.state_changed = true;
-        actor.end_turn().await;
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.state,
-            ManagedAgentState::Idle,
-        );
-        assert!(actor.screen_status_at.is_none());
-    }
-
-    async fn actor_with_listed_tools(folder: &Path) -> (Actor, TestCli, ToolsConnection) {
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(folder, &messages).await;
-        actor
-            .state
-            .restarted(Instant::now(), crate::runtime::runs::ToolsGiven::Injected);
-        read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        actor
-            .links
-            .tools
-            .send_modify(|tools| tools.connect(ToolsStage::Listed));
-        let relay = ToolsConnection {
-            tools: actor.links.tools.clone(),
-            run: actor.run,
-            stage: ToolsStage::Listed,
-        };
-        actor.publish_state();
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.tools_state,
-            ToolsState::Available
-        );
-        (actor, cli, relay)
-    }
-
-    /// START-46: The relay can close before the keeper reports the exit from a stop.
-    #[tokio::test]
-    async fn start_46_a_stopping_run_keeps_its_tools_until_ended() {
-        use facade_base::model::agent::HowEnded;
-
-        let home = facade_base::test_support::TestFolder::new("stopping-run-tools");
-        let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
-        let before = actor.links.shared.record.lock().unwrap().status.state;
-        assert_ne!(before, ManagedAgentState::Error);
-        let mut events = reports(&mut actor);
-        let (reply, released) = oneshot::channel();
-        assert!(
-            actor
-                .take_command(AgentCommand::LetGoBeforeStop { reply })
-                .await
-        );
-        released.await.unwrap();
-
-        drop(relay);
-        actor.publish_state();
-        {
-            let record = actor.links.shared.record.lock().unwrap();
-            assert_eq!(record.status.state, before);
-            assert_eq!(record.status.tools_state, ToolsState::Available);
-            assert_eq!(record.status.tools_reason, None);
-        }
-        assert!(published(&actor, &mut events).is_none());
-
-        assert!(
-            actor
-                .take_command(AgentCommand::ProcessExited {
-                    run: actor.run,
-                    exit: ProcessExit {
-                        code: Some(0),
-                        signal: None,
-                        reason: None,
-                        at: "2026-11-10T00:00:00.000Z".into(),
-                    },
-                    stopped: true,
-                    stopped_by: None,
-                })
-                .await
-        );
-        let status = published(&actor, &mut events).expect("the stopped run is reported");
-        assert_eq!(status.state, ManagedAgentState::Ended);
-        assert_eq!(
-            status.state_detail.and_then(|detail| detail.how),
-            Some(HowEnded::Stopped)
-        );
-        assert_eq!(status.tools_reason, Some(ToolsReason::Ended));
-    }
-
-    /// START-46: Losing a verified relay while the CLI runs keeps the agent as it was for two
-    /// seconds, long enough for a CLI that exits by itself to end, then reports Error.
-    #[tokio::test(start_paused = true)]
-    async fn start_46_a_disconnect_without_a_stop_reports_error_after_two_seconds() {
-        // The clock moves only when the test advances it.
-        let (keep_clock, blocked) = hold_clock();
-        let home = facade_base::test_support::TestFolder::new("live-run-tools-lost");
-        let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
-        let before = actor.links.shared.record.lock().unwrap().status.state;
-        let mut events = reports(&mut actor);
-        let closed = Instant::now();
-        drop(relay);
-        actor.publish_state();
-        {
-            let record = actor.links.shared.record.lock().unwrap();
-            assert_eq!(
-                (record.status.state, record.status.tools_state),
-                (before, ToolsState::Available)
-            );
-        }
-        assert_eq!(actor.state_at, Some(closed + super::super::STATE_HOLD));
-        assert!(published(&actor, &mut events).is_none());
-
-        tokio::time::advance(super::super::STATE_HOLD).await;
-        actor.publish_state();
-        let status = published(&actor, &mut events).expect("the error is reported");
-        assert_eq!(status.state, ManagedAgentState::Error);
-        assert_eq!(status.tools_state, ToolsState::Unavailable);
-        assert_eq!(status.tools_reason, Some(ToolsReason::Disconnected));
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn startup_leaves_the_screen_timer_armed_until_grok_input_is_usable() {
-        let home = facade_base::test_support::TestFolder::new("grok-preparing-screen");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = starting_grok(&home, &messages).await;
-        actor.links.tools.send_modify(|connections| {
-            connections.verified = true;
-            connections.listed = 1;
-        });
-        let frame = grok_startup_frame("   ⠋ Starting session… 0.1s");
-        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-        actor.end_turn().await;
-        // START-44: a visible composer with the startup indicator is still preparing.
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.state,
-            ManagedAgentState::Starting,
-        );
-        assert!(actor.screen_status_at.is_some());
-
-        let frame = grok_startup_frame("");
-        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-        actor.end_turn().await;
-        assert_eq!(
-            actor.links.shared.record.lock().unwrap().status.state,
-            ManagedAgentState::Idle,
-        );
-        assert!(actor.screen_status_at.is_none());
-    }
-
-    /// Grok Build 2.0.6 at 120x40, as recorded: its rounded box with a side at each end of the
-    /// prompt row and the terminal's own cursor where the input ends. A submission settles once a
-    /// complete frame shows the box empty again, not on the working row drawn over the draft.
-    async fn grok_after_enter(
-        home: &Path,
-    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, String) {
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_sized(home, &messages, "grok", 120, 40).await;
-        let rule = "─".repeat(114);
-        let lower = format!("  ╰{} Grok 4.7 ─╯", "─".repeat(103));
-        let row = |text: &str| {
-            format!(
-                "\x1b[36;1H\x1b[2K  │ ❯ {text}\x1b[36;118H│\x1b[36;{}H",
-                7 + text.len()
-            )
-        };
-        let empty = format!(
-            "\x1b[35;1H  ╭{rule}╮{}\x1b[37;1H{lower}\x1b[39;1H  Shift+Tab:mode  │  \
-             Ctrl+x:shortcuts{}",
-            row(""),
-            row("")
-        );
-        read_output(&mut actor, &mut cli, synchronized(&empty).as_bytes()).await;
-        let read = actor.read_screen_input();
-        assert_eq!(read.info.state, InputState::Usable, "{read:?}");
-        assert_eq!(actor.screen().screen().cursor(), (6, 35));
-
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        send_body(&mut actor, &mut cli, &synchronized(&row("a"))).await;
-        expect_cli_input(&mut cli, BODY);
-        let draft = synchronized(&row("a message"));
-        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_millis(201)).await;
-        tokio::time::resume();
-        actor.type_next();
-        assert!(matches!(
-            actor.pending_delivery.as_ref().map(|offer| offer.kind),
-            Some(DeliveryWrite::Submit)
-        ));
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\r");
-
-        let working = "\x1b[33;1H   ⠋ Waiting for response… 0.0s\x1b[33;111H0.0s [stop]\x1b[36;16H";
-        read_output(&mut actor, &mut cli, synchronized(working).as_bytes()).await;
-        assert!(
-            settled.borrow().is_none(),
-            "the box still shows the message"
-        );
-
-        (actor, cli, settled, row(""))
-    }
-
-    #[tokio::test]
-    async fn grok_delivery_confirms_the_empty_box_after_a_complete_frame() {
-        let home = facade_base::test_support::TestFolder::new("grok-box-input-receipt");
-        let (mut actor, mut cli, settled, empty) = grok_after_enter(&home).await;
-        let first = format!("\x1b[?2026h{empty}");
-        read_output(&mut actor, &mut cli, first.as_bytes()).await;
-        assert!(
-            settled.borrow().is_none(),
-            "the empty box's frame is still open"
-        );
-        read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        advance_delivery(&mut actor, 200).await;
-        assert!(
-            was_delivered(&settled),
-            "the completed frame shows the box empty"
-        );
-    }
-
-    #[tokio::test]
-    async fn opencode_shell_mode_holds_delivery_until_chat_returns() {
-        let home = facade_base::test_support::TestFolder::new("opencode-shell-interaction");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "opencode").await;
-        let frame = |text, footer, column| {
-            synchronized(&format!(
-                "\x1b[?2004h\x1b[2J\x1b[16;1H┃\r\n┃  {text}\r\n┃\r\n┃  {footer}\r\n╹▀▀▀▀▀▀\x1b[17;{column}H"
-            ))
-        };
-        let shell = frame("Run a command… \"example\"", "Shell", 4);
-        read_output(&mut actor, &mut cli, shell.as_bytes()).await;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        let written = actor.terminal.written();
-        let draft = frame("Draft only", "Shell", 14);
-        for shell in [shell, draft] {
-            read_output(&mut actor, &mut cli, shell.as_bytes()).await;
-            actor.read_screen_status();
-            assert_eq!(
-                actor.state.read(Instant::now(), Viewing::Unwatched).state,
-                ManagedAgentState::WaitingForYou
-            );
-            actor.type_next();
-            assert!(actor.pending_delivery.is_none());
-            assert_eq!(actor.terminal.queued(), 0);
-            assert_eq!(actor.terminal.written(), written);
-            assert!(settled.borrow().is_none());
-        }
-
-        let chat = frame("Ask anything… \"example\"", "Build · OpenCode", 4);
-        read_output(&mut actor, &mut cli, chat.as_bytes()).await;
-        actor.read_screen_status();
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
     }
 
     async fn pending_paste_in(
@@ -4671,742 +3841,6 @@ mod tests {
         format!("\x1b[?2026h{frame}\x1b[?2026l")
     }
 
-    #[tokio::test]
-    async fn copilot_submits_from_an_empty_editor_while_working() {
-        let home = facade_base::test_support::TestFolder::new("actor-copilot-working-enter");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
-        actor.links.shared.record.lock().unwrap().status.state = ManagedAgentState::Working;
-
-        let border = "─".repeat(80);
-        let frame = |draft: &str| {
-            synchronized(&format!(
-                "\x1b[?25h\x1b[2J\x1b[21;1H{border}\x1b[22;1H❯ {draft}\x1b[23;1H{border}\x1b[24;1H ○ Working · 161 B ctrl+c interrupt\x1b[22;{}H",
-                3 + draft.len(),
-            ))
-        };
-        read_output(&mut actor, &mut cli, frame("").as_bytes()).await;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(15),
-        );
-        let person = frame("my draft");
-        write_person_bytes(&mut actor, &mut cli, b"my draft").await;
-        read_output(&mut actor, &mut cli, person.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-
-        let menu = synchronized(
-            "\x1b[2J\x1b[?25l\x1b[20;1H│ Do you trust the files in this folder? │\r\n│ ❯ 1. Yes │\r\nEnter to select · Esc to cancel",
-        );
-        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-
-        let empty = frame("");
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        // MSG-29. A question does not clear the person's text: the keys still hold it.
-        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-        actor.type_next();
-        assert!(actor.pending_delivery.is_none());
-        write_person_bytes(&mut actor, &mut cli, &[0x7f; 8]).await;
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        after_quiet(&mut actor).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        issue_delivery(&mut actor).await;
-        send_body(&mut actor, &mut cli, &frame("a")).await;
-        expect_cli_input(&mut cli, BODY);
-        read_output(&mut actor, &mut cli, frame("a message ").as_bytes()).await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-        assert!(
-            settled.borrow().is_none(),
-            "a terminal write is not a receipt"
-        );
-
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        actor.type_next();
-        advance_delivery(&mut actor, 200).await;
-        assert!(was_delivered(&settled));
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-    }
-
-    #[tokio::test]
-    async fn devin_confirms_an_enter_while_the_working_hint_is_visible() {
-        let home = facade_base::test_support::TestFolder::new("actor-devin-working-enter");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
-        actor.links.shared.record.lock().unwrap().status.state = ManagedAgentState::Working;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(15),
-        );
-        let border = "─".repeat(80);
-        let frame = |input: &str, cursor: usize| {
-            synchronized(&format!(
-                "\x1b[?25h\x1b[?2004h\x1b[2J\x1b[20;1H  Thinking (esc twice to interrupt)\x1b[21;1H{border}\x1b[22;1H❭ {input}\x1b[23;1H{border}\x1b[22;{cursor}H",
-            ))
-        };
-        read_output(&mut actor, &mut cli, frame("", 3).as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        send_body(&mut actor, &mut cli, &frame("a", 4)).await;
-        expect_cli_input(&mut cli, BODY);
-
-        read_output(&mut actor, &mut cli, frame("a message ", 13).as_bytes()).await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-        assert!(settled.borrow().is_none());
-        let hint = frame("\x1b[38;2;107;107;107mGuide Devin while it works\x1b[0m", 3);
-        read_output(&mut actor, &mut cli, hint.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        actor.type_next();
-        advance_delivery(&mut actor, 200).await;
-        advance_delivery(&mut actor, 200).await;
-        assert!(was_delivered(&settled));
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-    }
-
-    #[tokio::test]
-    async fn msg_30_wrapped_controls_hold_even_the_first_byte() {
-        for (rule, label, width) in [
-            ("pi", "pi-1.4.0-24cols/question-empty", 24),
-            ("copilot", "copilot-1.0.121-macos-40/folder-trust", 40),
-        ] {
-            let data =
-                std::fs::read(format!("../drivers/tests/cases/{rule}/input/{rule}.json")).unwrap();
-            let cases: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap();
-            let case = cases.iter().find(|c| c["label"] == label).unwrap();
-            let rows = case["rows"].as_array().unwrap();
-            let mut frame = String::from("\x1b[?25l");
-            for (i, row) in rows.iter().enumerate() {
-                frame.push_str(&format!(
-                    "\x1b[{};1H{}",
-                    i + 1,
-                    row["cells"].as_str().unwrap()
-                ));
-            }
-            let home = facade_base::test_support::TestFolder::new("wrapped-controls");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) =
-                test_actor_sized(&home, &messages, rule, width, rows.len() as u16).await;
-            read_output(&mut actor, &mut cli, synchronized(&frame).as_bytes()).await;
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction,
-                "{label}"
-            );
-            let _result = queue_a_message(
-                &mut actor,
-                &messages,
-                Instant::now() + Duration::from_secs(15),
-            );
-            advance_delivery(&mut actor, 3200).await;
-            assert_eq!(pending_delivery_bytes(&actor), 0, "{label}");
-            assert_eq!(actor.terminal.written(), 0, "{label}");
-        }
-    }
-
-    /// MSG-29, MSG-39. An Enter that answers a menu does not submit the person's draft. A message
-    /// that comes after it probes once, as no box was stored, is taken back beside the draft and
-    /// waits.
-    #[tokio::test]
-    async fn msg_39_answering_a_menu_leaves_a_persons_draft_to_them() {
-        for source in [DraftInput::Raw, DraftInput::Typed] {
-            let home = facade_base::test_support::TestFolder::new("answer-over-draft");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-            write_person_bytes(&mut actor, &mut cli, b"abc").await;
-            let frame = plain_claude_frame("abc", "");
-            read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-            read_output(&mut actor, &mut cli, synchronized(MENU).as_bytes()).await;
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            advance_delivery(&mut actor, 500).await;
-            match source {
-                DraftInput::Raw => person_enter(&mut actor, &mut cli).await,
-                DraftInput::Typed => {
-                    write_composer_keys(&mut actor, &mut cli, source, &["Enter"], b"\r").await
-                }
-            }
-            read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-            let _result = queue_a_message(
-                &mut actor,
-                &messages,
-                Instant::now() + Duration::from_secs(15),
-            );
-            after_quiet(&mut actor).await;
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, HEADER);
-            draw_input(&mut actor, "abca");
-            advance_delivery(&mut actor, 200).await;
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, b"\x7f");
-            draw_input(&mut actor, "abc");
-            advance_delivery(&mut actor, 5200).await;
-            assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-            assert_eq!(pending_delivery_bytes(&actor), 0);
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_33_two_ignored_enters_wait_for_a_redraw_or_the_slowest_draw() {
-        let home = facade_base::test_support::TestFolder::new("double-enter");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        draw_input(&mut actor, "");
-        write_person_bytes(&mut actor, &mut cli, b"mine").await;
-        person_enter(&mut actor, &mut cli).await;
-        advance_delivery(&mut actor, 200).await;
-        person_enter(&mut actor, &mut cli).await;
-        let _result = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(60),
-        );
-        advance_delivery(&mut actor, 2400).await;
-        assert_eq!(pending_delivery_bytes(&actor), 0);
-        advance_delivery(&mut actor, 200).await;
-        assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
-    }
-
-    #[tokio::test]
-    async fn msg_33_a_swallowed_enter_cannot_expose_a_folded_command_to_delivery() {
-        let home = facade_base::test_support::TestFolder::new("command-enter");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        draw_input(&mut actor, "");
-        let paste = format!("\x1b[200~!echo {}\x1b[201~", "test ".repeat(250));
-        write_person_bytes(&mut actor, &mut cli, paste.as_bytes()).await;
-        person_enter(&mut actor, &mut cli).await;
-        draw_input(&mut actor, "[fold]");
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let result = queue_a_message(&mut actor, &messages, deadline);
-        // MSG-33. Two seconds after Enter the symbol checks the line, finds the fold and is taken
-        // back.
-        after_quiet(&mut actor).await;
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
-        draw_input(&mut actor, "[fold]a");
-        // Where the symbol landed counts once its rows were still for 200 ms (MSG-33).
-        until_offered(&mut actor).await;
-        assert_eq!(pending_delivery_bytes(&actor), 1);
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"\x7f");
-        draw_input(&mut actor, "[fold]");
-        actor.type_next();
-        // MSG-29. The fold holds the message: the symbol is not written again.
-        type_after(&mut actor, Duration::from_secs(30)).await;
-        assert_eq!(pending_delivery_bytes(&actor), 0);
-        reach_receipt_deadline(&mut actor, deadline).await;
-        assert_eq!(actor.terminal.queued(), 0);
-        let receipt = result.borrow();
-        let Some(Settled::Withdrawn(msg)) = receipt.as_ref() else {
-            panic!("expected an input_draft receipt")
-        };
-        assert_eq!(msg.delivery.reason, Some(DeliveryFailure::InputDraft));
-        assert_eq!(msg.delivery.text_written, TextWritten::None);
-    }
-
-    #[tokio::test]
-    async fn msg_33_a_persons_enter_needs_a_later_input_frame_or_the_slowest_draw() {
-        for source in [DraftInput::Raw, DraftInput::Typed] {
-            for redraw in [true, false] {
-                let home = facade_base::test_support::TestFolder::new("post-enter");
-                let (messages, _) = messages();
-                let (mut actor, mut cli) = test_actor(&home, &messages).await;
-                draw_input(&mut actor, "");
-                write_person_bytes(&mut actor, &mut cli, b"mine").await;
-                match source {
-                    DraftInput::Raw => person_enter(&mut actor, &mut cli).await,
-                    DraftInput::Typed => {
-                        write_composer_keys(&mut actor, &mut cli, source, &["Enter"], b"\r").await
-                    }
-                }
-                let _result = queue_a_message(
-                    &mut actor,
-                    &messages,
-                    Instant::now() + Duration::from_secs(60),
-                );
-                advance_delivery(&mut actor, 2400).await;
-                assert_eq!(
-                    pending_delivery_bytes(&actor),
-                    0,
-                    "the input has not been drawn"
-                );
-                if redraw {
-                    read_output(
-                        &mut actor,
-                        &mut cli,
-                        plain_claude_frame("mine", "").as_bytes(),
-                    )
-                    .await;
-                }
-                advance_delivery(&mut actor, 200).await;
-                advance_delivery(&mut actor, 1).await;
-                assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_30_late_idle_releases_the_first_key_after_an_ordinary_frame() {
-        for keys in [&b"k"[..], b"\x1b[200~run it again, please\x1b[201~"] {
-            let home = facade_base::test_support::TestFolder::new("late-idle");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            draw_input(&mut actor, "");
-            read_output(&mut actor, &mut cli, PERMISSION).await;
-            read_output(&mut actor, &mut cli, synchronized(MENU).as_bytes()).await;
-            write_person_bytes(&mut actor, &mut cli, b"1").await;
-            draw_input(&mut actor, "");
-            assert!(actor.answering(actor.complete_input_state()));
-            advance_delivery(&mut actor, 60).await;
-            read_output(&mut actor, &mut cli, IDLE.as_bytes()).await;
-            assert!(!actor.answering(actor.complete_input_state()));
-            advance_delivery(&mut actor, 900).await;
-            write_person_bytes(&mut actor, &mut cli, keys).await;
-            assert!(actor.person.text.has_text());
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_33_after_a_dialog_answer_or_empty_enter_the_symbol_checks_the_line() {
-        for menu in [true, false] {
-            let home = facade_base::test_support::TestFolder::new("answer-guard");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            draw_input(&mut actor, "");
-            if menu {
-                read_output(&mut actor, &mut cli, synchronized(MENU).as_bytes()).await;
-                write_person_bytes(&mut actor, &mut cli, b"1").await;
-            } else {
-                person_enter(&mut actor, &mut cli).await;
-            }
-            draw_input(&mut actor, "mine");
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let receipt = queue_a_message(&mut actor, &messages, deadline);
-            after_quiet(&mut actor).await;
-            assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, HEADER);
-            draw_input(&mut actor, "minea");
-            advance_delivery(&mut actor, 200).await;
-            assert_eq!(pending_delivery_bytes(&actor), 1);
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, b"\x7f");
-            draw_input(&mut actor, "mine");
-            advance_delivery(&mut actor, 200).await;
-            assert!(receipt.borrow().is_none());
-            // MSG-29. The text the symbol found holds the message to its deadline.
-            type_after(&mut actor, Duration::from_secs(30)).await;
-            assert_eq!(pending_delivery_bytes(&actor), 0);
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert_eq!(actor.terminal.queued(), 0);
-            assert!(matches!(
-                receipt.borrow().as_ref(),
-                Some(Settled::Withdrawn(message))
-                    if message.delivery.reason == Some(DeliveryFailure::InputDraft)
-            ));
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_29_every_menu_answer_is_the_persons_last_key_but_a_report_is_not() {
-        for source in [DraftInput::Raw, DraftInput::Typed] {
-            for native in [false, true] {
-                let home = facade_base::test_support::TestFolder::new("answer-keys");
-                let (messages, _) = messages();
-                let (mut actor, mut cli) = test_actor(&home, &messages).await;
-                draw_input(&mut actor, "");
-                write_person_bytes(&mut actor, &mut cli, b"mine").await;
-                read_output(&mut actor, &mut cli, synchronized(MENU).as_bytes()).await;
-                if native {
-                    read_output(&mut actor, &mut cli, BLOCKED).await;
-                    assert!(actor.state.native_wait().is_some());
-                }
-                let end = |actor: &Actor| actor.person.last_key().unwrap();
-                let before = end(&actor);
-                advance_delivery(&mut actor, 500).await;
-                write_person_bytes(&mut actor, &mut cli, b"\x1b[I").await;
-                assert_eq!(end(&actor), before);
-                for (key, bytes) in [
-                    ("Up", &b"\x1b[A"[..]),
-                    ("Down", b"\x1b[B"),
-                    ("Left", b"\x1b[D"),
-                    ("Right", b"\x1b[C"),
-                    ("Tab", b"\t"),
-                    ("1", b"1"),
-                    ("Enter", b"\r"),
-                    ("Esc", b"\x1b"),
-                ] {
-                    let before = end(&actor);
-                    advance_delivery(&mut actor, 500).await;
-                    if matches!(source, DraftInput::Raw) && key == "Enter" {
-                        person_enter(&mut actor, &mut cli).await;
-                    } else {
-                        write_composer_keys(&mut actor, &mut cli, source, &[key], bytes).await;
-                    }
-                    advance_delivery(&mut actor, 400).await;
-                    assert!(
-                        end(&actor) >= before + Duration::from_millis(450),
-                        "{key}, native={native}"
-                    );
-                    assert_eq!(actor.person.text.line(), Some("mine"));
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_39_a_fold_left_after_escape_takes_the_symbol_back() {
-        for prefix in ["!echo ", "/ask ", "$ ", "/model", "words "] {
-            for empty in [false, true] {
-                let home = facade_base::test_support::TestFolder::new("command-fold");
-                let (messages, _) = messages();
-                let (mut actor, mut cli) = test_actor(&home, &messages).await;
-                draw_input(&mut actor, "");
-                if prefix == "/model" {
-                    write_person_bytes(&mut actor, &mut cli, prefix.as_bytes()).await;
-                } else {
-                    let paste = format!("\x1b[200~{prefix}{}\x1b[201~", "test ".repeat(250));
-                    write_person_bytes(&mut actor, &mut cli, paste.as_bytes()).await;
-                }
-                let key = match (prefix, empty) {
-                    ("/model", _) => b"\x15",
-                    (_, true) => b"\x7f",
-                    (_, false) => b"\x1b",
-                };
-                write_person_bytes(&mut actor, &mut cli, key).await;
-                if prefix == "/model" && !empty {
-                    write_person_bytes(&mut actor, &mut cli, b"a different line").await;
-                }
-                advance_delivery(&mut actor, 400).await;
-                let old = if empty {
-                    ""
-                } else if prefix == "/model" {
-                    "a different line"
-                } else {
-                    "[fold 1250]"
-                };
-                draw_input(&mut actor, old);
-                let deadline = Instant::now() + Duration::from_secs(60);
-                let result = queue_a_message(&mut actor, &messages, deadline);
-                let case = format!("{prefix}, empty={empty}");
-                let input_draft = |result: &watch::Receiver<Option<Settled>>| {
-                    matches!(
-                        result.borrow().as_ref(),
-                        Some(Settled::Withdrawn(message))
-                            if message.delivery.reason == Some(DeliveryFailure::InputDraft)
-                                && message.delivery.text_written == TextWritten::None
-                    )
-                };
-                // MSG-33. With no box stored, the symbol probes the line once the screen is quiet,
-                // and any text beside it takes it back.
-                after_quiet(&mut actor).await;
-                assert_eq!(pending_delivery_bytes(&actor), HEADER.len(), "{case}");
-                issue_delivery(&mut actor).await;
-                expect_cli_input(&mut cli, HEADER);
-                draw_input(&mut actor, &format!("{old}a"));
-                // Where the symbol landed counts once its rows were still for 200 ms (MSG-33).
-                until_offered(&mut actor).await;
-                if empty {
-                    assert_eq!(pending_delivery_bytes(&actor), BODY.len(), "{case}");
-                    continue;
-                }
-                assert_eq!(pending_delivery_bytes(&actor), 1, "{case}");
-                issue_delivery(&mut actor).await;
-                expect_cli_input(&mut cli, b"\x7f");
-                draw_input(&mut actor, old);
-                // The symbol is taken back once its row was still for 200 ms (MSG-33).
-                advance_delivery(&mut actor, 250).await;
-                assert!(result.borrow().is_none(), "{case}: the message waits");
-                reach_receipt_deadline(&mut actor, deadline).await;
-                assert!(input_draft(&result), "{case}");
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_33_a_consumed_enter_retracts_and_holds_the_message_to_its_deadline() {
-        for old in ["fix", "/model", "ask @src"] {
-            let home = facade_base::test_support::TestFolder::new("consumed-enter");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            draw_input(&mut actor, "");
-            write_person_bytes(&mut actor, &mut cli, old.as_bytes()).await;
-            draw_input(&mut actor, old);
-            person_enter(&mut actor, &mut cli).await;
-            draw_input(&mut actor, old);
-            let deadline = Instant::now() + Duration::from_secs(60);
-            let result = queue_a_message(&mut actor, &messages, deadline);
-            // MSG-33. No box was stored: the symbol checks the line once the person's last key
-            // is old and the input still.
-            after_quiet(&mut actor).await;
-            assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, HEADER);
-            let seen = plain_claude_frame(&format!("{old}a"), "");
-            read_output(&mut actor, &mut cli, seen.as_bytes()).await;
-            advance_delivery(&mut actor, 200).await;
-            assert_eq!(pending_delivery_bytes(&actor), 1);
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, b"\x7f");
-            read_output(&mut actor, &mut cli, plain_claude_frame(old, "").as_bytes()).await;
-            advance_delivery(&mut actor, 200).await;
-            assert!(result.borrow().is_none());
-            // MSG-29. The text it found holds the message, which never joins it.
-            let written = actor.terminal.written();
-            type_after(&mut actor, Duration::from_secs(30)).await;
-            assert_eq!(pending_delivery_bytes(&actor), 0, "{old}");
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert_eq!(actor.terminal.written(), written, "{old}");
-            assert_eq!(actor.terminal.queued(), 0, "{old}");
-            assert!(
-                matches!(
-                    result.borrow().as_ref(),
-                    Some(Settled::Withdrawn(message))
-                        if message.delivery.reason == Some(DeliveryFailure::InputDraft)
-                ),
-                "{old}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_39_a_dismissed_command_menu_lets_the_symbol_check_the_line() {
-        for dismiss in [b"\x1b", b"\x15", b"\x03"] {
-            let home = facade_base::test_support::TestFolder::new("command-exit");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            draw_input(&mut actor, "");
-            write_person_bytes(&mut actor, &mut cli, b"/").await;
-            read_output(&mut actor, &mut cli, synchronized(MENU).as_bytes()).await;
-            write_person_bytes(&mut actor, &mut cli, dismiss).await;
-            advance_delivery(&mut actor, 400).await;
-            read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-            let _result = queue_a_message(
-                &mut actor,
-                &messages,
-                Instant::now() + Duration::from_secs(50),
-            );
-            // MSG-33. The keys do not tell whether the command is gone. The symbol checks the
-            // line once the person's last key is old and the input still.
-            after_quiet(&mut actor).await;
-            assert_eq!(pending_delivery_bytes(&actor), HEADER.len(), "{dismiss:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_29_a_persons_wrapped_words_hold_the_first_message_byte() {
-        for paste in [false, true] {
-            let home = facade_base::test_support::TestFolder::new("wrapped-human");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            store_box(&mut actor);
-            let empty = plain_claude_frame("", "");
-            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-            let text = "word ".repeat(22) + "done";
-            let bytes = if paste {
-                format!("\x1b[200~{text}\x1b[201~")
-            } else {
-                text.clone()
-            };
-            write_person_bytes(&mut actor, &mut cli, bytes.as_bytes()).await;
-            let frame = plain_claude_frame(&text, "") + "\x1b[3;37H";
-            read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-            let rows = shown(&actor);
-            assert!(
-                rows.lines()
-                    .skip(1)
-                    .take(2)
-                    .collect::<String>()
-                    .ends_with(&text)
-            );
-            let _result = queue_a_message(
-                &mut actor,
-                &messages,
-                Instant::now() + Duration::from_secs(15),
-            );
-            for ms in [2600, 2600] {
-                advance_delivery(&mut actor, ms).await;
-                assert_eq!(pending_delivery_bytes(&actor), 0, "paste={paste}");
-            }
-            assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-            write_person_bytes(&mut actor, &mut cli, b"\x15").await;
-            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-            advance_delivery(&mut actor, 2600).await;
-            assert_eq!(pending_delivery_bytes(&actor), HEADER.len());
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_54_no_screen_and_an_open_update_report_an_unknown_input() {
-        for frame in ["\x1b[>4;2m", "\x1b[?2026hpartial"] {
-            let home = facade_base::test_support::TestFolder::new("input-unknown");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            actor.undrawn = Some("the CLI has not produced any output");
-            read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-            let deadline = Instant::now() + Duration::from_secs(1);
-            let settled = queue_a_message(&mut actor, &messages, deadline);
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert!(
-                matches!(
-                    settled.borrow().as_ref(),
-                    Some(Settled::Withdrawn(message))
-                        if message.delivery.reason == Some(DeliveryFailure::InputUnknown)
-                ),
-                "{:?}",
-                settled.borrow()
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn start_13_focus_reports_do_not_cancel_authorized_trust() {
-        let recording: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../drivers/tests/cases/copilot/dialogs/copilot-1.0.125-trust-129x16.json"
-        ))
-        .unwrap();
-        let full = recording["output"].as_str().unwrap().as_bytes();
-        let mut results = vec![];
-        for report in [b"".as_slice(), b"\x1b[I", b"x"] {
-            let home = facade_base::test_support::TestFolder::new("scope-trust");
-            let (msgs, _) = messages();
-            let (mut actor, mut cli) = test_actor_sized(&home, &msgs, "copilot", 129, 16).await;
-            actor.ready_at = actor.readiness.begin(
-                Instant::now(),
-                crate::runtime::runs::ToolsGiven::Injected,
-                true,
-            );
-            let event = actor.terminal.replay_read(full);
-            actor.take_terminal(event);
-            read_queued_input(&mut actor, &mut cli).await;
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            if !report.is_empty() {
-                actor
-                    .take_input(Input::Raw(report.to_vec()), actor.run)
-                    .unwrap();
-                let got = read_queued_input(&mut actor, &mut cli).await;
-                assert_eq!(got, report);
-            }
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_millis(1050)).await;
-            tokio::time::resume();
-            actor.step_start();
-            actor.type_next();
-            let out = read_queued_input(&mut actor, &mut cli).await;
-            results.push(out);
-        }
-        assert_eq!(results, vec![vec![13u8], vec![13u8], vec![]]);
-    }
-
-    #[tokio::test]
-    async fn start_13_terminal_setup_and_half_frames_have_unknown_input() {
-        let home = facade_base::test_support::TestFolder::new("startup-setup");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        actor.undrawn = Some("the CLI has not produced any output");
-        for partial in [b"\x1b[>4;2m".as_slice(), b"\x1b[?2026hstill drawing"] {
-            read_output(&mut actor, &mut cli, partial).await;
-            assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
-        }
-        read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        read_output(&mut actor, &mut cli, b"\x1b[?2026h").await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Unknown);
-    }
-
-    #[tokio::test]
-    async fn copilot_restores_the_composer_cursor_after_closing_its_first_frame() {
-        let home = facade_base::test_support::TestFolder::new("actor-copilot-restored-cursor");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
-        actor.untouched_input = true;
-        actor.before_input_box = true;
-        let _settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(15),
-        );
-        let trust = synchronized(
-            "\x1b[?25l\x1b[20;1H│ Do you trust the files in this folder? │\r\n│ ❯ 1. Yes │\r\nEnter to select · Esc to cancel",
-        );
-        read_output(&mut actor, &mut cli, trust.as_bytes()).await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        assert!(actor.input_gate.blocks_delivery());
-
-        let border = "─".repeat(80);
-        let composer = synchronized(&format!(
-            "\x1b[2J\x1b[21;1H{border}\x1b[22;1H❯ \x1b[23;1H{border}\x1b[24;1H Interactive · Allow All"
-        ));
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        assert!(
-            !actor.input_gate.blocks_delivery(),
-            "MSG-30: the question is gone"
-        );
-        read_output(&mut actor, &mut cli, b"\x1b[22;3H\x1b[?25").await;
-        assert!(
-            !actor.delivery_can_issue(),
-            "MSG-39: the reveal is incomplete"
-        );
-        read_output(&mut actor, &mut cli, b"h").await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert!(!actor.input_gate.blocks_delivery());
-    }
-
-    #[tokio::test]
-    async fn copilot_confirms_delivery_when_the_cursor_stays_hidden_after_enter() {
-        let home =
-            facade_base::test_support::TestFolder::new("actor-copilot-hidden-cursor-receipt");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(15),
-        );
-        let border = "─".repeat(80);
-        let composer = format!(
-            "\x1b[?25l\x1b[?2004h\x1b[21;1H{border}\x1b[22;1H❯ \
-            \x1b[23;1H{border}\x1b[24;1H Interactive · Allow All\x1b[22;3H"
-        );
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        send_body(&mut actor, &mut cli, "\x1b[22;3Ha\x1b[22;3H").await;
-        expect_cli_input(&mut cli, BODY);
-
-        read_output(&mut actor, &mut cli, b"a message \x1b[22;3H").await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-        let empty = synchronized("\x1b[22;3H\x1b[K\x1b[24;1H\x1b[K ● Working ctrl+c interrupt");
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        // MSG-35. With the cursor hidden, a box without text reads empty, wherever the cursor is.
-        actor.type_next();
-        assert!(was_delivered(&settled));
-        advance_delivery(&mut actor, 200).await;
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-    }
-
     async fn read_buffered_frames(actor: &mut Actor, left: usize) {
         read_to(actor, actor.terminal.output_position() + left as u64).await;
     }
@@ -5437,191 +3871,9 @@ mod tests {
         )
     }
 
-    #[tokio::test]
-    async fn codex_submits_once_while_working() {
-        let home = facade_base::test_support::TestFolder::new("actor-codex-working-enter");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "codex").await;
-        let frame = |draft: &str| {
-            synchronized(&format!(
-                "\x1b[2J\x1b[18;1H• Working (esc to interrupt)\x1b[21;1H› {}\x1b[23;1H  GPT-6 · /work\x1b[21;{}H",
-                if draft.is_empty() { "Run tests" } else { draft },
-                3 + draft.len(),
-            ))
-        };
-        read_output(&mut actor, &mut cli, frame("").as_bytes()).await;
-        actor.links.shared.record.lock().unwrap().status.state = ManagedAgentState::Working;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(15),
-        );
-
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        // On Windows a press of the right arrow, two console key records, follows the text to end
-        // Codex's paste burst (MSG-33).
-        send_body(&mut actor, &mut cli, &frame("a")).await;
-        let mut paste = BODY.to_vec();
-        let codex = crate::catalog::cli(Some("codex")).unwrap();
-        if let Some(key) = typing::console(codex, SYSTEM == System::Windows)
-            .and_then(|console| console.burst_end_key)
-        {
-            key.write_press(&mut paste);
-        }
-        expect_cli_input(&mut cli, &paste);
-        read_output(&mut actor, &mut cli, frame("a message ").as_bytes()).await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-        assert!(
-            settled.borrow().is_none(),
-            "a terminal write is not a receipt"
-        );
-
-        let unread = synchronized("\x1b[2J\x1b[18;1H• Working (esc to interrupt)");
-        read_output(&mut actor, &mut cli, unread.as_bytes()).await;
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(3)).await;
-        actor.type_next();
-        tokio::time::resume();
-        assert!(
-            settled.borrow().is_none(),
-            "unread output cannot confirm delivery"
-        );
-        assert!(
-            actor.pending_delivery.is_none(),
-            "unread output cannot authorize a retry"
-        );
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-
-        read_output(&mut actor, &mut cli, frame("").as_bytes()).await;
-        actor.type_next();
-        advance_delivery(&mut actor, 200).await;
-        assert!(was_delivered(&settled));
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"");
-    }
-
-    const CODEX_WINDOWS_M47: &[u8] = include_bytes!(
-        "../../../../drivers/tests/cases/codex/input/codex-0.171.0-win32-m47-paste.log"
-    );
-    const CODEX_WINDOWS_M40: &[u8] = include_bytes!(
-        "../../../../drivers/tests/cases/codex/input/codex-0.171.0-win32-m40-paste.log"
-    );
-    const CODEX_WINDOWS_M47_TEXT: &str = "📨 Message m47 from command line · no reply address: answer in your terminal\nperf-busy-25-16\ncount from 1 to 300, one number per line, no tools";
-    const CODEX_WINDOWS_M40_TEXT: &str = "📨 Message m40 from command line · no reply address: answer in your terminal\nperf-busy-25-4\ncount from 1 to 300, one number per line, no tools";
-    const CODEX_WINDOWS_COMPOSER: &str = "\x1b[25;1H\x1b[2K\x1b[26;1H\x1b[2K\x1b[27;1H\x1b[2K› \x1b[2mAsk Codex to do anything\x1b[0m\x1b[29;3HGPT-6-Luna low · ~\x1b[30;95H⚠ 2 warnings · f2 to view\x1b[27;3H";
-
-    async fn codex_console_paste(
-        home: &Path,
-        text: &str,
-    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
-        let delivery_time = Duration::from_secs(30);
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_sized(home, &messages, "codex", 120, 30).await;
-        let program = crate::catalog::cli(Some("codex"));
-        let console = &typing::rule(program.unwrap()).windows;
-        actor.typist = Typist::new(
-            program,
-            Some(facade_kernel::typing::ConsoleTyping {
-                per_char: Duration::from_millis(console.per_char_ms),
-                records_above_bmp: console.records_above_bmp,
-                line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
-                burst_end_key: None,
-                key_records: false,
-            }),
-            messages.delivery_handle(),
-        );
-        read_output(
-            &mut actor,
-            &mut cli,
-            synchronized(CODEX_WINDOWS_COMPOSER).as_bytes(),
-        )
-        .await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-
-        let (kept, settled) = post_new(&messages, message(0, "a1"));
-        let typing = MessageTyping::new(
-            text.into(),
-            number(&kept),
-            Instant::now() + delivery_time,
-            Submission {
-                text: text.into(),
-                sender: Sender::person(),
-            },
-        );
-        actor.typist.deliver(typing);
-        until_offered(&mut actor).await;
-        let paste = actor.pending_delivery.as_ref().unwrap().write.clone();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &paste);
-        // These journals predate split writes. Supply the first character alone before
-        // replaying the recorded output for the rest of the paste.
-        let head = text.chars().next().unwrap();
-        let first = synchronized(&format!("\x1b7\x1b[27;3H\x1b[K{head}\x1b8"));
-        read_output(&mut actor, &mut cli, first.as_bytes()).await;
-        until_offered(&mut actor).await;
-        let body = actor
-            .pending_delivery
-            .as_ref()
-            .expect("after header")
-            .write
-            .clone();
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, &body);
-        (actor, cli, settled)
-    }
-
     fn replay_terminal_output(actor: &mut Actor, bytes: &[u8]) {
         let read = actor.terminal.replay_read(bytes);
         actor.take_terminal(read);
-    }
-
-    async fn replay_codex_console_paste(actor: &mut Actor, cli: &mut TestCli, log: &[u8]) {
-        let mut rest = log.strip_prefix(b"facade screen log\n").unwrap();
-        let mut timeouts = 0;
-        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
-            let head = std::str::from_utf8(&rest[..end]).unwrap();
-            rest = &rest[end + 1..];
-            if head == "sync_end" {
-                actor.end_sync();
-                timeouts += 1;
-                continue;
-            }
-            let length = head.strip_prefix("output ").unwrap().parse().unwrap();
-            let (bytes, after) = rest.split_at(length);
-            rest = after.strip_prefix(b"\n").unwrap();
-            for chunk in bytes.chunks(512) {
-                read_output(actor, cli, chunk).await;
-            }
-        }
-        assert!(rest.is_empty());
-        assert_eq!(timeouts, 6);
-        assert!(actor.screen().screen().output_frame_complete());
-    }
-
-    /// MSG-34. The Windows L25 captures for m40 and m47 close six stalled updates before the literal echo.
-    #[tokio::test]
-    async fn msg_34_codex_console_submits_each_complete_literal_draft_after_sync_timeouts() {
-        for (log, text) in [
-            (CODEX_WINDOWS_M47, CODEX_WINDOWS_M47_TEXT),
-            (CODEX_WINDOWS_M40, CODEX_WINDOWS_M40_TEXT),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("actor-codex-console-literal");
-            let (mut actor, mut cli, settled) = codex_console_paste(&home, text).await;
-            let pasted = actor.terminal.input_through();
-            replay_codex_console_paste(&mut actor, &mut cli, log).await;
-            assert!(settled.borrow().is_none());
-            actor.type_next();
-            advance_delivery(&mut actor, 2000).await;
-            write_automatic_submission(&mut actor, &mut cli).await;
-            let empty = synchronized(CODEX_WINDOWS_COMPOSER);
-            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-            actor.type_next();
-            advance_delivery(&mut actor, 200).await;
-            assert!(was_delivered(&settled));
-            assert_eq!(actor.terminal.input_through(), pasted + 1);
-            assert!(actor.pending_delivery.is_none());
-        }
     }
 
     fn shown(actor: &Actor) -> String {
@@ -5642,439 +3894,6 @@ mod tests {
             tokio::time::sleep(time).await;
         }
         actor.type_next();
-    }
-
-    /// MSG-33, MSG-34. The menu changes the watched rows for only 50 ms. After it closes, the
-    /// typist waits for the box to be still for 200 ms before pressing Enter.
-    #[tokio::test]
-    async fn msg_34_enter_waits_200_ms_after_a_menu_that_showed_briefly() {
-        let home = facade_base::test_support::TestFolder::new("actor-brief-menu");
-        let (mut actor, _cli, _settled) = draft_after_its_hold(&home).await;
-        tokio::time::pause();
-        let menu = actor
-            .terminal
-            .replay_read(claude_trust_frame(false).as_bytes());
-        actor.take_terminal(menu);
-        assert!(actor.asks(), "the menu shows");
-        tokio::time::advance(Duration::from_millis(50)).await;
-        draw_input(&mut actor, "a message");
-        assert!(!actor.asks(), "the menu closed");
-        for (ms, enter) in [(0, 0), (199, 0), (1, 1)] {
-            tokio::time::advance(Duration::from_millis(ms)).await;
-            actor.type_next();
-            assert_eq!(pending_delivery_bytes(&actor), enter, "{ms} ms later");
-        }
-    }
-
-    /// MSG-36. Enter waits for a frame that shows the paste.
-    #[tokio::test]
-    async fn msg_36_codex_console_enters_only_after_a_frame_shows_the_paste() {
-        let home = facade_base::test_support::TestFolder::new("actor-codex-unshown-paste");
-        let (mut actor, mut cli, settled) =
-            codex_console_paste(&home, CODEX_WINDOWS_M47_TEXT).await;
-        let pending = actor.terminal.input_through();
-        advance_delivery(&mut actor, 1200).await;
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(actor.terminal.input_through(), pending);
-        assert!(settled.borrow().is_none());
-        replay_codex_console_paste(&mut actor, &mut cli, CODEX_WINDOWS_M47).await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-    }
-    #[tokio::test]
-    async fn an_automatic_enter_needs_an_empty_frame_after_its_write() {
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let (open, close) = empty.split_at(empty.len() - "\x1b[?2026l".len());
-        let old_then_new = format!("{close}{empty}");
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        let empty_then_draft = format!("{empty}{draft}");
-        let empty_then_open = format!("{empty}{}", &draft[..draft.len() - close.len()]);
-        let empty_then_start = format!("{empty}\x1b[?2026h");
-        for (case, before_enter, after_enter, after_edit, delivered) in [
-            (
-                "working before the write",
-                "\x1b]7501;state=working\x07",
-                "",
-                None,
-                false,
-            ),
-            (
-                "working after the write",
-                "",
-                "\x1b]7501;state=working\x07",
-                None,
-                true,
-            ),
-            (
-                "old empty then title",
-                empty.as_str(),
-                "\x1b]2;new\x07",
-                None,
-                false,
-            ),
-            (
-                "old empty then cursor movement",
-                empty.as_str(),
-                "\x1b[4;1H",
-                None,
-                false,
-            ),
-            (
-                "old empty then unrelated output",
-                empty.as_str(),
-                "\x1b[1;1Helsewhere",
-                None,
-                false,
-            ),
-            ("new frame", "", empty.as_str(), None, true),
-            (
-                "empty then the same draft",
-                "",
-                empty_then_draft.as_str(),
-                None,
-                false,
-            ),
-            (
-                "empty then an unfinished redraw",
-                "",
-                empty_then_open.as_str(),
-                None,
-                false,
-            ),
-            (
-                "empty then an unfinished redraw crosses an edit",
-                "",
-                empty_then_open.as_str(),
-                Some(close),
-                false,
-            ),
-            (
-                "empty then a synchronized update start",
-                "",
-                empty_then_start.as_str(),
-                None,
-                false,
-            ),
-            ("buffered frame", empty.as_str(), "", None, false),
-            ("old frame ends", open, close, None, false),
-            (
-                "old frame then new",
-                open,
-                old_then_new.as_str(),
-                None,
-                true,
-            ),
-            ("first empty after edit", "", "", Some(empty.as_str()), true),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("automatic-enter-empty-order");
-            let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
-            let paste = b"\x1b[200~ message \x1b[201~";
-            let mut received = [0; 64];
-            let mut n = 0;
-            while n < paste.len() {
-                let count = cli.read_input(&mut received[n..]).unwrap();
-                assert!(count > 0);
-                n += count;
-            }
-            assert_eq!(&received[..n], paste);
-            actor.take_terminal(TerminalEvent::Wrote);
-            read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-
-            tokio::time::pause();
-            if actor.pending_delivery.is_none() {
-                let wake = actor.typist_at.expect("wait for the draft to settle");
-                tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
-                actor.type_next();
-            }
-            assert_eq!(
-                pending_delivery_bytes(&actor),
-                1,
-                "the automatic Enter is an unissued intent"
-            );
-            assert!(settled.borrow().is_none());
-            tokio::time::resume();
-
-            // The sampled write prefix has already been read. These bytes arrive before issue.
-            actor.pending_delivery.as_mut().unwrap().read_through =
-                Some(actor.terminal.output_position());
-            cli.write_output(before_enter.as_bytes()).unwrap();
-            actor
-                .terminal
-                .wait_for_queued_output(before_enter.len())
-                .await;
-            if !before_enter.is_empty() {
-                let bytes = actor.terminal.written();
-                read_buffered_frames(&mut actor, before_enter.len()).await;
-                assert_eq!(actor.terminal.written(), bytes, "{case}");
-                if !actor.delivery_can_issue() {
-                    read_output(&mut actor, &mut cli, after_enter.as_bytes()).await;
-                    advance_delivery(&mut actor, 201).await;
-                    assert_eq!(actor.terminal.written(), bytes, "{case}");
-                    assert!(!was_delivered(&settled), "{case}");
-                    continue;
-                }
-            }
-            write_input(&mut actor).await;
-            assert_eq!(cli.read_input(&mut received[..1]).unwrap(), 1);
-            assert_eq!(received[0], b'\r');
-            cli.write_output(after_enter.as_bytes()).unwrap();
-            if let Some(after_edit) = after_edit {
-                actor
-                    .terminal
-                    .wait_for_queued_output(after_enter.len())
-                    .await;
-                actor.take_keys(Instant::now(), vec![3], false);
-                write_input(&mut actor).await;
-                assert_eq!(cli.read_input(&mut received[..1]).unwrap(), 1);
-                assert_eq!(received[0], 3);
-                cli.write_output(after_edit.as_bytes()).unwrap();
-            }
-            let len = after_enter.len() + after_edit.unwrap_or_default().len();
-            actor.terminal.wait_for_queued_output(len).await;
-            let end = actor.terminal.output_position() + len as u64;
-            actor.take_terminal(TerminalEvent::Wrote);
-            read_to(&mut actor, end).await;
-            advance_delivery(&mut actor, 201).await;
-            assert_eq!(was_delivered(&settled), delivered, "{case}");
-            if case.starts_with("empty then") && after_edit.is_none() {
-                assert!(
-                    settled.borrow().is_none(),
-                    "a redraw leaves the receipt pending"
-                );
-            }
-        }
-    }
-
-    async fn after_written_automatic_enter(
-        home: &Path,
-    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, Instant) {
-        let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(home).await;
-        let deadline = actor.typist.draft_deadline().unwrap();
-        expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
-        actor.take_terminal(TerminalEvent::Wrote);
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-        write_automatic_enter(&mut actor, &mut cli).await;
-        (actor, cli, settled, deadline)
-    }
-
-    #[tokio::test]
-    async fn msg_35_a_display_timeout_cannot_confirm_an_open_update() {
-        for finish in ["draft", "empty", "never", "working"] {
-            let home = facade_base::test_support::TestFolder::new("actor-slow-update");
-            let (mut actor, mut cli, settled, deadline) =
-                after_written_automatic_enter(&home).await;
-            tokio::time::pause();
-            let open = format!("\x1b[?2026h{}", plain_claude_frame("", ""));
-            read_output(&mut actor, &mut cli, open.as_bytes()).await;
-            tokio::time::advance(Duration::from_millis(150)).await;
-            actor.end_sync();
-            actor.type_next();
-            tokio::time::advance(Duration::from_millis(700)).await;
-            actor.type_next();
-            assert!(settled.borrow().is_none(), "{finish}");
-            if finish == "working" {
-                read_output(&mut actor, &mut cli, b"\x1b]7501;state=working\x07").await;
-                actor.type_next();
-                // A report of work that is new after Enter confirms it, in an open update too.
-                assert!(was_delivered(&settled));
-                read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-            } else if finish == "never" {
-                tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-            } else {
-                if finish == "draft" {
-                    let draft = plain_claude_frame("a message", "");
-                    read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-                }
-                read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-                actor.type_next();
-                // The complete frame confirms at once where it shows the box empty.
-                assert_eq!(was_delivered(&settled), finish == "empty");
-                tokio::time::advance(Duration::from_millis(201)).await;
-            }
-            actor.type_next();
-            assert_eq!(
-                was_delivered(&settled),
-                matches!(finish, "working" | "empty"),
-                "{finish}"
-            );
-            if finish == "never" {
-                assert_unconfirmed_paste(&settled, true);
-            } else {
-                assert_eq!(settled.borrow().is_some(), finish != "draft");
-            }
-            tokio::time::resume();
-        }
-    }
-
-    #[tokio::test]
-    async fn an_empty_frame_is_confirmed_only_when_the_ready_update_is_complete() {
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let empty_then_open = format!("{empty}\x1b[?2026h");
-        for on_time in [true, false] {
-            let home = facade_base::test_support::TestFolder::new("actor-stable-frame-deadline");
-            let (mut actor, mut cli, settled, deadline) =
-                after_written_automatic_enter(&home).await;
-            tokio::time::pause();
-            let before = deadline - Duration::from_millis(300);
-            tokio::time::advance(before.saturating_duration_since(Instant::now())).await;
-            read_output(&mut actor, &mut cli, empty_then_open.as_bytes()).await;
-            assert!(Instant::now() < deadline);
-            assert!(!actor.screen().screen().output_frame_complete());
-            assert!(settled.borrow().is_none());
-
-            let close_at = if on_time {
-                deadline - Duration::from_millis(225)
-            } else {
-                deadline - Duration::from_millis(5)
-            };
-            tokio::time::advance(close_at.saturating_duration_since(Instant::now())).await;
-            read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-            assert!(actor.screen().screen().output_frame_complete());
-            // MSG-35. The complete frame shows the box empty: that confirms the message at once.
-            actor.type_next();
-            assert!(was_delivered(&settled), "on time: {on_time}");
-            assert_eq!(actor.terminal.queued(), 0);
-            tokio::time::resume();
-        }
-    }
-
-    #[tokio::test]
-    async fn an_unacknowledged_enter_reports_unknown_even_after_a_brief_clear() {
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        let empty = synchronized(&plain_claude_frame("", ""));
-        for (case, later, complete) in [
-            ("partial title", b"\x1b]2;later title".as_slice(), false),
-            ("later draft", draft.as_bytes(), true),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("actor-confirmed-frame-late-ack");
-            let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
-            let deadline = actor.typist.draft_deadline().unwrap();
-            expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
-            actor.take_terminal(TerminalEvent::Wrote);
-            read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-            issue_automatic_enter(&mut actor, &mut cli).await;
-            actor.terminal.withhold_last_write_acknowledgement();
-
-            tokio::time::pause();
-            let on_time = deadline - Duration::from_millis(20);
-            tokio::time::advance(on_time.saturating_duration_since(Instant::now())).await;
-            read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-            assert!(Instant::now() <= deadline);
-            assert!(settled.borrow().is_none());
-
-            read_output(&mut actor, &mut cli, later).await;
-            assert_eq!(actor.screen().screen().output_frame_complete(), complete);
-            assert!(settled.borrow().is_none());
-            tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-            actor.type_next();
-            let receipt = settled.borrow();
-            let Some(Settled::Kept(message)) = receipt.as_ref() else {
-                panic!("{case}: {receipt:?}");
-            };
-            assert_eq!(
-                message.delivery.reason,
-                Some(DeliveryFailure::SubmissionUnconfirmed)
-            );
-            assert_eq!(message.delivery.text_written, TextWritten::Full);
-            assert_eq!(message.delivery.enter_written, None);
-            assert_eq!(actor.terminal.queued(), 0);
-            tokio::time::resume();
-        }
-    }
-
-    #[tokio::test]
-    async fn a_scrolled_empty_composer_confirms_the_head_and_releases_the_next_paste() {
-        let folder = facade_base::test_support::TestFolder::new("actor-scrolled-empty-receipt");
-        let (messages, _) = messages();
-        let (mut actor, mut cli, settled) = pending_paste_in(&folder, &messages).await;
-        issue_message(&mut actor, &mut cli).await;
-        let border = "─".repeat(80);
-        let draft =
-            format!("\x1b[2J\x1b[22;1H{border}\r\n❯\u{a0}a message \r\n{border}\x1b[23;13H");
-        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-        write_automatic_enter(&mut actor, &mut cli).await;
-        let _next = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-
-        // ConPTY draws the empty prompt and scrolls it up in the same output frame.
-        let empty = "\x1b[23;1H\x1b[2K❯\u{a0}\x1b[24;1H\n\x1b[22;3H";
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        advance_delivery(&mut actor, 200).await;
-        assert!(
-            was_delivered(&settled),
-            "the new empty prompt survived the scroll"
-        );
-        // The next message goes once the box was still for 200 ms (MSG-33).
-        until_offered(&mut actor).await;
-        assert!(matches!(
-            actor.pending_delivery.as_ref().map(|offer| offer.kind),
-            Some(DeliveryWrite::Paste)
-        ));
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
-    }
-
-    async fn write_automatic_enter(actor: &mut Actor, cli: &mut TestCli) {
-        issue_automatic_enter(actor, cli).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-    }
-
-    async fn issue_automatic_enter(actor: &mut Actor, cli: &mut TestCli) {
-        if actor.pending_delivery.is_none() {
-            tokio::time::pause();
-            let wake = actor.typist_at.expect("wait for the draft to settle");
-            tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
-            actor.type_next();
-            tokio::time::resume();
-        }
-        assert_eq!(pending_delivery_bytes(actor), 1);
-        write_input(actor).await;
-        expect_cli_input(cli, b"\r");
-    }
-
-    fn assert_interaction_warning(settled: &watch::Receiver<Option<Settled>>, enter_written: bool) {
-        let result = settled.borrow();
-        let Some(Settled::Kept(message)) = result.as_ref() else {
-            panic!("expected a retained delivery with an interaction warning, got {result:?}");
-        };
-        assert_eq!(message.delivery.status, DeliveryStatus::Failure);
-        assert_eq!(
-            message.delivery.reason,
-            Some(DeliveryFailure::InteractionAfterWrite)
-        );
-        assert_eq!(message.delivery.text_written, TextWritten::Full);
-        assert_eq!(message.delivery.enter_written, Some(enter_written));
-    }
-
-    /// MSG-30, MSG-35. A menu that takes the input after the paste holds Enter. Still open at the
-    /// deadline, it leaves the message unconfirmed, fully written without Enter.
-    #[tokio::test]
-    async fn msg_30_an_unanswered_menu_after_the_paste_leaves_it_unconfirmed() {
-        let home = facade_base::test_support::TestFolder::new("actor-menu-after-paste");
-        let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
-        expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
-        let written = actor.terminal.written();
-        read_output(&mut actor, &mut cli, MENU.as_bytes()).await;
-        actor.type_next();
-        assert!(settled.borrow().is_none());
-        advance_delivery(&mut actor, 31_000).await;
-        assert_unconfirmed_paste(&settled, false);
-        assert_eq!(actor.terminal.written(), written);
-    }
-
-    async fn after_written_submission(
-        home: &Path,
-    ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, Instant) {
-        let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(home).await;
-        let deadline = actor.typist.draft_deadline().unwrap();
-        expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
-        draw_input(&mut actor, "a message");
-        write_automatic_submission(&mut actor, &mut cli).await;
-        (actor, cli, settled, deadline)
     }
 
     async fn write_automatic_submission(actor: &mut Actor, cli: &mut TestCli) {
@@ -6098,199 +3917,6 @@ mod tests {
         tokio::time::resume();
     }
 
-    #[tokio::test]
-    async fn h2_a_native_question_warns_with_an_unreadable_screen_before_proof() {
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let unknown = synchronized("\x1b[2J\x1b[H\x1b[?25l");
-        for empty_first in [true, false] {
-            let home =
-                facade_base::test_support::TestFolder::new("actor-question-with-unknown-frame");
-            let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
-            let before = if empty_first { empty.as_str() } else { "" };
-            let question = std::str::from_utf8(BLOCKED).unwrap();
-            let output = format!("{before}{question}{unknown}{IDLE}");
-            cli.write_output(output.as_bytes()).unwrap();
-            read_buffered_frames(&mut actor, output.len()).await;
-            assert!(
-                actor.state.native_wait().is_none(),
-                "the report was withdrawn"
-            );
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert_interaction_warning(&settled, true);
-        }
-    }
-
-    #[tokio::test]
-    async fn h2_a_native_question_started_before_the_paste_is_older_evidence() {
-        let home = facade_base::test_support::TestFolder::new("actor-question-starts-before-paste");
-        let (mut actor, mut cli, settled) = pending_paste(&home).await;
-        // MSG-30. A report can start after the first check and suspend the header itself.
-        actor.pending_delivery.as_mut().unwrap().read_through =
-            Some(actor.terminal.output_position());
-        let (report, last) = BLOCKED.split_at(BLOCKED.len() - 1);
-        cli.write_output(report).unwrap();
-        actor.terminal.wait_for_queued_output(report.len()).await;
-        let end = actor.terminal.output_position() + report.len() as u64;
-        let written = actor.terminal.written();
-        read_to(&mut actor, end).await;
-        assert!(actor.screen().screen().has_unfinished_unit());
-        assert!(!actor.delivery_can_issue());
-        read_output(&mut actor, &mut cli, last).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-        assert_eq!(actor.terminal.written(), written);
-        assert!(settled.borrow().is_none());
-        read_output(
-            &mut actor,
-            &mut cli,
-            format!("{IDLE}{}", plain_claude_frame("", "")).as_bytes(),
-        )
-        .await;
-        advance_delivery(&mut actor, 201).await;
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
-    }
-
-    #[tokio::test]
-    async fn h2_a_split_menu_opener_keeps_the_preceding_erased_composer() {
-        let erase = "\x1b[2;3H\x1b[K";
-        check_empty_before_a_split_menu(erase, &[(erase.len() + "\x1b[?2026".len(), true)]).await;
-    }
-
-    async fn check_empty_before_a_split_menu(empty: &str, splits: &[(usize, bool)]) {
-        let output = format!("{empty}{}", synchronized(MENU));
-        for (through, unfinished) in
-            std::iter::once((output.len(), false)).chain(splits.iter().copied())
-        {
-            let home = facade_base::test_support::TestFolder::new("actor-empty-before-split-menu");
-            let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
-            let (prefix, tail) = output.as_bytes().split_at(through);
-            read_output(&mut actor, &mut cli, prefix).await;
-            if !tail.is_empty() {
-                assert_eq!(actor.screen().screen().has_unfinished_unit(), unfinished);
-                assert!(settled.borrow().is_none());
-                read_output(&mut actor, &mut cli, tail).await;
-            }
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            if settled.borrow().is_none() {
-                reach_receipt_deadline(&mut actor, deadline).await;
-            }
-            assert_interaction_warning(&settled, true);
-        }
-    }
-
-    #[tokio::test]
-    async fn h2_an_immediately_restored_draft_invalidates_the_empty_frame_before_a_menu() {
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        let menu = synchronized(MENU);
-        let question = format!("{}{IDLE}", std::str::from_utf8(BLOCKED).unwrap());
-        for between in ["", question.as_str()] {
-            let home =
-                facade_base::test_support::TestFolder::new("actor-transient-empty-before-menu");
-            let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
-            let output = format!("{empty}{between}{draft}{menu}");
-            read_output(&mut actor, &mut cli, output.as_bytes()).await;
-            assert_eq!(actor.terminal.output(), output.as_bytes());
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert_interaction_warning(&settled, true);
-        }
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn h2_closed_peer_output_is_drained_before_settling_the_empty_frame() {
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        let menu = synchronized(MENU);
-        for has_tail in [false, true] {
-            let home = facade_base::test_support::TestFolder::new("actor-ready-output-closed-pipe");
-            let (mut actor, mut cli, settled, deadline) = after_written_submission(&home).await;
-            let output = if has_tail {
-                format!("{empty}{draft}{menu}")
-            } else {
-                empty.clone()
-            };
-            cli.write_output(output.as_bytes()).unwrap();
-            let mut cut = Some(actor.terminal.output_position() + empty.len() as u64);
-            let first_frame = DeliveryInput {
-                bytes: &[],
-                read_through: &mut cut,
-                deadline,
-                pastes: false,
-            };
-            let read = tokio::time::timeout(
-                Duration::from_secs(5),
-                actor
-                    .terminal
-                    .ready_with_delivery(TerminalWait::ReadAndWrite, Some(first_frame)),
-            )
-            .await
-            .unwrap();
-            assert!(matches!(read, TerminalEvent::Read));
-            assert_eq!(actor.terminal.output(), empty.as_bytes());
-            drop(cli);
-
-            actor.take_terminal(read);
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while actor.terminal.is_open() {
-                    let event = actor.terminal.ready(TerminalWait::ReadAndWrite).await;
-                    actor.take_terminal(event);
-                }
-            })
-            .await
-            .expect("the closed peer's output reaches EOF");
-            if has_tail {
-                assert_eq!(
-                    actor.read_screen_input().info.state,
-                    InputState::Interaction
-                );
-                reach_receipt_deadline(&mut actor, deadline).await;
-                assert_interaction_warning(&settled, true);
-            } else {
-                assert!(
-                    was_delivered(&settled),
-                    "EOF followed an intact empty composer"
-                );
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn h2_a_terminal_read_failure_does_not_confirm_a_provisional_empty_frame() {
-        let home = facade_base::test_support::TestFolder::new("actor-read-failure-before-receipt");
-        let (mut actor, mut cli, settled, _) = after_written_submission(&home).await;
-        let empty = synchronized(&plain_claude_frame("", ""));
-        cli.write_output(empty.as_bytes()).unwrap();
-        assert!(matches!(
-            actor.terminal.ready(TerminalWait::ReadAndWrite).await,
-            TerminalEvent::Read
-        ));
-        actor.apply_output();
-        assert!(
-            settled.borrow().is_none(),
-            "the empty frame is only a candidate"
-        );
-
-        actor.take_terminal(TerminalEvent::ReadFailed(
-            std::io::ErrorKind::PermissionDenied.into(),
-        ));
-        let result = settled.borrow();
-        let Some(Settled::Kept(message)) = result.as_ref() else {
-            panic!("the written delivery has a receipt: {result:?}");
-        };
-        assert_eq!(message.delivery.status, DeliveryStatus::Failure);
-        assert_eq!(message.delivery.reason, Some(DeliveryFailure::Ended));
-        assert_eq!(message.delivery.text_written, TextWritten::Full);
-        assert_eq!(message.delivery.enter_written, Some(true));
-    }
-
     // MSG-35, MSG-39. The person's Enter is never the automatic write. Exercise
     // the order at the terminal boundary rather than constructing a submission.
     async fn person_enter(actor: &mut Actor, cli: &mut TestCli) {
@@ -6299,74 +3925,6 @@ mod tests {
         write_input(actor).await;
         actor.take_terminal(TerminalEvent::Wrote);
         expect_cli_input(cli, b"\r");
-    }
-
-    #[tokio::test]
-    async fn msg_35_a_persons_enter_does_not_supply_an_automatic_receipt() {
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let open = empty.strip_suffix("\x1b[?2026l").unwrap();
-        for (before, after) in [
-            ("", empty.as_str()),
-            (&draft, &empty),
-            ("", &format!("{draft}{empty}")),
-            (&empty, ""),
-            (&empty, "\x1b]2;title\x07"),
-            (&empty, "\x1b[1;1H"),
-            (&empty, "\x1b[1;1Helsewhere"),
-            (open, "\x1b[?2026l"),
-            (open, &format!("\x1b[?2026l{empty}")),
-            ("", &format!("{empty}{draft}")),
-            ("", &format!("{empty}{open}")),
-            ("", &format!("{empty}\x1b[?2026h")),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("actor-person-enter-order");
-            let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
-            let deadline = actor.typist.draft_deadline().unwrap();
-            let written = actor.terminal.written();
-            let end = actor.terminal.output_position() + before.len() as u64;
-            if !before.is_empty() {
-                cli.write_output(before.as_bytes()).unwrap();
-                actor.terminal.wait_for_queued_output(before.len()).await;
-            }
-            person_enter(&mut actor, &mut cli).await;
-            read_to(&mut actor, end).await;
-            if !after.is_empty() {
-                read_output(&mut actor, &mut cli, after.as_bytes()).await;
-            }
-            advance_delivery(&mut actor, 201).await;
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert_unconfirmed_paste(&settled, false);
-            assert_eq!(actor.terminal.written(), written + 1);
-            assert_eq!(actor.terminal.queued(), 0);
-            assert!(actor.pending_delivery.is_none());
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_35_peer_eof_cannot_turn_a_manual_enter_into_delivery() {
-        for queued in [true, false] {
-            let home = facade_base::test_support::TestFolder::new("actor-manual-before-eof");
-            let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
-            let empty = synchronized(&plain_claude_frame("", ""));
-            person_enter(&mut actor, &mut cli).await;
-            cli.write_output(empty.as_bytes()).unwrap();
-            if queued {
-                actor.terminal.wait_for_queued_output(empty.len()).await;
-            } else {
-                read_buffered_frames(&mut actor, empty.len()).await;
-            }
-            drop(cli);
-            tokio::time::timeout(Duration::from_secs(5), async {
-                while actor.terminal.is_open() {
-                    let event = actor.terminal.ready(TerminalWait::ReadAndWrite).await;
-                    actor.take_terminal(event);
-                }
-            })
-            .await
-            .expect("read through peer EOF");
-            assert_unconfirmed_paste(&settled, false);
-        }
     }
 
     async fn write_person_bytes(actor: &mut Actor, cli: &mut TestCli, bytes: &[u8]) {
@@ -6411,638 +3969,12 @@ mod tests {
         assert_eq!(input, bytes);
     }
 
-    #[tokio::test]
-    async fn a_terminal_read_failure_does_not_confirm_a_pending_empty_frame() {
-        use facade_base::model::message::{DeliveryFailure, TextWritten};
-
-        let home = facade_base::test_support::TestFolder::new("actor-read-failure-before-receipt");
-        let (mut actor, mut cli, settled, _) = after_written_automatic_enter(&home).await;
-        let empty = synchronized(&plain_claude_frame("", ""));
-        cli.write_output(empty.as_bytes()).unwrap();
-        let event = tokio::time::timeout(
-            Duration::from_secs(5),
-            actor.terminal.ready(TerminalWait::ReadAndWrite),
-        )
-        .await
-        .expect("read the candidate empty input");
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.apply_output();
-        assert!(settled.borrow().is_none());
-
-        actor.take_terminal(TerminalEvent::ReadFailed(
-            std::io::ErrorKind::PermissionDenied.into(),
-        ));
-        let result = settled.borrow();
-        let Some(Settled::Kept(message)) = result.as_ref() else {
-            panic!("the written delivery has a receipt: {result:?}");
-        };
-        assert_eq!(message.delivery.status, DeliveryStatus::Failure);
-        assert_eq!(message.delivery.reason, Some(DeliveryFailure::Ended));
-        assert_eq!(message.delivery.text_written, TextWritten::Full);
-        assert_eq!(message.delivery.enter_written, Some(true));
-    }
-
     const BLOCKED: &[u8] = b"\x1b]7501;state=blocked:kind=question\x07";
-    const PERMISSION: &[u8] = b"\x1b]7501;state=blocked:kind=permission\x07";
+
     const IDLE: &str = "\x1b]7501;state=idle\x07";
     const MENU: &str = "\x1b[2J\x1b[H\x1b[?25l Accessing workspace:\r\n\r\n /work/probe\r\n\r\n \
                         Quick safety check: Is this a project you created or one you trust?\r\n\r\n \
                         ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm · Esc to cancel";
-
-    #[tokio::test]
-    async fn muse_wait_ignores_paint_elsewhere_on_the_cursor_row() {
-        let home = facade_base::test_support::TestFolder::new("actor-muse-old-box-row-write");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        let program = crate::catalog::cli(Some("muse"));
-        actor.cli = program;
-        actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        actor.typist = Typist::new(program, None, messages.delivery_handle());
-        let composer = plain_claude_frame("", "");
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let _settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        actor.type_next();
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        // The old complete box and its caret are unchanged. Only one distant cell is printed.
-        read_output(&mut actor, &mut cli, b"\x1b[2;78H \x1b[2;3H").await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        if actor.pending_delivery.is_some() {
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, HEADER);
-            panic!(
-                "PTY received the paste after a single distant blank, while the real question report was live"
-            );
-        }
-        assert!(actor.input_gate.blocks_delivery());
-
-        // Repeating just the prompt still leaves the frame's two borders from before the report.
-        read_output(&mut actor, &mut cli, "\x1b[2;1H❯ ".as_bytes()).await;
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), None);
-        assert!(!actor.input_gate.blocks_delivery());
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
-    }
-
-    #[tokio::test]
-    async fn muse_wait_stays_settled_through_clean_handover() {
-        let before = facade_base::test_support::TestFolder::new("actor-muse-before-handover");
-        let after = facade_base::test_support::TestFolder::new("actor-muse-after-handover");
-        let (messages, _) = messages();
-        let program = crate::catalog::cli(Some("muse"));
-        let composer = plain_claude_frame("", "");
-        let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
-        old.cli = program;
-        old.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        read_output(&mut old, &mut cli, BLOCKED).await;
-        read_output(&mut old, &mut cli, composer.as_bytes()).await;
-        assert_eq!(old.state.native_wait(), None);
-        assert!(!old.input_gate.blocks_delivery());
-        let bytes = serde_json::to_vec(&old.state.kept()).unwrap();
-        let kept = serde_json::from_slice(&bytes).unwrap();
-
-        let (mut new, mut cli) = actor_with_cli(&after, messages.delivery_handle()).await;
-        let mut screen = facade_screen::Screen::new(80, 24, 0);
-        screen.feed(composer.as_bytes());
-        new.cli = program;
-        new.state = StateTracker::new(program, Instant::now(), kept, None, Some(&screen));
-        new.typist = Typist::new(program, None, messages.delivery_handle());
-        new.input_gate.report(new.state.native_wait());
-        new.recovered = true;
-        new.screen_start = Some(ScreenStart::Recovered {
-            screen: Box::new(screen),
-            log: None,
-            restart_size: None,
-        });
-        new.begin(true, false, TerminalColors::default()).await;
-        new.read_screen_status();
-        assert_eq!(new.read_screen_input().info.state, InputState::Usable);
-
-        let _settled = queue_a_message(
-            &mut new,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        new.type_next();
-        assert_eq!(
-            new.state.native_wait(),
-            None,
-            "the completed report stays done"
-        );
-        // MSG-43. The replayed screen counts: the symbol goes without a resize or fresh paint.
-        assert_eq!(cli.size(), (80, 24));
-        assert!(!new.input_gate.blocks_delivery());
-        advance_delivery(&mut new, 201).await;
-        assert!(new.pending_delivery.is_some());
-
-        // Another actual report is a fresh wait, even when it has the same kind.
-        read_output(&mut new, &mut cli, BLOCKED).await;
-        assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
-        assert!(new.input_gate.blocks_delivery() && new.pending_delivery.is_none());
-    }
-
-    #[tokio::test]
-    async fn muse_wait_ignores_a_title_change_after_handover() {
-        let composer = plain_claude_frame("", "");
-        muse_active_question_survives_replay(
-            "title-change",
-            &[composer.as_bytes(), BLOCKED],
-            b"\x1b]2;new title\x07",
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn muse_wait_ignores_an_open_pre_report_frame_after_handover() {
-        let composer = plain_claude_frame("", "");
-        muse_active_question_survives_replay(
-            "pre-report-sync",
-            &[b"\x1b[?2026h", composer.as_bytes(), BLOCKED],
-            b"\x1b[?2026l",
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn muse_wait_requests_a_redraw_after_a_post_report_frame_crosses_handover() {
-        let composer = plain_claude_frame("", "");
-        muse_active_question_survives_replay(
-            "post-report-sync",
-            &[BLOCKED, b"\x1b[?2026h", composer.as_bytes()],
-            b"\x1b[?2026l",
-        )
-        .await;
-    }
-
-    async fn muse_active_question_survives_replay(
-        case: &str,
-        recorded_output: &[&[u8]],
-        live_output: &[u8],
-    ) {
-        let before =
-            facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-old"));
-        let after =
-            facade_base::test_support::TestFolder::new(&format!("actor-muse-replay-{case}-new"));
-        let (messages, _) = messages();
-        let program = crate::catalog::cli(Some("muse"));
-        let composer = plain_claude_frame("", "");
-        let (mut old, mut cli) = actor_with_cli(&before, messages.delivery_handle()).await;
-        old.cli = program;
-        old.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        for bytes in recorded_output {
-            read_output(&mut old, &mut cli, bytes).await;
-        }
-        let open_sync = old.screen().screen().is_drawing();
-        assert_eq!(old.state.native_wait(), Some(WaitKind::Question));
-        let kept = serde_json::from_slice(&serde_json::to_vec(&old.state.kept()).unwrap()).unwrap();
-        old.screen_mut().finish().await;
-        let replayed = super::super::screen::recover_after_clean_end(
-            &before,
-            &old.id,
-            Some((80, 24)),
-            &|| {},
-            false,
-        );
-        assert!(replayed.log.is_some());
-        assert_eq!(replayed.screen.is_drawing(), open_sync);
-        drop(old);
-        drop(cli);
-
-        let (mut new, mut cli) = actor_with_cli(&after, messages.delivery_handle()).await;
-        new.cli = program;
-        new.state = StateTracker::new(program, Instant::now(), kept, None, Some(&replayed.screen));
-        new.typist = Typist::new(program, None, messages.delivery_handle());
-        new.input_gate.report(new.state.native_wait());
-        new.recovered = true;
-        new.screen_start = Some(ScreenStart::Recovered {
-            screen: Box::new(replayed.screen),
-            log: replayed.log,
-            restart_size: None,
-        });
-        new.begin(true, false, TerminalColors::default()).await;
-        // MSG-30. The question the run reported before the restart still holds the message.
-        assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
-        let _settled = queue_a_message(
-            &mut new,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        new.type_next();
-        assert!(new.pending_delivery.is_none() && new.input_gate.blocks_delivery());
-
-        read_output(&mut new, &mut cli, live_output).await;
-        assert_eq!(cli.size(), (80, 24));
-        if new.pending_delivery.is_some() {
-            issue_delivery(&mut new).await;
-            expect_cli_input(&mut cli, HEADER);
-            panic!("the CLI received a paste using only the replayed composer");
-        }
-        assert_eq!(new.state.native_wait(), Some(WaitKind::Question));
-        assert!(new.input_gate.blocks_delivery());
-
-        read_output(&mut new, &mut cli, composer.as_bytes()).await;
-        assert_eq!(new.state.native_wait(), None);
-        assert!(!new.input_gate.blocks_delivery());
-        advance_delivery(&mut new, 201).await;
-        issue_delivery(&mut new).await;
-        expect_cli_input(&mut cli, HEADER);
-    }
-
-    #[tokio::test]
-    async fn an_answer_that_asks_a_question_releases_delivery_after_a_fresh_composer() {
-        let home = facade_base::test_support::TestFolder::new("actor-answered-question-delivery");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        let program = crate::catalog::cli(Some("muse"));
-        actor.cli = program;
-        actor.state = StateTracker::new(program, Instant::now(), Kept::default(), None, None);
-        actor.typist = Typist::new(program, None, messages.delivery_handle());
-
-        let border = "─".repeat(80);
-        let composer = format!("\x1b[2J\x1b[H{border}\r\n❯ \r\n{border}\x1b[2;3H");
-        read_output(&mut actor, &mut cli, composer.as_bytes()).await;
-        actor.read_screen_status();
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-
-        // MSG-48. Repainting only the two dividers does not answer a native question.
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let edges = format!("\x1b[1;1H{border}\x1b[3;1H{border}");
-        read_output(&mut actor, &mut cli, edges.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-
-        // Neither a still visible old composer nor an earlier synchronized drawing answers this.
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let _settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        actor.type_next();
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-        let report = std::str::from_utf8(BLOCKED).unwrap();
-        let earlier = synchronized(&format!("{composer}{report}"));
-        read_output(&mut actor, &mut cli, earlier.as_bytes()).await;
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        let menu = "\x1b[2J\x1b[HWhich one?\r\n⟩ 1  Yes\r\n  2  No";
-        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-        read_output(
-            &mut actor,
-            &mut cli,
-            "\r\nUse Up/Down or 1/2, then Enter. Esc quits.".as_bytes(),
-        )
-        .await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        // A permission report waits even with a newly drawn ordinary composer.
-        read_output(&mut actor, &mut cli, PERMISSION).await;
-        let complete = synchronized(&composer);
-        read_output(&mut actor, &mut cli, complete.as_bytes()).await;
-        assert_eq!(actor.state.native_wait(), Some(WaitKind::Permission));
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-
-        read_output(&mut actor, &mut cli, BLOCKED).await;
-        let open = format!("\x1b[?2026h{composer}");
-        read_output(&mut actor, &mut cli, open.as_bytes()).await;
-        assert!(actor.input_gate.blocks_delivery() && actor.pending_delivery.is_none());
-        read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        actor.read_screen_status();
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert!(
-            !actor.input_gate.blocks_delivery(),
-            "Muse has finished and redrawn its composer"
-        );
-        assert_eq!(actor.state.native_wait(), None);
-        // The first character goes once the input was still for 200 ms (MSG-33).
-        until_offered(&mut actor).await;
-        assert!(actor.pending_delivery.is_some());
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, b"a");
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn ready_blocked_output_revokes_a_paste_while_the_composer_still_looks_empty() {
-        let home = facade_base::test_support::TestFolder::new("actor-paste-native-wait");
-        let (mut actor, mut cli, settled) = pending_paste(&home).await;
-        assert!(actor.pending_delivery.is_some());
-        cli.write_output(BLOCKED).unwrap();
-        actor.terminal.wait_for_queued_output(BLOCKED.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert!(actor.input_gate.blocked());
-        assert_eq!(actor.terminal.written(), 0);
-        assert!(actor.pending_delivery.is_none() && settled.borrow().is_none());
-
-        let preceding = format!("{}{IDLE}", plain_claude_frame("", ""));
-        read_output(&mut actor, &mut cli, preceding.as_bytes()).await;
-        assert!(!actor.answering(actor.complete_input_state()));
-        assert!(
-            actor.input_gate.blocks_delivery(),
-            "the frame preceded the withdrawal"
-        );
-        assert_eq!(actor.state.native_wait(), None);
-        assert!(actor.pending_delivery.is_none());
-
-        read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert!(!actor.input_gate.blocked());
-        issue_delivery(&mut actor).await;
-        assert!(actor.terminal.written() > 0 && settled.borrow().is_none());
-    }
-
-    #[tokio::test]
-    async fn msg_30_a_last_report_can_free_an_already_drawn_screen() {
-        let (keep_clock, blocked) = hold_clock();
-        for menu in [false, true] {
-            let home = facade_base::test_support::TestFolder::new("actor-last-native-withdrawal");
-            let (mut actor, mut cli, settled) = pending_paste(&home).await;
-            read_output(&mut actor, &mut cli, BLOCKED).await;
-            let frame = if menu {
-                claude_trust_frame(false)
-            } else {
-                plain_claude_frame("", "")
-            };
-            let output = format!("{frame}{IDLE}");
-            read_output(&mut actor, &mut cli, output.as_bytes()).await;
-            assert!(actor.pending_delivery.is_none());
-            advance_delivery(&mut actor, 199).await;
-            assert!(actor.pending_delivery.is_none());
-            advance_delivery(&mut actor, 1).await;
-            assert_eq!(actor.pending_delivery.is_some(), !menu);
-            assert!(settled.borrow().is_none());
-        }
-        drop(keep_clock);
-        blocked.await.unwrap();
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_submission_intent_waits_for_reading_and_can_be_revoked_before_issue() {
-        let home = facade_base::test_support::TestFolder::new("actor-enter-native-wait");
-        let (mut actor, mut cli, settled) = pending_paste(&home).await;
-        issue_message(&mut actor, &mut cli).await;
-        draw_input(&mut actor, "a message");
-        actor.type_next();
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        actor.type_next();
-        let written = actor.terminal.written();
-        let pending = actor.pending_delivery.as_mut().unwrap();
-        assert!(matches!(pending.kind, DeliveryWrite::Submit));
-
-        let without_reads = actor
-            .terminal
-            .ready_with_delivery(TerminalWait::WriteOnly, Some(pending.terminal_input()));
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), without_reads)
-                .await
-                .is_err()
-        );
-        assert_eq!(actor.terminal.written(), written);
-
-        cli.write_output(BLOCKED).unwrap();
-        actor.terminal.wait_for_queued_output(BLOCKED.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
-        assert_eq!(actor.terminal.written(), written);
-        assert!(actor.pending_delivery.is_none());
-        assert!(settled.borrow().is_none());
-
-        let restored = format!("{IDLE}{}", plain_claude_frame("a message", ""));
-        read_output(&mut actor, &mut cli, restored.as_bytes()).await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-        assert_eq!(actor.terminal.written(), written + 1);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn continuous_complete_composer_output_leaves_a_write_turn() {
-        let home = facade_base::test_support::TestFolder::new("actor-gate-output-prefix");
-        let (mut actor, mut cli, _) = pending_paste(&home).await;
-        let frame = plain_claude_frame("", "");
-        cli.write_output(frame.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(frame.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
-        assert!(
-            actor
-                .pending_delivery
-                .as_ref()
-                .unwrap()
-                .read_through
-                .is_some()
-        );
-        let read = actor.terminal.output_position();
-        cli.write_output(frame.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(frame.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::DeliveryIssued { .. }));
-        assert_eq!(actor.terminal.output_position(), read);
-        expect_cli_input(&mut cli, HEADER);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_new_already_ready_menu_after_a_split_update_stops_submission() {
-        let home = facade_base::test_support::TestFolder::new("actor-split-then-ready-menu");
-        let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
-        expect_cli_input(&mut cli, b"\x1b[200~ message \x1b[201~");
-        let draft = plain_claude_frame("a message", "");
-        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        actor.type_next();
-        assert!(actor.delivery_can_issue());
-        let written = actor.terminal.written();
-        let open = format!("\x1b[?2026h{draft}");
-        cli.write_output(open.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(open.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
-        assert!(!actor.delivery_can_issue());
-        assert_eq!(actor.terminal.written(), written);
-
-        read_output(&mut actor, &mut cli, b"\x1b[?2026l").await;
-        assert!(actor.delivery_can_issue());
-
-        let menu = synchronized(MENU);
-        cli.write_output(menu.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(menu.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        if matches!(event, TerminalEvent::DeliveryIssued { .. }) {
-            actor.take_terminal(event);
-            expect_cli_input(&mut cli, b"\r");
-            panic!(
-                "an actual Enter reached the PTY with a complete recognized menu already readable"
-            );
-        }
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-        assert!(!actor.delivery_can_issue());
-        assert_eq!(actor.terminal.written(), written);
-        assert!(settled.borrow().is_none());
-        advance_delivery(&mut actor, 31_000).await;
-        assert_unconfirmed_paste(&settled, false);
-    }
-
-    // MSG-30, MSG-35. A person's answer, a restored draft, even a later
-    // submission cannot turn a reported question into automatic success.
-    #[tokio::test]
-    async fn msg_30_a_paste_lost_after_a_manual_answer_expires_without_enter() {
-        let draft = synchronized(&plain_claude_frame("a message", ""));
-        let empty = synchronized(&plain_claude_frame("", ""));
-        let question = claude_trust_frame(false).replacen("\x1b[2J\x1b[H", "\x1b7\x1b[5;1H", 1);
-        let overlay = synchronized(&format!("{question}\x1b8"));
-        let mut screen = facade_screen::Screen::new(80, 24, 0);
-        screen.feed(draft.as_bytes());
-        assert!(!screen.feed(overlay.as_bytes()).cursor_row_cells_written);
-        for wait in [PERMISSION, BLOCKED, overlay.as_bytes(), MENU.as_bytes()] {
-            for keys in [
-                &b"\r"[..],
-                b"\r\r",
-                b"\r\x02\r",
-                b"\r\x7f",
-                b"\r\x15",
-                b"\rx\r",
-                b"\x1bx",
-                b"1",
-                b"\r\x03",
-            ] {
-                let home = facade_base::test_support::TestFolder::new("actor-wait-over-manual");
-                let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
-                expect_cli_input(&mut cli, BODY);
-                read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-                let written = actor.terminal.written();
-                read_output(&mut actor, &mut cli, wait).await;
-                assert!(settled.borrow().is_none());
-                assert!(!actor.paste_holds_keys());
-                for &key in keys {
-                    if key == b'\r' {
-                        person_enter(&mut actor, &mut cli).await;
-                    } else {
-                        write_person_bytes(&mut actor, &mut cli, &[key]).await;
-                    }
-                }
-                let after = format!("{IDLE}{draft}{empty}");
-                read_output(&mut actor, &mut cli, after.as_bytes()).await;
-                advance_delivery(&mut actor, 250).await;
-                assert!(settled.borrow().is_none());
-                assert!(actor.pending_delivery.is_none());
-                advance_delivery(&mut actor, 31_000).await;
-                assert_unconfirmed_paste(&settled, false);
-                assert_eq!(actor.terminal.written(), written + keys.len() as u64);
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn msg_30_a_buffered_menu_cannot_be_submitted_by_a_pending_automatic_write() {
-        for menu in [
-            synchronized(MENU),
-            String::from_utf8(PERMISSION.to_vec()).unwrap(),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("actor-ready-menu-or-report");
-            let (mut actor, mut cli, settled) = waiting_for_the_paste_frame(&home).await;
-            expect_cli_input(&mut cli, BODY);
-            draw_input(&mut actor, "a message");
-            advance_delivery(&mut actor, 201).await;
-            assert_eq!(pending_delivery_bytes(&actor), 1);
-            let written = actor.terminal.written();
-            let output = format!("{menu}{IDLE}{}", synchronized(&plain_claude_frame("", "")));
-            cli.write_output(output.as_bytes()).unwrap();
-            actor.terminal.wait_for_queued_output(output.len()).await;
-            let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-            assert!(matches!(event, TerminalEvent::Read));
-            actor.take_terminal(event);
-            advance_delivery(&mut actor, 201).await;
-            assert!(settled.borrow().is_none());
-            assert!(actor.pending_delivery.is_none());
-            advance_delivery(&mut actor, 31_000).await;
-            assert_unconfirmed_paste(&settled, false);
-            assert_eq!(actor.terminal.written(), written);
-            assert_eq!(actor.terminal.queued(), 0);
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn clean_handover_keeps_an_unissued_first_paste_waiting_for_a_fresh_attempt() {
-        // An open synchronized update delays the first character but leaves the reservation in
-        // place. If a question appears, the typist returns the message to the queue before the
-        // handover (MSG-33).
-        hand_over_before_the_first_character(b"\x1b[?2026h", Some(1)).await;
-        hand_over_before_the_first_character(BLOCKED, None).await;
-    }
-
-    async fn hand_over_before_the_first_character(output: &[u8], paste: Option<u64>) {
-        let home = facade_base::test_support::TestFolder::new("actor-handover-unissued-paste");
-        let (original, store) = messages();
-        let (mut actor, mut cli, original_receipt) = pending_paste_in(&home, &original).await;
-        assert!(actor.pending_delivery.is_some());
-        read_output(&mut actor, &mut cli, output).await;
-        assert_eq!(actor.terminal.written(), 0);
-        let reserved = original.pending().pop().unwrap();
-        assert_eq!(reserved.paste, paste, "the stored reservation");
-
-        let (reply, quiet) = oneshot::channel();
-        assert!(actor.take_command(AgentCommand::Quiesce { reply }).await);
-        quiet.await.unwrap();
-        assert!(original_receipt.borrow().is_none());
-        drop(actor);
-        drop(original);
-
-        let recovered = Messages::new(store);
-        let pending = recovered.pending().pop().unwrap();
-        assert_eq!(
-            pending.message.delivery.deadline,
-            reserved.message.delivery.deadline
-        );
-        // The next daemon queues the message under its original deadline.
-        let time_left = Duration::from_secs(29);
-        let receipt = recovered.open(number(&pending.message));
-        let next_home = facade_base::test_support::TestFolder::new("actor-resume-unissued-paste");
-        let (mut next, mut next_cli) = test_actor(&next_home, &recovered).await;
-        read_output(&mut next, &mut next_cli, BLOCKED).await;
-        queue_test_delivery(&mut next, 1, time_left);
-        assert!(next.pending_delivery.is_none());
-        let ready = format!("{IDLE}{}", plain_claude_frame("", ""));
-        read_output(&mut next, &mut next_cli, ready.as_bytes()).await;
-        issue_message(&mut next, &mut next_cli).await;
-        assert_eq!(next.terminal.written(), (HEADER.len() + BODY.len()) as u64);
-        let draft = plain_claude_frame("a message", "");
-        read_output(&mut next, &mut next_cli, draft.as_bytes()).await;
-        write_automatic_submission(&mut next, &mut next_cli).await;
-        let empty = plain_claude_frame("", "");
-        read_output(&mut next, &mut next_cli, empty.as_bytes()).await;
-        advance_delivery(&mut next, 200).await;
-        assert!(matches!(
-            receipt.borrow().as_ref(),
-            Some(Settled::Kept(message)) if message.delivery.status == DeliveryStatus::Success
-        ));
-        assert_eq!(
-            next.terminal.written(),
-            (HEADER.len() + BODY.len() + 1) as u64
-        );
-        assert!(recovered.pending().is_empty());
-    }
 
     async fn draft_after_its_hold(
         home: &Path,
@@ -7078,146 +4010,6 @@ mod tests {
         assert!(actor.held_enter.is_none() && actor.submitting.is_empty());
     }
 
-    fn omp_recorded_probe_frames() -> [&'static [u8]; 3] {
-        let mut frames = include_bytes!("../../../../drivers/tests/cases/omp/agent/omp-load.log")
-            .split(|&byte| byte == b'\n');
-        [
-            frames.next().unwrap(),
-            frames.next().unwrap(),
-            frames.next().unwrap(),
-        ]
-    }
-
-    #[tokio::test]
-    async fn msg_33_omp_load_never_authorizes_an_automatic_space_or_backspace() {
-        let home = facade_base::test_support::TestFolder::new("omp-no-probe");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
-        for frame in omp_recorded_probe_frames()
-            .into_iter()
-            .chain([include_bytes!(
-                "../../../../drivers/tests/cases/omp/agent/omp-soak-prediction.log"
-            )
-            .as_slice()])
-        {
-            read_output(&mut actor, &mut cli, frame).await;
-            actor.type_next();
-            assert!(actor.pending_delivery.is_none());
-            assert_eq!(actor.terminal.queued(), 0);
-        }
-    }
-
-    /// MSG-37. On Windows Oh My Pi's message goes in as key-down records. Its paste takes more than
-    /// one write, and the message expires after a write that stopped inside a record: the closing
-    /// marker, as key-down records too, goes next, right after the cut record, which is not
-    /// finished, and the paste closes once.
-    #[tokio::test]
-    async fn msg_37_an_omp_message_expiring_inside_a_record_closes_its_paste_with_key_records() {
-        use facade_base::terminal::key_down_records as records;
-        let home = facade_base::test_support::TestFolder::new("actor-omp-expires-in-record");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "omp").await;
-        let program = crate::catalog::cli(Some("omp"));
-        actor
-            .typist
-            .set_typing(typing::key_records(program.unwrap(), true));
-        draw_input(&mut actor, "");
-        let content = format!(
-            "{}🙂{}🙂{}",
-            "x".repeat(58),
-            "x".repeat(174),
-            "y".repeat(100)
-        );
-        let text = format!("📨{content}");
-        let (kept, _settled) = post_new(&messages, message(0, "a1"));
-        actor.typist.deliver(MessageTyping::new(
-            text.clone(),
-            number(&kept),
-            Instant::now() + Duration::from_secs(30),
-            Submission {
-                text,
-                sender: Sender::person(),
-            },
-        ));
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        let symbol = records("\x1b[200~📨\x1b[201~");
-        assert_eq!(actor.terminal.written(), symbol.len() as u64);
-        expect_cli_input(&mut cli, &symbol);
-        draw_input(&mut actor, "📨");
-        actor.type_next();
-        issue_delivery(&mut actor).await;
-        let paste = records(&format!("\x1b[200~{content} \x1b[201~"));
-        let open = records("\x1b[200~").len();
-        let n = (actor.terminal.written() - symbol.len() as u64) as usize;
-        assert!(n > open && n < paste.len(), "{n}");
-        expect_cli_input(&mut cli, &paste[..n]);
-        assert!(actor.terminal.has_tail());
-        advance_delivery(&mut actor, 61_000).await;
-        assert!(actor.typist.draft_deadline().is_none());
-        actor.delivery_can_issue();
-        let rest = records("\x1b[201~");
-        assert_eq!(actor.terminal.queued(), rest.len());
-        let event = tokio::time::timeout(
-            Duration::from_secs(4),
-            next_input_or_output(&mut actor, TerminalWait::ReadAndWrite),
-        )
-        .await
-        .expect("the rest of the paste is written");
-        assert!(matches!(event, TerminalEvent::Wrote));
-        actor.take_terminal(event);
-        expect_cli_input(&mut cli, &rest);
-    }
-
-    #[tokio::test]
-    async fn msg_33_a_question_or_an_open_update_revokes_the_unwritten_first_character() {
-        for bytes in [BLOCKED, b"\x1b[?2026h".as_slice()] {
-            let home = facade_base::test_support::TestFolder::new("actor-redraw-before-paste");
-            let (mut actor, mut cli, settled) = pending_paste(&home).await;
-            assert!(actor.pending_delivery.is_some());
-            read_output(&mut actor, &mut cli, bytes).await;
-            actor.type_next();
-            assert!(!actor.delivery_can_issue());
-            assert_eq!(actor.terminal.input_through(), 0);
-            assert!(settled.borrow().is_none());
-        }
-    }
-
-    /// MSG-29, MSG-33, MSG-54. A draft or menu appears after the typist offers the first character
-    /// but before the terminal accepts it. The typist writes nothing and reports the draft or menu
-    /// at the deadline.
-    #[tokio::test]
-    async fn msg_33_a_draft_or_a_menu_drawn_first_keeps_the_first_character_out() {
-        for (frame, reason) in [
-            (plain_claude_frame("draft", ""), DeliveryFailure::InputDraft),
-            (claude_trust_frame(false), DeliveryFailure::InputInteraction),
-        ] {
-            let home = facade_base::test_support::TestFolder::new("actor-draft-before-symbol");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) = test_actor(&home, &messages).await;
-            store_box(&mut actor);
-            let deadline = Instant::now() + Duration::from_secs(20);
-            let settled = queue_a_message(&mut actor, &messages, deadline);
-            until_offered(&mut actor).await;
-            assert!(actor.pending_delivery.is_some());
-            read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-            assert!(!actor.delivery_can_issue(), "{reason:?}");
-            advance_delivery(&mut actor, 500).await;
-            until_offered(&mut actor).await;
-            assert!(!actor.delivery_can_issue(), "{reason:?}");
-            reach_receipt_deadline(&mut actor, deadline).await;
-            assert_eq!(actor.terminal.input_through(), 0, "{reason:?}");
-            let settled = settled.borrow();
-            assert!(
-                matches!(
-                    settled.as_ref(),
-                    Some(Settled::Withdrawn(message)) if message.delivery.reason == Some(reason)
-                ),
-                "{reason:?}: {settled:?}"
-            );
-        }
-    }
-
     async fn read_queued_input(actor: &mut Actor, cli: &mut TestCli) -> Vec<u8> {
         let mut keys = Vec::with_capacity(actor.terminal.queued());
         while actor.terminal.queued() > 0 {
@@ -7240,415 +4032,6 @@ mod tests {
             actor.take_terminal(event);
         }
         keys
-    }
-
-    async fn actor_readying_tools(folder: &Path, deliveries: Arc<dyn Ledger>) -> (Actor, TestCli) {
-        let (mut actor, mut cli) = actor_with_cli(folder, deliveries.clone()).await;
-        let program = crate::catalog::cli(Some("agy"));
-        actor.cli = program;
-        actor.typist = Typist::new(program, None, deliveries);
-        actor.readiness = Readiness::new(program, &actor.id);
-        actor.readiness.begin(
-            actor.state.started(),
-            crate::runtime::runs::ToolsGiven::Injected,
-            false,
-        );
-        read_output(&mut actor, &mut cli, agy_composer("", 0).as_bytes()).await;
-        (actor, cli)
-    }
-
-    fn agy_composer(text: &str, caret: usize) -> String {
-        let border = "─".repeat(80);
-        format!(
-            "\x1b[2J\x1b[HAntigravity CLI 1.4.12\r\n\r\n{border}\r\n> {text}\r\n{border}\r\n? for shortcuts\x1b[4;{}H",
-            3 + caret
-        )
-    }
-
-    async fn write_startup_input(actor: &mut Actor, cli: &mut TestCli, expected: &[u8]) {
-        let event = next_input_or_output(actor, TerminalWait::ReadAndWrite).await;
-        let TerminalEvent::ToolWriteIssued { wrote, .. } = event else {
-            panic!("the terminal issued the startup stroke");
-        };
-        actor.take_terminal(event);
-        if !wrote {
-            write_input(actor).await;
-            actor.take_terminal(TerminalEvent::Wrote);
-        }
-        expect_cli_input(cli, expected);
-    }
-
-    async fn echo_startup_command(actor: &mut Actor, cli: &mut TestCli) {
-        write_startup_input(actor, cli, b"/mcp").await;
-        read_output(actor, cli, agy_composer("/mcp", 4).as_bytes()).await;
-        assert!(
-            actor.pending_tool_write.is_none(),
-            "the first echo is not stable"
-        );
-        tokio::time::pause();
-        for _ in 0..3 {
-            let wake = actor
-                .typist_at
-                .into_iter()
-                .chain(actor.ready_at)
-                .min()
-                .expect("next start check");
-            tokio::time::advance(wake.saturating_duration_since(Instant::now())).await;
-            actor.type_next();
-            actor.step_start();
-            actor.type_next();
-            if actor.pending_tool_write.is_some() {
-                break;
-            }
-        }
-        tokio::time::resume();
-        assert!(actor.pending_tool_write.is_some(), "Enter is pending");
-    }
-
-    #[tokio::test]
-    async fn a_slow_trust_answer_readies_tools_on_the_first_composer() {
-        use crate::runtime::agent::START_TIMEOUT;
-
-        let home = facade_base::test_support::TestFolder::new("actor-slow-startup-trust");
-        let (messages, _) = messages();
-        let deliveries = messages.delivery_handle();
-        let (mut actor, _cli) = actor_with_cli(&home, deliveries.clone()).await;
-        let program = crate::catalog::cli(Some("agy"));
-        let started = Instant::now();
-        actor.cli = program;
-        actor.state = StateTracker::new(
-            program,
-            started,
-            Kept::new_run(crate::runtime::runs::ToolsGiven::Injected),
-            None,
-            None,
-        );
-        actor.typist = Typist::new(program, None, deliveries);
-        actor.readiness = Readiness::new(program, &actor.id);
-        actor.ready_at =
-            actor
-                .readiness
-                .begin(started, crate::runtime::runs::ToolsGiven::Injected, false);
-        actor.feed_own(
-            "\x1b[2J\x1b[HDo you trust the contents of this project?\r\n\r\n\
-             > Yes, I trust this folder\r\n  No, exit\r\n\r\n  ↑/↓ Navigate · enter Confirm"
-                .as_bytes(),
-        );
-        actor.read_screen_status();
-        assert_eq!(actor.state.start_bound(), None);
-
-        tokio::time::pause();
-        tokio::time::advance(START_TIMEOUT * 2).await;
-        actor.feed_own(agy_composer("", 0).as_bytes());
-        // A complete composer can reach readiness before the status reader settles the wait.
-        actor.step_start();
-        assert!(actor.readiness.waiting_for_input());
-        assert!(actor.pending_tool_write.is_none());
-
-        actor.read_screen_status();
-        assert_eq!(actor.ready_at, Some(Instant::now()));
-        assert_eq!(
-            actor.state.start_bound(),
-            Some(Instant::now() + START_TIMEOUT)
-        );
-        actor.step_start();
-        actor.type_next();
-        assert!(actor.pending_tool_write.is_some());
-    }
-
-    #[tokio::test]
-    async fn a_buffered_question_withdraws_pending_startup_strokes() {
-        question_with_pending_startup(false).await;
-    }
-
-    #[tokio::test]
-    async fn an_applied_question_withdraws_pending_startup_strokes() {
-        question_with_pending_startup(true).await;
-    }
-
-    async fn question_with_pending_startup(already_read: bool) {
-        for strokes_written in [1, 0, 2] {
-            let home = facade_base::test_support::TestFolder::new("actor-startup-question");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) =
-                actor_readying_tools(&home, messages.delivery_handle()).await;
-            if strokes_written >= 1 {
-                echo_startup_command(&mut actor, &mut cli).await;
-            }
-            if strokes_written == 2 {
-                write_startup_input(&mut actor, &mut cli, b"\r").await;
-                actor.feed_own(
-                    "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes(),
-                );
-                actor.step_start();
-                actor.type_next();
-            }
-            assert!(actor.pending_tool_write.is_some());
-            let report = b"\x1b]7501;state=blocked:kind=question\x07";
-            if already_read {
-                read_output(&mut actor, &mut cli, report).await;
-            } else {
-                cli.write_output(report).unwrap();
-                actor.terminal.wait_for_queued_output(report.len()).await;
-                assert!(actor.terminal.queued_output_bytes().unwrap() >= report.len());
-            }
-
-            if actor.pending_tool_write.is_some() {
-                let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-                if let TerminalEvent::ToolWriteIssued { wrote, .. } = event {
-                    actor.take_terminal(event);
-                    if !wrote {
-                        write_input(&mut actor).await;
-                        actor.take_terminal(TerminalEvent::Wrote);
-                    }
-                    let sent: &[u8] = match strokes_written {
-                        0 => b"/mcp",
-                        1 => b"\r",
-                        _ => b"\x1b",
-                    };
-                    expect_cli_input(&mut cli, sent);
-                    panic!(
-                        "the PTY took {sent:?} over Question, report already read={already_read}"
-                    );
-                }
-                assert!(matches!(event, TerminalEvent::Read));
-                actor.take_terminal(event);
-            }
-            assert_eq!(actor.state.native_wait(), Some(WaitKind::Question));
-            assert!(actor.pending_tool_write.is_none());
-            actor
-                .take_input(Input::Raw(b"x".to_vec()), actor.run)
-                .unwrap();
-            assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"x");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_buffered_title_allows_the_rechecked_startup_enter() {
-        let home = facade_base::test_support::TestFolder::new("actor-startup-title");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
-        echo_startup_command(&mut actor, &mut cli).await;
-        let title = b"\x1b]0;new title\x07";
-        cli.write_output(title).unwrap();
-        actor.terminal.wait_for_queued_output(title.len()).await;
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Read));
-        actor.take_terminal(event);
-        write_startup_input(&mut actor, &mut cli, b"\r").await;
-    }
-
-    #[tokio::test]
-    async fn unissued_startup_keys_expire_before_the_pty_can_take_them() {
-        for keys_already_written in [1, 0, 2] {
-            let home = facade_base::test_support::TestFolder::new("actor-startup-unissued-key");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) =
-                actor_readying_tools(&home, messages.delivery_handle()).await;
-            if keys_already_written >= 1 {
-                echo_startup_command(&mut actor, &mut cli).await;
-            }
-            if keys_already_written == 2 {
-                write_startup_input(&mut actor, &mut cli, b"\r").await;
-                actor.feed_own(
-                    "\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes(),
-                );
-                actor.step_start();
-                actor.type_next();
-            }
-            assert!(
-                actor.typist.types_calls(),
-                "the next startup write is pending"
-            );
-            actor
-                .take_input(Input::Raw(b"x".to_vec()), actor.run)
-                .unwrap();
-
-            let deadline = actor.state.start_bound().unwrap();
-            tokio::time::pause();
-            tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-            let expired = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-            assert!(matches!(expired, TerminalEvent::ToolWriteExpired));
-            actor.take_terminal(expired);
-            actor.release_held();
-            tokio::time::resume();
-
-            assert_eq!(
-                read_queued_input(&mut actor, &mut cli).await,
-                b"x",
-                "only the person's key goes after the bound, prior startup writes={keys_already_written}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn an_enter_still_waiting_for_the_paste_interval_expires_with_startup() {
-        let home = facade_base::test_support::TestFolder::new("actor-startup-enter-between-keys");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
-        let deadline = actor.state.start_bound().unwrap();
-        let before_deadline = deadline - Duration::from_millis(20);
-        tokio::time::pause();
-        tokio::time::advance(before_deadline.saturating_duration_since(Instant::now())).await;
-        // Keep the virtual clock from automatically advancing while the real PTY writes.
-        let (keep_clock, blocked) = hold_clock();
-        write_startup_input(&mut actor, &mut cli, b"/mcp").await;
-        drop(keep_clock);
-        blocked.await.unwrap();
-        actor.feed_own(agy_composer("/mcp", 4).as_bytes());
-        actor.step_start();
-        actor.type_next();
-        assert!(actor.readiness.holds_delivery());
-        assert!(!actor.typist.types_calls(), "the echo has not settled yet");
-        assert!(actor.pending_tool_write.is_none());
-        actor
-            .take_input(Input::Raw(b"x".to_vec()), actor.run)
-            .unwrap();
-
-        tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-        actor.step_start();
-        actor.type_next();
-        actor.release_held();
-        tokio::time::advance(Duration::from_secs(1)).await;
-        actor.type_next();
-        assert!(actor.pending_tool_write.is_none(), "Enter was withdrawn");
-        tokio::time::resume();
-
-        assert_eq!(read_queued_input(&mut actor, &mut cli).await, b"x");
-    }
-
-    #[tokio::test]
-    async fn a_shift_enter_does_not_clear_a_hidden_kitty_draft() {
-        let home = facade_base::test_support::TestFolder::new("actor-kitty-line-break");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        draw_input(&mut actor, "an earlier draft");
-        write_person_bytes(&mut actor, &mut cli, b"\x03").await;
-        write_person_bytes(&mut actor, &mut cli, b"x").await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[13;2u").await;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        let before = actor.terminal.written();
-        let from_the_clear = plain_claude_frame("", "");
-        read_output(&mut actor, &mut cli, from_the_clear.as_bytes()).await;
-        if actor.delivery_can_issue() {
-            assert!(matches!(
-                actor.pending_delivery.as_ref().map(|write| write.kind),
-                Some(DeliveryWrite::Paste)
-            ));
-            issue_delivery(&mut actor).await;
-            expect_cli_input(&mut cli, HEADER);
-        }
-        assert_eq!(
-            actor.terminal.written(),
-            before,
-            "Shift+Enter adds a line to the person's draft"
-        );
-        assert!(actor.pending_delivery.is_none());
-        assert!(settled.borrow().is_none());
-        assert_eq!(actor.terminal.queued(), 0);
-    }
-
-    #[tokio::test]
-    async fn ordinary_enter_after_a_shown_draft_allows_the_next_paste() {
-        let home = facade_base::test_support::TestFolder::new("actor-ordinary-enter-after-draft");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        draw_input(&mut actor, "");
-        write_person_bytes(&mut actor, &mut cli, b"x").await;
-        let shown = plain_claude_frame("x", "");
-        read_output(&mut actor, &mut cli, shown.as_bytes()).await;
-
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-        );
-        actor
-            .take_input(Input::Raw(b"\r".to_vec()), actor.run)
-            .unwrap();
-        actor.let_enter_go();
-        write_input(&mut actor).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-        expect_cli_input(&mut cli, b"\r");
-        deliver_once_after_the_person(&mut actor, &mut cli, &settled).await;
-    }
-
-    async fn uncertain_clear_waits_through_an_empty_frame(keys: &[u8]) {
-        let home = facade_base::test_support::TestFolder::new("actor-clear-key-encoding");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        draw_input(&mut actor, "");
-        write_person_bytes(&mut actor, &mut cli, b"x").await;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(60),
-        );
-        let stale = plain_claude_frame("", "");
-        cli.write_output(stale.as_bytes()).unwrap();
-        actor.terminal.wait_for_queued_output(stale.len()).await;
-        write_person_bytes(&mut actor, &mut cli, keys).await;
-        read_buffered_frames(&mut actor, stale.len()).await;
-        assert!(
-            actor.pending_delivery.is_none(),
-            "a redraw does not shorten an uncertain edit"
-        );
-        deliver_once_after_the_person(&mut actor, &mut cli, &settled).await;
-    }
-
-    #[tokio::test]
-    async fn kitty_ctrl_c_waits_for_inactivity() {
-        uncertain_clear_waits_through_an_empty_frame(b"\x1b[99;5u").await;
-    }
-
-    #[tokio::test]
-    async fn a_ctrl_c_byte_waits_for_inactivity() {
-        uncertain_clear_waits_through_an_empty_frame(b"\x03").await;
-    }
-
-    async fn pi_shift_tab_holds_for_inactivity(source: DraftInput) {
-        let home = facade_base::test_support::TestFolder::new("actor-pi-shift-tab");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_for(&home, &messages, "pi").await;
-        let border = "─".repeat(80);
-        let empty = format!(
-            "\x1b[?25h\x1b[?2004h\x1b[1;1H\x1b[K{border}\x1b[3;1H\x1b[K{border}\x1b[2;1H\x1b[K\x1b[7m \x1b[27m\x1b[D"
-        );
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Usable,
-            "Pi fixture is empty"
-        );
-        write_composer_keys(&mut actor, &mut cli, source, &["Shift+Tab"], b"\x1b[Z").await;
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(60),
-        );
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        after_quiet(&mut actor).await;
-        assert!(
-            actor.delivery_can_issue(),
-            "Pi's ordinary mode key leaves the complete composer empty"
-        );
-        issue_delivery(&mut actor).await;
-        expect_cli_input(&mut cli, HEADER);
-        assert!(settled.borrow().is_none());
-    }
-
-    #[tokio::test]
-    async fn pi_attach_shift_tab_waits_even_on_an_empty_frame() {
-        pi_shift_tab_holds_for_inactivity(DraftInput::Raw).await;
-    }
-
-    #[tokio::test]
-    async fn pi_structured_shift_tab_waits_even_on_an_empty_frame() {
-        pi_shift_tab_holds_for_inactivity(DraftInput::Typed).await;
     }
 
     fn receive_delivery(
@@ -7691,289 +4074,6 @@ mod tests {
         assert_eq!(message.delivery.enter_written, Some(enter_written));
     }
 
-    #[tokio::test]
-    async fn a_usable_box_times_out_when_the_pty_accepts_an_edit_the_cli_never_reads() {
-        let home = facade_base::test_support::TestFolder::new("actor-unread-person-key");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let empty = plain_claude_frame("", "");
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-
-        let before = actor.terminal.written();
-        actor.take_keys(Instant::now(), b"x".to_vec(), false);
-        write_input(&mut actor).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-        assert_eq!(actor.terminal.written(), before + 1);
-        assert_eq!(actor.terminal.queued(), 0);
-
-        // MSG-29. The person's key holds the message, and no box was stored to read.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let settled = receive_delivery(&mut actor, &messages, deadline, "a message");
-        reach_receipt_deadline(&mut actor, deadline).await;
-        let receipt = settled.borrow();
-        let Some(Settled::Withdrawn(message)) = receipt.as_ref() else {
-            panic!("a paste that never starts is withdrawn");
-        };
-        assert_eq!(message.delivery.reason, Some(DeliveryFailure::InputUnknown));
-        assert_eq!(message.delivery.text_written, TextWritten::None);
-        assert_eq!(message.delivery.enter_written, Some(false));
-        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(actor.terminal.written(), before + 1);
-        assert_eq!(actor.terminal.queued(), 0);
-        expect_cli_input(&mut cli, b"x");
-    }
-
-    #[tokio::test]
-    async fn an_untouched_paste_submits_with_whitespace_left_by_the_person() {
-        let home = facade_base::test_support::TestFolder::new("actor-whitespace-before-paste");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let empty = plain_claude_frame("", "");
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        write_person_bytes(&mut actor, &mut cli, b"x  ").await;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let settled = receive_delivery(&mut actor, &messages, deadline, "a message");
-        let human = plain_claude_frame("x  ", "");
-        read_output(&mut actor, &mut cli, human.as_bytes()).await;
-        assert!(actor.pending_delivery.is_none());
-        // MSG-39. Ctrl+U can leave text after the caret: the symbol checks the line.
-        write_person_bytes(&mut actor, &mut cli, b"\x15").await;
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        after_quiet(&mut actor).await;
-        issue_message(&mut actor, &mut cli).await;
-
-        let frame = plain_claude_frame("  a message ", "");
-        read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-        assert!(shown(&actor).contains("  a message"));
-        let before = actor.terminal.written();
-        write_automatic_submission(&mut actor, &mut cli).await;
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        advance_delivery(&mut actor, 200).await;
-        assert!(was_delivered(&settled));
-        assert_eq!(actor.terminal.written(), before + 1);
-    }
-
-    #[tokio::test]
-    async fn the_actor_releases_an_expired_escape_reply_without_other_activity() {
-        let home =
-            facade_base::test_support::TestFolder::new("actor-idle-query-after-expired-escape");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor_unstarted(&home, &messages, "claude", 80, 24);
-        let room = Arc::clone(&actor.links.room);
-        let (send, commands) = mpsc::channel(4);
-        let actor = tokio::spawn(async move {
-            actor
-                .run(commands, false, false, TerminalColors::default())
-                .await;
-            actor
-        });
-        let prefix_written = room.notified();
-        tokio::pin!(prefix_written);
-        prefix_written.as_mut().enable();
-        let (reply, accepted) = oneshot::channel();
-        let sent_at = Instant::now();
-        send.send(AgentCommand::WriteInput {
-            input: Input::Raw(b"\x1b[".to_vec()),
-            run: FIRST_RUN,
-            reply,
-        })
-        .await
-        .unwrap();
-        accepted.await.unwrap().unwrap();
-        tokio::time::timeout(Duration::from_secs(5), prefix_written)
-            .await
-            .unwrap();
-        expect_cli_input(&mut cli, b"\x1b[");
-
-        let response_written = room.notified();
-        tokio::pin!(response_written);
-        response_written.as_mut().enable();
-        cli.write_output(b"\x1b[6n").unwrap();
-        tokio::time::timeout(Duration::from_secs(10), response_written)
-            .await
-            .unwrap();
-        expect_cli_input(&mut cli, b"\x1b[1;1R");
-        assert!(sent_at.elapsed() >= super::super::SLOWEST_DRAW);
-        eprintln!(
-            "idle reply after {:?}: ESC[, ESC[1;1R; 8 bytes",
-            sent_at.elapsed()
-        );
-
-        let (reply, quiet) = oneshot::channel();
-        send.send(AgentCommand::Quiesce { reply }).await.unwrap();
-        quiet.await.unwrap();
-        drop(send);
-        let actor = actor.await.unwrap();
-        assert!(actor.deferred_replies.is_empty());
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(actor.terminal.written(), 8);
-    }
-
-    async fn pending_reply_at_quiesce(
-        home: &Path,
-        messages: &Messages,
-    ) -> (Actor, TestCli, Instant) {
-        let (mut actor, mut cli) = test_actor(home, messages).await;
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[").await;
-        let due = actor.person.partial_until(Instant::now()).unwrap();
-        read_output(&mut actor, &mut cli, b"\x1b[6n").await;
-        assert_eq!(actor.terminal.written(), 2);
-        assert_eq!(actor.terminal.queued(), 0);
-        assert_eq!(actor.deferred_replies, b"\x1b[1;1R");
-        assert_eq!(actor.person.pending_escape_deadline(), Some(due));
-        (actor, cli, due)
-    }
-
-    async fn begin_quiet_command(
-        actor: &mut Actor,
-        send: &mpsc::Sender<AgentCommand>,
-        commands: &mut mpsc::Receiver<AgentCommand>,
-    ) -> (oneshot::Receiver<()>, Instant) {
-        let (reply, received) = oneshot::channel();
-        let deadline = Instant::now() + facade_base::api_v1::daemon::QUIET_TIME;
-        send.send(AgentCommand::Quiesce { reply }).await.unwrap();
-        assert!(actor.take_command(commands.recv().await.unwrap()).await);
-        (received, deadline)
-    }
-
-    #[tokio::test]
-    async fn quiesce_after_terminal_eof_drops_the_reply_waiting_on_an_escape() {
-        let home = facade_base::test_support::TestFolder::new("actor-quiet-closed-escape");
-        let (messages, _) = messages();
-        let (mut actor, cli, due) = pending_reply_at_quiesce(&home, &messages).await;
-        let (send, mut commands) = mpsc::channel(2);
-
-        drop(cli);
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        assert!(matches!(event, TerminalEvent::Closed { .. }));
-        actor.take_terminal(event);
-        assert!(actor.terminal.is_closed());
-        assert!(actor.exit.is_none());
-
-        let before = Instant::now();
-        let (mut quiet, deadline) = begin_quiet_command(&mut actor, &send, &mut commands).await;
-        let pending = actor.deferred_replies.len();
-        let queued = actor.terminal.queued();
-        let received = tokio::time::timeout_at(deadline, &mut quiet).await;
-        actor.finish_escape(due);
-        let after_quiet = quiet.try_recv();
-        eprintln!(
-            "closed before ProcessExited, quiet={received:?} after {:?}, deferred={pending}, queued={queued}, after_expiry_queued={}, after_expiry_quiet={after_quiet:?}, written={}",
-            before.elapsed(),
-            actor.terminal.queued(),
-            actor.terminal.written()
-        );
-        assert_eq!(actor.terminal.queued(), 0, "no reply is queued after EOF");
-        actor.queue_replies(b"\x1b[1;1R".to_vec());
-        assert_eq!(actor.terminal.queued(), 0);
-        assert!(actor.deferred_replies.is_empty());
-        assert!(
-            matches!(received, Ok(Ok(()))),
-            "closed PTY quiesces within its budget"
-        );
-        assert_eq!(actor.terminal.written(), 2);
-        assert!(actor.exit.is_none());
-    }
-
-    #[tokio::test]
-    async fn quiesce_of_an_open_terminal_does_not_wait_for_an_unclassified_escape() {
-        let home = facade_base::test_support::TestFolder::new("actor-quiet-pending-escape");
-        let (messages, _) = messages();
-        let (mut actor, _cli, due) = pending_reply_at_quiesce(&home, &messages).await;
-        let (send, mut commands) = mpsc::channel(2);
-        let before = Instant::now();
-        let (quiet, deadline) = begin_quiet_command(&mut actor, &send, &mut commands).await;
-        assert!(deadline < due);
-        let received = tokio::time::timeout_at(deadline, quiet).await;
-        eprintln!(
-            "open and no tail: quiet={received:?} after {:?}, deadline_remaining={:?}, deferred={}, written={}",
-            before.elapsed(),
-            due.saturating_duration_since(Instant::now()),
-            actor.deferred_replies.len(),
-            actor.terminal.written()
-        );
-        assert!(actor.terminal.is_open());
-        assert_eq!(actor.terminal.written(), 2);
-        assert_eq!(actor.terminal.queued(), 0);
-        assert!(
-            matches!(received, Ok(Ok(()))),
-            "nothing issued waits for the escape tail"
-        );
-    }
-
-    #[tokio::test]
-    async fn quiet_actor_writes_a_timely_escape_tail_before_its_reply() {
-        let home = facade_base::test_support::TestFolder::new("actor-quiet-resolved-escape");
-        let (messages, _) = messages();
-        let (mut actor, mut cli, due) = pending_reply_at_quiesce(&home, &messages).await;
-        let (send, mut commands) = mpsc::channel(2);
-        let before = Instant::now();
-        let (mut first, deadline) = begin_quiet_command(&mut actor, &send, &mut commands).await;
-        assert!(deadline < due);
-        assert_eq!(first.try_recv(), Ok(()));
-        let (reply, accepted) = oneshot::channel();
-        send.send(AgentCommand::WriteInput {
-            input: Input::Raw(b"I".to_vec()),
-            run: FIRST_RUN,
-            reply,
-        })
-        .await
-        .unwrap();
-        assert!(actor.take_command(commands.recv().await.unwrap()).await);
-        accepted.await.unwrap().unwrap();
-        assert!(actor.quiet);
-        assert!(actor.deferred_replies.is_empty());
-        assert_eq!(actor.terminal.written(), 2);
-        assert_eq!(actor.terminal.queued(), 7);
-
-        let (mut quiet, deadline) = begin_quiet_command(&mut actor, &send, &mut commands).await;
-        assert_eq!(quiet.try_recv(), Err(oneshot::error::TryRecvError::Empty));
-        write_input(&mut actor).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-        expect_cli_input(&mut cli, b"I\x1b[1;1R");
-        let received = tokio::time::timeout_at(deadline, quiet).await;
-        eprintln!(
-            "open with a tail: quiet={received:?} after {:?}, written={}, queued={}",
-            before.elapsed(),
-            actor.terminal.written(),
-            actor.terminal.queued()
-        );
-        assert!(matches!(received, Ok(Ok(()))));
-        assert_eq!(actor.terminal.written(), 9);
-        assert_eq!(actor.terminal.queued(), 0);
-    }
-
-    #[tokio::test]
-    async fn an_ordinary_message_is_entered_once() {
-        let home = facade_base::test_support::TestFolder::new("actor-unguarded-paste");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        let empty = plain_claude_frame("", "");
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        let settled = receive_delivery(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(20),
-            "a message",
-        );
-        let before = actor.terminal.written();
-        after_quiet(&mut actor).await;
-        issue_message(&mut actor, &mut cli).await;
-        let pure = plain_claude_frame("a message ", "");
-        read_output(&mut actor, &mut cli, pure.as_bytes()).await;
-        write_automatic_submission(&mut actor, &mut cli).await;
-        read_output(&mut actor, &mut cli, empty.as_bytes()).await;
-        advance_delivery(&mut actor, 200).await;
-        assert!(was_delivered(&settled));
-        assert_eq!(
-            actor.terminal.written() - before,
-            (HEADER.len() + BODY.len()) as u64 + 1
-        );
-    }
-
-    const DELAYED_DRAFT: &str = "my own draft";
     const HEADER: &[u8] = b"\x1b[200~a\x1b[201~";
     const BODY: &[u8] = b"\x1b[200~ message \x1b[201~";
     async fn send_body(actor: &mut Actor, cli: &mut TestCli, frame: &str) {
@@ -8015,26 +4115,6 @@ mod tests {
             .quiet_at()
             .expect("the typist watches the input");
         key.into_iter().chain([quiet]).max().unwrap()
-    }
-
-    /// Advances to `at` in steps of `step` milliseconds and checks that nothing was offered. The
-    /// clock stands still from each step's check to its assertion, so that time the machine takes
-    /// between them never carries a step past `at`.
-    async fn nothing_before(actor: &mut Actor, at: Instant, step: u64) {
-        let step = Duration::from_millis(step);
-        loop {
-            tokio::time::pause();
-            if Instant::now() + step > at {
-                tokio::time::resume();
-                return;
-            }
-            actor.type_next();
-            tokio::time::advance(step).await;
-            actor.type_next();
-            let offered = pending_delivery_bytes(actor);
-            tokio::time::resume();
-            assert_eq!(offered, 0, "a byte before the check was due");
-        }
     }
 
     /// Waits out the person's last key (MSG-29) and the input's stillness (MSG-33).
@@ -8088,97 +4168,6 @@ mod tests {
         assert_eq!(actor.terminal.queued(), 0);
     }
 
-    /// MSG-39. After the wait for a slow CLI, the person's keys can edit an already written paste.
-    /// That draft stays in the box without an automatic submission or erase.
-    #[tokio::test]
-    async fn a_person_edit_after_the_paste_hold_leaves_the_draft_for_them() {
-        let home = facade_base::test_support::TestFolder::new("actor-edits-a-begun-paste");
-        let (messages, _) = messages();
-        let (mut actor, mut cli, first) = pending_paste_in(&home, &messages).await;
-        issue_message(&mut actor, &mut cli).await;
-        let hold = actor.typist.paste_hold_until().unwrap();
-        let deadline = actor.typist.draft_deadline().unwrap();
-        actor
-            .take_input(Input::Raw(DELAYED_DRAFT.as_bytes().to_vec()), actor.run)
-            .unwrap();
-        assert_eq!(actor.terminal.queued(), 0);
-        tokio::time::pause();
-        tokio::time::advance(hold.saturating_duration_since(Instant::now())).await;
-        tokio::time::resume();
-        actor.release_held();
-        write_input(&mut actor).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-        expect_cli_input(&mut cli, DELAYED_DRAFT.as_bytes());
-
-        let contents = format!("a message {DELAYED_DRAFT}");
-        let edited = plain_claude_frame(&contents, "");
-        read_output(&mut actor, &mut cli, edited.as_bytes()).await;
-        assert!(shown(&actor).contains(&contents));
-        assert_eq!(actor.person.text.line(), Some(DELAYED_DRAFT));
-        tokio::time::pause();
-        tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-        tokio::time::resume();
-        actor.type_next();
-        assert!(first.borrow().is_some());
-        assert!(!was_delivered(&first));
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(actor.terminal.queued(), 0);
-        assert!(shown(&actor).contains(&contents));
-        assert_eq!(actor.person.text.line(), Some(DELAYED_DRAFT));
-
-        let second = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(60),
-        );
-        write_person_bytes(&mut actor, &mut cli, b"\x03").await;
-        deliver_once_after_the_person(&mut actor, &mut cli, &second).await;
-    }
-
-    /// MSG-29, MSG-39. A synchronized update can stay open long enough for the actor to release the
-    /// person's keys before the terminal accepts the first character of the message. The keys reach
-    /// the box first. The typist leaves the draft alone and delivers the message exactly once after
-    /// the person clears the draft.
-    #[tokio::test]
-    async fn msg_29_keys_that_reach_the_box_before_the_first_character_hold_the_message() {
-        let home = facade_base::test_support::TestFolder::new("actor-keys-before-symbol");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        store_box(&mut actor);
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(60),
-        );
-        until_offered(&mut actor).await;
-        assert!(actor.pending_delivery.is_some());
-        read_output(&mut actor, &mut cli, b"\x1b[?2026h").await;
-        assert!(!actor.delivery_can_issue());
-        let hold = actor.typist.paste_hold_until().unwrap();
-        actor
-            .take_input(Input::Raw(DELAYED_DRAFT.as_bytes().to_vec()), actor.run)
-            .unwrap();
-        assert_eq!(actor.terminal.queued(), 0, "the keys wait for the message");
-        tokio::time::pause();
-        tokio::time::advance(hold.saturating_duration_since(Instant::now())).await;
-        tokio::time::resume();
-        actor.release_held();
-        write_input(&mut actor).await;
-        actor.take_terminal(TerminalEvent::Wrote);
-        expect_cli_input(&mut cli, DELAYED_DRAFT.as_bytes());
-        let drawn = format!("{}\x1b[?2026l", plain_claude_frame(DELAYED_DRAFT, ""));
-        read_output(&mut actor, &mut cli, drawn.as_bytes()).await;
-        assert!(shown(&actor).contains(DELAYED_DRAFT));
-        advance_delivery(&mut actor, 5_000).await;
-        until_offered(&mut actor).await;
-        assert!(!actor.delivery_can_issue(), "the draft holds the message");
-        assert_eq!(actor.terminal.written(), DELAYED_DRAFT.len() as u64);
-        assert!(settled.borrow().is_none());
-
-        write_person_bytes(&mut actor, &mut cli, b"\x03").await;
-        deliver_once_after_the_person(&mut actor, &mut cli, &settled).await;
-    }
-
     async fn write_composer_keys(
         actor: &mut Actor,
         cli: &mut TestCli,
@@ -8201,460 +4190,6 @@ mod tests {
         if let Some(answer) = &mut answer {
             assert!(matches!(answer.try_recv(), Ok(Ok(()))));
         }
-    }
-
-    async fn the_earlier_draft_cannot_confirm_the_next_one(source: DraftInput, same_write: bool) {
-        let home = facade_base::test_support::TestFolder::new("actor-two-unshown-edits");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = test_actor(&home, &messages).await;
-        draw_input(&mut actor, "");
-        write_composer_keys(&mut actor, &mut cli, source, &["x"], b"x").await;
-        if same_write {
-            write_composer_keys(&mut actor, &mut cli, source, &["Ctrl+U", "y"], b"\x15y").await;
-        } else {
-            write_composer_keys(&mut actor, &mut cli, source, &["Ctrl+U"], b"\x15").await;
-            write_composer_keys(&mut actor, &mut cli, source, &["y"], b"y").await;
-        }
-        let settled = queue_a_message(
-            &mut actor,
-            &messages,
-            Instant::now() + Duration::from_secs(60),
-        );
-
-        let before = actor.terminal.written();
-        for earlier in ["", "x", ""] {
-            let frame = plain_claude_frame(earlier, "");
-            read_output(&mut actor, &mut cli, frame.as_bytes()).await;
-            if actor.delivery_can_issue() {
-                issue_delivery(&mut actor).await;
-                expect_cli_input(&mut cli, HEADER);
-            }
-            assert_eq!(
-                actor.terminal.written(),
-                before,
-                "the second draft has not drawn"
-            );
-            assert!(
-                actor.pending_delivery.is_none(),
-                "the second draft has not drawn"
-            );
-            assert_eq!(actor.terminal.queued(), 0);
-            assert!(settled.borrow().is_none());
-        }
-        let final_draft = plain_claude_frame("y", "");
-        read_output(&mut actor, &mut cli, final_draft.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Draft);
-        assert!(actor.pending_delivery.is_none());
-        assert_eq!(actor.terminal.queued(), 0);
-        assert_eq!(actor.terminal.written(), before);
-        write_composer_keys(&mut actor, &mut cli, source, &["Ctrl+C"], b"\x03").await;
-        deliver_once_after_the_person(&mut actor, &mut cli, &settled).await;
-    }
-
-    #[tokio::test]
-    async fn earlier_raw_frames_do_not_confirm_the_next_draft() {
-        for same_write in [false, true] {
-            the_earlier_draft_cannot_confirm_the_next_one(DraftInput::Raw, same_write).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn earlier_typed_frames_do_not_confirm_the_next_draft() {
-        for same_write in [false, true] {
-            the_earlier_draft_cannot_confirm_the_next_one(DraftInput::Typed, same_write).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn an_expired_start_leaves_the_unsent_draft_for_the_person() {
-        for (draft, caret) in [("/mcp words", 10), ("/mcp", 2), ("/mcp", 4)] {
-            let home = facade_base::test_support::TestFolder::new("actor-startup-unproved-erase");
-            let (messages, _) = messages();
-            let (mut actor, mut cli) =
-                actor_readying_tools(&home, messages.delivery_handle()).await;
-            write_startup_input(&mut actor, &mut cli, b"/mcp").await;
-            actor
-                .take_input(Input::Raw(b"x".to_vec()), actor.run)
-                .unwrap();
-
-            let deadline = actor.state.start_bound().unwrap();
-            tokio::time::pause();
-            tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-            actor.feed_own(agy_composer(draft, caret).as_bytes());
-            actor.step_start();
-            actor.type_next();
-            actor.release_held();
-            tokio::time::resume();
-
-            assert_eq!(
-                read_queued_input(&mut actor, &mut cli).await,
-                b"x",
-                "no erase is authorized at caret {caret} in {draft:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn the_startup_panel_releases_keys_after_escape_reaches_the_pty_and_its_pause() {
-        close_panel_and_release_keys(false, false).await;
-    }
-
-    #[tokio::test]
-    async fn a_terminal_status_reply_does_not_complete_a_pending_startup_escape() {
-        close_panel_and_release_keys(true, false).await;
-    }
-
-    #[tokio::test]
-    async fn a_late_escape_receipt_does_not_restart_the_elapsed_key_gap() {
-        close_panel_and_release_keys(true, true).await;
-    }
-
-    #[tokio::test]
-    async fn a_redraw_cannot_replace_the_late_escape_receipt_before_readiness_observes_it() {
-        use crate::runtime::agent::ESCAPE_DELAY;
-
-        let home = facade_base::test_support::TestFolder::new("actor-close-then-probe");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
-        echo_startup_command(&mut actor, &mut cli).await;
-        write_startup_input(&mut actor, &mut cli, b"\r").await;
-        actor.feed_own("\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes());
-        actor.step_start();
-        actor.type_next();
-        assert!(actor.pending_tool_write.is_some());
-
-        let event = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        let TerminalEvent::ToolWriteIssued { offset, wrote } = event else {
-            panic!("the system took the close key");
-        };
-        actor.take_terminal(TerminalEvent::ToolWriteIssued {
-            offset,
-            wrote: false,
-        });
-        if !wrote {
-            write_input(&mut actor).await;
-        }
-        let reached = actor.terminal.written_at().unwrap();
-        expect_cli_input(&mut cli, b"\x1b");
-
-        // The CLI redraws its prompt before the actor receives the close key's write event.
-        let prompt = agy_composer("\x1b[31mpossible hint\x1b[0m", 0);
-        read_output(&mut actor, &mut cli, prompt.as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        assert!(
-            actor.typist.types_calls(),
-            "the close still awaits its write event"
-        );
-        assert!(actor.pending_delivery.is_none());
-
-        tokio::time::pause();
-        let after_gap = reached + ESCAPE_DELAY + Duration::from_millis(1);
-        tokio::time::advance(after_gap.saturating_duration_since(Instant::now())).await;
-        let before = actor.state.kept();
-        actor.take_terminal(TerminalEvent::Wrote);
-        assert!(actor.pending_delivery.is_none());
-        actor.step_start();
-        assert!(
-            !actor.readiness.readies_tools(),
-            "an elapsed Escape gap finishes startup"
-        );
-        assert_eq!(
-            actor.state.kept(),
-            before,
-            "a successful Escape must not turn into a tool-readiness failure"
-        );
-    }
-
-    async fn close_panel_and_release_keys(with_query: bool, delay_receipt: bool) {
-        use crate::runtime::agent::ESCAPE_DELAY;
-
-        let home = facade_base::test_support::TestFolder::new("actor-startup-panel-drain");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_readying_tools(&home, messages.delivery_handle()).await;
-        echo_startup_command(&mut actor, &mut cli).await;
-        write_startup_input(&mut actor, &mut cli, b"\r").await;
-
-        let deadline = actor.state.start_bound().unwrap();
-        actor.feed_own("\x1b[2J\x1b[HMCP Servers\r\n\r\n> ✓ facade_facade\r\nesc Exit".as_bytes());
-        actor.step_start();
-        actor.type_next();
-        assert!(actor.pending_tool_write.is_some(), "Escape is pending");
-        actor
-            .take_input(Input::Raw(b"x".to_vec()), actor.run)
-            .unwrap();
-
-        if with_query {
-            let query = b"\x1b[5n";
-            cli.write_output(query).unwrap();
-            actor.terminal.wait_for_queued_output(query.len()).await;
-            let read = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-            assert!(matches!(read, TerminalEvent::Read));
-            actor.take_terminal(read);
-            let reply = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-            assert!(matches!(reply, TerminalEvent::Wrote));
-            expect_cli_input(&mut cli, b"\x1b[0n");
-            actor.take_terminal(reply);
-            assert!(actor.pending_tool_write.is_some());
-            assert!(
-                actor.typist.types_calls(),
-                "the status reply cannot complete the pending Escape"
-            );
-        }
-
-        // Give Escape to the PTY before the bound and delay the actor's write receipt.
-        let issued = next_input_or_output(&mut actor, TerminalWait::ReadAndWrite).await;
-        let TerminalEvent::ToolWriteIssued { offset, wrote } = issued else {
-            panic!("the terminal took the close key before the deadline");
-        };
-        actor.take_terminal(TerminalEvent::ToolWriteIssued {
-            offset,
-            wrote: false,
-        });
-        if !wrote {
-            write_input(&mut actor).await;
-        }
-        let reached = actor.terminal.written_at().unwrap();
-        let interval_end = reached + ESCAPE_DELAY;
-        tokio::time::pause();
-        expect_cli_input(&mut cli, b"\x1b");
-        if delay_receipt {
-            let after_deadline = deadline + ESCAPE_DELAY * 2;
-            tokio::time::advance(after_deadline.saturating_duration_since(Instant::now())).await;
-            assert!(Instant::now() >= interval_end);
-        }
-        actor.step_start();
-        actor.release_held();
-        assert_eq!(actor.terminal.queued(), 0, "x still waits for the receipt");
-        actor.take_terminal(TerminalEvent::Wrote);
-        if !delay_receipt && Instant::now() < interval_end {
-            let halfway = reached + ESCAPE_DELAY / 2;
-            tokio::time::advance(halfway.saturating_duration_since(Instant::now())).await;
-            actor.step_start();
-            actor.release_held();
-            assert_eq!(
-                actor.terminal.queued(),
-                0,
-                "the write's interval is still running"
-            );
-            tokio::time::advance(interval_end.saturating_duration_since(Instant::now())).await;
-        }
-        actor.step_start();
-        actor.release_held();
-        assert_eq!(
-            actor.terminal.queued(),
-            1,
-            "the Escape's interval has elapsed"
-        );
-        tokio::time::resume();
-        write_input(&mut actor).await;
-        expect_cli_input(&mut cli, b"x");
-    }
-
-    #[tokio::test]
-    async fn split_focus_keeps_startup_watching_until_a_persons_key_arrives() {
-        let folder = facade_base::test_support::TestFolder::new("actor-startup-passive-focus");
-        let (messages, _) = messages();
-        let (mut actor, _cli) = actor_with_cli(&folder, messages.delivery_handle()).await;
-        let program = crate::catalog::cli(Some("agy"));
-        actor.cli = program;
-        actor.readiness = Readiness::new(program, &actor.id);
-        actor.ready_at = actor.readiness.begin(
-            Instant::now(),
-            crate::runtime::runs::ToolsGiven::Injected,
-            false,
-        );
-        assert!(actor.readiness.waiting_for_input());
-
-        for fragment in [b"\x1b[".as_slice(), b"I"] {
-            actor
-                .take_input(Input::Raw(fragment.to_vec()), actor.run)
-                .unwrap();
-            assert!(actor.readiness.waiting_for_input());
-        }
-        assert!(actor.pending_delivery.is_none());
-        actor
-            .take_input(Input::Raw(b"x".to_vec()), actor.run)
-            .unwrap();
-        assert!(!actor.readiness.waiting_for_input());
-        assert!(actor.held.is_empty());
-        assert_eq!(actor.terminal.queued(), 4);
-    }
-
-    #[tokio::test]
-    async fn quiesce_cancels_a_waiting_screen_checkpoint() {
-        let home = facade_base::test_support::TestFolder::new("quiesce-checkpoint");
-        let (messages, _) = messages();
-        let (mut actor, _cli) = test_actor(&home, &messages).await;
-        let occupied = actor.screen_mut().queue_checkpoint_for_test();
-        assert!(actor.screen().checkpoint_waiting());
-
-        let (reply, quiet) = oneshot::channel();
-        assert!(actor.take_command(AgentCommand::Quiesce { reply }).await);
-        quiet.await.unwrap();
-        drop(occupied);
-        assert!(
-            !actor.screen().checkpoint_waiting(),
-            "TERM-48: quiesce drops its ticket"
-        );
-
-        actor.screen_mut().checkpoint_if_due();
-        assert!(!actor.screen().checkpoint_waiting());
-        assert!(
-            !actor.screen().checkpoint_running(),
-            "TERM-48: a quiet screen stays out of the queue"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_complete_empty_box_takes_the_next_paste_after_the_input_bound() {
-        let home = facade_base::test_support::TestFolder::new("actor-expired-escape-and-empty");
-        let (messages, _) = messages();
-        let (mut actor, mut cli) = actor_with_cli(&home, messages.delivery_handle()).await;
-        draw_input(&mut actor, "");
-        write_person_bytes(&mut actor, &mut cli, b"the person\x27s text").await;
-        draw_input(&mut actor, "the person's text");
-        write_raw_escape(&mut actor, &mut cli).await;
-        actor.person.goes_on(Instant::now());
-        write_person_bytes(&mut actor, &mut cli, b"[").await;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let settled = queue_a_message(&mut actor, &messages, deadline);
-        actor.type_next();
-        assert_eq!(pending_delivery_bytes(&actor), 0);
-
-        tokio::time::pause();
-        let now = Instant::now();
-        let classify_by = actor.person.partial_until(now).unwrap();
-        tokio::time::advance(classify_by - now).await;
-        actor.type_next();
-        assert_eq!(
-            pending_delivery_bytes(&actor),
-            0,
-            "the screen still shows a draft"
-        );
-        tokio::time::resume();
-        read_output(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
-        assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
-        // MSG-33. Escape leaves an uncertain line: the symbol checks it on a quiet screen.
-        after_quiet(&mut actor).await;
-
-        let expected = HEADER;
-        assert_eq!(
-            pending_delivery_bytes(&actor),
-            expected.len(),
-            "the expired prefix cannot hold the next paste"
-        );
-        write_input(&mut actor).await;
-        let mut input = [0; 32];
-        let mut read = 0;
-        while read < expected.len() {
-            let n = cli.read_input(&mut input[read..]).unwrap();
-            assert!(n > 0);
-            read += n;
-        }
-        assert_eq!(&input[..read], expected);
-        assert!(settled.borrow().is_none());
-    }
-
-    #[tokio::test]
-    async fn a_standalone_escape_invalidates_automatic_cleanup_without_an_enter() {
-        let home = facade_base::test_support::TestFolder::new("actor-escape-disowns-draft");
-        let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
-        let deadline = actor
-            .typist
-            .draft_deadline()
-            .expect("the paste has a deadline");
-        write_raw_escape(&mut actor, &mut cli).await;
-        // The CLI leaves the draft visible and the person sends no more input.
-        tokio::time::pause();
-        tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-        actor.type_next();
-        assert_eq!(
-            actor.terminal.queued(),
-            0,
-            "an Escape that reached the CLI must invalidate automatic cleanup"
-        );
-        let result = settled.borrow();
-        let Some(Settled::Kept(message)) = result.as_ref() else {
-            panic!("the deadline settles delivery: {result:?}");
-        };
-        assert_eq!(
-            message.delivery.reason,
-            Some(DeliveryFailure::SubmissionUnconfirmed)
-        );
-    }
-
-    async fn escape_around_a_menu(
-        home: &Path,
-        menu_first: bool,
-    ) -> (Actor, watch::Receiver<Option<Settled>>) {
-        let (mut actor, mut cli, settled) = draft_after_its_hold(home).await;
-        let menu = synchronized(&claude_trust_frame(false));
-        if menu_first {
-            read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
-        }
-        write_raw_escape(&mut actor, &mut cli).await;
-        assert!(actor.person.lone_escape());
-        // A complete repaint after the key's write provides the menu-side evidence.
-        read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-        assert_eq!(
-            actor.read_screen_input().info.state,
-            InputState::Interaction
-        );
-
-        // The CLI shows a menu when the Escape is classified, then redraws the same draft.
-        tokio::time::pause();
-        let now = Instant::now();
-        if let Some(until) = actor.person.partial_until(now) {
-            tokio::time::advance(until - now).await;
-        }
-        actor.type_next();
-        assert!(!actor.person.lone_escape());
-        if menu_first {
-            assert!(settled.borrow().is_none(), "Escape answered the menu");
-        } else {
-            // MSG-39. The Escape edited the draft: the message stops, unconfirmed.
-            assert_unconfirmed_paste(&settled, false);
-        }
-        let draft = format!("\x1b[?25h{}", plain_claude_frame("a message", ""));
-        read_output(&mut actor, &mut cli, draft.as_bytes()).await;
-        assert!(shown(&actor).contains("a message"));
-        actor.type_next();
-        (actor, settled)
-    }
-
-    #[tokio::test]
-    async fn a_menu_redrawn_after_escape_cannot_hide_a_composer_edit() {
-        let home = facade_base::test_support::TestFolder::new("actor-escape-before-menu");
-        let (actor, settled) = escape_around_a_menu(&home, false).await;
-        assert!(
-            !actor.typist.owns_draft(),
-            "the earlier Escape touched the draft"
-        );
-        let result = settled.borrow();
-        let Some(Settled::Kept(message)) = result.as_ref() else {
-            panic!("the deadline settles delivery: {result:?}");
-        };
-        assert_eq!(
-            message.delivery.reason,
-            Some(DeliveryFailure::SubmissionUnconfirmed)
-        );
-    }
-
-    #[tokio::test]
-    async fn an_escape_into_a_visible_menu_keeps_the_paste_under_care() {
-        let home = facade_base::test_support::TestFolder::new("actor-menu-before-escape");
-        let (actor, _) = escape_around_a_menu(&home, true).await;
-        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
-        assert!(actor.typist.occupies_input(), "the menu took the Escape");
-    }
-
-    /// The keys of a key call for `name`.
-    fn key_call(name: &str) -> Input {
-        Input::Typed(Typing::keys(&[name.into()]).unwrap())
     }
 
     /// `keys` reach the CLI, which then draws `after`, if anything.
@@ -8680,277 +4215,653 @@ mod tests {
         tokio::time::resume();
     }
 
-    /// The paste goes in and the CLI shows it as `shown`: it gets its Enter.
-    async fn submit_over(
-        actor: &mut Actor,
-        cli: &mut TestCli,
-        settled: &watch::Receiver<Option<Settled>>,
-        shown: &str,
-    ) {
-        issue_message(actor, cli).await;
-        read_output(actor, cli, plain_claude_frame(shown, "").as_bytes()).await;
-        write_automatic_submission(actor, cli).await;
-        read_output(actor, cli, plain_claude_frame("", "").as_bytes()).await;
-        advance_delivery(actor, 200).await;
-        assert!(was_delivered(settled), "{shown}");
+    /// A folder for one test's store and screens.
+    fn home(test: &str) -> facade_base::test_support::TestFolder {
+        facade_base::test_support::TestFolder::new(&format!("actor-{test}"))
     }
 
-    /// When a message comes, against the keys whose text shows late.
-    #[derive(Clone, Copy, Debug)]
-    enum Arrival {
-        DuringTheEdit,
-        AfterTheEdit,
+    /// The CLI's side of a test terminal: what it writes goes out at once, and what reaches it is
+    /// read on a thread of its own, so that a test waits for it for a time. The thread reads only
+    /// as many bytes as the test asked for, so the rest stays in the terminal, as with a CLI that
+    /// reads no more.
+    struct Cli {
+        side: TestCli,
+        wants: std_mpsc::Sender<usize>,
+        input: std_mpsc::Receiver<Vec<u8>>,
+        /// Bytes asked of the thread and not yet brought.
+        asked: usize,
+        kept: Vec<u8>,
     }
 
-    /// Keys that can bring earlier text back: the person's bytes, and a key call's name.
-    const RECALL_KEYS: [(&[u8], &str); 5] = [
-        (b"\x1b[A", "Up"),
-        (b"\x1b[B", "Down"),
-        (b"\t", "Tab"),
-        (b"\x0e", "Ctrl+N"),
-        (b"\x10", "Ctrl+P"),
-    ];
-
-    fn recall_key(person: bool, (bytes, name): (&'static [u8], &str)) -> (Input, &'static [u8]) {
-        let keys = if person {
-            Input::Raw(bytes.to_vec())
-        } else {
-            key_call(name)
-        };
-        (keys, bytes)
-    }
-
-    #[tokio::test]
-    async fn text_a_recall_key_brings_back_late_is_never_submitted() {
-        // MSG-33. The earlier text shows only after the message's symbol went in: the symbol lands
-        // beside it and is taken back, and the text gets no Enter, whether the message came during
-        // the edit or just after it stopped.
-        for key in RECALL_KEYS {
-            for (person, arrival) in [
-                (true, Arrival::DuringTheEdit),
-                (true, Arrival::AfterTheEdit),
-                (false, Arrival::DuringTheEdit),
-                (false, Arrival::AfterTheEdit),
-            ] {
-                let case = format!("{} person={person} {arrival:?}", key.1);
-                let home = facade_base::test_support::TestFolder::new("actor-recall-late");
-                let (messages, _) = messages();
-                let (mut actor, mut cli) = test_actor(&home, &messages).await;
-                draw_input(&mut actor, "");
-                press(&mut actor, &mut cli, recall_key(person, key), None).await;
-                let deadline = Instant::now() + Duration::from_secs(60);
-                let during = matches!(arrival, Arrival::DuringTheEdit)
-                    .then(|| receive_delivery(&mut actor, &messages, deadline, "a message"));
-                // MSG-29. The symbol goes once the person's key is 2.5 seconds old.
-                type_after(&mut actor, Duration::from_millis(2_500)).await;
-                let settled = during.unwrap_or_else(|| {
-                    receive_delivery(&mut actor, &messages, deadline, "a message")
-                });
-                until_offered(&mut actor).await;
-                assert_eq!(pending_delivery_bytes(&actor), HEADER.len(), "{case}");
-                issue_delivery(&mut actor).await;
-                expect_cli_input(&mut cli, HEADER);
-                let shown = "an earlier prompt";
-                let with_symbol = format!("{shown}a");
-                read_output(
-                    &mut actor,
-                    &mut cli,
-                    plain_claude_frame(&with_symbol, "").as_bytes(),
-                )
-                .await;
-                issue_delivery(&mut actor).await;
-                expect_cli_input(&mut cli, b"\x7f");
-                read_output(
-                    &mut actor,
-                    &mut cli,
-                    plain_claude_frame(shown, "").as_bytes(),
-                )
-                .await;
-                let written = actor.terminal.written();
-                reach_receipt_deadline(&mut actor, deadline).await;
-                assert!(actor.pending_delivery.is_none(), "{case}: no Enter");
-                assert_eq!(actor.terminal.written(), written, "{case}");
-                assert_eq!(actor.terminal.queued(), 0, "{case}");
-                assert!(
-                    crate::runtime::agent::reading::visible(actor.screen().screen())
-                        .contains(shown),
-                    "{case}"
-                );
-                // The row does not show what it showed before the symbol: the symbol may still be
-                // there for all the screen tells, a partial write.
-                let receipt = settled.borrow();
-                let Some(Settled::Kept(message)) = receipt.as_ref() else {
-                    panic!("{case}: {receipt:?}");
-                };
-                assert_eq!(
-                    message.delivery.reason,
-                    Some(DeliveryFailure::InputDraft),
-                    "{case}"
-                );
-                assert_eq!(
-                    message.delivery.text_written,
-                    TextWritten::Partial,
-                    "{case}"
-                );
-                assert_eq!(message.delivery.enter_written, Some(false), "{case}");
+    impl Cli {
+        fn new(side: TestCli) -> Cli {
+            let mut reader = side.try_clone().unwrap();
+            let (wants, asks) = std_mpsc::channel::<usize>();
+            let (tx, input) = std_mpsc::channel();
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 4096];
+                for mut left in asks {
+                    while left > 0 {
+                        let Ok(n @ 1..) = reader.read_input(&mut buffer[..left.min(4096)]) else {
+                            return;
+                        };
+                        left -= n;
+                        if tx.send(buffer[..n].to_vec()).is_err() {
+                            return;
+                        }
+                    }
+                }
+            });
+            Cli {
+                side,
+                wants,
+                input,
+                asked: 0,
+                kept: Vec::new(),
             }
         }
+
+        /// Writes all of `bytes` as the CLI's output.
+        fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.side.write_output(bytes)
+        }
+
+        /// What reached the CLI within `time`, at most `count` bytes.
+        fn reads_within(&mut self, count: usize, time: Duration) -> Vec<u8> {
+            let until = std::time::Instant::now() + time;
+            let more = count.saturating_sub(self.kept.len() + self.asked);
+            if more > 0 && self.wants.send(more).is_ok() {
+                self.asked += more;
+            }
+            while self.kept.len() < count {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                match self.input.recv_timeout(left) {
+                    Ok(bytes) => {
+                        self.asked -= bytes.len();
+                        self.kept.extend(bytes);
+                    }
+                    Err(_) => break,
+                }
+            }
+            let taken = count.min(self.kept.len());
+            self.kept.drain(..taken).collect()
+        }
+
+        /// Exactly `buf.len()` bytes that reached the CLI, waiting at most five seconds for them.
+        fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+            let read = self.reads_within(buf.len(), Duration::from_secs(5));
+            if read.len() < buf.len() {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            buf.copy_from_slice(&read);
+            Ok(())
+        }
+
+        /// The terminal size the CLI sees.
+        fn size(&self) -> (u16, u16) {
+            self.side.size()
+        }
     }
 
-    async fn draft_after_split_focus(
-        home: &Path,
-        menu_between: bool,
-        tail: &[u8],
-    ) -> (Actor, watch::Receiver<Option<Settled>>) {
-        let (mut actor, mut cli, settled) = draft_after_its_hold(home).await;
-        let deadline = actor
-            .typist
-            .draft_deadline()
-            .expect("the paste has a deadline");
-        write_raw_escape(&mut actor, &mut cli).await;
-        if menu_between {
-            actor.person.goes_on(Instant::now());
-            let menu = synchronized(&claude_trust_frame(false));
-            read_output(&mut actor, &mut cli, menu.as_bytes()).await;
-            assert_eq!(
-                actor.read_screen_input().info.state,
-                InputState::Interaction
-            );
+    /// An agent's actor on a test terminal whose CLI side the test plays.
+    struct Harness {
+        handle: AgentHandle,
+        cli: Cli,
+        dir: PathBuf,
+        /// The messages the actor delivers from.
+        messages: Arc<Messages>,
+    }
+
+    /// The status of an agent whose CLI, process 1, has shown no state yet.
+    fn record(process: ProcessState, exit: Option<ProcessExit>, cols: u16, rows: u16) -> Status {
+        Status {
+            process,
+            pid: Some(1),
+            exit,
+            cols: Some(cols),
+            rows: Some(rows),
+            ..Status::new(ManagedAgentState::Unknown)
         }
-        assert!(actor.person.lone_escape());
-        // The terminal completes the report within the Escape interval.
-        actor.person.goes_on(Instant::now());
-        actor
-            .take_input(Input::Raw(tail.to_vec()), actor.run)
+    }
+
+    impl Harness {
+        /// Starts an actor; `screen` builds its screen from the agent folder.
+        fn start(
+            home: &Path,
+            status: Status,
+            screen: impl FnOnce(PathBuf) -> ScreenStart,
+        ) -> Harness {
+            Harness::start_after_output(home, status, b"", screen)
+        }
+
+        /// Starts an actor for a CLI that wrote `output` while no daemon read its terminal.
+        fn start_after_output(
+            home: &Path,
+            status: Status,
+            output: &[u8],
+            screen: impl FnOnce(PathBuf) -> ScreenStart,
+        ) -> Harness {
+            Harness::start_by_rule(home, status, output, None, screen)
+        }
+
+        /// Starts an actor for an agent started by CLI rule `rule`, whose CLI wrote `output` while
+        /// no daemon read its terminal.
+        fn start_by_rule(
+            home: &Path,
+            status: Status,
+            output: &[u8],
+            rule: Option<&str>,
+            screen: impl FnOnce(PathBuf) -> ScreenStart,
+        ) -> Harness {
+            Harness::start_kept(
+                home,
+                status,
+                output,
+                rule,
+                (Kept::default(), Instant::now()),
+                false,
+                screen,
+            )
+        }
+
+        /// Starts an actor with kept run facts, its start time and an explicit trust decision.
+        fn start_kept(
+            home: &Path,
+            status: Status,
+            output: &[u8],
+            rule: Option<&str>,
+            (kept, started): (Kept, Instant),
+            allow_auto_trust: bool,
+            screen: impl FnOnce(PathBuf) -> ScreenStart,
+        ) -> Harness {
+            let (master, mut cli) = raw_terminal(status.cols.unwrap(), status.rows.unwrap());
+            cli.write_all(output).unwrap();
+            let dir = home.join("screens").join("a1");
+            let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
+            let state = StateStart {
+                trust_note: None,
+                tools_config: None,
+                file: crate::runtime::agent::state::state_file(&dir),
+                kept,
+                keeper_stopping: false,
+                started,
+                process: None,
+                start_slot: None,
+            };
+            let messages = messages().0;
+            let screen = screen(dir.clone());
+            let untouched_input = matches!(screen, ScreenStart::New(_));
+            let start = ActorStart {
+                colors: TerminalColors::default(),
+                id: "a1".into(),
+                status,
+                master: Some(master),
+                screen,
+                untouched_input,
+                rule: rule.map(str::to_string),
+                captures: false,
+                launch_command: None,
+                deliveries: messages.delivery_handle(),
+                state,
+            };
+            let handle = spawn_with_trust(
+                start,
+                rx,
+                tx,
+                Reporter::new(RunId(FIRST_RUN)).0,
+                allow_auto_trust,
+            )
             .unwrap();
-        write_input(&mut actor).await;
-        let mut bytes = vec![0; tail.len()];
-        let mut read = 0;
-        while read < bytes.len() {
-            let n = cli.read_input(&mut bytes[read..]).unwrap();
-            assert!(n > 0);
-            read += n;
+            Harness {
+                handle,
+                cli,
+                dir,
+                messages,
+            }
         }
-        assert_eq!(bytes, tail);
-        assert!(!actor.person.lone_escape());
 
-        tokio::time::pause();
-        tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-        if menu_between {
-            let draft = format!("\x1b[?25h{}", plain_claude_frame("a message", ""));
-            read_output(&mut actor, &mut cli, draft.as_bytes()).await;
+        async fn text(&self) -> Vec<String> {
+            self.answered_text().await.expect("the actor responds")
         }
-        assert!(shown(&actor).contains("a message"));
-        actor.type_next();
-        (actor, settled)
+
+        /// The screen's text, or None if the actor does not respond.
+        async fn answered_text(&self) -> Option<Vec<String>> {
+            let (reply, read) = oneshot::channel();
+            self.handle
+                .mailbox()
+                .send(AgentCommand::ReadScreen { lines: 100, reply })
+                .await
+                .ok()?;
+            Some(
+                facade_base::model::terminal::plain(&read.await.ok()?.0.text)
+                    .lines()
+                    .map(str::to_string)
+                    .collect(),
+            )
+        }
+
+        async fn shows(&self, wanted: &str, within: Duration) -> bool {
+            let until = Instant::now() + within;
+            while Instant::now() < until {
+                if self.text().await.iter().any(|line| line.contains(wanted)) {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            false
+        }
+
+        async fn type_bytes(&self, bytes: &[u8]) -> Result<(), InputRejection> {
+            let (reply, taken) = oneshot::channel();
+            let run = self.handle.run();
+            self.handle
+                .mailbox()
+                .send(AgentCommand::WriteInput {
+                    input: Input::Raw(bytes.to_vec()),
+                    run,
+                    reply,
+                })
+                .await
+                .unwrap();
+            taken.await.unwrap()
+        }
+
+        /// Hands the typist a call. Returns its answer once accepted, or the refusal.
+        async fn type_call(&self, typing: Typing) -> Result<TypingAnswer, InputRejection> {
+            let (typing, answer) = typing.with_answer();
+            let (reply, taken) = oneshot::channel();
+            let run = self.handle.run();
+            self.handle
+                .mailbox()
+                .send(AgentCommand::WriteInput {
+                    input: Input::Typed(typing),
+                    run,
+                    reply,
+                })
+                .await
+                .unwrap();
+            taken.await.unwrap().map(|()| answer)
+        }
+
+        /// Reads up to `count` bytes that reached the CLI, waiting at most five seconds for them.
+        fn cli_reads(&mut self, count: usize) -> Vec<u8> {
+            self.cli_reads_within(count, Duration::from_secs(5))
+        }
+
+        /// What the CLI reads within `time`, at most `count` bytes.
+        fn cli_reads_within(&mut self, count: usize, time: Duration) -> Vec<u8> {
+            self.cli.reads_within(count, time)
+        }
+
+        /// Writes CLI output that turns on terminal modes, then waits until the actor parsed it.
+        async fn cli_sets_modes(&mut self, modes: &[u8]) {
+            self.cli.write_all(modes).unwrap();
+            self.cli.write_all(b"MODES SET").unwrap();
+            assert!(self.shows("MODES SET", Duration::from_secs(5)).await);
+        }
+
+        /// The terminal size the CLI sees.
+        fn cli_size(&self) -> (u16, u16) {
+            self.cli.size()
+        }
+
+        /// Recovers a copy of the agent folder. Call only while the actor cannot append records and
+        /// the checkpoint writer is paused.
+        fn recovered_from_copy(&self) -> (Vec<String>, (u16, u16)) {
+            let copy = self.dir.with_file_name("copy");
+            let _ = std::fs::remove_dir_all(&copy);
+            std::fs::create_dir_all(&copy).unwrap();
+            for entry in std::fs::read_dir(&self.dir).unwrap() {
+                let entry = entry.unwrap();
+                std::fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+            }
+            recovered(&copy)
+        }
+
+        /// Stops the actor and waits for its checkpoint writer. Returns the agent folder after all
+        /// writes to it have ended.
+        async fn stop(self) -> PathBuf {
+            let (reply, removed) = oneshot::channel();
+            self.handle
+                .mailbox()
+                .send(AgentCommand::Remove { reply })
+                .await
+                .unwrap();
+            removed.await.unwrap();
+            self.dir
+        }
     }
 
-    #[tokio::test]
-    async fn a_fragmented_focus_report_keeps_an_expired_own_draft_under_care() {
-        let home = facade_base::test_support::TestFolder::new("actor-focus-and-expired-draft");
-        let (actor, _) = draft_after_split_focus(&home, false, b"[I").await;
-        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
-        assert!(
-            actor.typist.occupies_input(),
-            "the paste is still the typist's"
-        );
+    /// A typing call's answer, failing the test if none comes within five seconds.
+    async fn answered(answer: TypingAnswer) -> Result<(), ErrorBody> {
+        tokio::time::timeout(Duration::from_secs(5), answer)
+            .await
+            .expect("the call is answered")
+            .expect("the typist answers")
     }
 
-    #[tokio::test]
-    async fn a_split_focus_report_with_a_menu_between_its_bytes_keeps_the_paste() {
-        let home = facade_base::test_support::TestFolder::new("actor-focus-across-menu");
-        let (actor, _) = draft_after_split_focus(&home, true, b"[I").await;
-        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
-        assert!(
-            actor.typist.occupies_input(),
-            "the paste is still the typist's"
-        );
+    /// The screen and size recovered from `dir`.
+    fn recovered(dir: &Path) -> (Vec<String>, (u16, u16)) {
+        let recovered = screen_log::recover(dir, "a1", None, &|| {}, false);
+        (
+            recovered.screen.text(100),
+            (recovered.screen.cols(), recovered.screen.rows()),
+        )
     }
 
-    #[tokio::test]
-    async fn a_personal_edit_after_a_split_focus_report_disowns_the_paste() {
-        let home = facade_base::test_support::TestFolder::new("actor-edit-after-split-focus");
-        let (actor, settled) = draft_after_split_focus(&home, false, b"[Ix").await;
-        assert_eq!(actor.terminal.queued(), 0);
-        // What the failed paste left stays in the input until the person's Enter takes it over.
-        assert!(!actor.typist.owns_draft());
-        let result = settled.borrow();
-        let Some(Settled::Kept(message)) = result.as_ref() else {
-            panic!("the deadline settles delivery: {result:?}");
+    /// A test terminal whose CLI side the test plays, as a resumed run's terminal.
+    fn raw_terminal(cols: u16, rows: u16) -> (PtyMaster, Cli) {
+        let (master, cli) = test_terminal(cols, rows).unwrap();
+        (master, Cli::new(cli))
+    }
+
+    fn exit_with(code: i32) -> ProcessExit {
+        ProcessExit {
+            code: Some(code),
+            signal: None,
+            reason: None,
+            at: "2026-11-10T00:00:00.000Z".into(),
+        }
+    }
+
+    impl Harness {
+        async fn send(&self, command: AgentCommand) {
+            self.handle.mailbox().send(command).await.unwrap();
+        }
+
+        /// Ends run `run` and waits until viewers were told.
+        async fn end_run(&self, run: u64, code: i32) {
+            self.send(AgentCommand::ProcessExited {
+                run,
+                exit: exit_with(code),
+                stopped: false,
+                stopped_by: None,
+            })
+            .await;
+            let mut settled = self.handle.settled();
+            tokio::time::timeout(Duration::from_secs(5), settled.wait_for(|settled| *settled))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+
+        async fn prepare_restart(&self, run: u64, cols: u16, rows: u16) {
+            let (reply, prepared) = oneshot::channel();
+            self.send(AgentCommand::PrepareRestart {
+                run,
+                cols,
+                rows,
+                reply,
+            })
+            .await;
+            prepared.await.unwrap();
+        }
+
+        async fn install(&self, run: u64, master: PtyMaster) -> Status {
+            self.install_given(run, master, ToolsGiven::NotInjected)
+                .await
+        }
+
+        /// Installs run `run` on `master`, its CLI given Facade Framework's tools as `tools` says.
+        async fn install_given(&self, run: u64, master: PtyMaster, tools: ToolsGiven) -> Status {
+            let (reply, installed) = oneshot::channel();
+            self.send(AgentCommand::InstallRun {
+                run,
+                events: Reporter::new(RunId(run)).0,
+                master,
+                pid: 4242,
+                birth: None,
+                started: Instant::now(),
+                start_slot: None,
+                captures: false,
+                launch_command: None,
+                tools,
+                tools_config: None,
+                colors: Default::default(),
+                allow_auto_trust: false,
+                trust_note: None,
+                reply,
+            })
+            .await;
+            installed.await.unwrap();
+            self.handle.status()
+        }
+
+        async fn type_for(&self, run: u64, bytes: &[u8]) -> Result<(), InputRejection> {
+            let (reply, taken) = oneshot::channel();
+            self.send(AgentCommand::WriteInput {
+                input: Input::Raw(bytes.to_vec()),
+                run,
+                reply,
+            })
+            .await;
+            taken.await.unwrap()
+        }
+
+        async fn round_trip(&self) {
+            self.inspect().await;
+        }
+
+        async fn inspect(&self) -> Inspection {
+            let (reply, answered) = oneshot::channel();
+            self.send(AgentCommand::Inspect { reply }).await;
+            answered.await.unwrap()
+        }
+
+        async fn watch_screen(&self, viewer: u64) -> (ViewerSnapshot, viewers::ViewerReceiver) {
+            let (tx, changes) = viewer_channel();
+            let (reply, snapshot) = oneshot::channel();
+            self.send(AgentCommand::AddViewer {
+                viewer,
+                tx,
+                keep_scrollback: false,
+                include_scrollback: false,
+                reply,
+            })
+            .await;
+            (snapshot.await.unwrap(), changes)
+        }
+    }
+
+    /// A Claude Code run with Facade Framework's tools and YOLO on, whose CLI has drawn nothing yet.
+    fn claude(home: &Path, allow_auto_trust: bool) -> Harness {
+        let kept = Kept::new_run(ToolsGiven::Injected);
+        Harness::start_kept(
+            home,
+            record(ProcessState::Running, None, 80, 24),
+            b"",
+            Some("claude"),
+            (kept, Instant::now()),
+            allow_auto_trust,
+            ScreenStart::New,
+        )
+    }
+
+    /// What a CLI writes once it has started: each reports its state over OSC 7501.
+    const IDLE_REPORT: &[u8] = b"\x1b]7501;state=idle\x07";
+
+    /// Claude Code once started: it has reported its state and has no tools to wait for, so a
+    /// message no longer waits for its start (MSG-28).
+    fn started_claude(home: &Path) -> Harness {
+        Harness::start_kept(
+            home,
+            record(ProcessState::Running, None, 80, 24),
+            IDLE_REPORT,
+            Some("claude"),
+            (Kept::new_run(ToolsGiven::NotInjected), Instant::now()),
+            false,
+            ScreenStart::New,
+        )
+    }
+
+    impl Harness {
+        /// Draws Claude Code 2.1.322's question about trusting the launch's folder, behind a hidden
+        /// cursor, its selection on the answer that trusts or on the one that refuses, which it
+        /// shows first.
+        fn claude_trust(&mut self, trusting: bool) {
+            self.cli
+                .write_all(claude_trust_frame(trusting).as_bytes())
+                .unwrap();
+        }
+
+        /// Asks the trust question as Claude Code 2.1.322 does as it starts: it draws the question,
+        /// its selection on the answer that refuses, asks the terminal what it supports, and draws
+        /// the question again 150 ms later, its selection reset, losing the keys that came before.
+        /// Returns what the CLI read before then, with all of the terminal's reply to its question,
+        /// and when it drew the question again. The reply, which ends in `c`, comes before any key,
+        /// as the actor answers the question as it reads it; a loaded machine can take longer than
+        /// 150 ms over it.
+        fn claude_trust_at_start(&mut self) -> (Vec<u8>, std::time::Instant) {
+            self.claude_trust(false);
+            self.cli.write_all(b"\x1b[c").unwrap();
+            let mut before = self.cli_reads_within(64, Duration::from_millis(150));
+            self.claude_trust(false);
+            let drawn = std::time::Instant::now();
+            while !before.contains(&b'c') {
+                let more = self.cli_reads(1);
+                assert!(
+                    !more.is_empty(),
+                    "the terminal replies to the CLI's question: {before:?}"
+                );
+                before.extend(more);
+            }
+            (before, drawn)
+        }
+
+        /// Draws Claude Code 2.1.322's question in Bypass Permissions mode, which another of its
+        /// menus shows the same way.
+        fn claude_bypass(&mut self) {
+            let question = "  WARNING: Claude Code running in Bypass Permissions mode\r\n\
+                            \r\n  ❯ No, exit\r\n    Yes, I accept\r\n\r\n  Enter to confirm \
+                            · Esc to cancel";
+            self.cli
+                .write_all(format!("\x1b[2J\x1b[H\x1b[?25l{question}").as_bytes())
+                .unwrap();
+        }
+
+        /// Draws Claude Code's empty input frame, with the cursor in it.
+        fn claude_input(&mut self) {
+            let rule = "─".repeat(80);
+            self.cli
+                .write_all(
+                    format!("\x1b[2J\x1b[H\x1b[?25h{rule}\r\n❯\u{a0}\r\n{rule}\x1b[2;3H")
+                        .as_bytes(),
+                )
+                .unwrap();
+        }
+    }
+
+    const CLAUDE_PLAIN_HINT: &str = r#"Try "refactor <filepath>""#;
+
+    /// Claude Code's workspace trust question, with the cursor hidden.
+    fn claude_trust_frame(trusting: bool) -> String {
+        let (refuse, trust) = if trusting {
+            ("  ", "❯ ")
+        } else {
+            ("❯ ", "  ")
+        };
+        format!(
+            "\x1b[2J\x1b[H\x1b[?25l Accessing workspace:\r\n\r\n /work/probe\r\n\r\n Quick safety \
+             check: Is this a project you created or one you trust? (Like your own\r\n code, a \
+             well-known open source project, or work from your team).\r\n\r\n Claude Code'll \
+             be able to read, edit, and execute files here.\r\n\r\n \
+             {refuse}No, exit\r\n {trust}Yes, I trust this folder\r\n\r\n Enter to confirm · \
+             Esc to cancel"
+        )
+    }
+
+    /// A complete frame of Claude Code's plain input with the cursor between before and after.
+    fn plain_claude_frame(before: &str, after: &str) -> String {
+        // Repeat the border glyph with CSI REP so two frames fit in a Darwin PTY without a read.
+        let border = "─\x1b[79b";
+        let column = 3 + before.chars().count();
+        format!(
+            "\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}{before}{after}\r\n{border}\x1b[2;{column}H"
+        )
+    }
+
+    impl Harness {
+        /// Draws Claude Code's plain input with the cursor between before and after.
+        fn plain_claude_input(&mut self, before: &str, after: &str) {
+            let frame = plain_claude_frame(before, after);
+            self.cli.write_all(frame.as_bytes()).unwrap();
+        }
+
+        async fn queue_message(
+            &self,
+            text: &str,
+            deadline: Duration,
+        ) -> watch::Receiver<Option<Settled>> {
+            let (kept, settled) = post_new(&self.messages, message(0, "a1"));
+            let message = MessageTyping::new(
+                text.into(),
+                number(&kept),
+                Instant::now() + deadline,
+                Submission {
+                    text: text.into(),
+                    sender: Sender::person(),
+                },
+            );
+            let (reply, taken) = oneshot::channel();
+            self.send(AgentCommand::WriteInput {
+                input: Input::Message(message),
+                run: FIRST_RUN,
+                reply,
+            })
+            .await;
+            taken.await.unwrap().unwrap();
+            settled
+        }
+    }
+
+    async fn message_settled(mut outcome: watch::Receiver<Option<Settled>>) -> Settled {
+        let settled =
+            tokio::time::timeout(Duration::from_secs(6), outcome.wait_for(Option::is_some))
+                .await
+                .expect("the message is settled")
+                .unwrap();
+        settled.as_ref().unwrap().clone()
+    }
+
+    impl Harness {
+        /// Queues a message of `text` and reads its paste off the terminal.
+        async fn message_pasted(&mut self, text: &str) -> watch::Receiver<Option<Settled>> {
+            let message = self.queue_message(text, Duration::from_secs(20)).await;
+            self.cli_reads_paste(text);
+            message
+        }
+
+        fn cli_reads_header(&mut self, text: &str) {
+            let first = text.chars().next().unwrap();
+            let expected = format!("\x1b[200~{first}\x1b[201~");
+            assert_eq!(self.cli_reads(expected.len()), expected.as_bytes());
+        }
+        fn cli_reads_body(&mut self, text: &str) {
+            let (first, rest) = text.split_at(text.chars().next().unwrap().len_utf8());
+            self.plain_claude_input(first, "");
+            let expected = format!("\x1b[200~{rest} \x1b[201~");
+            assert_eq!(self.cli_reads(expected.len()), expected.as_bytes());
+        }
+        fn cli_reads_paste(&mut self, text: &str) {
+            self.cli_reads_header(text);
+            self.cli_reads_body(text);
+        }
+
+        fn nothing_reaches_the_cli(&mut self, time: Duration, why: &str) {
+            let read = self.cli_reads_within(1, time);
+            assert!(read.is_empty(), "{why}: {read:?}");
+        }
+    }
+
+    async fn assert_delivered(outcome: watch::Receiver<Option<Settled>>) {
+        let settled = message_settled(outcome).await;
+        let Settled::Kept(message) = settled else {
+            panic!("the message is delivered: {settled:?}");
         };
         assert_eq!(
-            message.delivery.reason,
-            Some(DeliveryFailure::SubmissionUnconfirmed)
-        );
-    }
-
-    #[tokio::test]
-    async fn an_unclassified_escape_at_the_deadline_keeps_the_paste_under_care() {
-        let home = facade_base::test_support::TestFolder::new("actor-focus-pending-at-deadline");
-        let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
-        let deadline = actor
-            .typist
-            .draft_deadline()
-            .expect("the paste has a deadline");
-        tokio::time::pause();
-        let just_before = deadline - Duration::from_secs(1);
-        tokio::time::advance(just_before.saturating_duration_since(Instant::now())).await;
-        tokio::time::resume();
-        write_raw_escape(&mut actor, &mut cli).await;
-        actor.person.goes_on(Instant::now());
-        write_person_bytes(&mut actor, &mut cli, b"[").await;
-        assert!(actor.person.partial_until(deadline).is_some());
-
-        tokio::time::pause();
-        tokio::time::advance(deadline.saturating_duration_since(Instant::now())).await;
-        actor.type_next();
-        assert_eq!(actor.terminal.queued(), 0);
-        assert!(matches!(
-            settled.borrow().as_ref(),
-            Some(Settled::Kept(message))
-                if message.delivery.reason == Some(DeliveryFailure::SubmissionUnconfirmed)
-        ));
-
-        tokio::time::resume();
-        actor.take_input(Input::Raw(vec![b'I']), actor.run).unwrap();
-        write_input(&mut actor).await;
-        let mut tail = [0];
-        assert_eq!(cli.read_input(&mut tail).unwrap(), 1);
-        assert_eq!(tail, [b'I']);
-        actor.type_next();
-        assert_eq!(pending_delivery_bytes(&actor), 0, "nothing is erased");
-        assert!(
-            actor.typist.occupies_input(),
-            "the paste is still the typist's"
-        );
-    }
-
-    #[tokio::test]
-    async fn an_expired_escape_sequence_disowns_the_old_paste() {
-        let home = facade_base::test_support::TestFolder::new("actor-expired-escape-and-draft");
-        let (mut actor, mut cli, settled) = draft_after_its_hold(&home).await;
-        let deadline = actor.typist.draft_deadline().unwrap();
-        write_person_bytes(&mut actor, &mut cli, b"\x1b[").await;
-
-        tokio::time::pause();
-        let now = Instant::now();
-        let classify_by = actor.person.partial_until(now).unwrap();
-        assert!(classify_by < deadline);
-        tokio::time::advance(deadline - now).await;
-        actor.type_next();
-        assert_eq!(actor.terminal.queued(), 0);
-        assert!(matches!(
-            settled.borrow().as_ref(),
-            Some(Settled::Kept(message))
-                if message.delivery.reason == Some(DeliveryFailure::SubmissionUnconfirmed)
-        ));
-
-        tokio::time::resume();
-        write_person_bytes(&mut actor, &mut cli, b"I").await;
-        assert_eq!(
-            actor.terminal.queued(),
-            0,
-            "a late tail does not restore ownership"
+            message.delivery.status,
+            facade_base::model::message::DeliveryStatus::Success,
+            "{message:?}"
         );
     }
 }

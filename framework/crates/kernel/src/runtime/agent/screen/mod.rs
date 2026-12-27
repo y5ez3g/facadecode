@@ -813,5 +813,680 @@ fn forced_checkpoint_losses(screen: &Screen) -> Vec<&'static str> {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
-mod test_suite;
+mod tests {
+    use std::path::Path;
+
+    use facade_base::test_support::TestFolder;
+    use tokio::sync::oneshot;
+
+    use super::*;
+    use crate::runtime::agent::screen::recovery::RecoveredScreen;
+
+    impl ScreenLog {
+        /// Starts a test checkpoint whose disk task waits for release; takes no lock.
+        pub(crate) fn begin_stalled_checkpoint(
+            &mut self,
+            checkpoint: Checkpoint,
+            released: oneshot::Receiver<()>,
+        ) {
+            if let Some(job) = self.prepare_checkpoint(checkpoint) {
+                self.writer = Some(tokio::spawn(async move {
+                    let _ = released.await;
+                    tokio::task::spawn_blocking(move || job.run())
+                        .await
+                        .unwrap_or_else(|e| Err(io::Error::other(e)))
+                }));
+            }
+        }
+        /// Fills the test log until even the smallest record no longer fits; blocks without locks.
+        pub(crate) fn fill_to_the_cap(&mut self) {
+            let chunk = vec![b'x'; MAX_FEED_BYTES];
+            while !self.near_cap() {
+                self.append_output(&chunk);
+            }
+            loop {
+                let room = MAX_LOG_BYTES - self.log_bytes;
+                let overhead = 9 + room.to_string().len() as u64;
+                if room < overhead {
+                    break;
+                }
+                self.append_output(&vec![b'x'; (room - overhead) as usize]);
+            }
+        }
+    }
+
+    #[test]
+    fn editor_named_colors_preserve_indexed_replies_until_the_next_launch() {
+        let mut screen =
+            LoggedScreen::recovered(PathBuf::new(), "a1", Screen::new(80, 24, 0), None);
+        let mut launch_colors = TerminalColors {
+            foreground: Some([0x11; 3]),
+            background: Some([0x22; 3]),
+            cursor: Some([0x33; 3]),
+            ..TerminalColors::default()
+        };
+        launch_colors.ansi[0] = Some([0x44; 3]);
+        launch_colors.ansi[15] = Some([0x55; 3]);
+        screen.set_colors(launch_colors);
+
+        let queries =
+            b"\x1b]10;?\x07\x1b]4;0;?\x07\x1b]11;?\x07\x1b]4;7;?\x07\x1b]12;?\x07\x1b]4;15;?\x07";
+        assert_eq!(
+            screen.feed(queries).query_replies,
+            b"\x1b]10;rgb:1111/1111/1111\x07\x1b]4;0;rgb:4444/4444/4444\x07\
+              \x1b]11;rgb:2222/2222/2222\x07\x1b]12;rgb:3333/3333/3333\x07\
+              \x1b]4;15;rgb:5555/5555/5555\x07",
+        );
+
+        screen.set_named_colors(TerminalColors {
+            foreground: Some([0x66; 3]),
+            background: Some([0x77; 3]),
+            cursor: Some([0x88; 3]),
+            ..TerminalColors::default()
+        });
+        assert_eq!(
+            screen.feed(queries).query_replies,
+            b"\x1b]10;rgb:6666/6666/6666\x07\x1b]4;0;rgb:4444/4444/4444\x07\
+              \x1b]11;rgb:7777/7777/7777\x07\x1b]12;rgb:8888/8888/8888\x07\
+              \x1b]4;15;rgb:5555/5555/5555\x07",
+        );
+
+        let editor_colors = TerminalColors {
+            foreground: Some([0x99; 3]),
+            background: None,
+            cursor: Some([0xaa; 3]),
+            ..TerminalColors::default()
+        };
+        screen.set_named_colors(editor_colors);
+        assert_eq!(
+            screen.colors,
+            TerminalColors {
+                ansi: launch_colors.ansi,
+                ..editor_colors
+            },
+        );
+        assert_eq!(
+            screen.feed(queries).query_replies,
+            b"\x1b]10;rgb:9999/9999/9999\x07\x1b]4;0;rgb:4444/4444/4444\x07\
+              \x1b]12;rgb:aaaa/aaaa/aaaa\x07\x1b]4;15;rgb:5555/5555/5555\x07",
+        );
+
+        let mut next_launch = TerminalColors {
+            background: Some([0xbb; 3]),
+            ..TerminalColors::default()
+        };
+        next_launch.ansi[7] = Some([0xcc; 3]);
+        screen.set_colors(next_launch);
+        assert_eq!(
+            screen.feed(queries).query_replies,
+            b"\x1b]11;rgb:bbbb/bbbb/bbbb\x07\x1b]4;7;rgb:cccc/cccc/cccc\x07",
+        );
+    }
+
+    /// Agent a1's screen folder in a folder of the test's own.
+    pub(super) fn temp_dir(test: &str) -> (TestFolder, PathBuf) {
+        let folder = TestFolder::new(&format!("screen-log-{test}"));
+        let dir = folder.join("screens").join("a1");
+        (folder, dir)
+    }
+
+    #[test]
+    fn released_screens_share_the_read_only_placeholder() {
+        let first = LoggedScreen::released(PathBuf::new(), "a1");
+        let second = LoggedScreen::released(PathBuf::new(), "a2");
+        assert!(!first.is_held() && !second.is_held());
+        assert_eq!((first.screen().cols(), first.screen().rows()), (2, 1));
+        assert!(std::ptr::eq(first.screen(), second.screen()));
+    }
+
+    /// Copies an agent folder, so each simulated crash recovers from the same files.
+    pub(super) fn copy_dir(from: &Path, to: &Path) {
+        let _ = std::fs::remove_dir_all(to);
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+
+    /// Logs output the way the actor does: each chunk to the log, then to the screen.
+    pub(super) struct Recorder {
+        pub(super) screen: Screen,
+        pub(super) log: ScreenLog,
+    }
+
+    impl Recorder {
+        pub(super) fn new(dir: &Path, cols: u16, rows: u16) -> Recorder {
+            let screen = Screen::new(cols, rows, SCROLLBACK_ROWS);
+            let log = ScreenLog::create(dir.to_path_buf(), "a1", Checkpoint::capture(&screen));
+            Recorder { screen, log }
+        }
+
+        pub(super) fn output(&mut self, bytes: &[u8]) {
+            self.log.append_output(bytes);
+            self.screen.feed(bytes);
+        }
+
+        pub(super) fn resize(&mut self, cols: u16, rows: u16) {
+            self.log.append_resize(cols, rows);
+            self.screen.resize(cols, rows);
+        }
+
+        /// Ends a synchronized update the way the actor does when the CLI does not end it in time.
+        pub(super) fn end_sync(&mut self) {
+            self.log.append_sync_end();
+            self.screen.end_synchronized_update();
+        }
+
+        /// Takes a checkpoint and moves logging to the next generation without publishing it.
+        pub(super) fn capture(&mut self) -> CheckpointJob {
+            self.log
+                .prepare_checkpoint(Checkpoint::capture(&self.screen))
+                .expect("expected a log for the checkpoint")
+        }
+
+        /// Runs a checkpoint job and records its result, as the actor does when the writer task
+        /// ends.
+        pub(super) fn finish(&mut self, job: CheckpointJob) -> io::Result<()> {
+            let result = job.run();
+            let failed = result
+                .as_ref()
+                .map_err(|err| io::Error::new(err.kind(), err.to_string()))
+                .err();
+            self.log.finish_checkpoint(Ok(result));
+            failed.map_or(Ok(()), Err)
+        }
+    }
+
+    /// The state recovery must reproduce: every retained row, cursor, pen, and mode.
+    #[derive(Debug, PartialEq)]
+    pub(super) struct State {
+        redraw: Vec<u8>,
+        text: Vec<String>,
+        cursor: (u16, u16),
+        alternate: bool,
+    }
+
+    pub(super) fn state(screen: &Screen) -> State {
+        State {
+            redraw: screen.redraw_with_all_scrollback(),
+            text: screen.text(usize::from(screen.rows()) + SCROLLBACK_ROWS),
+            cursor: screen.cursor(),
+            alternate: screen.on_alternate_screen(),
+        }
+    }
+
+    pub(super) fn recover_quietly(dir: &Path, live_size: Option<(u16, u16)>) -> RecoveredScreen {
+        recover(dir, "a1", live_size, &|| {}, false)
+    }
+
+    /// The generation numbers left in a folder.
+    pub(super) fn generations(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub(super) fn numbered_lines(from: usize, to: usize) -> Vec<u8> {
+        (from..to)
+            .map(|n| format!("line {n:05} \x1b[3{}mcolour\x1b[0m\r\n", n % 8))
+            .collect::<String>()
+            .into_bytes()
+    }
+
+    #[test]
+    fn a_crash_at_any_step_of_publishing_a_checkpoint_loses_nothing() {
+        let (_folder, dir) = temp_dir("publication");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(&numbered_lines(0, 50));
+        let first = recorder.capture();
+        recorder.finish(first).unwrap();
+        recorder.output(&numbered_lines(50, 100));
+        let second = recorder.capture();
+        recorder.output(&numbered_lines(100, 120));
+        let expected = state(&recorder.screen);
+        let encoded = second.checkpoint.encode();
+        // Simulate a crash before any write, after half or all of the checkpoint, after replacing
+        // `current`, and after deleting the oldest generation.
+        let steps: [&dyn Fn(&Path); 5] = [
+            &|_| {},
+            &|dir| std::fs::write(checkpoint_path(dir, 3), &encoded[..encoded.len() / 2]).unwrap(),
+            &|dir| write_checkpoint(dir, 3, &second.checkpoint).unwrap(),
+            &|dir| {
+                write_checkpoint(dir, 3, &second.checkpoint).unwrap();
+                // Generation 1 is the lowest: nothing is below it to delete.
+                publish(dir, 3, 1).unwrap();
+            },
+            &|dir| {
+                write_checkpoint(dir, 3, &second.checkpoint).unwrap();
+                publish(dir, 3, 2).unwrap();
+            },
+        ];
+        let copy = dir.with_file_name("a1-copy");
+        for (step, crash_after) in steps.iter().enumerate() {
+            copy_dir(&dir, &copy);
+            crash_after(&copy);
+            let recovered = recover_quietly(&copy, None);
+            assert_eq!(
+                state(&recovered.screen),
+                expected,
+                "crash after step {step}"
+            );
+            assert_eq!(
+                generations(&copy).len(),
+                3,
+                "step {step}: one checkpoint, one log, and current remain: {:?}",
+                generations(&copy)
+            );
+        }
+    }
+
+    #[test]
+    fn a_write_error_seals_the_log_until_a_later_checkpoint_is_published() {
+        let (_folder, dir) = temp_dir("sealed");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"before the failure\r\n");
+        let sealed_point = state(&recorder.screen);
+        // The disk refuses the next record before a single byte of it is written, as on a full
+        // disk.
+        recorder.log.file = Some(File::open(log_path(&dir, 1)).unwrap());
+        recorder.output(b"not logged\r\n");
+        assert!(recorder.log.file.is_none(), "a write error seals the log");
+        recorder.output(b"not logged either\r\n");
+        let job = recorder.capture();
+        assert!(
+            LogReader::open(&log_path(&dir, 2), &open_log_file)
+                .unwrap()
+                .unwrap()
+                .requires_own_checkpoint,
+            "the log after a gap says so"
+        );
+        recorder.output(b"logged again\r\n");
+        let copy = dir.with_file_name("a1-copy");
+        copy_dir(&dir, &copy);
+        let recovered = recover_quietly(&copy, None);
+        assert_eq!(
+            state(&recovered.screen),
+            sealed_point,
+            "a log after a gap requires its own published checkpoint"
+        );
+        recorder.finish(job).unwrap();
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(state(&recovered.screen), state(&recorder.screen));
+    }
+
+    #[test]
+    fn a_checkpoint_that_keeps_failing_is_written_again_for_the_same_generation() {
+        // Fail checkpoint writing, `current` replacement, and syncing. Simulate failures with a
+        // blocked path or an injected error.
+        type Obstacle = dyn Fn(&Path) -> Option<io::Error>;
+        let obstacles: [&Obstacle; 3] = [
+            &|dir| {
+                std::fs::create_dir(checkpoint_path(dir, 2)).unwrap();
+                None
+            },
+            &|dir| {
+                std::fs::create_dir(dir.join("current.next")).unwrap();
+                None
+            },
+            &|_| Some(io::Error::other("the disk could not sync")),
+        ];
+        for (case, obstacle) in obstacles.iter().enumerate() {
+            let (_folder, dir) = temp_dir(&format!("failing{case}"));
+            let mut recorder = Recorder::new(&dir, 40, 6);
+            recorder.output(b"FIRST\r\n");
+            let synced = obstacle(&dir);
+            let job = recorder.capture();
+            let first_attempt = match &synced {
+                Some(err) => Err(io::Error::new(err.kind(), err.to_string())),
+                None => job.run(),
+            };
+            recorder.log.finish_checkpoint(Ok(first_attempt));
+            for attempt in 0..6 {
+                recorder.output(format!("line {attempt}\r\n").as_bytes());
+                recorder.log.output_since_capture = CHECKPOINT_AFTER_BYTES;
+                let retry = recorder
+                    .log
+                    .prepare_retry()
+                    .expect("a failed checkpoint is written again after more output");
+                assert_eq!(
+                    retry.generation, 2,
+                    "case {case}: retry the same checkpoint and log"
+                );
+                let result = match &synced {
+                    Some(err) => Err(io::Error::new(err.kind(), err.to_string())),
+                    None => retry.run(),
+                };
+                recorder.log.finish_checkpoint(Ok(result));
+                let numbers = Generations::scan(&dir).unwrap().numbers;
+                assert!(
+                    numbers.len() <= 2,
+                    "case {case}, attempt {attempt}: {:?}",
+                    generations(&dir)
+                );
+                assert!(recorder.log.log_bytes <= MAX_LOG_BYTES);
+            }
+            let _ = std::fs::remove_dir(checkpoint_path(&dir, 2));
+            let _ = std::fs::remove_dir(dir.join("current.next"));
+            recorder.output(b"SECOND\r\n");
+            recorder.log.output_since_capture = CHECKPOINT_AFTER_BYTES;
+            let retry = recorder.log.prepare_retry().expect("a retry");
+            recorder.finish(retry).unwrap();
+            assert_eq!(recorder.log.published, 2, "case {case}");
+            recorder.output(b"THIRD\r\n");
+            let recovered = recover_quietly(&dir, None);
+            assert_eq!(
+                state(&recovered.screen),
+                state(&recorder.screen),
+                "case {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_full_log_after_a_failed_checkpoint_is_sealed_rather_than_holding_back_output() {
+        let (_folder, dir) = temp_dir("failedfull");
+        let mut recorder = Recorder::new(&dir, 80, 6);
+        recorder.output(b"before\r\n");
+        std::fs::create_dir(dir.join("current.next")).unwrap();
+        let job = recorder.capture();
+        recorder.finish(job).unwrap_err();
+        let chunk = vec![b'x'; 64 * 1024];
+        let mut written = 0;
+        while recorder.log.file.is_some() {
+            assert!(
+                !recorder.log.backpressured(),
+                "a failed checkpoint never holds back output"
+            );
+            assert!(
+                written < 2 * MAX_LOG_BYTES,
+                "the log must be sealed at the cap"
+            );
+            recorder.log.append_output(&chunk);
+            written += chunk.len() as u64;
+            assert!(recorder.log.log_bytes <= MAX_LOG_BYTES);
+        }
+        assert!(
+            written >= MAX_LOG_BYTES - 2 * MAX_RECORD_BYTES,
+            "sealed early, after {written} bytes"
+        );
+        // Output continues without logging. Retry the pending checkpoint with the same generation
+        // number.
+        for _ in 0..3 {
+            recorder.log.append_output(&chunk);
+            recorder.log.output_since_capture = CHECKPOINT_AFTER_BYTES;
+            let retry = recorder
+                .log
+                .prepare_retry()
+                .expect("the sealed log's checkpoint is written again");
+            assert_eq!(retry.generation, 2);
+            recorder.finish(retry).unwrap_err();
+            assert!(
+                Generations::scan(&dir).unwrap().numbers.len() <= 3,
+                "{:?}",
+                generations(&dir)
+            );
+        }
+        std::fs::remove_dir(dir.join("current.next")).unwrap();
+        recorder.log.output_since_capture = CHECKPOINT_AFTER_BYTES;
+        let retry = recorder.log.prepare_retry().expect("a retry");
+        recorder.finish(retry).unwrap();
+        // The next checkpoint, at a clean point, starts a log after the gap and resumes logging.
+        recorder.screen = Screen::new(80, 6, SCROLLBACK_ROWS);
+        recorder.output(b"\x1b[H\x1b[Jafter the gap\r\n");
+        let job = recorder.capture();
+        assert!(
+            job.generation == 3
+                && LogReader::open(&log_path(&dir, 3), &open_log_file)
+                    .unwrap()
+                    .unwrap()
+                    .requires_own_checkpoint
+        );
+        recorder.finish(job).unwrap();
+        recorder.output(b"logged again\r\n");
+        assert!(
+            Generations::scan(&dir).unwrap().numbers.len() <= 3,
+            "{:?}",
+            generations(&dir)
+        );
+        let recovered = recover_quietly(&dir, None);
+        assert_eq!(recovered.screen.text(10), recorder.screen.text(10));
+    }
+
+    /// Puts a folder holding a file where `path` was, so that deleting it fails.
+    pub(super) fn make_undeletable(path: &Path) {
+        let _ = std::fs::remove_file(path);
+        std::fs::create_dir(path).unwrap();
+        std::fs::write(path.join("kept"), b"").unwrap();
+    }
+
+    #[test]
+    fn a_checkpoint_published_before_its_cleanup_fails_stays_published() {
+        let (_folder, dir) = temp_dir("checkpointcleanup");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        recorder.output(b"SECOND\r\n");
+        // Generation 1, which the next publication deletes, cannot be deleted.
+        make_undeletable(&log_path(&dir, 1));
+        // Seal the log with a write error. The next checkpoint follows a gap; treating it as
+        // unpublished would discard it.
+        recorder.log.file = Some(File::open(log_path(&dir, 2)).unwrap());
+        recorder.output(b"not logged\r\n");
+        let job = recorder.capture();
+        recorder
+            .finish(job)
+            .expect("the checkpoint is published even though the cleanup after it failed");
+        recorder.output(b"THIRD\r\n");
+        for recovery in 1..=2 {
+            assert_eq!(
+                recover_quietly(&dir, None).screen.text(10),
+                recorder.screen.text(10),
+                "recovery {recovery}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_old_file_that_cannot_be_deleted_keeps_no_other_generation() {
+        let (_folder, dir) = temp_dir("undeletableoldlog");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        make_undeletable(&log_path(&dir, 1));
+        for step in 1..=6 {
+            recorder.output(format!("STEP {step}\r\n").as_bytes());
+            let job = recorder.capture();
+            recorder.finish(job).unwrap();
+            // The folder in place of 1.log stays; every generation older than the fallback is
+            // deleted.
+            let published = recorder.log.published;
+            let numbers: Vec<u64> = Generations::scan(&dir)
+                .unwrap()
+                .numbers
+                .into_iter()
+                .collect();
+            assert_eq!(
+                numbers,
+                [1, published - 1, published],
+                "step {step}: {:?}",
+                generations(&dir)
+            );
+        }
+        std::fs::remove_dir_all(log_path(&dir, 1)).unwrap();
+        assert_eq!(
+            recover_quietly(&dir, None).screen.text(10),
+            recorder.screen.text(10)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_writer_that_fails_after_publishing_still_counts_as_published() {
+        let (_folder, dir) = temp_dir("writerfails");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"FIRST\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        // Seal the log with a write error. The next checkpoint follows a gap; treating it as
+        // unpublished would discard it.
+        recorder.log.file = Some(File::open(log_path(&dir, 2)).unwrap());
+        recorder.output(b"GAP\r\n");
+        for step in 1..=6 {
+            recorder.output(format!("STEP {step}\r\n").as_bytes());
+            let job = recorder.capture();
+            // The writer task publishes the checkpoint, then fails before it reports back.
+            recorder.log.writer = Some(tokio::task::spawn_blocking(move || {
+                job.run().expect("the checkpoint is published");
+                panic!("the writer task fails after publishing");
+            }));
+            let written = recorder.log.checkpoint_written().await;
+            assert!(written.is_err(), "{written:?}");
+            recorder.log.finish_checkpoint(written);
+            let current = published_generation(&dir).unwrap().unwrap();
+            assert_eq!(
+                recorder.log.published, current,
+                "step {step}: the checkpoint `current` names counts as published"
+            );
+            assert!(
+                checkpoint_path(&dir, current).is_file(),
+                "step {step}: the published checkpoint was deleted"
+            );
+            assert!(
+                Generations::scan(&dir).unwrap().numbers.len() <= 3,
+                "step {step}: {:?}",
+                generations(&dir)
+            );
+        }
+        assert_eq!(
+            recover_quietly(&dir, None).screen.text(10),
+            recorder.screen.text(10)
+        );
+    }
+
+    #[tokio::test]
+    async fn confirming_a_published_retry_rotates_the_full_log_before_the_next_record() {
+        static WRITERS: Writers = Writers::new();
+        let _first = WRITERS.request().unwrap().try_admit().unwrap();
+        let _second = WRITERS.request().unwrap().try_admit().unwrap();
+        let (_folder, dir) = temp_dir("published-retry-at-cap");
+        let mut logged = LoggedScreen::create(dir.clone(), "a1", 40, 6).await;
+        logged.feed(b"FIRST\r\n");
+        let captured = Checkpoint::capture_with_title(logged.screen(), None);
+        let journal = logged.log.as_mut().unwrap();
+        journal.prepare_checkpoint(captured).unwrap().run().unwrap();
+        assert_eq!(published_generation(&dir).unwrap(), Some(2));
+        assert!(journal.pending.is_some());
+        journal.output_since_capture = CHECKPOINT_AFTER_BYTES;
+        journal.log_bytes = MAX_LOG_BYTES;
+
+        logged.checkpoint_with_writers(&WRITERS);
+        assert!(
+            logged.checkpoint_running(),
+            "TERM-48: the full log rotates this turn"
+        );
+        assert_eq!(logged.log.as_ref().unwrap().generation, 3);
+        logged.feed(b"SECOND\r\n");
+        assert!(logged.log.as_ref().unwrap().file.is_some());
+        let written = logged.checkpoint_written().await;
+        logged.finish_checkpoint(written);
+        assert_eq!(published_generation(&dir).unwrap(), Some(3));
+        assert_eq!(
+            load(&dir, "a1", false).unwrap().0.text(10),
+            ["FIRST", "SECOND"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stalled_checkpoint_writer_stops_reading_only_at_the_cap() {
+        let (_folder, dir) = temp_dir("stalled");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        let job = recorder.capture();
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        recorder.log.writer = Some(tokio::task::spawn(async move {
+            let _ = released.await;
+            tokio::task::spawn_blocking(move || job.run())
+                .await
+                .unwrap()
+        }));
+        let chunk = vec![b'x'; 64 * 1024];
+        let mut logged = 0;
+        while !recorder.log.backpressured() {
+            assert!(logged < MAX_LOG_BYTES, "the cap must stop reading");
+            recorder.log.append_output(&chunk);
+            logged += chunk.len() as u64;
+        }
+        assert!(
+            logged + MAX_RECORD_BYTES > MAX_LOG_BYTES - 2 * MAX_RECORD_BYTES,
+            "reading stops only near the cap, after {logged} bytes"
+        );
+        assert!(
+            !recorder.log.wants_checkpoint() && !recorder.log.must_force_checkpoint(),
+            "one checkpoint is pending at a time"
+        );
+        assert!(
+            recorder.log.backpressured(),
+            "a full log waits while its checkpoint is being written"
+        );
+        release.send(()).unwrap();
+        let written = recorder.log.checkpoint_written().await;
+        recorder.log.finish_checkpoint(written);
+        assert!(
+            !recorder.log.backpressured() && recorder.log.must_force_checkpoint(),
+            "once published, a full log forces the next checkpoint"
+        );
+    }
+
+    #[test]
+    fn screen_files_are_private_to_the_user() {
+        let (_folder, dir) = temp_dir("private");
+        let mut recorder = Recorder::new(&dir, 40, 6);
+        recorder.output(b"secret output\r\n");
+        let job = recorder.capture();
+        recorder.finish(job).unwrap();
+        drop(recover_quietly(&dir, None));
+        for folder in [dir.parent().unwrap(), &dir] {
+            assert!(
+                facade_base::files::is_private(folder).unwrap(),
+                "{}",
+                folder.display()
+            );
+        }
+        for name in generations(&dir) {
+            assert!(
+                facade_base::files::is_private(&dir.join(&name)).unwrap(),
+                "{name}"
+            );
+        }
+    }
+    #[test]
+    fn a_forced_checkpoint_names_what_a_recovery_from_it_loses() {
+        let lost = |bytes: &[u8]| {
+            let mut screen = Screen::new(20, 4, 100);
+            screen.feed(bytes);
+            forced_checkpoint_losses(&screen)
+        };
+        assert_eq!(lost(b"\x1b[?1049halt"), ["the hidden main screen"]);
+        assert_eq!(
+            lost(b"\x1b]0;a long title that never ends"),
+            ["the unfinished character or sequence"]
+        );
+        assert_eq!(
+            lost(b"\x1b[?2026hhalf a frame"),
+            ["the frame buffered by its open synchronized update"]
+        );
+        assert_eq!(
+            lost(b"\x1b[?1049h\x1b[?2026h\x1b[3"),
+            [
+                "the hidden main screen",
+                "the unfinished character or sequence",
+                "the frame buffered by its open synchronized update"
+            ]
+        );
+        assert!(lost(b"plain").is_empty(), "a clean screen loses nothing");
+    }
+}
