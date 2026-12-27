@@ -427,6 +427,8 @@ fn new_credential() -> String {
 
 #[cfg(test)]
 mod tests {
+    use facade_kernel::rules::catalog::{Catalog, Registration};
+
     use super::*;
     use crate::runtime::StartSlot;
 
@@ -470,9 +472,20 @@ mod tests {
 
     /// What a launch in `folder` runs of the entry `name` in `clis`, with `env`.
     fn resolved(clis: &str, name: &str, folder: &Path, env: &[(&str, &str)]) -> Resolved {
+        resolved_in(catalog::catalog(), clis, name, folder, env)
+    }
+
+    /// Like `resolved`, but looks up the CLI in the supplied `catalog`.
+    fn resolved_in(
+        catalog: &'static Catalog,
+        clis: &str,
+        name: &str,
+        folder: &Path,
+        env: &[(&str, &str)],
+    ) -> Resolved {
         let settings = format!(r#"{{"clis":{clis}}}"#);
         let settings = facade_base::settings::parse(&settings, "facade.json").unwrap();
-        let entries = facade_kernel::rules::entries::read(catalog::catalog(), &settings);
+        let entries = facade_kernel::rules::entries::read(catalog, &settings);
         let env = env.iter().map(|(name, value)| (*name, *value));
         let found = Want {
             entry: entries.iter().find(|entry| entry.name == name).unwrap(),
@@ -564,6 +577,49 @@ mod tests {
         assert_eq!(folder::find(&runs, "a1"), Some(folder.clone()));
         preparation.replace_folders("a1", &second).unwrap();
         assert!(folder::find(&runs, "a1").is_some_and(|found| found != folder));
+    }
+
+    /// For a CLI defined by a rule file alone, the resume command must pass back the session ID
+    /// that Facade Framework chose and recorded at launch.
+    #[test]
+    fn a_cli_defined_by_a_rule_file_alone_gets_its_recorded_session_back() {
+        let rule = serde_json::json!({
+            "format": 1,
+            "catalog": { "cli": "plain", "display_name": "Plain", "order": 1 },
+            "program": { "name": "plain" },
+            "launch": { "arguments": { "reserved": [] } },
+            "project": {},
+            "mcp": {},
+            "session": {
+                "capture": "launch",
+                "new": ["--session", "${session_id}"],
+                "resume": ["--resume", "${session_id}"],
+            },
+            "typing": {},
+            "reading": {},
+        });
+        let plain = Registration::rule_only("plain", rule.to_string().leak());
+        let plain = Box::leak(Box::new(Catalog::new(vec![plain].leak())));
+        let home = facade_base::test_support::TestFolder::new("preparation-rule-file-alone");
+        let preparation = preparation(&home);
+        program(&home, "plain");
+        let path = [("PATH", home.to_str().unwrap())];
+        let launch = || request(resolved_in(plain, "{}", "plain", &home, &path));
+        let first = preparation.prepare("a1", &launch()).unwrap();
+        preparation.replace_folders("a1", &first).unwrap();
+        let report = preparation.session_report_path("a1").unwrap();
+        let recorded = cli_session::read_session_file(plain, &report);
+        let cli_session::SessionFile::Session(session) = recorded else {
+            panic!("the first run records its session: {recorded:?}");
+        };
+        assert_eq!(first.launch.args, ["--session", session.as_str()]);
+
+        let mut resume = launch();
+        resume.session = Some(&session);
+        let last_command = first.launch_command.as_deref();
+        resume.session = (preparation.session_to_resume("a1", &resume, last_command)).unwrap();
+        let second = preparation.prepare("a1", &resume).unwrap();
+        assert_eq!(second.launch.args, ["--resume", session.as_str()]);
     }
 
     /// START-68. The version check uses the supplied Facade home even if the launch inherits a

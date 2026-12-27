@@ -9,7 +9,7 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
-use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::config::config_home;
 use facade_kernel::rules::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared,
@@ -21,13 +21,10 @@ use serde_json::{Map, Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// On Windows, the variable that names the folder that the configuration folder is in.
     windows_config_home: String,
 }
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("devin", include_str!("devin.json"));
 
 impl Program for Driver {}
 

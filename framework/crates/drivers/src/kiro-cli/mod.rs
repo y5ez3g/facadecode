@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::history::{Folder, directory_entries, read_metadata};
 use facade_kernel::rules::mcp::SERVER;
 use facade_kernel::rules::project::{
@@ -25,12 +25,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("kiro-cli", include_str!("kiro-cli.json"));
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 

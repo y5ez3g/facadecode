@@ -12,19 +12,16 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use facade_base::files::real_path;
-use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Profile, Program};
 use facade_kernel::rules::project::{Project, RecoveredProject};
 use facade_kernel::rules::reading::Reading;
 use facade_kernel::rules::session::HookHost;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("agy", include_str!("agy.json"));
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 

@@ -735,8 +735,9 @@ fn foreign() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::catalog::tests::{Plain, plain_launch, profile_json};
+    use crate::rules::catalog::tests::profile_json;
     use crate::rules::catalog::{Program, Registration};
+    use crate::rules::launch::Launch;
     use crate::rules::reading::Reading;
     use crate::rules::session::Session;
 
@@ -807,7 +808,7 @@ mod tests {
 
     impl Reading for Failing {}
 
-    plain_launch!(Failing);
+    impl Launch for Failing {}
 
     impl Project for Failing {
         fn placed_projects(&self, records: &Path) -> Vec<PathBuf> {
@@ -1133,7 +1134,7 @@ mod tests {
         let plain = profile_json("plain", &more(2)).to_string().leak();
         let registrations = vec![
             failing("one", 1),
-            Registration::new::<Plain>("plain", plain),
+            Registration::rule_only("plain", plain),
             failing("two", 3),
         ];
         let catalog = Catalog::new(registrations.leak());

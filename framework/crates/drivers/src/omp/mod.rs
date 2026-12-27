@@ -6,7 +6,7 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::same_variable;
-use facade_kernel::rules::catalog::{Program, Registration};
+use facade_kernel::rules::catalog::Program;
 use facade_kernel::rules::config::{read_config, read_toml_config};
 use facade_kernel::rules::mcp::{MCP_FILE, SERVER, is_server_program};
 use facade_kernel::rules::project::Project;
@@ -16,10 +16,7 @@ use serde_json::Value;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("omp", include_str!("omp.json"));
+pub(super) struct Driver {}
 
 /// What Oh My Pi puts before the names of the run's tools.
 const TOOL_PREFIX: &str = "mcp__facade_managed_facade_";

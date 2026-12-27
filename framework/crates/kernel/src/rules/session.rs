@@ -1086,8 +1086,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::rules::catalog::tests::{Plain, catalog, plain_launch, profile_json};
+    use crate::rules::catalog::tests::{catalog, profile_json};
     use crate::rules::catalog::{Program, Registration};
+    use crate::rules::launch::Launch;
     use crate::rules::project::Project;
     use crate::rules::reading::Reading;
 
@@ -1100,7 +1101,7 @@ mod tests {
 
     impl Program for Titled {}
 
-    plain_launch!(Titled);
+    impl Launch for Titled {}
 
     impl Project for Titled {}
 
@@ -1131,7 +1132,7 @@ mod tests {
 
     impl Program for Prompted {}
 
-    plain_launch!(Prompted);
+    impl Launch for Prompted {}
 
     impl Project for Prompted {}
 
@@ -1170,11 +1171,11 @@ mod tests {
     }"#;
 
     static CATALOG: Catalog = Catalog::new(&[
-        Registration::new::<Plain>("plain", PLAIN),
+        Registration::rule_only("plain", PLAIN),
         Registration::new::<Titled>("titled", TITLED),
     ]);
 
-    static ONE: Catalog = Catalog::new(&[Registration::new::<Plain>(
+    static ONE: Catalog = Catalog::new(&[Registration::rule_only(
         "one",
         r#"{"format":1,"catalog":{"cli":"one","display_name":"One","order":1},"program":{"name":"one"},
             "launch":{"arguments":{"reserved":[]}},"project":{},"mcp":{},"session":{"capture":"none"},
@@ -1264,7 +1265,7 @@ mod tests {
     fn no_session_is_the_run_s_own_where_a_rule_cannot_be_read() {
         static BROKEN: Catalog = Catalog::new(&[
             Registration::new::<Titled>("titled", TITLED),
-            Registration::new::<Plain>("broken", "{"),
+            Registration::rule_only("broken", "{"),
         ]);
         assert!(BROKEN.get("titled").unwrap().is_some());
         assert!(!HookRules::Every(&BROKEN).owns_session(&Env::new(), ID));

@@ -71,23 +71,33 @@ fn main() {
     registrations(&catalog, &out);
 }
 
-/// Each CLI's module and the list of their registrations.
+/// Generates a registration for every CLI and a module declaration for each CLI with custom Rust
+/// code.
 fn registrations(catalog: &Catalog, out: &Path) {
-    // The paths are absolute, as the generated file is not beside the modules it names.
+    // The paths are absolute, as the generated file is not beside the files it names.
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src");
     let mut modules = String::new();
     let mut entries = String::new();
     for (id, test) in catalog.values() {
-        let file = root.join(id).join("mod.rs");
-        assert!(file.is_file(), "{}: missing", file.display());
-        let module = module_name(id);
+        let folder = root.join(id);
+        let rule = folder.join(format!("{id}.json"));
         let gate = if *test {
             format!("#[cfg({TEST_BUILD})] ")
         } else {
             String::new()
         };
-        writeln!(modules, "{gate}#[path = {file:?}] mod {module};").unwrap();
-        writeln!(entries, "{gate}{module}::REGISTRATION,").unwrap();
+        let new = if has_code(&folder) {
+            let (file, module) = (folder.join("mod.rs"), module_name(id));
+            writeln!(modules, "{gate}#[path = {file:?}] mod {module};").unwrap();
+            format!("new::<{module}::Driver>")
+        } else {
+            "rule_only".to_owned()
+        };
+        writeln!(
+            entries,
+            "{gate}Registration::{new}({id:?}, include_str!({rule:?})),"
+        )
+        .unwrap();
     }
     writeln!(
         modules,
@@ -95,6 +105,18 @@ fn registrations(catalog: &Catalog, out: &Path) {
     )
     .unwrap();
     fs::write(out.join("catalog.rs"), modules).unwrap();
+}
+
+/// Whether `folder` contains a Rust source file at the top level. If it does, `mod.rs` must
+/// define `Driver`.
+fn has_code(folder: &Path) -> bool {
+    let mut files = fs::read_dir(folder).unwrap();
+    files.any(|file| {
+        file.unwrap()
+            .path()
+            .extension()
+            .is_some_and(|kind| kind == "rs")
+    })
 }
 
 /// The name of a CLI's module. The prefix keeps a CLI named like a keyword or another module apart.

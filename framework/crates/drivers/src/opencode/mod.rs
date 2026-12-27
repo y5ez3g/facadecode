@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use facade_base::programs::has_native_executable_header;
-use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Profile, Program};
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
@@ -19,7 +19,7 @@ use serde::Deserialize;
 /// What OpenCode draws over its input box, by which a turn whose model call failed is read.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// The corner of the input box.
     corner: String,
     /// The edge that follows the corner.
@@ -31,9 +31,6 @@ struct Driver {
     /// The summary under a turn that produced nothing.
     summary: Pattern,
 }
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("opencode", include_str!("opencode.json"));
 
 // OpenCode's 1.x line is not supported. A launch is refused on it when its version is known,
 // from the installation's package metadata or the program's version command.

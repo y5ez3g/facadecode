@@ -82,7 +82,7 @@
 						"rules::history", "rules::launch", "rules::mcp", "rules::project", "rules::reading",
 						"rules::session"
 					],
-					"promises": "All methods in the five traits except `Launch::prepare` have default implementations. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
+					"promises": "Every method in the five traits has a default implementation, so a rule file alone can define a CLI. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
 					"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
 				},
 				{

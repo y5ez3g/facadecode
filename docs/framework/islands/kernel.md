@@ -29,7 +29,8 @@ flowchart LR
 
 - The kernel's [driver interface](../../../framework/crates/kernel/src/rules/catalog.rs) combines five traits in
   `catalog::Driver`. Each CLI's [private `Driver` struct](drivers.md#a-clis-driver) implements `Program`, `Launch`,
-  `Project`, `Session` and `Reading`. Only `Launch::prepare` has no default implementation.
+  `Project`, `Session` and `Reading`. Every method has a default implementation. `Registration::rule_only` registers a
+  CLI that uses all the defaults.
 - `CliFile` represents the entire JSON file. `Profile` contains the eight required sections (`catalog`, `program`,
   `launch`, `project`, `mcp`, `session`, `typing` and `reading`). The optional ninth section, `own`, holds data
   that only the driver's code reads. The schema test generates `crates/kernel/schema.json` from `CliFile` and the
@@ -71,7 +72,7 @@ It never does these:
 | The daemon | To start, stop and watch agents, type into them and deliver messages | [runtime](kernel-runs.md#runtime) |
 | The daemon | The catalog's `Cli` for each agent: a start's or resume's command line, the `clis` entries and saved sessions | [Interface](#interface) |
 | The keeper | To start, stop and hand over CLIs, over Keeper API v1 | [runs](kernel-runs.md#keeper_link) |
-| The drivers crate | Each CLI's `Driver` implements five kernel traits. A `Registration` links the CLI name and rule file to that type. | [drivers](drivers.md#a-clis-driver) |
+| The drivers crate | Each CLI's `Driver` implements five kernel traits. A `Registration` associates the CLI's name and rule file with its `Driver` type. A CLI without Rust code uses the default implementations instead. | [drivers](drivers.md#a-clis-driver) |
 | Scenario tests | The shared names and tools, such as `session::run_folder`, `session::SESSION_FILE` and `reading::read_wait` | [sessions](#sessions) |
 
 #### Depends on
@@ -131,7 +132,8 @@ changes it made to the CLI's environment and how to undo them for a child run.
 ### How it works
 
 Each built-in CLI has a driver consisting of its rule file and any code needed to implement behavior the file cannot
-describe. The drivers crate registers each CLI's name, rule file and `Driver` type in the catalog.
+describe. The drivers crate registers each CLI's name and rule file in the catalog. If the CLI has Rust code, it also
+registers the CLI's `Driver` type.
 
 The kernel parses the rule file as a `CliFile` and validates the eight required sections as a `Profile`. It builds
 an instance of `Driver` from the optional `own` section, using an empty object if the section is absent. Each CLI's

@@ -15,8 +15,8 @@ See [terminal input](terminal-input.md) for how the kernel uses dialog and input
 
 ```mermaid
 flowchart LR
-    F["framework/crates/drivers/src/&lt;cli&gt;/&lt;cli&gt;.json"] --> M["src/&lt;cli&gt;/mod.rs: Driver, REGISTRATION"]
-    M --> CAT["catalog"]
+    F["framework/crates/drivers/src/&lt;cli&gt;/&lt;cli&gt;.json"] --> CAT["catalog"]
+    M["src/&lt;cli&gt;/mod.rs: Driver, if the CLI has Rust code"] --> CAT
     CAT --> I["facade: installs the catalog"]
     I --> K["kernel: Catalog, Cli"]
     K --> M
@@ -27,9 +27,9 @@ flowchart LR
 
 ### What it owns
 
-- `crates/drivers/build.rs` reads `framework/crates/drivers/src/<cli>/<cli>.json` in the source tree and generates
-  the list of the modules `src/<cli>/mod.rs` and of their registrations, in display order (SET-6). Each
-  module embeds its rule file with `include_str!`. The kernel's
+- `crates/drivers/build.rs` reads `framework/crates/drivers/src/<cli>/<cli>.json` in the source tree and generates a
+  registration for each CLI in display order (SET-6). Each registration embeds the rule file with `include_str!`. If the
+  CLI has Rust code, the registration also names the `Driver` type defined in `src/<cli>/mod.rs`. The kernel's
   `Catalog` parses and checks them once, on first use. Only debug and measurement builds include test rules.
 - The Rust code for each CLI's [driver](#a-clis-driver). The private `Driver` struct in `src/<cli>/mod.rs`
   implements the kernel's `Program`, `Launch`, `Project`, `Session` and `Reading` traits. The `Launch`
@@ -89,9 +89,9 @@ What the CLIs share is the kernel's. These sections say what its modules take fr
 
 ### How it works
 
-The drivers crate handles CLI-specific behavior. The kernel handles shared behavior. Each `src/<cli>/mod.rs`
-registers the CLI's name, rule file and `Driver` type. The kernel passes launch or history data to the methods on
-`Driver`. These methods can use the kernel's argument and file helpers.
+The drivers crate handles CLI-specific behavior. The kernel handles shared behavior. The build registers each CLI's name
+and rule file. For CLIs with Rust code, it also registers the `Driver` type. The kernel passes launch or history data to
+the methods on `Driver`. These methods can use the kernel's argument and file helpers.
 
 - `lib.rs` exposes `catalog()`, which returns the kernel's `Catalog` of registered CLIs. The kernel parses each rule
   file as a `CliFile` and validates the eight required sections as a `Profile`. It builds an instance of the CLI's
@@ -219,10 +219,11 @@ If the launch arguments include an option from `session.options` or a subcommand
 Facade Framework leaves the choice of session to the CLI and adds no ID. The hook reports the ID of the session
 the CLI opens.
 
-**Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). Use a `Driver` struct with no fields
-if the rule file needs no `own` section. Implement `Launch::prepare` even if it only returns `Ok(())`. Use the
-defaults where they fit, and keep CLI-specific code for tools and saved sessions in the CLI's folder. The catalog
-validates the rule file against the shared rules and the CLI's `Driver` type.
+**Adding a CLI.** Follow [Adding a CLI](../../../CONTRIBUTING.md#adding-a-cli). A CLI without Rust code uses the
+defaults for all five traits and must omit `own` from its rule file. If the CLI has Rust code but the rule file needs no
+`own` section, define `Driver` as a struct with no fields. Use the defaults where they fit, and keep CLI-specific code
+for tools and saved sessions in the CLI's folder. The catalog validates the rule file against the shared rules and the
+CLI's `Driver` type.
 
 ## Reference
 
@@ -231,7 +232,8 @@ validates the rule file against the shared rules and the CLI's `Driver` type.
 - [`catalog()`](../../../framework/crates/drivers/src/lib.rs): the kernel's `Catalog` of every built-in CLI. `facade`
   installs it when it starts, and the daemon's tests and the scenario tests take it directly. The crate also exposes
   `test_support` in tests and when the `test-support` feature is enabled.
-- Each CLI's `REGISTRATION` tells the kernel which name, rule file and [`Driver`](#a-clis-driver) type to use.
+- The build generates a `Registration` for each CLI. It supplies the kernel with the CLI's name and rule file and, for
+  CLIs with Rust code, the [`Driver`](#a-clis-driver) type.
 
 What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.md#interface).
 
@@ -264,9 +266,9 @@ What the daemon and `facade` ask about a CLI is the [kernel's interface](kernel.
 A driver's rule file describes the CLI's behavior. This section covers the Rust code that handles anything the file
 cannot describe.
 
-Each `src/<cli>/mod.rs` registers the CLI's `Driver` type. It implements five kernel traits named `Program`,
-`Launch`, `Project`, `Session` and `Reading`. Every method in these traits except `Launch::prepare` has a default
-implementation. The default `Reading` methods use the CLI's `reading` rules to interpret the screen. Keep values
+A CLI with Rust code defines `Driver` in `src/<cli>/mod.rs`. This type implements five kernel traits, `Program`,
+`Launch`, `Project`, `Session` and `Reading`. Every method has a default implementation. A CLI without Rust code uses
+all the defaults. The default `Reading` methods use the CLI's `reading` rules to interpret the screen. Keep values
 that need no Rust in the CLI's rule file. Release builds exclude test-only CLIs unless the `perf` feature is
 enabled.
 
@@ -292,15 +294,15 @@ In the production code of the kernel and the daemon it
 rejects any CLI name, any long option that a rule file's `launch` or `session` holds, and `facade_drivers`.
 It does not expand macros or evaluate expressions.
 
-Each CLI has a rule file, `mod.rs` and `launch.rs`. The private `Driver` struct in `mod.rs` rejects unknown fields. A driver that uses
-all the `Session` defaults puts `impl Session for Driver {}` in `mod.rs` and omits `session.rs`. Each additional Rust
-file has a private module declaration in `mod.rs`. The `launch` and `session` modules may not depend on each other.
-Their shared code belongs in `mod.rs`. No file may refer to files in another
-CLI's folder.
+Every CLI has a rule file. A CLI with Rust code also has `mod.rs` and usually `launch.rs`. The `Driver` struct in
+`mod.rs` rejects unknown fields. A driver that uses all the `Session` defaults puts `impl Session for Driver {}` in
+`mod.rs` and omits `session.rs`. Each additional Rust file has a private module declaration in `mod.rs`. The `launch`
+and `session` modules may not depend on each other. Their shared code belongs in `mod.rs`. No file may refer to files in
+another CLI's folder.
 
 | File | What it holds |
 | --- | --- |
-| `mod.rs` | The CLI's registration and private `Driver` struct. `Program` identifies the native command behind a launcher script and checks the CLI's version. `Project` identifies shared entries during recovery, supplies replies to project Guests and cleans up shared files installed by earlier versions. `Reading` interprets the CLI's screen and status reports. |
+| `mod.rs` | The CLI's `Driver` struct. `Program` identifies the native command behind a launcher script and checks the CLI's version. `Project` identifies shared entries during recovery, supplies replies to project Guests and cleans up shared files installed by earlier versions. `Reading` interprets the CLI's screen and status reports. |
 | `launch.rs` | `Launch` configures tools, settings and session reporting for a run. It can restore configuration paths before a child run inherits them and remove temporary files when the run ends. |
 | `session.rs` | `Session` reads saved sessions, checks whether a session belongs to the run and handles hook events from the CLI. |
 
@@ -320,7 +322,7 @@ Read the code in this order:
 
 1. `lib.rs`: `catalog`, and the kernel's `catalog.rs`: `Catalog`, `Cli`, and the checks.
 2. The kernel's `launch.rs` puts the whole command line in order in `plan`.
-3. `<cli>/mod.rs` registers the CLI's driver. `launch.rs` configures each run. If the CLI overrides any `Session`
+3. `<cli>/mod.rs` defines the CLI's `Driver`. `launch.rs` configures each run. If the CLI overrides any `Session`
    methods, `session.rs` contains those overrides.
 4. The kernel's `reading.rs` for `read_wait` and `input_box.rs` for `Shape` and `new_symbol`; then
    `Reading` in `<cli>/mod.rs` for a CLI's own state reading.

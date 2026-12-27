@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use facade_base::programs::on_path;
 use facade_base::system::env_var;
 use facade_kernel::rules::arguments::path_argument;
-use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::{Frame, Page, Reading};
 use regex::Regex;
@@ -17,10 +17,7 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("pi", include_str!("pi.json"));
+pub(super) struct Driver {}
 
 impl Program for Driver {
     /// Pi's installer puts a launcher script on PATH on Windows; the command it runs stands in its

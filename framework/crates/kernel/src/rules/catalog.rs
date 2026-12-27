@@ -229,10 +229,9 @@ impl ProgramRule {
     }
 }
 
-/// What a CLI needs beyond the data that every CLI has. Every method but
-/// [`Launch::prepare`](launch::Launch::prepare) has a default, so a driver writes only what its CLI
-/// does in its own way. The driver is the `own` section of the CLI's JSON, so `self` holds the data
-/// that only it reads, and a method that takes a [`Profile`] gets the CLI's other sections.
+/// Combines the five traits for CLI-specific behavior. Each method has a default implementation.
+/// Use [`Registration::rule_only`] if the rule file describes all the CLI's behavior. Otherwise,
+/// `self` holds the fields from `own`, and [`Profile`] provides the shared sections.
 pub trait Driver:
     Program
     + launch::Launch
@@ -454,6 +453,21 @@ pub struct Registration {
 /// Reads a driver from the `own` section, None where the JSON has none.
 type ReadDriver = fn(Option<&RawValue>) -> Result<Box<dyn Driver>, Wrong>;
 
+/// Uses the defaults for all five traits. The rule file must omit the `own` section.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RuleOnly {}
+
+impl Program for RuleOnly {}
+
+impl launch::Launch for RuleOnly {}
+
+impl project::Project for RuleOnly {}
+
+impl session::Session for RuleOnly {}
+
+impl reading::Reading for RuleOnly {}
+
 impl Registration {
     /// `D` is read from the JSON's `own` section, or from an empty one where the JSON has none, so
     /// its fields are that section's. A driver without data is a struct without fields.
@@ -463,6 +477,11 @@ impl Registration {
             json,
             driver: driver_of::<D>,
         }
+    }
+
+    /// Registers a CLI whose driver consists of its rule file alone.
+    pub const fn rule_only(cli: &'static str, json: &'static str) -> Self {
+        Self::new::<RuleOnly>(cli, json)
     }
 
     /// The same driver, for JSON that a test has edited, under the name `cli`.
@@ -629,39 +648,6 @@ pub(crate) mod tests {
     use crate::rules::entries;
     use crate::rules::mcp::truncation_marks;
 
-    /// Implements [`Launch`](crate::rules::launch::Launch) for a test's driver that adds nothing to a
-    /// launch.
-    macro_rules! plain_launch {
-        ($driver:ty) => {
-            impl crate::rules::launch::Launch for $driver {
-                fn prepare(
-                    &self,
-                    _: &crate::rules::launch::Run,
-                    _: &mut crate::rules::launch::LaunchPlan,
-                ) -> Result<(), facade_base::model::error::ErrorBody> {
-                    Ok(())
-                }
-            }
-        };
-    }
-
-    pub(crate) use plain_launch;
-
-    /// A driver with nothing of its own.
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub(crate) struct Plain {}
-
-    impl Program for Plain {}
-
-    plain_launch!(Plain);
-
-    impl project::Project for Plain {}
-
-    impl session::Session for Plain {}
-
-    impl reading::Reading for Plain {}
-
     /// The least JSON a CLI can have, with `more` merged into it.
     pub(crate) fn profile_json(cli: &str, more: &Value) -> Value {
         let mut profile = json!({
@@ -696,7 +682,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(cli, more)| {
                 let json = profile_json(cli, more).to_string().leak();
-                Registration::new::<Plain>(cli, json)
+                Registration::rule_only(cli, json)
             })
             .collect();
         Catalog::new(registrations.leak())
@@ -954,8 +940,8 @@ pub(crate) mod tests {
     fn a_cli_is_read_alone_until_every_cli_is_asked_for() {
         let good = profile_json("one", &json!({})).to_string().leak();
         let clis = vec![
-            Registration::new::<Plain>("one", good),
-            Registration::new::<Plain>("two", "{"),
+            Registration::rule_only("one", good),
+            Registration::rule_only("two", "{"),
         ];
         let catalog = Catalog::new(clis.leak());
         let one = catalog.get("one").unwrap().unwrap();
@@ -984,7 +970,7 @@ pub(crate) mod tests {
                 Err(format!("{}{output}", self.mark))
             }
         }
-        plain_launch!(Marked);
+        impl launch::Launch for Marked {}
         impl project::Project for Marked {}
         impl session::Session for Marked {}
         impl reading::Reading for Marked {}

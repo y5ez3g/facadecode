@@ -260,7 +260,7 @@ framework
 ├── drivers    one driver for each built-in CLI
 │   ├── src/<cli>         the CLI's rule file and any CLI-specific code
 │   │   ├── <cli>.json    the CLI's rule file
-│   │   ├── mod.rs        REGISTRATION, Driver and the Program, Project and Reading implementations
+│   │   ├── mod.rs        Driver and the Program, Project and Reading implementations
 │   │   ├── launch.rs     configuration and cleanup for one run
 │   │   └── session.rs    overrides of Session methods, if needed
 │   └── tests/cases/<cli> recorded screens and terminal output

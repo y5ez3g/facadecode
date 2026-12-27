@@ -6,17 +6,14 @@ mod session;
 use std::path::{Path, PathBuf};
 
 use facade_base::system::{env_var, home_folder_in};
-use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::Reading;
 use serde::Deserialize;
 
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("qoder", include_str!("qoder.json"));
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 

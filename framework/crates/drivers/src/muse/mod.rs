@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use facade_base::system::env_var;
 use facade_kernel::rules::arguments::path_argument;
-use facade_kernel::rules::catalog::{Env, Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::config::config_home;
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::{
@@ -22,7 +22,7 @@ use serde::Deserialize;
 /// What Muse Code draws around its input frame, by which its screen is read.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// A line shown while the CLI works.
     working: NonEmpty<Pattern>,
     /// What starts the input line.
@@ -55,9 +55,6 @@ struct Driver {
     /// The question whether to trust the workspace.
     trust: Pattern,
 }
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("muse", include_str!("muse.json"));
 
 /// The name the run's server takes where the person's `facade` server belongs to another
 /// installation, with a number after it where that name is taken too.

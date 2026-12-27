@@ -11,17 +11,14 @@ use std::path::{Path, PathBuf};
 
 use facade_base::system::{env_var, home_folder_in};
 use facade_kernel::rules::arguments::ArgsGrammar;
-use facade_kernel::rules::catalog::{Program, Registration};
+use facade_kernel::rules::catalog::Program;
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::Reading;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("copilot", include_str!("copilot.json"));
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 

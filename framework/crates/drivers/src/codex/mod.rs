@@ -3,7 +3,7 @@
 mod launch;
 mod session;
 
-use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Profile, Program};
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::{
     BaseState, CapturePattern, Frame, FrameReading, Page, Pattern, Reading, ScreenState,
@@ -14,7 +14,7 @@ use serde::Deserialize;
 /// What shows that a turn has finished while its commands still run in the background.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// What starts the input line.
     prompt: String,
     /// The line that names the model and the folder.
@@ -54,9 +54,6 @@ impl TryFrom<String> for Footer {
         Ok(Footer(text))
     }
 }
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("codex", include_str!("codex.json"));
 
 impl Program for Driver {}
 

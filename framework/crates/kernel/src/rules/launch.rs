@@ -286,7 +286,9 @@ pub trait Launch {
     ///
     /// Where the driver cannot add the session report, as with settings it cannot read, it leaves
     /// [`LaunchPlan::captures`] false and the person's words as they are.
-    fn prepare(&self, run: &Run, plan: &mut LaunchPlan) -> Result<(), ErrorBody>;
+    fn prepare(&self, _run: &Run, _plan: &mut LaunchPlan) -> Result<(), ErrorBody> {
+        Ok(())
+    }
 
     /// Checks the resolved command on Windows, before anything of the launch is written.
     /// `scoped_effort` is the plan's ([`LaunchPlan::scoped_effort`]).
@@ -1134,7 +1136,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::rules::catalog::tests::{Plain, profile_json};
+    use crate::rules::catalog::tests::profile_json;
     use crate::rules::catalog::{Program, Registration};
     use crate::rules::project::Project;
     use crate::rules::reading::Reading;
@@ -1255,6 +1257,25 @@ mod tests {
         let had_tools = !installed || plan.tools.given();
         assert_eq!(asked.get(), relay.is_some() && had_tools);
         plan
+    }
+
+    /// The catalog lists a CLI defined by a rule file alone and rejects an `own` section. The
+    /// launch plan adds no tools or files and does not capture the session.
+    #[test]
+    fn a_cli_can_be_its_rule_file_alone() {
+        let catalog = |more: Value| {
+            let json = profile_json("plain", &more).to_string().leak();
+            Catalog::new(vec![Registration::rule_only("plain", json)].leak())
+        };
+        let plain = catalog(json!({ "launch": { "args": ["--quiet"] } }));
+        assert_eq!(plain.shipping().collect::<Vec<_>>(), ["plain"]);
+        let launch = composed(plain.get("plain").unwrap().unwrap(), None, true, true);
+        assert_eq!(launch.command, ["plain", "--quiet", "--mine"]);
+        assert_eq!(launch.tools, GivenTools::NotInjected);
+        assert!(launch.files.is_empty() && !launch.captures);
+        let refused = catalog(json!({ "own": { "mark": "m" } }));
+        let problem = &refused.broken()[0].problem;
+        assert!(problem.contains("unknown field `mark`"), "{problem}");
     }
 
     /// A folder with dots, as every `.worktrees` folder has, both quotes, a backslash, a space and
@@ -1379,7 +1400,7 @@ mod tests {
             "capture": "launch", "new": ["-s", "${session_id}"], "resume": ["-r", "${session_id}"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
-        let plain = Registration::new::<Plain>("sample", json);
+        let plain = Registration::rule_only("sample", json);
         let catalog = Catalog::new(vec![plain].leak());
         let cli = catalog.get("sample").unwrap().unwrap();
         for file in [None, Some(Path::new("/nowhere/run/session"))] {
@@ -1408,7 +1429,7 @@ mod tests {
             "subcommands": ["fork"],
         } });
         let json = profile_json("sample", &more).to_string().leak();
-        let plain = Registration::new::<Plain>("sample", json);
+        let plain = Registration::rule_only("sample", json);
         let catalog = Catalog::new(vec![plain].leak());
         let cli = catalog.get("sample").unwrap().unwrap();
         let started = |words: &[&str], resume| {
@@ -1445,7 +1466,7 @@ mod tests {
         let plain = profile_json("plain", &json!({ "catalog": { "order": 2 } }));
         let registrations = vec![
             failing("one", 1),
-            Registration::new::<Plain>("plain", plain.to_string().leak()),
+            Registration::rule_only("plain", plain.to_string().leak()),
             failing("two", 3),
         ];
         let catalog = Catalog::new(registrations.leak());

@@ -16,7 +16,7 @@ mod session;
 
 use std::path::Path;
 
-use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Profile, Program};
 use facade_kernel::rules::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::rules::project::{
     Project, ProjectEntries, ProjectEntry, RecoveredProject, shared,
@@ -28,10 +28,7 @@ use serde_json::json;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {}
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("grok", include_str!("grok.json"));
+pub(super) struct Driver {}
 
 impl Program for Driver {}
 

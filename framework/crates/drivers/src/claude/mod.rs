@@ -3,7 +3,7 @@
 mod launch;
 mod session;
 
-use facade_kernel::rules::catalog::{Profile, Program, Registration};
+use facade_kernel::rules::catalog::{Profile, Program};
 use facade_kernel::rules::project::Project;
 use facade_kernel::rules::reading::{Pattern, Reading};
 use facade_screen::ReportedState;
@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Driver {
+pub(super) struct Driver {
     /// The words of a `working` report sent while only background work runs.
     report_background: Pattern,
     /// The transcript record that holds the title the person gave a session. If the driver finds no
@@ -29,9 +29,6 @@ struct Record {
     /// The field that holds the record's text.
     field: String,
 }
-
-pub(super) const REGISTRATION: Registration =
-    Registration::new::<Driver>("claude", include_str!("claude.json"));
 
 // Claude Code is started as its program is found.
 impl Program for Driver {}

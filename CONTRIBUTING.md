@@ -78,28 +78,29 @@ finds the folder and registers the CLI, and the tests find its recordings, so th
    Use `"capture": "none"` if the CLI supplies no session. Put any values that only the driver's Rust code reads in
    the optional final section, `own`. Define its fields in the `Driver` struct, as
    [Codex](framework/crates/drivers/src/codex/mod.rs) does. Omit `own` if there are no such fields.
-2. Add the driver's Rust files alongside `<cli>.json`. Use the test CLI's
-   [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
+2. Add Rust files alongside `<cli>.json` for behavior the rule file cannot describe. Every CLI that ships currently
+   needs Rust code. Without it, the CLI gets no Facade Framework tools and no hook reports its session. Use the test
+   CLI's [`mod.rs`](framework/crates/drivers/src/fake/mod.rs) and
    [`launch.rs`](framework/crates/drivers/src/fake/launch.rs) as templates.
-   - Start `mod.rs` with `//! <display_name>.`, using the value of `catalog.display_name`. Define `REGISTRATION` and a
-     private `struct Driver`. Put `#[derive(Deserialize)]` and `#[serde(deny_unknown_fields)]` immediately above the
-     struct, in that order. Declare each additional Rust file as a private module, for example `mod launch;`.
+   - Start `mod.rs` with `//! <display_name>.`, using the value of `catalog.display_name`. Define
+     `pub(super) struct Driver` so the build script can register the type. Put `#[derive(Deserialize)]` and
+     `#[serde(deny_unknown_fields)]` immediately above the struct, in that order. Declare each additional Rust file as a
+     private module, for example `mod launch;`.
    - In `mod.rs`, implement `Program`, `Project` and `Reading` for `Driver`. Use an empty `impl` for any of these
      traits whose defaults meet the CLI's needs.
      - `Program` identifies the native command behind a launcher script and checks the CLI's version.
      - `Project` identifies shared entries during recovery, supplies replies to project Guests and cleans up shared
        files installed by earlier versions.
      - `Reading` interprets the CLI's screen and status reports when the rules in `reading` are insufficient.
-   - In `launch.rs`, implement `Launch` for `Driver`. Each `Driver` must implement `Launch::prepare`. Use it to
-     configure tools, merge settings and set up session reporting as needed. If the CLI needs no additional setup,
-     `prepare` can return `Ok(())` without changing the launch plan.
+   - In `launch.rs`, implement `Launch` for `Driver`. Implement `Launch::prepare` as needed to configure tools, merge
+     settings and set up session reporting. The default implementation leaves the launch plan unchanged.
    - In `session.rs`, implement `Session` for `Driver` if the CLI needs its own handling of session IDs, saved sessions
      or hook events. Otherwise, omit that file and write `impl Session for Driver {}` in `mod.rs`.
    - Keep code shared by `launch.rs` and `session.rs` in `mod.rs`. Neither module may depend on the other.
    - Keep all Rust files directly in the CLI's folder. Start each file with a
      `//!` comment describing its purpose. Keep tests for the CLI's native formats in the files they test.
 
-   All other methods in the five traits have default implementations. By default, the screen reader uses the
+   Every method in the five traits has a default implementation. By default, the screen reader uses the
    rules in `reading`. See the [driver operations](docs/framework/islands/drivers.md#a-clis-driver).
 3. Describe each dialog the CLI shows in `reading.dialogs` of `<cli>.json`. Add a case-insensitive Rust regular
    expression. Match a whole row. Use `controls` for key hints, including instructions that wrap across adjacent rows.
