@@ -430,14 +430,15 @@ impl KeeperClient {
         });
     }
 
+    /// Connects to the keeper of the Facade home `home`, which must be the process `expected`.
     pub async fn connect(
-        framework: &Path,
+        home: &Path,
         expected: &ProcessIdentity,
         events: mpsc::UnboundedSender<RunEvent>,
         wakeup: watch::Sender<u64>,
         startup: Option<&facade_base::startup::DaemonProgress>,
     ) -> Result<Arc<Self>, ConnectError> {
-        let address = facade_base::paths::keeper_socket()
+        let address = facade_base::paths::keeper_socket_for(home)
             .map_err(|error| ConnectError::Unreachable(format!("{error:#}")))?;
         let socket = match startup {
             Some(startup) => {
@@ -448,7 +449,8 @@ impl KeeperClient {
         .map_err(|error| {
             ConnectError::Unreachable(format!("Could not connect to the keeper: {error}"))
         })?;
-        let identity = service::authenticate_server(&socket, framework, Service::Keeper)
+        let framework = home.join("framework");
+        let identity = service::authenticate_server(&socket, &framework, Service::Keeper)
             .map_err(ConnectError::NotTheKeeper)?;
         let pid = identity.pid;
         if expected != &identity {
@@ -663,24 +665,55 @@ impl super::KeeperLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use facade_base::sockets::{DaemonListener, ServerSocket};
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    /// The keeper's end of a connection, once it has refused the daemon's hello.
+    async fn refuse_hello(server: ServerSocket) -> BufReader<ServerSocket> {
+        let mut server = BufReader::new(server);
+        let mut line = Vec::new();
+        server.read_until(b'\n', &mut line).await.unwrap();
+        server
+            .get_mut()
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\
+                  \"fixture refusal\",\"data\":{\"reason\":\"refused\"}}}\n",
+            )
+            .await
+            .unwrap();
+        server
+    }
+
+    /// The keeper is the one of the given home, by its socket and its lock, whatever this
+    /// process's own home is.
+    #[tokio::test]
+    async fn a_connection_reaches_the_keeper_of_the_given_home() {
+        let home = facade_base::test_support::TestFolder::new("keeper-given-home");
+        assert_ne!(facade_base::paths::facade_home().unwrap(), *home);
+        let framework = home.join("framework");
+        std::fs::create_dir(&framework).unwrap();
+        let locked = service::lock_home(&framework, Service::Keeper).unwrap();
+        assert!(matches!(locked, service::Locked::Held));
+        let socket = facade_base::paths::keeper_socket_for(&home).unwrap();
+        let mut listener = DaemonListener::bind(&socket).unwrap();
+        let keeper =
+            tokio::spawn(async move { refuse_hello(listener.accept().await.unwrap()).await });
+        let identity = facade_base::unix_process::own_identity().unwrap();
+        let (events, _) = mpsc::unbounded_channel();
+        let wakeup = watch::channel(0).0;
+        let refused = KeeperClient::connect(&home, &identity, events, wakeup, None).await;
+        keeper.abort();
+        let _ = std::fs::remove_file(&socket);
+        let why = refused.err().expect("the keeper refuses").to_string();
+        assert!(why.contains("fixture refusal"), "{why}");
+    }
 
     #[tokio::test]
     async fn a_failed_hello_closes_both_socket_threads() {
         let (client, server) = facade_base::sockets::pair().unwrap();
         let identity = facade_base::unix_process::own_identity().unwrap();
         let peer_task = tokio::spawn(async move {
-            let mut server = BufReader::new(server);
-            let mut line = Vec::new();
-            server.read_until(b'\n', &mut line).await.unwrap();
-            server
-                .get_mut()
-                .write_all(
-                    b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\
-                      \"fixture refusal\",\"data\":{\"reason\":\"refused\"}}}\n",
-                )
-                .await
-                .unwrap();
+            let mut server = refuse_hello(server).await;
             let mut byte = [0];
             tokio::time::timeout(Duration::from_secs(2), server.read(&mut byte)).await
         });

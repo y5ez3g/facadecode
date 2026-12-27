@@ -1,15 +1,23 @@
-//! Gives the kernel's environment algorithms the CLIs' rules, this daemon's own environment and
-//! the files of earlier runs.
+//! Gives the kernel's environment algorithms the CLIs' rules, the daemon's own environment and the
+//! files of earlier runs.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use facade_base::system::env_var;
 use facade_kernel::catalog::Cli;
 use facade_kernel::environment::{
     self, RunVariables, WIRING_INPUT, remove_run_environment, take_back_entry,
 };
 
 use crate::catalog::catalog;
+
+/// This process's environment, less each variable whose name or value is not UTF-8.
+pub(super) fn own() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
 
 /// Drops an enclosing agent's identity and launch settings before starting another process.
 pub(super) fn clean_inherited(inherited: &mut BTreeMap<String, String>) {
@@ -27,47 +35,56 @@ pub(super) fn apply(
     environment::apply(env, added, run, contents, catalog())
 }
 
+/// The environment of run `id` in `cwd` for the Facade home `home`, from what its start `inherited`
+/// and the daemon's `own`.
 pub(super) fn build(
     inherited: BTreeMap<String, String>,
     cwd: &str,
     home: &Path,
     id: &str,
+    own: &BTreeMap<String, String>,
 ) -> (BTreeMap<String, String>, Vec<String>) {
-    let replace_logon = facade_base::programs::replace_logon_variables;
+    let replace_logon =
+        |env: &mut BTreeMap<_, _>| facade_base::programs::replace_logon_variables(env, own);
     environment::build(inherited, cwd, home, id, catalog(), replace_logon)
 }
 
-/// Restores inputs before the destination applies its entry and removes the source's wiring.
-/// What the source's entry set or removed takes this daemon's own value (START-57). A later
-/// change from the invoking shell, including unsetting a variable, takes precedence.
-pub fn restore_launch_environment(env: &mut BTreeMap<String, String>, source: Option<&Cli>) {
-    let runs = facade_base::paths::framework_dir()
-        .ok()
-        .map(|dir| dir.join("runs"));
-    restore_from(env, source, runs.as_deref());
-    take_back_entry(env, |name| std::env::var(name).ok());
+/// Restores inputs before the destination applies its entry and removes the source's wiring, with
+/// the folder of the home's `runs` and the daemon's `own` environment. What the source's entry set
+/// or removed takes the daemon's value (START-57). A later change from the invoking shell,
+/// including unsetting a variable, takes precedence.
+pub(super) fn restore_launch_environment(
+    env: &mut BTreeMap<String, String>,
+    source: Option<&Cli>,
+    runs: &Path,
+    own: &BTreeMap<String, String>,
+) {
+    restore_from(env, source, runs);
+    take_back_entry(env, |name| env_var(own, name).map(str::to_owned));
 }
 
 /// The environment a creator's CLI started with, `read` from its process, less the wiring and
 /// launch settings its rule added and what its entry's `env` set or removed, so one CLI's settings
 /// never reach another's (START-41, START-57). The caller read the running process by its
 /// keeper-verified identity.
-pub fn creator_environment(
+pub(super) fn creator_environment(
     read: Option<BTreeMap<String, String>>,
     cli: Option<&Cli>,
+    runs: &Path,
+    own: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, &'static str> {
     let Some(mut env) = read else {
         return Err("its CLI is not running");
     };
-    restore_launch_environment(&mut env, cli);
+    restore_launch_environment(&mut env, cli, runs, own);
     env.retain(|name, _| !name.eq_ignore_ascii_case("FACADE_AGENT"));
     Ok(env)
 }
 
-fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Cli>, runs: Option<&Path>) {
+fn restore_from(env: &mut BTreeMap<String, String>, source: Option<&Cli>, runs: &Path) {
     let warnings = environment::restore_from(
         env,
-        |run| read_wiring_input(runs?, run),
+        |run| read_wiring_input(runs, run),
         |env| {
             if let Some(cli) = source {
                 remove_run_environment(cli, env);
@@ -105,12 +122,13 @@ mod tests {
     #[test]
     fn net_57_a_run_has_the_daemon_s_ssh_variables_on_windows() {
         let inherited = BTreeMap::from([("SSH_TTY".to_owned(), "the command's".to_owned())]);
-        let (env, _) = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        let own = BTreeMap::from([("SSH_TTY".to_owned(), "the daemon's".to_owned())]);
+        let (env, _) = build(inherited, "/work", Path::new("/me/.facade"), "a3", &own);
         let expected = match SYSTEM {
-            System::Windows => std::env::var("SSH_TTY").ok(),
-            System::Unix => Some("the command's".to_owned()),
+            System::Windows => "the daemon's",
+            System::Unix => "the command's",
         };
-        assert_eq!(env.get("SSH_TTY"), expected.as_ref());
+        assert_eq!(env["SSH_TTY"], expected);
     }
 
     #[test]
@@ -137,7 +155,8 @@ mod tests {
         .into_iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-        let (env, notes) = build(inherited, "/work", Path::new("/Users/me/.facade"), "a3");
+        let home = Path::new("/Users/me/.facade");
+        let (env, notes) = build(inherited, "/work", home, "a3", &BTreeMap::new());
         for name in ["TERM", "COLORTERM", "PWD", "FACADE_HOME", "FACADE_AGENT"] {
             assert!(
                 notes
@@ -221,17 +240,17 @@ mod tests {
             assert_eq!(env[key], generated.to_string());
 
             let mut child = env.clone();
-            restore_from(&mut child, Some(rule), Some(&runs));
+            restore_from(&mut child, Some(rule), &runs);
             assert_eq!(child.get(key).map(String::as_str), original);
             assert!(!child.contains_key(LAUNCH_ENV));
 
             let replacement = r#"{ "permission": "ask" }"#;
             let mut edited = env.clone();
             edited.insert(key.into(), replacement.into());
-            restore_from(&mut edited, Some(rule), Some(&runs));
+            restore_from(&mut edited, Some(rule), &runs);
             assert_eq!(edited[key], replacement);
 
-            restore_from(&mut env, None, Some(&runs));
+            restore_from(&mut env, None, &runs);
             assert_eq!(env, child);
         }
         std::fs::remove_dir_all(runs).unwrap();
@@ -251,7 +270,7 @@ mod tests {
             })
             .to_string(),
         )]);
-        let child = creator_environment(Some(env), Some(rule)).unwrap();
+        let child = from_creator(Some(env), Some(rule)).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&child[key]).unwrap(),
             json!({"permission": {"read": "ask"}, "permissions": permissions})
@@ -278,13 +297,13 @@ mod tests {
         let outside = runs.join("other-runs");
         std::fs::create_dir(&outside).unwrap();
         let mut foreign = env.clone();
-        restore_from(&mut foreign, Some(rule), Some(&outside));
+        restore_from(&mut foreign, Some(rule), &outside);
         assert_eq!(
             foreign[key], original,
             "a run outside the runs keeps the person's value"
         );
 
-        restore_from(&mut env, Some(rule), Some(&runs));
+        restore_from(&mut env, Some(rule), &runs);
         assert_eq!(env[key], original);
         std::fs::remove_dir_all(runs).unwrap();
     }
@@ -309,10 +328,10 @@ mod tests {
         std::fs::create_dir_all(&runs).unwrap();
 
         let mut child = env.clone();
-        restore_from(&mut child, Some(rule), Some(&runs));
+        restore_from(&mut child, Some(rule), &runs);
         assert_eq!(child[key], original.to_string());
         assert!(!child.contains_key(LAUNCH_ENV));
-        restore_from(&mut env, None, Some(&runs));
+        restore_from(&mut env, None, &runs);
         assert_eq!(env[key], configured.to_string());
         std::fs::remove_dir_all(runs).unwrap();
     }
@@ -324,7 +343,8 @@ mod tests {
         let rule = crate::catalog::cli(Some("claude")).unwrap();
         let key = "DISABLE_AUTOUPDATER";
         let given = BTreeMap::from([(key.to_owned(), "0".to_owned())]);
-        let (mut run, _) = build(given.clone(), "/work", Path::new("/me/.facade"), "a3");
+        let (home, own) = (Path::new("/me/.facade"), BTreeMap::new());
+        let (mut run, _) = build(given.clone(), "/work", home, "a3", &own);
         assert!(environment::entry_changes(&mut run, &given, &[key.to_owned()]).is_some());
         let added = RunVariables {
             settings: BTreeMap::from([(key.to_owned(), "1".to_owned())]),
@@ -334,11 +354,19 @@ mod tests {
         assert_eq!(run[key], "1");
 
         let mut child = run.clone();
-        restore_from(&mut child, Some(rule), None);
+        restore_from(&mut child, Some(rule), Path::new("/nowhere"));
         assert_eq!(child[key], "0", "the rule's setting is undone first");
         take_back_entry(&mut child, |_| None);
         assert!(!child.contains_key(key));
         assert!(!child.contains_key(LAUNCH_ENV) && !child.contains_key(ENTRY_ENV));
+    }
+
+    /// [`creator_environment`] where no run saved its input and the daemon has no variables.
+    fn from_creator(
+        read: Option<BTreeMap<String, String>>,
+        cli: Option<&Cli>,
+    ) -> Result<BTreeMap<String, String>, &'static str> {
+        creator_environment(read, cli, Path::new("/nowhere"), &BTreeMap::new())
     }
 
     fn test_runs() -> PathBuf {
@@ -375,14 +403,14 @@ mod tests {
         .into_iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-        let env = creator_environment(Some(read.clone()), Some(fake)).unwrap();
+        let env = from_creator(Some(read.clone()), Some(fake)).unwrap();
         assert_eq!(
             env.keys().collect::<Vec<_>>(),
             ["MINE"],
             "the person's own stays and the rule's goes"
         );
         assert_eq!(
-            creator_environment(Some(read.clone()), None).unwrap(),
+            from_creator(Some(read.clone()), None).unwrap(),
             read.iter()
                 .filter(|(name, _)| name.as_str() != "FACADE_AGENT")
                 .map(|(key, value)| (key.clone(), value.clone()))
@@ -393,9 +421,9 @@ mod tests {
             .into_iter()
             .filter(|(name, _)| name != "FACADE_AGENT")
             .collect();
-        assert_eq!(creator_environment(Some(hidden), Some(fake)).unwrap(), env);
+        assert_eq!(from_creator(Some(hidden), Some(fake)).unwrap(), env);
         assert_eq!(
-            creator_environment(None, Some(fake)),
+            from_creator(None, Some(fake)),
             Err("its CLI is not running")
         );
     }
@@ -412,7 +440,7 @@ mod tests {
             ),
         ]);
         let copilot = crate::catalog::cli(Some("copilot")).unwrap();
-        let inherited = creator_environment(Some(read.clone()), Some(copilot)).unwrap();
+        let inherited = from_creator(Some(read.clone()), Some(copilot)).unwrap();
         assert_eq!(
             inherited["COPILOT_CUSTOM_INSTRUCTIONS_DIRS"],
             "/person,/project"

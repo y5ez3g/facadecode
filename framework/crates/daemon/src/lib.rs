@@ -558,7 +558,9 @@ async fn start_and_serve(
     let program = facade_base::programs::install_running()?;
     let held = Arc::new(Held::open(&program, &facade_base::build_id())?);
     startup.advance("connecting to the keeper")?;
-    let (runtime, keeper) = Runtime::connect(&framework, held, startup).await?;
+    // As written: the keeper's socket is named after the home's spelling.
+    let home = facade_base::paths::facade_home()?;
+    let (runtime, keeper) = Runtime::connect(&home, held, startup).await?;
     let (keeper_build, held_runs) = keeper
         .map(|keeper| (vec![keeper.build], keeper.agents))
         .unwrap_or_default();
@@ -582,9 +584,6 @@ async fn start_and_serve(
         .map(|record| record.agent_id.clone())
         .collect();
     let (network_events, network_events_rx) = mpsc::unbounded_channel();
-    let home = framework
-        .parent()
-        .expect("framework is inside the Facade home");
     let network = Network::new(
         wire::ConnectedMachine {
             machine_id: opened.machine_id.clone(),
@@ -594,7 +593,7 @@ async fn start_and_serve(
             ssh_cleans_processes: facade_base::system::ssh_cleans_processes(Duration::from_secs(1))
                 .await,
         },
-        Some(home.to_path_buf()),
+        Some(home),
         network_events,
     );
     let daemon = Arc::new(Daemon::new(

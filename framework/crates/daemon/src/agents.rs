@@ -644,7 +644,8 @@ pub(crate) mod tests {
     pub(crate) const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
     pub(crate) const FIVE_SECONDS: Duration = Duration::from_secs(5);
 
-    /// A daemon over an empty store that has recovered, with no keeper and no process started.
+    /// A daemon of the Facade home `folder` over an empty store that has recovered, with no keeper
+    /// and no process started.
     pub(crate) async fn daemon(folder: &Path) -> Arc<Daemon> {
         // The kernel finds an agent's CLI among those a test installs here.
         crate::catalog::catalog();
@@ -658,8 +659,10 @@ pub(crate) mod tests {
         let program = folder.join("facade-fixture");
         std::fs::write(&program, []).unwrap();
         let held = Arc::new(Held::open(&program, "fixture").unwrap());
+        let framework = folder.join("framework");
+        std::fs::create_dir_all(&framework).unwrap();
         let daemon = Arc::new(Daemon::new(
-            folder,
+            &framework,
             Store::in_memory(),
             MACHINE.into(),
             Network::new(machine, None, mpsc::unbounded_channel().0),

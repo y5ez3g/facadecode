@@ -38,6 +38,7 @@ use facade_base::service::{blocking_in_place, gate_for_test, mark_for_test};
 use facade_base::startup::DaemonProgress;
 use facade_base::terminal::PtyMaster;
 use facade_kernel::catalog::Cli;
+use facade_kernel::entries::Entry;
 use facade_kernel::history::SavedSession;
 use facade_kernel::launch::LaunchOrigin;
 use facade_kernel::session;
@@ -63,10 +64,7 @@ pub use agent::{
     ViewerSnapshot,
 };
 pub use events::{Event, Events, Receipt, RunEnd};
-pub use runs::{
-    RunCredential, RunIdentity, StartReservation, check_version, creator_environment,
-    restore_launch_environment,
-};
+pub use runs::{RunCredential, RunIdentity, StartReservation};
 
 /// How many agents come back at once: bounds the keeper's requests and the memory that replaying
 /// their screens takes.
@@ -174,12 +172,12 @@ pub struct Recorded {
 }
 
 impl Runtime {
-    /// The runtime of the Facade home whose framework folder is `framework`, with no keeper yet.
-    fn new(framework: &Path, programs: Arc<Held>) -> Runtime {
-        let (runs, reports) = Runs::new(framework, programs);
+    /// The runtime of the Facade home `home`, with no keeper yet.
+    fn new(home: &Path, programs: Arc<Held>) -> Runtime {
+        let (runs, reports) = Runs::new(home, programs);
         Runtime(Arc::new(Home {
             runs,
-            screens: Screens::new(framework.join("screens")),
+            screens: Screens::new(home.join("framework").join("screens")),
             ledger: OnceLock::new(),
             held: Mutex::default(),
             reports: Mutex::new(Some(reports)),
@@ -187,14 +185,18 @@ impl Runtime {
         }))
     }
 
-    /// Finds the keeper of the Facade home whose framework folder is `framework`, within
-    /// `startup`'s time. The runs it holds wait for [`Runtime::recover`].
+    /// Finds the keeper of the Facade home `home`, within `startup`'s time. The runs it holds wait
+    /// for [`Runtime::recover`].
+    ///
+    /// All that the runtime starts from then on belongs to `home`, whatever this process's
+    /// `FACADE_HOME` is, and a copy of this process's environment as it is now stands for the
+    /// daemon's own. `home` is taken as written, as the names of its sockets are.
     pub async fn connect(
-        framework: &Path,
+        home: &Path,
         programs: Arc<Held>,
         startup: &DaemonProgress,
     ) -> anyhow::Result<(Runtime, Option<Keeper>)> {
-        let runtime = Self::new(framework, programs);
+        let runtime = Self::new(home, programs);
         let keeper = match runtime.0.runs.find_keeper_at_startup(startup).await? {
             FoundKeeper::Absent => None,
             FoundKeeper::Connected { build, held } => {
@@ -281,6 +283,46 @@ impl Runtime {
                 }
             }
         });
+    }
+
+    /// Takes out of `env` what a run of the CLI `source`, or of any CLI, added for itself, before a
+    /// launch uses it. What that run's CLI entry set or removed gets the daemon's own value
+    /// (START-57). A later change from the invoking shell, including unsetting a variable, stays.
+    /// Blocking.
+    pub fn restore_launch_environment(
+        &self,
+        env: &mut BTreeMap<String, String>,
+        source: Option<&Cli>,
+    ) {
+        self.0.runs.restore_launch_environment(env, source);
+    }
+
+    /// The environment that a launch by an agent starts with: the one `read` from the process of
+    /// its `cli`, without what its own launch added (START-41, START-57), or why there is none.
+    /// Blocking.
+    pub fn creator_environment(
+        &self,
+        read: Option<BTreeMap<String, String>>,
+        cli: Option<&Cli>,
+    ) -> Result<BTreeMap<String, String>, &'static str> {
+        self.0.runs.creator_environment(read, cli)
+    }
+
+    /// Checks that `program`, which `entry` starts in `folder` with `env` and `args`, is a version
+    /// its rule supports, before any run is created. One that does not say within two seconds, or
+    /// `budget` where that is less, may start.
+    pub async fn check_version(
+        &self,
+        entry: &Entry,
+        program: &str,
+        folder: &str,
+        env: &BTreeMap<String, String>,
+        args: &[String],
+        budget: Option<Duration>,
+    ) -> Result<(), ErrorBody> {
+        let runs = &self.0.runs;
+        runs.check_version(entry, program, folder, env, args, budget)
+            .await
     }
 
     /// Counts a start from now until its run is started or it fails: the runtime is busy meanwhile.
@@ -443,9 +485,9 @@ impl Runtime {
 /// For tests without a keeper: runs on terminals of the test's own, and what the keeper would say.
 #[cfg(any(test, feature = "test-support"))]
 impl Runtime {
-    /// A runtime that is connected to no keeper.
-    pub fn unconnected(framework: &Path, programs: Arc<Held>) -> Runtime {
-        Self::new(framework, programs)
+    /// A runtime of the Facade home `home` that is connected to no keeper.
+    pub fn unconnected(home: &Path, programs: Arc<Held>) -> Runtime {
+        Self::new(home, programs)
     }
 
     /// Connects a keeper whose end the test holds.

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::api_v1::daemon::OutsideDesktop;
-use crate::platform::system::{SYSTEM, System};
+use crate::platform::system::{SYSTEM, System, env_var};
 
 /// Why this daemon runs outside a desktop session, read once as it starts (START-65): from the
 /// failure its launcher recorded in the startup attempt, else from the sessions Windows lists then.
@@ -38,14 +38,14 @@ pub fn outside_desktop(framework: &Path) -> Option<OutsideDesktop> {
 /// The variables that tell a CLI it runs in an SSH login.
 const LOGON_VARIABLES: [&str; 3] = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
 
-/// Gives a run this daemon's own SSH variables in place of those its starting command sent
-/// (NET-57). On Windows what a run can reach depends on the daemon's login: a daemon that the
-/// desktop start put in the desktop session opens the Credential Manager though the command came
-/// over SSH, and a CLI that sees these variables keeps its sign-ins elsewhere. Other systems keep
-/// the command's.
-pub fn replace_logon_variables(env: &mut BTreeMap<String, String>) {
+/// Gives a run the SSH variables of `own`, the daemon's environment, in place of those its starting
+/// command sent (NET-57). On Windows what a run can reach depends on the daemon's login: a daemon
+/// that the desktop start put in the desktop session opens the Credential Manager though the
+/// command came over SSH, and a CLI that sees these variables keeps its sign-ins elsewhere. Other
+/// systems keep the command's.
+pub fn replace_logon_variables(env: &mut BTreeMap<String, String>, own: &BTreeMap<String, String>) {
     if SYSTEM == System::Windows {
-        replaced(env, |name| std::env::var(name).ok());
+        replaced(env, |name| env_var(own, name).map(str::to_owned));
     }
 }
 

@@ -20,6 +20,7 @@ mod preparation;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use facade_base::api_v1::{
     ApiVersion, Size,
@@ -33,6 +34,8 @@ use facade_base::programs::Held;
 use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
+use facade_kernel::catalog::Cli;
+use facade_kernel::entries::Entry;
 use facade_kernel::project::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,7 +49,6 @@ use preparation::Preparation;
 pub(crate) use keeper_link::KeeperOnly;
 pub use keeper_link::StartReservation;
 pub(crate) use preparation::{FirstRead, Follower, RunFiles, SessionReport, note_automatic_trust};
-pub use preparation::{check_version, creator_environment, restore_launch_environment};
 
 /// Where a run's exit goes, and where the run reports, both made before it starts.
 #[derive(Clone)]
@@ -192,16 +194,13 @@ pub(crate) struct Runs {
 }
 
 impl Runs {
-    /// The runs of the Facade home whose framework folder is `framework`, and what the keeper
-    /// reports of them, for [`Runs::confirm_stop`] and [`Runs::record_exit`].
-    pub(crate) fn new(
-        framework: &Path,
-        held: Arc<Held>,
-    ) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
+    /// The runs of the Facade home `home`, and what the keeper reports of them, for
+    /// [`Runs::confirm_stop`] and [`Runs::record_exit`].
+    pub(crate) fn new(home: &Path, held: Arc<Held>) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
         let (events, reports) = mpsc::unbounded_channel();
         let runs = Runs {
-            link: KeeperLink::new(framework.to_path_buf(), events),
-            preparation: Preparation::new(framework.join("runs"), held),
+            link: KeeperLink::new(home.to_path_buf(), events),
+            preparation: Preparation::new(home.to_path_buf(), held),
         };
         (runs, reports)
     }
@@ -243,6 +242,41 @@ impl Runs {
     /// busy meanwhile.
     pub fn reserve_start(&self) -> StartReservation {
         self.link.reserve_start()
+    }
+
+    /// Takes out of `env` what a run of `source`, or of any CLI, added for itself (START-57).
+    /// Blocking.
+    pub fn restore_launch_environment(
+        &self,
+        env: &mut BTreeMap<String, String>,
+        source: Option<&Cli>,
+    ) {
+        self.preparation.restore_launch_environment(env, source);
+    }
+
+    /// The environment that a launch by an agent starts with (START-41, START-57). Blocking.
+    pub fn creator_environment(
+        &self,
+        read: Option<BTreeMap<String, String>>,
+        cli: Option<&Cli>,
+    ) -> Result<BTreeMap<String, String>, &'static str> {
+        self.preparation.creator_environment(read, cli)
+    }
+
+    /// Checks that `program`, which `entry` starts, is a version its rule supports.
+    pub async fn check_version(
+        &self,
+        entry: &Entry,
+        program: &str,
+        folder: &str,
+        env: &BTreeMap<String, String>,
+        args: &[String],
+        budget: Option<Duration>,
+    ) -> Result<(), ErrorBody> {
+        let preparation = &self.preparation;
+        preparation
+            .check_version(entry, program, folder, env, args, budget)
+            .await
     }
 
     /// Composes a run's command line and environment, with its private relay.
@@ -558,7 +592,7 @@ mod tests {
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();
         let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-        let (runs, _reports) = Runs::new(&home.join("framework"), held);
+        let (runs, _reports) = Runs::new(&home, held);
         let result = runs
             .verify_credential("unknown-test-credential")
             .await

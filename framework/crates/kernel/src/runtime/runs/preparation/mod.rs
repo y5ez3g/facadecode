@@ -16,7 +16,7 @@ use facade_base::model::error::ErrorBody;
 use facade_base::programs::{Held, display_command};
 use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
-use facade_base::system::env_var;
+use facade_base::system::{env_var, set_env_var};
 use facade_kernel::catalog::Cli;
 use facade_kernel::entries::Entry;
 use facade_kernel::launch::{self, GivenTools, Run, redacted};
@@ -29,13 +29,16 @@ use crate::catalog;
 use crate::runtime::Launch;
 use environment::clean_inherited;
 
-pub use environment::{creator_environment, restore_launch_environment};
 pub(crate) use folder::RunFiles;
 pub use folder::note_automatic_trust;
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
 /// Owns preparation's folders and the uses of project files. Its locks are leaves.
 pub(crate) struct Preparation {
+    /// The Facade home every run belongs to, as written.
+    home: PathBuf,
+    /// The daemon's own environment, copied as this was created.
+    own: BTreeMap<String, String>,
     folders: PathBuf,
     held: Arc<Held>,
     placed: placed::Placed,
@@ -43,15 +46,55 @@ pub(crate) struct Preparation {
 }
 
 impl Preparation {
-    /// Creates preparation for `folders`, with held programs.
-    pub(crate) fn new(folders: PathBuf, held: Arc<Held>) -> Preparation {
+    /// Creates preparation for the runs of the Facade home `home`, with held programs, and copies
+    /// this process's environment.
+    pub(crate) fn new(home: PathBuf, held: Arc<Held>) -> Preparation {
+        let framework = home.join("framework");
         Self {
             // Facade Framework 0.0.1 wrote its records in a folder of this name.
-            placed: placed::Placed::new(folders.with_file_name("plugin-claims")),
-            entries: entry::Entries::new(folders.with_file_name("project-entries")),
-            folders,
+            placed: placed::Placed::new(framework.join("plugin-claims")),
+            entries: entry::Entries::new(framework.join("project-entries")),
+            folders: framework.join("runs"),
+            own: environment::own(),
+            home,
             held,
         }
+    }
+
+    /// The environment that a launch from inside a run, or from a shell there, starts with (START-57).
+    /// Blocking.
+    pub(crate) fn restore_launch_environment(
+        &self,
+        env: &mut BTreeMap<String, String>,
+        source: Option<&Cli>,
+    ) {
+        environment::restore_launch_environment(env, source, &self.folders, &self.own);
+    }
+
+    /// The environment that a launch by an agent starts with, `read` from the process of its `cli`
+    /// (START-41, START-57). Blocking.
+    pub(crate) fn creator_environment(
+        &self,
+        read: Option<BTreeMap<String, String>>,
+        cli: Option<&Cli>,
+    ) -> Result<BTreeMap<String, String>, &'static str> {
+        environment::creator_environment(read, cli, &self.folders, &self.own)
+    }
+
+    /// Checks `program`'s version as [`check_version`] does, its process in this Facade home.
+    pub(crate) async fn check_version(
+        &self,
+        entry: &Entry,
+        program: &str,
+        folder: &str,
+        env: &BTreeMap<String, String>,
+        args: &[String],
+        budget: Option<Duration>,
+    ) -> Result<(), ErrorBody> {
+        let mut env = env.clone();
+        let home = self.home.to_string_lossy().into_owned();
+        set_env_var(&mut env, "FACADE_HOME", home);
+        check_version(entry, program, folder, &env, args, budget).await
     }
 
     /// Composes tools, command line and environment and writes a start's private files. Failure
@@ -74,9 +117,10 @@ impl Preparation {
         kind: RunKind,
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
-        let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
+        let home = &self.home;
+        let inherited = request.inherited.clone();
         let (mut env, built) =
-            environment::build(request.inherited.clone(), request.cwd, &home, request.id);
+            environment::build(inherited, request.cwd, home, request.id, &self.own);
         let mut notes = request.notes.clone();
         notes.extend(built);
         notes.extend(facade_kernel::environment::entry_changes(
@@ -237,14 +281,7 @@ impl Preparation {
             return;
         };
         let run = folder::find(&self.folders, id);
-        let home = match facade_base::paths::facade_home() {
-            Ok(home) => home,
-            Err(error) => {
-                facade_base::log::write("daemon", "warn", &format!("#{id}: {error:#}"));
-                return;
-            }
-        };
-        let recovered = self.recovered(cli, run.as_deref(), &home);
+        let recovered = self.recovered(cli, run.as_deref());
         if recovered.uses_legacy_project {
             self.placed.used(id, cli, cwd);
         }
@@ -256,13 +293,13 @@ impl Preparation {
 
     /// Returns the project entries a recovered run of `cli` uses and whether it relies on files an
     /// earlier version placed in the project. `run` is the run folder, or `None` if none is
-    /// available. The entries name `home`, the Facade home.
-    fn recovered(&self, cli: &Cli, run: Option<&Path>, home: &Path) -> RecoveredProject {
+    /// available. The entries name the preparation's Facade home.
+    fn recovered(&self, cli: &Cli, run: Option<&Path>) -> RecoveredProject {
         let program = self.held.facade_mcp();
         let facade = self.held.facade_launcher();
         let host = HookHost {
             facade: &facade.to_string_lossy(),
-            home: Some(&home.to_string_lossy()),
+            home: Some(&self.home.to_string_lossy()),
         };
         project::recover(cli, run, &program.to_string_lossy(), host)
     }
@@ -343,16 +380,8 @@ impl Preparation {
     pub(crate) fn release_unused_project_files(&self) {
         let catalog = catalog::catalog();
         self.placed.unused(catalog);
-        let home = match facade_base::paths::facade_home() {
-            Ok(home) => home,
-            Err(error) => {
-                facade_base::log::write("daemon", "warn", &format!("{error:#}"));
-                return;
-            }
-        };
         self.entries.unused(|| {
-            let shared =
-                (catalog.clis().iter()).map(|cli| self.recovered(cli, None, &home).entries);
+            let shared = (catalog.clis().iter()).map(|cli| self.recovered(cli, None).entries);
             shared
                 .flat_map(|ProjectEntries { tools, session }| tools.into_iter().chain(session))
                 .collect()
@@ -471,7 +500,7 @@ async fn started_directly(
 /// Checks that `program`, which `entry` starts in `folder` with `env` and `args`, is a version its
 /// rule supports, before any run is created. One that does not say within two seconds, or `budget`
 /// where that is less, may start.
-pub async fn check_version(
+async fn check_version(
     entry: &Entry,
     program: &str,
     folder: &str,
@@ -523,6 +552,134 @@ mod tests {
         catalog::cli(Some(cli)).unwrap()
     }
 
+    /// Preparation for the Facade home `home`, whose programs are in place.
+    fn preparation(home: &Path) -> Preparation {
+        let bin = home.join("framework/bin");
+        let build = bin.join("test");
+        std::fs::create_dir_all(&build).unwrap();
+        for program in facade_base::programs::PROGRAMS {
+            std::fs::write(bin.join(program), "program").unwrap();
+            std::fs::write(build.join(program), "program").unwrap();
+        }
+        let facade = build.join(facade_base::programs::PROGRAMS[0]);
+        let held = Held::open(&facade, "test").unwrap();
+        Preparation::new(home.to_path_buf(), Arc::new(held))
+    }
+
+    /// START-57, START-67: a run belongs to the home its preparation was given, whatever this
+    /// process's own is. Its `FACADE_HOME`, its tools and its hook name that home. A launch from
+    /// inside the run finds there what the run replaced, and gets the daemon's own values as they
+    /// were copied.
+    #[tokio::test]
+    async fn a_run_and_a_launch_from_inside_it_use_the_given_home() {
+        let home = facade_base::test_support::TestFolder::new("preparation-given-home");
+        assert_ne!(facade_base::paths::facade_home().unwrap(), *home);
+        let mut preparation = preparation(&home);
+        preparation.own = BTreeMap::from([("QA_PROFILE".into(), "the daemon's".into())]);
+        let key = "OPENCODE_CONFIG_CONTENT";
+        let theirs = r#"{ "mcp": { "facade": { "command": ["mine"] } } }"#;
+        let inherited = [(key, theirs), ("QA_PROFILE", "the entry's")];
+        let named = home.to_str().unwrap();
+        let opencode = known("opencode");
+        let request = Launch {
+            id: "a1",
+            built_in: Some(opencode),
+            words: &[],
+            program: None,
+            plain_program: "opencode",
+            inherited: inherited
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .into(),
+            entry_variables: vec!["QA_PROFILE".into()],
+            cwd: named,
+            origin: launch::LaunchOrigin::Person,
+            unattended: false,
+            yolo: false,
+            session: None,
+            notes: Vec::new(),
+            instructions: String::new(),
+            cols: 80,
+            rows: 24,
+            colors: None,
+            slot: Box::new(()),
+        };
+        let run = preparation.prepare(&request, RunKind::Start).await.unwrap();
+        assert_eq!(run.env["FACADE_HOME"], named);
+        let config: serde_json::Value = serde_json::from_str(&run.env[key]).unwrap();
+        let tools = &config["mcp"]["facade"]["environment"];
+        assert_eq!(tools["FACADE_HOME"], named);
+        let child = preparation
+            .creator_environment(Some(run.env), Some(opencode))
+            .unwrap();
+        assert_eq!(child[key], theirs);
+        assert_eq!(child["QA_PROFILE"], "the daemon's");
+
+        let request = Launch {
+            built_in: Some(known("claude")),
+            plain_program: "claude",
+            inherited: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), named.into())]),
+            entry_variables: Vec::new(),
+            ..request
+        };
+        let run = preparation.prepare(&request, RunKind::Start).await.unwrap();
+        let args = run.launch.args.iter();
+        let settings = args.skip_while(|arg| *arg != "--settings").nth(1);
+        let settings: serde_json::Value = serde_json::from_str(settings.unwrap()).unwrap();
+        let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0]["command"];
+        let hook = facade_kernel::session::shell_words(hook.as_str().unwrap()).unwrap();
+        assert_eq!(hook[hook.len() - 2..], ["--home", named]);
+    }
+
+    /// The process that tells a CLI's version runs in the given home, not in the one the launch
+    /// inherited.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_version_check_runs_in_the_given_home() {
+        let home = facade_base::test_support::TestFolder::new("version-given-home");
+        let preparation = preparation(&home);
+        let program = home.join("opencode");
+        let script = "#!/bin/sh\nprintf %s \"$FACADE_HOME\" > told\n";
+        // Another process writes it. A child that another test starts could keep a descriptor of
+        // this process open for writing, and then the program would not run.
+        let written = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf %s \"$0\" > \"$1\" && chmod 700 \"$1\"",
+                script,
+            ])
+            .arg(&program)
+            .status();
+        assert!(written.unwrap().success());
+        let settings = facade_base::settings::parse("{}", "facade.json").unwrap();
+        let entries = facade_kernel::entries::read(catalog::catalog(), &settings);
+        let entry = entries.iter().find(|entry| entry.name == "opencode");
+        let (program, folder) = (program.to_str().unwrap(), home.to_str().unwrap());
+        let inherited = [
+            ("PATH", "/usr/bin:/bin"),
+            ("FACADE_HOME", "/elsewhere/.facade"),
+        ];
+        let inherited = inherited.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let told = || std::fs::read_to_string(home.join("told")).unwrap_or_default();
+        // A busy machine may not have run it within the check's two seconds.
+        for _ in 0..5 {
+            let checked = preparation
+                .check_version(
+                    entry.unwrap(),
+                    program,
+                    folder,
+                    &inherited.clone().into(),
+                    &[],
+                    None,
+                )
+                .await;
+            assert!(checked.is_ok(), "{checked:?}");
+            if !told().is_empty() {
+                break;
+            }
+        }
+        assert_eq!(told(), folder);
+    }
+
     /// START-19, LIFE-48: the actual hook outcome says only what happened to session tracking.
     /// MCP remains held on conflict, I/O failure or a linked hook file or parent.
     #[test]
@@ -533,13 +690,8 @@ mod tests {
         let cases = ["success", "conflict", "io", "linked-file", "linked-parent"];
         for case in cases {
             let home = facade_base::test_support::TestFolder::new(&format!("hook-note-{case}"));
-            let source = home.join("source");
-            std::fs::create_dir_all(&source).unwrap();
-            std::fs::write(source.join("facade"), "facade").unwrap();
-            let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-            let runs = home.join("framework/runs");
-            let preparation = Preparation::new(runs.clone(), held);
-            let run = runs.join("a1/run");
+            let preparation = preparation(&home);
+            let run = home.join("framework/runs/a1/run");
             std::fs::create_dir_all(&run).unwrap();
             std::fs::write(run.join(folder::LAUNCH_NOTES), "[]").unwrap();
             let cwd = home.join("project");
@@ -618,13 +770,8 @@ mod tests {
     #[test]
     fn a_person_s_kiro_agent_file_is_refused_with_a_launch_note() {
         let home = facade_base::test_support::TestFolder::new("preparation-kiro-entry");
-        let source = home.join("source");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("facade"), "facade").unwrap();
-        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-        let runs = home.join("framework/runs");
-        let preparation = Preparation::new(runs.clone(), held);
-        let run = runs.join("a1/run");
+        let preparation = preparation(&home);
+        let run = home.join("framework/runs/a1/run");
         std::fs::create_dir_all(&run).unwrap();
         let cwd = home.join("project");
         let entry = entries("kiro-cli").tools.unwrap();
@@ -649,23 +796,13 @@ mod tests {
     /// Facade's entry from changed project files while preserving the person's settings.
     #[test]
     fn store_16_a_starting_daemon_takes_every_cli_s_entry_out_of_a_changed_file() {
-        use facade_base::programs::PROGRAMS;
         use facade_kernel::project::EntryFormat;
 
         let home = facade_base::test_support::TestFolder::new("preparation-unused-entries");
-        let bin = home.join("framework/bin");
-        std::fs::create_dir_all(bin.join("test")).unwrap();
-        for program in PROGRAMS {
-            std::fs::write(bin.join(program), "program").unwrap();
-            std::fs::write(bin.join("test").join(program), "program").unwrap();
-        }
-        let held = Arc::new(Held::open(&bin.join("test").join(PROGRAMS[0]), "test").unwrap());
-        let runs = home.join("framework/runs");
-        let before = Preparation::new(runs.clone(), held.clone());
-        let facade_home = facade_base::paths::facade_home().unwrap();
+        let before = preparation(&home);
         let mut merged = Vec::new();
         for cli in catalog::catalog().clis() {
-            let Some(entry) = before.recovered(cli, None, &facade_home).entries.tools else {
+            let Some(entry) = before.recovered(cli, None).entries.tools else {
                 continue;
             };
             let cwd = home.join(cli.name());
@@ -682,7 +819,7 @@ mod tests {
             merged.push((entry, file));
         }
         assert!(!merged.is_empty());
-        Preparation::new(runs, held).release_unused_project_files();
+        Preparation::new(home.to_path_buf(), before.held.clone()).release_unused_project_files();
         for (entry, file) in merged {
             let left = std::fs::read_to_string(&file).unwrap();
             assert!(!entry.is_in(left.as_bytes()), "{}: {left}", file.display());
@@ -716,15 +853,7 @@ mod tests {
             return;
         };
 
-        let bin = home.join("framework/bin");
-        std::fs::create_dir_all(bin.join("test")).unwrap();
-        for program in facade_base::programs::PROGRAMS {
-            std::fs::write(bin.join(program), "program").unwrap();
-            std::fs::write(bin.join("test").join(program), "program").unwrap();
-        }
-        let held = Arc::new(Held::open(&bin.join("test/facade.exe"), "test").unwrap());
-        let runs = home.join("framework/runs");
-        let preparation = Preparation::new(runs.clone(), held);
+        let preparation = preparation(&home);
         let project = home.join("project");
         std::fs::create_dir(&project).unwrap();
         let wrapper = project.join("muse.cmd");
@@ -764,7 +893,7 @@ mod tests {
         );
         assert!(!error.message.contains(CREDENTIAL));
         assert!(
-            folder::find(&runs, "a1").is_none(),
+            folder::find(&home.join("framework/runs"), "a1").is_none(),
             "no launch notes were written"
         );
     }
@@ -815,13 +944,8 @@ mod tests {
     #[test]
     fn a_linked_entry_file_gives_the_run_no_tools_and_a_launch_note() {
         let home = facade_base::test_support::TestFolder::new("preparation-linked-entry");
-        let source = home.join("source");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("facade"), "facade").unwrap();
-        let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-        let runs = home.join("framework").join("runs");
-        let preparation = Preparation::new(runs.clone(), held);
-        let run = runs.join("a1").join("run");
+        let preparation = preparation(&home);
+        let run = home.join("framework/runs/a1/run");
         std::fs::create_dir_all(&run).unwrap();
         let cwd = home.join("project");
         let entry = entries("devin").tools.unwrap();

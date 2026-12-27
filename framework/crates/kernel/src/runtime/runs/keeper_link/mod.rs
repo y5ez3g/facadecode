@@ -72,6 +72,8 @@ struct Connection {
 
 /// Keeper link and all terminals retained for reconnection. Created once per daemon.
 pub(crate) struct KeeperLink {
+    home: PathBuf,
+    /// `framework/` in the home.
     framework: PathBuf,
     events: mpsc::UnboundedSender<RunEvent>,
     connection: Mutex<Connection>,
@@ -115,13 +117,12 @@ impl Drop for StartReservation {
 }
 
 impl KeeperLink {
-    /// Creates terminal ownership and the connection's leaf lock; starts no task yet.
-    pub(crate) fn new(
-        framework: PathBuf,
-        events: mpsc::UnboundedSender<RunEvent>,
-    ) -> Arc<KeeperLink> {
+    /// Creates terminal ownership and the connection's leaf lock for the Facade home `home`; starts
+    /// no task yet.
+    pub(crate) fn new(home: PathBuf, events: mpsc::UnboundedSender<RunEvent>) -> Arc<KeeperLink> {
         Arc::new_cyclic(|owner| Self {
-            framework,
+            framework: home.join("framework"),
+            home,
             events,
             owner: owner.clone(),
             runs: RunRegistry::default(),
@@ -696,7 +697,7 @@ impl KeeperLink {
         startup: Option<&facade_base::startup::DaemonProgress>,
     ) -> Result<Arc<KeeperClient>, ConnectError> {
         KeeperClient::connect(
-            &self.framework,
+            &self.home,
             holder,
             self.events.clone(),
             self.changes.clone(),
@@ -893,9 +894,10 @@ impl KeeperLink {
                 ),
             );
         }
-        let candidate = tokio::task::spawn_blocking(|| {
-            let program = facade_base::programs::keeper_program()?;
-            service::launch(Service::Keeper, &program, &[])
+        let home = self.home.clone();
+        let candidate = tokio::task::spawn_blocking(move || {
+            let program = facade_base::programs::keeper_program(&home)?;
+            service::launch(Service::Keeper, &home, &program, &[])
         })
         .await?
         .context("could not start a keeper")?;

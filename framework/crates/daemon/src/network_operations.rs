@@ -970,8 +970,11 @@ pub(crate) mod tests {
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, []).unwrap();
         let held = Arc::new(Held::open(&program, "test-build").unwrap());
+        let framework = folder.join("framework");
+        std::fs::create_dir_all(&framework).unwrap();
         let runtime = Runtime::unconnected(folder, held);
-        let daemon = Arc::new(Daemon::new(folder, store, HOLDER.into(), network, runtime));
+        let daemon = Daemon::new(&framework, store, HOLDER.into(), network, runtime);
+        let daemon = Arc::new(daemon);
         for number in 1..=count {
             let id = format!("a{number}");
             let name = format!("Worker {number}");

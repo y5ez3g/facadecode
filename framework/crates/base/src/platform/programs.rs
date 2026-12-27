@@ -511,10 +511,11 @@ fn launch_selected(
     attempt: &crate::startup::Attempt,
     lease: Option<&File>,
 ) -> anyhow::Result<(PathBuf, crate::service::Candidate)> {
+    let home = crate::paths::facade_home()?;
     let launch = |build: &str| {
         let start = |image: &Path| {
             attempt.image(service, build, image)?;
-            crate::service::launch_with_startup(service, image, &[], Some(attempt), lease)
+            crate::service::launch_with_startup(service, &home, image, &[], Some(attempt), lease)
                 .with_context(|| {
                     format!(
                         "Could not start {} from {}",
@@ -553,19 +554,19 @@ fn launch_selected(
     })
 }
 
-/// The program a keeper that the daemon starts runs from: on macOS the home's one fixed file, given
-/// the selected build's `facade` first, as macOS remembers folder access by the path of the
-/// keeper's program (START-66); elsewhere the `facade` launcher.
-pub fn keeper_program() -> anyhow::Result<PathBuf> {
+/// The program a keeper that the daemon of the Facade home `home` starts runs from: on macOS the
+/// home's one fixed file, given the selected build's `facade` first, as macOS remembers folder
+/// access by the path of the keeper's program (START-66); elsewhere the home's `facade` launcher.
+pub fn keeper_program(home: &Path) -> anyhow::Result<PathBuf> {
+    let bin = Bin::of(home);
     #[cfg(target_os = "macos")]
     {
-        let bin = Bin::here()?;
         let build = bin.current().context(NO_PUBLISHED_VERSION)?;
         let image = bin.build(&build)?.join(PROGRAMS[0]);
         bin.keeper_image(&image)
     }
     #[cfg(not(target_os = "macos"))]
-    launcher("facade")
+    Ok(bin.0.join(PROGRAMS[0]))
 }
 
 /// Checks and installs a candidate before asking the running relay connections to close.
@@ -678,8 +679,14 @@ pub fn run_in_selected_home() -> anyhow::Result<Option<i32>> {
 struct Bin(PathBuf);
 
 impl Bin {
+    /// The programs' folder of the home that this process's `FACADE_HOME` names.
     fn here() -> anyhow::Result<Bin> {
-        Ok(Bin(crate::paths::framework_dir()?.join("bin")))
+        Ok(Bin::of(&crate::paths::facade_home()?))
+    }
+
+    /// The programs' folder of the Facade home `home`.
+    fn of(home: &Path) -> Bin {
+        Bin(home.join("framework").join("bin"))
     }
 
     fn lock(&self) -> anyhow::Result<File> {
@@ -1283,6 +1290,19 @@ mod tests {
         age(&bin.0);
         bin.remove_builds_but(&["0.2.1"], &[]).unwrap();
         assert_eq!(names(&bin.0), [".keeper", "0.2.1"]);
+    }
+
+    /// The keeper's program is the one of the home it is asked for, whatever this process's own is.
+    #[test]
+    fn the_keeper_s_program_is_of_the_home_it_is_started_for() {
+        let home = TestFolder::new("programs-keeper-home");
+        assert_ne!(crate::paths::facade_home().unwrap(), *home);
+        let bin = Bin::of(&home);
+        bin.install(&sources(&home, "its facade"), "0.2.0").unwrap();
+        bin.point_at("0.2.0", &[]).unwrap();
+        let keeper = keeper_program(&home).unwrap();
+        assert!(keeper.starts_with(&bin.0), "{}", keeper.display());
+        assert_eq!(std::fs::read_to_string(&keeper).unwrap(), "its facade");
     }
 
     /// START-66: a copy failure names both files and keeps the system's reason without a prefix.

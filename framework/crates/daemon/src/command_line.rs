@@ -21,6 +21,7 @@ use facade_base::settings::Settings;
 use facade_kernel::arguments;
 use facade_kernel::catalog::Cli;
 use facade_kernel::entries::{self, ChoiceWording, Entry, LaunchOptions};
+use facade_kernel::runtime::Runtime;
 use facade_kernel::session;
 
 use crate::catalog::catalog;
@@ -184,6 +185,7 @@ impl Configured {
     /// Checks the explicit launch's supported version before any run is created.
     pub(crate) async fn check_launch_version(
         &self,
+        runtime: &Runtime,
         folder: &str,
         budget: Option<Duration>,
     ) -> Result<(), ErrorBody> {
@@ -191,7 +193,8 @@ impl Configured {
             return Ok(());
         };
         let args = &self.options.args;
-        facade_kernel::runtime::check_version(&self.entry, program, folder, &self.env, args, budget)
+        runtime
+            .check_version(&self.entry, program, folder, &self.env, args, budget)
             .await
     }
 }
@@ -308,12 +311,13 @@ impl Daemon {
     ) -> Result<CliListResult, ErrorBody> {
         #[cfg(unix)]
         if environment.is_empty() {
+            let runtime = self.runtime.clone();
             let login = self
                 .login_inventory
-                .context(async {
+                .context(async move {
                     let (mut environment, home) = read_login_environment().await?;
                     blocking_in_place(|| {
-                        facade_kernel::runtime::restore_launch_environment(&mut environment, None);
+                        runtime.restore_launch_environment(&mut environment, None);
                     });
                     Ok(login_inventory::LoginContext { environment, home })
                 })
@@ -344,7 +348,8 @@ impl Daemon {
             }
         };
         blocking_in_place(|| {
-            facade_kernel::runtime::restore_launch_environment(&mut environment, None)
+            self.runtime
+                .restore_launch_environment(&mut environment, None)
         });
         Ok((environment, folder))
     }

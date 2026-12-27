@@ -41,7 +41,7 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 
 | Type | What the daemon does with it |
 | --- | --- |
-| `Runtime` | All that runs in one Facade home. Finds the keeper (`connect`), brings agents back (`recover`), follows the keeper (`serve`), starts a run (`reserve`, `start`), learns whose run a relay's credential is of (`verify`), hands over to a newer build (`hold_pastes`, `quiet`) and ends (`close`) |
+| `Runtime` | All that runs in one Facade home. Finds the keeper (`connect`), brings agents back (`recover`), follows the keeper (`serve`), readies a launch (`restore_launch_environment`, `creator_environment`, `check_version`), starts a run (`reserve`, `start`), learns whose run a relay's credential is of (`verify`), hands over to a newer build (`hold_pastes`, `quiet`) and ends (`close`) |
 | `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save. `install` then gives the `Agent` and its `Events`. A `Started` that is dropped is undone: the keeper stops the run |
 | `Agent` | One installed agent. Gives its `status()`; resumes, stops and removes it; delivers messages, types and reads its screen; admits viewers and tools connections |
 | `Status` | A copy of what runs of the agent at one moment: its run, process, exit, size, session, state, title and `Incident` |
@@ -60,6 +60,10 @@ A run reports five events:
 | `Drained` | The last output was read, the last session reported and the run let go. Only `Changed` can follow | None |
 
 - **Keeps:**
+  - Everything of a run belongs to the Facade home that `connect` was given, whatever the process's `FACADE_HOME` is:
+    the keeper and the program that starts one, the run's files, its environment and tools, and the version check. The
+    home is used as written, because its sockets are named after that spelling. `connect` copies the process's
+    environment once, and the daemon's own values come from that copy (START-57, NET-57).
   - A `Receipt` counts as saved only once `sign` is called, and as not saved where it is dropped. A session that was not
     saved is reported again with the next read. The agent's status shows a session only once it is saved (ARCH-11).
   - An exit goes to the actor at once. `Exited` follows when the actor has settled what it was typing and shows the end,
@@ -76,7 +80,7 @@ A run reports five events:
 - **Never does:** touch the database; know who may reach an agent, or its name, creator or accepted stops; list agents
   for clients.
 - **Interface:**
-  - `Runtime::connect(framework, programs, startup) -> (Runtime, Option<Keeper>)`; `Keeper` has the keeper's build and
+  - `Runtime::connect(home, programs, startup) -> (Runtime, Option<Keeper>)`; `Keeper` has the keeper's build and
     the agents whose runs it holds. `recover(records, unreadable, ledger, clean, steps) -> Vec<Recovered>` takes a
     `Recorded` for each agent. It stops a held run without a record, holds one whose record is unreadable as it is, and
     deletes the screen and run folders of agents without a record.
@@ -98,9 +102,9 @@ A run reports five events:
   - `Agent::status()` is a copy. `show_status()` also notes what clients see (MSG-48). `tools_connected(run, stage)`
     counts a verified relay until its `ToolsConnection` is dropped. `environment()`, `saved_session(..)`,
     `has_unsaved_session()` and `launch_notes()` read the run's process and files.
-  - `check_version(entry, program, folder, env, args, budget)` refuses a CLI too old for its rule.
-    `creator_environment(read, cli)` and `restore_launch_environment(env, source)` give a launch from inside a run the
-    environment without what that run added.
+  - `Runtime::check_version(entry, program, folder, env, args, budget)` refuses a CLI too old for its rule.
+    `Runtime::creator_environment(read, cli)` and `Runtime::restore_launch_environment(env, source)` give a launch from
+    inside a run the environment without what that run added.
   - `busy()` says why the daemon may not exit. `close()` waits until no screen is being written and every ended run is
     let go.
 
@@ -115,13 +119,14 @@ A run reports five events:
 - **Never does:** touch the database; know an agent's actor; interpret a CLI (asks the kernel's other modules);
   end the keeper.
 - **Interface** (`runtime` only):
-  - Created once: `Runs::new(framework, Arc<Held>) -> (Runs, UnboundedReceiver<RunEvent>)`.
+  - Created once: `Runs::new(home, Arc<Held>) -> (Runs, UnboundedReceiver<RunEvent>)`.
   - What the keeper reports: `RunEvent::StopAccepted(StopAccepted)`, for `confirm_stop`, and
     `RunEvent::Exited { id, exit }`, for `record_exit`.
   - Where a run reports: `RunLinks { exit, events }`, given per run. `ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>`
     takes its first exit, `RunExit { run, exit, stopped, stopped_by }`; `events` is the run's stream.
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
+  - Before a start: `restore_launch_environment(env, source)`, `creator_environment(read, cli)`, `check_version(..)`.
   - Start: `reserve_start() -> StartReservation`, `reservation.wait_for_keeper()`, `prepare(&Launch, RunKind)`, then
     `start(reservation, id, number, &mut prepared, cols, rows, RunLinks)`. `StartedRun` returns the process identity,
     the terminal and the optional digest of the relay credential.
@@ -173,7 +178,7 @@ The keeper connection, the run registry, and starts not yet registered.
   of a run's terminal lets go before any `agent.stop` for that run (a stop, an abandoned start, a stop
   sent again); `agent.sync` passes each copy as it is.
 - **Never does:** end a keeper; touch folders, plugins or sessions.
-- **Interface** (runs only): `KeeperLink::new(framework, events)`, `find_at_startup`, `serve`, `reserve_start`,
+- **Interface** (runs only): `KeeperLink::new(home, events)`, `find_at_startup`, `serve`, `reserve_start`,
   `send_start(..)`, `stop`, `stop_in_progress`, `confirm_stop`, `creator_stopped`,
   `record_exit -> RecordedExit::{Unknown, Repeated, Kept, Dropped}`, `installed`, `holds_ended`, `verify_credential`,
   `release`, `abandon`, `remove`, `ended_run_released(id, deadline)`, `running_process`, the recovery calls
@@ -235,11 +240,11 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
-- **Interface** (runs only): `Preparation::new(folders, Arc<Held>)`,
-  `prepare(&Launch, RunKind) -> Result<PreparedRun, ErrorBody>`, `replace_folders`, `recover_project_files`,
-  `hold_entry`, `release_project_files`, `retire_run_files`, `remove_folders`, `delete_folders_without_records`,
-  `release_unused_project_files`, `project_restore_warnings`, `session_report_path`, `read_session`,
-  `has_unsaved_session`, `launch_notes`, `captures`; the type `RunFiles`. For `runtime`:
+- **Interface** (runs only): `Preparation::new(home, Arc<Held>)`, `restore_launch_environment`, `creator_environment`,
+  `check_version`, `prepare(&Launch, RunKind) -> Result<PreparedRun, ErrorBody>`, `replace_folders`,
+  `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`, `remove_folders`,
+  `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`, `session_report_path`,
+  `read_session`, `has_unsaved_session`, `launch_notes`, `captures`; the type `RunFiles`. For `runtime`:
   `Follower::start(id, file, saved, output, FirstRead::{Now, AfterOutput}, report)`, `run_ended()` and `finished()`,
   where `report` takes a `SessionReport::{New, Confirmed}` and says whether it is saved. The test gate
   `before-placed-retire` is passed only when a run that used a 0.0.1 plugin lets go of it.

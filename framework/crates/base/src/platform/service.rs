@@ -102,11 +102,13 @@ impl Service {
 /// symbolic link: what it leads to is checked.
 #[cfg(unix)]
 pub fn create_private_home() -> anyhow::Result<PathBuf> {
-    let home = crate::paths::facade_home()?;
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&home)?;
+    make_private_home(&crate::paths::facade_home()?)
+}
+
+/// See [`create_private_home`]; for `home`, whatever this process's `FACADE_HOME` is.
+#[cfg(unix)]
+fn make_private_home(home: &Path) -> anyhow::Result<PathBuf> {
+    DirBuilder::new().recursive(true).mode(0o700).create(home)?;
     refuse_unless_ours(&home.canonicalize()?)?;
     let framework = home.join("framework");
     make_private_dir(&framework)?;
@@ -377,22 +379,32 @@ pub fn redirect_stderr(file: &Path) -> io::Result<()> {
 
 // Starting a service.
 
-/// Starts `program`, a `facade`, as `program <service> <words>`: under the fork lock, in a session
-/// of its own, reading /dev/null, its output appended to its log, with a startup channel.
+/// Starts `program`, a `facade`, as `program <service> <words>` for the Facade home `home`: under
+/// the fork lock, in a session of its own, reading /dev/null, its output appended to its log in
+/// that home, with a startup channel. Its `FACADE_HOME` is `home` as written, which its sockets are
+/// named after.
 #[cfg(unix)]
-pub fn launch(service: Service, program: &Path, words: &[&str]) -> anyhow::Result<Candidate> {
-    launch_with_startup(service, program, words, None, None)
+pub fn launch(
+    service: Service,
+    home: &Path,
+    program: &Path,
+    words: &[&str],
+) -> anyhow::Result<Candidate> {
+    launch_with_startup(service, home, program, words, None, None)
 }
 
 #[cfg(unix)]
 pub fn launch_with_startup(
     service: Service,
+    home: &Path,
     program: &Path,
     words: &[&str],
     attempt: Option<&Attempt>,
     lease: Option<&File>,
 ) -> anyhow::Result<Candidate> {
-    let log_path = create_private_home()?.join("logs").join(service.log_name());
+    let log_path = make_private_home(home)?
+        .join("logs")
+        .join(service.log_name());
     let log = OpenOptions::new()
         .append(true)
         .create(true)
@@ -400,7 +412,9 @@ pub fn launch_with_startup(
         .open(log_path)?;
     let _forks = fork_lock();
     let (channel, their_end) = std::io::pipe()?;
-    let mut command = service_command(service, program, words, &their_end, log, attempt, lease)?;
+    let mut command = service_command(
+        service, home, program, words, &their_end, log, attempt, lease,
+    )?;
     crate::perf_count!(
         match service {
             Service::Keeper => "spawn.keeper",
@@ -430,10 +444,13 @@ pub fn launch_with_startup(
     })
 }
 
-/// The command that starts `service`, given `channel` to report on and `log` for its output.
+/// The command that starts `service` for `home`, given `channel` to report on and `log` for its
+/// output.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 fn service_command(
     service: Service,
+    home: &Path,
     program: &Path,
     words: &[&str],
     channel: &PipeWriter,
@@ -448,10 +465,16 @@ fn service_command(
     let args: Vec<OsString> = std::iter::once(OsString::from(service.command()))
         .chain(words.iter().map(OsString::from))
         .collect();
-    let replaced = [STARTUP_CHANNEL, startup::GENERATION_ENV, startup::LEASE_ENV];
+    let replaced = [
+        "FACADE_HOME",
+        STARTUP_CHANNEL,
+        startup::GENERATION_ENV,
+        startup::LEASE_ENV,
+    ];
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
         .filter(|(name, _)| !replaced.iter().any(|ours| *name == *ours))
         .collect();
+    env.push(("FACADE_HOME".into(), home.into()));
     env.push((STARTUP_CHANNEL.into(), channel.to_string().into()));
     if let Some(attempt) = attempt {
         env.push((startup::GENERATION_ENV.into(), attempt.generation().into()));
@@ -977,6 +1000,31 @@ mod tests {
 
     fn framework(test: &str) -> TestFolder {
         TestFolder::new(&format!("service-{test}"))
+    }
+
+    /// A service belongs to the home it is started for, whatever this process's own is: it is told
+    /// that home, and its log is there.
+    #[test]
+    fn a_service_is_started_for_the_home_it_is_given() {
+        const TEST: &str =
+            "platform::service::tests::a_service_is_started_for_the_home_it_is_given";
+        // The service, which is this test started by itself.
+        if std::env::var_os(STARTUP_CHANNEL).is_some() {
+            println!("started for {}", std::env::var("FACADE_HOME").unwrap());
+            return;
+        }
+        let home = framework("given-home");
+        assert_ne!(crate::paths::facade_home().unwrap(), *home);
+        let program = std::env::current_exe().unwrap();
+        for service in [Service::Keeper, Service::Daemon] {
+            let words = [TEST, "--exact", "--nocapture"];
+            let started = launch(service, &home, &program, &words).unwrap();
+            assert!(started.into_child().wait().unwrap().success());
+            let log = home.join("framework/logs").join(service.log_name());
+            let written = std::fs::read_to_string(log).unwrap();
+            let told = format!("started for {}\n", home.display());
+            assert!(written.contains(&told), "{written}");
+        }
     }
 
     #[test]

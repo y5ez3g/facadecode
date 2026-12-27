@@ -192,7 +192,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
 
 - `programs::start_keeper()` selects the programs and commits one keeper candidate for a sleeping
   home. `programs::start_daemon(framework, attempt)` starts the selected daemon build and records
-  each attempted image path in the supplied startup attempt.
+  each attempted image path in the supplied startup attempt. `programs::keeper_program(home)` gives
+  the program that the daemon of `home` starts a keeper from.
 - A pre-split daemon can only rank the build names it already understands. To use its
   normal takeover and drain, Shell offers the Framework pair under a name ranked after that
   daemon's build. The replacement publishes its actual marked build after starting with the
@@ -203,7 +204,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   On Windows, the keeper uses `programs::clean_takeover_published(framework)` to check for a
   published build newer than the one in the note. The check leaves the note available for recovery.
 - `service`: `create_private_home`, `lock_home(framework, Service)`, `lock_record`, `live_holder`,
-  `launch(service, program, words) -> Candidate` and `Candidate::into_process() ->
+  `launch(service, home, program, words) -> Candidate`, whose service gets `home` as its
+  `FACADE_HOME` and its log there, and `Candidate::into_process() ->
   ServiceProcess`, `StartupChannel`, `RestartBackoff`, `close_inherited(keep)`,
   `authenticate_server(socket, framework, service)`, `termination_requested()`, `redirect_stderr(file)`,
   `blocking_in_place`, and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`,

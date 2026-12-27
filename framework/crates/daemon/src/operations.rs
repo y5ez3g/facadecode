@@ -456,7 +456,7 @@ impl Daemon {
         let location = destination.location_id;
         if session.is_none() {
             configured
-                .check_launch_version(&folder, effect_time_left(origin.deadline)?)
+                .check_launch_version(&self.runtime, &folder, effect_time_left(origin.deadline)?)
                 .await?;
             effect_time_left(origin.deadline)?;
         }
@@ -797,7 +797,8 @@ impl Daemon {
         crate::blocking_in_place(|| {
             let read = agent.runs()?.environment();
             let read = read.map_err(|err| unreadable(err.to_string()))?;
-            runtime::creator_environment(read, cli).map_err(|why| unreadable(why.into()))
+            let environment = self.runtime.creator_environment(read, cli);
+            environment.map_err(|why| unreadable(why.into()))
         })
     }
 
@@ -1241,7 +1242,7 @@ mod tests {
         let folder = TestFolder::new("removal-refused-by-store");
         let daemon = daemon(&folder).await;
         let (agent, _cli) = pixel(&daemon, None, false).await;
-        let screen = folder.join("screens").join("a1");
+        let screen = folder.join("framework").join("screens").join("a1");
         daemon.runtime.report_exit("a1", exit_with(0));
         run_over(&agent).await;
         assert!(screen.is_dir());
