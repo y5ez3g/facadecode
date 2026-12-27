@@ -11,9 +11,7 @@ use facade_base::files::real_path;
 use facade_base::model::error::ErrorBody;
 use facade_base::system::{SYSTEM, System};
 use facade_kernel::rules::arguments::{ArgsGrammar, ChoiceValue, without_spans};
-use facade_kernel::rules::config::{
-    folder_named, home, inline_toml, read_toml_config, toml_string,
-};
+use facade_kernel::rules::config::{folder_named, home, read_toml_config, toml_string};
 use facade_kernel::rules::launch::{Launch, LaunchPlan, Run, toml_folder};
 use facade_kernel::rules::mcp::{
     CALL_SECONDS, LEFT_AS_IT_IS, SERVER, ServerEntry, foreign_server, is_server_program,
@@ -322,6 +320,31 @@ fn git_checkout(dir: &Path) -> bool {
     }
 }
 
+/// `value` as one inline TOML value. None for a date or time, which Facade Framework does not carry
+/// over.
+fn inline_toml(value: &toml::Value) -> Option<String> {
+    let text = match value {
+        toml::Value::String(text) => toml_string(text),
+        toml::Value::Integer(number) => number.to_string(),
+        toml::Value::Float(number) if number.is_nan() => "nan".into(),
+        toml::Value::Float(number) => format!("{number:?}"),
+        toml::Value::Boolean(flag) => flag.to_string(),
+        toml::Value::Datetime(_) => return None,
+        toml::Value::Array(items) => {
+            let items: Vec<String> = items.iter().map(inline_toml).collect::<Option<_>>()?;
+            format!("[{}]", items.join(","))
+        }
+        toml::Value::Table(table) => {
+            let entries: Vec<String> = table
+                .iter()
+                .map(|(key, item)| Some(format!("{}={}", toml_string(key), inline_toml(item)?)))
+                .collect::<Option<_>>()?;
+            format!("{{{}}}", entries.join(","))
+        }
+    };
+    Some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use facade_kernel::rules::config::shell_word;
@@ -597,7 +620,7 @@ mod tests {
             )
         );
         assert_eq!(
-            facade_kernel::rules::config::inline_toml(&toml::Value::Float(1.0)).unwrap(),
+            inline_toml(&toml::Value::Float(1.0)).unwrap(),
             "1.0",
             "a float stays a float"
         );

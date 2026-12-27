@@ -11,7 +11,7 @@ use facade_kernel::rules::config::parse_jsonc;
 use facade_kernel::rules::environment::RUN_FOLDER;
 use facade_kernel::rules::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::rules::mcp::RUN_TOKEN;
-use facade_kernel::rules::project::checked_in;
+use facade_kernel::rules::project::check_entry;
 use serde_json::Value;
 
 use super::{Driver, PROFILE, config_dir, project_entry, retire, saved_profile};
@@ -32,7 +32,7 @@ impl Launch for Driver {
                 &saved,
             )?;
             let entry = project_entry(run.profile(), relay.program, run.facade, run.home);
-            Ok((relay, checked_in(entry, run.cwd)?))
+            Ok((relay, check_entry(entry, run.cwd)?))
         });
         if let Some((relay, entry)) = tools {
             plan.args

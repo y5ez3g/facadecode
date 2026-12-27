@@ -165,7 +165,7 @@ fn read_rollout(
     scope: &Folder<'_>,
     indexed: &HashSet<String>,
 ) -> Result<Option<SavedSession>, ErrorBody> {
-    if history::filename_uuid(path).is_some_and(|id| indexed.contains(&id)) {
+    if filename_uuid(path).is_some_and(|id| indexed.contains(&id)) {
         return Ok(None);
     }
     let Some(log) = history::read_transcript(path, false)? else {
@@ -213,6 +213,12 @@ fn first_prompt(content: &Value) -> Option<&str> {
         .iter()
         .find_map(|part| part["text"].as_str())
         .filter(|text| !text.trim().is_empty() && !text.trim_start().starts_with('<'))
+}
+
+/// Returns the session UUID at the end of the transcript's file stem, if present.
+fn filename_uuid(path: &Path) -> Option<String> {
+    let stem = path.file_stem()?.to_str()?;
+    uuid(stem.get(stem.len().checked_sub(36)?..)?)
 }
 
 #[cfg(test)]

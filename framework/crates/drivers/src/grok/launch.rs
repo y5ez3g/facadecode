@@ -14,7 +14,7 @@ use facade_kernel::rules::catalog::Profile;
 use facade_kernel::rules::config::{folder_named, home, project_folders, read_config};
 use facade_kernel::rules::launch::{Launch, LaunchPlan, Run};
 use facade_kernel::rules::mcp::{RUN_TOKEN, SERVER};
-use facade_kernel::rules::project::checked_in;
+use facade_kernel::rules::project::check_entry;
 use serde_json::Value;
 
 use super::{Driver, project_entry, session_entry};
@@ -24,7 +24,7 @@ impl Launch for Driver {
         let tools = plan.give_tools(run, |relay| {
             Ok((
                 relay,
-                checked_in(project_entry(relay.program, relay.home), run.cwd)?,
+                check_entry(project_entry(relay.program, relay.home), run.cwd)?,
             ))
         });
         if let Some((relay, entry)) = tools {

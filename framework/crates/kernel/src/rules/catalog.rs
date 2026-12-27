@@ -26,7 +26,7 @@ use crate::rules::{launch, mcp, project, reading, session, typing};
 
 /// The `type` of a bare program: Facade Framework runs it in a terminal and adds only the
 /// environment every run gets (SET-6, START-1, START-24).
-pub const PROGRAM_TYPE: &str = "custom";
+pub(crate) const PROGRAM_TYPE: &str = "custom";
 
 /// The program's catalog, once `main` has installed it.
 static INSTALLED: OnceLock<&'static Catalog> = OnceLock::new();
@@ -94,7 +94,7 @@ pub struct Profile {
     /// How the CLI's session is reported and resumed.
     pub session: session::SessionRule,
     /// How to type into the CLI.
-    pub typing: typing::Typing,
+    pub(crate) typing: typing::Typing,
     /// How the CLI's screen and reports are read.
     pub reading: reading::ReadingRule,
 }

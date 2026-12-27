@@ -9,9 +9,7 @@ use facade_kernel::rules::history::{
     Folder, History, SavedSession, file_url, integer, read_index, saved_file, text, title,
     unix_time, uuid,
 };
-use facade_kernel::rules::session::{
-    HookEvent, HookOutcome, Reported, Session, SessionChange, picked_id,
-};
+use facade_kernel::rules::session::{HookEvent, HookOutcome, Reported, Session, SessionChange};
 use serde_json::{Value, json};
 
 use super::Driver;
@@ -57,10 +55,10 @@ fn session_from_title(input: &[u8]) -> Option<SessionChange> {
         .iter()
         .find_map(|key| input.get(key))?
         .as_str()?;
-    Some(match picked_id(shown, uuid)? {
-        Some(id) => SessionChange::Set(Reported::saved(&id)),
-        None => SessionChange::Clear,
-    })
+    if shown.is_empty() {
+        return Some(SessionChange::Clear);
+    }
+    Some(SessionChange::Set(Reported::saved(&uuid(shown)?)))
 }
 
 fn list(root: &Path, scope: &Folder<'_>) -> Result<Vec<SavedSession>, ErrorBody> {

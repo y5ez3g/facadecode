@@ -296,11 +296,6 @@ pub fn is_server_program(program: Option<&str>) -> bool {
     program.is_some_and(|program| program_name(Path::new(program)) == SERVER_PROGRAM)
 }
 
-/// The `facade` server among `servers` of the configuration in `file`, if it names one.
-pub fn facade_in(file: &Path, servers: &Value) -> Option<(String, Value)> {
-    Some((file.display().to_string(), servers.get(SERVER)?.clone()))
-}
-
 /// Why the `facade` server that `place` defines stays, and the run gets no tools.
 pub fn foreign_server(place: impl Display) -> String {
     format!(

@@ -97,31 +97,6 @@ pub fn toml_string(text: &str) -> String {
     quoted
 }
 
-/// `value` as one inline TOML value. None for a date or time, which Facade Framework does not carry
-/// over.
-pub fn inline_toml(value: &toml::Value) -> Option<String> {
-    let text = match value {
-        toml::Value::String(text) => toml_string(text),
-        toml::Value::Integer(number) => number.to_string(),
-        toml::Value::Float(number) if number.is_nan() => "nan".into(),
-        toml::Value::Float(number) => format!("{number:?}"),
-        toml::Value::Boolean(flag) => flag.to_string(),
-        toml::Value::Datetime(_) => return None,
-        toml::Value::Array(items) => {
-            let items: Vec<String> = items.iter().map(inline_toml).collect::<Option<_>>()?;
-            format!("[{}]", items.join(","))
-        }
-        toml::Value::Table(table) => {
-            let entries: Vec<String> = table
-                .iter()
-                .map(|(key, item)| Some(format!("{}={}", toml_string(key), inline_toml(item)?)))
-                .collect::<Option<_>>()?;
-            format!("{{{}}}", entries.join(","))
-        }
-    };
-    Some(text)
-}
-
 /// Merges `ours`, the settings Facade Framework adds to a run, into `theirs`, the person's: an
 /// object key by key, a list with the items it lacks, and any other value of ours in place of
 /// theirs. A setting of theirs that is not an object or list where ours is stays as it is.

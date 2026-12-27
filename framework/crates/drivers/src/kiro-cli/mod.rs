@@ -17,7 +17,7 @@ use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::history::{Folder, directory_entries, read_metadata};
 use facade_kernel::rules::mcp::SERVER;
 use facade_kernel::rules::project::{
-    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared,
+    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
 use facade_kernel::rules::reading::Reading;
 use facade_kernel::rules::session::{HookArg, HookHost, SessionRule, hook_command};
@@ -79,7 +79,7 @@ fn whole(file: impl Into<PathBuf>, value: Value) -> ProjectEntry {
 /// SEC-42, SEC-43: the project agent is the same for every run in this folder. The launcher
 /// reads the run's credential from its environment. Kiro gives the model the relay's instructions.
 fn project_entry(cli: &Profile, program: &str, facade: &str, home: &str) -> ProjectEntry {
-    shared(program, home, |server, home| {
+    shared_entry(program, home, |server, home| {
         // Earlier versions named neither the CLI nor the home, and the hook found the run's agent.
         let named = home.map(|_| [HookArg::Word("--cli"), HookArg::Word(&cli.catalog.cli)]);
         let args = named.as_ref().map_or(&[][..], |args| args);

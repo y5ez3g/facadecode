@@ -292,7 +292,7 @@ pub trait Launch {
 
     /// Checks the resolved command on Windows, before anything of the launch is written.
     /// `scoped_effort` is the plan's ([`LaunchPlan::scoped_effort`]).
-    fn check(
+    fn check_windows_command(
         &self,
         _command: &LaunchCommand,
         _env: &Env,
@@ -680,8 +680,8 @@ pub fn plan(run: &Run, installed: impl FnOnce() -> bool) -> Result<CommandLine, 
     })
 }
 
-/// ARCH-6. Checks the resolved command on Windows ([`Launch::check`]). Other systems pass each
-/// argument to the program as it is.
+/// ARCH-6. Checks the resolved command on Windows ([`Launch::check_windows_command`]). Other
+/// systems pass each argument to the program as it is.
 pub fn check(
     cli: &Cli,
     command: &LaunchCommand,
@@ -691,7 +691,9 @@ pub fn check(
 ) -> Result<(), ErrorBody> {
     match SYSTEM {
         System::Unix => Ok(()),
-        System::Windows => cli.driver().check(command, env, scoped_effort, origin),
+        System::Windows => cli
+            .driver()
+            .check_windows_command(command, env, scoped_effort, origin),
     }
 }
 

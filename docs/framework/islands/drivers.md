@@ -276,7 +276,7 @@ enabled.
 | --- | --- | --- |
 | [`Program`](../../../framework/crates/kernel/src/rules/catalog.rs) | `native_command`, `version_probe`, `check_version` | A launcher script can encode the path to an installed executable. A probe reads metadata or requests a command, and the matching check reads its output. |
 | [`Launch`](../../../framework/crates/kernel/src/rules/launch.rs) | `prepare` | The program defines its server format, which existing entries conflict and how it reports its session. Merging arguments and settings must preserve the person's own options, and an effort can be kept to one run only by overriding settings. |
-| | `check` | On Windows, a launcher script may not be able to carry the arguments. |
+| | `check_windows_command` | On Windows, a launcher script may not be able to carry the arguments. |
 | | `leave_run`, `owns_wiring_value` | A redirected configuration path must be restored before another launch inherits it. Some programs embed run entries inside a structured environment value. |
 | | `end_run` | An earlier version placed a file in a project for one run. The driver knows its record in the run's folder. |
 | [`Project`](../../../framework/crates/kernel/src/rules/project.rs) | `recover`, `guest_reply` | Recovery needs to reconstruct the exact project entries without starting a run. A shared project server has a reply that explains the arrangement to a guest. |

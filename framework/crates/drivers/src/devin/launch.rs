@@ -23,7 +23,7 @@ use facade_kernel::rules::launch::{
     FilePart, GivenTools, Launch, LaunchPlan, NoteAt, Run, RunServer,
 };
 use facade_kernel::rules::mcp::{RUN_TOKEN, Relay, SERVER, is_server_program, runs_facade_mcp};
-use facade_kernel::rules::project::{ProjectEntry, checked_in};
+use facade_kernel::rules::project::{ProjectEntry, check_entry};
 use serde_json::{Value, json};
 
 use super::{Driver, PROJECT_ENTRY_FILE, object_at, project_entry};
@@ -103,7 +103,7 @@ fn tools(run: &Run, relay: &Relay, config_dir: Option<PathBuf>) -> Result<Tools,
     // otherwise the runs here share the project entry, which has to fit in its file.
     let entry = match config {
         Some(_) => None,
-        None => Some(checked_in(
+        None => Some(check_entry(
             project_entry(relay.program, relay.home),
             run.cwd,
         )?),

@@ -402,12 +402,6 @@ pub fn uuid(id: &str) -> Option<String> {
     is_uuid(id).then(|| id.to_ascii_lowercase())
 }
 
-/// Returns the session UUID at the end of the transcript's file stem, if present.
-pub fn filename_uuid(path: &Path) -> Option<String> {
-    let stem = path.file_stem()?.to_str()?;
-    uuid(stem.get(stem.len().checked_sub(36)?..)?)
-}
-
 /// Decodes a `file:` URL into a workspace or history folder path.
 pub fn file_url(url: &str) -> Option<PathBuf> {
     let rest = url.strip_prefix("file:")?;

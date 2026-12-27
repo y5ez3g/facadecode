@@ -223,7 +223,7 @@ impl ProjectEntry {
     }
 
     /// What the launch notes say of an entry that is a whole profile.
-    pub fn launch_note(&self) -> Option<&'static str> {
+    pub(crate) fn launch_note(&self) -> Option<&'static str> {
         self.profile.as_ref().map(|p| p.note)
     }
 
@@ -472,7 +472,7 @@ impl Withdrawal {
 ///
 /// `entry` makes the CLI's entry of a server and the home that it names (START-67). It is given
 /// None for the entries of 0.1.1 and earlier, which named none.
-pub fn shared(
+pub fn shared_entry(
     program: &str,
     home: &str,
     entry: impl Fn(Value, Option<&str>) -> ProjectEntry,
@@ -494,7 +494,7 @@ pub fn shared(
 /// The `entry`, where the runs in `cwd` can have it as its file is now, or why they cannot.
 /// MCP wiring checks this as it composes a launch, so that a refusal leaves the run without
 /// tools and says why; the daemon adds the entry as the run starts.
-pub fn checked_in(entry: ProjectEntry, cwd: &Path) -> Result<ProjectEntry, String> {
+pub fn check_entry(entry: ProjectEntry, cwd: &Path) -> Result<ProjectEntry, String> {
     let file = cwd.join(&entry.file);
     entry.check_links(&file)?;
     let bytes = match std::fs::read(&file) {

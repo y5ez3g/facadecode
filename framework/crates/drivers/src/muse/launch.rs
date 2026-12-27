@@ -79,7 +79,7 @@ impl Launch for Driver {
     }
 
     #[cfg(windows)]
-    fn check(
+    fn check_windows_command(
         &self,
         command: &LaunchCommand,
         env: &Env,

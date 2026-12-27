@@ -11,8 +11,7 @@ use facade_kernel::rules::config::{
 };
 use facade_kernel::rules::launch::{FilePart, Launch, LaunchPlan, Run};
 use facade_kernel::rules::mcp::{
-    MCP_CONFIG, MCP_FILE, SERVER, facade_in, foreign_server, mcp_config, runs_facade_mcp,
-    stdio_entry,
+    MCP_CONFIG, MCP_FILE, SERVER, foreign_server, mcp_config, runs_facade_mcp, stdio_entry,
 };
 use serde_json::{Value, json};
 
@@ -140,6 +139,11 @@ fn user_servers(cwd: &Path, environment: &BTreeMap<String, String>) -> Vec<(Stri
         }
     }
     found
+}
+
+/// The `facade` server among `servers` of the configuration in `file`, if it names one.
+fn facade_in(file: &Path, servers: &Value) -> Option<(String, Value)> {
+    Some((file.display().to_string(), servers.get(SERVER)?.clone()))
 }
 
 #[cfg(test)]

@@ -76,14 +76,34 @@
 				},
 				{
 					"to": ["drivers"],
-					"for": "Implement the five traits for each CLI's `Driver` and call the algorithms that CLIs share.",
+					"for": "For behavior a rule file cannot describe, implement the five traits on the CLI's `Driver` type.",
 					"names": [
-						"rules::arguments", "rules::catalog", "rules::config", "rules::environment",
-						"rules::history", "rules::launch", "rules::mcp", "rules::project", "rules::reading",
-						"rules::session"
+						"rules::catalog::Catalog", "rules::catalog::Env", "rules::catalog::Profile",
+						"rules::catalog::Program", "rules::catalog::Registration", "rules::environment::Role",
+						"rules::environment::RUN_FOLDER", "rules::launch::FilePart", "rules::launch::GivenTools",
+						"rules::launch::INSTRUCTIONS_FILE", "rules::launch::Launch",
+						"rules::launch::LaunchOrigin", "rules::launch::LaunchPlan", "rules::launch::NoteAt",
+						"rules::launch::Run", "rules::launch::RunServer", "rules::project::Project",
+						"rules::project::ProjectEntries", "rules::project::ProjectEntry",
+						"rules::project::RecoveredProject", "rules::reading", "rules::session::HookEvent",
+						"rules::session::HookOutcome", "rules::session::Reported", "rules::session::RunStart",
+						"rules::session::Session", "rules::session::SessionChange", "rules::session::SessionRule"
 					],
 					"promises": "Every method in the five traits has a default implementation, so a rule file alone can define a CLI. Each CLI's `Driver` overrides only the methods it needs to customize. When a run ends, the kernel calls `end_run` on every `Driver` to clean up anything the run left outside its folder.",
 					"on_error": "If a `Driver` method returns an error, only that call fails. The caller receives the reason, and other CLIs continue to run."
+				},
+				{
+					"to": ["drivers"],
+					"for": "Use shared functions to read CLI settings and saved sessions, parse arguments and build MCP server entries and hook commands.",
+					"names": [
+						"rules::arguments", "rules::config", "rules::history", "rules::launch::toml_folder",
+						"rules::mcp", "rules::project::check_entry", "rules::project::shared_entry",
+						"rules::session::encoded_powershell_words", "rules::session::hook_command",
+						"rules::session::hook_transcript", "rules::session::HookArg", "rules::session::HookHost",
+						"rules::session::shell_words"
+					],
+					"promises": "These functions compute results or read the files they are given. They do not change a CLI's settings or saved sessions.",
+					"on_error": "A missing file is not an error. The readers treat CLI settings files they cannot read or parse as missing. If reading session history fails, the call returns an `ErrorBody` that identifies the affected path. The readers treat session history data as missing if it is invalid JSON or exceeds a size limit. If an entry cannot be added to a project file, `check_entry` returns the reason."
 				},
 				{
 					"to": ["facade"],

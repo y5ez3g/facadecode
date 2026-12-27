@@ -12,7 +12,7 @@ use facade_base::system::{SYSTEM, System, env_var, home_folder_in};
 use facade_kernel::rules::catalog::{Env, Profile, Program};
 use facade_kernel::rules::config::config_home;
 use facade_kernel::rules::project::{
-    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared,
+    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
 use facade_kernel::rules::reading::Reading;
 use facade_kernel::rules::session::HookHost;
@@ -76,7 +76,7 @@ const PROJECT_ENTRY_FILE: &str = ".devin/mcp_config.local.json";
 /// The entry the Devin runs of `program` and `home` in a folder share. Devin passes its environment, with
 /// the run's credential, to the servers it starts in-process.
 fn project_entry(program: &str, home: &str) -> ProjectEntry {
-    shared(program, home, |server, _| {
+    shared_entry(program, home, |server, _| {
         ProjectEntry::json(PROJECT_ENTRY_FILE, server)
     })
 }

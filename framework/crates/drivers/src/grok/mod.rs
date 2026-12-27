@@ -19,7 +19,7 @@ use std::path::Path;
 use facade_kernel::rules::catalog::{Profile, Program};
 use facade_kernel::rules::mcp::{RUN_TOKEN, SERVER};
 use facade_kernel::rules::project::{
-    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared,
+    Project, ProjectEntries, ProjectEntry, RecoveredProject, shared_entry,
 };
 use facade_kernel::rules::reading::Reading;
 use facade_kernel::rules::session::{HookArg, HookHost, hook_command};
@@ -63,7 +63,7 @@ const TABLE: &[&str] = &["mcp_servers", SERVER];
 /// reference to Grok Build's own, `${NAME}`, beside the Facade home. Earlier versions passed the
 /// home as a reference too.
 fn project_entry(program: &str, home: &str) -> ProjectEntry {
-    shared(program, home, |mut server, home| {
+    shared_entry(program, home, |mut server, home| {
         server["env"] = json!({
             RUN_TOKEN: format!("${{{RUN_TOKEN}}}"),
             "FACADE_HOME": home.unwrap_or("${FACADE_HOME}"),

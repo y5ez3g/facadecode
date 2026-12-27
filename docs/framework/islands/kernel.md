@@ -199,8 +199,8 @@ delegates CLI-specific operations to methods on `Driver`.
   describes the options, environment changes and configuration for the run. `runtime` adds its own file and environment
   changes and records confirmed startup answers. The Shell can display these notes without exposing credentials.
   `runtime` passes the resolved command to `launch::check` before writing the launch files or asking the keeper to start
-  the program. On Windows, this calls the driver's `check` method. On Unix, it returns success without calling the
-  driver (ARCH-6, START-21, START-30).
+  the program. On Windows, this calls the driver's `check_windows_command` method. On Unix, it returns success without
+  calling the driver (ARCH-6, START-21, START-30).
 - `catalog::direct_command(cli: Option<&Cli>, program, env, cwd) -> Vec<String>`: what starts `program`,
   the file a start's command resolved to. On Windows, Pi's and Muse Code's installers' wrappers
   start the CLI's own program; everything else is as base's `programs::direct_command` has it.
@@ -740,11 +740,11 @@ chosen by the person keeps its own configuration and tools.
 
 The kernel's `mcp.rs` supplies the common server entries. A server entry with no run identity gets its
 credential through `FACADE_RUN_TOKEN` (SEC-21, SEC-42, SEC-43). `launcher` builds the shell launcher for
-Antigravity's private plugin and for Unix shared entries. `shared` in `project.rs` points Windows
+Antigravity's private plugin and for Unix shared entries. `shared_entry` in `project.rs` points Windows
 shared entries for Devin, Grok Build and Kiro directly at the relay. It also recognizes the
 forms that earlier versions wrote for this Facade home: without the home, and in 0.0.3 on Windows through PowerShell.
 `facade_kernel::rules::project::ProjectEntry` defines the JSON and TOML merge formats and whole JSON files.
-`project.rs` also holds the project's file check as a launch is composed (`checked_in`). A session-hook entry
+`project.rs` also holds the project's file check as a launch is composed (`check_entry`). A session-hook entry
 has its own conflict and symbolic-link reasons, without changing existing MCP or Kiro wording.
 `config.rs` helps drivers find and read CLI configuration files and merge the run's settings with the person's settings.
 If a server named `facade` does not belong to Facade Framework, `foreign_server` in `mcp.rs` formats the message

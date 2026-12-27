@@ -445,7 +445,7 @@ pub fn registered_id(catalog: &Catalog, text: &str) -> Option<String> {
 
 /// Returns `Some(None)` for an empty ID, `Some(Some(id))` for a valid ID in canonical form and
 /// `None` for invalid input.
-pub fn picked_id(text: &str, canonical: impl Fn(&str) -> Option<String>) -> Option<Option<String>> {
+fn picked_id(text: &str, canonical: impl Fn(&str) -> Option<String>) -> Option<Option<String>> {
     if text.is_empty() {
         return Some(None);
     }

@@ -163,7 +163,7 @@ pub struct ConsoleTyping {
 
 impl ConsoleTyping {
     /// The whole paste as key-down records, with no wait for each character.
-    pub const KEY_RECORDS: ConsoleTyping = ConsoleTyping {
+    const KEY_RECORDS: ConsoleTyping = ConsoleTyping {
         per_char: Duration::ZERO,
         records_above_bmp: false,
         line_break: None,
