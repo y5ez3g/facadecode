@@ -24,7 +24,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal};
+use crate::catalog::{Catalog, Cli, Env, Profile, given, is_literal, is_uuid};
 use crate::config::{decoded_powershell, encoded_powershell, powershell_word, shell_word};
 use crate::environment::background_job_variables;
 use crate::history::{Folder, History, SavedSession, uuid};
@@ -591,7 +591,8 @@ pub fn needs_hook_process(cli: &Cli) -> bool {
 /// The session file update a `SessionStart` hook asks for. `Some(Some(_))`: the session the CLI
 /// picked. `Some(None)`: none is picked. None: anything else, which leaves the file alone. The
 /// input's `hook_event_name` must be `SessionStart` and its `session_id` a session ID, or null or
-/// empty for none; an absolute one-line `transcript_path` says where the session is kept.
+/// empty for none; an absolute one-line `transcript_path` says where the session is kept
+/// ([`own_transcript`]).
 pub fn session_from_hook(rules: HookRules, input: &[u8]) -> Option<Option<Reported>> {
     let input: Value = serde_json::from_slice(input).ok()?;
     let event = input.get("hook_event_name")?.as_str()?;
@@ -605,8 +606,26 @@ pub fn session_from_hook(rules: HookRules, input: &[u8]) -> Option<Option<Report
         })?,
         _ => return None,
     };
-    let saved_in = hook_transcript(&input);
-    Some(picked.map(|id| Reported { id, saved_in }))
+    Some(picked.map(|id| Reported {
+        saved_in: hook_transcript(&input).map(|file| own_transcript(file, &id)),
+        id,
+    }))
+}
+
+/// START-16. Where the file a hook names is another session's, as Qoder names the earlier one's
+/// after `/clear`, the file of the session `id` beside it. A file is a session's by its name, a
+/// UUID; one with any other name stays.
+fn own_transcript(file: PathBuf, id: &str) -> PathBuf {
+    let named = file.file_stem().and_then(|name| name.to_str());
+    let another = named.is_some_and(|name| is_uuid(name) && !name.eq_ignore_ascii_case(id));
+    if !another || !is_uuid(id) {
+        return file;
+    }
+    let mut own = file.with_file_name(id);
+    if let Some(extension) = file.extension() {
+        own.set_extension(extension);
+    }
+    own
 }
 
 /// The absolute one-line path where a hook's `input` says the session is kept.
@@ -1264,6 +1283,37 @@ mod tests {
                 hook(&input),
                 Some(saved(ID)),
                 "{input}: only an absolute path on one line names the file"
+            );
+        }
+        // Beside a file named for another session, this one has a file of its own (START-16).
+        let another = "96da4482-2bae-4a45-b193-a5664c19826b";
+        for (named, kept) in [
+            (format!("{another}.jsonl"), format!("{ID}.jsonl")),
+            (
+                format!("{}.jsonl", ID.to_uppercase()),
+                format!("{}.jsonl", ID.to_uppercase()),
+            ),
+            (
+                format!("{another}/events.jsonl"),
+                format!("{another}/events.jsonl"),
+            ),
+            (
+                format!("rollout-{another}.jsonl"),
+                format!("rollout-{another}.jsonl"),
+            ),
+        ] {
+            let input = json!({
+                "hook_event_name": "SessionStart", "session_id": ID,
+                "transcript_path": format!("{transcript}/{named}"),
+            });
+            let saved_in = Path::new(transcript).join(kept);
+            assert_eq!(
+                hook(&input.to_string()),
+                Some(Some(Reported {
+                    id: ID.into(),
+                    saved_in: Some(saved_in)
+                })),
+                "{named}"
             );
         }
         assert_eq!(

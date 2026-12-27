@@ -485,7 +485,7 @@ the native stores with shared helpers from the kernel's `history.rs`.
   - Within the kernel: `SessionRule::check` validates the resume template, and `launch` calls `session::resume_args(profile, session)` to fill in the session ID.
   - `facade hook` (`hooks.rs`):
     - `session_from_hook(catalog, input) -> Option<Option<Reported>>` reads a `SessionStart` hook's `session_id` and `transcript_path`. `session::title_hook(catalog, input)` returns the first session change a driver recognizes. Antigravity's driver accepts `conversation_id` or `conversationId` when `product` is `antigravity`. `Some(None)` or `SessionChange::Clear` means no session is selected, and `None` or `SessionChange::Ignore` means leave the file alone.
-    - `session_from_prompt(cli, input) -> Option<Reported>` asks the CLI's driver to read the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
+    - For Qoder runs started by earlier versions, `session_from_prompt(cli, input) -> Option<Reported>` asks the driver to extract the main conversation's session ID and transcript path from the prompt submission event (`HookEvent::Prompt`). It returns a session only if the driver supplies a transcript path and the ID matches one of the CLI's accepted formats.
     - The reported session is then written with `write_session_file`.
     - `run_folder(runs, agent)` finds the agent's single run folder. `SESSION_FILE` names the session file in the run folder.
     - `session::owns_session(catalog, env, session)` checks whether the reported session belongs to the run. The hook records only sessions that belong to the run.
@@ -678,9 +678,9 @@ session's ID and gives it with `-s` (`session.capture: launch`), unless the pers
 session; a resume uses `--resume`. Grok Build
 replaces its first MCP connection when it starts working; the two seconds every run keeps its tools'
 reading after its last relay disconnects cover that (START-46).
-Qoder takes a session MCP file and a settings overlay with `SessionStart` and `UserPromptSubmit` hooks.
-Qoder can fire `SessionStart` before a person trusts a new folder. The first prompt after trust reports the
-session in that case. Qoder starts a session on `auto` when `--model` names a model it does not list,
+Qoder gets an MCP configuration file for the run and a settings overlay with a `SessionStart` hook. If the person has
+not yet trusted the folder when Qoder opens a session, Qoder blocks the hook. Trusting the folder later does not
+trigger the hook for the open session (START-37). Qoder starts a session on `auto` when `--model` names a model it does not list,
 and it lists a custom provider's models only from its settings files, never from `--settings`. Facade
 passes the person's model choice as given (the
 [startup spec](../spec/startup.md#inconsistencies-and-open-questions), item 25). A single `facade-mcp`
