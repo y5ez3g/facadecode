@@ -50,6 +50,16 @@ SOURCES = {
     'kernel/src/runtime.rs': 'pub struct Agent;\n',
     'relay/src/main.rs': '#[path = "../../kernel/src/home.rs"]\nmod home;\n',
 }
+# In this example, runtime uses catalog. Both can use home because it has no boundary.
+CHILDREN = {
+    'runtime': {'does': 'Runs.', 'uses': ['kernel/catalog'],
+                'gives': [{'to': ['daemon'], 'names': ['runtime'], **CONTRACT}]},
+    'catalog': {'does': 'Lists.', 'gives': [
+        {'to': ['drivers'], 'names': ['catalog::Cli'], **CONTRACT},
+        {'to': ['kernel/runtime'], 'names': ['catalog::Cli'], **CONTRACT},
+    ]},
+    'home': {'does': 'Finds the home.'},
+}
 # What the kernel gives the daemon and not the drivers, as the drivers' code would write it.
 STRAY = 'use facade_kernel::runtime::Agent;'
 REFUSED = 'drivers: no contract allows access to kernel::runtime::Agent'
@@ -74,7 +84,6 @@ class IslandCheckTest(unittest.TestCase):
         self.write('docs/framework/islands/architecture.md',
                    'Before.\n<!-- generated: islands -->\n<!-- end generated: islands -->\nAfter.\n')
         self.write_model()
-        write_table(self.root)
 
     def write(self, path, text=''):
         file = self.root / path
@@ -82,7 +91,9 @@ class IslandCheckTest(unittest.TestCase):
         file.write_text(text, encoding='utf-8')
 
     def write_model(self):
+        """Write islands.json and regenerate the table and lists on the architecture page."""
         self.write('framework/islands.json', json.dumps(self.model))
+        write_table(self.root)
 
     def found(self):
         return problems(self.root)[0]
@@ -91,6 +102,18 @@ class IslandCheckTest(unittest.TestCase):
         """What the check says of the drivers' code when `source` follows the name it is given."""
         with self.subTest(source=source):
             self.write('framework/crates/drivers/src/lib.rs', SOURCES['drivers/src/lib.rs'] + source)
+            self.assertEqual([problem.split(': ', 1)[1] for problem in self.found()], list(expected))
+
+    def divide_kernel(self):
+        kernel = self.model['islands']['kernel']
+        del kernel['gives']
+        kernel['islands'] = json.loads(json.dumps(CHILDREN))
+        self.write_model()
+
+    def check_runtime(self, source, *expected):
+        """Check the diagnostics for `source` after importing `crate::catalog::Cli` in the runtime module."""
+        with self.subTest(source=source):
+            self.write('framework/crates/kernel/src/runtime.rs', f'use crate::catalog::Cli;\n{source}')
             self.assertEqual([problem.split(': ', 1)[1] for problem in self.found()], list(expected))
 
     def test_this_repository(self):
@@ -115,8 +138,10 @@ class IslandCheckTest(unittest.TestCase):
                        'extern crate facade_kernel;'):
             self.check_drivers(source, whole)
         for source in ('use facade_kernel::catalog;', 'use facade_kernel::catalog::{self, Cli};',
-                       'use facade_kernel::catalog::*;'):
+                       'use facade_kernel::catalog::*;',
+                       'macro_rules! new { ($name:ident) => { facade_kernel::catalog::$name::new() } }'):
             self.check_drivers(source, module)
+        self.check_drivers('macro_rules! call { ($name:ident) => { facade_kernel::catalog::Cli::$name() } }')
         for source in (f'// {STRAY}', f'/* /* {STRAY} */ {STRAY} */', f'const S: &str = "\\"{STRAY}";',
                        f'const S: &str = r#""{STRAY}"#;', "const QUOTE: char = '\"'; // facade_kernel::runtime \""):
             self.check_drivers(source)
@@ -148,6 +173,77 @@ class IslandCheckTest(unittest.TestCase):
                            REFUSED, REFUSED)
         # A build script can write the declaration, which the check does not see.
         self.check_drivers('include!(concat!(env!("OUT_DIR"), "/catalog.rs"));', REFUSED, REFUSED)
+
+    def test_paths_between_siblings_with_boundaries_require_a_contract(self):
+        self.divide_kernel()
+        self.write('framework/crates/kernel/src/catalog.rs', 'macro_rules! list { () => {} }')
+        self.write('framework/crates/kernel/src/home.rs', 'macro_rules! mark { () => {} }')
+        parent = "belongs to the layer of kernel. A child island cannot use items defined in an ancestor's layer."
+        self.check_runtime('')
+        self.assertEqual(problems(self.root), ([], []))
+        for source in ('use super::catalog::Cli;', 'use crate::catalog::Cli as Program;', 'use self::Agent;',
+                       'use crate::{home, runtime::Agent};', 'pub(in crate::runtime) fn f() {}', 'crate::mark!();',
+                       'mod part { use super::super::{catalog::Cli, home::find}; use super::Agent; }',
+                       '#[macro_export]\nmacro_rules! mark { () => { $crate::mark_now() } }',
+                       '#[cfg(test)]\nmod tests { use crate::{Kernel, catalog::List}; }', '// crate::Kernel'):
+            self.check_runtime(source)
+        self.check_runtime('use crate::catalog::{Cli, List};',
+                           'kernel/runtime: no contract allows access to kernel::catalog::List')
+        self.check_runtime('crate::list!();', 'kernel/runtime: no contract allows access to kernel::catalog::list')
+        self.check_runtime('use super::catalog;', 'kernel/runtime: reference to the entire kernel::catalog module. '
+                                                  'Use only the allowed paths (catalog::Cli).')
+        for source in ('use crate::Kernel;', 'mod part { use super::super::Kernel; }'):
+            self.check_runtime(source, f'kernel/runtime: kernel::Kernel {parent}')
+        self.check_runtime('use super::*;', f'kernel/runtime: kernel::* {parent}')
+        self.check_runtime('use crate as kernel;', f'kernel/runtime: the entire kernel crate {parent}')
+        self.write('framework/crates/kernel/src/lib.rs', 'extern crate self as whole;')
+        self.check_runtime('use whole::catalog::{Cli, List};',
+                           'kernel/runtime: no contract allows access to kernel::catalog::List')
+
+    def test_the_page_lists_the_child_islands_of_each_crate(self):
+        self.divide_kernel()
+        self.model['islands']['kernel']['islands']['runtime']['islands'] = {'agent': {'does': 'Types.'}}
+        self.write_model()
+        page = (self.root / 'docs/framework/islands/architecture.md').read_text(encoding='utf-8')
+        self.assertTrue(page.endswith(' | none |\n\nThe [kernel](kernel.md) crate has these child islands:\n\n'
+                                      '- `kernel/runtime`: Runs.\n  - `kernel/runtime/agent`: Types.\n'
+                                      '- `kernel/catalog`: Lists.\n- `kernel/home`: Finds the home.\n'
+                                      '<!-- end generated: islands -->\nAfter.\n'))
+
+    def test_a_child_with_a_boundary_must_declare_its_dependencies(self):
+        self.divide_kernel()
+        self.write('framework/crates/kernel/src/catalog.rs', 'use crate::runtime::Agent;')
+        self.write('framework/crates/kernel/src/lib.rs', 'use catalog::List;\nuse crate::runtime::Agent;')
+        self.write('framework/crates/kernel/src/keys.rs')
+        self.assertEqual(self.found(), [
+            'framework/crates/kernel/src/catalog.rs:1: kernel/catalog: the uses list does not cover kernel/runtime',
+            'framework/crates/kernel/src/keys.rs: none of the child islands listed by kernel covers this file',
+        ])
+        self.model['islands']['daemon']['islands'] = {'bus': {'does': 'Passes on.', 'uses': []}}
+        self.write_model()
+        self.write('framework/crates/daemon/src/bus.rs', 'use facade_kernel::runtime::Agent;')
+        self.assertIn('framework/crates/daemon/src/bus.rs:1: daemon/bus: the uses list does not cover kernel',
+                      self.found())
+
+    def test_a_child_cannot_use_a_sibling_that_depends_on_it(self):
+        self.divide_kernel()
+        self.model['islands']['kernel']['islands']['keys'] = {'does': 'Reads keys.'}
+        self.write_model()
+        cycle = ('kernel/runtime: kernel::home::find belongs to kernel/home. A child island with a boundary cannot use '
+                 "a sibling that depends directly or indirectly on that child or on their parent's layer. "
+                 'See framework/crates/kernel/src/home.rs:1.')
+        for home, keys, *expected in (
+            ('use crate::catalog::List;', ''),
+            ('use crate::keys::Key;', ''),
+            ('#[cfg(test)]\nmod tests { use crate::runtime::Agent; }', ''),
+            ('use crate::runtime::Agent;', '', cycle),
+            ('use crate::keys::Key;', 'use crate::runtime::Agent;', cycle),
+            ('use crate::Kernel;', '', cycle),
+        ):
+            self.write('framework/crates/kernel/src/home.rs', home)
+            self.write('framework/crates/kernel/src/keys.rs', keys)
+            self.check_runtime('use crate::home::find;', *expected)
+            self.check_runtime('')
 
     def test_external_files_must_match_the_sharing_declarations(self):
         outside = 'drivers: no island shares framework/crates/kernel/src/home.rs with this crate'
@@ -187,7 +283,7 @@ class IslandCheckTest(unittest.TestCase):
                 self.assertEqual(self.found(), [f'daemon: {problem}' for problem in expected])
 
     def test_unreadable_source_stops_the_check_and_reports_the_location(self):
-        for source, sign in (('macro_rules! take {\n($item:ident) => { use facade_kernel::{$item}; }\n}', "3: .*'\\$'"),
+        for source, sign in (('macro_rules! m {\n($($i:ident)*) => { use facade_kernel::{$($i),*}; }\n}', "3: .*'\\$'"),
                              ('fn f() {\n', "2: .*'{'"), ('const S: &str = "open', '2: .*\'"\''),
                              ('/* open', "2: .*'/\\*'"),
                              ('include_str!(concat!("a", "b"));', "2: .*'concat'"),
@@ -232,8 +328,16 @@ class IslandCheckTest(unittest.TestCase):
              'kernel/catalog: no contract allows access to any names from kernel/runtime',
              'kernel/runtime: circular dependency through other islands',
              'kernel/catalog: circular dependency through other islands'),
-            (lambda: kernel.update(islands={'typing': {'does': 'Types.'}}),
+            (lambda: self.divide_kernel() or kernel['islands'].update(typing={'does': 'Types.'}),
              'kernel/typing: no matching module under framework/crates/kernel/src'),
+            (lambda: self.divide_kernel() or kernel['islands']['catalog']['gives'][1]['names'].append('home'),
+             'kernel/catalog: home in gives.names must start with catalog'),
+            (lambda: islands['daemon'].update(islands={'bus': {'does': 'Passes on.', 'uses': ['kernel']}})
+             or kernel['gives'][0]['to'].append('daemon/bus'),
+             'kernel: invalid cross-crate target daemon/bus in gives.to. Use the crate name daemon.'),
+            (lambda: self.divide_kernel() or kernel['islands']['catalog'].update(uses=['daemon']),
+             'kernel/catalog: no contract allows access to any names from daemon',
+             'kernel/catalog: the uses list of kernel must also cover daemon'),
         ):
             with self.subTest(expected=expected):
                 kept = json.dumps(self.model)
@@ -250,23 +354,29 @@ class IslandCheckTest(unittest.TestCase):
         with self.assertRaisesRegex(Unreadable, expected):
             self.found()
 
-    def test_an_unused_allowed_path_produces_only_a_note(self):
+    def test_an_unused_permission_produces_only_a_note(self):
         self.model['islands']['kernel']['gives'][0]['names'].append('entries')
         self.write_model()
         self.assertEqual(problems(self.root), ([], ['no use of kernel::entries found in daemon']))
+        self.divide_kernel()
+        self.write('framework/crates/kernel/src/runtime.rs')
+        self.assertEqual(problems(self.root), ([], [
+            'no use of kernel::catalog::Cli found in kernel/runtime',
+            'no use of kernel/catalog found in kernel/runtime',
+        ]))
 
     def test_island_pages_table_glossary_and_rule_schema_must_match_the_model(self):
         self.model['words']['run'] = 'Another meaning'
         self.model['rule_sections'] = ['program', 'keys']
         self.model['islands']['relay']['does'] = 'Something else.'
-        self.write_model()
+        self.write('framework/islands.json', json.dumps(self.model))
         (self.root / 'docs/framework/islands/relay.md').unlink()
         both = 'the rule section must appear in both framework/islands.json and framework/crates/kernel/schema.json ' \
                'or in neither'
         self.assertEqual(self.found(), [
             'relay: missing island page docs/framework/islands/relay.md',
-            'docs/framework/islands/architecture.md: the island table is missing or out of date. '
-            'Check the table markers and run python3 -B ci/check_islands.py --write',
+            'docs/framework/islands/architecture.md: the generated island table or a child island list is missing or '
+            'out of date. Check the table markers and run python3 -B ci/check_islands.py --write',
             'docs/framework/glossary.md: define run in exactly one row using the exact definition in '
             'framework/islands.json',
             f'keys: {both}',

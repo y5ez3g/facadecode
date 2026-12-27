@@ -81,7 +81,7 @@ Use Python 3.12. On Windows, run its `python` where a command says `python3`.
 | Task | Command |
 | --- | --- |
 | Check the docs' links and rule IDs | `python3 -B ci/check_docs.py` |
-| Compare `framework/islands.json` with the code and documentation | `python3 -B ci/check_islands.py`. Add `--write` to regenerate the island table before checking. |
+| Compare `framework/islands.json` with the code and documentation | `python3 -B ci/check_islands.py`. Add `--write` to regenerate the island table and the lists of child islands before checking. |
 | Run the CI policy tests on Linux as CI does, including the documentation and island checks | `python3 -B -m unittest discover -s ci` |
 | Check the acceptance catalog | `python3 -B ci/acceptance.py catalog` |
 | Show the acceptance table, which must equal `docs/process/ci-acceptance.md` | `python3 -B ci/acceptance.py table`; on Windows, `python -X utf8 -B ci/acceptance.py table`, as the table has non-ASCII characters |

@@ -206,17 +206,25 @@ for a Ready pull request, pass `--pull-request <event.json>` with its GitHub eve
 
 From the repository root, run `python3 -B ci/check_islands.py` to compare
 [`framework/islands.json`](../../../framework/islands.json) with the code and documentation (ARCH-21). The CI policy
-tests also run this check. Add `--write` to regenerate the island table before running the check.
+tests also run this check. Add `--write` to regenerate the island table and the lists of child islands before checking.
 
-The script checks crate manifests, paths to items in other crates and files included from outside each crate's
-folder. It skips test-only code when checking source paths. It also checks the island table, the glossary
-definitions and the section names in the CLI rule schema. It reports each problem it finds and exits with status 1
-if it finds any. An allowed path that the script never sees in use produces only a note.
+The script checks crate manifests, explicit Rust paths between crates and between islands in the same crate, and
+files included from outside each crate's folder. It skips test-only code when checking source paths. It also checks
+the generated table and lists, the glossary definitions and the section names in the CLI rule schema. The script
+reports each problem and exits with status 1 if it finds any. If it finds no use of an allowed path or of a
+dependency declared by a child island, it prints only a note. The
+[architecture page](../islands/architecture.md#islands) explains the rules for child islands.
 
-The script does not resolve Rust types or trace re-exports. Reviewers still check new public items in modules
-exposed as a whole, items re-exported from other crates, and methods and fields accessed through values. For islands
-within a crate, the script checks the declarations and module locations. Reviewers check the paths between those
-islands in the code.
+The script assigns code to islands by source file. It does not resolve Rust types, trace re-exports or check
+`$crate::` paths in macros. Reviewers need to check four cases the script can miss.
+
+- Check which items inline modules use. The script treats code in an inline `mod` block as part of the file that
+  contains it.
+- Check `$crate::` paths in macros.
+- Review new public items in modules that a contract exposes in full. Also check which items a module re-exports.
+- Check how callers use values whose types come from islands the callers never name. Look for method calls and field
+  access. For example, the daemon reads the `text` and `older` fields of a value returned by the kernel. The `screen`
+  crate defines the type.
 
 Run the scripts in the following table from `framework/`. On Windows, run the `.ps1` scripts in PowerShell. Run
 `check-each-commit.sh` on macOS or Linux, where every commit must build.

@@ -4,18 +4,18 @@ The file defines each island's responsibilities, boundaries and dependencies. It
 available to each caller. The check covers these parts of the repository:
 
 - crate folders, package names and dependencies, including platform-specific and build dependencies
-- explicit Rust paths to items in other crates, excluding test-only code
+- explicit Rust paths to items in other crates and in other islands of the same crate, excluding test-only code
+- the location of each child island and whether the children cover every source file except their parent's root file
 - files that crates include from outside their own folders
 - section names in the CLI rule schema at framework/crates/kernel/schema.json
-- the island table in docs/framework/islands/architecture.md and definitions in docs/framework/glossary.md
+- the table and lists in docs/framework/islands/architecture.md and the definitions in docs/framework/glossary.md
 
-The check reads paths without resolving types. Reviewers still check new public items in modules exposed as a whole,
-items re-exported from other crates, and methods and fields accessed through values. For islands within a crate, the
-check verifies declarations and module locations. Reviewers check the actual paths between those islands.
+The script assigns code to islands by source file and checks explicit Rust paths without resolving types. The
+Scripts section of docs/framework/quality/testing.md lists the checks reviewers still need to make.
 
-Run python3 -B ci/check_islands.py from the repository root. Add --write to regenerate the island table before
-checking. The script reports problems and exits with status 1 if it finds any. An allowed path that the script never
-sees in use produces only a note.
+Run python3 -B ci/check_islands.py from the repository root. Add --write to regenerate the island table and the
+lists of child islands before checking. The script reports each problem and exits with status 1 if it finds any.
+If it finds no use of an allowed path or of a dependency declared by a child island, it prints only a note.
 """
 
 import argparse
@@ -118,7 +118,10 @@ class Source:
         raise self.unreadable(at)
 
     def condition(self, at):
-        """Return the next token index, and whether the condition can be true and can be false outside tests."""
+        """Return the next token index and two flags for non-test builds.
+
+        The first flag indicates whether the condition can be true and the second whether it can be false.
+        """
         name, after = self.tokens[at], self.tokens[at + 1]
         if after == '=':
             return at + 3, (name, self.tokens[at + 2]) != ('feature', f'"{TEST_FEATURE}"'), True
@@ -242,6 +245,48 @@ class Source:
                 for path in found or ['']:
                     yield at, token, path
 
+    def module(self, src):
+        """Return the path of this file's module from the crate root. The root itself has an empty path."""
+        parts = self.file.relative_to(src).with_suffix('').parts
+        return parts[:-1] if parts[-1] in ('mod', 'lib', 'main') else parts
+
+    def own_names(self):
+        """Yield each alias this crate declares with `extern crate self as`."""
+        for at, token in enumerate(self.tokens):
+            if token == 'self' and self.tokens[at - 2:at] == ['extern', 'crate']:
+                yield self.tokens[at + 2]
+
+    def crate_paths(self, src, names):
+        """Yield the starting token index and the path from the crate root for each explicit path within this crate.
+
+        `names` contains `crate` and any aliases declared with `extern crate self as`.
+        """
+        inline = [(at + 2, self.tokens[at + 1]) for at, token in enumerate(self.tokens)
+                  if token == 'mod' and self.tokens[at + 2] == '{']
+        for start, token in enumerate(self.tokens):
+            if token in names and self.tokens[start + 1] == 'as':
+                yield start, ''
+            if token not in {'super', 'self', *names} or self.tokens[start + 1] != '::':
+                continue
+            # Skip paths already in progress and paths in visibility restrictions such as `pub(in crate::...)`.
+            # Skip `$crate::` too. It refers to the crate that defines the macro, even when another crate invokes it.
+            if self.tokens[start - 1] in ('::', '$') or self.tokens[start - 2:start] == ['(', 'in']:
+                continue
+            head, at = [*self.module(src), *(name for body, name in inline if body < start < self.pair[body])], start
+            while self.tokens[at] in {'super', 'self', *names} and self.tokens[at + 1] == '::':
+                head = {'self': head, 'super': head[:-1]}.get(self.tokens[at], [])
+                at += 2
+            found = []
+            self.read_path(at, tuple(head), found)
+            for path in found:
+                yield start, path
+
+    def macros(self, src):
+        """Yield the name and module path of each `macro_rules!` macro defined in this file."""
+        for at, token in enumerate(self.tokens):
+            if token == 'macro_rules':
+                yield self.tokens[at + 2], '::'.join((*self.module(src), self.tokens[at + 2]))
+
     def read_path(self, at, head, found):
         """Add the paths starting at `at` to `found` and return the index after the last one."""
         token = self.tokens[at]
@@ -253,6 +298,9 @@ class Source:
                     raise self.unreadable(at)
                 at += self.tokens[at] == ','
             return at + 1
+        if token == '$' and WORD.fullmatch(self.tokens[at + 1]):  # a macro argument, which can name any item
+            found.append('::'.join((*head, '*')))
+            return at + 2
         if token != '*' and not WORD.fullmatch(token):
             raise self.unreadable(at)
         path = head if token == 'self' else (*head, token)
@@ -314,7 +362,9 @@ CRATE = {
     'does': text, 'never': text, 'uses': names_or_none, 'tests_use?': names,
     'gives?': some, 'shares?': some, 'islands?': named,
 }
-INNER = {'does': text, 'never?': text, 'uses?': names, 'tests_use?': names, 'gives?': some, 'islands?': named}
+CHILD = {'does': text, 'never?': text, 'uses?': names_or_none, 'gives?': some, 'islands?': named}
+# Any of these fields gives a child island a boundary. Otherwise its code counts as part of its parent.
+BOUNDARY = {'uses', 'gives', 'islands'}
 CONTRACT = {'to': names, 'for': text, 'names': names, 'promises': text, 'on_error': text}
 SHARE = {'file': text, 'with': names, 'for': text, 'on_error': text}
 
@@ -340,8 +390,8 @@ def island_problems(name, island, fields):
         found += field_problems(f'{name}: a contract', contract, CONTRACT)
     for share in island.get('shares', []):
         found += field_problems(f'{name}: a shared file', share, SHARE)
-    for inner, part in island.get('islands', {}).items():
-        found += island_problems(f'{name}/{inner}', part, INNER)
+    for child, part in island.get('islands', {}).items():
+        found += island_problems(f'{name}/{child}', part, CHILD)
     return found
 
 
@@ -370,6 +420,39 @@ def crate_of(name):
     return name.split('/')[0]
 
 
+def outward(name):
+    """Return the island followed by its ancestors, from its parent up to the crate."""
+    parts = name.split('/')
+    return ['/'.join(parts[:end]) for end in range(len(parts), 0, -1)]
+
+
+def innermost(crate, path, among):
+    """Return the innermost island in `among` that contains `path`, or the crate if none does."""
+    return next((name for name in outward('/'.join((crate, *path))) if name in among), crate)
+
+
+def listed(used, island):
+    """Return whether the island's `uses` list includes `used` or one of its ancestors."""
+    return any(within(used, other) for other in island.get('uses', []))
+
+
+def branches(*names):
+    """Return the two branches immediately below the islands' nearest common ancestor.
+
+    If one of the islands is that ancestor, return its name to represent its own layer.
+    """
+    parts = [name.split('/') for name in names]
+    common = next((at for at, (one, other) in enumerate(zip(*parts)) if one != other), min(map(len, parts)))
+    return ['/'.join(part[:common + 1]) for part in parts]
+
+
+def followed(uses):
+    """Return each island's direct and indirect dependencies."""
+    for _ in uses:
+        uses = {name: used.union(*(uses.get(other, ()) for other in used)) for name, used in uses.items()}
+    return uses
+
+
 def fit_problems(model):
     """Check that island levels, dependencies and contracts agree."""
     found = []
@@ -380,12 +463,18 @@ def fit_problems(model):
             found.append(f'{name}: define this island and list it at exactly one level')
     given = defaultdict(list)
     for giver, island in islands.items():
+        module = '::'.join(giver.split('/')[1:])
         for contract in island.get('gives', []):
             for path in contract['names']:
                 if not PATH.fullmatch(path):
                     found.append(f'{giver}: invalid path {path!r} in gives.names')
+                elif module and not f'{path}::'.startswith(f'{module}::'):
+                    found.append(f'{giver}: {path} in gives.names must start with {module}')
             for user in contract['to']:
                 given[giver, user] += contract['names']
+                if '/' in user and crate_of(user) != crate_of(giver):
+                    found.append(f'{giver}: invalid cross-crate target {user} in gives.to. '
+                                 f'Use the crate name {crate_of(user)}.')
         for share in island.get('shares', []):
             for user in share['with']:
                 if user not in islands:
@@ -414,9 +503,11 @@ def fit_problems(model):
                 found.append(f'{name}: dependency {used} must be at a lower level')
             if not any(within(giver, used) and (within(name, user) or within(user, name)) for giver, user in given):
                 found.append(f'{name}: no contract allows access to any names from {used}')
+            parent = name.rpartition('/')[0]
+            if parent and not within(used, parent) and not listed(used, islands[parent]):
+                found.append(f'{name}: the uses list of {parent} must also cover {used}')
     # Levels prevent cycles between crates. Follow indirect dependencies to find cycles within a crate.
-    for _ in islands:
-        reach = {name: used.union(*(reach.get(other, ()) for other in used)) for name, used in reach.items()}
+    reach = followed(reach)
     return found + [f'{name}: circular dependency through other islands'
                     for name in islands if '/' in name and name in reach[name]]
 
@@ -491,56 +582,147 @@ def crate_problems(model, root):
     return found, crates
 
 
+def left_out(crate, path, islands):
+    """Return the first island whose list of children omits a module on this path, or None."""
+    name = crate
+    for part in path:
+        if 'islands' not in islands[name]:
+            return None
+        if f'{name}/{part}' not in islands:
+            return name
+        name += f'/{part}'
+    return None
+
+
+class Contracts:
+    """Check paths against contracts and track which permissions the code uses."""
+
+    def __init__(self, islands):
+        self.islands = islands
+        self.bounded = {name for name, island in islands.items() if BOUNDARY & island.keys()}
+        self.given = defaultdict(set)
+        for giver, island in islands.items():
+            for contract in island.get('gives', []):
+                for user in contract['to']:
+                    self.given[user, crate_of(giver)].update(contract['names'])
+        self.unused = {pair: {*paths} for pair, paths in self.given.items()}
+        self.reached = set()
+        self.links = defaultdict(dict)
+
+    def problem(self, here, giver, path):
+        """Return the reason `here` cannot use `path` in crate `giver`, or None if access is allowed."""
+        target, parts = giver, path.split('::')
+        if giver == crate_of(here):
+            target = innermost(giver, parts, self.bounded)
+            if within(target, here):
+                return None
+            if within(here, target):
+                # A child can use an ancestor's children that have no boundary. It cannot use the ancestor's own layer.
+                if innermost(giver, parts, self.islands) != target:
+                    return None
+                item = f'{giver}::{path}' if path else f'the entire {giver} crate'
+                return (f'{item} belongs to the layer of {target}. '
+                        "A child island cannot use items defined in an ancestor's layer.")
+        self.reached.add((here, target))
+        if '/' in here and not listed(target, self.islands[here]):
+            return f'the uses list does not cover {target}'
+        # A contract that grants access to an island also covers its descendants.
+        allowed = {name for island in outward(here) for name in self.given.get((island, giver), ())}
+        if covers := {name for name in allowed if f'{path}::'.startswith(f'{name}::')}:
+            for island in outward(here):
+                self.unused.get((island, giver), set()).difference_update(covers)
+            return None
+        whole = path.removesuffix('*').removesuffix('::')
+        if not whole:
+            return f'reference to the entire {giver} crate. Specify the path to each item you use.'
+        if parts := sorted(name for name in allowed if name.startswith(f'{whole}::')):
+            return f'reference to the entire {giver}::{whole} module. Use only the allowed paths ({", ".join(parts)}).'
+        return f'no contract allows access to {giver}::{path}'
+
+    def link(self, place, here, path):
+        """Record the first path from one branch of this crate to another, even if either branch has no boundary."""
+        crate = crate_of(here)
+        here, used = branches(here, innermost(crate, path.split('::'), self.islands))
+        if here != used:
+            self.links[here].setdefault(used, (place, f'{crate}::{path}'))
+
+    def cycles(self):
+        """Check paths from a child island with a boundary to a sibling without one.
+
+        Report a violation if the sibling depends directly or indirectly on the child or on their parent's layer.
+        """
+        reach, found = followed({name: {*uses} for name, uses in self.links.items()}), []
+        for here, uses in self.links.items():
+            barred = {here, here.rpartition('/')[0]}
+            for used, (place, path) in uses.items():
+                if here not in self.bounded or used in self.bounded or within(used, here):
+                    continue
+                back = [at for other, (at, _) in self.links.get(used, {}).items()
+                        if barred & {other, *reach.get(other, ())}]
+                if back:
+                    found.append(f'{place}: {here}: {path} belongs to {used}. A child island with a boundary cannot '
+                                 'use a sibling that depends directly or indirectly on that child or on their '
+                                 f"parent's layer. See {back[0]}.")
+        return found
+
+    def notes(self):
+        """List unused permissions for paths and unused dependencies declared by child islands."""
+        names = [
+            f'no use of {giver}::{path} found in {user}'
+            for (user, giver), paths in self.unused.items() for path in sorted(paths)
+        ]
+        return names + [
+            f'no use of {used} found in {name}'
+            for name in sorted(self.bounded) if '/' in name for used in self.islands[name].get('uses', [])
+            if not any(within(here, name) and within(target, used) for here, target in self.reached)
+        ]
+
+
 def code_problems(model, crates, root):
     """Report disallowed paths and mismatches in file sharing. List unused permissions separately."""
     found = []
-    given, shared = defaultdict(set), set()
-    for giver, island in all_islands(model):
-        for contract in island.get('gives', []):
-            for user in contract['to']:
-                if crate_of(user) != crate_of(giver):
-                    given[crate_of(user), crate_of(giver)].update(contract['names'])
+    islands = dict(all_islands(model))
+    contracts, shared = Contracts(islands), set()
+    for giver, island in islands.items():
         for share in island.get('shares', []):
             shared.update((user, root / CRATES / giver / share['file']) for user in share['with'])
-        crate, *inner = giver.split('/')
-        module = root.joinpath(CRATES, crate, 'src', *inner)
-        if inner and not module.is_dir() and not module.with_suffix('.rs').is_file():
+        crate, *children = giver.split('/')
+        module = root.joinpath(CRATES, crate, 'src', *children)
+        if children and not module.is_dir() and not module.with_suffix('.rs').is_file():
             found.append(f'{giver}: no matching module under {CRATES}/{crate}/src')
-    unused, missing = {pair: {*paths} for pair, paths in given.items()}, {*shared}
+    missing = {*shared}
     for user, crate in crates.items():
-        for source in shipped(crate.folder, crate.manifest['package'].get('build', 'build.rs'), root):
+        src = crate.folder / 'src'
+        sources = shipped(crate.folder, crate.manifest['package'].get('build', 'build.rs'), root)
+        divided = [source for source in sources if 'islands' in islands[user] and src in source.file.parents]
+        own_names = {'crate', *(name for source in divided for name in source.own_names())}
+        macros = dict(macro for source in divided for macro in source.macros(src))
+        for source in sources:
             for at, file in (*source.modules(), *source.included()):
                 missing.discard((user, file))
                 if crate.folder not in file.parents and (user, file) not in shared:
                     outside = file.relative_to(root).as_posix()
                     found.append(f'{source.place(at)}: {user}: no island shares {outside} with this crate')
-            for at, word, path in source.paths(crate.names):
-                giver = crate.names[word]
-                allowed = given[user, giver]
-                if cover := next((name for name in allowed if f'{path}::'.startswith(f'{name}::')), None):
-                    unused[user, giver].discard(cover)
-                    continue
-                whole = path.removesuffix('*').removesuffix('::')
-                parts = sorted(name for name in allowed if name.startswith(f'{whole}::'))
-                if not whole:
-                    problem = f'reference to the entire {giver} crate. Specify the path to each item you use.'
-                elif parts:
-                    problem = f'reference to the entire {giver}::{whole} module. ' \
-                              f'Use only the allowed paths ({", ".join(parts)}).'
-                else:
-                    problem = f'no contract allows access to {giver}::{path}'
-                found.append(f'{source.place(at)}: {user}: {problem}')
+            here, paths = user, [(at, crate.names[word], path) for at, word, path in source.paths(crate.names)]
+            if source in divided:
+                module = source.module(src)
+                here = innermost(user, module, contracts.bounded)
+                for at, path in source.crate_paths(src, own_names):
+                    path = macros.get(path, path)
+                    paths.append((at, user, path))
+                    contracts.link(source.place(at), innermost(user, module, islands), path)
+                if name := left_out(user, module, islands):
+                    found.append(f'{source.name}: none of the child islands listed by {name} covers this file')
+            for at, giver, path in paths:
+                if problem := contracts.problem(here, giver, path):
+                    found.append(f'{source.place(at)}: {here}: {problem}')
     for user, file in sorted(missing):
         found.append(f'{user}: no reference found to the shared file {file.relative_to(root).as_posix()}')
-    notes = [
-        f'no use of {giver}::{path} found in {user}'
-        for (user, giver), paths in unused.items() for path in sorted(paths)
-    ]
-    return found, notes
+    return found + contracts.cycles(), contracts.notes()
 
 
 def table(model):
-    """Generate the island table for the architecture page."""
+    """Generate the island table and the lists of child islands for the architecture page."""
     rows = ['| Level | Island | Does | Never | Uses |', '| --- | --- | --- | --- | --- |']
     for number, level in enumerate(model['levels'], 1):
         for name in level:
@@ -550,18 +732,23 @@ def table(model):
                 uses += f'; in tests also {", ".join(island["tests_use"])}'
             height = len(model['levels']) - number
             rows.append(f'| {height} | [{name}]({name}.md) | {island["does"]} | {island["never"]} | {uses} |')
+    for name, island in all_islands(model):
+        if '/' in name:
+            rows.append('  ' * (name.count('/') - 1) + f'- `{name}`: {island["does"]}')
+        elif 'islands' in island:
+            rows += ['', f'The [{name}]({name}.md) crate has these child islands:', '']
     return '\n'.join(rows) + '\n'
 
 
 def document_problems(model, root):
-    """Check the island pages, generated table, glossary and CLI rule schema against islands.json."""
+    """Check the island pages, generated table and lists, glossary and CLI rule schema against islands.json."""
     found = []
     for name in model['islands']:
         if not (root / PAGES / f'{name}.md').is_file():
             found.append(f'{name}: missing island page {PAGES}/{name}.md')
     written = TABLE.search((root / ARCHITECTURE).read_text(encoding='utf-8'))
     if written is None or written[0] != table(model):
-        found.append(f'{ARCHITECTURE}: the island table is missing or out of date. '
+        found.append(f'{ARCHITECTURE}: the generated island table or a child island list is missing or out of date. '
                      'Check the table markers and run python3 -B ci/check_islands.py --write')
     meanings = defaultdict(list)
     for _, line in prose_lines((root / GLOSSARY).read_text(encoding='utf-8')):
@@ -612,7 +799,8 @@ def main():
         description="Check Facade Framework's code and documentation against framework/islands.json.",
     )
     parser.add_argument('--write', action='store_true',
-                        help=f'regenerate the island table in {ARCHITECTURE} before checking')
+                        help='regenerate the island table and lists of child islands '
+                             f'in {ARCHITECTURE} before checking')
     arguments = parser.parse_args()
     try:
         if arguments.write:

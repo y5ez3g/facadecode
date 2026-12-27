@@ -192,8 +192,36 @@ one owner island. See the [storage format and migrations](daemon.md#storage-form
 An island owns its data and offers a few clear interfaces. Each crate is an island. Its modules are child islands,
 down to one file. The code outside an island's children is its layer.
 
-The table below is generated from [`framework/islands.json`](../../../framework/islands.json), which defines the
-islands (ARCH-21). Each crate may depend only on crates at lower levels, except for dependencies used only in tests.
+[`framework/islands.json`](../../../framework/islands.json) defines the islands (ARCH-21). Each crate may depend only
+on crates at lower levels, except for dependencies used only in tests.
+
+Each entry in an island's `gives` list is a contract. It specifies which islands may use the listed names (`to`),
+what they may use them for (`for`), what the providing island guarantees (`promises`) and what happens if an
+operation fails (`on_error`). Each entry in `names` is a Rust path relative to the crate, such as
+`rules::catalog::Cli`. Listing a module allows access to all its public items.
+
+The `shares` list identifies source files that other crates compile directly. The `words` object pairs key terms
+with their exact [glossary](../glossary.md) definitions. The `rule_sections` list names the eight sections common to
+all CLI rule files.
+
+An island lists its child islands under `islands`. Each child must have a `does` field and may also have `never`,
+`uses`, `gives` and `islands` fields. Only a crate can declare `tests_use` or `shares`.
+
+- A child island has a boundary if it declares `uses` (even an empty list), `gives` or `islands`. To use another
+  crate or an island with a boundary in another branch of the same crate, the child must declare the dependency in
+  `uses`, and a contract must allow access to the names it uses. A contract that grants access to an island also
+  covers its descendants. A child with a boundary cannot use items defined in its parent's layer or in the layer of
+  any other ancestor.
+- A child with only `does` has no boundary. Adding `never` alone does not create one. The child's code counts as part
+  of its parent. Any code in the parent can use it, with one exception. A child island with a boundary cannot use a
+  sibling that depends directly or indirectly on that child or on their parent's layer.
+- If a child depends on an island outside its parent, the parent's `uses` must cover that dependency too. Listing
+  an island in `uses` also covers its descendants. In a contract between crates, `to` names the receiving crate.
+- Each child island has its own source file or folder. Code in an inline `mod` block counts as part of the file that
+  contains it. If an island lists children, every source file in that island except its root file must belong to one
+  of those children.
+
+`ci/check_islands.py` generates the table and the lists of child islands from `framework/islands.json`.
 
 <!-- generated: islands -->
 | Level | Island | Does | Never | Uses |
@@ -207,88 +235,6 @@ islands (ARCH-21). Each crate may depend only on crates at lower levels, except 
 | 0 | [screen](screen.md) | Emulates a terminal without a window. It converts CLI output into screen cells, tracks the cursor and extracts the CLI's status reports. | Uses CLI-specific logic or performs I/O itself. | none |
 | 0 | [relay](relay.md) | Forwards MCP lines between a CLI and the daemon through `facade-mcp`, even while one daemon replaces another. The relay rejects a request on its own only if another request with the same ID is still pending. | Changes an MCP line, invents a tool result or depends on another Facade Framework crate. | none |
 <!-- end generated: islands -->
-
-Each entry in an island's `gives` list is a contract. It specifies which islands may use the listed names (`to`),
-what they may use them for (`for`), what the providing island guarantees (`promises`) and what happens if an
-operation fails (`on_error`). Each entry in `names` is a Rust path relative to the crate, such as `catalog::Cli`.
-Listing a module allows access to all its public items.
-
-The `shares` list identifies source files that other crates compile directly. The `words` object pairs key terms
-with their exact [glossary](../glossary.md) definitions. The `rule_sections` list names the eight sections common to
-all CLI rule files.
-
-An island can list child islands under `islands`. Each child has a `does` field and may also have `never`, `uses`,
-`tests_use`, `gives` and `islands` fields. Only a top-level island can declare `shares`.
-
-```text
-framework
-├── base       shared conventions: identity, paths, time, log
-│   ├── model       shared agent, machine, message, terminal and error types
-│   ├── protocol    API v1 framing, separate daemon and Keeper registries, the daemon client
-│   ├── platform    what Facade Framework asks of the operating system
-│   ├── settings    facade.json
-│   └── texts       what a model reads: instructions and tool definitions
-├── screen     a headless terminal for one agent
-├── kernel     running a CLI, independent of CLI names: the driver interface, what every CLI shares, the running agents
-│   ├── rules         what Facade Framework knows about each CLI
-│   │   ├── catalog       built-in CLI registrations, program rules and version checks
-│   │   ├── config        CLI configuration files, settings and shell quoting
-│   │   ├── environment   environment variables and inheritance across runs
-│   │   ├── arguments     argument parsing, model selection and effort settings
-│   │   ├── entries       the clis table in facade.json and program lookup
-│   │   ├── launch        the command, environment changes, files and notes for a run
-│   │   ├── project       configuration entries shared by runs in the same project
-│   │   ├── mcp           MCP server entries and checks that match relays to runs
-│   │   ├── hooks         hook commands, input and output
-│   │   ├── session       session reports, the run's session file and saved session lookup
-│   │   ├── history       shared readers for CLI session histories and transcripts
-│   │   ├── reading       screen frames, CLI state and waits
-│   │   ├── input_box     tracking the input box and its contents across frames
-│   │   └── typing        terminal input encoding for keys, pastes and messages
-│   └── runtime       the running agents, and the one interface the daemon uses for them
-│       ├── events        what a run reports, and the receipts for what is to be saved
-│       ├── ledger        what the typist asks and tells the daemon's messages
-│       ├── runs          the CLI runs
-│       │   ├── keeper_link   the keeper connection and the runs it holds
-│       │   └── preparation   run folders, environment, plugins, session following
-│       └── agent         one actor per agent
-│           ├── terminal      daemon-side I/O on a native copy, and waiting input
-│           ├── screen        the agent's screen and its log
-│           ├── state         the managed agent's state
-│           ├── typist        typing, and delivering messages into the input box
-│           ├── viewers       the clients watching the screen
-│           └── readiness     trust, tools and the first prompt
-├── drivers    one driver for each built-in CLI
-│   ├── src/<cli>         the CLI's rule file and any CLI-specific code
-│   │   ├── <cli>.json    the CLI's rule file
-│   │   ├── mod.rs        Driver and the Program, Project and Reading implementations
-│   │   ├── launch.rs     configuration and cleanup for one run
-│   │   └── session.rs    overrides of Session methods, if needed
-│   └── tests/cases/<cli> recorded screens and terminal output
-├── keeper     starts and supervises CLIs, retains their native terminals
-│   └── runtime     shared request admission, launch arguments and timing
-├── relay      facade-mcp
-├── daemon     the agent list, the store, and the orders that join its parts
-│   ├── messages    message delivery and inbox coordination
-│   ├── store       SQLite records, transactions and migrations
-│   ├── records     agent numbers, names and reach
-│   ├── windows     working locations and start preflight
-│   │   └── locations   private folder discovery, checks and Git worktree creation
-│   ├── network     SSH connections, machine sessions, routes and forwarding
-│   ├── guests      external MCP connections and Guest records
-│   ├── lifecycle   the daemon's own life: idle exit, a newer build's takeover, its log
-│   ├── server      client connections
-│   └── mcp         Facade Framework's MCP tools behind each relay
-└── facade     the facade program
-    ├── cli         command syntax and argument validation
-    ├── daemon_client  bounded Shell startup, connect and upgrade waits
-    ├── help        public help pages
-    ├── commands    agent commands and status
-    ├── attach      showing an agent's terminal
-    ├── hooks       what a CLI's hooks run
-    ├── machine     SSH commands and the remote endpoint
-    └── upgrade     stable installer and takeover results
-```
 
 ### Rules
 
@@ -533,9 +479,10 @@ requires `--ignored` and a separately built higher executable in `FACADE_TEST_AP
 ### Change guide
 
 - **Adding a dependency or exposing a name to another island.** Update `framework/islands.json` first, then the
-  code. Run `python3 -B ci/check_islands.py`. Add `--write` to regenerate the [island table](#islands) before the
-  check (ARCH-21). Use the [reference checks](engineering.md#reference-checks) to verify that the change follows the
-  rules between islands. The Architecture and quality Reviewer checks the change.
+  code. Run `python3 -B ci/check_islands.py`. Add `--write` to regenerate the
+  [island table and lists of child islands](#islands) before the check (ARCH-21). Use the
+  [reference checks](engineering.md#reference-checks) to verify that the change follows the rules between islands. The
+  Architecture and quality Reviewer checks the change.
 - **A new process, thread or lock.** Update [Processes](#processes), [The daemon's threads](#the-daemons-threads) and
   the island's page; keep the keeper and relay lock-free (ARCH-5).
 - **A new cross-island operation.** Give it its place in the [operation order](#operations-that-span-islands) and a
