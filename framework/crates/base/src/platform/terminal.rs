@@ -204,10 +204,6 @@ impl PtyIo {
     pub fn let_go_before_stop(&mut self) {
         self.master.let_go_before_stop();
     }
-
-    pub fn master(&self) -> &PtyMaster {
-        &self.master
-    }
 }
 
 /// A key with the keys held, as win32-input-mode's key records give it, `CSI Vk;Sc;Uc;Kd;Cs;1_`:

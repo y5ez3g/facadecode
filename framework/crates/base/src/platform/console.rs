@@ -30,11 +30,6 @@ impl VtModes {
     pub fn set_mouse_capture(&self, enabled: bool) -> io::Result<()> {
         self.0.set_mouse_capture(enabled)
     }
-
-    /// Puts back the original console modes, once.
-    pub fn restore(&self) {
-        self.0.restore();
-    }
 }
 
 impl Drop for VtModes {

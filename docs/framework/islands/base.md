@@ -131,8 +131,7 @@ Windows.
   The Unix open-file limit attempts are 65,536, 10,240 and 4,096, bounded by the hard limit.
   [Descriptor receiver](../../../framework/crates/base/src/platform/descriptors.rs) · [Linux rights limit](https://github.com/torvalds/linux/blob/master/include/net/scm.h) · [XNU rights limit](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_usrreq.c) · [Open-file limit](../../../framework/crates/base/src/platform/limits.rs)
 - Base's process observation helpers share a 250 ms check interval. A Unix helper checks process state
-  between descriptor waits or checks the process record when Linux has no pidfd. The asynchronous Windows
-  helper checks the process handle at that interval if its wait packet fails. Keeper uses its own native
+  between descriptor waits or checks the process record when Linux has no pidfd. Keeper uses its own native
   exit notifications and watchdog. [Base process observation](../../../framework/crates/base/src/platform/unix_process.rs) · [Windows process observation](../../../framework/crates/base/src/platform/unix_process/windows.rs) · [Keeper loop](keeper.md#the-loop)
 - Local startup deadlines use `CLOCK_MONOTONIC_RAW` on macOS, `CLOCK_MONOTONIC` on Linux and
   `QueryPerformanceCounter` on Windows. The relay reads the same clock as Base on each system. The raw
@@ -211,11 +210,10 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `blocking_in_place`, and test gates (`gate_for_test`, `mark_for_test`, `pause_for_test`,
   `failing_for_test`). Unix only: `authenticate`, `peer`, `close_inherited_fds`,
   `lock_keeper_if_unowned`; Windows only: `authenticate_client`.
-- `unix_process` (named before Windows): identities and births, `presence`, `ProcessObservation`
-  with `until_ended` and `wait_for_end`, `environment(identity)`, `calling_program_of(pid)`,
-  `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups
+- `unix_process` (named before Windows): identities and births, `presence`, `ProcessObservation`,
+  `environment(identity)`, `boot_time`, `signal_number(name)`, `fork_lock()`. Unix only: process groups
   (`group_members`, `signal_group`), `reap_child`, `peer_pid(socket)`; Windows only: `WaitPacket`,
-  and `AsHandle` and `exit` on `ProcessObservation`.
+  and `AsHandle` on `ProcessObservation`.
   `signal_group` sends no signal if the only remaining group member is the leader and it has exited,
   even though Linux would accept it. On macOS, `EPERM` can mean the group exited between verification
   and the signal.
@@ -256,7 +254,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   selector matches a hexadecimal ID prefix independently of machine names.
   `parse_command_reply_address` recognizes `cN` and the legacy `#cN`, with an optional machine selector for Send.
   `format_command_reply_address` uses the assigned message ID and its machine selector to print `cN@machine`.
-  `address::mcp` retains the earlier address spelling for existing references.
+  `address::mcp` selects a machine by its full ID.
   `ssh` extracts the destination from the supplied OpenSSH login arguments and keeps the original
   arguments in their order. A supplied home gives the platform directly. A saved route can remember
   its reader. When both are absent, native OpenSSH reads the server identification before the login.
@@ -330,14 +328,12 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   reconnection through `disable_auto_reconnect`. `connect` bounds the local open and hello by
   the given deadline. `reconnect_until` uses the same path and the saved Terminal socket.
   `call_until` uses the caller's absolute deadline for request writes and response reads on the
-  negotiated connection. Existing calls can use `call_with_request_id` to recover an interrupted
-  start or send. Shell captures its launch environment.
+  negotiated connection. Shell captures its launch environment.
 - `programs::{install_running, current_build, point_launchers_at, launcher, start_keeper}` manages
   the installed services. `service::{create_private_home, live_holder}` prepares the home and
   observes services. `service::alternate_daemon_socket` gives Shell the endpoint and lock identity of
   a running daemon that uses a different path to the same home, for example through a symbolic link
   (LIFE-44).
-  `unix_process::calling_program()` identifies a hook's CLI.
 - `ssh` prepares the selected-home administration bootstrap and SSH arguments for Shell. It resolves the SSH account
   and the source IP observed by the remote sshd. Dedicated keys live in the Facade home's `framework/ssh/` folder,
   with owner-only access to the private file. `SshKeyProof` checks the dedicated key used by an independent
@@ -457,7 +453,7 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
   file is its face, the same on every system; each system's code is beside it, in
   `<module>/unix.rs` and `<module>/windows.rs`, or in the face itself for the Unix code that was
   there before Windows. On Windows the terminal I/O thread, one thread shared by every terminal, around one
-  completion port, takes terminal reads and writes and `until_ended`'s wait completion packets.
+  completion port, takes terminal reads and writes.
   Both `terminal` and `unix_process` use the private `io_thread` module, which uses neither;
   `unix_process` re-exports its `WaitPacket` for the keeper. Received descriptors are close-on-exec
   before any child can start: atomically on Linux, under

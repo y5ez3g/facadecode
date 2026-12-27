@@ -161,19 +161,6 @@ pub enum InputMechanism {
     Unknown,
 }
 
-impl InputMechanism {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            InputMechanism::Frame => "frame",
-            InputMechanism::Prompt => "prompt",
-            InputMechanism::Editor => "editor",
-            InputMechanism::Box => "box",
-            InputMechanism::PromptRow => "prompt_row",
-            InputMechanism::Unknown => "unknown",
-        }
-    }
-}
-
 /// Rows of a draft scrolled out of the CLI's input, as the CLI marks them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HiddenRows {

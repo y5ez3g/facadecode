@@ -3,7 +3,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::address::mcp::{exact_machine_selector, format_reference, parse_machine_selector};
 use crate::process::ProcessState;
 
 use super::agent::{
@@ -445,57 +444,6 @@ fn input_facts(delivery: &Delivery) -> (&'static str, &'static str) {
     (text, submitted)
 }
 
-/// The message as its recipient's terminal shows it: a header naming its sender, its number, the
-/// sender's window where that is another, and what it answers, then the text. A result shows `🔔`,
-/// its first line and its number, then the rest.
-pub fn typed_text(message: &Message) -> String {
-    typed_text_with_machines(message, None, None)
-}
-
-/// Formats a message for its recipient's terminal. Give machine selectors from the recipient's
-/// perspective for a remote sender or reply. The message's own number is local to the recipient.
-pub fn typed_text_with_machines(
-    message: &Message,
-    from_machine: Option<&str>,
-    reply_machine: Option<&str>,
-) -> String {
-    if message.from == FACADE {
-        let (first, rest) = message.text.split_once('\n').unwrap_or((&message.text, ""));
-        let rest = if rest.is_empty() {
-            String::new()
-        } else {
-            format!("\n{rest}")
-        };
-        return format!("🔔 {first} · #{}{rest}", message.message_id);
-    }
-    let valid_selector = |selector: &&str| parse_machine_selector(selector).is_ok();
-    let from_machine = from_machine.filter(valid_selector);
-    let reply_machine = reply_machine.filter(valid_selector);
-    let sender_ref = format_reference(
-        &message.from,
-        from_machine.filter(|_| message.from != "human"),
-    );
-    let sender = match &message.from_name {
-        Some(name) => format!("{} ({sender_ref})", display_name(name)),
-        None => sender_ref,
-    };
-    let origin = match (message.from_window.as_deref(), from_machine) {
-        (Some(window), Some(machine)) => format!(" · From {} on {machine}", display_name(window)),
-        (Some(window), None) => format!(" · From {}", display_name(window)),
-        (None, Some(machine)) => format!(" · on {machine}"),
-        (None, None) => String::new(),
-    };
-    let reply = message
-        .reply_to
-        .as_deref()
-        .map(|reply| format!(" · Reply to {}", format_reference(reply, reply_machine)))
-        .unwrap_or_default();
-    format!(
-        "📨 Message from {sender} · #{}{origin}{reply}\n{}",
-        message.message_id, message.text
-    )
-}
-
 /// What became of a message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Delivery {
@@ -738,12 +686,6 @@ pub enum DeliveredVia {
     Unknown,
 }
 
-impl DeliveredVia {
-    /// The spelling used in storage and MCP.
-    #[allow(non_upper_case_globals)]
-    pub const Read: Self = Self::ReadByRecipient;
-}
-
 /// Arguments for the `messages` topic: which messages of the inbox to read. Without `ids` or `all`,
 /// the messages not yet delivered.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -786,23 +728,6 @@ pub struct MessagesSnapshot {
 pub struct MessageRef {
     pub machine_id: String,
     pub message_id: String,
-}
-
-impl MessageRef {
-    pub fn exact_address(&self) -> String {
-        self.address(&exact_machine_selector(&self.machine_id))
-    }
-
-    pub fn address(&self, machine_selector: &str) -> String {
-        format_reference(&self.message_id, Some(machine_selector))
-    }
-
-    pub fn label(&self, local_machine_id: &str, machine_selector: &str) -> String {
-        format_reference(
-            &self.message_id,
-            (self.machine_id != local_machine_id).then_some(machine_selector),
-        )
-    }
 }
 
 /// A start's result message for its creator, with the number the creator's machine reserved.
@@ -855,97 +780,6 @@ mod tests {
                 via
             );
         }
-    }
-
-    /// A message shows under one header line: its sender's name and ID, its number, its sender's
-    /// window where that is another, and what it answers.
-    #[test]
-    fn a_message_shows_its_sender_number_window_and_reply_above_its_text() {
-        let delivery = Delivery {
-            status: DeliveryStatus::Pending,
-            reason: None,
-            seen: None,
-            text_written: TextWritten::None,
-            enter_written: Some(false),
-            deadline: None,
-            delivered_via: None,
-            delivered_at: None,
-        };
-        let mut sent = Message {
-            message_ref: None,
-            from_machine_id: None,
-            reply_to_machine_id: None,
-            message_id: "m42".into(),
-            from: "a1".into(),
-            from_name: Some("Ada".into()),
-            to: "a2".into(),
-            text: "message 42".into(),
-            reply_to: None,
-            command_line_reply: false,
-            from_window: None,
-            call_id: None,
-            result: None,
-            at: "2026-11-10T00:00:00.000Z".into(),
-            delivery,
-        };
-        assert_eq!(
-            typed_text(&sent),
-            "📨 Message from Ada (#a1) · #m42\nmessage 42"
-        );
-        sent.reply_to = Some("m39".into());
-        assert_eq!(
-            typed_text(&sent),
-            "📨 Message from Ada (#a1) · #m42 · Reply to #m39\nmessage 42"
-        );
-        sent.from_window = Some("Design".into());
-        assert_eq!(
-            typed_text(&sent),
-            "📨 Message from Ada (#a1) · #m42 · From Design · Reply to #m39\nmessage 42",
-            "the sender's window, where it is another"
-        );
-        assert_eq!(
-            typed_text_with_machines(&sent, Some("gpu"), Some("id:3f9a2c1d")),
-            "📨 Message from Ada (#a1@gpu) · #m42 · From Design on gpu · Reply to #m39@id:3f9a2c1d\nmessage 42"
-        );
-        assert_eq!(
-            typed_text_with_machines(&sent, Some("gpu\n"), Some("gpu\n")),
-            typed_text(&sent),
-            "only valid selectors appear in the header"
-        );
-        sent.from_window = None;
-        assert_eq!(
-            typed_text_with_machines(&sent, Some("gpu"), None),
-            "📨 Message from Ada (#a1@gpu) · #m42 · on gpu · Reply to #m39\nmessage 42"
-        );
-        sent.from_window = Some("evil\u{1b}[201~\r\nWINDOW".into());
-        assert_eq!(
-            typed_text(&sent).lines().count(),
-            2,
-            "a window's name shows on the header's one line"
-        );
-        sent.from_window = None;
-        sent.from_name = Some("evil\u{1b}[201~\r\nINJECTED".into());
-        sent.reply_to = None;
-        let typed = typed_text(&sent);
-        assert_eq!(
-            typed.split_once('\n'),
-            Some((
-                "📨 Message from evil [201~ INJECTED (#a1) · #m42",
-                "message 42"
-            )),
-            "a name shows on the header's one line"
-        );
-        sent.from = "human".into();
-        sent.from_name = None;
-        assert_eq!(
-            typed_text(&sent),
-            "📨 Message from #human · #m42\nmessage 42"
-        );
-        assert_eq!(
-            typed_text_with_machines(&sent, Some("gpu"), None),
-            "📨 Message from #human · #m42 · on gpu\nmessage 42",
-            "the person always uses the reserved #human reference"
-        );
     }
 
     /// A result shows `🔔`, its first line and its own number, then the rest: no sender's header
@@ -1114,40 +948,6 @@ mod tests {
             "The agent is in Error: its CLI's activity could not be determined within 30 \
              seconds of startup. Use `read_screen` to inspect its terminal."
         ));
-        let result = Message {
-            message_ref: None,
-            from_machine_id: None,
-            reply_to_machine_id: None,
-            message_id: "m43".into(),
-            from: FACADE.into(),
-            from_name: None,
-            to: "a1".into(),
-            text: words(&agent, typed),
-            reply_to: None,
-            command_line_reply: false,
-            from_window: None,
-            call_id: Some("7".into()),
-            result: None,
-            at: "2026-11-11T00:00:00.000Z".into(),
-            delivery: delivery(
-                DeliveryStatus::Pending,
-                None,
-                TextWritten::None,
-                Some(false),
-                None,
-            ),
-        };
-        assert_eq!(
-            typed_text(&result),
-            "🔔 helper (a5) has started. · #m43\nYour prompt m42 was delivered."
-        );
-        assert_eq!(
-            typed_text(&Message {
-                text: "one line".into(),
-                ..result
-            }),
-            "🔔 one line · #m43"
-        );
     }
 
     /// A failed delivery says why, then what of it was typed, never more than its delivery says.

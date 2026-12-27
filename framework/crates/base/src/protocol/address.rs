@@ -52,7 +52,7 @@ pub fn default_machine_name(hostname: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{mcp::*, selector};
+    use super::selector;
     use crate::model::machine::MachineIdentity;
 
     #[test]
@@ -83,61 +83,44 @@ mod tests {
         );
     }
 
+    /// Each additional machine makes the previous selector ambiguous. The displayed selector must
+    /// still identify only the first machine.
     #[test]
-    fn id_selectors_are_the_shortest_that_select_one_machine() {
-        let machines = [
-            ("3f9a2c1d-a120-4abc-8def-123456789abc", "gpu"),
-            ("3f9a2c1d-a220-4abc-8def-123456789abc", "gpu"),
-            ("734b9912-1234-4abc-8def-123456789abc", "lab"),
-        ]
-        .map(|(machine_id, name)| MachineIdentity {
-            machine_id: machine_id.into(),
-            name: name.into(),
-        });
-        for (machine, expected) in
-            machines
-                .iter()
-                .zip(["id:3f9a2c1da1", "id:3f9a2c1da2", "id:734b9912"])
-        {
-            let printed = machine_id_selector(&machine.machine_id, &machines);
-            assert_eq!(printed, expected);
-            let selector = parse_machine_selector(&printed).unwrap();
-            assert!(selector.matches(machine));
-            assert_eq!(
-                machines
-                    .iter()
-                    .filter(|other| selector.matches(other))
-                    .count(),
-                1
-            );
+    fn a_machine_is_shown_by_its_name_or_the_first_id_that_only_it_has() {
+        for (full, last) in [
+            // A UUID with uppercase letters cannot match a machine name. In the second case, the ID
+            // has no letters, so only the `id:` prefix resolves the ambiguity.
+            (
+                "1234abcd-1234-4123-8123-123456789012",
+                "1234ABCD-1234-4123-8123-123456789012",
+            ),
+            (
+                "12345678-1234-4123-8123-123456789012",
+                "id:12345678123441238123123456789012",
+            ),
+        ] {
+            let (short, compact) = (&full[..8], full.replace('-', ""));
+            let alike = format!("{short}-2222-4222-8222-222222222222");
+            let machines = [
+                (full, "gpu"),
+                ("734b9912-1234-4abc-8def-123456789abc", "gpu"),
+                (alike.as_str(), "lab"),
+                ("33333333-3333-4333-8333-333333333333", full),
+                ("44444444-4444-4444-8444-444444444444", compact.as_str()),
+            ]
+            .map(|(machine_id, name)| MachineIdentity {
+                machine_id: machine_id.into(),
+                name: name.into(),
+            });
+            for (others, expected) in ["gpu", short, full, &compact, last].into_iter().enumerate() {
+                let visible = &machines[..=others];
+                let shown = selector::display_machine_selector(&machines[0], visible).unwrap();
+                assert_eq!(shown, expected);
+                let parsed = selector::parse_machine_selector(&shown).unwrap();
+                assert!(parsed.matches(&machines[0]));
+                assert!(visible[1..].iter().all(|other| !parsed.matches(other)));
+            }
         }
-        assert_eq!(
-            display_machine_selector(&machines[0], &machines),
-            "id:3f9a2c1da1"
-        );
-        assert_eq!(display_machine_selector(&machines[2], &machines), "lab");
-
-        let numeric = "12345678-1234-4123-8123-123456789012";
-        let compact = "12345678123441238123123456789012";
-        let machines = [
-            (numeric, "gpu"),
-            ("12345678-2222-4222-8222-222222222222", "gpu"),
-            ("33333333-3333-4333-8333-333333333333", numeric),
-            ("44444444-4444-4444-8444-444444444444", compact),
-        ]
-        .map(|(machine_id, name)| MachineIdentity {
-            machine_id: machine_id.into(),
-            name: name.into(),
-        });
-        assert_eq!(
-            selector::display_machine_selector(&machines[0], &machines[..3]),
-            Ok(compact.into())
-        );
-        let explicit = selector::display_machine_selector(&machines[0], &machines).unwrap();
-        assert_eq!(explicit, format!("id:{compact}"));
-        let parsed = selector::parse_machine_selector(&explicit).unwrap();
-        assert!(parsed.matches(&machines[0]));
-        assert!(machines[1..].iter().all(|machine| !parsed.matches(machine)));
     }
 
     #[test]
@@ -179,41 +162,6 @@ mod tests {
     /// The command line prints a17@gpu and m42@gpu; with or without `#`, they are addresses.
     #[test]
     fn printed_addresses_are_read_back() {
-        let a17 = AgentAddress::Qualified {
-            agent: "a17",
-            machine: MachineSelector::Name("gpu"),
-            literal_name: None,
-        };
-        assert_eq!(parse_agent_address("a17@gpu"), Ok(a17));
-        assert_eq!(parse_agent_address("#a17@gpu"), Ok(a17));
-        assert_eq!(
-            parse_agent_address("a17@id:3f9a2c1d"),
-            Ok(AgentAddress::Qualified {
-                agent: "a17",
-                machine: MachineSelector::IdPrefix("3f9a2c1d"),
-                literal_name: None,
-            })
-        );
-        assert_eq!(
-            parse_agent_address("Pixel@gpu"),
-            Ok(AgentAddress::Qualified {
-                agent: "Pixel",
-                machine: MachineSelector::Name("gpu"),
-                literal_name: Some("Pixel@gpu"),
-            })
-        );
-        assert_eq!(parse_agent_address("a17"), Ok(AgentAddress::Local("a17")));
-        let m42 = MessageAddress {
-            message_id: "m42",
-            machine: Some(MachineSelector::Name("gpu")),
-        };
-        assert_eq!(parse_message_address("m42@gpu"), Ok(m42));
-        assert_eq!(parse_message_address("#m42@gpu"), Ok(m42));
-        assert_eq!(
-            parse_message_address("x@gpu"),
-            Err(AddressError::InvalidMessage)
-        );
-
         assert_eq!(
             selector::parse_agent_address("\u{feff}a17@gpu\u{feff}"),
             Ok(selector::AgentAddress::Qualified {

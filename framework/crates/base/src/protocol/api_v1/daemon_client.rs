@@ -17,12 +17,11 @@ use crate::paths::{
 use super::daemon::{
     self, AgentSend, AgentStart, AgentStop, BatchStopAccepted, BatchStopResult, ChangedParams,
     ClientKind, ClosingParams, HANDOVER_TIME, HelloParams, HelloResult, StartQueuedParams,
-    StopAcceptedParams, StopArgs, UnwatchParams, WatchEndedParams, WatchParams, WatchResult,
-    methods,
+    StopAcceptedParams, StopArgs, WatchEndedParams, WatchParams, WatchResult, methods,
 };
 use super::{
-    ApiVersions, CallParams, EmptyResult, ErrorBody, NoArgs, Notification, Operation, Request,
-    Response, ResponseBody, ServerMessage, Topic, encode_line, read_server_message,
+    ApiVersions, CallParams, ErrorBody, NoArgs, Notification, Operation, Request, Response,
+    ResponseBody, ServerMessage, Topic, encode_line, read_server_message,
 };
 
 const HELLO_ID: u64 = 1;
@@ -102,11 +101,6 @@ impl DaemonClient {
             }
             Err(error) => Err(error),
         }
-    }
-
-    /// Completes hello on an internal socket whose MCP actor the daemon already proved.
-    pub fn hello_actor(writer: ClientSocket) -> anyhow::Result<Self> {
-        Self::hello_as(writer, ClientKind::Mcp, None)
     }
 
     fn hello_as(
@@ -217,19 +211,6 @@ impl DaemonClient {
         Ok(result)
     }
 
-    /// Repeats an interrupted start or send with its original business request ID.
-    pub fn call_with_request_id<O: Operation>(
-        &mut self,
-        args: O::Args,
-        after_crash: bool,
-    ) -> anyhow::Result<(O::Result, bool)>
-    where
-        O::Args: Clone,
-    {
-        let params = call_params::<O>(args)?;
-        self.repeat_exchange::<O>(&params, after_crash, None)
-    }
-
     /// START-63: runs a start or resume and reports when this request waits for a slot.
     pub fn call_reporting_start<O: Operation>(
         &mut self,
@@ -293,19 +274,6 @@ impl DaemonClient {
         };
         let started: WatchResult = self.exchange(methods::WATCH, &params)?;
         Ok((started.watch, serde_json::from_value(started.snapshot)?))
-    }
-
-    /// Ends this connection's watch and waits for its acknowledgment.
-    pub fn unwatch(&mut self, watch: u64) -> anyhow::Result<()> {
-        let id = self.ask(methods::UNWATCH, &UnwatchParams { watch }, None)?;
-        let _: EmptyResult = self.answer_to(id, None)?;
-        self.unread.retain(|notification| {
-            !matches!(
-                notification.method.as_str(),
-                methods::CHANGED | methods::WATCH_ENDED
-            ) || notification.params.get("watch").and_then(Value::as_u64) != Some(watch)
-        });
-        Ok(())
     }
 
     pub fn next_change<T: Topic>(&mut self, watch: u64) -> anyhow::Result<Option<T::Change>> {

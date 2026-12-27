@@ -415,11 +415,6 @@ impl Child {
         self.pid
     }
 
-    /// Its exit status, where it has ended, without waiting.
-    pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.wait_for(0)
-    }
-
     /// Waits for it to end, and returns its exit status.
     pub(super) fn wait(&mut self) -> io::Result<ExitStatus> {
         self.wait_for(INFINITE)

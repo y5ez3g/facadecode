@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
-use facade_base::ssh::{SshMode, decode_home_hex, machine_ssh_args};
+use facade_base::ssh::{RemoteSystem, SshMode, decode_home_hex, ssh_login_args};
 use facade_scenarios::serde_json::{self, Value, json};
 use facade_scenarios::*;
 
@@ -181,19 +181,9 @@ fn net_20_ssh_arguments_for_add_connect_and_saved_sessions() {
             };
             expected.extend(options.iter().map(OsString::from));
         }
-        expected.extend(
-            [
-                "--",
-                DESTINATION,
-                "facade",
-                "machine",
-                "serve",
-                "--home-hex",
-                HOME_HEX,
-            ]
-            .map(OsString::from),
-        );
-        let words = machine_ssh_args(DESTINATION, Some(REMOTE_HOME), mode, Some(control)).unwrap();
+        expected.extend(["-o", "RemoteCommand=none", DESTINATION].map(OsString::from));
+        let login = [DESTINATION.to_owned()];
+        let words = ssh_login_args(&login, mode, Some(control), RemoteSystem::Windows).unwrap();
         assert_eq!(words, expected, "{mode:?}");
     }
     assert_eq!(decode_home_hex(HOME_HEX).unwrap(), REMOTE_HOME);

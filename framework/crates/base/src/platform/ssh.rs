@@ -149,27 +149,6 @@ pub fn remove_ssh_control_dir(home: &Path) {
     let _ = home;
 }
 
-/// Arguments for OpenSSH. The remote home is encoded so every remote shell sees it as one word.
-pub fn machine_ssh_args(
-    ssh_destination: &str,
-    remote_home: Option<&str>,
-    mode: SshMode,
-    control_dir: Option<&Path>,
-) -> Result<Vec<OsString>, SshArgumentError> {
-    if !valid_destination(ssh_destination) {
-        return Err(SshArgumentError::Destination);
-    }
-    let mut args = connection_args(mode, control_dir);
-    args.extend(["--", ssh_destination, "facade", "machine", "serve"].map(OsString::from));
-    if let Some(home) = remote_home {
-        args.extend([
-            OsString::from("--home-hex"),
-            OsString::from(home_hex(home)?),
-        ]);
-    }
-    Ok(args)
-}
-
 fn valid_destination(destination: &str) -> bool {
     !destination.is_empty()
         && !destination.starts_with('-')
@@ -288,16 +267,6 @@ fn check_login_option(option: &str) -> Result<(), SshArgumentError> {
         return Err(SshArgumentError::Option);
     }
     Ok(())
-}
-
-/// Gives OpenSSH the caller's login arguments and one Facade Framework command for the remote shell.
-pub fn ssh_command_args(
-    args: &[String],
-    mode: SshMode,
-    control_dir: Option<&Path>,
-    remote_command: &str,
-) -> Result<Vec<OsString>, SshArgumentError> {
-    ssh_args(args, mode, control_dir, Some(remote_command))
 }
 
 // Fish buffers a shell request through EOF. An exec request on Unix can load the
@@ -679,28 +648,6 @@ fn windows_probe_script(installed: &str, missing: &str) -> String {
     )
 }
 
-/// Runs the fixed installation's machine protocol with the requested wake behavior.
-pub fn remote_serve_command(
-    system: RemoteSystem,
-    remote_home: Option<&str>,
-    wake: bool,
-) -> Result<String, SshArgumentError> {
-    let arguments = serve_arguments(wake);
-    if let Some(home) = remote_home {
-        check_home(home)?;
-    }
-    Ok(match system {
-        RemoteSystem::Unix => sh_command(
-            &format!("{UNIX_HOME}{UNIX_PROGRAM}\nexec \"$program\" {arguments}"),
-            &[remote_home.unwrap_or_default()],
-        ),
-        RemoteSystem::Windows => powershell_command(&format!(
-            "{}{WINDOWS_PROGRAM}; & $program {arguments}; exit $LASTEXITCODE",
-            windows_home_script(remote_home),
-        )),
-    })
-}
-
 fn serve_arguments(wake: bool) -> &'static str {
     if wake {
         "machine serve"
@@ -876,23 +823,6 @@ pub fn bootstrap_action(
             })
         }
     }
-}
-
-/// Probes, optionally installs, and hands the same SSH streams to machine serve.
-pub fn remote_bootstrap_command(
-    system: RemoteSystem,
-    remote_home: Option<&str>,
-    build: &str,
-    wake: bool,
-    may_install: bool,
-) -> Result<String, SshArgumentError> {
-    bootstrap_command(
-        system,
-        remote_home,
-        build,
-        BootstrapTarget::Serve { wake, may_install },
-        None,
-    )
 }
 
 /// Sends the bootstrap to the selected login shell and returns serve's exit status through it.
@@ -1202,6 +1132,7 @@ fn check_home(home: &str) -> Result<(), SshArgumentError> {
     Ok(())
 }
 
+#[cfg(windows)]
 pub(crate) fn home_hex(home: &str) -> Result<String, SshArgumentError> {
     check_home(home)?;
     Ok(home.bytes().map(|byte| format!("{byte:02x}")).collect())
@@ -1390,5 +1321,67 @@ mod tests {
         std::fs::remove_file(&socket).unwrap();
         remove_ssh_control_dir(&home);
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn ssh_install_routes_by_version_and_pins_the_complete_build() {
+        let version = "0.1.6";
+        let build = format!("{version}+1700000000.{}", "d".repeat(40));
+        let unix = bootstrap_command(
+            RemoteSystem::Unix,
+            Some("/qa/selected home"),
+            &build,
+            BootstrapTarget::Serve {
+                wake: true,
+                may_install: true,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(
+            unix.contains(
+                "--version \"$4\" --expected-build \"$5\" --install-root \"$FACADE_HOME\" --no-path"
+            ),
+            "{unix}"
+        );
+        assert!(
+            unix.contains("'/qa/selected home'") && unix.contains("/releases/0.1.6/"),
+            "{unix}"
+        );
+        assert!(unix.ends_with(&format!("'{version}' '{build}'")), "{unix}");
+        assert!(unix.contains("\"$report\" != \"facade $5\""), "{unix}");
+
+        let windows = bootstrap_command(
+            RemoteSystem::Windows,
+            Some("C:\\qa\\selected home"),
+            &build,
+            BootstrapTarget::Serve {
+                wake: true,
+                may_install: true,
+            },
+            None,
+        )
+        .unwrap();
+        let encoded = windows
+            .split_once("FromBase64String('")
+            .unwrap()
+            .1
+            .split_once("')")
+            .unwrap()
+            .0;
+        let script = String::from_utf8(crate::base64::decode(encoded).unwrap()).unwrap();
+        for expected in [
+            "/releases/0.1.6/",
+            "ExpectedBuild",
+            "InstallRoot",
+            "NoPath",
+            &build,
+        ] {
+            assert!(script.contains(expected), "missing {expected}: {script}");
+        }
+        assert!(
+            script.contains(&format!("$report -cne 'facade {build}'")),
+            "{script}"
+        );
     }
 }

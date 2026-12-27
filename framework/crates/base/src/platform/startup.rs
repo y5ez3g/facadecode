@@ -55,15 +55,6 @@ pub struct Ticket {
     pub hard: u64,
 }
 
-impl Ticket {
-    pub fn process(&self) -> ProcessIdentity {
-        ProcessIdentity {
-            pid: self.pid,
-            birth: self.birth.clone(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Progress {
     at: u64,
@@ -867,10 +858,6 @@ impl Attempt {
         };
         save(&self.directory.join("launch-failed"), &failed)?;
         self.enqueue_failure(&failed)
-    }
-
-    pub fn launch_failure(&self) -> Option<Failure> {
-        load(&self.directory.join("launch-failed"))
     }
 
     fn enqueue_failure(&self, failure: &Failure) -> io::Result<()> {

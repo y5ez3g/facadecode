@@ -13,10 +13,12 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 #[cfg(unix)]
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+#[cfg(unix)]
+use std::time::Instant;
 
 #[cfg(unix)]
 use nix::errno::Errno;
@@ -127,12 +129,6 @@ pub fn monotonic_now() -> u64 {
         .saturating_add(now.tv_nsec as u64)
 }
 
-/// The moment `CLOCK_MONOTONIC` reads `at` nanoseconds; now, once it has.
-pub fn instant_at(at: u64) -> Instant {
-    let left = Duration::from_nanos(at.saturating_sub(monotonic_now()));
-    Instant::now() + left
-}
-
 // Who a process is.
 
 /// What the kernel says of a process.
@@ -231,6 +227,7 @@ pub fn presence(identity: &ProcessIdentity) -> io::Result<Presence> {
 // Watching a process that is not this process's child until it ends.
 
 /// How often `/proc/<pid>/stat` is read while a process is watched without a process descriptor.
+#[cfg(unix)]
 pub const PROC_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// How the system lets a process be watched, or that it has ended already.
@@ -334,14 +331,6 @@ impl ProcessObservation {
     pub fn signal(&self, signal: Signal) -> io::Result<bool> {
         os::signal(self.descriptor(), &self.identity, signal)
     }
-}
-
-/// Waits up to `timeout` for the process `identity` to end, and returns whether it did.
-pub fn wait_for_end(identity: &ProcessIdentity, timeout: Duration) -> io::Result<bool> {
-    let Observed::Watching(observation) = ProcessObservation::open(identity)? else {
-        return Ok(true);
-    };
-    observation.wait(timeout)
 }
 
 /// Sends `signal` to the ID of the process `identity` right after checking its birth value, and
@@ -566,11 +555,6 @@ pub fn executable(identity: &ProcessIdentity) -> io::Result<Option<PathBuf>> {
     Ok(while_same(identity, || os::executable(identity.pid))?.flatten())
 }
 
-/// The name the system lists process `pid` under; None where no process has that ID.
-pub fn name(pid: u32) -> io::Result<Option<String>> {
-    os::name(pid)
-}
-
 /// The processes `pid` descends from, its parent first, up to and leaving out the system's first
 /// process. The line stops early at a parent that ended meanwhile or cannot be read.
 pub fn ancestors(pid: u32) -> Vec<u32> {
@@ -585,30 +569,6 @@ pub fn ancestors(pid: u32) -> Vec<u32> {
         at = up;
     }
     line
-}
-
-/// The process of the program that runs this one: its nearest ancestor that is not a shell, as a
-/// CLI runs its hooks through `sh -c`. None where none that can be read is one.
-pub fn calling_program() -> Option<u32> {
-    calling_program_of(std::process::id())
-}
-
-/// The process of the program that runs process `pid`, as [`calling_program`] finds it.
-pub fn calling_program_of(pid: u32) -> Option<u32> {
-    let line = ancestors(pid).into_iter();
-    nearest_program(line.map(|up| (up, name(up).ok().flatten())))
-}
-
-/// The first process of `line`, given with its name, whose name is known and is not a shell's:
-/// a CLI runs its hooks through `sh -c` on Unix, and through Git Bash or `cmd.exe` on Windows.
-fn nearest_program(line: impl IntoIterator<Item = (u32, Option<String>)>) -> Option<u32> {
-    let is_program = |name: &str| !["sh", "bash", "zsh", "dash", "cmd"].contains(&name);
-    for (pid, name) in line {
-        if name.as_deref().is_some_and(is_program) {
-            return Some(pid);
-        }
-    }
-    None
 }
 
 // What a process started with.
@@ -708,34 +668,6 @@ pub fn signal_number(name: &str) -> Option<i32> {
     {
         let _ = name;
         None
-    }
-}
-
-#[cfg(unix)]
-impl ProcessObservation {
-    /// Returns once the process ended: when its descriptor becomes readable on tokio's reactor, and
-    /// checked every [`PROC_POLL_INTERVAL`] too, or only so without a descriptor. Needs a tokio
-    /// runtime.
-    pub async fn until_ended(&self) {
-        use tokio::io::Interest;
-        use tokio::io::unix::AsyncFd;
-        let watched = self
-            .exit_event
-            .as_ref()
-            .and_then(|event| event.try_clone().ok())
-            // SAFETY: the copy is owned by the AsyncFd, so it stays open, and the same descriptor,
-            // for as long as it is registered.
-            .and_then(|copy| {
-                unsafe { AsyncFd::register_with_interest(copy, Interest::READABLE) }.ok()
-            });
-        while !matches!(self.ended(), Ok(Some(true))) {
-            match &watched {
-                Some(watched) => {
-                    let _ = tokio::time::timeout(PROC_POLL_INTERVAL, watched.readable()).await;
-                }
-                None => tokio::time::sleep(PROC_POLL_INTERVAL).await,
-            }
-        }
     }
 }
 
@@ -854,12 +786,6 @@ mod os {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
-    }
-
-    /// `/proc/<pid>/comm`, the name the process runs under.
-    pub(super) fn name(pid: u32) -> io::Result<Option<String>> {
-        let comm = read(pid, "comm")?;
-        Ok(comm.map(|comm| comm.trim_end_matches('\n').to_string()))
     }
 
     /// The entries of `/proc/<pid>/environ`, the environment the process started with.
@@ -1214,24 +1140,6 @@ mod os {
             .next()
             .unwrap_or_default();
         Ok(Some(PathBuf::from(std::ffi::OsStr::from_bytes(path))))
-    }
-
-    /// The name `proc_name` gives the process.
-    pub(super) fn name(pid: u32) -> io::Result<Option<String>> {
-        let mut buffer = [0u8; 256];
-        let size = buffer.len() as u32;
-        // SAFETY: proc_name writes at most `size` bytes and returns how many it wrote.
-        let written =
-            unsafe { libc::proc_name(pid as libc::c_int, buffer.as_mut_ptr().cast(), size) };
-        if written <= 0 {
-            let failed = io::Error::last_os_error();
-            return match Record::read(pid)? {
-                None => Ok(None),
-                Some(_) => Err(failed),
-            };
-        }
-        let name = String::from_utf8_lossy(&buffer[..written as usize]);
-        Ok(Some(name.into_owned()))
     }
 
     /// The environment's entries the process started with, from `sysctl(KERN_PROCARGS2)`.
@@ -1719,21 +1627,6 @@ mod tests {
         assert_eq!(snapshot(pid).unwrap(), None);
     }
 
-    #[test]
-    fn a_deadline_on_the_monotonic_clock_becomes_a_local_moment() {
-        let now = monotonic_now();
-        let soon = instant_at(now + 2_000_000_000);
-        let left = soon.saturating_duration_since(Instant::now());
-        assert!(
-            left > Duration::from_millis(1500) && left <= Duration::from_secs(2),
-            "{left:?}"
-        );
-        assert!(
-            instant_at(now.saturating_sub(1)) <= Instant::now(),
-            "an overdue deadline is due now"
-        );
-    }
-
     #[cfg(target_os = "linux")]
     #[test]
     fn only_enosys_or_eperm_from_the_self_probe_selects_reading_proc() {
@@ -1985,50 +1878,6 @@ mod tests {
         nix::sys::signal::kill(Pid::from_raw(sleeper as i32), Signal::SIGKILL).unwrap();
         shell.wait().unwrap();
         assert_eq!(parent(sleeper).unwrap(), None, "the shell reaped its child");
-    }
-
-    /// A process's name is the one it runs under; a process that ended has none. The program that
-    /// runs a process is its nearest ancestor that is not a shell, as a hook run through `sh -c`
-    /// finds the CLI that ran it.
-    #[test]
-    fn a_process_is_named_and_the_program_that_runs_one_is_its_nearest_ancestor_but_a_shell() {
-        let mut sleeper = std::process::Command::new("/bin/sleep")
-            .arg("60")
-            .env("FACADE_HOME", std::env::temp_dir())
-            .spawn()
-            .unwrap();
-        // On Linux, the spawn returns once the program took over the child, a moment before the
-        // kernel names the child for it: until then it has the name of the thread that spawned it,
-        // as `unix_process::t`. A loaded machine has taken over a second.
-        let named_at = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while name(sleeper.id()).unwrap().as_deref() != Some("sleep")
-            && std::time::Instant::now() < named_at
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(name(sleeper.id()).unwrap().as_deref(), Some("sleep"));
-        sleeper.kill().unwrap();
-        sleeper.wait().unwrap();
-        assert_eq!(name(sleeper.id()).unwrap(), None, "ended and reaped");
-        let named = |name: &str| Some(name.to_string());
-        assert_eq!(
-            nearest_program([
-                (9, named("sh")),
-                (8, named("zsh")),
-                (7, named("agy")),
-                (6, named("launchd"))
-            ]),
-            Some(7)
-        );
-        assert_eq!(
-            nearest_program([(9, None), (8, named("bash")), (7, named("codex"))]),
-            Some(7),
-            "one that cannot be read is passed"
-        );
-        assert_eq!(
-            nearest_program([(9, named("sh")), (8, named("dash"))]),
-            None
-        );
     }
 
     /// `/proc/<pid>/stat` names the parent after the state, past a command name that may hold

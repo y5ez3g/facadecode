@@ -3,7 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::address::mcp::{exact_machine_selector, format_reference};
+use crate::address::mcp::exact_machine_selector;
 use crate::process::{EndReason, ProcessExit, ProcessState};
 
 use super::machine::WindowRef;
@@ -177,18 +177,6 @@ pub enum ToolsState {
     Unknown,
 }
 
-impl ToolsState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ToolsState::NotInjected => "not_injected",
-            ToolsState::Connecting => "connecting",
-            ToolsState::Available => "available",
-            ToolsState::Unavailable => "unavailable",
-            ToolsState::Unknown => "unknown",
-        }
-    }
-}
-
 /// Why an agent's CLI cannot use the Facade Framework tools it was given.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -211,17 +199,6 @@ pub enum ToolsReason {
 }
 
 impl ToolsReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ToolsReason::NotGiven => "not_given",
-            ToolsReason::NotConnected => "not_connected",
-            ToolsReason::NotStarted => "not_started",
-            ToolsReason::Disconnected => "disconnected",
-            ToolsReason::Ended => "ended",
-            ToolsReason::Unknown => "unknown",
-        }
-    }
-
     /// The reason as words a person reads after the tools' state:
     /// `its connection to the Facade Framework server closed`.
     pub fn words(self) -> &'static str {
@@ -274,22 +251,6 @@ pub enum ManagedAgentState {
     Unrecognized,
 }
 
-impl ManagedAgentState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ManagedAgentState::Starting => "starting",
-            ManagedAgentState::Working => "working",
-            ManagedAgentState::WaitingForYou => "waiting_for_you",
-            ManagedAgentState::JustDone => "just_done",
-            ManagedAgentState::Idle => "idle",
-            ManagedAgentState::Error => "error",
-            ManagedAgentState::Ended => "ended",
-            ManagedAgentState::Unknown => "unknown",
-            ManagedAgentState::Unrecognized => "unrecognized",
-        }
-    }
-}
-
 /// More about an agent's state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct StateDetail {
@@ -339,18 +300,6 @@ pub enum StateReason {
 }
 
 impl StateReason {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StateReason::NotShown => "not_shown",
-            StateReason::Asked => "asked",
-            StateReason::TakenBack => "taken_back",
-            StateReason::Unrecognized => "unrecognized",
-            StateReason::NotReady => "not_ready",
-            StateReason::ToolsUnavailable => "tools_unavailable",
-            StateReason::Unknown => "unknown",
-        }
-    }
-
     /// The reason as words a person reads after the state: `its CLI's previous status no longer
     /// applies`.
     pub fn words(self) -> &'static str {
@@ -401,16 +350,6 @@ impl WaitKind {
             Self::Unknown | Self::Unrecognized => None,
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            WaitKind::Permission => "permission",
-            WaitKind::Question => "question",
-            WaitKind::Auth => "auth",
-            WaitKind::Unknown => "unknown",
-            WaitKind::Unrecognized => "unrecognized",
-        }
-    }
 }
 
 /// How an agent's process ended.
@@ -427,17 +366,6 @@ pub enum HowEnded {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-impl HowEnded {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            HowEnded::Normal => "normal",
-            HowEnded::Stopped => "stopped",
-            HowEnded::Crashed => "crashed",
-            HowEnded::Unknown => "unknown",
-        }
-    }
 }
 
 pub fn exit_words(exit: &ProcessExit, how: Option<HowEnded>) -> String {
@@ -539,17 +467,10 @@ pub struct AgentRef {
 
 impl AgentRef {
     pub fn exact_address(&self) -> String {
-        self.address(&exact_machine_selector(&self.machine_id))
-    }
-
-    pub fn address(&self, machine_selector: &str) -> String {
-        format_reference(&self.agent_id, Some(machine_selector))
-    }
-
-    pub fn label(&self, local_machine_id: &str, machine_selector: &str) -> String {
-        format_reference(
-            &self.agent_id,
-            (self.machine_id != local_machine_id).then_some(machine_selector),
+        format!(
+            "#{}@{}",
+            self.agent_id,
+            exact_machine_selector(&self.machine_id)
         )
     }
 }
@@ -683,23 +604,6 @@ pub enum AgentState {
     Unrecognized,
 }
 
-impl AgentState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AgentState::Online => "online",
-            AgentState::Starting => "starting",
-            AgentState::Working => "working",
-            AgentState::WaitingForYou => "waiting_for_you",
-            AgentState::JustDone => "just_done",
-            AgentState::Idle => "idle",
-            AgentState::Error => "error",
-            AgentState::Ended => "ended",
-            AgentState::Unknown => "unknown",
-            AgentState::Unrecognized => "unrecognized",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AttachmentKind {
@@ -723,19 +627,16 @@ mod tests {
     fn a_state_s_reason_is_a_value_with_its_words_and_one_this_build_does_not_know_reads_as_unknown()
      {
         let reasons = [
-            StateReason::NotShown,
-            StateReason::Asked,
-            StateReason::TakenBack,
-            StateReason::Unrecognized,
-            StateReason::NotReady,
+            (StateReason::NotShown, "not_shown"),
+            (StateReason::Asked, "asked"),
+            (StateReason::TakenBack, "taken_back"),
+            (StateReason::Unrecognized, "unrecognized"),
+            (StateReason::NotReady, "not_ready"),
         ];
-        for reason in reasons {
+        for (reason, name) in reasons {
+            assert_eq!(serde_json::to_value(reason).unwrap(), json!(name));
             assert_eq!(
-                serde_json::to_value(reason).unwrap(),
-                json!(reason.as_str())
-            );
-            assert_eq!(
-                serde_json::from_value::<StateReason>(json!(reason.as_str())).unwrap(),
+                serde_json::from_value::<StateReason>(json!(name)).unwrap(),
                 reason
             );
             assert!(

@@ -569,11 +569,6 @@ impl Candidate {
     pub fn into_process(self) -> ServiceProcess {
         ServiceProcess(self.child)
     }
-
-    #[cfg(unix)]
-    pub fn into_child(self) -> Child {
-        self.child
-    }
 }
 
 impl StartupReport {
@@ -687,8 +682,6 @@ impl RestartBackoff {
     pub const HEALTHY_AFTER: Duration = Duration::from_secs(60);
     /// How long a start waits for the service's report.
     pub const STARTUP_REPORT_TIMEOUT: Duration = Duration::from_secs(10);
-    /// How long a check that a service ended waits.
-    pub const END_CHECK_TIMEOUT: Duration = Duration::from_millis(500);
 
     /// Sets the next start at `now` plus the delay, and returns that delay; each one doubles the
     /// next, up to [`Self::MAX_DELAY`].
@@ -859,11 +852,6 @@ impl ServiceProcess {
         self.0.id()
     }
 
-    /// Its exit, where it has ended, without waiting.
-    pub fn try_wait(&mut self) -> io::Result<Option<ProcessExit>> {
-        Ok(self.0.try_wait()?.map(exit_of))
-    }
-
     /// Waits for it to end, and returns its exit.
     pub fn wait(mut self) -> io::Result<ProcessExit> {
         self.0.wait().map(exit_of)
@@ -1019,7 +1007,7 @@ mod tests {
         for service in [Service::Keeper, Service::Daemon] {
             let words = [TEST, "--exact", "--nocapture"];
             let started = launch(service, &home, &program, &words).unwrap();
-            assert!(started.into_child().wait().unwrap().success());
+            assert_eq!(started.into_process().wait().unwrap().code, Some(0));
             let log = home.join("framework/logs").join(service.log_name());
             let written = std::fs::read_to_string(log).unwrap();
             let told = format!("started for {}\n", home.display());

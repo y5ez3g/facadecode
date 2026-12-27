@@ -21,13 +21,13 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_BASIC_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_VM_READ,
-    QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+    GetProcessTimes, OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, PROCESS_VM_READ, QueryFullProcessImageNameW,
+    TerminateProcess, WaitForSingleObject,
 };
 
-use super::{Observed, PROC_POLL_INTERVAL, Presence, ProcessObservation};
-use crate::process::{ProcessExit, ProcessIdentity};
+use super::{Observed, Presence, ProcessObservation};
+use crate::process::ProcessIdentity;
 
 /// The birth value of process `pid`; None where no process has that ID.
 pub fn birth(pid: u32) -> io::Result<Option<String>> {
@@ -127,35 +127,6 @@ impl ProcessObservation {
         let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX - 1);
         wait_for(self.process.as_handle(), milliseconds.min(u32::MAX - 1))
     }
-
-    /// The process's exit once it ended; None while it runs. For the keeper.
-    pub fn exit(&self) -> io::Result<Option<ProcessExit>> {
-        if !has_ended(self.process.as_handle())? {
-            return Ok(None);
-        }
-        let mut code = 0u32;
-        // SAFETY: the handle is open with PROCESS_QUERY_LIMITED_INFORMATION; code is writable.
-        if unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Some(ProcessExit {
-            code: Some(code as i32),
-            signal: None,
-            reason: None,
-            at: crate::time::iso_now(),
-        }))
-    }
-
-    /// Returns once the process ended, through a wait completion packet on the terminal I/O
-    /// thread's completion port. Needs a tokio runtime.
-    pub async fn until_ended(&self) {
-        let ended = crate::platform::io_thread::process_end(self.as_handle()).await;
-        if ended.is_err() {
-            while !matches!(self.ended(), Ok(Some(true))) {
-                tokio::time::sleep(PROC_POLL_INTERVAL).await;
-            }
-        }
-    }
 }
 
 impl AsHandle for ProcessObservation {
@@ -240,19 +211,6 @@ pub(super) fn executable(pid: u32) -> io::Result<Option<PathBuf>> {
     Ok(Some(PathBuf::from(OsString::from_wide(
         &path[..length as usize],
     ))))
-}
-
-/// The image's file name without `.exe`.
-pub(super) fn name(pid: u32) -> io::Result<Option<String>> {
-    Ok(listed(pid)?.map(|entry| {
-        let length = entry.szExeFile.iter().position(|&unit| unit == 0);
-        let name =
-            String::from_utf16_lossy(&entry.szExeFile[..length.unwrap_or(entry.szExeFile.len())]);
-        match name.len().checked_sub(4) {
-            Some(stem) if name[stem..].eq_ignore_ascii_case(".exe") => name[..stem].to_string(),
-            _ => name,
-        }
-    }))
 }
 
 /// The entries of the process environment block of process `pid`, each in UTF-8, leaving out
