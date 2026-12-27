@@ -1,3 +1,5 @@
+//! Checks when Codex can submit a wrapped draft and when an edit must stop submission.
+
 use super::*;
 
 /// The opening message the W264-75 run's driver sent to seat 2: one line of 633 characters, under
@@ -26,7 +28,9 @@ const DRAWN: usize = 319;
 /// daemon read when m2's deadline passed. The working folder's name and the run's token are
 /// replaced with equal-width text.
 fn journal() -> Vec<Option<&'static [u8]>> {
-    let records = records_of(include_bytes!("codex-w264-a1.log"));
+    let records = records_of(include_bytes!(
+        "../../../../../drivers/tests/cases/codex/agent/codex-w264-a1.log"
+    ));
     assert_eq!(records.len(), DRAWN);
     records
 }
@@ -100,23 +104,18 @@ async fn paste_numbered(
     deadline: Instant,
 ) -> (Actor, TestCli, watch::Receiver<Option<Settled>>, u64) {
     let (mut actor, mut cli) = test_actor_sized(home, messages, "codex", 120, 30).await;
-    let rule = facade_rules::find("codex").unwrap().unwrap();
-    let console = facade_rules::ConsoleTyping {
+    let program = crate::catalog::cli(Some("codex"));
+    let console = facade_kernel::typing::ConsoleTyping {
         per_char: Duration::from_millis(3),
         records_above_bmp: true,
         line_break: Some(facade_base::terminal::KeyRecord::SHIFT_ENTER),
         burst_end_key: Some(facade_base::terminal::KeyRecord::RIGHT),
         key_records: false,
     };
-    actor.typist = Typist::new(
-        &actor.id,
-        Some(rule),
-        Some(console),
-        messages.delivery_handle(),
-    );
+    actor.typist = Typist::new(program, Some(console), messages.delivery_handle());
     for record in before {
         replay(&mut actor, *record);
-        read_queued_probe_input(&mut actor, &mut cli).await;
+        read_queued_input(&mut actor, &mut cli).await;
     }
     assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
 
@@ -131,12 +130,13 @@ async fn paste_numbered(
             sender: Sender::person(),
         },
     ));
-    actor.type_next();
+    until_offered(&mut actor).await;
     let paste = actor.pending_delivery.as_ref().expect("m2's paste");
     assert!(matches!(paste.kind, DeliveryWrite::Paste));
     let bytes = paste.write.clone();
     issue_delivery(&mut actor).await;
     expect_cli_input(&mut cli, &bytes);
+    replay_header(&mut actor, &mut cli, text.chars().next().unwrap()).await;
     (actor, cli, settled, number)
 }
 
@@ -152,15 +152,6 @@ async fn enter_follows(actor: &mut Actor) -> bool {
     false
 }
 
-/// The frame the actor reads now, as a draft without paint since the paste.
-fn read_without_paint(actor: &mut Actor) -> facade_rules::BoxReading {
-    forget_paint(actor);
-    let reading = actor.read_screen_input();
-    assert_eq!(reading.info.state, InputState::Draft);
-    assert_eq!(reading.paste_drawing, None);
-    reading
-}
-
 // MSG-34. While Codex drew m2 under load, its synchronized updates outlasted their timeout 15
 // times. Even without any paint since the paste, the last frame shows the whole paste, its body
 // wrapped at Codex's word breaks, with the caret after the typed space, and the paste is the
@@ -168,13 +159,12 @@ fn read_without_paint(actor: &mut Actor) -> facade_rules::BoxReading {
 #[tokio::test]
 async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_without_paint() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-replay");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-replay");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2).await;
     for record in &records[BEFORE_PASTE..] {
         replay(&mut actor, *record);
     }
-    read_without_paint(&mut actor);
 
     assert!(enter_follows(&mut actor).await, "the Enter over m2's draft");
     issue_delivery(&mut actor).await;
@@ -191,7 +181,7 @@ async fn msg_34_codex_gets_its_enter_over_a_wrapped_draft_without_paint() {
 #[tokio::test]
 async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_characters() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-chinese");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-chinese");
     let (messages, _) = messages();
     let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2_HAN).await;
     let body = M2_HAN.split_once('\n').unwrap().1;
@@ -207,7 +197,6 @@ async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_ch
     replay(&mut actor, None);
     let caret_only = format!("\x1b[?2026h\x1b[27;{caret}H\x1b[?25h\x1b[?2026l");
     replay(&mut actor, Some(caret_only.as_bytes()));
-    read_without_paint(&mut actor);
 
     assert!(enter_follows(&mut actor).await, "the Enter over m2's draft");
     issue_delivery(&mut actor).await;
@@ -225,18 +214,15 @@ async fn msg_34_codex_gets_its_enter_over_a_chinese_draft_wrapped_between_two_ch
 #[tokio::test]
 async fn msg_34_codex_gets_no_enter_over_a_literal_draft_after_a_person_s_keys() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-person-keys");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-person-keys");
     let (messages, _) = messages();
-    let (mut actor, mut cli, _settled) = paste_m2(&home, &messages, &records, M2).await;
+    let (mut actor, mut cli, settled) = paste_m2(&home, &messages, &records, M2).await;
     write_person_bytes(&mut actor, &mut cli, b"x\x7f").await;
     for record in &records[BEFORE_PASTE..] {
         replay(&mut actor, *record);
     }
-    let rule = facade_rules::find("codex").unwrap().unwrap();
-    assert!(!enter_follows(&mut actor).await, "with paint");
-    let reading = read_without_paint(&mut actor);
-    assert!(reading.shows_literal_paste(&rule.paste, &format!("{M2} ")));
-
+    assert!(shown(&actor).contains("📨 Message m2"));
+    assert_unconfirmed_paste(&settled, false);
     assert!(!enter_follows(&mut actor).await);
 }
 
@@ -245,7 +231,7 @@ async fn msg_34_codex_gets_no_enter_over_a_literal_draft_after_a_person_s_keys()
 #[tokio::test]
 async fn msg_34_codex_gets_no_enter_over_a_draft_a_person_edited() {
     let records = journal();
-    let home = crate::test_folder::TestFolder::new("codex-w264-a1-person-edit");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-a1-person-edit");
     let (messages, _) = messages();
     let (mut actor, mut cli, _settled) = paste_m2(&home, &messages, &records, M2).await;
     write_person_bytes(&mut actor, &mut cli, b"\x7f\x7f").await;
@@ -256,10 +242,7 @@ async fn msg_34_codex_gets_no_enter_over_a_draft_a_person_edited() {
         &mut actor,
         Some(b"\x1b[?2026h\x1b[27;59H \x1b[27;59H\x1b[?2026l"),
     );
-    let rule = facade_rules::find("codex").unwrap().unwrap();
-    let reading = actor.read_screen_input();
-    assert!(reading.draft.as_deref().unwrap().ends_with(" word ready"));
-    assert!(!reading.shows_literal_paste(&rule.paste, &format!("{M2} ")));
+    assert!(shown(&actor).contains(" word ready"));
 
     assert!(!enter_follows(&mut actor).await);
 }
@@ -270,29 +253,36 @@ async fn msg_34_codex_gets_no_enter_over_a_draft_a_person_edited() {
 /// Each agent had its own message number. The working folders and the runs' tokens are replaced
 /// with equal-width text, so each body is M2's.
 const SLOW_SEATS: [(&str, u32, &[u8]); 5] = [
-    ("W264-75 a42", 42, include_bytes!("codex-w264-75-a42.log")),
-    ("W264-75 a46", 46, include_bytes!("codex-w264-75-a46.log")),
+    (
+        "W264-75 a42",
+        42,
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75-a42.log"),
+    ),
+    (
+        "W264-75 a46",
+        46,
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75-a46.log"),
+    ),
     (
         "W264-75-b a42",
         42,
-        include_bytes!("codex-w264-75b-a42.log"),
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a42.log"),
     ),
     (
         "W264-75-b a49",
         50,
-        include_bytes!("codex-w264-75b-a49.log"),
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a49.log"),
     ),
     (
         "W264-75-b a74",
         54,
-        include_bytes!("codex-w264-75b-a74.log"),
+        include_bytes!("../../../../../drivers/tests/cases/codex/agent/codex-w264-75b-a74.log"),
     ),
 ];
 
 /// How many of `records` Codex had drawn when it last waited with its input empty before it showed
 /// any of `text`: where the typist pasted it.
 fn paste_point(records: &[Option<&[u8]>], text: &str) -> usize {
-    let rule = facade_rules::find("codex").unwrap().unwrap();
     let mut screen = facade_screen::Screen::new(120, 30, 0);
     let mut empty = None;
     for (index, record) in records.iter().enumerate() {
@@ -300,25 +290,19 @@ fn paste_point(records: &[Option<&[u8]>], text: &str) -> usize {
             Some(bytes) => screen.feed(bytes),
             None => screen.end_synchronized_update(),
         };
-        let reading = facade_rules::read_box(&rule.input, &screen.view());
-        if reading
-            .typed_paste_len(&rule.paste, text)
-            .is_some_and(|typed| typed > 0)
-        {
-            return empty.expect("an empty input before the draft");
+        if crate::agent::reading::visible(&screen).contains(text.chars().next().unwrap()) {
+            return empty.expect("a complete frame before the draft");
         }
-        if reading.info.state == InputState::Usable {
+        if screen.output_frame_complete() {
             empty = Some(index + 1);
         }
     }
     panic!("no frame shows the message")
 }
 
-// MSG-55. Codex drew the opening message of each seat over more than its deadline, and first showed
-// all of it in the frame the daemon read when the deadline passed, so the message failed. The
-// replay keeps each seat's frames and their order, and puts the deadline after every frame but that
-// last one, on a clock paused once the paste is written, so a slow host cannot pass it. The frames before it show the draft growing, and each that shows
-// more of the message moves the deadline on, so the last one gets its Enter.
+// MSG-55. Codex first showed the complete message after the original deadline. Replay each
+// seat in order. The deadline set at paste start must cover the final frame and Enter.
+// Pause the clock after writing the paste so that host load cannot change the test.
 #[tokio::test]
 async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() {
     let body = M2.split_once('\n').unwrap().1;
@@ -327,7 +311,7 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
         let records = records_of(log);
         let text = format!("📨 Message m{number} from command line\n{body}");
         let pasted = paste_point(&records, &text);
-        let home = crate::test_folder::TestFolder::new("codex-w264-slow-draft");
+        let home = facade_base::test_support::TestFolder::new("codex-w264-slow-draft");
         let (messages, _) = messages();
         let deadline = Instant::now() + Duration::from_secs(10);
         let (mut actor, mut cli, settled) =
@@ -367,9 +351,8 @@ async fn msg_55_codex_gets_its_enter_over_a_draft_that_grew_past_its_deadline() 
     );
 }
 
-// MSG-55, end to end. A waiting send's backstop settles its delivery by the deadline, and follows the
-// deadline the typist moved while the draft grew. The first slow seat's draft grows past its first
-// deadline and past both of the backstop's graces, then gets its Enter, and the send is delivered.
+// MSG-55. The slow seat finishes drawing after the initial deadline and both grace periods.
+// The sender still waits for the transfer allowance set at paste start.
 #[tokio::test]
 async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadline() {
     let body = M2.split_once('\n').unwrap().1;
@@ -377,7 +360,7 @@ async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadli
     let records = records_of(log);
     let text = format!("📨 Message m{number} from command line\n{body}");
     let pasted = paste_point(&records, &text);
-    let home = crate::test_folder::TestFolder::new("codex-w264-slow-send");
+    let home = facade_base::test_support::TestFolder::new("codex-w264-slow-send");
     let (messages, _) = messages();
     let deadline = Instant::now() + Duration::from_secs(10);
     let (mut actor, mut cli, settled, kept) =
@@ -419,8 +402,20 @@ async fn msg_55_a_waiting_send_is_delivered_after_its_draft_grew_past_its_deadli
     );
     issue_delivery(&mut actor).await;
     expect_cli_input(&mut cli, b"\r");
-    let empty = synchronized(&format!("\x1b[2J{CODEX_WINDOWS_COMPOSER}"));
+    // Restore this seat's actual recorded prompt and neighboring lines, which
+    // differ from the prompt in the separate Windows L25 recording.
+    let mut original = facade_screen::Screen::new(120, 30, 0);
+    for output in records[..pasted].iter().flatten() {
+        original.feed(output);
+    }
+    let previous = crate::agent::reading::visible(&original);
+    let empty = synchronized(&format!(
+        "\x1b[2J\x1b[H{}",
+        previous.trim_end().replace('\n', "\r\n")
+    ));
     read_output(&mut actor, &mut cli, empty.as_bytes()).await;
+    actor.type_next();
+    tokio::time::advance(Duration::from_millis(200)).await;
     actor.type_next();
     assert!(was_delivered(&settled), "{seat}: delivered");
     backstop.await.unwrap();

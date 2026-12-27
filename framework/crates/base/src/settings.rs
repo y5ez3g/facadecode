@@ -7,9 +7,9 @@
 //!   file's path and, where known, its line and column (SET-5, SET-9, SET-13, SET-17, SEC-45). Nothing is guessed, and
 //!   no default stands in.
 //!
-//! The whole file is checked as the extension checks it. `yolo`, the names of `names` and the
-//! members of `clis` are kept, each on its own; `facade_rules::entries` reads the CLI entries
-//! (SET-6 to SET-9). The Facade Framework reads the file and never writes it.
+//! Facade Framework validates the whole file in the same way as the extension. It keeps `yolo`, the
+//! names in `names` and the entries in `clis` separate. `facade_kernel::entries` reads the CLI
+//! entries (SET-6 to SET-9). Facade Framework reads the file and never writes it.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -675,7 +675,7 @@ impl Cursor<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     const FILE: &str = "~/.facade/facade.json";
 

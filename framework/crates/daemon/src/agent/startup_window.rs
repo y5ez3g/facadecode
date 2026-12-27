@@ -5,10 +5,9 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{MAX_START_TIME, START_TIMEOUT};
+use super::{MAX_START_TIME, RELAY_GRACE, START_TIMEOUT};
 
 const STEP: Duration = Duration::from_secs(5);
-const RELAY_GRACE: Duration = Duration::from_secs(120);
 const CPU_PROGRESS: Duration = Duration::from_millis(100);
 const OUTPUT_PROGRESS: usize = 64;
 

@@ -34,10 +34,6 @@ fn reaches(home: &TestHome, name: &str, state: &str) -> Value {
     agent
 }
 
-fn submit(home: &TestHome, name: &str, text: &str) {
-    home.run_facade_ok(&["type", name, text, "--enter"]);
-}
-
 fn notices(home: &TestHome) -> Vec<String> {
     home.submitted_messages()
         .into_iter()
@@ -376,23 +372,39 @@ fn wait_for_untaken_notice(home: &TestHome, keys: &Path) {
 }
 
 #[test]
-#[ignore = "requires the compiled higher build and expected earlier paste format"]
-fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
+#[ignore = "requires the previous and higher API v1 binaries"]
+fn msg_41_a_live_takeover_leaves_the_notice_in_the_terminal() {
+    let source =
+        PathBuf::from(std::env::var_os("FACADE_TEST_PASTE_SOURCE").expect("the previous writer"));
+    let header = std::env::var("FACADE_TEST_PASTE_HEADER")
+        .expect("the previous build's paste format")
+        .parse()
+        .expect("the previous paste format number");
+    assert!(matches!(header, 1 | 2));
+    notice_takeover(&source, header, Some(32));
+}
+
+#[test]
+#[ignore = "requires a higher API v1 binary"]
+fn msg_41_a_takeover_from_the_current_writer_needs_no_digest() {
+    notice_takeover(&test_binaries().facade, 2, None);
+}
+
+fn notice_takeover(source: &Path, version: i64, digest: Option<i64>) {
     let next = PathBuf::from(
         std::env::var_os("FACADE_TEST_API_V1_NEXT").expect("the higher API v1 binary"),
     );
     assert!(next.is_absolute() && next.is_file());
-    let version: i64 = std::env::var("FACADE_TEST_PASTE_HEADER")
-        .expect("1 for the previous build or 2 for a build with sender labels")
-        .parse()
-        .expect("the previous build's paste format");
-    let title = match version {
-        1 => "🔔 child ",
-        2 => "🔔 Facade (cannot reply) · child ",
-        _ => panic!("use a source build with a recorded paste format"),
-    };
+    assert!(source.is_absolute() && source.is_file());
     let home = TestHome::new("notice-heading-takeover");
-    home.start_facade_with(&[]);
+    let output = home
+        .command(source)
+        .args(["daemon", "--detach"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(wait_until(LOADED_TIMEOUT, || home.hello_result().is_some()));
     let old = home.hello_result().unwrap()["build"]
         .as_str()
         .unwrap()
@@ -404,18 +416,20 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
     assert!(facade_base::takes_over(next_build, &old));
 
     home.fault("hold-message-enter", "");
-    let boss = home.start_named_fake("boss", &[]);
+    let keys = home.folder().join("creator-keys");
+    let boss = home.start_named_fake("boss", &[("FAKECLI_KEYS", keys.to_str().unwrap())]);
     let mut creator = McpTestClient::open(&home, &boss.id);
     let child = start_child(&home, &mut creator, "child", None);
     home.run_facade_ok(&["stop", child["id"].as_str().unwrap()]);
     assert!(wait_until(LOADED_TIMEOUT, || home
         .screen(&boss.address)
         .contains("[Pasted text #1 +1 lines]")));
+    let before = std::fs::read(&keys).unwrap();
     assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
         .query_row(
-            "SELECT paste_header = ?1 AND length(paste_draft) = 32 AND status = 'pending' \
+            "SELECT paste_header = ?1 AND length(paste_draft) IS ?2 AND status = 'pending' \
              FROM messages WHERE number = 1 AND \"from\" = 'facade'",
-            [version],
+            (version, digest),
             |row| row.get::<_, bool>(0),
         )
         .unwrap()));
@@ -439,19 +453,23 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
     assert_eq!(home.inspect_agent(&boss.address)["agent"]["pid"], boss.pid);
     std::fs::remove_file(home.path.join("framework/hold-message-enter")).unwrap();
 
-    assert!(wait_until(LOADED_TIMEOUT, || notices(&home).len() == 1));
-    let submitted = notices(&home);
-    assert!(submitted[0].starts_with(title), "{submitted:?}");
     assert!(wait_until(LOADED_TIMEOUT, || read_store(&home)
         .query_row(
-            "SELECT paste_header = ?1 AND status = 'success' AND enter_written = 1 \
-             FROM messages WHERE number = 1",
+            "SELECT paste_header = ?1 AND status = 'failure' AND reason = 'submission_unconfirmed' \
+             AND text_written = 'unknown' AND enter_written IS NULL FROM messages WHERE number = 1",
             [version],
             |row| row.get::<_, bool>(0),
         )
         .unwrap()));
-    assert_eq!(notices(&home), submitted);
-    println!("format {version} kept the notice under v1 from {old} to {next_build}");
+    assert_eq!(std::fs::read(keys).unwrap(), before);
+    assert!(notices(&home).is_empty());
+    assert!(
+        home.screen(&boss.address)
+            .contains("[Pasted text #1 +1 lines]")
+    );
+    println!(
+        "format {version}, digest {digest:?}, left untouched under v1 from {old} to {next_build}"
+    );
 }
 
 /// A terminal caller can stop several children while the creator's CLI survives a crash.
@@ -459,7 +477,7 @@ fn a_live_takeover_submits_the_notice_under_its_recorded_heading() {
 /// (MSG-37).
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the test gate of debug builds")]
-fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
+fn msg_41_a_restart_leaves_an_expired_notice_for_the_person_to_clear() {
     let home = TestHome::new("expired-end-notice");
     home.start_facade_with(&[("FACADE_TEST_GATES", NOTICE_ENTER_WRITTEN)]);
     let (boss, keys) = start_notice_recipient(&home, &[]);
@@ -471,6 +489,7 @@ fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
 
     home.run_facade_ok(&["stop", first["id"].as_str().unwrap()]);
     wait_for_untaken_notice(&home, &keys);
+    let before = std::fs::read(&keys).unwrap();
     let keeper = home.lock_record("keeper").unwrap().0;
     pause_process(keeper);
     let old = home.kill_daemon();
@@ -481,6 +500,11 @@ fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
         .expect("the keeper starts a replacement");
 
     let mut terminal = connect(&home);
+    assert!(notices(&home).is_empty());
+    let screen = home.screen(&boss.address);
+    assert!(screen.contains("[Pasted text #1"), "{screen}");
+    assert_eq!(std::fs::read(&keys).unwrap(), before);
+    type_raw(&mut terminal, &boss.address, "\x03");
     let stops: Vec<_> = children
         .iter()
         .map(|child| stop_from_terminal(&mut terminal, &child["id"]))
@@ -492,11 +516,6 @@ fn an_expired_notice_paste_holds_later_end_notices_until_someone_clears_it() {
             "{response}"
         );
     }
-    assert!(notices(&home).is_empty());
-    let screen = home.screen(&boss.address);
-    assert!(screen.contains("[Pasted text #1"), "{screen}");
-    assert!(!std::fs::read(&keys).unwrap().contains(&0x7f));
-    type_raw(&mut terminal, &boss.address, "\x03");
     assert!(
         wait_until(secs(30), || notices(&home).len() >= children.len()),
         "{} of {} later notices submitted; creator screen:\n{}",
@@ -601,7 +620,7 @@ fn recover_a_replaced_notice_draft(expired: bool) {
             )
             .unwrap()
     };
-    assert!(wait_until(LOADED_TIMEOUT, || draft_digest_size() == Some(32)));
+    assert_eq!(draft_digest_size(), None, "MSG-41 saves no draft digest");
 
     let mut terminal = connect(&home);
     type_raw(
@@ -616,7 +635,7 @@ fn recover_a_replaced_notice_draft(expired: bool) {
     assert_eq!(
         draft_digest_size(),
         None,
-        "the person's keys revoke the saved observation"
+        "editing the paste must not persist a draft digest"
     );
     let editing_keys = || {
         std::fs::read(&keys)
@@ -626,14 +645,15 @@ fn recover_a_replaced_notice_draft(expired: bool) {
             .collect::<Vec<_>>()
     };
     let before = editing_keys();
-    let pending: bool = read_store(&home)
+    // MSG-41. Recovery can finish before clients reconnect. Save the deadline
+    // now because a final receipt has no pending deadline.
+    let deadline: String = read_store(&home)
         .query_row(
-            "SELECT status = 'pending' FROM messages WHERE \"from\" = 'facade'",
+            "SELECT deadline FROM messages WHERE \"from\" = 'facade' AND status = 'pending'",
             [],
             |row| row.get(0),
         )
-        .unwrap();
-    assert!(pending, "the notice must still be pending at the crash");
+        .expect("the notice must still be pending at the crash");
 
     let keeper = home.lock_record("keeper").unwrap().0;
     if expired {
@@ -647,23 +667,16 @@ fn recover_a_replaced_notice_draft(expired: bool) {
     }
     home.wait_for_daemon_after(old, LOADED_TIMEOUT)
         .expect("the keeper starts a replacement");
-    if !expired {
-        let time_left: bool = read_store(&home)
-            .query_row(
-                "SELECT deadline > ?1 FROM messages WHERE \"from\" = 'facade'",
-                [facade_base::time::iso_now()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(
-            time_left,
-            "the replacement must start before the original deadline"
-        );
-    }
+    assert_eq!(
+        facade_base::time::iso_now() >= deadline,
+        expired,
+        "recovery must exercise the intended side of the deadline"
+    );
     assert!(wait_until(LOADED_TIMEOUT, || {
         read_store(&home)
             .query_row(
-                "SELECT status != 'pending' FROM messages WHERE \"from\" = 'facade'",
+                "SELECT status = 'failure' AND reason = 'submission_unconfirmed' AND text_written = 'unknown' \
+             AND enter_written IS NULL FROM messages WHERE \"from\" = 'facade'",
                 [],
                 |row| row.get::<_, bool>(0),
             )

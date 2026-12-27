@@ -9,10 +9,12 @@
 //! The parts the actor owns never call one another; `actor.rs` passes what one learns to the next.
 
 mod actor;
+mod card;
+mod frames;
 mod glyph;
-mod input_gate;
 mod person;
 mod readiness;
+mod reading;
 mod screen;
 mod startup_diagnostic;
 mod startup_window;
@@ -38,17 +40,17 @@ use facade_base::{
     model::agent::{AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper},
     model::terminal::InputInfo,
 };
-use facade_screen::{Screen, ScreenView, TerminalColors, VisibleCell};
+use facade_screen::{Screen, TerminalColors};
 use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::messages::{DeliveryHandle, PromptWatch};
 use crate::startup_slots::StartupSlot;
-use crate::store::DraftDigest;
 use crate::waits::Trouble;
 use crate::{Sender, ToolsGiven};
 
 pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
+pub(crate) use frames::release_view_storage;
 pub(crate) use screen::{
     ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,
     stop_optional_checkpoints,
@@ -75,43 +77,15 @@ const ESCAPE_DELAY: Duration = Duration::from_millis(50);
 const SLOWEST_DRAW: Duration = Duration::from_millis(2500);
 /// How long a run may start without evidence of startup progress (START-44, START-46).
 pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
-/// The longest a startup with evidence of progress may wait for readiness.
-pub(crate) const MAX_START_TIME: Duration = Duration::from_secs(150);
+/// Grace period measured from the first verified relay connection, subject to `MAX_START_TIME`
+/// (START-44, START-46).
+const RELAY_GRACE: Duration = Duration::from_secs(120);
+/// Startup limit with evidence of progress. A relay that connects at the initial deadline still
+/// gets the full grace period (START-44, START-46).
+pub(crate) const MAX_START_TIME: Duration = START_TIMEOUT.saturating_add(RELAY_GRACE);
 
 // The screen log sizes its largest record by what one feed takes; a read never brings more.
 const _: () = assert!(terminal::MAX_READ_BYTES <= screen::MAX_FEED_BYTES);
-
-static VIEW_STORAGE: Mutex<Vec<ScreenView>> = Mutex::new(Vec::new());
-
-/// Releases the row storage after all managed runs have settled.
-pub(crate) fn release_view_storage() {
-    let idle = std::mem::take(&mut *VIEW_STORAGE.lock().unwrap());
-    drop(idle);
-}
-
-/// Keeps a few ordinary views' row allocations for subsequent input and state readings. A
-/// reader fills its own storage and runs without the pool lock.
-fn with_screen_view<T>(screen: &Screen, read: impl FnOnce(&ScreenView) -> T) -> T {
-    const RETAINED_VIEWS: usize = 4;
-    const RETAINED_VIEW_BYTES: usize = 160 * 1024;
-
-    let mut view = VIEW_STORAGE.lock().unwrap().pop().unwrap_or_default();
-    screen.refresh_view(&mut view);
-    let result = read(&view);
-    let bytes = view.rows.capacity() * size_of::<Vec<VisibleCell>>()
-        + view.rows.iter().map(Vec::capacity).sum::<usize>() * size_of::<VisibleCell>()
-        + view.continues.capacity();
-    if bytes <= RETAINED_VIEW_BYTES {
-        for row in &mut view.rows {
-            row.clear();
-        }
-        let mut returned = VIEW_STORAGE.lock().unwrap();
-        if returned.len() < RETAINED_VIEWS {
-            returned.push(view);
-        }
-    }
-    result
-}
 
 /// What was said to an agent, and who said it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,13 +103,6 @@ pub(crate) enum Input {
     Typed(Typing),
     /// A message for the typist to deliver into the CLI's input.
     Message(MessageTyping),
-    /// The messages of a paste an earlier daemon began, in their order: the typist finishes it
-    /// without typing it again.
-    BegunPaste {
-        messages: Vec<MessageTyping>,
-        previous_text: Option<String>,
-        draft: Option<DraftDigest>,
-    },
 }
 
 impl Input {
@@ -145,13 +112,14 @@ impl Input {
 
     /// The most bytes this input writes into the terminal, as the `console` takes them where the
     /// CLI reads console input records.
-    pub(crate) fn most_bytes(&self, console: Option<facade_rules::ConsoleTyping>) -> usize {
+    pub(crate) fn most_bytes(
+        &self,
+        console: Option<facade_kernel::typing::ConsoleTyping>,
+    ) -> usize {
         match self {
             Input::Raw(keys) => keys.len(),
             Input::Typed(typing) => typing.most_bytes(console),
             Input::Message(message) => message.most_bytes(console),
-            // A begun paste is either submitted or cleared by the typist.
-            Input::BegunPaste { .. } => 1,
         }
     }
 }
@@ -286,7 +254,7 @@ pub(crate) enum AgentCommand {
     },
     /// Holds the messages of a run's start behind its prompt until [`AgentCommand::StartPrompt`]
     /// and reserves room for the prompt's rendered text.
-    /// The ready signal follows settled tools or a live initializer that can use native startup.
+    /// The ready signal follows settled tools or a live initializer of this run (START-42).
     AwaitPrompt {
         text: String,
         ready: oneshot::Sender<()>,
@@ -364,12 +332,10 @@ pub(crate) enum ScreenStart {
     /// An empty screen in this folder: its first checkpoint and log are written before any output
     /// is read.
     New(PathBuf),
-    /// A recovered screen and its log, unless its files could not be read. `handed_over_cleanly`:
-    /// the daemon before this one handed over cleanly, so the log holds every byte it read.
+    /// A recovered screen and its log, unless its files could not be read.
     Recovered {
         screen: Box<Screen>,
         log: Option<ScreenLog>,
-        handed_over_cleanly: bool,
         /// The size of an adopted resume, whose replayed screen is cleared before reading output.
         restart_size: Option<(u16, u16)>,
     },
@@ -810,8 +776,10 @@ pub(crate) enum ToolsStage {
     AssumedListed,
 }
 
-/// START-46: how long a run keeps its tools' reading after its last verified relay disconnects.
-const DISCONNECT_HOLD: Duration = Duration::from_secs(2);
+/// How long to keep Working after work stops, or a published Idle or Just finished when the state
+/// becomes Unknown (MSG-48). The same interval covers a temporary loss of the last verified relay
+/// while the run is active (START-46).
+const STATE_HOLD: Duration = Duration::from_secs(2);
 
 /// START-46: the stage of the last verified relay to disconnect, which the run keeps for a while.
 #[derive(Clone, Copy)]
@@ -871,7 +839,7 @@ impl ToolsConnections {
         if !self.accepting || self.listed != 0 || self.initialized != 0 {
             return;
         }
-        let until = (!self.stopping).then_some(now + DISCONNECT_HOLD);
+        let until = (!self.stopping).then_some(now + STATE_HOLD);
         self.held.get_or_insert(Held { stage, until });
     }
 

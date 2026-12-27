@@ -42,17 +42,22 @@ fn reaches(home: &TestHome, name: &str, state: &str) -> Value {
     agent
 }
 
-/// Submits `text` with Enter, as `facade type --enter` does.
-fn submit(home: &TestHome, name: &str, text: &str) {
-    home.run_facade_ok(&["type", name, text, "--enter"]);
-}
-
-/// Shows the agent in an attached terminal.
+/// Shows the agent in an attached terminal of the agent's own size. Attaching at another size
+/// resizes the agent's screen, which shows the CLI's frame moved and wrapped to fit until the CLI
+/// draws again, and no input box is learned from a line whose first key goes on before that
+/// (MSG-61).
 fn attach(home: &TestHome, name: &str) -> TestTerminal {
+    let agent = home.agent_from_watch(name).expect("a started agent");
+    let size = |side: &str| {
+        let size = agent["size"][side]
+            .as_u64()
+            .and_then(|n| u16::try_from(n).ok());
+        size.expect("the agent's size")
+    };
     let term = TestTerminal::spawn(
         home.command(&test_binaries().facade).args(["attach", name]),
-        80,
-        24,
+        size("cols"),
+        size("rows"),
     );
     assert!(
         term.wait_for(secs(10), |text| text.contains("❯")),
@@ -517,10 +522,10 @@ fn start_46_a_cli_that_exits_by_itself_shows_no_error() {
 /// with `env` added to its environment and every other CLI off, and waits until it is idle.
 /// Returns the agent's ID.
 fn start_drawn_as_grok(home: &TestHome, name: &str, env: &[(&str, &str)]) -> String {
-    let clis: facade_scenarios::serde_json::Map<_, _> = facade_rules::rules()
-        .unwrap()
+    let clis: facade_scenarios::serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let mut settings = json!({ "clis": clis });
     let mut cli_env = json!({ "FAKECLI_LOOK": "grok", "FAKECLI_GROK_START_MS": "0" });
@@ -593,7 +598,8 @@ fn msg_48_a_cli_that_clears_its_screen_to_exit_shows_no_unknown() {
 #[test]
 fn msg_48_a_screen_unreadable_for_over_two_seconds_is_unknown() {
     let home = TestHome::new("blank");
-    let id = start_drawn_as_grok(&home, "w1", &[]);
+    // The state is read from the screen: the CLI reports none.
+    let id = start_drawn_as_grok(&home, "w1", &[("FAKECLI_STATUS", "0")]);
     let published = watch_records(&home, id);
     let term = attach(&home, "w1");
     let cleared = Instant::now();
@@ -675,9 +681,8 @@ fn type_then_clear(home: &TestHome, term: &TestTerminal, keys: &[u8], drawn: &st
 }
 
 /// What the person submits with Enter in an attached terminal is said once the CLI takes it,
-/// whether its keys came before the Enter or with it, and drawn late. A draft ending in `\`, which
-/// CLIs take as a line break, Alt+Enter, and an Enter inside a paste submit nothing, even when the
-/// draft is cleared afterwards.
+/// whether its keys came before the Enter or with it, and drawn late. Alt+Enter and an Enter inside
+/// a paste submit nothing, even when the draft is cleared afterwards.
 #[test]
 fn the_person_s_enter_is_said_once_the_cli_takes_what_it_submits() {
     let home = TestHome::new("personenter");
@@ -704,12 +709,6 @@ fn the_person_s_enter_is_said_once_the_cli_takes_what_it_submits() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     resume_process(cli.pid);
     said(&home, "w1", "ship it");
-    term.send(b"line one\\\r");
-    assert!(
-        term.wait_for(secs(5), |text| text.contains("> line one\\")),
-        "{}",
-        term.text()
-    );
     type_then_clear(&home, &term, b"alt\x1b\r", "❯ alt");
     type_then_clear(
         &home,
@@ -724,7 +723,7 @@ fn the_person_s_enter_is_said_once_the_cli_takes_what_it_submits() {
 }
 
 /// An Enter whose keys the CLI draws only after the Enter's 150 ms hold says the line the CLI draws
-/// then, not the draft it showed before those keys, and nothing for a line ending in `\` (MSG-58).
+/// then, not the draft it showed before those keys, also where the line ends in `\` (MSG-58).
 #[test]
 fn an_enter_whose_keys_are_drawn_late_says_the_line_drawn_after_it() {
     let home = TestHome::new("lateenter");
@@ -741,23 +740,21 @@ fn an_enter_whose_keys_are_drawn_late_says_the_line_drawn_after_it() {
     term.send(b"the build\r");
     let agent = said(&home, "w1", "fix the build");
     assert_eq!(agent["said"]["from"], "human", "{agent}");
-    // The test CLI submits the line, where real CLIs break it.
+    // The test CLI takes a line that ends in a backslash and empties its box, where real CLIs
+    // break the line and keep it there, so the line is said as any other.
     term.send(b"line one\\\r");
     assert!(
         term.wait_for(secs(5), |text| text.contains("> line one\\")),
         "{}",
         term.text()
     );
-    let said_text = || home.agent_from_watch("w1").unwrap()["said"]["text"].clone();
-    assert!(
-        !wait_until(secs(2), || said_text() != "fix the build"),
-        "{}",
-        said_text()
-    );
+    let agent = said(&home, "w1", "line one\\");
+    assert_eq!(agent["said"]["from"], "human", "{agent}");
 }
 
 /// A CLI that draws the keys before an Enter inside a synchronized update has its draft read once
-/// it ends the update, as its screen shows the keys only then: the draft is said.
+/// it ends the update, as its screen shows the keys only then: the draft is said. Its prompt
+/// stands on the second row, as a box on the first is not learned (MSG-61).
 #[test]
 fn an_enter_s_draft_is_read_once_the_synchronized_update_that_draws_it_ends() {
     let home = TestHome::new("syncenter");
@@ -771,15 +768,15 @@ fn an_enter_s_draft_is_read_once_the_synchronized_update_that_draws_it_ends() {
     let script = r#"#!/bin/sh
 stty raw -echo
 draft=''
-printf '\033[H❯ '
+printf '\033[2H❯ '
 while :; do
 	keys=$(dd bs=64 count=1 2>/dev/null)
 	case "$keys" in
-	*"$(printf '\r')"*) draft=''; printf '\033[1;3H\033[K'; continue ;;
+	*"$(printf '\r')"*) draft=''; printf '\033[2;3H\033[K'; continue ;;
 	esac
 	draft="$draft$keys"
 	# Keep the prompt in place and draw the draft before erasing any cells.
-	printf '\033[?2026h\033[1;3H%s\033[K' "$draft"
+	printf '\033[?2026h\033[2;3H%s\033[K' "$draft"
 	sleep 0.5
 	printf '\033[?2026l'
 done
@@ -802,10 +799,10 @@ done
     said(&home, "sync", "ship it");
 }
 
-/// A long paste that the CLI shows as its placeholder is said as the text the person pasted, with
-/// what was typed around it.
+/// A long paste that the CLI shows as its placeholder is said as that placeholder, with what was
+/// typed around it, as the box shows it (MSG-56).
 #[test]
-fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
+fn a_pasted_text_is_said_as_its_placeholder() {
     let home = TestHome::new("pastesaid");
     let cli = home.start_named_fake("w1", &[]);
     let term = attach(&home, "w1");
@@ -817,7 +814,7 @@ fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
         term.text()
     );
     term.send(b"\r");
-    said(&home, "w1", "look at first line second line");
+    said(&home, "w1", "look at [Pasted text #1 +1 lines]");
     // A second Enter before the CLI takes the line goes on over the same line and its paste.
     term.send(b"then \x1b[200~third line\rfourth line\x1b[201~");
     assert!(
@@ -830,15 +827,15 @@ fn a_pasted_text_is_said_as_itself_not_as_its_placeholder() {
     term.send(b"\r\r");
     std::thread::sleep(std::time::Duration::from_millis(650));
     resume_process(cli.pid);
-    said(&home, "w1", "then third line fourth line");
+    said(&home, "w1", "then [Pasted text #2 +1 lines]");
 }
 
-/// A line the CLI did not take, which the person pastes into again and enters, is said with each
-/// paste where it went (MSG-58). Cleared, with a new paste of the same size: with the Enter sent
-/// once the CLI drew the new line, and with its keys, which the CLI usually draws only after the
-/// Enter's hold. And with a paste of the same size after the line. An Enter after keys the CLI
-/// drew comes at least 6 seconds after the CLI got the first, past the 4 seconds in which a frame
-/// can say the first Enter's line, as a person's does.
+/// A line the CLI did not take, which the person pastes into again and enters, is said as the box
+/// shows it, with each paste's placeholder where it went (MSG-58). Cleared, with a new paste of the
+/// same size: with the Enter sent once the CLI drew the new line, and with its keys, which the CLI
+/// usually draws only after the Enter's hold. And with a paste of the same size after the line. An
+/// Enter after keys the CLI drew comes at least 6 seconds after the CLI got the first, past the 4
+/// seconds in which a frame can say the first Enter's line, as a person's does.
 #[test]
 fn a_line_pasted_into_again_is_said_with_each_paste_where_it_went() {
     const NEW: &[u8] = b"\x03then \x1b[200~third line\rfourth line\x1b[201~";
@@ -848,14 +845,14 @@ fn a_line_pasted_into_again_is_said_with_each_paste_where_it_went() {
             NEW,
             false,
             "❯ then [Pasted text #2 +1 lines]",
-            "then third line fourth line",
+            "then [Pasted text #2 +1 lines]",
         ),
-        (NEW, true, "", "then third line fourth line"),
+        (NEW, true, "", "then [Pasted text #2 +1 lines]"),
         (
             MORE,
             false,
             "❯ [Pasted text #1 +1 lines] and [Pasted text #2 +1 lines]",
-            "first line second line and third line fourth line",
+            "[Pasted text #1 +1 lines] and [Pasted text #2 +1 lines]",
         ),
     ];
     for (keys_sent, with_enter, drawn, line) in runs {
@@ -906,8 +903,8 @@ fn a_line_pasted_into_again_is_said_with_each_paste_where_it_went() {
 /// Backspace after an Enter the CLI did not take ends that line, and the input they empty says
 /// nothing. Ctrl+C before an Enter takes what was pasted before it out of that Enter's line. Grok
 /// Build shows each paste of five lines the same way, and a new one with text typed after it is
-/// said as itself, also when Ctrl+C, the paste and the text come at once and the CLI draws no
-/// empty input between them.
+/// said as the box shows it, also when Ctrl+C, the paste and the text come at once and the CLI
+/// draws no empty input between them.
 #[test]
 fn a_line_the_person_clears_is_not_said_nor_its_paste() {
     const FIRST: &[u8] = b"\x1b[200~a1\ra2\ra3\ra4\ra5\x1b[201~";
@@ -965,14 +962,14 @@ fn a_line_the_person_clears_is_not_said_nor_its_paste() {
             term.text()
         );
         term.send(b"\r");
-        said(&home, "g1", "b1 b2 b3 b4 b5 explain");
+        said(&home, "g1", "[Pasted: 5 lines] explain");
     }
 }
 
-/// Two long pastes before one Enter are each said as the text the person pasted, in order, and the
-/// next Enter's paste as its own.
+/// Two long pastes before one Enter are said as their placeholders, in order, as the box shows
+/// them, and the next Enter's paste as its own (MSG-56).
 #[test]
-fn two_pasted_texts_before_one_enter_are_each_said_as_themselves() {
+fn two_pasted_texts_before_one_enter_are_said_as_their_placeholders() {
     let home = TestHome::new("pastestwo");
     home.start_named_fake("w1", &[]);
     let term = attach(&home, "w1");
@@ -990,9 +987,9 @@ fn two_pasted_texts_before_one_enter_are_each_said_as_themselves() {
     said(
         &home,
         "w1",
-        "look at first line second line and third line fourth line",
+        "look at [Pasted text #1 +1 lines] and [Pasted text #2 +1 lines]",
     );
-    // The next Enter gives back its own paste, though the ones before were of its size.
+    // The next Enter's line is its own paste, though the ones before were of its size.
     term.send(b"\x1b[200~fifth line\rsixth line\x1b[201~");
     assert!(
         term.wait_for(secs(5), |text| text.contains("❯ [Pasted text #3 +1 lines]")),
@@ -1000,7 +997,7 @@ fn two_pasted_texts_before_one_enter_are_each_said_as_themselves() {
         term.text()
     );
     term.send(b"\r");
-    said(&home, "w1", "fifth line sixth line");
+    said(&home, "w1", "[Pasted text #3 +1 lines]");
 }
 
 /// Once the CLI has drawn an empty composer after Enter, a subsequent question keeps the

@@ -114,13 +114,14 @@ pub fn plain(text: &str) -> String {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InputState {
-    /// The CLI's input is drawn empty.
+    /// The daemon has detected no pending edit or request for input.
     Usable,
-    /// The CLI's input holds text, typed, pasted, or recalled.
+    /// The person's keystrokes suggest an unsent edit. The typist checks the input box separately
+    /// (MSG-29).
     Draft,
-    /// A menu or question of the CLI's own is drawn in place of its input.
+    /// The CLI shows a menu, a question, a sign-in prompt or another request for input (MSG-30).
     Interaction,
-    /// The screen does not show the input as the CLI's rule describes it.
+    /// The agent ended or there is no complete screen to read.
     Unknown,
     /// A state this build does not recognize. The daemon never sends it.
     #[serde(other)]
@@ -186,13 +187,12 @@ pub struct HiddenRows {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InputInfo {
     pub state: InputState,
-    /// What on the screen the state rests on, such as `the input frame at row 22 is empty`. Never
-    /// the draft's text.
+    /// What the input reading rests on. Never the draft's text.
     pub evidence: String,
-    /// The layout the agent's CLI rule reads. Omitted without a rule.
+    /// The input layout, supplied only by older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanism: Option<InputMechanism>,
-    /// Draft rows scrolled out of the input. Omitted unless the CLI marks such rows.
+    /// Scrolled draft rows, supplied only by older daemons.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden: Option<HiddenRows>,
 }

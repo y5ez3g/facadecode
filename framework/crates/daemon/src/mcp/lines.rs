@@ -129,6 +129,7 @@ impl Response {
     }
 }
 
+/// The response to a line whose answering failed unexpectedly.
 pub(super) fn internal_error(id: Option<Box<RawValue>>) -> Vec<u8> {
     Response::error(
         id,

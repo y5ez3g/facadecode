@@ -2,14 +2,14 @@
 //! which the agent's state says once the CLI takes it. Keys go into the terminal as they come, but
 //! an Enter that may submit waits, with the keys after it, until the CLI drew what came before it,
 //! so that the input can be read first. What a terminal reports by itself, such as its mouse, is
-//! told from keys that can change the input, and what the input has yet to show of those is kept.
+//! told from keys that can change the input, independently of redraws.
 
 use std::borrow::Cow;
 use std::ops::Range;
 use std::time::Duration;
 
+use super::reading::Reading;
 use facade_base::model::terminal::InputState;
-use facade_rules::{BoxReading, PasteRule};
 use tokio::time::Instant;
 
 use super::{ESCAPE_DELAY, MAX_INPUT_BYTES, PASTE_END, PASTE_START, SLOWEST_DRAW};
@@ -44,16 +44,13 @@ pub(super) struct PersonInput {
     pub(super) edits: bool,
     /// The start of the first complete editing key that can go now.
     pub(super) first_edit: Option<KeyOffset>,
-    /// The first key that can change the text of a delivery draft.
-    pub(super) first_draft_edit: Option<KeyOffset>,
-    /// The final byte of the last such key, so its entire sequence has to reach the CLI.
+    /// The final byte of the last key that can change the text of a delivery draft, so its entire
+    /// sequence has to reach the CLI.
     pub(super) last_draft_edit: Option<KeyOffset>,
+    /// Whether there are several such keys, counting each byte of a character.
+    pub(super) several_draft_edits: bool,
     /// A sequence that still needs to be classified.
     pub(super) partial_start: Option<KeyOffset>,
-    /// A key that may empty the input or bring an older draft back went in, their Enter aside.
-    pub(super) clears: bool,
-    /// An escape prefix their last keys ended in went in as keys of its own, its wait over.
-    pub(super) escape_ended: bool,
     /// The Enter they end with.
     pub(super) enter: Option<Enter>,
     /// Composer changes in the order in which the packet writes them.
@@ -80,7 +77,7 @@ impl PersonInput {
         self.edits = true;
         self.first_edit.get_or_insert(offset);
         if changes_draft {
-            self.first_draft_edit.get_or_insert(offset);
+            self.several_draft_edits = self.last_draft_edit.is_some();
             self.last_draft_edit = Some(KeyOffset::from_index(bytes.end - 1, carried));
         }
     }
@@ -112,8 +109,6 @@ pub(super) fn menu_keys(mut bytes: &[u8]) -> bool {
 pub(super) struct Enter {
     /// Where it is in the keys just given.
     pub(super) at: usize,
-    /// The texts the person pasted since their last Enter, earliest first.
-    pub(super) pastes: Vec<String>,
 }
 
 enum PacketKey {
@@ -126,42 +121,33 @@ enum PacketKey {
 /// right after Escape (that is Alt+Enter), is an Enter.
 #[derive(Default)]
 pub(super) struct PersonKeys {
+    pub(super) text: KeyText,
     /// Inside a paste.
     pasting: bool,
     /// The first bytes of an escape sequence the last keys ended in.
     partial: Vec<u8>,
-    /// The paste under way, up to [`MAX_INPUT_BYTES`].
-    paste: Vec<u8>,
-    /// Pastes since the last Enter, at most [`MAX_INPUT_BYTES`] in all.
-    pastes: Vec<String>,
     /// When their last key that can change the input came, and when it went on.
     last: Option<(Instant, Instant)>,
-    /// When their last Ctrl+C went in.
-    cleared_at: Option<Instant>,
-    unshown: Unshown,
+    /// When the last of any of their keys went on to the CLI.
+    key_went: Option<Instant>,
 }
 
 impl PersonKeys {
     /// Reads `keys`, which go into the input now, up to their first Enter, or to their end.
     pub(super) fn read(&mut self, keys: &[u8]) -> PersonInput {
-        let now = Instant::now();
         let mut found = PersonInput::default();
-        let lone_escape = self.lone_escape();
-        if self.finish_escape(now) {
-            found.clears = lone_escape;
-            found.escape_ended = true;
-            found.first_edit = Some(KeyOffset::Carried);
-            found.first_draft_edit = found.first_edit;
-            found.last_draft_edit = found.first_edit;
-        }
         let carried = std::mem::take(&mut self.partial);
         let bytes = following(&carried, keys);
         let mut i = 0;
         while i < bytes.len() {
             let rest = &bytes[i..];
             if let Some(opens) = bracket(rest) {
-                self.close_paste();
                 self.pasting = opens;
+                found.follow_edit(if opens {
+                    ComposerKey::Paste
+                } else {
+                    ComposerKey::PasteEnd
+                });
                 found.edited_at(i..i + PASTE_START.len(), carried.len(), true);
                 i += PASTE_START.len();
                 continue;
@@ -184,18 +170,11 @@ impl PersonKeys {
                     let line_break = key == b"\x1b" && rest.get(1) == Some(&b'\r');
                     let edits_draft = leaves != Leaves::AsItWas || sequence_changes_text(key);
                     found.edited_at(i..i + length, carried.len(), edits_draft);
-                    self.follow_key(
-                        &mut found,
-                        if line_break {
-                            ComposerKey::Edit
-                        } else {
-                            ComposerKey::sequence(key, leaves, edits_draft)
-                        },
-                        now,
-                    );
-                    if !line_break {
-                        found.clears |= self.goes_in(leaves, now);
-                    }
+                    found.follow_edit(if line_break {
+                        ComposerKey::Continue
+                    } else {
+                        ComposerKey::sequence(key, leaves, edits_draft)
+                    });
                 }
                 i += length;
                 continue;
@@ -206,16 +185,11 @@ impl PersonKeys {
             } else {
                 character_leaves(byte.into())
             };
-            // An Enter counts once it goes on.
-            if self.pasting || byte != b'\r' {
-                found.clears |= self.goes_in(leaves, now);
-            }
             let after_escape = i > 0 && bytes[i - 1] == 0x1b;
             if byte == b'\r' && !self.pasting && !after_escape {
                 found.edits = true;
                 found.enter = Some(Enter {
                     at: i - carried.len(),
-                    pastes: std::mem::take(&mut self.pastes),
                 });
                 break;
             }
@@ -223,40 +197,21 @@ impl PersonKeys {
             let edits_draft = leaves != Leaves::AsItWas || changes_character(byte.into());
             found.edited_at(i..i + 1, carried.len(), edits_draft);
             if self.pasting || (leaves == Leaves::Draft && byte >= 0x20) {
-                found.follow_text(&[byte]);
+                if self.pasting && matches!(byte, b'\r' | b'\n' | b'\t') {
+                    found.follow_edit(ComposerKey::Text(Some(vec![byte])));
+                } else {
+                    found.follow_text(&[byte]);
+                }
             } else {
-                self.follow_key(
-                    &mut found,
-                    if line_break {
-                        ComposerKey::Edit
-                    } else {
-                        ComposerKey::character(u32::from(byte), leaves)
-                    },
-                    now,
-                );
-            }
-            if self.pasting && self.paste.len() < MAX_INPUT_BYTES {
-                self.paste.push(byte);
+                found.follow_edit(if line_break {
+                    ComposerKey::LineBreak
+                } else {
+                    ComposerKey::character(u32::from(byte), leaves)
+                });
             }
             i += 1;
         }
         found
-    }
-
-    /// A key that is not text. Ctrl+C empties the input, so what was pasted before it is not in
-    /// the line the next Enter goes on over.
-    fn follow_key(&mut self, found: &mut PersonInput, key: ComposerKey, now: Instant) {
-        if key == ComposerKey::Clear {
-            self.pastes.clear();
-            self.cleared_at = Some(now);
-        }
-        found.follow_edit(key);
-    }
-
-    /// Whether the person's Ctrl+C went in after `drawn`, when the CLI last drew the input.
-    pub(super) fn cleared_after(&self, drawn: Option<Instant>) -> bool {
-        self.cleared_at
-            .is_some_and(|cleared| drawn.is_none_or(|drawn| drawn < cleared))
     }
 
     /// A structured key uses the same classification as Attach, with its known stroke end.
@@ -264,9 +219,9 @@ impl PersonKeys {
         let mut person = Self::default();
         let mut input = person.read(bytes);
         if input.enter.is_some() {
-            input.follow_edit(ComposerKey::Clear);
+            input.follow_edit(ComposerKey::Enter);
         } else if person.lone_escape() {
-            input.follow_edit(ComposerKey::Edit);
+            input.follow_edit(ComposerKey::Escape);
         }
         input.composer
     }
@@ -276,20 +231,11 @@ impl PersonKeys {
         !matches!(self.packet_key(keys), PacketKey::None)
     }
 
-    /// A split escape prefix holds writes until the actor can tell a key from a terminal report.
-    pub(super) fn has_complete_key(&self, keys: &[u8]) -> bool {
-        matches!(self.packet_key(keys), PacketKey::Complete)
-    }
-
     fn packet_key(&self, keys: &[u8]) -> PacketKey {
         if self.pasting {
             return PacketKey::Complete;
         }
-        let carried = match self.escape_expired(Instant::now()) {
-            true => &[][..],
-            false => &self.partial[..],
-        };
-        let bytes = following(carried, keys);
+        let bytes = following(&self.partial, keys);
         let mut rest = bytes.as_ref();
         while rest.first() == Some(&0x1b) {
             let Some(length) = sequence(rest) else {
@@ -307,27 +253,18 @@ impl PersonKeys {
         }
     }
 
-    /// Whether an incomplete escape sequence outside a paste has reached its wait bound.
-    fn escape_expired(&self, now: Instant) -> bool {
-        self.pending_escape_deadline()
-            .is_some_and(|until| now >= until)
-    }
-
     /// The classification deadline for a raw escape outside a paste, even once due.
     pub(super) fn pending_escape_deadline(&self) -> Option<Instant> {
         self.partial_deadline().filter(|_| !self.pasting)
     }
 
-    /// Finishes an incomplete escape sequence as an editing key once its following bytes are due.
-    pub(super) fn finish_escape(&mut self, now: Instant) -> bool {
-        if !self.escape_expired(now) {
-            return false;
+    /// Finishes an incomplete escape sequence, as the key it was, once its following bytes are due.
+    pub(super) fn finish_escape(&mut self, now: Instant) -> Option<ComposerKey> {
+        self.pending_escape_deadline().filter(|&due| due <= now)?;
+        match std::mem::take(&mut self.partial)[..] {
+            [0x1b] => Some(ComposerKey::Escape),
+            _ => Some(ComposerKey::Edit),
         }
-        if self.lone_escape() {
-            self.goes_in(Leaves::Nothing, now);
-        }
-        self.partial.clear();
-        true
     }
 
     /// Whether an Escape already sent to the CLI could still be its own key.
@@ -362,32 +299,6 @@ impl PersonKeys {
         })
     }
 
-    /// A key that leaves `leaves` goes into the input. Returns whether it may empty it.
-    fn goes_in(&mut self, leaves: Leaves, now: Instant) -> bool {
-        self.unshown.follow(leaves, now);
-        leaves == Leaves::Nothing
-    }
-
-    /// An Enter, held until now, goes on: the input shows nothing once the CLI takes what it submits.
-    pub(super) fn enters(&mut self) {
-        self.unshown.follow(Leaves::Nothing, Instant::now());
-    }
-
-    /// The input reads as `reading`.
-    pub(super) fn sees(&mut self, reading: &BoxReading) {
-        self.unshown.sees(reading, Instant::now());
-    }
-
-    /// A new complete frame has accounted for the input through the last edit.
-    pub(super) fn edit_shown(&mut self) {
-        self.unshown = Unshown::default();
-    }
-
-    /// Until when the input may not show all the person's keys yet, where it may not.
-    pub(super) fn unshown_until(&self) -> Option<Instant> {
-        self.unshown.until().filter(|until| Instant::now() < *until)
-    }
-
     /// When a key that came at `came` may go on. One that came while the key before it waited goes
     /// as long after that one as it came, but at most the pause after an Escape, so that they stay
     /// keys of their own.
@@ -405,17 +316,16 @@ impl PersonKeys {
         self.last = Some((came, Instant::now()));
     }
 
-    /// Ends the paste under way, keeping its text.
-    fn close_paste(&mut self) {
-        if self.pasting {
-            let text = String::from_utf8_lossy(&self.paste).into_owned();
-            self.pastes.push(text);
-            let mut total: usize = self.pastes.iter().map(String::len).sum();
-            while total > MAX_INPUT_BYTES {
-                total -= self.pastes.remove(0).len();
-            }
-        }
-        self.paste.clear();
+    /// Any key of the person's, such as one that answers a menu, goes on to the CLI now. A
+    /// report of their terminal is no key.
+    pub(super) fn key_goes_on(&mut self) {
+        self.key_went = Some(Instant::now());
+    }
+
+    /// When the person's last key went on to the CLI, which draws it at most `SLOWEST_DRAW`
+    /// later (MSG-29): a key held while a message was typed goes on after it (MSG-39).
+    pub(super) fn last_key(&self) -> Option<Instant> {
+        self.key_went
     }
 }
 
@@ -430,27 +340,180 @@ enum Leaves {
     AsItWas,
 }
 
+/// MSG-39. Keep the literal keys once. An uncertain edit can change any part of the line, so stop
+/// inferring its length.
+#[derive(Default)]
+pub(super) struct KeyText {
+    bytes: Vec<u8>,
+    paste_edge: usize,
+    line: Line,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Line {
+    #[default]
+    Exact,
+    Command,
+    /// Text the keys cannot spell, with the number of characters known to remain.
+    Text(usize),
+    /// MSG-39. From Ctrl+R to Enter, Esc or Ctrl+C. The search takes every other key.
+    Search,
+    Unknown,
+    AfterCancel,
+}
+
+impl KeyText {
+    /// MSG-39. The keys leave text in the input: exact text, a command or text they cannot spell.
+    pub(super) fn has_text(&self) -> bool {
+        match self.line {
+            Line::Exact | Line::AfterCancel => !self.bytes.is_empty(),
+            Line::Command | Line::Text(_) | Line::Search => true,
+            Line::Unknown => false,
+        }
+    }
+
+    pub(super) fn blocked(&self) -> bool {
+        matches!(self.line, Line::Command | Line::Search)
+            || self.line == Line::Exact
+                && (matches!(self.bytes.first(), Some(b'!' | b'/'))
+                    || self.bytes.starts_with(b"$ "))
+    }
+
+    pub(super) fn line(&self) -> Option<&str> {
+        std::str::from_utf8(&self.bytes)
+            .ok()
+            .filter(|s| matches!(self.line, Line::Exact | Line::AfterCancel) && !s.is_empty())
+    }
+
+    pub(super) fn follow(&mut self, key: ComposerKey) {
+        match key {
+            // MSG-39. An empty Enter does not start a wait for the next redraw.
+            ComposerKey::Enter => *self = Self::default(),
+            ComposerKey::Cancel => {
+                // Only the card starts a new line at Ctrl+C.
+                self.bytes.clear();
+                self.line = Line::AfterCancel;
+            }
+            _ if self.line == Line::Search && key != ComposerKey::Escape => {}
+            ComposerKey::Search => (self.bytes, self.line) = (Vec::new(), Line::Search),
+            ComposerKey::LineBreak => {
+                self.bytes.push(b'\n');
+                self.keep_prefix();
+            }
+            ComposerKey::Text(Some(bytes)) if self.bytes.len() + bytes.len() <= MAX_INPUT_BYTES => {
+                // MSG-39. Text typed into an uncertain line is there, whatever else is.
+                if let Line::Unknown | Line::Text(_) = self.line {
+                    let known = if let Line::Text(known) = self.line {
+                        known
+                    } else {
+                        0
+                    };
+                    self.line = Line::Text(known.saturating_add(characters(&bytes)));
+                }
+                self.bytes.extend(bytes);
+            }
+            ComposerKey::Paste | ComposerKey::PasteEnd => self.paste_edge = self.bytes.len(),
+            ComposerKey::Backspace => {
+                let command = self.blocked() && self.bytes.len() != self.paste_edge;
+                if let Ok(text) = std::str::from_utf8(&self.bytes) {
+                    // MSG-39. The CLI can erase a joined character with one key.
+                    let joined = text.chars().rev().take(2).any(joins);
+                    if let Some((i, _)) = text.char_indices().next_back() {
+                        self.bytes.truncate(i);
+                    }
+                    // After a completion or a paste, zero only means the prefix could be gone.
+                    if self.paste_edge > 0 || self.line != Line::Exact || joined {
+                        self.line = match self.line {
+                            _ if command && !self.bytes.is_empty() => Line::Command,
+                            _ if self.paste_edge > 0 || joined => Line::Unknown,
+                            Line::Text(known) if known > 1 => Line::Text(known - 1),
+                            Line::AfterCancel if !self.bytes.is_empty() => {
+                                Line::Text(characters(&self.bytes))
+                            }
+                            _ => Line::Unknown,
+                        };
+                    }
+                } else {
+                    self.line = Line::Unknown;
+                }
+            }
+            ComposerKey::Continue | ComposerKey::Move | ComposerKey::Text(_) => self.keep_prefix(),
+            _ => self.line = Line::Unknown,
+        }
+    }
+
+    /// Follows a key that a question took. A search ends as elsewhere, also if it looks like one.
+    pub(super) fn answer(&mut self, key: ComposerKey) {
+        use ComposerKey::{Cancel, ClearToStart, Edit, Escape, Recall};
+        match key {
+            _ if self.line == Line::Search => self.follow(key),
+            _ if !self.blocked() => {}
+            // A menu can take Escape without clearing a leading command.
+            Edit | Escape | ClearToStart | Cancel | Recall => self.follow(Edit),
+            _ => {}
+        }
+    }
+
+    // MSG-39. Keys that cannot remove text keep it known.
+    fn keep_prefix(&mut self) {
+        self.line = match self.line {
+            _ if self.blocked() => Line::Command,
+            Line::Text(known) => Line::Text(known),
+            Line::Exact | Line::AfterCancel if !self.bytes.is_empty() => {
+                Line::Text(characters(&self.bytes))
+            }
+            _ => Line::Unknown,
+        };
+    }
+}
+
+fn characters(bytes: &[u8]) -> usize {
+    String::from_utf8_lossy(bytes).chars().count()
+}
+
+/// A character that can join the one before it: a combining mark, a variation selector, a
+/// joiner, a skin tone, half of a flag or a tag.
+fn joins(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x300..=0x36F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200C..=0x200D
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0x1F1E6..=0x1F1FF
+            | 0x1F3FB..=0x1F3FF
+            | 0xE0020..=0xE007F
+            | 0xE0100..=0xE01EF
+    )
+}
+
 /// A composer change classified by the same input reader for Attach and structured keys.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ComposerKey {
     /// The bytes that may have entered the composer, or an opaque insertion.
     Text(Option<Vec<u8>>),
     Backspace,
-    Clear,
+    Paste,
+    PasteEnd,
+    Enter,
     /// Delete to the start of the line, which can leave text on the other side of the caret.
     ClearToStart,
-    /// A key that can bring text back, including a history or completion selection.
+    Cancel,
+    /// Tab preserves a known command prefix, as a line break does.
+    Continue,
+    LineBreak,
+    /// A key that can replace the current line with an older one.
     Recall,
+    Search,
+    Escape,
     Edit,
     Move,
 }
 
 impl ComposerKey {
-    /// Whether the key keeps the input's text: it adds text or moves the cursor.
-    pub(super) fn keeps_text(&self) -> bool {
-        matches!(self, Self::Text(_) | Self::Move)
-    }
-
     pub(super) fn append(keys: &mut Vec<Self>, key: Self) {
         if let (Some(Self::Text(before)), Self::Text(more)) = (keys.last_mut(), &key) {
             if let (Some(before), Some(more)) = (before.as_mut(), more)
@@ -487,10 +550,15 @@ impl ComposerKey {
     fn character(value: u32, leaves: Leaves) -> Self {
         match value {
             8 | 127 => return Self::Backspace,
-            3 | 13 => return Self::Clear,
+            13 => return Self::Enter,
+            3 => return Self::Cancel,
             0x15 => return Self::ClearToStart,
-            9 | 14 | 16 => return Self::Recall,
-            4 | 11 | 23 => return Self::Edit,
+            9 => return Self::Continue,
+            10 => return Self::LineBreak,
+            14 | 16 => return Self::Recall,
+            18 => return Self::Search,
+            27 => return Self::Escape,
+            4 | 7 | 11 | 12 | 15 | 20 | 23 => return Self::Edit,
             _ => {}
         }
         match leaves {
@@ -508,15 +576,21 @@ impl ComposerKey {
         if matches!(bytes, b"\x1bOA" | b"\x1bOB") {
             return Self::Recall;
         }
+        // MSG-58. Enter on the keypad in application keypad mode.
+        if bytes == b"\x1bOM" {
+            return Self::Enter;
+        }
         if let Some((last, parameters)) = control_sequence(bytes) {
             let value = parameter(parameters, 0, 0);
             match last {
                 b'A' | b'B' => return Self::Recall,
                 b'Z' => return Self::Edit,
+                b'~' if parameters == b"27;5;114" => return Self::Search,
+                b'~' if parameters == b"27;2;13" => return Self::LineBreak,
                 b'_' => {
                     let character = parameter(parameters, 2, 0);
-                    if matches!(character, 9 | 13) && parameter(parameters, 4, 0) & 0x1f != 0 {
-                        return Self::Edit;
+                    if character == 13 && parameter(parameters, 4, 0) & 0x1f != 0 {
+                        return Self::LineBreak;
                     }
                     if character != 0 {
                         return Self::character(character, leaves);
@@ -535,7 +609,11 @@ impl ComposerKey {
                             let control = key & 31;
                             Self::character(control, character_leaves(control))
                         }
-                        (8 | 9 | 13 | 127, 0) => Self::character(value, leaves),
+                        (13, 1 | 2) => Self::LineBreak,
+                        // MSG-58. Enter on the keypad, which the kitty keyboard protocol tells
+                        // apart from the main one.
+                        (57414, 0) => Self::Enter,
+                        (8 | 9 | 10 | 13 | 27 | 127, 0) => Self::character(value, leaves),
                         (key, 0 | 1) if (0x20..57344).contains(&key) && key != 127 => {
                             Self::character(key, leaves)
                         }
@@ -551,66 +629,6 @@ impl ComposerKey {
             Leaves::AsItWas if edits_draft => Self::Edit,
             Leaves::AsItWas => Self::Move,
         }
-    }
-}
-
-/// What the input has yet to show of the person's keys: a draft after their text, and nothing after
-/// an Enter or another key that can empty it, one after the other in the order they went in. A CLI
-/// that takes keys slowly shows them one by one while later ones are on their way.
-#[derive(Default)]
-struct Unshown {
-    /// Whether the next of these is a draft.
-    draft: bool,
-    /// How many are left, a draft and nothing in turn.
-    left: usize,
-    /// The draft the input showed last.
-    seen: Option<String>,
-    /// When it shows all of them at the latest: when neither a key went in nor the input changed for
-    /// as long as a slow CLI takes to draw.
-    until: Option<Instant>,
-}
-
-impl Unshown {
-    /// A key goes into the input that leaves `leaves` there.
-    fn follow(&mut self, leaves: Leaves, now: Instant) {
-        if leaves == Leaves::AsItWas {
-            return;
-        }
-        if self.until.is_none_or(|until| until <= now) {
-            self.left = 0;
-        }
-        let draft = leaves == Leaves::Draft;
-        let odd = self.left % 2 == 1;
-        if self.left == 0 {
-            (self.draft, self.left) = (draft, 1);
-        } else if draft != (self.draft == odd) {
-            self.left += 1;
-        }
-        self.until = Some(now + SLOWEST_DRAW);
-    }
-
-    /// The input reads as `reading`. A menu or question takes the keys itself, and an unread input
-    /// shows none.
-    fn sees(&mut self, reading: &BoxReading, now: Instant) {
-        if self.left == 0 || reading.is_unread() {
-            return;
-        }
-        if reading.info.state == InputState::Interaction {
-            self.left = 0;
-            return;
-        }
-        let draft = reading.info.state == InputState::Draft;
-        if reading.draft != self.seen {
-            self.seen.clone_from(&reading.draft);
-            self.until = Some(now + SLOWEST_DRAW);
-        }
-        if draft == self.draft {
-            (self.draft, self.left) = (!draft, self.left - 1);
-        }
-    }
-
-    fn until(&self) -> Option<Instant> {
-        self.until.filter(|_| self.left > 0)
     }
 }
 
@@ -771,16 +789,14 @@ pub(super) struct HeldEnter {
     pub(super) came: Instant,
     pub(super) sent_through: u64,
     pub(super) release_at: Instant,
-    pub(super) pastes: Vec<String>,
 }
 
 impl HeldEnter {
-    pub(super) fn new(came: Instant, sent_through: u64, pastes: Vec<String>) -> Self {
+    pub(super) fn new(came: Instant, sent_through: u64) -> Self {
         Self {
             came,
             sent_through,
             release_at: Instant::now() + max_enter_held(),
-            pastes,
         }
     }
 
@@ -791,62 +807,47 @@ impl HeldEnter {
 
 /// What a person's issued Enter submits, while its output frames are still being read.
 pub(super) struct Submitting {
-    pub(super) over: Option<Box<BoxReading>>,
+    /// Whether a complete draft showed under it.
+    pub(super) over_draft: bool,
     pub(super) through: u64,
     pub(super) until: Instant,
     pub(super) cleared_at: Option<u64>,
-    pub(super) confirmed_at: Option<Instant>,
-    pub(super) after_interaction: bool,
-    pub(super) delivery_batch: Option<u64>,
-    /// The CLI still showed or reported a wait after the following edit went on.
-    pub(super) wait_observed_after_edit: bool,
 }
 
 impl Submitting {
-    /// The Enter that ends at `through`, and any complete draft already read.
-    pub(super) fn sent(over: Option<BoxReading>, through: u64) -> Submitting {
+    /// The Enter that ends at `through`.
+    pub(super) fn sent(over_draft: bool, through: u64) -> Submitting {
         Self {
-            over: over.map(Box::new),
+            over_draft,
             through,
             until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
             cleared_at: None,
-            confirmed_at: None,
-            after_interaction: false,
-            delivery_batch: None,
-            wait_observed_after_edit: false,
         }
     }
 
     /// Whether `reading`, a whole frame the CLI drew after a sent Enter reached it, shows that the
     /// CLI took the draft the Enter went over: the input reads empty. A menu, a question or a row
     /// that may be a hint shows nothing of it by itself.
-    pub(super) fn is_taken(reading: &BoxReading) -> bool {
+    pub(super) fn is_taken(reading: &Reading) -> bool {
         reading.info.state == InputState::Usable
     }
 }
 
-/// The line a person's Enter went on over, until a frame shows that the CLI took it (MSG-58).
+/// A line awaiting confirmation after the person presses Enter. An empty box confirms it. Another
+/// key can end the wait (MSG-58).
 pub(super) struct TypedLine {
     /// The draft the input showed when the Enter went, if it showed one.
     pub(super) draft: Option<String>,
     pub(super) since: SinceEnter,
-    /// What the person pasted, for a CLI that shows a long paste as a placeholder.
-    pub(super) pastes: Vec<String>,
-    /// The draft and text of the line an earlier Enter went on over, where the input was edited
-    /// before this Enter: a draft that goes on from it keeps that text.
-    earlier: Option<(String, String)>,
     /// Until when a frame that shows the CLI took the line says it. After that, the line stays for
     /// another Enter only while `drafted` holds.
     pub(super) until: Instant,
     /// Whether the Enter's frame showed the line's draft and every complete frame since showed a
     /// draft.
     pub(super) drafted: bool,
-    /// Whether the cursor moved since the Enter, so that what came after may have gone before the
-    /// line.
-    pub(super) moved: bool,
 }
 
-/// What the frames after a person's Enter can still show of the line it went on over.
+/// Whether a frame after Enter can still supply the text of the submitted line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SinceEnter {
     /// The frame at the Enter may not show the person's last keys: a draft the CLI draws after
@@ -854,20 +855,14 @@ pub(super) enum SinceEnter {
     Drawing,
     /// The frame at the Enter showed the line.
     Shown,
-    /// The person or Facade Framework edited the input after the Enter: what the CLI draws from
-    /// then on is not the line.
-    Edited,
 }
 
 impl TypedLine {
-    pub(super) fn new(draft: Option<String>, since: SinceEnter, pastes: Vec<String>) -> TypedLine {
+    pub(super) fn new(draft: Option<String>, since: SinceEnter) -> TypedLine {
         Self {
             drafted: draft.is_some(),
-            moved: false,
             draft,
             since,
-            pastes,
-            earlier: None,
             until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
         }
     }
@@ -878,86 +873,18 @@ impl TypedLine {
         self.drafted || Instant::now() < self.until
     }
 
-    /// The line another Enter goes on over before the CLI took this one, with `draft` and `since`
-    /// as that Enter's frame shows them and the `pastes` since this line's Enter. With no edit
-    /// since, the input still holds this line. After an edit, the new line goes on from this one
-    /// where its draft does.
-    pub(super) fn entered_again(
-        self,
-        draft: Option<String>,
-        since: SinceEnter,
-        pastes: Vec<String>,
-        paste: Option<&PasteRule>,
-    ) -> TypedLine {
-        if self.since != SinceEnter::Edited {
-            // A paste is an edit, so nothing was pasted since.
-            return TypedLine {
-                drafted: draft.is_some() || self.drafted,
-                moved: self.moved,
-                draft: draft.or(self.draft),
-                since,
-                pastes: self.pastes,
-                earlier: self.earlier,
-                until: Instant::now() + SUBMISSION_TAKEN_TIMEOUT,
-            };
-        }
-        // A frame that may not show the person's last keys, which still shows this line, shows
-        // nothing of what they pasted since.
-        let stale = since == SinceEnter::Drawing && !pastes.is_empty() && draft == self.draft;
-        // After a cursor move the new draft may not go on from the line.
-        let line = self.draft.clone().filter(|_| !self.moved);
-        let earlier = line.zip(self.text(paste));
-        TypedLine {
-            drafted: draft.is_some() && !stale,
-            draft: draft.filter(|_| !stale),
-            earlier,
-            ..TypedLine::new(None, since, pastes)
-        }
-    }
-
-    /// The text the line says: each placeholder the CLI shows for a long paste given back as what
-    /// was pasted. A draft that goes on from an earlier line keeps that line's text, and only what
-    /// was pasted since fills the placeholders after it. Where a placeholder's paste is not
-    /// known, the placeholder stays.
-    pub(super) fn text(self, paste: Option<&PasteRule>) -> Option<String> {
-        let draft = self.draft?;
-        let Some(paste) = paste else {
-            return Some(draft);
-        };
-        Some(match self.earlier {
-            // The same draft with a new paste shows that paste in place of the earlier line's.
-            Some((line, text))
-                if draft.starts_with(&line)
-                    && (draft.len() > line.len() || self.pastes.is_empty()) =>
-            {
-                text + &facade_rules::with_paste_text(paste, &draft[line.len()..], &self.pastes)
-            }
-            _ => facade_rules::with_paste_text(paste, &draft, &self.pastes),
-        })
+    /// MSG-58. With no intervening key, another Enter retries a line the CLI has not taken.
+    pub(super) fn entered_again(self, since: SinceEnter) -> Self {
+        Self::new(self.draft, since)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use facade_base::model::terminal::InputInfo;
-    use facade_rules::{InputLine, LineCell};
-
     use super::*;
 
-    fn reading(state: InputState, draft: Option<&str>) -> BoxReading {
-        BoxReading::new(
-            InputInfo {
-                state,
-                evidence: String::new(),
-                mechanism: None,
-                hidden: None,
-            },
-            draft.map(str::to_string),
-        )
-    }
-
-    fn nothing() -> BoxReading {
-        reading(InputState::Usable, None)
+    fn reading(state: InputState) -> Reading {
+        Reading::sample(state)
     }
 
     #[test]
@@ -968,121 +895,57 @@ mod tests {
         assert_eq!(read.enter, None);
         let enter = keys.read(b"!\r and more").enter.expect("an Enter");
         assert_eq!(enter.at, 1);
-        assert_eq!(enter.pastes, ["one\rtwo", "three"]);
-        // A bracket split across reads is still a bracket, and a long paste keeps only its end.
+        assert_eq!(
+            read.composer,
+            [
+                ComposerKey::Paste,
+                ComposerKey::Text(Some(b"one\rtwo".to_vec())),
+                ComposerKey::PasteEnd,
+                ComposerKey::Text(Some(b" and ".to_vec())),
+                ComposerKey::Paste,
+                ComposerKey::Text(Some(b"three".to_vec())),
+                ComposerKey::PasteEnd
+            ]
+        );
+        // An overlong edit cannot be recorded as a complete line. Brackets
+        // split across reads do not become part of the text.
         let big = vec![b'x'; MAX_INPUT_BYTES];
-        let both = [pasted(b"small"), pasted(&big)].concat();
-        let (first, second) = both.split_at(PASTE_START.len() + 2);
-        assert_eq!(keys.read(first).enter, None);
-        assert_eq!(keys.read(second).enter, None);
-        let enter = keys.read(b"\r").enter.expect("an Enter");
-        assert_eq!(enter.pastes.len(), 1);
-        assert_eq!(enter.pastes[0].len(), MAX_INPUT_BYTES);
-        // Alt+Enter is no Enter.
+        assert_eq!(
+            keys.read(&pasted(&big)).composer,
+            [
+                ComposerKey::Paste,
+                ComposerKey::Text(Some(big.clone())),
+                ComposerKey::PasteEnd
+            ]
+        );
+        let mut text = KeyText::default();
+        for key in keys
+            .read(&[pasted(b"small"), pasted(&big)].concat())
+            .composer
+        {
+            text.follow(key);
+        }
+        assert!(text.line().is_none() && pending(&text));
         assert_eq!(keys.read(b"\x1b\r").enter, None);
     }
 
-    /// Another Enter before the CLI took a line gives each paste back where it went (MSG-58). With
-    /// no edit since, the line is the same. After an edit, a draft that goes on from the earlier
-    /// line keeps that line's text, and only what was pasted since fills the placeholders after
-    /// it. A placeholder whose paste is not known stays.
+    /// MSG-39. The keys give each paste back where it went, also where its brackets come in two
+    /// reads and an Enter follows it.
     #[test]
-    fn a_line_entered_again_gives_each_paste_back_where_it_went() {
-        let fake = Some(&facade_rules::find("fake").unwrap().unwrap().paste);
-        let grok = Some(&facade_rules::find("grok").unwrap().unwrap().paste);
-        let texts = |texts: &[&str]| texts.iter().map(|text| text.to_string()).collect();
-        let line = |draft: &str, pastes: &[&str]| {
-            TypedLine::new(Some(draft.into()), SinceEnter::Shown, texts(pastes))
-        };
-        let edited = |mut line: TypedLine| {
-            line.since = SinceEnter::Edited;
-            line
-        };
-        let again = |earlier: TypedLine, draft: &str, pastes: &[&str], paste| {
-            earlier.entered_again(Some(draft.into()), SinceEnter::Shown, texts(pastes), paste)
-        };
-        let first = "[Pasted text #1 +1 lines]";
-        let both = format!("{first} and [Pasted text #2 +1 lines]");
-        let five = "[Pasted: 5 lines]";
-        let pasted_on = || again(edited(line(first, &["a\nb"])), &both, &["c\nd"], fake);
-        let cases = [
-            (
-                "the same line",
-                again(line(first, &["a\nb"]), first, &[], fake),
-                fake,
-                "a\nb",
-            ),
-            (
-                "a new line with a paste of the same size",
-                again(
-                    edited(line(first, &["a\nb"])),
-                    "then [Pasted text #2 +1 lines]",
-                    &["c\nd"],
-                    fake,
-                ),
-                fake,
-                "then c\nd",
-            ),
-            (
-                "the same placeholder, after the person pasted again",
-                again(
-                    edited(line(five, &["a\na\na\na\na"])),
-                    five,
-                    &["b\nb\nb\nb\nb"],
-                    grok,
-                ),
-                grok,
-                "b\nb\nb\nb\nb",
-            ),
-            (
-                "a paste of the same size after the line",
-                pasted_on(),
-                fake,
-                "a\nb and c\nd",
-            ),
-            (
-                "the same draft after an edit",
-                again(edited(pasted_on()), &both, &[], fake),
-                fake,
-                "a\nb and c\nd",
-            ),
-            (
-                "typed on after the second paste",
-                again(edited(pasted_on()), &format!("{both} now"), &[], fake),
-                fake,
-                "a\nb and c\nd now",
-            ),
-            (
-                "the second paste deleted",
-                again(edited(pasted_on()), first, &[], fake),
-                fake,
-                first,
-            ),
-        ];
-        let wrong: Vec<_> = cases
-            .into_iter()
-            .filter_map(|(case, line, paste, said)| {
-                let text = line.text(paste);
-                (text.as_deref() != Some(said)).then_some((case, text))
-            })
-            .collect();
-        assert!(wrong.is_empty(), "{wrong:?}");
-        // A frame that may not show the person's last keys after a new paste: one that still shows
-        // the earlier line gives no draft, and the line is the one the CLI draws next; one that
-        // shows more gives it.
-        let late = |draft: &str| {
-            edited(line(first, &["a\nb"])).entered_again(
-                Some(draft.into()),
-                SinceEnter::Drawing,
-                texts(&["c\nd"]),
-                fake,
-            )
-        };
-        let mut drawn_next = late(first);
-        assert_eq!(drawn_next.draft, None);
-        drawn_next.draft = Some(both.clone());
-        assert_eq!(drawn_next.text(fake).as_deref(), Some("a\nb and c\nd"));
-        assert_eq!(late(&both).text(fake).as_deref(), Some("a\nb and c\nd"));
+    fn the_keys_give_each_paste_back_where_it_went() {
+        let mut keys = PersonKeys::default();
+        let mut composer = KeyText::default();
+        for packet in [
+            b"\x1b[20".as_slice(),
+            b"0~a\rb\x1b[201~\r",
+            b" and \x1b[200~c\rd\x1b[20",
+            b"1~\r",
+        ] {
+            for key in keys.read(packet).composer {
+                composer.follow(key);
+            }
+        }
+        assert_eq!(composer.line(), Some("a\rb and c\rd"));
     }
 
     /// What follows an Enter is read once it goes on: a paste it begins is not under way yet.
@@ -1093,9 +956,16 @@ mod tests {
         let first = person.read(keys);
         assert!(!person.is_pasting());
         let rest = &keys[first.enter.expect("the first Enter").at + 1..];
-        let second = person.read(rest).enter.expect("the second Enter");
-        assert_eq!(second.at + 1, rest.len());
-        assert_eq!(second.pastes, ["b\rc"]);
+        let second = person.read(rest);
+        assert_eq!(second.enter.expect("the second Enter").at + 1, rest.len());
+        assert_eq!(
+            second.composer,
+            [
+                ComposerKey::Paste,
+                ComposerKey::Text(Some(b"b\rc".to_vec())),
+                ComposerKey::PasteEnd
+            ]
+        );
     }
 
     /// The mouse, the focus, a key let go and a modifier alone come from the terminal, not from
@@ -1113,6 +983,7 @@ mod tests {
             b"\x1b[13;28;13;0;0;1_",
             b"\x1b[16;42;0;1;16;1_",
             b"\x1b[97;1:3u",
+            b"\x1b[57414;1:3u",
             b"\x1b[1;1:3A",
             b"\x1b[57441;2u",
         ] {
@@ -1120,142 +991,209 @@ mod tests {
             let mut person = PersonKeys::default();
             assert!(!person.edits(report), "{shown:?}");
             assert_eq!(person.read(report), PersonInput::default(), "{shown:?}");
-            assert_eq!(person.unshown_until(), None, "{shown:?}");
             for cut in 1..report.len() {
                 let mut person = PersonKeys::default();
                 person.read(&report[..cut]);
                 let rest = &report[cut..];
                 assert!(!person.edits(rest), "{shown:?} cut at {cut}");
-                person.read(rest);
-                assert_eq!(person.unshown_until(), None, "{shown:?} cut at {cut}");
+                assert!(
+                    person.read(rest).composer.is_empty(),
+                    "{shown:?} cut at {cut}"
+                );
             }
         }
     }
 
-    /// Everything else may change the input, an escape sequence no terminal is known to send by
-    /// itself included. The input will show a draft after text; after a key that can empty it,
-    /// nothing; and after one that moves along the draft or takes from it, what it showed.
     #[test]
-    fn keys_are_typing_and_the_input_will_show_what_they_leave() {
-        for (keys, shows) in [
-            (&b"x"[..], Some(true)),
-            ("\u{754c}".as_bytes(), Some(true)),
-            (b"\x1b[200~pasted\x1b[201~", Some(true)),
-            (b"\x1b[65;30;97;1;0;1_", Some(true)),
-            (b"\x1b[97u", Some(true)),
-            (b"\x1b[97:65;2u", Some(true)),
-            (b"\x1b[I and x", Some(true)),
-            (b"\x03", Some(false)),
-            (b"\x1b[A", Some(false)),
-            (b"\x1bOA", Some(false)),
-            (b"\x1b[97;5u", Some(false)),
-            (b"\x1b[13u", Some(false)),
-            (b"\x1b[57352u", Some(false)),
-            (b"\x1b[13;28;13;1;0;1_", Some(false)),
-            (b"\x1b[38;72;0;1;0;1_", Some(false)),
-            (b"\x15", Some(false)),
-            (b"\x16", Some(true)),
-            (b"\x1b[999z", Some(false)),
-            (b"\r", None),
-            (b"\t", None),
-            (b"\x7f", None),
-            (b"\x1b\r", None),
-            (b"\x1b[D", None),
-            (b"\x1bOH", None),
-            (b"\x1b[1;5C", None),
-            (b"\x1b[1~", None),
-            (b"\x1b[Z", None),
-            (b"\x1b[6~", None),
-            (b"\x1b[3~", None),
-            (b"\x1bOP", None),
-            (b"\x0f", None),
-            (b"\x1b[8;14;8;1;0;1_", None),
-            (b"\x1b[37;75;0;1;0;1_", None),
-            (b"\x1b[127u", None),
-            (b"\x1b[13;2u", None),
+    fn keys_are_told_from_reports_even_in_an_unknown_encoding() {
+        for (keys, types_text) in [
+            (&b"x"[..], true),
+            ("\u{754c}".as_bytes(), true),
+            (b"\x1b[200~pasted\x1b[201~", true),
+            (b"\x1b[65;30;97;1;0;1_", true),
+            (b"\x1b[97u", true),
+            (b"\x1b[97:65;2u", true),
+            (b"\x1b[I and x", true),
+            (b"\x03", false),
+            (b"\x1b[A", false),
+            (b"\x1bOA", false),
+            (b"\x1b[97;5u", false),
+            (b"\x1b[13u", false),
+            (b"\x1b[57352u", false),
+            (b"\x1b[13;28;13;1;0;1_", false),
+            (b"\x1b[38;72;0;1;0;1_", false),
+            (b"\x15", false),
+            (b"\x16", true),
+            (b"\x1b[999z", false),
+            (b"\r", false),
+            (b"\t", false),
+            (b"\x7f", false),
+            (b"\x1b\r", false),
+            (b"\x1b[D", false),
+            (b"\x1bOH", false),
+            (b"\x1b[1;5C", false),
+            (b"\x1b[1~", false),
+            (b"\x1b[Z", false),
+            (b"\x1b[6~", false),
+            (b"\x1b[3~", false),
+            (b"\x1bOP", false),
+            (b"\x0f", false),
+            (b"\x1b[8;14;8;1;0;1_", false),
+            (b"\x1b[37;75;0;1;0;1_", false),
+            (b"\x1b[127u", false),
+            (b"\x1b[13;2u", false),
         ] {
             let shown = String::from_utf8_lossy(keys);
             let mut person = PersonKeys::default();
             assert!(person.edits(keys), "{shown:?}");
-            assert!(person.read(keys).edits, "{shown:?}");
-            let next = person.unshown_until().map(|_| person.unshown.draft);
-            assert_eq!(next, shows, "{shown:?}");
+            let found = person.read(keys);
+            assert!(found.edits, "{shown:?}");
+            let mut keys = found.composer.iter();
+            let text = keys.any(|key| matches!(key, ComposerKey::Text(_)));
+            assert_eq!(text, types_text, "{shown:?}");
         }
     }
 
-    /// The input shows what a person typed in its order: a slow CLI draws a line they submitted while
-    /// their next one is on its way, and emptying the input for that line says nothing of the next.
-    #[test]
-    fn a_line_on_its_way_is_not_taken_for_the_one_the_input_shows() {
-        let mut person = PersonKeys::default();
-        let lines = ["first", "second", "third"];
-        for (at, line) in lines.iter().enumerate() {
-            person.read(line.as_bytes());
-            if at + 1 < lines.len() {
-                person.read(b"\r");
-                person.enters();
-            }
+    fn typed(bytes: &[u8]) -> KeyText {
+        let mut text = KeyText::default();
+        for key in PersonKeys::written_key(bytes) {
+            text.follow(key)
         }
-        for line in ["first", "second"] {
-            for shown in [&line[..2], line] {
-                person.sees(&reading(InputState::Draft, Some(shown)));
-                assert!(person.unshown_until().is_some(), "{shown}");
-            }
-            person.sees(&reading(InputState::Unknown, None));
-            person.sees(&nothing());
-            assert!(person.unshown_until().is_some(), "after {line}");
-        }
-        person.sees(&reading(InputState::Draft, Some("t")));
-        assert_eq!(person.unshown_until(), None, "the last line shows");
+        text
     }
 
-    /// One key after the other, as a fast CLI draws them, leaves nothing to wait for. What changes
-    /// the draft without emptying it, an empty input that stays empty and a menu leave nothing either.
+    /// The keys leave text, or a line they cannot spell.
+    fn pending(text: &KeyText) -> bool {
+        text.line != Line::Exact || !text.bytes.is_empty()
+    }
+
     #[test]
-    fn the_input_shows_the_person_s_keys_at_once() {
-        for (keys, shown) in [
-            (&b"x"[..], reading(InputState::Draft, Some("x"))),
-            (b"xy\x7f", reading(InputState::Draft, Some("x"))),
-            (b"\x03", nothing()),
-            (b"\x1b[A\x1b[B", nothing()),
-            (b"/model", reading(InputState::Interaction, None)),
+    fn msg_39_only_reliable_edits_can_empty_a_line() {
+        for keys in [
+            "",
+            "一\x7f",
+            "文🙂\x08\x7f",
+            "ask@\x7f\r",
+            "\x1b[200~hi\rthere\x1b[201~\r",
+            "x\r",
+            "@\r",
+            "ask @a\r",
+            "x\x15\r",
+            "\x1b[A\r",
+            "\t\r",
         ] {
-            let mut person = PersonKeys::default();
-            person.read(keys);
-            person.sees(&shown);
-            assert_eq!(person.unshown_until(), None, "{keys:?}");
+            assert!(!pending(&typed(keys.as_bytes())), "{keys:?}");
         }
-        let mut person = PersonKeys::default();
-        person.read(b"x");
-        person.sees(&reading(InputState::Draft, Some("x")));
-        person.read(b"\r");
-        person.enters();
-        assert!(person.unshown_until().is_some());
-        person.sees(&nothing());
-        assert_eq!(person.unshown_until(), None);
+        // A line break keeps known text. The others can leave the line empty, which only the
+        // screen shows.
+        for (keys, text) in [
+            ("long\n", true),
+            ("\x1b[200~hi\x1b[201~\x7f", false),
+            ("e\u{301}\x7f", false),
+            ("\u{1f44d}\u{1f3fd}\x7f", false),
+            ("\x1b[D", false),
+        ] {
+            let line = typed(keys.as_bytes());
+            assert_eq!(line.has_text(), text, "{keys:?}");
+            assert!(pending(&line) && line.line().is_none(), "{keys:?}");
+        }
     }
 
-    /// What the CLI draws in one frame is waited for no longer than a slow CLI takes to draw, after
-    /// the last key and the last change of the input.
-    #[tokio::test(start_paused = true)]
-    async fn keys_that_never_show_are_waited_for_a_bounded_time() {
-        let mut person = PersonKeys::default();
-        person.read(b"abc");
-        person.read(b"\r");
-        person.enters();
-        person.sees(&nothing());
-        let wait = SLOWEST_DRAW - Duration::from_millis(1);
-        tokio::time::advance(wait).await;
-        assert!(person.unshown_until().is_some());
-        person.sees(&reading(InputState::Draft, Some("ab")));
-        person.sees(&reading(InputState::Draft, Some("abc")));
-        tokio::time::advance(wait).await;
-        assert!(person.unshown_until().is_some(), "the input changed");
-        tokio::time::advance(Duration::from_millis(1)).await;
-        assert_eq!(person.unshown_until(), None);
-        person.read(b"d");
-        person.sees(&reading(InputState::Draft, Some("d")));
-        assert_eq!(person.unshown_until(), None, "what was waited for is over");
+    #[test]
+    fn msg_39_only_an_exact_command_blocks_until_enter() {
+        for keys in [
+            "!ls",
+            "/clear",
+            "$ run",
+            "/model\x1b[D",
+            "!ls\t",
+            "$ run\x1b[C",
+            "!ls\t\x1b[D\x7f",
+            "/c\x1b[9u",
+            "/goal\x1b[27;2;13~",
+            "/\x1b[13;2u\x7f",
+        ] {
+            let mut text = typed(keys.as_bytes());
+            assert!(text.blocked() && text.has_text(), "{keys:?}");
+            text.follow(ComposerKey::Enter);
+            assert!(!text.blocked(), "{keys:?}");
+            assert!(!pending(&text));
+        }
+        for keys in [
+            "/\x15",
+            "!\x03",
+            "/model\x1b[A",
+            "!ls\t\x1b[B",
+            "$ run\x1b[D\x15",
+            "word\x1b[C",
+            "abc\x01",
+            "abc\x1b[H",
+        ] {
+            let mut text = typed(keys.as_bytes());
+            assert!(!text.blocked() && pending(&text), "{keys:?}");
+            text.follow(ComposerKey::Enter);
+            assert!(!text.blocked(), "{keys:?}");
+            assert!(!pending(&text));
+        }
+        for keys in ["yes!", "x/y", "$x", "$", "?", "\x1b[D", "\x1b[H", "/\x7f"] {
+            assert!(!typed(keys.as_bytes()).blocked(), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn msg_39_backspace_at_the_paste_boundary_can_remove_a_whole_command() {
+        for prefix in ["/", "!", "$ "] {
+            let mut keys = PersonKeys::default();
+            for packet in [
+                format!("\x1b[200~{prefix}{}", "r".repeat(1300)),
+                "\x1b[201~éz".into(),
+            ] {
+                for key in keys.read(packet.as_bytes()).composer {
+                    keys.text.follow(key);
+                }
+            }
+            for _ in 0..2 {
+                keys.text.follow(ComposerKey::Backspace);
+                assert!(keys.text.blocked());
+            }
+            keys.text.follow(ComposerKey::Backspace);
+            assert!(!keys.text.blocked() && pending(&keys.text));
+        }
+    }
+
+    #[test]
+    fn msg_39_enough_backspaces_release_an_uncertain_command_prefix() {
+        for (keys, length) in [
+            ("/rev\t", 4),
+            ("!\x1b[200~汉🙂\x1b[201~", 1),
+            ("$ x\x1b[D", 3),
+        ] {
+            let mut text = typed(keys.as_bytes());
+            for _ in 0..length {
+                assert!(text.blocked(), "{keys:?}");
+                text.follow(ComposerKey::Backspace);
+            }
+            assert!(
+                !text.blocked() && pending(&text) && !text.has_text(),
+                "{keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn msg_39_a_line_break_preserves_a_command_until_ordinary_enter() {
+        for key in [
+            "\n",
+            "\x1b\r",
+            "\x1b[13;2u",
+            "\x1b[13;3u",
+            "\x1b[13;28;13;1;16;1_",
+        ] {
+            let mut text = typed(format!("!run{key}").as_bytes());
+            assert!(text.blocked(), "{key:?}");
+            text.follow(ComposerKey::Enter);
+            assert!(!pending(&text), "{key:?}");
+        }
     }
 
     /// An Escape that nothing followed for a while was the key alone: an Enter after it is an Enter,
@@ -1269,6 +1207,7 @@ mod tests {
             if waits {
                 tokio::time::advance(ESCAPE_DELAY).await;
             }
+            assert_eq!(person.finish_escape(Instant::now()).is_some(), waits);
             assert_eq!(person.edits(b"\x1b[I"), !waits);
             assert_eq!(person.read(b"\r").enter.is_some(), waits);
         }
@@ -1304,7 +1243,7 @@ mod tests {
             assert!(person.is_writing(Instant::now()), "{begun:?}");
             tokio::time::advance(Duration::from_millis(1)).await;
             assert!(!person.is_writing(Instant::now()), "{begun:?}");
-            assert!(person.finish_escape(Instant::now()), "{begun:?}");
+            assert!(person.finish_escape(Instant::now()).is_some(), "{begun:?}");
         }
         let mut person = PersonKeys::default();
         person.read(b"\x1b[20");
@@ -1317,18 +1256,25 @@ mod tests {
         );
     }
 
-    /// Keys that may empty the input are told from the others, the Enter they end with aside.
+    /// MSG-39. The keys that can change a message in the input are counted as none, one or several.
+    /// Keys that only move the cursor are not among them, nor is the Enter that ends the keys.
     #[test]
-    fn keys_that_may_empty_the_input_are_told() {
-        for (keys, clears) in [
-            (&b"abc"[..], false),
-            (&b"a\x03"[..], true),
-            (&b"\x1b[A"[..], true),
-            (&b"\x1b[C\x7f"[..], false),
-            (&b"done\r"[..], false),
+    fn msg_39_the_keys_that_can_change_a_message_are_counted() {
+        for (keys, count) in [
+            (&b"\r"[..], 0),
+            (b"\x1b[C", 0),
+            (b"\x1b[<0;20;8M", 0),
+            (b"1\r", 1),
+            (b"\x1b[A", 1),
+            (b"\x1b[C\x7f", 1),
+            (b"1x", 2),
+            (b"a\x03", 2),
+            (b"\x1b[B\x1b[B\x1b[B", 2),
         ] {
             let read = PersonKeys::default().read(keys);
-            assert_eq!(read.clears, clears, "{keys:?}");
+            let several = read.several_draft_edits;
+            let told = u8::from(read.last_draft_edit.is_some()) + u8::from(several);
+            assert_eq!(told, count, "{keys:?}");
         }
     }
 
@@ -1336,35 +1282,13 @@ mod tests {
     /// frame under way or a row that may be a hint shows nothing of it.
     #[test]
     fn a_draft_is_taken_once_the_input_reads_empty() {
-        let row = |text: &str| InputLine {
-            row: 1,
-            start: 2,
-            cells: text
-                .chars()
-                .map(|c| LineCell {
-                    text: c.into(),
-                    dim: false,
-                    colored: true,
-                })
-                .collect(),
-            rest: false,
-            cut: false,
-            cursor: (2, 1),
-        };
-        let shows = |state, line: Option<&str>, unsure| BoxReading {
-            line: line.map(row),
-            unsure,
-            ..reading(state, None)
-        };
-        for (state, line, unsure, taken) in [
-            (InputState::Usable, None, false, true),
-            (InputState::Interaction, None, false, false),
-            (InputState::Draft, Some("another"), false, false),
-            (InputState::Unknown, None, false, false),
-            (InputState::Unknown, Some("a hint"), true, false),
-            (InputState::Unknown, Some("mine"), true, false),
+        for (state, taken) in [
+            (InputState::Usable, true),
+            (InputState::Interaction, false),
+            (InputState::Draft, false),
+            (InputState::Unknown, false),
         ] {
-            let now = shows(state, line, unsure);
+            let now = reading(state);
             assert_eq!(Submitting::is_taken(&now), taken, "{now:?}");
         }
     }

@@ -6,7 +6,7 @@ use facade_base::model::message::{DeliveryFailure, Message, TextWritten};
 use tokio::sync::watch;
 
 use super::{Deliveries, Messages, Outcome, OwedResult, Settled};
-use crate::store::{KeptMessage, KeptPaste};
+use crate::store::KeptMessage;
 use crate::{HUMAN, blocking_in_place, delivery_ceiling, delivery_limit};
 
 impl Messages {
@@ -16,11 +16,6 @@ impl Messages {
         let mut pending = blocking_in_place(|| self.deliveries.table.pending_messages())?;
         pending.retain(|kept| kept.message.to != HUMAN);
         Ok(pending)
-    }
-
-    /// Every message in the paste, in order, with the evidence the old daemon left.
-    pub(crate) fn paste_messages(&self, paste: u64) -> anyhow::Result<KeptPaste> {
-        blocking_in_place(|| self.deliveries.table.paste_messages(paste))
     }
 
     /// Opens again the delivery of `message`, which the daemon before left pending: its paste begun
@@ -45,8 +40,6 @@ pub(crate) enum TakeUp {
     Settle(Outcome),
     /// Its recipient's typist delivers it, with this much of its time left.
     Type(Duration),
-    /// Its recipient's typist finishes paste `paste`, the one it went in, with `left` of its time.
-    FinishPaste { paste: u64, left: Duration },
     /// It waits in its recipient's inbox for a read, prompt or turn-end take, with this much of its
     /// time left.
     Wait(Duration),
@@ -82,11 +75,12 @@ pub(crate) fn decide(
             None => Outcome::untyped(DeliveryFailure::Ended),
         });
     }
-    let left = time_left(message, now);
-    if let (Recipient::Running, Some(paste)) = (recipient, paste) {
-        // Even an expired paste can leave its own draft in this terminal.
-        return TakeUp::FinishPaste { paste, left };
+    // MSG-41. The screen log records output only. Even an exact copy of the message
+    // may be in the transcript above a person's unfinished line.
+    if paste.is_some() && matches!(recipient, Recipient::Running) {
+        return TakeUp::Settle(Outcome::UNCONFIRMED);
     }
+    let left = time_left(message, now);
     if left.is_zero() {
         return TakeUp::Settle(match paste {
             Some(_) => Outcome::UNCONFIRMED,

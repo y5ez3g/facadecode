@@ -237,7 +237,7 @@ mod tests {
     use std::path::Path;
 
     use super::{uid, user_socket_dir};
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777

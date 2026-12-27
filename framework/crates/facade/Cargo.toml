@@ -14,14 +14,16 @@ path = "src/main.rs"
 # Measurement builds: performance records, see `facade_base::perf`.
 perf = [
 	"facade-base/perf",
-	"facade-rules/perf",
+	"facade-kernel/perf",
+	"facade-drivers/perf",
 	"facade-keeper/perf",
 	"facade-daemon/perf",
 ]
 
 [dependencies]
 facade-base.workspace = true
-facade-rules.workspace = true
+facade-kernel.workspace = true
+facade-drivers.workspace = true
 facade-screen.workspace = true
 facade-keeper.workspace = true
 facade-daemon.workspace = true

@@ -297,10 +297,10 @@ fn grok_records_and_resumes_the_session_its_words_name() {
 #[test]
 fn grok_refuses_a_start_that_does_not_name_its_session() {
     let home = TestHome::new("own-grok-refused");
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .expect("the built-in CLI rules")
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let mut entry = json!({ "clis": clis });
     entry["clis"]["grok"] = json!({ "type": "grok", "program": test_binaries().fakecli });
@@ -380,10 +380,10 @@ fn a_record_saved_with_the_choice_resumes_the_recorded_session_once() {
 #[test]
 fn grok_resumes_the_session_selected_by_its_attributed_native_hook() {
     let home = TestHome::new("own-grok-switch");
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .unwrap()
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     let mut settings = json!({ "clis": clis });
     settings["clis"]["grok"] = json!({

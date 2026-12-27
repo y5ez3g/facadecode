@@ -55,9 +55,10 @@ const FRESH_MODES: [&[u8]; 30] = [
 ];
 
 impl Screen {
-    /// Output that closes what the last CLI left open: first a synchronized update, then the
-    /// alternate screen. It goes before [`Screen::reset_for_restart`]. Anything half-written
-    /// ends at the first escape: a cut character is replaced, a string ends.
+    /// Output that closes what the last CLI left open: first a synchronized update still holding
+    /// the display back, then the alternate screen. An update whose display timed out gets no
+    /// closing sequence (TERM-57). It goes before [`Screen::reset_for_restart`]. Anything
+    /// half-written ends at the first escape: a cut character is replaced, a string ends.
     pub fn leave_for_restart(&self) -> Vec<u8> {
         let open_update = self.synchronized_update_deadline().is_some();
         let parts: [(bool, &[u8]); 2] = [
@@ -88,6 +89,7 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
+
     use alacritty_terminal::grid::Dimensions;
 
     use crate::Screen;
@@ -200,6 +202,27 @@ mod tests {
         }
     }
 
+    /// TERM-57. The run ended within an update whose display had timed out. The next run may draw
+    /// without synchronized updates, and its frames must not wait for the old update to close.
+    #[test]
+    fn term_57_a_restart_forgets_an_update_that_timed_out() {
+        let mut screen = Screen::new(20, 6, 100);
+        screen.feed(b"\x1b[?2026hhalf a frame");
+        screen.end_synchronized_update();
+        assert!(screen.awaiting_sync_end());
+        assert!(
+            screen.leave_for_restart().is_empty(),
+            "viewers get no closing sequence"
+        );
+        restart(&mut screen);
+        assert!(!screen.awaiting_sync_end());
+        screen.feed(b"plain frame");
+        assert!(!screen.awaiting_sync_end());
+        screen.feed(b"\x1b[?2026hnew frame");
+        screen.end_synchronized_update();
+        assert!(screen.awaiting_sync_end(), "the new run's own update");
+    }
+
     /// Mouse report modes replace one another, so each is checked alone.
     #[test]
     fn a_restart_turns_off_every_mouse_report_mode() {
@@ -282,6 +305,58 @@ mod tests {
                     (source.text(100), source.cursor())
                 );
             }
+        }
+    }
+
+    #[test]
+    fn msg_33_a_paused_paste_mode_survives_replay_until_reopened_or_a_new_run() {
+        let mut screen = Screen::new(20, 5, 100);
+        screen.feed(b"\x1b[?2004l");
+        assert!(!screen.paste_suspended());
+        screen.feed(b"\x1b[?25;20");
+        screen.feed(b"04h\x1b[?2004l");
+        assert!(screen.paste_suspended());
+        let mut copy = Screen::new(20, 5, 100);
+        copy.feed(&screen.redraw_with_all_scrollback());
+        assert!(copy.paste_suspended());
+        assert!(!copy.bracketed_paste());
+        copy.feed(b"\x1b[?2004h");
+        assert!(!copy.paste_suspended());
+        assert!(copy.bracketed_paste());
+        copy.feed(&copy.reset_for_restart());
+        assert!(!copy.paste_suspended());
+        assert!(!copy.bracketed_paste());
+    }
+
+    #[test]
+    fn replayed_restart_requires_fresh_title_negotiation() {
+        let mut screen = Screen::new(20, 4, 100);
+        screen.feed(b"\x1b]7501;?\x07\x1b]2;old topic\x07");
+        let checkpoint = screen.redraw_with_all_scrollback();
+        assert_eq!(
+            screen.set_status_glyph(Some("✳".into())),
+            "\x1b]2;✳ old topic\x1b\\".as_bytes()
+        );
+        let leave = screen.leave_for_restart();
+        screen.feed(&leave);
+        let reset = screen.reset_for_restart();
+        let mut replay = Screen::new(20, 4, 100);
+        replay.feed(&checkpoint);
+        replay.feed(&leave);
+        for screen in [&mut screen, &mut replay] {
+            let restarted = screen.feed(&reset);
+            assert!(restarted.query_replies.is_empty());
+            assert!(restarted.status.is_empty());
+            assert_eq!(screen.title_output(), b"\x1b]2;old topic\x1b\\");
+            assert!(screen.set_status_glyph(Some("◑".into())).is_empty());
+            let next_title = b"\x1b]0;claude\x07";
+            assert_eq!(screen.feed(next_title).viewer_output, next_title);
+            assert_eq!(screen.title_output(), b"\x1b]2;claude\x1b\\");
+            let negotiated = screen.feed(b"\x1b]7501;?\x07\x1b]2;new topic\x07");
+            assert_eq!(
+                negotiated.viewer_output,
+                "\x1b]2;◑ new topic\x07".as_bytes()
+            );
         }
     }
 }

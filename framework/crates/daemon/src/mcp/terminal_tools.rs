@@ -3,19 +3,22 @@
 
 use facade_base::api_v1::ErrorBody;
 use facade_base::key_input::{KeyProblem, NAMED_KEYS, key_problems};
-use facade_base::model::terminal::{CUT_MARK, first_control};
+use facade_base::model::terminal::first_control;
+use facade_kernel::mcp::truncation_marks;
 use serde_json::{Map, Value, json};
 
 use super::{Problems, envelope};
+use crate::catalog::catalog;
 
 /// Refuses cut-off text and control characters before any text is typed.
 pub(super) fn check_text(arguments: &Map<String, Value>, problems: &mut Problems) {
     let Some(text) = arguments.get("text").and_then(Value::as_str) else {
         return;
     };
-    if text.starts_with(CUT_MARK) {
+    let cut = truncation_marks(catalog()).find(|mark| text.starts_with(mark));
+    if let Some(mark) = cut {
         problems.add(format!(
-            "text starts with {CUT_MARK:?}: its beginning was truncated. Retype the full text in \
+            "text starts with {mark:?}: its beginning was truncated. Retype the full text in \
              smaller parts"
         ));
     } else if let Some(problem) = first_control(text) {

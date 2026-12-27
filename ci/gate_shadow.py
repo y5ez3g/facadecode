@@ -32,7 +32,8 @@ FRAMEWORK_RISK = (
     'framework/crates/base/src/paths.rs', 'framework/crates/base/src/protocol/*',
     'framework/crates/base/src/platform/*', 'framework/crates/daemon/src/server/*',
     'framework/crates/daemon/src/lifecycle/*', 'framework/crates/daemon/src/machine_service.rs',
-    'framework/crates/daemon/src/store/*', 'framework/crates/keeper/*', 'framework/tests/tests/machines.rs',
+    'framework/crates/daemon/src/store/*', 'framework/crates/keeper/*', 'framework/tests/tests/machines_*.rs',
+    'framework/tests/src/machines.rs',
     'framework/tests/src/binaries.rs', 'framework/tests/src/home.rs', 'framework/tests/src/bin/facade-fakecli.rs',
     'framework/crates/*/src/*pty*', 'framework/vendor/*', 'framework/scripts/package*', 'framework/scripts/*ssh*',
 )

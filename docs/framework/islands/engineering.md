@@ -215,8 +215,8 @@ The Architecture and quality Reviewer runs these from the worktree's root (ENG-5
 git grep -nE 'super::|crate::' -- <child folder or file>
 # impl Daemon: only in the daemon's layer.
 git grep -nE 'impl.*[ :]Daemon \{' -- framework/crates/daemon/src
-# CLI names outside rules: none outside tests and the texts a model reads.
-git grep -niE '"(agy|claude|codex|muse|opencode|pi)"' -- framework/crates ':!framework/crates/rules' ':!*.md'
+# CLI names outside drivers: none outside tests and the texts a model reads.
+git grep -niE '"(agy|claude|codex|muse|opencode|pi)"' -- framework/crates ':!framework/crates/drivers' ':!*.md'
 # Look for platform-specific implementation outside the platform, Keeper and Relay owners.
 git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/crates/*.rs' ':!framework/crates/base/src/platform' ':!framework/crates/keeper' ':!framework/crates/relay'
 ```
@@ -237,12 +237,12 @@ git grep -nE 'cfg!?\(.*(target_os|target_family|unix|windows)' -- 'framework/cra
 - **Custody.** For a daemon takeover, verify the same keeper and CLI, restored Attach and a single
   replayed receipt. For a keeper replacement, verify the same daemon and CLI and the original
   watch. Use the [native Keeper replacement scenario](../../../framework/tests/tests/keeper.rs) (`a_dead_keeper_is_replaced_and_the_daemon_keeps_every_terminal`) and
-  [takeover scenarios](../../../framework/tests/tests/upgrade.rs) (`a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`).
+  [takeover scenarios](../../../framework/tests/tests/takeover.rs) (`a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`).
 
 The daemon and Keeper use separate formal v1 offers. A hello that omits `api_versions`, including an
 older range-form hello, is invalid. A valid offer with no common version gets `protocol_incompatible`.
 The [refusal scenario](../../../framework/tests/tests/protocol.rs) (`invalid_offers_and_external_mcp_are_refused_before_admission`) checks that an old hello leaves the
-keeper and live CLI alone. The [disjoint takeover scenario](../../../framework/tests/tests/upgrade.rs) (`v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`)
+keeper and live CLI alone. The [disjoint takeover scenario](../../../framework/tests/tests/takeover.rs) (`dapi_42_net_38_v1_takeover_refuses_disjoint_daemon_and_keeper_sets_before_installing`)
 checks that refusal leaves the installed build and services alone. When there is no compatible live
 path, follow the [planned restart](../spec/lifecycle.md) and keep the homes and workspace
 state. The [editor check](../../extension/quality/acceptance.md#the-previous-build)
@@ -267,9 +267,9 @@ The normal workspace suite skips these cases.
 
 | Case | Artifact input | Expected result |
 | --- | --- | --- |
-| [`machines` · `two_framework_builds_cold_dial_each_other`](../../../framework/tests/tests/machines.rs) | `FACADE_TEST_FRAMEWORK_PEER` names a separately compiled Facade Framework CLI with its native companions, the same version and commit time, and a distinct build ID. | Each build negotiates v1, cold dials the other over SSH, and forwards input to its agent. |
-| [`machines` · `a_v1_peer_without_notice_support_keeps_the_link`](../../../framework/tests/tests/machines.rs) | `FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE` names a Facade Framework CLI built with `internal.deliver_notice` omitted from its daemon operation registry. | Observe its refusal of the notice and successful message delivery on the same authenticated link. |
-| [`upgrade` · `a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`](../../../framework/tests/tests/upgrade.rs) | `FACADE_TEST_API_V1_NEXT` from a separate compatible build with a higher numeric version. See the [Linux x64 QA replay](../../process/ci.md#native-facade-framework-hot-takeover-qa). | Replace the Daemon while the Keeper, CLI, session and existing receipt survive. Deliver one fresh message to the same CLI. |
+| [`machines_versions` · `two_framework_builds_cold_dial_each_other`](../../../framework/tests/tests/machines_versions.rs) | `FACADE_TEST_FRAMEWORK_PEER` names a separately compiled Facade Framework CLI with its native companions, the same version and commit time, and a distinct build ID. | Each build negotiates v1, cold dials the other over SSH, and forwards input to its agent. |
+| [`machines_messages` · `net_47_a_v1_peer_without_notice_support_keeps_the_link`](../../../framework/tests/tests/machines_messages.rs) | `FACADE_TEST_FRAMEWORK_PEER_WITHOUT_NOTICE` names a Facade Framework CLI built with `internal.deliver_notice` omitted from its daemon operation registry. | Observe its refusal of the notice and successful message delivery on the same authenticated link. |
+| [`takeover` · `a_higher_v1_build_keeps_the_process_session_and_receipt_through_takeover`](../../../framework/tests/tests/takeover.rs) | `FACADE_TEST_API_V1_NEXT` from a separate compatible build with a higher numeric version. See the [Linux x64 QA replay](../../process/ci.md#native-facade-framework-hot-takeover-qa). | Replace the Daemon while the Keeper, CLI, session and existing receipt survive. Deliver one fresh message to the same CLI. |
 
 ### Templates
 

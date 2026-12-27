@@ -2,8 +2,10 @@
 //! before other messages once the CLI's tools settle, and the result owed on failure, including
 //! across daemon restarts.
 
-use std::process::{Child, Stdio};
+#[cfg(unix)]
+use std::process::Stdio;
 
+use facade_scenarios::messages::send_in_background;
 use facade_scenarios::serde_json::{Value, json};
 use facade_scenarios::*;
 
@@ -272,18 +274,6 @@ fn start_child(boss: &mut McpTestClient, path: &str, prompt: &str) -> Value {
     started
 }
 
-/// Starts `facade send` in the background, from the command line.
-fn send_in_background(home: &TestHome, args: &[&str]) -> Child {
-    let mut command = home.command(&test_binaries().facade);
-    command
-        .arg("send")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command.spawn().expect("could not run facade send")
-}
-
 /// What the test CLIs submitted that starts with `start`: a message's 📨 or a result's 🔔.
 fn submitted(home: &TestHome, start: &str) -> Vec<String> {
     home.submitted_messages()
@@ -313,13 +303,6 @@ fn kept(home: &TestHome, number: u64) -> Option<(String, String, String)> {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .ok()
-}
-
-/// Kills the daemon, as a crash would, and waits for the next daemon the keeper starts.
-fn crash(home: &TestHome) {
-    let old = home.kill_daemon();
-    home.wait_for_daemon_after(old, secs(30))
-        .expect("the keeper starts the next daemon");
 }
 
 /// boss's prompt as the child's CLI takes it.

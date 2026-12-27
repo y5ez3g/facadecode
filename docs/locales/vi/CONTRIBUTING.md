@@ -45,6 +45,7 @@ Cài đặt Rust bằng [rustup](https://rustup.rs). Trong `framework/`, `rustup
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # trên Windows, trong PowerShell: scripts\test-all.ps1
 ```

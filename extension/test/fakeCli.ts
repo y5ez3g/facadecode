@@ -194,7 +194,7 @@ const SAVE_CURSOR = '\x1b7';
 
 /**
  * Its input as each built-in draws its own, `shown` its draft or nothing (TERM-56, MSG-29): Claude Code's frame with a dim placeholder;
- * Codex's prompt above its footer; Antigravity's `>` frame with its hints under it; Muse Code's frame, its upper rule labeled, its
+ * Codex's prompt under a blank row, above its footer; Antigravity's `>` frame with its hints under it; Muse Code's frame, its upper rule labeled, its
  * model line under it; Pi's editor between two rules with its own cursor drawn, its folder and figures under it; OpenCode's box with
  * its bar, its placeholder words, its agent row and its bottom.
  */
@@ -205,7 +205,7 @@ function inputRows(width: number, shown: string): Row[] {
 	const footer = (text: string) => [...text].slice(0, width).join('');
 	switch (as) {
 		case 'codex':
-			return [{ text: `› ${shown}${SAVE_CURSOR}${shown ? '' : dim(PLACEHOLDER)}` }, { text: '' }, { text: footer(`  gpt-fake max · ${process.cwd()}`) }, { text: '  ? for shortcuts' }];
+			return [{ text: '' }, { text: `› ${shown}${SAVE_CURSOR}${shown ? '' : dim(PLACEHOLDER)}` }, { text: '' }, { text: footer(`  gpt-fake max · ${process.cwd()}`) }, { text: '  ? for shortcuts' }];
 		case 'agy':
 			return [{ text: rule }, { text: `> ${shown}${SAVE_CURSOR}` }, { text: rule }, { text: '? for shortcuts' }];
 		case 'muse': {
@@ -370,7 +370,11 @@ function received(chunk: string): void {
 		}
 		if (pending.startsWith('\x1b[200~')) {
 			pasting = true;
-			pastedFrom ??= draft.length;
+			// CLIs fold each paste on its own: one short enough to stay in view, such as a message's first symbol, stays before the next
+			// one's placeholder (MSG-34). Only a paste with line breaks keeps later ones in its fold.
+			if (pastedFrom === undefined || !draft.slice(pastedFrom).includes('\n')) {
+				pastedFrom = draft.length;
+			}
 			pending = pending.slice(6);
 			continue;
 		}

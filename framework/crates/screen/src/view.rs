@@ -105,25 +105,10 @@ fn visible_cells(row: &Row<Cell>, cols: usize, cells: &mut Vec<VisibleCell>) {
 }
 
 impl Screen {
-    /// Whether these cells use default colors and carry no text styling or hyperlink.
-    pub fn cells_are_unstyled(&self, row: usize, columns: std::ops::Range<usize>) -> bool {
-        let grid = self.terminal.grid();
-        row < grid.screen_lines()
-            && columns.start <= columns.end
-            && columns.end <= grid.columns()
-            && grid[Line(row as i32)][Column(columns.start)..Column(columns.end)]
-                .iter()
-                .all(|cell| {
-                    let layout = Flags::WRAPLINE
-                        | Flags::WIDE_CHAR
-                        | Flags::WIDE_CHAR_SPACER
-                        | Flags::LEADING_WIDE_CHAR_SPACER;
-                    cell.flags.difference(layout).is_empty()
-                        && cell.fg == Color::Named(NamedColor::Foreground)
-                        && cell.bg == Color::Named(NamedColor::Background)
-                        && cell.underline_color().is_none()
-                        && cell.hyperlink().is_none()
-                })
+    /// Two views of this screen taken at the same revision are equal: it changes whenever output,
+    /// the end of a synchronized update or a resize can have changed what the screen shows.
+    pub fn revision(&self) -> u64 {
+        self.terminal.revision()
     }
 
     /// The visible rows with how their cells are drawn, and the cursor.
@@ -131,33 +116,6 @@ impl Screen {
         let mut view = ScreenView::default();
         self.refresh_view(&mut view);
         view
-    }
-
-    /// A view starting `rows_above` rows before the live viewport. Its cursor is relative to
-    /// that first row. Returns None if any requested history rows are unavailable.
-    pub fn view_with_history(&self, rows_above: usize) -> Option<ScreenView> {
-        let rows = self.readable_rows();
-        let first = rows.scrollback().checked_sub(rows_above)?;
-        let mut view = ScreenView {
-            cols: rows.grid.columns(),
-            ..ScreenView::default()
-        };
-        view.rows.reserve(rows.len() - first);
-        view.continues.reserve(rows.len() - first);
-        for index in first..rows.len() {
-            let cells = rows.with_row(index, |row| {
-                let mut cells = Vec::new();
-                visible_cells(row, view.cols, &mut cells);
-                cells
-            });
-            view.rows.push(cells);
-            view.continues.push(index > 0 && rows.wraps(index - 1));
-        }
-        let (column, row) = self.cursor();
-        view.cursor = (column.into(), usize::from(row) + rows_above);
-        view.cursor_visible = self.terminal.has(TermMode::SHOW_CURSOR);
-        view.synchronized_update = self.is_drawing();
-        Some(view)
     }
 
     /// Replaces the view's contents, reusing its row storage.
@@ -229,6 +187,32 @@ mod tests {
             view.rows[1].iter().all(|cell| cell.text() == " "),
             "an open synchronized update shows the frame before it"
         );
+    }
+
+    #[test]
+    fn a_screen_at_the_same_revision_shows_the_same_view() {
+        let mut screen = Screen::new(10, 3, 0);
+        let mut seen = (screen.revision(), screen.view());
+        let mut step = |screen: &Screen, changes: bool, what: &str| {
+            let now = (screen.revision(), screen.view());
+            assert_eq!(now.0 != seen.0, changes, "{what}");
+            assert!(changes || now.1 == seen.1, "{what}");
+            seen = now;
+        };
+        screen.feed(b"");
+        screen.set_status_glyph(Some("*".into()));
+        screen.mark_pending_frame_earlier();
+        step(&screen, false, "nothing drawn");
+        screen.feed(b"text");
+        step(&screen, true, "output");
+        screen.feed(b"\x1b[?2026hheld");
+        step(&screen, true, "output held back by an update");
+        screen.end_synchronized_update();
+        step(&screen, true, "the update's end");
+        screen.resize(8, 3);
+        step(&screen, true, "a resize");
+        screen.resize(8, 3);
+        step(&screen, false, "the same size");
     }
 
     #[test]

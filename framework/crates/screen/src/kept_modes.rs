@@ -89,6 +89,8 @@ impl KeyboardFlags {
 /// See the module documentation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptModes {
+    /// MSG-33. A property of the run, even after a terminal reset.
+    pub(crate) used_paste: bool,
     /// The scrolling region, 1-based and inclusive; None for the whole screen.
     pub(crate) scroll_region: Option<(u16, u16)>,
     pub(crate) active_charset: ActiveCharset,
@@ -107,7 +109,10 @@ impl KeptModes {
 
     /// A full reset: every mode as the terminal started.
     pub(crate) fn reset(&mut self) {
-        *self = KeptModes::default();
+        *self = KeptModes {
+            used_paste: self.used_paste,
+            ..Self::default()
+        };
     }
 }
 

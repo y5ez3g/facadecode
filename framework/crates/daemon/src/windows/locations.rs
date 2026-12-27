@@ -855,7 +855,7 @@ mod tests {
     /// in the way.
     #[test]
     fn a_destination_in_use_takes_the_next_free_suffix() {
-        let parent = crate::test_folder::TestFolder::new("destinations");
+        let parent = facade_base::test_support::TestFolder::new("destinations");
         std::fs::create_dir_all(parent.join("x")).unwrap();
         std::fs::write(parent.join("x-1"), "").unwrap();
         let registered = vec![parent.join("x-2").to_string_lossy().into_owned()];
@@ -874,7 +874,7 @@ mod tests {
     /// once.
     #[tokio::test]
     async fn a_window_s_folders_read_as_their_checkouts_and_plain_folders_each_once() {
-        let root = crate::test_folder::TestFolder::new("catalog");
+        let root = facade_base::test_support::TestFolder::new("catalog");
         let repo = root.join("app");
         repository(&repo);
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -917,7 +917,7 @@ mod tests {
     #[tokio::test]
     async fn a_worktree_is_made_beside_the_main_checkout_and_refused_before_any_change_where_git_would_not_take_it()
      {
-        let root = crate::test_folder::TestFolder::new("create");
+        let root = facade_base::test_support::TestFolder::new("create");
         let repo = root.join("app");
         repository(&repo);
         let creations = Creations::default();

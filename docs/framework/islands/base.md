@@ -66,7 +66,7 @@ Every other crate but the relay calls base; base calls none of them.
 | The keeper and the daemon | Program selection and startup, service locks and launch, process observation, terminals and terminal lines, sockets, the open-file limit, the Keeper API |
 | The daemon | Addresses, SSH bootstrap, the shared model, the Daemon API, programs, files, settings, instructions and tool definitions |
 | The `facade` program | The blocking daemon client, installed programs, SSH preparation, installer commands, the console, clipboard and desktop keys |
-| Rules | Settings entries, shared input types and session identifiers |
+| The kernel | Settings entries, shared input types and session identifiers |
 | The relay | Nothing: see [relay](relay.md) |
 
 The [Interface](#interface) lists each item by caller.
@@ -174,8 +174,9 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   keeper_socket_for}`, `socket_dir` on Unix; `paths::ClientSocket`, a blocking client's end
   (Unix's `UnixStream`; on Windows a named pipe's, which checks the server's user), and
   `paths::is_connection_lost(error)`.
-- `system::{SYSTEM, System, env_var, home_folder_in}`: which system this is (rules alone reads
-  it), a variable by the system's rule for names, and the home folder programs use.
+- `system::{SYSTEM, System, env_var, set_env_var, remove_env_var, home_folder_in}` — the current operating
+  system for decisions at run time, functions that read, set and remove environment variables according to
+  the system's naming rules and the home folder that programs use.
 - `log::write(program, level, message)` writes one line on standard error. The keeper and daemon
   call `log::prune(path: &Path, now: SystemTime) -> io::Result<()>` on their own log. The shared
   stderr lock covers replacement and reopening, and continuation lines follow their dated entry.
@@ -224,7 +225,7 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   `FIONREAD`. macOS uses `TIOCOUTQ` and requires read readiness because the queue can contain flow-stopped
   bytes. A closed peer can still leave bytes to read.
   `stop_reading` leaves no read under way, and output not read stays for the next reader.
-  The daemon uses the [CLI input rules](rules-input.md#reference) for paste timing.
+  The daemon uses the [terminal input rules](terminal-input.md#reference) for paste timing.
   `KeyRecord` and `key_down_records` encode console keys. `KeyRecord::press_len` and
   `key_down_records_len` count the encoded bytes. `test_terminal` gives tests both sides of a terminal.
 - `terminal_lines::{LineSender, LineReceiver}` carry keeper lines and their optional terminal.
@@ -365,8 +366,8 @@ The public paths are `facade_base::<module>`. Grouped by who calls them:
   asked. It sees no keys on Linux, over SSH, outside a desktop session, or in a terminal that
   another computer can show: tmux, Screen, Zellij and VS Code's remote terminals.
 
-**Rules**
-- `settings::{Settings, Member, Json, is_space}`: rules reads the CLI entries of `clis`.
+**The kernel**
+- `settings::{Settings, Member, Json, is_space}`: the kernel reads the CLI entries of `clis`.
 - The shared input types in `model::terminal` and `model::agent::is_session_id` for session
   identifiers.
 
@@ -474,10 +475,10 @@ What Facade Framework asks of the operating system. `framework/crates/base/src/p
 - **Keeps:** defaults apply when the file is missing or holds only spaces and comments.
   Anything else Facade Framework cannot read stops every start, each problem said with the file's path, line
   and column; nothing is guessed and no default stands in.
-- **CLI entries:** Rules interprets the entries in `clis`.
+- **CLI entries:** The kernel interprets the entries in `clis`.
 - **Interface:** `read() -> Result<Settings, String>`, `read_file`, `parse(text, shown)`,
   `settings_file()`, `shown(file)`, `is_space(char)`, `Settings`, and the parsed JSON (`Json`,
-  `Node`, `Member`) that rules reads entries from. `Settings::source_location(at)` gives rules
+  `Node`, `Member`) that the kernel reads entries from. `Settings::source_location(at)` gives the kernel
   the file and 1-based line and UTF-16 column of a CLI entry's key or value, using offsets from
   the parsed JSON.
 

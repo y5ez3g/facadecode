@@ -612,7 +612,7 @@ mod tests {
             return;
         }
         if std::env::var_os("FACADE_FORK_RECEIVER").is_none() {
-            let home = crate::test_folder::TestFolder::new("rights-fork");
+            let home = crate::test_support::TestFolder::new("rights-fork");
             std::fs::create_dir_all(home.join("framework")).unwrap();
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([TEST, "--exact", "--test-threads=1"])

@@ -1,0 +1,6 @@
+{
+	"recordings": {
+		"agent/qoder-20-columns.log": { "cols": 20, "rows": 30 },
+		"input/qoder-working-hint.log": { "cols": 132, "rows": 67 }
+	}
+}

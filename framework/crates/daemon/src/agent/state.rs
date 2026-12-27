@@ -14,16 +14,19 @@ use facade_base::{
     },
     model::terminal::{display_line, display_name},
 };
-use facade_rules::{Rule, ScreenState, StateRule};
-use facade_screen::{BlockKind, ReportedState, Screen, StatusEvent, StatusReport};
+use facade_kernel::catalog::Cli;
+use facade_kernel::input_box::Shape;
+use facade_kernel::reading::{
+    self, BaseState, Frame, FrameReading, ScreenState, StateSource as Source, wait_kind,
+};
+use facade_screen::{ReportedState, Screen, StatusEvent, StatusReport};
 use serde::{Deserialize, Serialize};
 use tokio::{sync::watch, time::Instant};
 
 use super::startup_window::{StartupOutput, StartupWindow};
-use super::{Submission, ToolsConnections, ToolsStage};
+use super::{STATE_HOLD, Submission, ToolsConnections, ToolsStage};
 use crate::ToolsGiven;
 
-const WORK_HOLD: Duration = Duration::from_secs(1);
 const SAID_CHARS: usize = 1024;
 const WORDS_CHARS: usize = 2048;
 
@@ -56,9 +59,23 @@ pub(crate) struct Kept {
     /// so a live initializer of this run then counts as listed, as after daemon replacement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tools_listed: bool,
+    /// MSG-41. The box of the last message delivered, for a replacement daemon (MSG-33). A
+    /// damaged one counts as none.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    input_box: serde_json::Value,
 }
 
 impl Kept {
+    /// MSG-41. The box a replaced daemon stored, if it reads as one.
+    pub(crate) fn input_box(&self) -> Option<Shape> {
+        Shape::deserialize(&self.input_box).ok()
+    }
+
+    /// MSG-41. Keeps the box for a replacement daemon.
+    pub(crate) fn keep_input_box(&mut self, shape: Option<&Shape>) {
+        self.input_box = shape.map_or(serde_json::Value::Null, |shape| serde_json::json!(shape));
+    }
+
     /// Initial facts for a run, before its CLI has drawn or reported anything.
     pub(crate) fn new_run(tools: ToolsGiven) -> Kept {
         Self {
@@ -95,9 +112,6 @@ pub(crate) struct StateReading {
     /// When the actor must read again without new output.
     pub(crate) wake: Option<Instant>,
 }
-
-/// MSG-48: how long a published Idle or Just finished outlasts a reading that fell to Unknown.
-const UNKNOWN_HOLD: Duration = Duration::from_secs(2);
 
 /// MSG-48: the published state of a CLI that clears its screen to exit, or stops drawing a state
 /// for a moment, stays Idle or Just finished for up to two seconds. Only what the actor publishes
@@ -158,7 +172,7 @@ impl UnknownHold {
             self.since = None;
             return None;
         }
-        let ends = *self.since.get_or_insert(now) + UNKNOWN_HOLD;
+        let ends = *self.since.get_or_insert(now) + STATE_HOLD;
         (now < ends).then_some(ends)
     }
 }
@@ -170,7 +184,7 @@ fn holds_over(state: ManagedAgentState) -> bool {
 
 /// Evidence, run lifecycle, turn progress and tool connection for one agent.
 pub(crate) struct StateTracker {
-    rule: Option<&'static Rule>,
+    cli: Option<&'static Cli>,
     evidence: Evidence,
     progress: TurnProgress,
     question: Question,
@@ -233,7 +247,7 @@ impl StateTracker {
         .min();
         // START-44, START-46: a CLI starts its servers as it finishes starting, so tools that miss
         // their deadline before the CLI shows a state its rule recognizes leave it not ready.
-        let unstarted = self.rule.is_some()
+        let unstarted = self.cli.is_some()
             && !self.evidence.shown
             && tools_reason == Some(ToolsReason::NotConnected);
 
@@ -265,7 +279,7 @@ impl StateTracker {
             (ManagedAgentState::Starting, None)
         } else if matches!(current, Some(EvidenceState::Idle | EvidenceState::Done)) {
             (ManagedAgentState::Idle, None)
-        } else if self.rule.is_some() && !self.evidence.shown {
+        } else if self.cli.is_some() && !self.evidence.shown {
             (
                 ManagedAgentState::Error,
                 Some(StateDetail {
@@ -289,17 +303,17 @@ impl StateTracker {
 
     /// Reconstructs a run from saved facts and, if available, its recovered screen and exit.
     pub(crate) fn new(
-        rule: Option<&'static Rule>,
+        cli: Option<&'static Cli>,
         started: Instant,
         kept: Kept,
         exit: Option<&ProcessExit>,
         screen: Option<&Screen>,
     ) -> StateTracker {
-        let evidence = Evidence::new(rule, &kept);
+        let evidence = Evidence::new(cli, &kept);
         let mut value = Self {
             evidence,
             saved: kept,
-            rule,
+            cli,
             progress: TurnProgress::default(),
             question: Question::default(),
             question_frame_open_at_report: false,
@@ -313,8 +327,12 @@ impl StateTracker {
             logged_listed: false,
             end: None,
         };
-        if let Some(screen) = screen {
-            value.observe(screen);
+        // A frame that a synchronized update still holds open says nothing yet.
+        if let Some(screen) = screen
+            && value.reads_screen()
+            && screen.synchronized_update_deadline().is_none()
+        {
+            value.observe(&screen.view().into());
         }
         value.progress.previous = Turn::from(value.evidence.current());
         if let Some(exit) = exit {
@@ -328,7 +346,7 @@ impl StateTracker {
     pub(crate) fn restarted(&mut self, started: Instant, tools: ToolsGiven) {
         let mut facts = Kept::new_run(tools);
         facts.said = self.saved.said.take();
-        *self = Self::new(self.rule, started, facts, None, None);
+        *self = Self::new(self.cli, started, facts, None, None);
     }
 
     /// Records an exit, whether a stop ended it and who asked for that stop.
@@ -362,6 +380,12 @@ impl StateTracker {
     pub(super) fn take_event(&mut self, event: StatusEvent, sync_open: bool) {
         if matches!(&event, StatusEvent::Report(_) | StatusEvent::Reset) {
             self.question_frame_open_at_report = sync_open;
+        }
+        // MSG-48. A CLI that Facade Framework started has no shell to go back to, so the mark is part
+        // of what it draws, as Devin does with each message in its conversation. A custom program can
+        // be a shell.
+        if event == StatusEvent::ShellPrompt && self.cli.is_some() {
+            return;
         }
         self.evidence.event(event);
     }
@@ -412,19 +436,20 @@ impl StateTracker {
         None
     }
 
+    pub(super) fn native_working(&self) -> bool {
+        self.uses_native_reports() && matches!(self.evidence.base, Some(EvidenceState::Working))
+    }
+
     pub(super) fn uses_native_reports(&self) -> bool {
         self.end.is_none() && matches!(self.evidence.source, Source::Reports)
     }
 
-    /// Reads a completed frame using the CLI's rule; synchronized drawing is left alone.
-    pub(crate) fn observe(&mut self, screen: &Screen) {
-        if !self.reads_screen() || screen.synchronized_update_deadline().is_some() {
-            return;
-        }
-        if let Some(rule) = self.rule {
-            let observed =
-                super::with_screen_view(screen, |view| facade_rules::read_state(rule, view));
-            self.evidence.observe(observed);
+    /// Reads a completed frame as the CLI draws it.
+    pub(crate) fn observe(&mut self, frame: &Frame) {
+        if let Some(cli) = self.cli
+            && self.reads_screen()
+        {
+            self.evidence.observe(reading::read_frame(cli, frame));
         }
     }
 
@@ -488,12 +513,24 @@ impl StateTracker {
 
     /// The CLI reports answers that ask the person something as native questions.
     pub(super) fn answers_ask(&self) -> bool {
-        matches!(self.evidence.rule, Some(StateRule::FrameTranscript(rule)) if rule.answers_ask)
+        self.cli.is_some_and(reading::answers_ask)
     }
 
     /// Whether complete input frames can settle the current native question.
     pub(super) fn watches_question_composer(&self) -> bool {
         self.answers_ask() && self.native_wait() == Some(WaitKind::Question)
+    }
+
+    /// MSG-48. A question that reports no answer needs a new transcript frame.
+    /// Printing a distant cell or just restoring the caret cannot end the wait.
+    pub(super) fn answer_redrawn(&self, screen: &Screen, frame: &Frame) -> bool {
+        self.cli
+            .and_then(|cli| reading::answer_rows(cli, frame))
+            .is_some_and(|rows| {
+                rows.into_iter().all(|row| {
+                    screen.frame_row_writes(row) == facade_screen::CursorRowWrites::Current
+                })
+            })
     }
 
     /// Takes a complete frame in output order. A redrawn composer can settle the report as done,
@@ -512,6 +549,18 @@ impl StateTracker {
     /// Startup deadline, suspended until the CLI's current question is answered.
     pub(crate) fn start_bound(&self) -> Option<Instant> {
         (!self.question.pauses_start).then(|| self.native_startup.deadline())
+    }
+
+    /// MSG-28. Whether the CLI is starting: within its start window it has shown or reported no
+    /// state. Whether Facade Framework's tools have connected does not count.
+    pub(super) fn cli_starting(&self, now: Instant) -> bool {
+        !self.evidence.shown && self.start_bound().is_none_or(|deadline| now < deadline)
+    }
+
+    /// Tests: the CLI has shown a state, as a running CLI a test drives has.
+    #[cfg(test)]
+    pub(super) fn shown_for_test(&mut self) {
+        self.evidence.shown = true;
     }
 
     /// START-44, START-46: retains new terminal output only while startup can use it.
@@ -557,7 +606,7 @@ impl StateTracker {
             && !self.saved.tools_not_started
             && matches!(self.connection, Connection::Pending);
         let native =
-            self.native_startup.pending() && self.rule.is_some() && (!self.evidence.shown || tools);
+            self.native_startup.pending() && self.cli.is_some() && (!self.evidence.shown || tools);
         (native, tools)
     }
 
@@ -572,13 +621,6 @@ impl StateTracker {
                 }
                 _ => false,
             }
-    }
-
-    /// Whether the native startup allows the Typist to take the first prompt.
-    pub(super) fn native_prompt_ready(&self, not_ready: bool) -> bool {
-        (self.evidence.shown || not_ready)
-            && self.question.kind.is_none()
-            && !matches!(self.evidence.current(), Some(EvidenceState::Blocked { .. }))
     }
 
     /// Restarts the tool connection allowance after daemon recovery.
@@ -801,7 +843,7 @@ impl TurnProgress {
     ) -> Option<Instant> {
         let rests = matches!(next, Turn::Idle | Turn::Done | Turn::Blocked | Turn::Error);
         if self.previous == Turn::Working && rests {
-            let deadline = *self.rest_since.get_or_insert(now) + WORK_HOLD;
+            let deadline = *self.rest_since.get_or_insert(now) + STATE_HOLD;
             if now < deadline {
                 return Some(deadline);
             }
@@ -849,26 +891,49 @@ impl EvidenceState {
             Self::Idle | Self::Working | Self::Done | Self::Blocked { .. } | Self::Error { .. }
         )
     }
+
+    /// The state without its words or kind.
+    fn kind(&self) -> BaseState {
+        match self {
+            Self::Idle => BaseState::Idle,
+            Self::Working => BaseState::Working,
+            Self::Done => BaseState::Done,
+            Self::Blocked { .. } => BaseState::Blocked,
+            Self::Error { .. } => BaseState::Error,
+            Self::Asked => BaseState::Asked,
+            Self::TakenBack => BaseState::TakenBack,
+            Self::Unrecognized => BaseState::Unrecognized,
+        }
+    }
 }
 
-#[derive(Clone, Copy)]
-enum Source {
-    Unreported,
-    Screen,
-    Reports,
+impl From<ScreenState> for EvidenceState {
+    fn from(state: ScreenState) -> Self {
+        match state {
+            ScreenState::Idle => Self::Idle,
+            ScreenState::Working => Self::Working,
+            ScreenState::Blocked(kind) => Self::Blocked {
+                kind: Some(wait_kind(kind)),
+                text: None,
+            },
+            ScreenState::Error(words) => Self::Error { text: Some(words) },
+        }
+    }
 }
 
 struct Evidence {
-    rule: Option<&'static StateRule>,
+    cli: Option<&'static Cli>,
     source: Source,
     base: Option<EvidenceState>,
+    /// What the screen shows over the reported `base`, which stays as it is, so that the screen can
+    /// be read again and take this back.
     correction: Option<EvidenceState>,
     shown: bool,
 }
 impl Evidence {
-    fn new(rule: Option<&'static Rule>, facts: &Kept) -> Self {
+    fn new(cli: Option<&'static Cli>, facts: &Kept) -> Self {
         Self {
-            rule: rule.and_then(|r| r.status.as_ref()),
+            cli,
             source: if facts.reports {
                 Source::Reports
             } else {
@@ -903,45 +968,20 @@ impl Evidence {
     }
 
     fn reads_screen(&self) -> bool {
-        match self.rule {
-            Some(StateRule::FrameTranscript(_) | StateRule::Composer(_)) => {
-                !matches!(self.source, Source::Reports)
-            }
-            Some(StateRule::BackgroundCorrection(_)) => {
-                matches!(self.base, Some(EvidenceState::Working))
-            }
-            Some(StateRule::TurnError(_)) => {
-                matches!(self.base, Some(EvidenceState::Idle | EvidenceState::Done))
-            }
-            Some(StateRule::BackgroundReport(_)) | None => false,
-        }
+        let base = self.base.as_ref().map(EvidenceState::kind);
+        self.cli
+            .is_some_and(|cli| reading::reads_frame(cli, self.source, base))
     }
 
-    fn observe(&mut self, frame: Option<ScreenState>) {
+    fn observe(&mut self, reading: FrameReading) {
         if !self.reads_screen() {
             return;
         }
-        match self.rule {
-            Some(StateRule::BackgroundCorrection(_)) => {
-                self.correction = (frame == Some(ScreenState::Idle)).then_some(EvidenceState::Idle);
-            }
-            Some(StateRule::TurnError(_)) => {
-                self.correction = match frame {
-                    Some(ScreenState::Error(words)) => {
-                        Some(EvidenceState::Error { text: Some(words) })
-                    }
-                    _ => None,
-                };
-            }
-            _ => {
-                let next = match frame {
-                    Some(ScreenState::Idle) => EvidenceState::Idle,
-                    Some(ScreenState::Working) => EvidenceState::Working,
-                    Some(ScreenState::Blocked(kind)) => EvidenceState::Blocked {
-                        kind: Some(wait_kind(kind)),
-                        text: None,
-                    },
-                    Some(ScreenState::Error(words)) => EvidenceState::Error { text: Some(words) },
+        match reading {
+            FrameReading::Correct(state) => self.correction = state.map(EvidenceState::from),
+            FrameReading::Replace(state) => {
+                let next = match state {
+                    Some(state) => state.into(),
                     None if self.base.is_some() => EvidenceState::Unrecognized,
                     None => return,
                 };
@@ -955,14 +995,10 @@ impl Evidence {
         match event {
             StatusEvent::Report(mut report) => {
                 self.source = Source::Reports;
-                if report.state == Some(ReportedState::Working)
-                    && let Some(StateRule::BackgroundReport(rule)) = self.rule
-                    && report
-                        .text
-                        .as_deref()
-                        .is_some_and(|words| rule.background.is_match(words))
-                {
-                    report.state = Some(ReportedState::Idle);
+                // A report without a state withdraws the one before, and is revoked below.
+                if let (Some(cli), Some(state)) = (self.cli, report.state) {
+                    let words = report.text.as_deref();
+                    report.state = Some(reading::rewrite_report(cli, state, words));
                 }
                 match reported(report) {
                     Some(next) => self.replace(next),
@@ -1003,14 +1039,6 @@ fn reported(report: StatusReport) -> Option<EvidenceState> {
             text: words(),
             kind: report.kind.map(wait_kind),
         }),
-    }
-}
-
-fn wait_kind(kind: BlockKind) -> WaitKind {
-    match kind {
-        BlockKind::Auth => WaitKind::Auth,
-        BlockKind::Question => WaitKind::Question,
-        BlockKind::Permission => WaitKind::Permission,
     }
 }
 
@@ -1089,14 +1117,14 @@ pub(crate) fn instant_of(at: SystemTime) -> Instant {
 
 #[cfg(test)]
 mod tests {
-    use crate::agent::{DISCONNECT_HOLD, FIRST_RUN, START_TIMEOUT, ToolsStage};
+    use crate::agent::{FIRST_RUN, START_TIMEOUT, STATE_HOLD, ToolsStage};
     use crate::{HUMAN, Sender};
-    use facade_screen::Screen;
+    use facade_screen::{BlockKind, Screen};
 
-    /// Grok Build's rule: its MCP client replaces its first connection as it opens the session,
+    /// Grok Build: its MCP client replaces its first connection as it opens the session,
     /// and its sign-in screen offers to continue signed out, which these tests use.
-    fn grok_rule() -> &'static facade_rules::Rule {
-        facade_rules::find("grok").unwrap().unwrap()
+    fn grok() -> &'static Cli {
+        crate::catalog::cli(Some("grok")).unwrap()
     }
 
     use super::*;
@@ -1110,14 +1138,14 @@ mod tests {
         events.remove(0)
     }
 
-    /// A run of `rule`'s CLI past its start-up: its working is a turn.
-    fn tracker(rule: Option<&str>, started: Instant) -> StateTracker {
+    /// A run of `cli` that has finished startup. A working report now counts as a turn.
+    fn tracker(cli: Option<&str>, started: Instant) -> StateTracker {
         let kept = Kept {
             counts_turns: true,
             ..Kept::default()
         };
         StateTracker::new(
-            rule.map(|name| facade_rules::find(name).unwrap().unwrap()),
+            cli.map(|name| crate::catalog::cli(Some(name)).unwrap()),
             started,
             kept,
             None,
@@ -1154,7 +1182,7 @@ mod tests {
         let now = Instant::now();
         for shown in [Idle, JustDone] {
             let mut hold = UnknownHold::default();
-            let ends = now + UNKNOWN_HOLD;
+            let ends = now + STATE_HOLD;
             assert_eq!(hold.until(now, shown, Unknown), Some(ends), "{shown:?}");
             let almost = ends - Duration::from_millis(100);
             assert_eq!(hold.until(almost, shown, Unknown), Some(ends), "{shown:?}");
@@ -1177,7 +1205,7 @@ mod tests {
             );
             assert_eq!(
                 hold.until(later, shown, Unknown),
-                Some(later + UNKNOWN_HOLD),
+                Some(later + STATE_HOLD),
                 "{shown:?}"
             );
             let read = later + Duration::from_secs(1);
@@ -1189,7 +1217,7 @@ mod tests {
             let again = read + Duration::from_millis(500);
             assert_eq!(
                 hold.until(again, shown, Unknown),
-                Some(again + UNKNOWN_HOLD),
+                Some(again + STATE_HOLD),
                 "{shown:?}: a new hold"
             );
         }
@@ -1203,7 +1231,7 @@ mod tests {
     fn msg_48_after_a_persons_keys_the_state_last_sent_counts_too() {
         use ManagedAgentState::{Idle, JustDone, Unknown, Working};
         let now = Instant::now();
-        let ends = now + UNKNOWN_HOLD;
+        let ends = now + STATE_HOLD;
         let none = None;
         let shown = Some(StateDetail {
             text: Some("sent".into()),
@@ -1295,19 +1323,20 @@ mod tests {
             }
             (published, reading)
         };
-        muse.evidence.observe(None);
+        muse.evidence.observe(FrameReading::Replace(None));
         assert_eq!(publish(&mut muse, now), (Starting, Starting));
         let late = now + START_TIMEOUT;
         assert_eq!(publish(&mut muse, late), (Error, Error), "not ready");
-        muse.evidence.observe(Some(ScreenState::Idle));
+        muse.evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Idle)));
         assert_eq!(publish(&mut muse, late), (Idle, Idle));
-        muse.evidence.observe(None);
+        muse.evidence.observe(FrameReading::Replace(None));
         assert_eq!(
             publish(&mut muse, late),
             (Idle, Unknown),
             "held once Idle showed"
         );
-        let past = late + UNKNOWN_HOLD;
+        let past = late + STATE_HOLD;
         assert_eq!(publish(&mut muse, past), (Unknown, Unknown));
     }
 
@@ -1349,8 +1378,10 @@ mod tests {
         agent.take(vec![report("state=working:msg=RmluaXNoaW5nIGEgdHVybg==")]);
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Working, None));
 
-        agent.take(vec![report("state=clear")]);
+        // Without a state it withdraws the one before, whatever its words are.
+        agent.take(vec![report("state=clear:msg=MiB0YXNrcyBzdGlsbCBydW5uaW5n")]);
         assert!(!agent.has_report_evidence());
+        assert_ne!(state(&mut agent, now).0, ManagedAgentState::Working);
     }
 
     #[test]
@@ -1372,7 +1403,7 @@ mod tests {
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Working, None));
         agent.take(vec![report("state=idle")]);
         assert_eq!(state(&mut agent, now), (ManagedAgentState::Working, None));
-        let later = now + WORK_HOLD;
+        let later = now + STATE_HOLD;
         assert_eq!(
             state(&mut agent, later),
             (ManagedAgentState::JustDone, None),
@@ -1421,12 +1452,12 @@ mod tests {
         agent.take(vec![report("state=done")]);
         assert_eq!(state(&mut agent, later), (ManagedAgentState::Working, None));
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD),
+            state(&mut agent, later + STATE_HOLD),
             (ManagedAgentState::JustDone, None)
         );
         agent.seen();
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD),
+            state(&mut agent, later + STATE_HOLD),
             (ManagedAgentState::Idle, None)
         );
         agent.ended(
@@ -1449,7 +1480,7 @@ mod tests {
     }
 
     #[test]
-    fn work_that_stops_shows_a_second_later_and_a_blocker_at_once() {
+    fn work_that_stops_shows_after_the_hold_and_a_blocker_at_once() {
         let now = Instant::now();
         let mut agent = tracker(None, now);
         agent.take(vec![report("state=working")]);
@@ -1462,20 +1493,20 @@ mod tests {
                 detail: None,
                 tools: ToolsState::NotInjected,
                 tools_reason: None,
-                wake: Some(now + WORK_HOLD)
+                wake: Some(now + STATE_HOLD)
             }
         );
         agent.take(vec![report("state=working")]);
         assert_eq!(
-            state(&mut agent, now + WORK_HOLD),
+            state(&mut agent, now + STATE_HOLD),
             (ManagedAgentState::Working, None),
             "work that goes on never stopped"
         );
         agent.take(vec![report("state=idle")]);
-        let stop = now + WORK_HOLD * 2;
+        let stop = now + STATE_HOLD * 2;
         assert_eq!(state(&mut agent, stop), (ManagedAgentState::Working, None));
         assert_eq!(
-            agent.read(stop + WORK_HOLD, Viewing::Watched).state,
+            agent.read(stop + STATE_HOLD, Viewing::Watched).state,
             ManagedAgentState::Idle,
             "the turn ended while a terminal showed the agent"
         );
@@ -1484,10 +1515,10 @@ mod tests {
             report("state=blocked:kind=question"),
         ]);
         assert_eq!(
-            state(&mut agent, stop + WORK_HOLD).0,
+            state(&mut agent, stop + STATE_HOLD).0,
             ManagedAgentState::WaitingForYou
         );
-        let later = stop + WORK_HOLD * 2;
+        let later = stop + STATE_HOLD * 2;
         agent.take(vec![report("state=working")]);
         state(&mut agent, later);
         agent.take(vec![report("state=error")]);
@@ -1497,15 +1528,52 @@ mod tests {
             "an error shows at once"
         );
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD).0,
+            state(&mut agent, later + STATE_HOLD).0,
             ManagedAgentState::Error
         );
         agent.take(vec![report("state=idle")]);
         assert_eq!(
-            state(&mut agent, later + WORK_HOLD).0,
+            state(&mut agent, later + STATE_HOLD).0,
             ManagedAgentState::Idle,
             "a turn that ended in an error is not just done"
         );
+    }
+
+    /// MSG-48. Devin 3000.18.13 marks a message that it draws while it works as a shell prompt, as it
+    /// does every message. A shell that runs as a custom program marks the end of the CLI in it.
+    #[test]
+    fn msg_48_a_shell_prompt_mark_ends_only_a_custom_programs_work() {
+        let now = Instant::now();
+        for (cli, after_mark) in [
+            (Some("devin"), None),
+            (Some("claude"), None),
+            (None, Some(ManagedAgentState::Unknown)),
+        ] {
+            for (reported, shown) in [
+                ("state=working", ManagedAgentState::Working),
+                (
+                    "state=blocked:kind=question",
+                    ManagedAgentState::WaitingForYou,
+                ),
+            ] {
+                let mut agent = tracker(cli, now);
+                agent.take(vec![report(reported)]);
+                assert_eq!(state(&mut agent, now).0, shown, "{cli:?} {reported}");
+                let mark = Screen::new(80, 5, 0).feed(b"\x1b]133;A;k=i\x07").status;
+                assert_eq!(mark, [StatusEvent::ShellPrompt]);
+                agent.take(mark);
+                assert_eq!(
+                    state(&mut agent, now).0,
+                    after_mark.unwrap_or(shown),
+                    "{cli:?} {reported}, then the mark"
+                );
+            }
+        }
+        for taking_back in [report("state=clear"), StatusEvent::Reset] {
+            let mut devin = tracker(Some("devin"), now);
+            devin.take(vec![report("state=working"), taking_back]);
+            assert_eq!(state(&mut devin, now).0, ManagedAgentState::Unknown);
+        }
     }
 
     #[test]
@@ -1551,14 +1619,15 @@ mod tests {
             "asking again keeps what the CLI reported"
         );
         let mut muse = tracker(Some("muse"), now);
-        muse.evidence.observe(None);
+        muse.evidence.observe(FrameReading::Replace(None));
         assert_eq!(
             state(&mut muse, now).0,
             ManagedAgentState::Starting,
             "an unrecognized screen at the start says nothing"
         );
-        muse.evidence.observe(Some(ScreenState::Idle));
-        muse.evidence.observe(None);
+        muse.evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Idle)));
+        muse.evidence.observe(FrameReading::Replace(None));
         assert_eq!(reason(&mut muse), Some(StateReason::Unrecognized));
     }
 
@@ -1566,13 +1635,15 @@ mod tests {
     /// is a live initializer of the run.
     fn devin_after_replacement(kept: Kept, started: Instant) -> StateTracker {
         let mut devin = StateTracker::new(
-            facade_rules::find("devin").unwrap(),
+            crate::catalog::cli(Some("devin")),
             started,
             kept,
             None,
             None,
         );
-        devin.evidence.observe(Some(ScreenState::Idle));
+        devin
+            .evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Idle)));
         devin.recovered(started + START_TIMEOUT * 10);
         devin.tools_connections(ToolsConnections {
             initialized: 1,
@@ -1586,13 +1657,15 @@ mod tests {
     fn a_deferred_catalog_listed_before_daemon_replacement_is_available_after_the_reconnect() {
         let started = Instant::now();
         let mut before = StateTracker::new(
-            facade_rules::find("devin").unwrap(),
+            crate::catalog::cli(Some("devin")),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
             None,
         );
-        before.evidence.observe(Some(ScreenState::Idle));
+        before
+            .evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Idle)));
         before.tools_connection(true);
         assert_eq!(
             before.read(started, Viewing::Unwatched).tools,
@@ -1631,13 +1704,15 @@ mod tests {
     fn start_46_a_last_relay_disconnect_keeps_the_reading_for_two_seconds() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            Some(grok_rule()),
+            Some(grok()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
             None,
         );
-        agent.evidence.observe(Some(ScreenState::Working));
+        agent
+            .evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Working)));
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
         let closed = started + START_TIMEOUT * 2;
         connections.connect(ToolsStage::Listed);
@@ -1650,7 +1725,7 @@ mod tests {
             (
                 ManagedAgentState::Working,
                 ToolsState::Available,
-                Some(closed + DISCONNECT_HOLD),
+                Some(closed + STATE_HOLD),
             )
         );
 
@@ -1665,7 +1740,7 @@ mod tests {
 
         connections.disconnect(ToolsStage::Listed, replaced);
         agent.tools_connections(connections);
-        let ends = replaced + DISCONNECT_HOLD;
+        let ends = replaced + STATE_HOLD;
         let reading = agent.read(ends - Duration::from_millis(1), Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools, reading.wake),
@@ -1696,19 +1771,21 @@ mod tests {
     fn a_tool_connection_lost_during_startup_reports_an_error_when_the_hold_ends() {
         let started = Instant::now();
         let mut agent = StateTracker::new(
-            Some(grok_rule()),
+            Some(grok()),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
             None,
         );
-        agent.evidence.observe(Some(ScreenState::Idle));
+        agent
+            .evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Idle)));
         let mut connections = ToolsConnections::new(FIRST_RUN, true);
         connections.connect(ToolsStage::Listed);
         let closed = started + Duration::from_secs(4);
         connections.disconnect(ToolsStage::Listed, closed);
         agent.tools_connections(connections);
-        let reading = agent.read(closed + DISCONNECT_HOLD, Viewing::Unwatched);
+        let reading = agent.read(closed + STATE_HOLD, Viewing::Unwatched);
         assert_eq!(
             (reading.state, reading.tools, reading.tools_reason),
             (
@@ -1726,7 +1803,7 @@ mod tests {
     fn a_ready_cli_whose_tools_miss_the_start_bound_logs_why_it_is_in_error() {
         let started = Instant::now();
         let mut a88 = StateTracker::new(
-            Some(facade_rules::find("opencode").unwrap().unwrap()),
+            crate::catalog::cli(Some("opencode")),
             started,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1859,6 +1936,29 @@ mod tests {
         assert_eq!(state(&mut agent, at(41)).0, ManagedAgentState::Error);
     }
 
+    /// MSG-28. A CLI is starting for delivery until it shows or reports a state, at most until its
+    /// start window ends, whether or not the tools it was given have connected.
+    #[test]
+    fn msg_28_a_cli_is_starting_until_it_shows_a_state_whatever_its_tools() {
+        let start = Instant::now();
+        let mut agent = tracker(Some("codex"), start);
+        agent.restarted(start, ToolsGiven::Injected);
+        let soon = start + Duration::from_secs(1);
+        assert!(agent.cli_starting(soon));
+        agent.take(vec![report("state=idle")]);
+        assert_eq!(
+            agent.read(soon, Viewing::Unwatched).tools,
+            ToolsState::Connecting
+        );
+        assert_eq!(state(&mut agent, soon).0, ManagedAgentState::Starting);
+        assert!(!agent.cli_starting(soon));
+        // A CLI that shows nothing is starting only until its start window ends.
+        let mut silent = tracker(Some("codex"), start);
+        silent.restarted(start, ToolsGiven::Injected);
+        assert!(silent.cli_starting(start + START_TIMEOUT - Duration::from_millis(1)));
+        assert!(!silent.cli_starting(start + START_TIMEOUT));
+    }
+
     /// START-44, START-46: the verified relay can justify a silent Codex resume.
     #[test]
     fn a_verified_relay_buys_time_for_a_silent_codex_resume() {
@@ -1891,7 +1991,7 @@ mod tests {
     fn a_held_relay_disconnect_keeps_only_the_extended_native_wake() {
         let start = Instant::now();
         let mut agent = StateTracker::new(
-            Some(grok_rule()),
+            Some(grok()),
             start,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -1906,7 +2006,7 @@ mod tests {
         let reading = agent.read(closed, Viewing::Unwatched);
         assert_eq!(
             (reading.tools, reading.wake),
-            (ToolsState::Available, Some(closed + DISCONNECT_HOLD))
+            (ToolsState::Available, Some(closed + STATE_HOLD))
         );
 
         agent.startup_wrote(closed, 64);
@@ -2024,7 +2124,7 @@ mod tests {
         );
 
         let mut connections = disconnected();
-        connections.stop(now + DISCONNECT_HOLD);
+        connections.stop(now + STATE_HOLD);
         agent.tools_connections(connections);
         let reading = agent.read(later, Viewing::Unwatched);
         assert_eq!(
@@ -2042,7 +2142,7 @@ mod tests {
         let now = Instant::now();
         let given = |tools| {
             StateTracker::new(
-                Some(facade_rules::find("fake").unwrap().unwrap()),
+                crate::catalog::cli(Some("fake")),
                 now,
                 Kept::new_run(tools),
                 None,
@@ -2173,14 +2273,16 @@ mod tests {
         let deadline = started + START_TIMEOUT;
         for tools in [ToolsGiven::NotInjected, ToolsGiven::Injected] {
             let mut agent =
-                StateTracker::new(Some(grok_rule()), started, Kept::new_run(tools), None, None);
+                StateTracker::new(Some(grok()), started, Kept::new_run(tools), None, None);
             let reading = agent.read(started, Viewing::Unwatched);
             assert!(!agent.missed_native_start(started, &reading));
 
             let reading = agent.read(deadline, Viewing::Unwatched);
             assert!(agent.missed_native_start(deadline, &reading));
 
-            agent.evidence.observe(Some(ScreenState::Idle));
+            agent
+                .evidence
+                .observe(FrameReading::Replace(Some(ScreenState::Idle)));
             let reading = agent.read(deadline, Viewing::Unwatched);
             assert!(!agent.missed_native_start(deadline, &reading));
         }
@@ -2208,7 +2310,7 @@ mod tests {
             "a CLI that asked and never reported"
         );
         let mut muse = tracker(Some("muse"), now);
-        muse.evidence.observe(None);
+        muse.evidence.observe(FrameReading::Replace(None));
         assert_eq!(
             state(&mut muse, late),
             (ManagedAgentState::Error, not_started),
@@ -2233,7 +2335,9 @@ mod tests {
         let mut muse = tracker(Some("muse"), now);
         assert!(muse.reads_screen());
         muse.evidence
-            .observe(Some(ScreenState::Blocked(BlockKind::Auth)));
+            .observe(FrameReading::Replace(Some(ScreenState::Blocked(
+                BlockKind::Auth,
+            ))));
         assert!(!muse.has_report_evidence());
         assert_eq!(
             state(&mut muse, now),
@@ -2249,7 +2353,8 @@ mod tests {
             ManagedAgentState::Unknown,
             "once it asks, it reports"
         );
-        muse.evidence.observe(Some(ScreenState::Working));
+        muse.evidence
+            .observe(FrameReading::Replace(Some(ScreenState::Working)));
         assert_eq!(
             state(&mut muse, now).0,
             ManagedAgentState::Unknown,
@@ -2264,7 +2369,7 @@ mod tests {
     fn muse_s_turn_with_an_answer_taller_than_the_screen_ends_done() {
         let log = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../rules/tests/state/muse-1.4.25-win32-long-answer.log"
+            "/../drivers/tests/cases/muse/state/muse-1.4.25-win32-long-answer.log"
         ))
         .unwrap();
         let mut rest = log.strip_prefix(b"facade screen log\n".as_slice()).unwrap();
@@ -2278,11 +2383,11 @@ mod tests {
             let (bytes, after) = rest[end + 1..].split_at(length);
             screen.feed(bytes);
             rest = &after[1..];
-            muse.observe(&screen);
+            muse.observe(&screen.view().into());
             worked |= state(&mut muse, now).0 == ManagedAgentState::Working;
         }
         assert!(worked);
-        let later = now + WORK_HOLD;
+        let later = now + STATE_HOLD;
         assert_eq!(state(&mut muse, later).0, ManagedAgentState::JustDone);
         muse.seen();
         assert_eq!(state(&mut muse, later).0, ManagedAgentState::Idle);
@@ -2308,16 +2413,15 @@ mod tests {
         let answer = "\x1b[1m◆\x1b[22m 1591";
         let working = format!("{answer}\r\n\r\n◈ Working (6s · esc to interrupt)");
         let now = Instant::now();
-        let later = now + WORK_HOLD;
+        let later = now + STATE_HOLD;
         let mut muse = tracker(Some("muse"), now);
         let mut states = Vec::new();
-        muse.observe(&screen(&working));
+        muse.observe(&screen(&working).view().into());
         states.push(state(&mut muse, now).0);
-        muse.observe(&screen(&format!(
-            "{working}\r\n└ Hooks running · Stop · 0s"
-        )));
+        let hook = format!("{working}\r\n└ Hooks running · Stop · 0s");
+        muse.observe(&screen(&hook).view().into());
         states.push(state(&mut muse, now).0);
-        muse.observe(&screen(answer));
+        muse.observe(&screen(answer).view().into());
         states.push(state(&mut muse, now).0);
         states.push(state(&mut muse, later).0);
         use ManagedAgentState::{JustDone, Working};
@@ -2375,7 +2479,7 @@ mod tests {
     fn a_question_on_the_screen_waits_for_the_person_and_holds_the_bounds() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            Some(facade_rules::find("fake").unwrap().unwrap()),
+            crate::catalog::cli(Some("fake")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2457,7 +2561,7 @@ mod tests {
     fn a_sign_in_from_the_screen_state_reader_holds_the_tool_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            Some(grok_rule()),
+            Some(grok()),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2467,7 +2571,7 @@ mod tests {
         screen.feed(
             "    Select ↑/↓ | Continue Enter | Continue signed out Esc | Quit Ctrl+q".as_bytes(),
         );
-        agent.observe(&screen);
+        agent.observe(&screen.view().into());
         agent.asks(None, now);
 
         let later = now + START_TIMEOUT * 2;
@@ -2477,7 +2581,7 @@ mod tests {
         assert_eq!(agent.start_bound(), None);
 
         screen.feed(b"\x1b[2J\x1b[H");
-        agent.observe(&screen);
+        agent.observe(&screen.view().into());
         agent.asks(None, later);
         assert_eq!(agent.start_bound(), Some(later + START_TIMEOUT));
         let reading = agent.read(later + START_TIMEOUT, Viewing::Unwatched);
@@ -2489,7 +2593,7 @@ mod tests {
     fn a_startup_confirmation_restarts_the_bound_after_the_person_answers() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("qoder").unwrap(),
+            crate::catalog::cli(Some("qoder")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2497,7 +2601,7 @@ mod tests {
         );
         let mut screen = Screen::new(80, 24, 0);
         screen.feed(b" Waiting for user confirmation...");
-        agent.observe(&screen);
+        agent.observe(&screen.view().into());
         agent.asks(None, now);
 
         let answered = now + START_TIMEOUT * 2;
@@ -2508,7 +2612,7 @@ mod tests {
         assert_eq!(agent.start_bound(), None);
 
         screen.feed(b"\x1b[2J\x1b[H");
-        agent.observe(&screen);
+        agent.observe(&screen.view().into());
         agent.asks(None, answered);
         assert_eq!(agent.start_bound(), Some(answered + START_TIMEOUT));
         assert_eq!(
@@ -2527,7 +2631,7 @@ mod tests {
     fn a_screen_permission_does_not_reopen_an_expired_tool_deadline() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            facade_rules::find("qoder").unwrap(),
+            crate::catalog::cli(Some("qoder")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2541,7 +2645,7 @@ mod tests {
 
         let mut screen = Screen::new(80, 24, 0);
         screen.feed(b" Waiting for user confirmation...");
-        agent.observe(&screen);
+        agent.observe(&screen.view().into());
         agent.asks(None, deadline);
         let reading = agent.read(deadline, Viewing::Unwatched);
         assert_eq!(reading.state, ManagedAgentState::WaitingForYou);
@@ -2560,7 +2664,7 @@ mod tests {
     fn tools_a_start_could_not_ready_read_connecting_while_the_cli_asks() {
         let now = Instant::now();
         let mut agent = StateTracker::new(
-            Some(facade_rules::find("agy").unwrap().unwrap()),
+            crate::catalog::cli(Some("agy")),
             now,
             Kept::new_run(ToolsGiven::Injected),
             None,
@@ -2592,7 +2696,7 @@ mod tests {
         let now = Instant::now();
         let start = || {
             StateTracker::new(
-                Some(facade_rules::find("fake").unwrap().unwrap()),
+                crate::catalog::cli(Some("fake")),
                 now,
                 Kept::new_run(ToolsGiven::NotInjected),
                 None,
@@ -2604,7 +2708,7 @@ mod tests {
             state(tracker, at);
             tracker.take(vec![report("state=idle")]);
             state(tracker, at);
-            state(tracker, at + WORK_HOLD).0
+            state(tracker, at + STATE_HOLD).0
         };
         let mut unasked = start();
         assert_eq!(
@@ -2613,13 +2717,13 @@ mod tests {
             "its start-up"
         );
         assert_eq!(
-            turn(&mut unasked, now + WORK_HOLD),
+            turn(&mut unasked, now + STATE_HOLD),
             ManagedAgentState::Idle,
             "its start-up after its first rest"
         );
         unasked.asked();
         let mut kept = StateTracker::new(
-            Some(facade_rules::find("fake").unwrap().unwrap()),
+            crate::catalog::cli(Some("fake")),
             now,
             unasked.kept(),
             None,
@@ -2627,13 +2731,13 @@ mod tests {
         );
         for tracker in [&mut unasked, &mut kept] {
             assert_eq!(
-                turn(tracker, now + WORK_HOLD * 2),
+                turn(tracker, now + STATE_HOLD * 2),
                 ManagedAgentState::JustDone,
                 "working after an Enter"
             );
             tracker.seen();
             assert_eq!(
-                turn(tracker, now + WORK_HOLD * 3),
+                turn(tracker, now + STATE_HOLD * 3),
                 ManagedAgentState::JustDone,
                 "and its working after that"
             );
@@ -2649,7 +2753,7 @@ mod tests {
         );
         answered.asked();
         assert_eq!(
-            turn(&mut answered, now + WORK_HOLD),
+            turn(&mut answered, now + STATE_HOLD),
             ManagedAgentState::JustDone,
             "an Enter once the question went"
         );
@@ -2663,7 +2767,7 @@ mod tests {
         typed_to.take(vec![report("state=idle")]);
         state(&mut typed_to, now);
         assert_eq!(
-            state(&mut typed_to, now + WORK_HOLD).0,
+            state(&mut typed_to, now + STATE_HOLD).0,
             ManagedAgentState::JustDone,
             "input with Enter while it started"
         );
@@ -2690,9 +2794,11 @@ mod tests {
         assert!(!opencode.reads_screen());
         opencode.take(vec![report("state=done")]);
         assert!(opencode.reads_screen());
-        opencode.evidence.observe(Some(ScreenState::Error(
-            "stand-in model: recorded, not answered".into(),
-        )));
+        opencode
+            .evidence
+            .observe(FrameReading::Correct(Some(ScreenState::Error(
+                "stand-in model: recorded, not answered".into(),
+            ))));
         let error = Some(StateDetail {
             text: Some("stand-in model: recorded, not answered".into()),
             ..StateDetail::default()
@@ -2705,10 +2811,10 @@ mod tests {
             "its next report ends the error"
         );
         opencode.take(vec![report("state=done")]);
-        opencode.evidence.observe(None);
+        opencode.evidence.observe(FrameReading::Correct(None));
         state(&mut opencode, now);
         assert_eq!(
-            state(&mut opencode, now + WORK_HOLD).0,
+            state(&mut opencode, now + STATE_HOLD).0,
             ManagedAgentState::JustDone,
             "a turn its screen shows no error for"
         );
@@ -2725,26 +2831,28 @@ mod tests {
         );
         codex.take(vec![report("state=working")]);
         state(&mut codex, now);
-        codex.evidence.observe(Some(ScreenState::Idle));
+        codex
+            .evidence
+            .observe(FrameReading::Correct(Some(ScreenState::Idle)));
         assert_eq!(state(&mut codex, now).0, ManagedAgentState::Working);
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::JustDone
         );
         codex.seen();
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::Idle
         );
         codex.take(vec![report("state=working")]);
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::Idle,
             "the same report again keeps the correction"
         );
-        codex.evidence.observe(None);
+        codex.evidence.observe(FrameReading::Correct(None));
         assert_eq!(
-            state(&mut codex, now + WORK_HOLD).0,
+            state(&mut codex, now + STATE_HOLD).0,
             ManagedAgentState::Working,
             "a new turn on the screen ends it"
         );
@@ -2885,7 +2993,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_newest_facts_are_kept_privately_and_an_unreadable_file_starts_anew() {
-        let dir = crate::test_folder::TestFolder::new("state-kept");
+        let dir = facade_base::test_support::TestFolder::new("state-kept");
         let file = state_file(&dir);
         assert_eq!(read_kept(&file), Kept::default(), "no file keeps nothing");
         let (kept, changes) = watch::channel(Kept::default());

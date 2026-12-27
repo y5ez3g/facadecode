@@ -3,12 +3,11 @@ use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use facade_base::model::terminal::InputState;
-
 use super::{Sample, json, now_ns};
 use crate::TestTerminal;
 
 const DRAFT_KEYS: usize = 20;
+const ATTACH_QUIET: Duration = Duration::from_millis(200);
 const LATE_GRACE: Duration = Duration::from_secs(2);
 
 /// The display evidence for one key typed into the test's attached probe.
@@ -49,6 +48,41 @@ impl EchoAttempt {
     }
 }
 
+/// The row the probe's keys showed on, and what it showed before the first of them.
+struct Typed {
+    row: usize,
+    base: String,
+}
+
+impl Typed {
+    fn new(before: &str, row: usize) -> Self {
+        let base = before
+            .lines()
+            .nth(row)
+            .unwrap_or_default()
+            .trim_end()
+            .to_owned();
+        Self { row, base }
+    }
+
+    /// The row of `shown` that ends with `draft` and changed since `previous`.
+    fn row(previous: &str, shown: &str, draft: &str) -> Option<usize> {
+        let old: Vec<&str> = previous.lines().map(str::trim_end).collect();
+        shown
+            .lines()
+            .map(str::trim_end)
+            .enumerate()
+            .find_map(|(i, line)| {
+                (line.ends_with(draft) && old.get(i).copied() != Some(line)).then_some(i)
+            })
+    }
+
+    /// The keys are gone: their row shows again what it showed before them.
+    fn restored(&self, shown: &str) -> bool {
+        shown.lines().nth(self.row).map(str::trim_end) == Some(self.base.as_str())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Frame {
     index: usize,
@@ -79,12 +113,10 @@ impl Observations {
             .pending
             .as_mut()
             .filter(|want| at_ns >= want.sent_ns && want.shown.is_none());
-        if self.empty_seen && pending.is_none() {
-            return false;
-        }
+        // The reader also needs idle frames to keep the baseline for the next key.
         let draft = read_draft();
         let became_ready = !self.empty_seen && draft.as_deref() == Some("");
-        self.empty_seen |= became_ready;
+        self.empty_seen = draft.as_deref() == Some("");
         if let Some(want) = pending
             && draft.as_deref() == Some(want.draft.as_str())
         {
@@ -106,21 +138,51 @@ pub struct EchoProbe {
 impl EchoProbe {
     /// Opens `facade attach` and waits for the CLI to display its empty input.
     pub fn spawn(command: &mut Command, cli: &str, cols: u16, rows: u16) -> io::Result<Self> {
-        let rule = facade_rules::find(cli)
+        let cli = facade_drivers::catalog()
+            .get(cli)
             .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other(format!("no input rule for {cli}")))?;
         let observed = Arc::new((Mutex::new(Observations::default()), Condvar::new()));
         let reader = Arc::clone(&observed);
         let term = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut previous = String::new();
+            let mut last = None::<Typed>;
             TestTerminal::spawn_observing(command, cols, rows, move |at_ns, screen| {
                 let (observations, changed) = &*reader;
-                if observations.lock().unwrap().frame(at_ns, || {
-                    let (info, draft) = facade_rules::read_draft(&rule.input, &screen.view());
-                    match info.state {
-                        InputState::Usable => Some(String::new()),
-                        InputState::Draft => draft,
-                        _ => None,
+                let mut state = observations.lock().unwrap();
+                let expected = state
+                    .pending
+                    .as_ref()
+                    .filter(|p| p.sent_ns <= at_ns && p.shown.is_none())
+                    .map(|p| p.draft.clone());
+                if state.frame(at_ns, || {
+                    // The attach banner precedes the first CLI frame.
+                    if !screen.on_alternate_screen()
+                        || !screen.output_frame_complete()
+                        || screen.awaiting_sync_end()
+                    {
+                        return None;
                     }
+                    if facade_kernel::reading::read_wait(cli, &screen.view().into()).is_some() {
+                        return None;
+                    }
+                    let shown = screen.visible_text();
+                    if shown.trim().is_empty() {
+                        return None;
+                    }
+                    if let Some(text) = expected {
+                        if text.is_empty() {
+                            last.take_if(|typed| typed.restored(&shown))?;
+                        } else {
+                            let row = Typed::row(&previous, &shown, &text)?;
+                            let base = last.take().filter(|typed| typed.row == row);
+                            last = Some(base.unwrap_or_else(|| Typed::new(&previous, row)));
+                        }
+                        previous = shown;
+                        return Some(text);
+                    }
+                    previous = shown;
+                    Some(String::new())
                 }) {
                     changed.notify_all();
                 }
@@ -128,16 +190,30 @@ impl EchoProbe {
         }))
         .map_err(|_| io::Error::other("the probe's attach did not open"))?;
         let (state, changed) = &*observed;
-        let (state, _) = changed
-            .wait_timeout_while(state.lock().unwrap(), Duration::from_secs(10), |state| {
-                !state.empty_seen
-            })
-            .unwrap();
-        if !state.empty_seen {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "the probe's empty input did not appear",
-            ));
+        // TERM-33. Attach may deliver a single redraw in several complete reads.
+        let deadline = now_ns() + nanos(Duration::from_secs(10));
+        let mut state = state.lock().unwrap();
+        loop {
+            let now = now_ns();
+            let quiet = state.times.last().copied().unwrap_or(now) + nanos(ATTACH_QUIET);
+            if state.empty_seen && now >= quiet {
+                break;
+            }
+            if now >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the probe's empty input did not appear",
+                ));
+            }
+            let wake = if state.empty_seen {
+                quiet.min(deadline)
+            } else {
+                deadline
+            };
+            state = changed
+                .wait_timeout(state, Duration::from_nanos(wake - now))
+                .unwrap()
+                .0;
         }
         drop(state);
         Ok(Self {
@@ -237,6 +313,61 @@ fn nanos(duration: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TERM-33. The first nine reads contain only the top of the attach redraw.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_probe_key_waits_for_the_complete_attach_redraw() {
+        let mut child = Command::new("sh");
+        child.args([
+            "-c",
+            r#"
+            stty raw -echo
+            printf '\033[?1049h'
+            for i in 1 2 3 4 5 6 7 8 9; do
+                printf 'line %s\r\n' "$i"
+                sleep 0.02
+            done
+            printf 'input '
+            dd bs=1 count=1 2>/dev/null
+            dd bs=1 count=1 >/dev/null 2>&1
+            printf '\r\033[Kinput '
+            dd bs=1 count=1 >/dev/null 2>&1
+        "#,
+        ]);
+        let mut probe = EchoProbe::spawn(&mut child, "fake", 80, 24).unwrap();
+        let key = probe.key(b'k', Duration::from_secs(2));
+        let frames = probe.finish();
+        let last = frames
+            .iter()
+            .copied()
+            .take_while(|&at| at <= key.sent_ns)
+            .last()
+            .unwrap();
+        assert!(key.sent_ns >= last + 200_000_000);
+        assert!(key.on_time_ms().is_some());
+    }
+
+    /// Attach can deliver the banner, the empty probe and the echo in three reads.
+    #[test]
+    fn a_redraw_between_attach_and_the_first_key_updates_the_echo_baseline() {
+        let mut state = Observations::default();
+        let mut previous = "starting\n".to_string();
+        assert!(state.frame(1, || Some(String::new())));
+        assert!(!state.frame(2, || {
+            previous = "ready\ninput\nfooter\n".into();
+            Some(String::new())
+        }));
+        state.pending = Some(Pending {
+            draft: "a".into(),
+            sent_ns: 3,
+            shown: None,
+        });
+        assert!(state.frame(4, || {
+            Typed::row(&previous, "ready\ninput a\nfooter\n", "a").map(|_| "a".to_string())
+        }));
+        assert_eq!(state.pending.unwrap().shown.unwrap().index, 2);
+    }
 
     #[test]
     fn a_late_visible_draft_keeps_its_frame_and_receive_time() {

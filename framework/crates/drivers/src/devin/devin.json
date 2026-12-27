@@ -1,0 +1,95 @@
+{
+	"catalog": {
+		"cli": "devin",
+		"display_name": "Devin",
+		"order": 70
+	},
+	"program": {
+		"name": "devin"
+	},
+	"launch": {
+		"args": ["--process-model", "in-process"],
+		"arguments": {
+			"reserved": [
+				"--config",
+				"--process-model",
+				"--permission-mode",
+				"--respect-workspace-trust",
+				"--cloud",
+				"--continue",
+				"-c",
+				"--resume",
+				"-r",
+				"--print",
+				"-p",
+				"--prompt-file",
+				"--model",
+				"--version",
+				"-V",
+				"--help",
+				"-h"
+			],
+			"flags": ["--continue", "-c"],
+			"required": [
+				"--config",
+				"--process-model",
+				"--permission-mode",
+				"--prompt-file",
+				"--model"
+			]
+		},
+		"choices": { "model": ["--model", "${value}"], "spelling": { "model": ["--model"] } },
+		"yolo": {
+			"work": { "args": ["--permission-mode", "dangerous"] },
+			"startup": { "args": ["--respect-workspace-trust=false"] }
+		},
+		"env": {
+			"variables": [
+				{ "name": "FACADE_RUN_TOKEN", "roles": ["remove_on_child"] }
+			]
+		},
+		"notes": {
+			"values": {
+				"--process-model": ["in-process"],
+				"--permission-mode": ["dangerous"],
+				"--respect-workspace-trust": ["false"]
+			},
+			"permission": "settings",
+			"unattended": "Disabled automatic CLI updates for this run.",
+			"trust": ["Bypassed Devin's workspace trust check because YOLO is on."]
+		}
+	},
+	"project": {},
+	"mcp": { "native_relay_chain": ["managed_executable"], "deferred_tool_list": true },
+	"session": {
+		"capture": "session_start",
+		"id": ["uuid", "word_pair"],
+		"resume": ["--resume", "${session_id}"],
+		"options": ["--resume", "-r", "--continue", "-c"],
+		"prompt": { "words": "after_end" }
+	},
+	"typing": {},
+	"reading": {
+		"composer": {
+			"framed": true,
+			"working": ["^ *.*\\(esc twice to interrupt\\)(?: · \\([0-9]+c\\))?$"],
+			"authentication": ["^ *Log in to Devin$"],
+			"permission": ["^ *(?:[*●•✱] )?Do you trust the authors of this directory\\?$"]
+		},
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ How would you like to log in\\?$",
+					"hint": { "pattern": "^ (?:❭| ) 1 Log in with browser$", "within": 4 },
+					"wait_kind": "auth"
+				}
+			],
+			"controls": [
+				"^─+ \\(bash mode\\) ─",
+				"^↑↓ select · (?:(?:shift\\+←/→ move cursor · )?(?:opt|alt)\\+p pin · )?↵ confirm(?: · (?:opt|alt)\\+↵ this session only)?(?: · esc cancel)?$",
+				"^(?:↑↓ select · )?←→ 1-[0-9] scope · (?:e edit · )?↵ confirm · esc cancel$"
+			]
+		}
+	},
+	"own": { "windows_config_home": "APPDATA" }
+}

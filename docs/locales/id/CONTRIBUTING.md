@@ -45,6 +45,7 @@ Pasang Rust dengan [rustup](https://rustup.rs). Di `framework/`, `rustup toolcha
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # di Windows, di PowerShell: scripts\test-all.ps1
 ```

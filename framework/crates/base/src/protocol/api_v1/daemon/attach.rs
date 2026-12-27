@@ -125,8 +125,6 @@ pub struct ScreenSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_status: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub resume_hint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub working: Option<bool>,
@@ -169,8 +167,6 @@ pub enum ScreenChange {
         exit: ProcessExit,
         #[serde(skip_serializing_if = "Option::is_none")]
         exit_status: Option<i32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        resume_hint: Option<String>,
     },
     Removed,
     #[serde(other)]
@@ -217,6 +213,15 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_daemon_s_exit_reads_without_its_resume_hint() {
+        let exit = json!({ "code": 0, "at": "2026-11-09T17:22:05.123Z" });
+        let earlier = json!({ "kind": "exit", "exit": exit, "resume_hint": "Resume with: x" });
+        let now = json!({ "kind": "exit", "exit": exit });
+        let read = |change| serde_json::from_value::<ScreenChange>(change).unwrap();
+        assert_eq!(read(earlier), read(now));
+    }
+
+    #[test]
     fn a_screen_watch_includes_scrollback_unless_asked_not_to() {
         let args: AttachArgs = serde_json::from_value(json!({ "target": "a1" })).unwrap();
         assert!(args.include_scrollback && !args.keep_scrollback);
@@ -239,7 +244,6 @@ mod tests {
             serde_json::to_value(ScreenChange::Exit {
                 exit,
                 exit_status: None,
-                resume_hint: None,
             })
             .unwrap(),
             json!({ "kind": "exit", "exit": { "code": 0, "at": "2026-11-09T17:22:05.123Z" } })

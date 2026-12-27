@@ -1,6 +1,6 @@
 //! Project entries: Facade Framework's `facade` server and native session hook files, which the
-//! runs in that folder share while any of them runs. An entry holds no run's identity. Rules
-//! say what the entry looks like in the file; this keeps the file. The person's own content stays:
+//! runs in that folder share while any of them runs. An entry holds no run's identity. The
+//! kernel says what the entry looks like in the file; this keeps the file. The person's own content stays:
 //! after the last run that uses the entry, a file unchanged since Facade wrote it gets back what it
 //! held before, and a changed one loses only Facade's entry. Only a file or folder that did not
 //! exist before Facade's first write goes. A record of each write in the Facade home lets a daemon
@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use facade_base::base64;
 use facade_base::files::{create_private_folder_all, private_options, real_path};
-use facade_rules::{EntryFormat, ProjectEntry};
+use facade_kernel::project::{EntryFormat, ProjectEntry};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -459,7 +459,7 @@ fn file_of(cwd: &Path, entry: &ProjectEntry) -> Result<PathBuf, String> {
 }
 
 /// The file's bytes, None where it does not exist, and its text with the entry added, None where
-/// it holds the entry already; or why it cannot have the entry. Rules say why for its content.
+/// it holds the entry already; or why it cannot have the entry. The kernel says why for its content.
 fn added(file: &Path, entry: &ProjectEntry) -> Result<(Option<Vec<u8>>, Option<String>), String> {
     let before = match fs::read(file) {
         Ok(bytes) => Some(bytes),
@@ -525,16 +525,35 @@ fn remove(file: &Path, folders: usize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
-    use facade_rules::EntryFormat;
+    use facade_base::test_support::TestFolder;
+    use facade_kernel::project::{EntryFormat, recover};
     use serde_json::json;
+
+    /// Where Grok Build's project file holds the shared server.
+    const GROK_TABLE: &[&str] = &["mcp_servers", "facade"];
+
+    fn known(cli: &str) -> &'static facade_kernel::catalog::Cli {
+        crate::catalog::cli(Some(cli)).unwrap()
+    }
+
+    /// The entry that gives the runs of `cli` in one project the tools.
+    fn shared_entry(cli: &str) -> ProjectEntry {
+        let recovered = recover(known(cli), None, "facade-mcp", "facade");
+        recovered.entries.tools.unwrap()
+    }
 
     fn paired_entries() -> [ProjectEntry; 2] {
         [
-            ProjectEntry::toml(".grok/config.toml", json!({ "command": "facade-mcp" })),
-            ProjectEntry::whole(
+            ProjectEntry::toml(
+                ".grok/config.toml",
+                GROK_TABLE,
+                json!({ "command": "facade-mcp" }),
+            ),
+            ProjectEntry::profile(
                 ".grok/hooks/facade.json",
                 json!({ "hooks": { "SessionStart": [] } }),
+                "is another profile",
+                "Added the profile.",
             ),
         ]
     }
@@ -637,7 +656,7 @@ mod tests {
                 unreadable: "{ // a comment\n}",
             },
             Format {
-                entry: ProjectEntry::toml(".grok/config.toml", server),
+                entry: ProjectEntry::toml(".grok/config.toml", GROK_TABLE, server),
                 held: [
                     "",
                     "# mine\n[mcp_servers]\n",
@@ -704,7 +723,7 @@ mod tests {
                 fs::create_dir(folder).unwrap();
             }
             let keep_kiro = kiro.is_dir();
-            let entry = facade_rules::project_entry("kiro-cli", "facade-mcp", "facade").unwrap();
+            let entry = shared_entry("kiro-cli");
             let file = cwd.join(&entry.file);
             let entries = Entries::new(records(&cwd));
             entries.hold("a1", &cwd, &entry).unwrap();
@@ -734,7 +753,7 @@ mod tests {
     #[test]
     fn a_kiro_entry_is_removed_only_when_facade_wrote_its_value() {
         let (_home, cwd) = project("entry-kiro-owned");
-        let entry = facade_rules::project_entry("kiro-cli", "facade-mcp", "facade").unwrap();
+        let entry = shared_entry("kiro-cli");
         let file = cwd.join(&entry.file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         let own = file.with_file_name("own.json");
@@ -761,7 +780,7 @@ mod tests {
     #[test]
     fn a_project_entry_record_with_only_the_old_folder_flag_still_restores() {
         let (_home, cwd) = project("entry-old-record");
-        let entry = facade_rules::project_entry("devin", "facade-mcp", "facade").unwrap();
+        let entry = shared_entry("devin");
         let file = file_of(&cwd, &entry).unwrap();
         let entries = Entries::new(records(&cwd));
         entries.hold("a1", &cwd, &entry).unwrap();
@@ -812,8 +831,9 @@ mod tests {
         let server = json!({
             "command": "/bin/sh",
             "args": ["-c", "token=$FACADE_RUN_TOKEN\nexec \"$1\"", "facade-mcp"],
+            "env": { "FACADE_RUN_TOKEN": "${FACADE_RUN_TOKEN}", "FACADE_HOME": "${FACADE_HOME}" },
         });
-        let entry = ProjectEntry::toml(".grok/config.toml", server);
+        let entry = ProjectEntry::toml(".grok/config.toml", GROK_TABLE, server);
         let file = cwd.join(&entry.file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(&file, "[cli]\nchannel = \"unified\"\n").unwrap();
@@ -962,6 +982,34 @@ mod tests {
                 entry.format()
             );
             assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+        }
+    }
+
+    /// START-39, STORE-16. If the person saves a file without the shared entry while a run is using
+    /// it, the daemon leaves the file as saved and continues recovering the other runs.
+    #[test]
+    fn recovery_goes_on_past_a_file_saved_without_the_entry() {
+        for format in formats() {
+            for theirs in format.held {
+                let (_home, cwd) = project("entry-lost");
+                let (entry, file) = (&format.entry, cwd.join(&format.entry.file));
+                let next = cwd.join("next");
+                fs::create_dir(&next).unwrap();
+                let entries = Entries::new(records(&cwd));
+                entries.hold("a1", &cwd, entry).unwrap();
+                entries.hold("a2", &next, entry).unwrap();
+                fs::write(&file, theirs).unwrap();
+                let restarted = Entries::new(records(&cwd));
+                restarted.recovered("a1", &cwd, entry);
+                restarted.recovered("a2", &next, entry);
+                restarted.unused();
+                assert!(next.join(&entry.file).is_file(), "a2 still uses its own");
+                restarted.released("a1");
+                restarted.released("a2");
+                assert_eq!(fs::read_to_string(&file).unwrap(), theirs);
+                assert_eq!(fs::read_dir(&next).unwrap().count(), 0);
+                assert_eq!(fs::read_dir(records(&cwd)).unwrap().count(), 0);
+            }
         }
     }
 

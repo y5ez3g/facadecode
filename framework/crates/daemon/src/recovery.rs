@@ -15,10 +15,9 @@
 //! At most 16 agents recover at once. A running agent whose CLI reports its session reads it once
 //! and commits a changed one before serving, then keeps following it.
 //!
-//! A pending message keeps what is left of its deadline, never more than a whole delivery's time,
-//! and `messages::decide` says what becomes of it. For each running agent, the paste its typist was
-//! in goes first, then its other messages in the order they were sent; each agent's typist is fed
-//! in a task of its own, so serving does not wait for room in any agent's input.
+//! MSG-41. Settle a running agent's unfinished pastes before queuing messages that have not
+//! started, in their original order and with their remaining budgets. Each agent has its own
+//! task so serving does not wait for room in an input.
 //!
 //! Runs takes back each terminal the keeper holds (`take_back`), registers the recovered runs
 //! (`register_recovered`) and stops or holds the ones no readable record owns
@@ -35,20 +34,18 @@ use facade_base::process::{EndReason, ProcessExit, ProcessIdentity, ProcessState
 use facade_base::terminal::PtyMaster;
 use facade_base::{
     model::agent::{AgentRef, ManagedAgent, ManagedAgentState, Stopper, ToolsState},
-    model::message::{DeliveryFailure, Message, TextWritten},
+    model::message::Message,
 };
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::agent::{
-    self, ActorStart, AgentHandle, Input, MessageTyping, ScreenStart, StateStart, Submission,
-};
+use crate::agent::{self, ActorStart, AgentHandle, MessageTyping, ScreenStart, StateStart};
 use crate::lifecycle::Work;
 use crate::messages::{self, Outcome, OwedResult, PromptWatch, Recipient, Settled, TakeUp};
 use crate::operations::exit_sink;
-use crate::store::{AgentRecord, DraftDigest, KeptMessage, KeptPaste, PasteHeader};
-use crate::{Daemon, PASTE_SEPARATOR, Sender, blocking_in_place};
+use crate::store::{AgentRecord, KeptMessage};
+use crate::{Daemon, blocking_in_place};
 
 /// How many agents recover at once: bounds the keeper's requests and the memory screen replays
 /// take.
@@ -98,24 +95,8 @@ struct Recovered {
 /// A message delivered again, with the receiver of its settlement.
 type Delivering = (Message, watch::Receiver<Option<Settled>>);
 
-/// A paste a typist was in before the restart: every message that went in it as it was pasted,
-/// those still pending, and the earliest of their deadlines.
-struct BegunPaste {
-    typings: Vec<MessageTyping>,
-    previous_text: Option<String>,
-    draft: Option<DraftDigest>,
-    pending: Vec<Delivering>,
-    deadline: Instant,
-}
-
-/// What one running agent's typist is given at a restart.
-#[derive(Default)]
-struct TypistWork {
-    /// Pastes begun before the restart, by number: the earliest deadline and the pending messages.
-    pastes: BTreeMap<u64, (Instant, Vec<Delivering>)>,
-    /// Messages to deliver, in the order they were sent, with their deadlines.
-    messages: Vec<(Instant, Delivering, bool)>,
-}
+/// Deadline, message with its settlement, and whether it is the first prompt.
+type TypistWork = Vec<(Instant, Delivering, bool)>;
 
 impl Daemon {
     /// Recovers and lists every readable agent. Registers every run the keeper holds, those of
@@ -451,7 +432,6 @@ impl Daemon {
         let screen = ScreenStart::Recovered {
             screen: Box::new(recovered.screen),
             log: recovered.log,
-            handed_over_cleanly,
             restart_size,
         };
         Ok((screen, cols, rows))
@@ -518,10 +498,7 @@ impl Daemon {
         })
     }
 
-    /// Takes up the messages the daemon before left pending, before clients are served (see the
-    /// module's comment). A typist settles one paste before it begins the next, so an agent has at
-    /// most one begun paste; more, which only a settlement the store could not write leaves, all
-    /// fail as unconfirmed.
+    /// Takes up messages left pending before clients can issue any new input.
     pub(crate) async fn take_up_messages(
         self: &Arc<Self>,
         recovered_prompts: &HashSet<u64>,
@@ -540,21 +517,9 @@ impl Daemon {
             self.watch_creator(&agent, first_prompts.remove(agent.id()))
                 .await;
         }
-        let mut restoring = JoinSet::new();
         for (id, work) in typists {
             let agent = self.get_agent(&id).expect("a running recipient");
-            let begun = self.begun_paste(&id, work.pastes)?;
-            let daemon = self.clone();
-            restoring.spawn(async move {
-                if let Some(begun) = begun {
-                    daemon.finish_paste(&agent, begun).await;
-                }
-                tokio::spawn(daemon.feed_typist(agent, work.messages));
-            });
-        }
-        // An actor must have the evidence it revokes before it can accept a client's keys.
-        while let Some(restored) = restoring.join_next().await {
-            restored?;
+            tokio::spawn(self.clone().feed_typist(agent, work));
         }
         Ok(())
     }
@@ -616,121 +581,34 @@ impl Daemon {
             let deadline = facade_base::time::iso_time(now + crate::delivery_limit());
             self.messages.begin_prompt(number, &deadline, None);
         }
-        let to = message.to.clone();
         match decided {
-            TakeUp::Settle(outcome) => self.messages.settle(&[number], outcome),
+            TakeUp::Settle(outcome) => {
+                if let Some(paste) = paste
+                    && outcome == Outcome::UNCONFIRMED
+                {
+                    log(
+                        "warn",
+                        &format!(
+                            "#{}'s CLI may still be inside a paste: the daemon before this one ended while pasting #m{paste} into it",
+                            message.to
+                        ),
+                    );
+                }
+                self.messages.settle(&[number], outcome);
+            }
             TakeUp::Wait(left) => self.await_settlement((message, settled), started + left),
-            TakeUp::Type(left) => typists.entry(to).or_default().messages.push((
+            TakeUp::Type(left) => typists.entry(message.to.clone()).or_default().push((
                 started + left,
                 (message, settled),
                 is_prompt,
             )),
-            TakeUp::FinishPaste { paste, left } => {
-                let deadline = started + left;
-                let (earliest, pending) = typists
-                    .entry(to)
-                    .or_default()
-                    .pastes
-                    .entry(paste)
-                    .or_insert((deadline, Vec::new()));
-                *earliest = (*earliest).min(deadline);
-                pending.push((message, settled));
-            }
         }
         first_prompt
     }
 
-    /// The one paste `id`'s typist is to finish, rebuilt as it was pasted. Logs that its CLI may
-    /// still be inside a paste; fails them all as unconfirmed where there is more than one.
-    fn begun_paste(
-        &self,
-        id: &str,
-        pastes: BTreeMap<u64, (Instant, Vec<Delivering>)>,
-    ) -> anyhow::Result<Option<BegunPaste>> {
-        if pastes.is_empty() {
-            return Ok(None);
-        }
-        let pending = || {
-            pastes
-                .values()
-                .flat_map(|(_, pending)| pending.iter().map(|(m, _)| m))
-        };
-        let ids: Vec<String> = pastes.keys().map(|number| format!("#m{number}")).collect();
-        log(
-            "warn",
-            &format!(
-                "#{id}'s CLI may still be inside a paste: the daemon before this one ended while \
-                 pasting {} into it",
-                ids.join(", ")
-            ),
-        );
-        if pastes.len() > 1 {
-            let numbers: Vec<u64> = pending().map(messages::number).collect();
-            self.messages.settle(&numbers, Outcome::UNCONFIRMED);
-            return Ok(None);
-        }
-        let (paste, (deadline, pending)) = pastes.into_iter().next().expect("one paste");
-        // An already expired paste enters the typist at its deadline, with no time to submit.
-        let deadline = deadline.max(Instant::now());
-        let KeptPaste {
-            messages,
-            header_version,
-            draft,
-        } = self.messages.paste_messages(paste)?;
-        if messages.is_empty() || pending.is_empty() {
-            return Ok(None);
-        }
-        let Some(header) =
-            header_version.map_or(Some(PasteHeader::NumberFirst), PasteHeader::from_version)
-        else {
-            let numbers: Vec<_> = pending
-                .iter()
-                .map(|(message, _)| messages::number(message))
-                .collect();
-            self.messages.settle(&numbers, Outcome::UNCONFIRMED);
-            return Ok(None);
-        };
-        let previous_text = header_version.is_none().then(|| {
-            messages
-                .iter()
-                .map(|message| self.render_message_text(message, PasteHeader::Legacy))
-                .collect::<Vec<_>>()
-                .join(PASTE_SEPARATOR)
-        });
-        let typings = messages
-            .iter()
-            .map(|message| {
-                let said = Submission {
-                    text: message.text.clone(),
-                    sender: Sender {
-                        from: message.from.clone(),
-                        from_name: message.from_name.clone(),
-                    },
-                };
-                MessageTyping::new(
-                    self.render_message_text(message, header),
-                    messages::number(message),
-                    deadline,
-                    said,
-                )
-            })
-            .collect();
-        Ok(Some(BegunPaste {
-            typings,
-            previous_text,
-            draft,
-            pending,
-            deadline,
-        }))
-    }
-
     /// Feeds `agent`'s typist the messages that still need pasting. Each waits for room in the
     /// agent's input until its deadline, as a sent message does.
-    async fn feed_typist(
-        self: Arc<Self>,
-        agent: AgentHandle,
-        messages: Vec<(Instant, Delivering, bool)>,
-    ) {
+    async fn feed_typist(self: Arc<Self>, agent: AgentHandle, messages: TypistWork) {
         for (deadline, (message, settled), first_prompt) in messages {
             let handed = if first_prompt {
                 let typing = MessageTyping::start_prompt(
@@ -747,52 +625,6 @@ impl Daemon {
             if handed {
                 self.await_settlement((message, settled), deadline);
             }
-        }
-    }
-
-    /// Gives `agent`'s typist the begun paste to finish; its pending messages settle by its
-    /// deadline.
-    async fn finish_paste(self: &Arc<Self>, agent: &AgentHandle, begun: BegunPaste) {
-        let BegunPaste {
-            typings,
-            previous_text,
-            draft,
-            pending,
-            deadline,
-        } = begun;
-        let numbers: Vec<u64> = pending
-            .iter()
-            .map(|(message, _)| messages::number(message))
-            .collect();
-        let handed = tokio::time::timeout_at(
-            deadline.max(Instant::now()) + messages::RESPONSE_GRACE,
-            self.hand_input(
-                agent,
-                Input::BegunPaste {
-                    messages: typings,
-                    previous_text,
-                    draft,
-                },
-                crate::delivery::InputWait::Always,
-            ),
-        )
-        .await;
-        match handed {
-            Ok(Ok(())) => {
-                for delivering in pending {
-                    self.await_settlement(delivering, deadline);
-                }
-            }
-            Ok(Err(_ended)) => {
-                let ended = Outcome::Failed {
-                    reason: DeliveryFailure::Ended,
-                    text_written: TextWritten::Unknown,
-                    enter_written: None,
-                    seen: None,
-                };
-                self.messages.settle(&numbers, ended);
-            }
-            Err(_late) => self.messages.settle(&numbers, Outcome::UNCONFIRMED),
         }
     }
 

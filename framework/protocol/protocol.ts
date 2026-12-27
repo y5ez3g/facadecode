@@ -716,7 +716,7 @@ export interface ScreenArgs {
 /** The screen buffer a CLI shows. */
 export type ScreenBuffer = 'normal' | 'alternate';
 
-export type ScreenChange = { readonly kind: 'output'; readonly data: string } | { readonly kind: 'redraw'; readonly size: Size; readonly data: string } | { readonly kind: 'activity'; readonly working: boolean } | { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number; readonly resume_hint?: string } | { readonly kind: 'removed' };
+export type ScreenChange = { readonly kind: 'output'; readonly data: string } | { readonly kind: 'redraw'; readonly size: Size; readonly data: string } | { readonly kind: 'activity'; readonly working: boolean } | { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number } | { readonly kind: 'removed' };
 
 export interface ScreenSnapshot {
 	readonly reference: AgentRef;
@@ -726,7 +726,6 @@ export interface ScreenSnapshot {
 	readonly name?: string;
 	readonly exit?: ProcessExit;
 	readonly exit_status?: number;
-	readonly resume_hint?: string;
 	readonly process?: ProcessState;
 	readonly working?: boolean;
 	readonly narrow_selector?: boolean;

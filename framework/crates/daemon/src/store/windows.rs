@@ -152,7 +152,7 @@ mod tests {
     /// A logical window keeps its allocation order and description across reopening.
     #[test]
     fn a_window_keeps_its_logical_id_and_latest_instance() {
-        let framework = crate::test_folder::TestFolder::new("windowsreopen");
+        let framework = facade_base::test_support::TestFolder::new("windowsreopen");
         let store = Store::open(&framework, &[]).unwrap().store;
         let mut kept = WindowRow {
             window_id: "win-1".into(),

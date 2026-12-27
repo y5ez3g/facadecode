@@ -785,16 +785,17 @@ fn echo_cli_ms(log: &[(String, u64)], since: u64) -> Option<f64> {
     Some((drawn - read) as f64 / 1e6)
 }
 
-/// The wait before Enter that the stand-in's rule asks for (`paste.enter_ms`), from the rules
+/// The wait before Enter that the stand-in's rule asks for (`typing.enter_ms`), from the rules
 /// of this source tree: the stand-in itself needs none.
 fn rule_enter_ms(cli: &str) -> f64 {
     let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../rules")
+        .join("../crates/drivers/src")
+        .join(cli)
         .join(format!("{cli}.json"));
     std::fs::read_to_string(&file)
         .ok()
         .and_then(|text| facade_scenarios::serde_json::from_str::<Value>(&text).ok())
-        .and_then(|rule| rule["paste"]["enter_ms"].as_f64())
+        .and_then(|rule| rule["typing"]["enter_ms"].as_f64())
         .unwrap_or(0.0)
 }
 

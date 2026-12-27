@@ -25,7 +25,7 @@ export function runRemoteWorktree(home: string, executable: string): 'framework'
 	const gitConfig = path.join(home, 'gitconfig');
 	fs.writeFileSync(gitConfig, '');
 	const result = spawnSync('cargo', [
-		'test', '--locked', '-p', 'facade-scenarios', '--test', 'machines',
+		'test', '--locked', '-p', 'facade-scenarios', '--test', 'machines_agents',
 		'--', '--ignored', '--exact', '--test-threads=1', '--show-output', SCENARIO
 	], {
 		cwd: framework, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],

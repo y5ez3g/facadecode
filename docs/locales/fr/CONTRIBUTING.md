@@ -45,6 +45,7 @@ Installez Rust avec [rustup](https://rustup.rs). Dans `framework/`, `rustup tool
 cd framework
 cargo build
 cargo fmt --check
+rustfmt --edition 2024 --check crates/drivers/src/*/mod.rs
 cargo clippy --workspace --all-targets -- -D warnings
 scripts/test-all.sh               # sous Windows, dans PowerShell : scripts\test-all.ps1
 ```

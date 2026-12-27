@@ -21,7 +21,13 @@ use facade_base::{
     model::error::{ErrorBody, Reason},
 };
 use facade_base::{model::agent::AgentRef, model::machine::MachineQueryStatus};
-use facade_rules::{LaunchOrigin, Rule, SavedSession, entries};
+use facade_kernel::catalog::Cli;
+use facade_kernel::entries;
+use facade_kernel::history::SavedSession;
+use facade_kernel::launch::LaunchOrigin;
+use facade_kernel::session;
+
+use crate::catalog::{self, catalog};
 use tokio::sync::OnceCell;
 use tokio::task::JoinSet;
 
@@ -355,20 +361,20 @@ impl Daemon {
             }
             // An agent of a CLI rule this build no longer has, as Cursor's `agent`, cannot be
             // resumed, so it is not offered (LIFE-23).
-            let Some(rule) = facade_rules::find(rule_name).ok().flatten() else {
+            let Some(cli) = catalog::cli(Some(rule_name)) else {
                 continue;
             };
-            candidates.push((info, session, rule, stop_pending));
+            candidates.push((info, session, cli, stop_pending));
         }
 
         let mut addresses = self.agent_addresses()?;
         let mut projection =
             self.agent_projection(candidates.iter().map(|(info, ..)| info), &mut addresses)?;
-        for (info, session, rule, stop_pending) in candidates {
+        for (info, session, cli, stop_pending) in candidates {
             let launch = projection.take_launch(&info);
-            if rule.session.resume_requires_saved_session
+            if facade_kernel::session::requires_saved_session(cli)
                 && self
-                    .native_session(rule, &info, &login, launch.options.as_ref())
+                    .native_session(cli, &info, &login, launch.options.as_ref())
                     .await
                     .is_none()
             {
@@ -439,10 +445,7 @@ impl Daemon {
         agent: &AgentHandle,
         read: SessionNameRead,
     ) {
-        let Some(rule) = agent
-            .rule()
-            .and_then(|rule| facade_rules::find(rule).ok().flatten())
-        else {
+        let Some(cli) = catalog::cli(agent.rule()) else {
             return;
         };
         let only_missing = !matches!(read, SessionNameRead::Refresh);
@@ -459,7 +462,7 @@ impl Daemon {
             return;
         }
         let Some(saved) = self
-            .native_session(rule, &info, &ResumeLogin::new(), launch.options.as_ref())
+            .native_session(cli, &info, &ResumeLogin::new(), launch.options.as_ref())
             .await
         else {
             return;
@@ -489,14 +492,17 @@ impl Daemon {
 
     async fn native_session(
         self: &Arc<Self>,
-        rule: &'static Rule,
+        cli: &'static Cli,
         info: &ManagedAgent,
         login: &ResumeLogin,
         launch: Option<&entries::LaunchOptions>,
     ) -> Option<SavedSession> {
         info.session.as_ref()?;
         let settings = command_line::read_settings().ok();
-        let configured = settings.as_ref().map(entries::read).unwrap_or_default();
+        let configured = settings
+            .as_ref()
+            .map(|settings| entries::read(catalog(), settings))
+            .unwrap_or_default();
         let entry = entries::find(&configured, &info.cli);
         let args = launch
             .map(|options| options.args.clone())
@@ -519,7 +525,7 @@ impl Daemon {
         };
         let daemon = self.clone();
         let info = info.clone();
-        tokio::task::spawn_blocking(move || daemon.saved_session(rule, &info, &environment, &args))
+        tokio::task::spawn_blocking(move || daemon.saved_session(cli, &info, &environment, &args))
             .await
             .ok()
             .and_then(Result::ok)
@@ -529,21 +535,21 @@ impl Daemon {
     /// Reads the exact recorded session using the supplied launch choices. Blocking.
     pub(crate) fn saved_session(
         &self,
-        rule: &Rule,
+        cli: &Cli,
         info: &ManagedAgent,
         environment: &BTreeMap<String, String>,
         args: &[String],
     ) -> Result<Option<SavedSession>, ErrorBody> {
-        let Some(session) = info.session.as_deref() else {
+        let Some(id) = info.session.as_deref() else {
             return Ok(None);
         };
         let report = self.runs.session_report_path(&info.agent_id);
-        facade_rules::session_for_id(
-            rule,
+        session::find(
+            cli,
             Path::new(&info.cwd),
             environment,
             args,
-            session,
+            id,
             report.as_deref(),
         )
     }
@@ -617,7 +623,9 @@ impl Daemon {
                 ..
             } => {
                 if cli.is_empty()
-                    || facade_rules::parse_session_id(&session).as_deref() != Some(session.as_str())
+                    || facade_kernel::session::registered_id(crate::catalog::catalog(), &session)
+                        .as_deref()
+                        != Some(session.as_str())
                     || !Path::new(&folder).is_absolute()
                 {
                     return Err(ErrorBody::invalid_argument(
@@ -1137,14 +1145,14 @@ impl Daemon {
         runnable_only: bool,
     ) -> Result<Vec<(String, ResumeCandidate)>, ErrorBody> {
         let settings = command_line::read_settings()?;
-        let entries = entries::read(&settings);
+        let entries = entries::read(catalog(), &settings);
         blocking_in_place(|| {
             let mut items = Vec::new();
             for entry in entries
                 .iter()
                 .filter(|entry| cli.is_none_or(|cli| cli == entry.name))
             {
-                let Some(rule) = entry.kind.and_then(|kind| kind.rule()) else {
+                let Some(built_in) = entry.cli() else {
                     continue;
                 };
                 let effective = entry.environment(&env);
@@ -1155,11 +1163,10 @@ impl Daemon {
                     continue;
                 }
                 let options = entry.launch_options(None, None, &[])?;
-                for session in facade_rules::list_sessions(rule, folder, &effective, &options.args)?
-                {
+                for session in session::list(built_in, folder, &effective, &options.args)? {
                     let folder = session.folder.display().to_string();
                     items.push((
-                        rule.cli.clone(),
+                        built_in.name().to_owned(),
                         ResumeCandidate {
                             address: format!("{}:{}", entry.name, session.id),
                             cli: entry.name.clone(),
@@ -1204,7 +1211,8 @@ fn session_selector<'a>(
 ) -> Option<(Option<&'a str>, String)> {
     if let Some((cli, id)) = input.rsplit_once(':')
         && !cli.is_empty()
-        && facade_rules::parse_session_id(id).as_deref() == Some(id)
+        && facade_kernel::session::registered_id(crate::catalog::catalog(), id).as_deref()
+            == Some(id)
     {
         return Some((Some(cli), id.to_owned()));
     }
@@ -1218,7 +1226,7 @@ fn session_selector<'a>(
 }
 
 fn unqualified_session_id(input: &str) -> Option<String> {
-    facade_rules::parse_session_id(input).or_else(|| {
+    facade_kernel::session::registered_id(crate::catalog::catalog(), input).or_else(|| {
         (input.len() == 8 && is_session_id(input)).then(|| {
             if input.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 input.to_ascii_lowercase()

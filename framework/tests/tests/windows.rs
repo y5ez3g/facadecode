@@ -48,14 +48,6 @@ fn repository(folder: &Path) {
     );
 }
 
-/// `path` with symbolic links resolved, as Facade Framework lists locations.
-fn real(path: &Path) -> String {
-    facade_base::files::real_path(path)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
-
 /// The folder beside the test's Facade home where its repositories and folders go, which the test's
 /// cleanup ends the processes of.
 fn base(home: &TestHome) -> std::path::PathBuf {

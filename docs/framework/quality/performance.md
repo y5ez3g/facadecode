@@ -601,7 +601,7 @@ the SSH session uses can be several ms faster than ping, so both are recorded.
   A failed table read is a failed sample. The process counts show the coverage of the other-process totals.
   The summary and table report p50, p95, peak and the number of complete and attempted samples for each resource.
   CPU baseline samples supply no CPU attempt.
-  [Native counter verification](../../../framework/tests/tests/process_sampler.rs)
+  [Native counter verification](../../../framework/tests/tests/tools.rs)
 - **Real CLIs.** Normal-path cells send one-word prompts to the cheapest available models in isolated Facade
   homes. The stress ramp starts agents in waves of ten, sends counting prompts to make them busy, then measures
   one-to-all fanout and simultaneous senders. Configuration files are compared before and after, and only what

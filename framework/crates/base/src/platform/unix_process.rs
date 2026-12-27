@@ -1400,13 +1400,9 @@ mod os {
 }
 
 #[cfg(all(test, unix))]
-#[path = "procargs_tests.rs"]
-mod procargs_tests;
-
-#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::test_folder::TestFolder;
+    use crate::test_support::TestFolder;
 
     /// A `KERN_PROCARGS2` buffer as macOS gives it: argc, the executable's path, padding, the
     /// arguments, the environment, and the strings after it that are not the environment. The
@@ -2019,5 +2015,30 @@ mod tests {
             os::Stat::parse("4242 (sh)").and_then(|stat| stat.parent()),
             None
         );
+    }
+
+    /// Pi setting its process title leaves the original argc and a NUL gap before envp.
+    /// The fixture preserves the observed layout, with every path and value synthetic.
+    #[test]
+    fn a_cli_that_sets_its_process_title_keeps_its_launch_environment() {
+        let buffer = include_bytes!("../../tests/fixtures/procargs2-retitled-cli.bin");
+        let entries =
+            procargs_environment(buffer).expect("the retitled CLI's procargs buffer is readable");
+        let env: BTreeMap<_, _> = entries.into_iter().filter_map(variable).collect();
+
+        assert_eq!(
+            env.get("FACADE_AGENT").map(String::as_str),
+            Some("a999"),
+            "the launch identity survives the CLI changing its process title (read {} keys)",
+            env.len()
+        );
+        for (name, value) in [
+            ("HOME", "/qa/home"),
+            ("PATH", "/usr/bin:/bin"),
+            ("TERM", "xterm-256color"),
+            ("COLORTERM", "truecolor"),
+        ] {
+            assert_eq!(env.get(name).map(String::as_str), Some(value), "{name}");
+        }
     }
 }

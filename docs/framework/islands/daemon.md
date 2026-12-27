@@ -46,7 +46,7 @@ flowchart LR
   records.
 - The keeper owns the CLI processes; the daemon holds a copy of each terminal and asks the keeper to start, stop and
   sync runs.
-- [Rules](rules.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
+- [Drivers](drivers.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
 - The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
   is missing (SET-2).
 - Only the daemon writes and prunes `framework/logs/daemon.log` and writes and migrates `framework/facade.db`.
@@ -68,8 +68,10 @@ flowchart LR
 - [Base](base.md) for protocol types and framing, addresses, paths, settings, process identity,
   file permissions, service locks, the login shell and the files it reads, and the instructions
   given to models.
-- [Screen](screen.md) for the terminal grid and [Rules](rules.md) for launches, input, state,
-  private tool configuration and the CLI's saved sessions.
+- [Screen](screen.md) for the terminal grid, and the kernel (`framework/crates/kernel/`) for launches,
+  input, state, private tool configuration and the CLI's saved sessions. The `facade` program installs the
+  catalog of [Drivers](drivers.md), and the daemon reaches it through the kernel. Only the daemon's tests depend
+  directly on the drivers crate.
 
 ### Children
 
@@ -102,7 +104,7 @@ flowchart LR
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
-| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use Rules' `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
+| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use the kernel's `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
 | `waits.rs` | Reports a managed run's trouble to its live agent creator, including across machines. |
 
 The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
@@ -351,8 +353,8 @@ guarantee. Use the backup if the change's approved rollback procedure requires i
 [Agent row reads](../../../framework/crates/daemon/src/store/mod.rs) (`a_row_this_build_cannot_read_stays_as_it_is_and_still_names_its_agent`)
 
 Existing fixtures cover [development DB and WAL preservation](../../../framework/crates/daemon/src/store/mod.rs) (`an_old_development_store_is_rejected_without_updating_it`),
-[pre-snapshot launch choices](../../../framework/tests/tests/resume.rs) (`a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`),
-[v4 saved routes, sessions and receipts](../../../framework/tests/tests/upgrade.rs) (`a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`),
+[pre-snapshot launch choices](../../../framework/tests/tests/resume.rs) (`store_4_a_pre_snapshot_store_captures_the_launch_choices_once_and_uses_them_to_resume`),
+[v4 saved routes, sessions and receipts](../../../framework/tests/tests/takeover.rs) (`store_4_a_v4_store_keeps_its_routes_sessions_and_receipts_when_reopened`),
 [send replay after restart](../../../framework/tests/tests/reliability.rs) (`a_send_cut_off_by_a_restart_is_repeated_by_its_request_id_and_typed_once`) and
 [repeated starts](../../../framework/tests/tests/reliability.rs) (`a_start_whose_reply_is_lost_is_replayed_after_a_daemon_restart`). The pre-snapshot and v4
 scenarios open their fixture in the Facade Framework directory with the current executable.
@@ -370,7 +372,7 @@ Changes to the stored contract follow the [compatibility review](engineering.md#
 - **Wire.** A change to an operation, topic or the relay contract updates base's registries, regenerates
   `framework/protocol/` and updates the [Daemon API](../spec/interfaces/daemon-api.md).
 - **Tests.** `cargo test --locked -p facade-daemon` and the scenarios in `framework/tests/tests/` (for example
-  `--test protocol`, `--test reliability`, `--test machines`, `--test upgrade`) from `framework/`, through
+  `--test protocol`, `--test reliability`, `--test 'machines_*'`, `--test 'takeover*'`) from `framework/`, through
   `scripts/test-all.sh`. See [testing](../quality/testing.md).
 - **Docs.** This page and the two child pages; the behavior specs under [spec](../spec/overview.md) when behavior a
   person or model sees changes.

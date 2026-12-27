@@ -34,11 +34,6 @@ mod terminal;
 mod units;
 mod view;
 
-#[cfg(test)]
-mod store_tests;
-#[cfg(test)]
-mod tests;
-
 pub use program_status::{BlockKind, ReportedState, StatusEvent, StatusReport};
 pub use read::Reading;
 pub use selection::SelectionView;
@@ -101,15 +96,6 @@ pub enum CursorRowWrites {
     Current,
 }
 
-/// What ended a frame observed in terminal output.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameEnd {
-    /// The CLI closed an open synchronized update.
-    SynchronizedUpdate,
-    /// The frame ended at another output boundary, which can be a read.
-    OutputBoundary,
-}
-
 /// A report or complete frame in the order the terminal produced it.
 pub enum InputEvent<'a> {
     /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
@@ -119,11 +105,7 @@ pub enum InputEvent<'a> {
         /// The report arrived inside an open synchronized update.
         sync_open: bool,
     },
-    Frame(&'a Screen, CursorRowWrites, FrameEnd),
-    /// The CLI closed the update whose row writes were retained after a display timeout.
-    TimedOutUpdateClosed(&'a Screen, CursorRowWrites),
-    /// The frame's paint at its hidden cursor's new position. A reveal may still follow.
-    PositionedHiddenCursor(&'a Screen, CursorRowWrites),
+    Frame(&'a Screen, CursorRowWrites),
 }
 
 type InputObserver<'a> = dyn FnMut(InputEvent<'_>) + 'a;
@@ -153,13 +135,13 @@ pub struct Screen {
     deferred_status_title: bool,
     earlier_frame: bool,
     timed_out_update: TimedOutUpdate,
+    awaiting_sync_end: bool,
     cursor_restore: CursorRestore,
     awaiting_cursor_restore: bool,
     splitter: Splitter,
     modes: KeptModes,
     tab_stops: TabStops,
     scrollback: Scrollback,
-    paint_waits_for_frame: bool,
     narrow_selector: bool,
 }
 
@@ -178,11 +160,11 @@ impl Screen {
             deferred_status_title: false,
             earlier_frame: false,
             timed_out_update: TimedOutUpdate::None,
+            awaiting_sync_end: false,
             cursor_restore: CursorRestore::default(),
             awaiting_cursor_restore: false,
             splitter: Splitter::default(),
             modes: KeptModes::default(),
-            paint_waits_for_frame: false,
             narrow_selector: false,
             tab_stops: TabStops::new(size.cols),
             scrollback,
@@ -305,9 +287,13 @@ impl Screen {
             self.terminal.title.as_deref().is_some_and(title_has_text),
             &mut self.title_negotiation,
             self.status_glyph.as_deref(),
-            observe.is_some() || self.paint_waits_for_frame || self.terminal.term.holds_paint(),
+            observe.is_some(),
             &mut self.cursor_restore,
         );
+        // TERM-57. The new run does not close an update that the run before it left open.
+        if filtered.sync_ended_at.is_some() || filtered.restarted {
+            self.awaiting_sync_end = false;
+        }
         let mut earlier_through = if earlier_sync {
             filtered.sync_ended_at
         } else if self.earlier_frame {
@@ -337,8 +323,7 @@ impl Screen {
                     && !self.is_drawing()
                     && self.terminal.cells_written_since_input_boundary()
                 {
-                    new_frame |=
-                        self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+                    new_frame |= self.observe_frame(observe, self.earlier_frame);
                 }
                 self.timed_out_update = TimedOutUpdate::None;
                 self.terminal.mark_input_boundary();
@@ -352,28 +337,13 @@ impl Screen {
             }
             left_alternate |= on_alternate && !self.on_alternate_screen();
             match mark {
-                Mark::CarriedUnitEnd => self.finish_preexisting_frame(true),
-                // TERM-57. A new update began without the close the timed-out one waits for.
-                Mark::BeginSync => self.terminal.term.discard_held_paint(),
+                Mark::BeginSync => {}
                 Mark::EndSync => {
-                    self.terminal.term.release_held_paint();
-                    self.finish_preexisting_frame(true);
                     if !self.is_drawing()
                         && let Some(observe) = &mut observe
                     {
-                        if self.timed_out_update == TimedOutUpdate::AwaitingClose {
-                            observe(InputEvent::TimedOutUpdateClosed(
-                                self,
-                                self.cursor_row_writes(self.earlier_frame),
-                            ));
-                            self.discard_timed_out_update();
-                        }
-                        let end = if sync_open {
-                            FrameEnd::SynchronizedUpdate
-                        } else {
-                            FrameEnd::OutputBoundary
-                        };
-                        new_frame |= self.observe_frame(observe, self.earlier_frame, end);
+                        self.discard_timed_out_update();
+                        new_frame |= self.observe_frame(observe, self.earlier_frame);
                         self.terminal.reset_damage();
                         self.awaiting_cursor_restore = sync_open
                             && !self.terminal.has(TermMode::SHOW_CURSOR)
@@ -383,26 +353,12 @@ impl Screen {
                         }
                     }
                 }
-                Mark::CursorPositioned => {
-                    if self.awaiting_cursor_restore
-                        && let Some(observe) = &mut observe
-                    {
-                        observe(InputEvent::PositionedHiddenCursor(
-                            self,
-                            self.cursor_row_writes(self.earlier_frame),
-                        ));
-                    }
-                }
                 Mark::CursorRestored => {
                     if self.awaiting_cursor_restore
                         && self.terminal.has(TermMode::SHOW_CURSOR)
                         && let Some(observe) = &mut observe
                     {
-                        new_frame |= self.observe_frame(
-                            observe,
-                            self.earlier_frame,
-                            FrameEnd::OutputBoundary,
-                        );
+                        new_frame |= self.observe_frame(observe, self.earlier_frame);
                     }
                     self.finish_cursor_restore();
                 }
@@ -458,7 +414,7 @@ impl Screen {
             && !self.awaiting_cursor_restore
             && self.timed_out_update != TimedOutUpdate::AwaitingClose
         {
-            self.observe_frame(observe, self.earlier_frame, FrameEnd::OutputBoundary);
+            self.observe_frame(observe, self.earlier_frame);
         }
         let requests = self.terminal.take_requests();
         let mut viewer_output = filtered.viewer_output;
@@ -519,9 +475,9 @@ impl Screen {
         )
     }
 
-    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool, end: FrameEnd) -> bool {
+    fn observe_frame(&self, observe: &mut InputObserver<'_>, earlier: bool) -> bool {
         let writes = self.cursor_row_writes(earlier);
-        observe(InputEvent::Frame(self, writes, end));
+        observe(InputEvent::Frame(self, writes));
         writes == CursorRowWrites::Current
     }
 
@@ -545,7 +501,7 @@ impl Screen {
             self.terminal.parse(&bytes[start..boundary]);
             if !self.terminal.holds_output_back() {
                 if let Some(observe) = observe {
-                    self.observe_frame(observe, true, FrameEnd::OutputBoundary);
+                    self.observe_frame(observe, true);
                 }
                 self.earlier_frame = false;
                 self.terminal.reset_damage();
@@ -574,7 +530,8 @@ impl Screen {
         self.end_update(false)
     }
 
-    /// TERM-57, MSG-32, MSG-35. Show the timed-out update and retain its writes for the CLI's close.
+    /// TERM-57, MSG-32, MSG-35. Makes the timed-out update visible without counting its writes
+    /// toward a new frame. The display timeout alone does not let automatic delivery proceed.
     pub fn end_synchronized_update_retaining_input(&mut self) -> ParsedOutput {
         self.end_update(true)
     }
@@ -589,12 +546,8 @@ impl Screen {
         };
         let on_alternate = self.on_alternate_screen();
         if self.synchronized_update_deadline().is_some() {
-            let painted = self.terminal.term.paint_order();
+            self.awaiting_sync_end = true;
             self.terminal.end_update();
-            // TERM-57. An update that ended at its timeout can still be shown to viewers: what it
-            // held back counts as painted once the CLI closes it, and earlier paint still counts.
-            self.terminal.term.hold_paint_after(painted);
-            self.finish_preexisting_frame(!self.has_unfinished_unit());
         }
         let requests = self.terminal.take_requests();
         ParsedOutput {
@@ -631,67 +584,19 @@ impl Screen {
         !self.has_unfinished_unit() && self.synchronized_update_deadline().is_none()
     }
 
+    /// MSG-35. A viewer timeout can expose an intermediate frame before the CLI closes it.
+    pub fn awaiting_sync_end(&self) -> bool {
+        self.awaiting_sync_end
+    }
+
     /// Whether output has stopped inside a character, escape sequence or string.
     pub fn has_unfinished_unit(&self) -> bool {
         self.splitter.is_inside_unit()
     }
 
-    /// Starts or stops tracking which cells the CLI paints from this point on. A synchronized
-    /// frame or control sequence open at the boundary cannot supply the next observation.
-    pub fn observe_paint(&mut self, enabled: bool) {
-        self.paint_waits_for_frame = enabled && !self.output_frame_complete();
-        self.terminal.term.observe_paint(enabled);
-    }
-
-    fn finish_preexisting_frame(&mut self, between_units: bool) {
-        if self.paint_waits_for_frame
-            && between_units
-            && self.synchronized_update_deadline().is_none()
-        {
-            self.terminal.term.discard_observed_paint();
-            self.paint_waits_for_frame = false;
-        }
-    }
-
-    /// Whether this screen is tracking output for an active input.
-    pub fn observes_paint(&self) -> bool {
-        self.terminal.term.observes_paint()
-    }
-
-    /// Whether the CLI painted the entire range since the boundary, in the visible frame.
-    pub fn has_painted(&self, row: usize, columns: std::ops::Range<usize>) -> bool {
-        !self.paint_waits_for_frame
-            && self.output_frame_complete()
-            && self.terminal.term.has_painted(row, columns)
-    }
-
-    /// When the CLI painted a cell in this observation, in output order.
-    pub fn painted_at(&self, row: usize, column: usize) -> Option<u32> {
-        if self.paint_waits_for_frame || !self.output_frame_complete() {
-            return None;
-        }
-        self.terminal.term.painted_at(row, column)
-    }
-
-    /// When the CLI last printed a space here in this observation.
-    pub fn printed_space_at(&self, row: usize, column: usize) -> Option<u32> {
-        if self.paint_waits_for_frame || !self.output_frame_complete() {
-            return None;
-        }
-        self.terminal.term.printed_space_at(row, column)
-    }
-
-    /// When a line feed advanced to this row in this observation.
-    pub fn line_feed_at(&self, row: usize) -> Option<u32> {
-        if self.paint_waits_for_frame || !self.output_frame_complete() {
-            return None;
-        }
-        self.terminal.term.line_feed_at(row)
-    }
-
-    /// Whether the insertion point is already past the last cell, waiting to wrap.
-    pub fn cursor_wrap_pending(&self) -> bool {
-        self.terminal.grid().cursor.input_needs_wrap
+    /// MSG-33. The program enabled bracketed paste during this run and it is now off.
+    pub fn paste_suspended(&self) -> bool {
+        self.modes.used_paste && !self.bracketed_paste()
     }
 
     /// Whether pasted text must be bracketed.
@@ -733,4 +638,642 @@ fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Option<&str>)
         out.push(b' ');
     }
     out.extend_from_slice(title);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_to_device_queries_pass_none_on_and_guess_no_colour() {
+        let mut screen = Screen::new(20, 5, 0);
+        let fed = screen.feed(b"a\x1b[cb\x1b[6nc\x1b]11;?\x07d");
+        let replies = String::from_utf8_lossy(&fed.query_replies);
+        assert!(
+            replies.contains("\x1b[?") && replies.contains("R"),
+            "expected device-attribute and cursor-position replies: {replies:?}"
+        );
+        assert!(
+            !replies.contains("]11;"),
+            "colour queries must receive no reply without a viewer theme"
+        );
+        assert_eq!(
+            fed.viewer_output, b"abcd",
+            "queries must not reach viewers and cause duplicate replies"
+        );
+    }
+
+    #[test]
+    fn indexed_color_replies_keep_the_query_order_and_terminator() {
+        let mut screen = Screen::new(20, 5, 0);
+        let mut colors = TerminalColors::default();
+        colors.ansi[0] = Some([0x11, 0x22, 0x33]);
+        colors.ansi[15] = Some([0xaa, 0xbb, 0xcc]);
+        screen.set_colors(colors);
+        let fed = screen.feed(b"a\x1b]4;15;?\x1b\\b\x1b]4;7;?\x07c\x1b]4;0;?\x07d\x1b[c");
+        assert_eq!(
+            fed.query_replies,
+            b"\x1b]4;15;rgb:aaaa/bbbb/cccc\x1b\\\x1b]4;0;rgb:1111/2222/3333\x07\x1b[?6c",
+        );
+        assert_eq!(fed.viewer_output, b"abcd");
+    }
+
+    #[test]
+    fn only_applied_cell_writes_count_on_the_cursor_row() {
+        let mut screen = Screen::new(80, 24, 0);
+        assert!(
+            !screen
+                .feed(b"\x1b]2;first title\x07")
+                .cursor_row_cells_written
+        );
+        assert!(screen.feed(b"input").cursor_row_cells_written);
+        assert!(!screen.feed(b"\x1b[1;6H").cursor_row_cells_written);
+        assert!(
+            !screen
+                .feed(b"\x1b7\x1b[7;1Hprogress\x1b8")
+                .cursor_row_cells_written
+        );
+        assert!(!screen.feed(b"\x1b]2;next").cursor_row_cells_written);
+        assert!(!screen.feed(b" title\x07").cursor_row_cells_written);
+        assert!(!screen.feed(b"\x1b[?2026h\x1b[2K").cursor_row_cells_written);
+        assert!(screen.feed(b"\x1b[?2026l").cursor_row_cells_written);
+        assert!(screen.feed(b"\x1b[2K").cursor_row_cells_written);
+        assert!(!screen.feed(b"\x1b[?2026hframe").cursor_row_cells_written);
+        assert!(screen.end_synchronized_update().cursor_row_cells_written);
+    }
+
+    #[test]
+    fn printed_glyphs_follow_frames_and_input_boundaries_across_reads() {
+        let mut screen = Screen::new(16, 5, 0);
+        screen.feed(b"ab");
+        screen.feed(b"cd");
+        assert!((0..4).all(|column| screen.frame_printed_cell(0, column)));
+
+        screen.mark_pending_frame_earlier();
+        screen.feed(b"ef");
+        assert!((0..4).all(|column| !screen.frame_printed_cell(0, column)));
+        let mut frames = Vec::new();
+        screen.feed_observing(
+            b"gh\x1b[?2026hij\x1b[?2026lkl",
+            Some(&mut |event| {
+                if let InputEvent::Frame(screen, _) = event {
+                    frames.push(
+                        (0..12)
+                            .filter(|&column| screen.frame_printed_cell(0, column))
+                            .collect::<Vec<_>>(),
+                    );
+                }
+            }),
+        );
+        assert_eq!(frames, [vec![4, 5, 6, 7], vec![8, 9], vec![10, 11]]);
+    }
+
+    #[test]
+    fn input_frames_and_reports_keep_their_output_order() {
+        let mut screen = Screen::new(40, 5, 0);
+        let mut observed = Vec::new();
+        let mut observe = |event: InputEvent<'_>| match event {
+            InputEvent::Status { .. } => observed.push(String::from("status")),
+            InputEvent::Frame(screen, CursorRowWrites::Current) => {
+                observed.push(screen.text(1).join("\n"))
+            }
+            InputEvent::Frame(_, _) => {}
+        };
+        let parsed = screen.feed_observing(
+            b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
+          \x1b[?2026h\r\x1b[2Kempty\x1b[?2026l",
+            Some(&mut observe),
+        );
+        assert!(parsed.cursor_row_cells_written);
+        assert_eq!(observed, ["old", "status", "draft", "empty"]);
+    }
+
+    #[test]
+    fn only_completed_frames_can_follow_a_report() {
+        let mut screen = Screen::new(40, 5, 0);
+        let mut observed = Vec::new();
+        let mut observe = |event: InputEvent<'_>| match event {
+            InputEvent::Status { .. } => observed.push(String::from("status")),
+            InputEvent::Frame(screen, CursorRowWrites::Current) => {
+                observed.push(screen.text(1).join("\n"))
+            }
+            InputEvent::Frame(_, _) => {}
+        };
+        let parsed =
+            screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
+        assert!(
+            parsed.cursor_row_cells_written,
+            "the report does not erase write evidence"
+        );
+        screen.feed_observing(
+            b"\x1b[?2026h\r\x1b[2Knew\x1b]7501;state=idle\x07",
+            Some(&mut observe),
+        );
+        screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+        assert_eq!(observed, ["old", "status", "status", "new"]);
+    }
+
+    #[test]
+    fn a_cursor_restored_after_sync_retains_the_frames_writes_across_reads() {
+        let output = b"\x1b[?2026h\x1b[?25l\x1b[2;1Heditor\x1b[4;1H\x1b[?2026l\x1b[2;7H\x1b[?25h";
+        for split in 0..=output.len() {
+            let mut screen = Screen::new(20, 5, 0);
+            let mut restored = 0;
+            let mut viewer_output = Vec::new();
+            for chunk in [&output[..split], &output[split..]] {
+                let parsed = screen.feed_observing(
+                    chunk,
+                    Some(&mut |event| {
+                        if let InputEvent::Frame(screen, CursorRowWrites::Current) = event
+                            && screen.view().cursor_visible
+                        {
+                            assert_eq!(screen.cursor(), (6, 1));
+                            assert!(screen.frame_printed_cell(1, 0));
+                            restored += 1;
+                        }
+                    }),
+                );
+                viewer_output.extend(parsed.viewer_output);
+            }
+            assert_eq!(restored, 1, "output split at {split}");
+            assert_eq!(viewer_output, output);
+        }
+    }
+
+    #[test]
+    fn a_cursor_reveal_does_not_reuse_writes_across_output_or_input_boundaries() {
+        let frame = b"\x1b[?2026h\x1b[?25l\x1b[2;1Heditor\x1b[4;1H\x1b[?2026l";
+        let restore = b"\x1b[2;7H\x1b[?25h";
+        for (between, input) in [
+            (b"\x1b]7501;state=idle\x07".as_slice(), false),
+            (b"\x1b[3;1Hnew".as_slice(), false),
+            (b"".as_slice(), true),
+        ] {
+            let mut screen = Screen::new(20, 5, 0);
+            let mut observe = |event: InputEvent<'_>| {
+                if let InputEvent::Frame(screen, _) = event
+                    && screen.cursor() == (6, 1)
+                {
+                    assert!(!screen.frame_printed_cell(1, 0));
+                }
+            };
+            screen.feed_observing(frame, Some(&mut observe));
+            if input {
+                screen.mark_pending_frame_earlier();
+            }
+            screen.feed_observing(&[between, restore].concat(), Some(&mut observe));
+            assert!(screen.view().cursor_visible);
+        }
+    }
+
+    #[test]
+    fn rows_of_a_timed_out_update_never_count_as_a_frame() {
+        for boundary in ["none", "new frame", "input", "reset", "resize"] {
+            let mut screen = Screen::new(20, 5, 0);
+            let mut observe = |event: InputEvent<'_>| {
+                if let InputEvent::Frame(_, writes) = event {
+                    assert!(writes != CursorRowWrites::Current, "{boundary}");
+                }
+            };
+            screen.feed_observing(
+                b"\x1b[?2026h\x1b[?25l\x1b[2;1H\x1b[2K\x1b[4;1H",
+                Some(&mut observe),
+            );
+            screen.end_synchronized_update_retaining_input();
+            screen.feed_observing(b"\x1b[2;1H\x1b[?25h", Some(&mut observe));
+            match boundary {
+                "new frame" => {
+                    screen.feed_observing(b"\x1b[?2026h", Some(&mut observe));
+                }
+                "input" => screen.mark_pending_frame_earlier(),
+                "reset" => {
+                    screen.feed_observing(b"\x1bc", Some(&mut observe));
+                }
+                "resize" => screen.resize(21, 5),
+                _ => {}
+            }
+            screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+        }
+    }
+
+    #[test]
+    fn a_synchronized_update_is_one_frame() {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.feed(b"\x1b[?2026hhalf");
+        assert!(screen.synchronized_update_deadline().is_some());
+        assert_eq!(
+            screen.text(5),
+            Vec::<String>::new(),
+            "a synchronized update must not draw a partial frame"
+        );
+        screen.feed(b" frame\x1b[?2026l");
+        assert!(screen.synchronized_update_deadline().is_none());
+        assert_eq!(screen.text(5), vec!["half frame"]);
+    }
+
+    /// An update that begins across reads, behind the end of another, holds no frame back while
+    /// nothing is in it.
+    #[test]
+    fn an_empty_update_that_begins_across_reads_holds_no_frame_back() {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.feed(b"one\x1b[?2026h\x1b[Htwo");
+        screen.feed(b"\x1b[?2026l\x1b[?202");
+        screen.feed(b"6h");
+        assert_eq!(screen.text(5), vec!["two"]);
+        assert!(screen.synchronized_update_deadline().is_some());
+        assert!(!screen.is_drawing(), "the new update holds nothing yet");
+    }
+
+    #[test]
+    fn a_compound_start_holds_output_through_a_later_start() {
+        let output = b"\x1b[?25;2026h\x1b[Htwo\x1b[?2026h";
+        for cut in 0..=output.len() {
+            let mut screen = Screen::new(20, 5, 0);
+            screen.feed(b"one");
+            screen.feed(&output[..cut]);
+            screen.feed(&output[cut..]);
+            assert_eq!(screen.text(5), vec!["one"], "cut at {cut}");
+            assert!(screen.is_drawing(), "cut at {cut}");
+        }
+    }
+
+    /// However a CLI's output comes in pieces, an update that holds nothing yet holds no frame
+    /// back, and one that holds output does.
+    #[test]
+    fn an_update_holds_a_frame_back_however_its_output_comes_in_pieces() {
+        let empty = b"one\x1b[?2026h\x1b[Htwo\x1b[?2026l\x1b[?2026h".as_slice();
+        let held = b"one\x1b[?2026h\x1b[Htwo\x1b[?2026l\x1b[?2026h\x1b[Hthree".as_slice();
+        for (output, drawing) in [(empty, false), (held, true)] {
+            for cut in 0..=output.len() {
+                let mut screen = Screen::new(20, 5, 0);
+                screen.feed(&output[..cut]);
+                screen.feed(&output[cut..]);
+                assert_eq!(screen.text(5), vec!["two"], "cut at {cut}");
+                assert!(
+                    screen.synchronized_update_deadline().is_some(),
+                    "cut at {cut}"
+                );
+                assert_eq!(screen.is_drawing(), drawing, "cut at {cut}");
+            }
+        }
+    }
+
+    /// A CLI may open its next update as it ends one: the frame it drew shows until output comes.
+    #[test]
+    fn an_update_with_nothing_in_it_holds_no_frame_back() {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.feed(b"one\x1b[?2026h");
+        assert!(screen.synchronized_update_deadline().is_some());
+        assert!(!screen.is_drawing() && !screen.view().synchronized_update);
+        screen.feed(b"");
+        assert!(!screen.is_drawing());
+        screen.feed(b"\x1b[Htwo");
+        assert!(screen.is_drawing() && screen.view().synchronized_update);
+        assert_eq!(screen.text(5), vec!["one"]);
+        screen.feed(b"!\x1b[?2026l\x1b[?2026h");
+        assert!(screen.synchronized_update_deadline().is_some() && !screen.is_drawing());
+        assert_eq!(screen.text(5), vec!["two!"]);
+        // Another start behind output that is held back opens none anew.
+        screen.feed(b"\x1b[Hthree\x1b[?2026h");
+        assert!(screen.is_drawing());
+        screen.feed(b"\x1b[?2026l");
+        assert!(!screen.is_drawing());
+        assert_eq!(screen.text(5), vec!["three"]);
+        // A tab stop shows the frame up to it: the update opened again goes on with that frame.
+        screen.feed(b"\x1b[?2026h\x1b[Hfour\x1bH");
+        assert!(screen.synchronized_update_deadline().is_some() && screen.is_drawing());
+    }
+
+    #[test]
+    fn term_57_only_the_terminal_can_close_a_timed_out_frame_for_delivery() {
+        let mut screen = Screen::new(20, 5, 0);
+        screen.feed(b"\x1b[?2026hvisible");
+        screen.end_synchronized_update();
+        assert_eq!(screen.text(5), vec!["visible"]);
+        assert!(screen.awaiting_sync_end());
+        screen.feed(b"more");
+        assert!(screen.awaiting_sync_end());
+        screen.feed(b"\x1b[?2026l");
+        assert!(!screen.awaiting_sync_end());
+    }
+
+    #[test]
+    fn a_new_synchronized_frame_survives_the_old_frame_ending_in_the_same_read() {
+        for split in [true, false] {
+            let mut screen = Screen::new(20, 5, 0);
+            screen.feed(b"> hello\x1b[?2026h\x1b7\x1b[3;1H*\x1b8");
+            let close = b"\x1b[?2026l";
+            let frame = b"\x1b[?2026h\r\x1b[K> hel\x1b[?2026l";
+            if split {
+                screen.feed(close);
+                screen.feed(frame);
+            } else {
+                screen.feed(&[close.as_slice(), frame].concat());
+            }
+            assert_eq!(screen.view().cursor, (5, 0));
+            assert_eq!(screen.view().rows[2][0].text(), "*");
+            assert!(screen.text(5)[0].starts_with("> hel"));
+            assert!(!screen.awaiting_sync_end());
+        }
+    }
+
+    #[test]
+    fn frame_writes_follow_printed_rows_through_scrolling() {
+        for (scroll, row) in [
+            (&b"\x1b[4;1H\n\x1b[2;4H"[..], 1),
+            (&b"\x1b[1;1H\x1bM\x1b[4;4H"[..], 3),
+        ] {
+            for fresh in [false, true] {
+                let mut screen = Screen::new(8, 4, 0);
+                screen.feed(b"\x1b[3;3Hx");
+                screen.mark_pending_frame_earlier();
+                if fresh {
+                    screen.feed(b"\x1b[3;3Hx");
+                }
+                screen.feed(scroll);
+                let view = screen.view();
+                assert_eq!(view.rows[row][2].text(), "x");
+                assert_eq!(
+                    screen.frame_row_writes(row) == crate::CursorRowWrites::Current,
+                    fresh
+                );
+                assert_eq!(screen.frame_printed_cell(row, 2), fresh);
+            }
+        }
+    }
+
+    #[test]
+    fn a_clean_point_is_the_main_screen_between_units_outside_a_synchronized_update() {
+        let mut screen = Screen::new(20, 4, 100);
+        assert!(screen.at_clean_point());
+        for (unfinished, rest) in [
+            (&b"\x1b[3"[..], &b"1m"[..]),
+            (b"\xe2\x82", b"\xac"),
+            (b"\x1b]0;title", b"\x07"),
+            (b"\x1b[?2026hframe", b"\x1b[?2026l"),
+            (b"\x1b[?1049h", b"\x1b[?1049l"),
+        ] {
+            screen.feed(unfinished);
+            assert!(!screen.at_clean_point(), "{unfinished:?}");
+            screen.feed(rest);
+            assert!(screen.at_clean_point(), "{unfinished:?}{rest:?}");
+        }
+    }
+
+    /// A CLI measures an emoji with a skin tone or a zero width joiner sequence as one glyph two
+    /// columns wide, as kitty, WezTerm and Ghostty draw it. The screen keeps the whole sequence in
+    /// one wide cell, so the CLI's cursor and its text agree; other widths stay as they were.
+    #[test]
+    fn an_emoji_sequence_takes_the_columns_of_one_emoji() {
+        let cases = [
+            ("👋🏽", 2, "skin tone"),
+            ("👨\u{200d}👩\u{200d}👧", 2, "zero width joiners"),
+            (
+                "👩\u{200d}❤\u{fe0f}\u{200d}👨",
+                2,
+                "a joined emoji with a presentation selector",
+            ),
+            ("🧪", 2, "a single emoji"),
+            ("🇨🇳", 2, "a flag"),
+            ("中", 2, "a CJK character"),
+            ("e\u{301}", 1, "a combining accent"),
+        ];
+        for (text, width, what) in cases {
+            let mut screen = Screen::new(20, 3, 0);
+            screen.feed(format!("{text}|").as_bytes());
+            assert_eq!(screen.cursor(), (width + 1, 0), "{what}");
+            assert_eq!(screen.text(1), vec![format!("{text}|")], "{what}");
+            let view = screen.selection_view(0);
+            assert_eq!(
+                view.text((1, 1), (20, 1)),
+                format!("{text}|"),
+                "{what}: copy"
+            );
+            let mut copy = Screen::new(20, 3, 0);
+            copy.feed(&screen.redraw(false, true));
+            assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
+            assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
+        }
+
+        // A joiner after a letter or a modifier after a letter joins nothing.
+        let mut screen = Screen::new(20, 3, 0);
+        screen.feed("a\u{200d}👩|".as_bytes());
+        assert_eq!(screen.cursor(), (4, 0));
+        let mut screen = Screen::new(20, 3, 0);
+        screen.feed("a🏽|".as_bytes());
+        assert_eq!(screen.cursor(), (4, 0));
+    }
+
+    /// TERM-45: for a CLI that draws it so, U+FE0F leaves the emoji one column wide, while a skin
+    /// tone still widens it.
+    #[test]
+    fn term_45_a_screen_for_a_cli_that_draws_it_so_keeps_a_selected_emoji_narrow() {
+        for (emoji, narrow, after) in [
+            ("✈\u{fe0f}", true, 1),
+            ("✈\u{fe0f}", false, 2),
+            ("1\u{fe0f}\u{20e3}", true, 1),
+            ("✌\u{1f3fd}", true, 2),
+            ("😀", true, 2),
+        ] {
+            let mut screen = Screen::new(20, 2, 0);
+            screen.set_narrow_selector(narrow);
+            screen.feed(format!("{emoji}x").as_bytes());
+            let view = screen.view();
+            let x = view.rows[0].iter().find(|cell| cell.text() == "x").unwrap();
+            assert_eq!(x.column, after, "{emoji:?} narrow {narrow}");
+        }
+    }
+
+    /// TERM-45: a CLI that redraws only what changed counts the cell after a selected emoji as the
+    /// emoji's, so on its screen the selector clears an old character there and leaves the cursor.
+    #[test]
+    fn term_45_a_narrow_selected_emoji_clears_an_old_character_after_it() {
+        let row = |narrow: bool, old: &str, redraw: &str| -> String {
+            let mut screen = Screen::new(12, 2, 0);
+            screen.set_narrow_selector(narrow);
+            screen.feed(old.as_bytes());
+            screen.feed(redraw.as_bytes());
+            let view = screen.view();
+            view.rows[0].iter().map(|cell| cell.text()).collect()
+        };
+        // A flag's two letters take a cell each. The emoji drawn over the first leaves out the
+        // second.
+        let flag = "a \u{1f1e7}\u{1f1f7} bc";
+        assert_eq!(
+            row(true, flag, "\x1b[1;3H\u{2601}\u{fe0f}\x1b[1;6Hbc").trim_end(),
+            "a \u{2601}\u{fe0f}  bc"
+        );
+        // What the CLI writes there right after still shows, with the cursor next to the emoji.
+        assert_eq!(
+            row(true, "abcdef", "\x1b[1;2H\u{2601}\u{fe0f}X").trim_end(),
+            "a\u{2601}\u{fe0f}Xdef"
+        );
+        // A two-column character that starts there goes with both its cells.
+        assert_eq!(
+            row(true, "a \u{6f22}z", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
+            "a\u{2601}\u{fe0f}  z"
+        );
+        // An emoji that is two columns wide by itself keeps what follows it.
+        assert_eq!(
+            row(true, "abcdef", "\x1b[1;2H\u{1f600}\u{fe0f}").trim_end(),
+            "a\u{1f600}\u{fe0f}def"
+        );
+        // A screen that widens covers the cell with the emoji, as before.
+        assert_eq!(
+            row(false, "abcdef", "\x1b[1;2H\u{2601}\u{fe0f}").trim_end(),
+            "a\u{2601}\u{fe0f}def"
+        );
+    }
+
+    /// TERM-45: a CLI that draws a flag as one character two columns wide redraws it as one, so on
+    /// its screen the two letters share a cell, and writing over either column takes the whole
+    /// flag.
+    #[test]
+    fn term_45_a_screen_for_such_a_cli_keeps_a_flag_in_one_cell() {
+        let (br, pl) = ("\u{1f1e7}\u{1f1f7}", "\u{1f1f5}\u{1f1f1}");
+        // The row's characters that are not blank, each with its column.
+        let shown = |narrow: bool, writes: &[&str]| -> Vec<(usize, String)> {
+            let mut screen = Screen::new(10, 2, 0);
+            screen.set_narrow_selector(narrow);
+            for bytes in writes {
+                screen.feed(bytes.as_bytes());
+            }
+            let view = screen.view();
+            view.rows[0]
+                .iter()
+                .filter(|cell| !cell.text().trim().is_empty())
+                .map(|cell| (cell.column, cell.text().to_string()))
+                .collect()
+        };
+        let at = |cells: &[(usize, &str)]| -> Vec<(usize, String)> {
+            cells
+                .iter()
+                .map(|&(column, text)| (column, text.to_string()))
+                .collect()
+        };
+        let flags = format!("a{br}{pl}z");
+        assert_eq!(
+            shown(true, &[&flags]),
+            at(&[(0, "a"), (1, br), (3, pl), (5, "z")])
+        );
+        // Without it each letter has a cell of its own.
+        assert_eq!(shown(false, &[&flags])[1], (1, "\u{1f1e7}".to_string()));
+        // A letter written over either column leaves the other blank.
+        for (column, x) in [("\x1b[1;2Hx", 1), ("\x1b[1;3Hx", 2)] {
+            assert_eq!(
+                shown(true, &[&flags, column]),
+                at(&[(0, "a"), (x, "x"), (3, pl), (5, "z")])
+            );
+        }
+        // As Codex redraws an emoji one column before a flag: it writes past the two columns it
+        // counts as the emoji's, and the flag leaves both its cells.
+        let redraw = "\x1b[1;2H\u{2601}\u{fe0f}\x1b[1;5Hd";
+        assert_eq!(
+            shown(true, &[&format!("a {br}b"), redraw]),
+            at(&[(0, "a"), (1, "\u{2601}\u{fe0f}"), (4, "d")])
+        );
+        // A third letter does not join a whole flag.
+        assert_eq!(
+            shown(true, &[&format!("{br}\u{1f1f5}z")]),
+            at(&[(0, br), (2, "\u{1f1f5}"), (3, "z")])
+        );
+    }
+
+    /// TERM-45: only a flag's two letters written one after the other widen a cell, so a joiner
+    /// between them leaves a screen that does not count flags so as it was.
+    #[test]
+    fn term_45_a_joiner_between_two_flag_letters_widens_no_cell() {
+        let mut screen = Screen::new(10, 2, 0);
+        screen.feed("\u{1f1fa}\u{200d}\u{1f1f8}x".as_bytes());
+        let view = screen.view();
+        let x = view.rows[0].iter().find(|cell| cell.text() == "x").unwrap();
+        assert_eq!(x.column, 1);
+    }
+
+    /// TERM-45: the cell cleared after a narrow emoji is blank. The CLI printed nothing there, so
+    /// it takes none of the style the emoji was written in, and a mark on an old space goes too.
+    #[test]
+    fn term_45_the_cell_cleared_after_a_narrow_emoji_takes_no_text_style() {
+        for old in ["abcdef", "ab \u{301}def"] {
+            let mut screen = Screen::new(12, 2, 0);
+            screen.set_narrow_selector(true);
+            screen.feed(old.as_bytes());
+            screen.feed("\x1b[1;2H\x1b[4;7;9m\u{2601}\u{fe0f}\x1b[0m".as_bytes());
+            use alacritty_terminal::index::{Column, Line};
+            let cell = &screen.terminal.term.grid()[Line(0)][Column(2)];
+            assert!(crate::read::is_blank(cell), "{old:?}: {cell:?}");
+        }
+    }
+
+    /// U+FE0F turns a one-column emoji character into a color emoji two columns wide, as the CLIs
+    /// measure it and kitty, WezTerm and Ghostty draw it. The screen widens that cell. A skin tone
+    /// on a one-column emoji character widens it too, and the joined sequences built on them stay
+    /// in it.
+    #[test]
+    fn a_presentation_selector_widens_a_one_column_emoji() {
+        let cases = [
+            ("❤\u{fe0f}", 2, "a heart"),
+            ("⚠\u{fe0f}", 2, "a warning sign"),
+            ("✔\u{fe0f}", 2, "a check mark"),
+            ("➡\u{fe0f}", 2, "an arrow"),
+            ("✌🏽", 2, "a skin tone on a one-column hand"),
+            ("❤\u{fe0f}\u{200d}🔥", 2, "a joined heart"),
+            ("🏳\u{fe0f}\u{200d}🌈", 2, "a joined flag"),
+            ("1\u{fe0f}\u{20e3}", 2, "a keycap"),
+            ("❤", 1, "a heart without the selector"),
+            ("❤\u{fe0e}", 1, "a heart with the text selector"),
+            ("a\u{fe0f}", 1, "a letter with the selector"),
+        ];
+        for (text, width, what) in cases {
+            let mut screen = Screen::new(20, 3, 0);
+            screen.feed(format!("{text}|").as_bytes());
+            assert_eq!(screen.cursor(), (width + 1, 0), "{what}");
+            assert_eq!(screen.text(1), vec![format!("{text}|")], "{what}");
+            let view = screen.selection_view(0);
+            assert_eq!(
+                view.text((1, 1), (20, 1)),
+                format!("{text}|"),
+                "{what}: copy"
+            );
+            let mut copy = Screen::new(20, 3, 0);
+            copy.feed(&screen.redraw(false, true));
+            assert_eq!(copy.text(1), screen.text(1), "{what}: redraw");
+            assert_eq!(copy.cursor(), screen.cursor(), "{what}: redraw");
+        }
+    }
+
+    /// A widened emoji follows the rules of a wide character at the right margin.
+    #[test]
+    fn a_widened_emoji_keeps_to_the_margins() {
+        // In the last column, the emoji moves to the next row like a wide character that does not
+        // fit.
+        let mut screen = Screen::new(10, 3, 0);
+        screen.feed("123456789❤\u{fe0f}|".as_bytes());
+        assert_eq!(screen.cursor(), (3, 1));
+        assert_eq!(screen.text(2), vec!["123456789❤\u{fe0f}|"]);
+        let view = screen.selection_view(0);
+        assert_eq!(view.text((1, 1), (10, 2)), "123456789❤\u{fe0f}|");
+        let mut copy = Screen::new(10, 3, 0);
+        copy.feed(&screen.redraw(false, true));
+        assert_eq!(copy.text(2), screen.text(2));
+        assert_eq!(copy.cursor(), screen.cursor());
+
+        // In the column before the last, it fills the row and the next character wraps.
+        let mut screen = Screen::new(10, 3, 0);
+        screen.feed("12345678❤\u{fe0f}|".as_bytes());
+        assert_eq!(screen.cursor(), (1, 1));
+        assert_eq!(screen.text(2), vec!["12345678❤\u{fe0f}|"]);
+
+        // Without automatic wrapping, an emoji in the last column stays one column wide.
+        let mut screen = Screen::new(10, 3, 0);
+        screen.feed("\x1b[?7l123456789❤\u{fe0f}".as_bytes());
+        assert_eq!(screen.cursor(), (9, 0));
+        assert_eq!(screen.text(1), vec!["123456789❤\u{fe0f}"]);
+
+        // Its second column clears a wide character it overwrites.
+        let mut screen = Screen::new(10, 3, 0);
+        screen.feed("中中\rx❤\u{fe0f}|".as_bytes());
+        assert_eq!(screen.cursor(), (4, 0));
+        assert_eq!(screen.text(1), vec!["x❤\u{fe0f}|"]);
+    }
 }

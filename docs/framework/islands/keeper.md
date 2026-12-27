@@ -339,7 +339,7 @@ The same keeper, in `src/windows/`; the Unix modules are not built there.
 - **Tests.** `cargo test --locked -p facade-keeper` and the scenarios
   `cargo test --locked -p facade-scenarios --test keeper` from `framework/`, through `scripts/test-all.sh` as
   [testing](../quality/testing.md) describes. A change to custody or replacement also runs the takeover scenarios in
-  `framework/tests/tests/upgrade.rs`.
+  `framework/tests/tests/takeover.rs`.
 - **Docs.** The [Keeper API](../spec/interfaces/keeper-api.md) for wire changes, which follow the
   [compatibility review](engineering.md#compatibility-contracts); this page for ownership, loop or platform changes.
 

@@ -24,7 +24,7 @@ mod help;
 mod hooks;
 mod machine;
 #[cfg(test)]
-mod tests;
+mod test_support;
 mod upgrade;
 
 use std::borrow::Cow;
@@ -106,6 +106,7 @@ fn perf_process(command: &Command) -> Option<&'static str> {
 
 fn main() {
     facade_base::take_test_build();
+    facade_drivers::catalog().install();
     if std::env::var_os("FACADE_HOME").is_none_or(|home| home.is_empty()) {
         select_home(facade_base::paths::installed_facade_home());
     }
@@ -354,7 +355,16 @@ fn skip_hook_line(error: &clap::Error) -> ! {
         && let Some(output) = cli
             .as_deref()
             .and_then(std::ffi::OsStr::to_str)
-            .and_then(facade_rules::hook::empty_output)
+            .and_then(|cli| {
+                facade_kernel::catalog::Catalog::installed()
+                    .get(cli)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|cli| {
+                use facade_kernel::session::{RunStart, run_start_reply};
+                run_start_reply(cli, &RunStart::default())
+            })
     {
         println_or_end!("{output}");
     }
@@ -713,4 +723,76 @@ fn run(command: Command) -> anyhow::Result<i32> {
 /// The exit code of a command that did what it was asked.
 fn done((): ()) -> i32 {
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::trimmed;
+    use unicode_width::UnicodeWidthStr;
+
+    #[test]
+    fn a_table_pads_each_column_to_its_widest_cell_and_keeps_each_row_on_one_line() {
+        let rows = vec![
+            vec!["a3".to_string(), "Pixel".to_string(), "working".to_string()],
+            vec![
+                "a10".to_string(),
+                "名前".to_string(),
+                "waiting for you: question".to_string(),
+            ],
+            vec![
+                "a4".to_string(),
+                "two\nlines".to_string(),
+                "idle\u{1b}".to_string(),
+            ],
+        ];
+        assert_eq!(
+            trimmed(&table(&["ID", "NAME", "STATE"], &rows)),
+            "ID    NAME        STATE\n\
+         a3    Pixel       working\n\
+         a10   名前        waiting for you: question\n\
+         a4    two lines   idle"
+        );
+    }
+
+    #[test]
+    fn a_narrow_resume_table_fits_wide_session_names_and_keeps_the_full_session_ref() {
+        let headers = [
+            "Name",
+            "Reference",
+            "State",
+            "CLI",
+            "Type",
+            "Working directory",
+            "Updated",
+            "Session",
+        ];
+        let reference = "01234567-1234-4000-8000-000000000001";
+        let folder = "/work/a/deep/working/directory/for/the/saved/session";
+        let session_name = "会话🚀".repeat(15);
+        let row = [
+            "-",
+            reference,
+            "Saved",
+            "claude",
+            "Session",
+            folder,
+            "16d ago",
+            &session_name,
+        ];
+        let rows = [row.map(str::to_owned).to_vec()];
+        let terminal = render_table(&headers, &rows, TableLayout::Roster(Some(119)));
+        assert!(terminal.lines().all(|row| row.width() <= 119), "{terminal}");
+        assert!(
+            terminal.contains(reference) && terminal.ends_with('…'),
+            "{terminal}"
+        );
+        let pipe = render_table(&headers, &rows, TableLayout::Roster(None));
+        assert!(pipe.contains(reference) && pipe.contains(folder), "{pipe}");
+        let session_name = pipe.rsplit("   ").next().unwrap();
+        assert!(
+            session_name.ends_with('…') && session_name.width() <= 40,
+            "{session_name}"
+        );
+    }
 }

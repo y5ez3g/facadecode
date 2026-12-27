@@ -1,0 +1,161 @@
+//! GitHub Copilot CLI.
+//!
+//! It is started as its program is found, its own reports are taken as they are, and a run leaves
+//! nothing in a project or the home folder.
+
+mod launch;
+mod session;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use facade_base::system::{env_var, home_folder_in};
+use facade_kernel::arguments::ArgsGrammar;
+use facade_kernel::catalog::{Program, Registration};
+use facade_kernel::project::Project;
+use facade_kernel::reading::Reading;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Driver {}
+
+pub(super) const REGISTRATION: Registration =
+    Registration::new::<Driver>("copilot", include_str!("copilot.json"));
+
+impl Program for Driver {}
+
+impl Project for Driver {}
+
+impl Reading for Driver {}
+
+/// Copilot's configuration folder: the one `--config-dir` or `COPILOT_HOME` names, or else
+/// `.copilot` in the home folder, with a relative path taken from `launch_cwd`.
+fn config_dir(
+    grammar: &ArgsGrammar,
+    launch_cwd: &Path,
+    environment: &BTreeMap<String, String>,
+    words: &[String],
+) -> Option<PathBuf> {
+    let home = || home_folder_in(environment).map(|path| launch_cwd.join(path));
+    if let Some(value) = grammar
+        .found(words, "--config-dir")
+        .into_iter()
+        .next()
+        .and_then(|option| option.value)
+    {
+        let path = Path::new(&value);
+        if let Ok(relative) = path.strip_prefix("~") {
+            return home().map(|home| home.join(relative));
+        }
+        return Some(launch_cwd.join(path));
+    }
+    env_var(environment, "COPILOT_HOME")
+        .filter(|path| !path.is_empty())
+        .map(|path| launch_cwd.join(path))
+        .or_else(|| home().map(|home| home.join(".copilot")))
+}
+
+#[cfg(test)]
+mod tests {
+    use facade_base::model::agent::WaitKind;
+    use facade_kernel::reading::read_wait;
+    use serde_json::{Value, json};
+
+    use crate::test_support::recorded::view_of;
+    use crate::test_support::{built_in, control, labeled, reach, wait_on};
+
+    /// MSG-59. Copilot without a login draws a bold notice over its input, with the folder's rows
+    /// between them. The same bold words in the conversation or in the draft are no wait.
+    #[test]
+    fn msg_59_its_sign_in_notice_counts_beside_the_input_and_a_quote_does_not() {
+        let read = |screen: &Value| read_wait(built_in("copilot"), &view_of(screen).into());
+        for (file, label) in [
+            ("copilot", "copilot-1.0.116/login-above-wrapped-context"),
+            (
+                "copilot-platforms",
+                "copilot-1.0.120-windows-palette/sign-in-notice",
+            ),
+            (
+                "copilot-platforms",
+                "copilot-1.0.120-windows-nocolor/sign-in-notice",
+            ),
+        ] {
+            let screen = labeled("copilot", "input", file, label);
+            assert_eq!(read(&screen), Some(WaitKind::Auth), "{label}");
+        }
+        let notice = "Please use /login to sign in to use Copilot";
+        let bold = json!({ "cells": notice, "bold": [[0, notice.len()]] });
+        for label in [
+            "copilot-1.0.121-macos-colors/answered",
+            "copilot-1.0.121-macos-nocolor/started",
+        ] {
+            let mut screen = labeled("copilot", "input", "copilot-platforms", label);
+            assert_eq!(read(&screen), None, "{label}");
+            screen["rows"][18] = bold.clone();
+            assert_eq!(read(&screen), None, "in the conversation: {label}");
+            screen["rows"][24] = bold.clone();
+            assert_eq!(
+                read(&screen),
+                Some(WaitKind::Auth),
+                "beside the input: {label}"
+            );
+        }
+    }
+
+    /// MSG-59, MSG-29. Copilot runs what its shell mode takes as a command, so the mode holds
+    /// delivery wherever its footer names it. These footers are recorded ones with the mode, the
+    /// permission or the notice before them changed.
+    #[test]
+    fn msg_59_copilot_s_shell_mode_is_known_by_any_footer_that_names_it() {
+        let shows = |cols: u16, footer: &str| {
+            let rule = "─".repeat(cols.into());
+            wait_on("copilot", cols, &[&rule, "! ", &rule, footer]).is_some()
+        };
+        let update = " Update: v1.0.125 · next launch or /restart · ← open sidebar";
+        for (cols, footer) in [
+            (
+                120,
+                &format!("{update} · Shell · Allow All · / commands")[..],
+            ),
+            (40, " Shell               Copilot Fusion → …"),
+            (48, " Shell · Allow All Copilot Fusion → mai-…"),
+            (40, " Shell · Manual Approval Copilot Fusion"),
+            (40, " Interactive · Allow All · Shell"),
+            (80, " ● Working ctrl+c interrupt · Shell"),
+            (80, " Interactive · Allow All · esc exit shell mode"),
+        ] {
+            assert!(shows(cols, footer), "{footer}");
+        }
+        for (cols, footer) in [
+            (
+                120,
+                &format!("{update} · Interactive · Allow All · / commands")[..],
+            ),
+            (40, " Interactive         Copilot Fusion → …"),
+            (48, " Plan · Allow All Copilot Fusion → mai-…"),
+            (40, " Interactive · Manual Approval Copilot…"),
+            (80, " ● Working ctrl+c interrupt"),
+        ] {
+            assert!(!shows(cols, footer), "{footer}");
+        }
+    }
+
+    #[test]
+    fn msg_59_how_far_from_the_bottom_its_controls_count() {
+        let row = "↑/↓ to navigate · shift+tab group: recommended · ctrl+r rescan providers";
+        assert_eq!(reach("copilot", row), 20);
+    }
+
+    /// MSG-59. At 80 columns, the recorded hint in Copilot's model menu spans three rows. This test
+    /// uses the same hint wrapped at 60 columns so that no single row matches a control on its own.
+    #[test]
+    fn msg_59_its_model_menu_s_hint_counts_where_it_wraps() {
+        let rows = [
+            " ● Scanning Ollama · ↑/↓ to navigate · ←/→ routing profile ·",
+            " shift+tab group: recommended · ctrl+x → a add · ctrl+x → m",
+            " manage · enter to select · esc to cancel",
+        ];
+        assert_eq!(control("copilot", &rows), Some(0));
+    }
+}

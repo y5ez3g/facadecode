@@ -661,7 +661,8 @@ fn a_session_nested_in_a_run_of_its_own_cli_is_a_guest_of_its_own() {
             "{cli}: {}",
             inspected(&home, &address)
         );
-        let variable = facade_rules::session_variable(cli).unwrap();
+        let native = facade_drivers::catalog().get(cli).unwrap().unwrap();
+        let variable = facade_kernel::environment::own_session_variable(native).unwrap();
         let meta = json!({
             "sessionId": nested, "ai.opencode/sessionID": nested,
             "antigravity.google/root_conversation_id": nested,

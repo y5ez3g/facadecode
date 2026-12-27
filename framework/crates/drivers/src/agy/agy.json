@@ -1,0 +1,118 @@
+{
+	"catalog": {
+		"cli": "agy",
+		"display_name": "Antigravity",
+		"order": 30,
+		"legacy_entry": true
+	},
+	"program": {
+		"name": "agy"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--dangerously-skip-permissions",
+				"--mode",
+				"--sandbox",
+				"--conversation",
+				"--resume",
+				"-r",
+				"--continue",
+				"-c",
+				"--remote-agent",
+				"--print",
+				"-p",
+				"--prompt",
+				"--prompt-interactive",
+				"-i",
+				"--model",
+				"--effort"
+			],
+			"flags": ["--continue", "-c"],
+			"exits": ["--help", "--help=", "-help", "-h", "--version", "-version"],
+			"single_dash": true,
+			"required": [
+				"--add-dir",
+				"--agent",
+				"--conversation",
+				"--resume",
+				"-r",
+				"--effort",
+				"--input-format",
+				"--json-schema",
+				"--log-file",
+				"--mode",
+				"--model",
+				"--output-format",
+				"--print-timeout",
+				"--project",
+				"--settings"
+			]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--effort", "${value}"],
+			"spelling": { "model": ["--model"], "effort": ["--effort"] }
+		},
+		"yolo": {
+			"work": {
+				"args": ["--mode", "accept-edits", "--dangerously-skip-permissions"],
+				"settings": { "enableTerminalSandbox": false }
+			},
+			"startup": { "settings": { "trustedWorkspaces": ["${folder}"] } }
+		},
+		"env": {
+			"variables": [
+				{ "name": "ANTIGRAVITY_CONVERSATION_ID", "roles": ["session"] },
+				{ "name": "FACADE_RUN_TOKEN", "roles": ["remove_on_child"] },
+				{
+					"name": "AGY_CLI_DISABLE_AUTO_UPDATE",
+					"unattended": "true",
+					"note": "to disable startup updates or version checks for this run"
+				}
+			]
+		},
+		"notes": {
+			"values": { "--mode": ["accept-edits"] },
+			"capture": ["Added a title command to track the CLI session."],
+			"permission": "settings",
+			"trust_settings": [
+				"Configured the CLI to trust the starting folder for this run because YOLO is on."
+			]
+		}
+	},
+	"project": {},
+	"mcp": {
+		"native_relay_chain": [],
+		"session_meta_key": "antigravity.google/root_conversation_id",
+		"managed_instructions_from_hook": true,
+		"evidence": "metadata_uuid",
+		"truncation_mark": "[Earlier output truncated]"
+	},
+	"session": {
+		"capture": "session_start",
+		"resume": ["--conversation", "${session_id}"],
+		"options": ["--conversation", "--resume", "-r", "--continue", "-c"],
+		"prompt": { "options": ["--prompt-interactive", "-i"] },
+		"windows": { "hook": "verbatim", "events": { "title": "encoded" } }
+	},
+	"typing": {},
+	"reading": {
+		"dialogs": {
+			"controls": [
+				"^↑/↓ navigate(?: ·)? (?:enter (?:confirm|select)|tab\\b.*)$",
+				"^keyboard: ↑/↓(?: .*)?$",
+				"^activated bash mode(?: .*)?$"
+			]
+		},
+		"startup": {
+			"tools": {
+				"text": "/mcp",
+				"typed": "^> /mcp\\s*$",
+				"ready": "✓\\s+(?:facade|facaderun)_facade\\b",
+				"opened": "^MCP Servers\\s*$|\\besc Exit\\b",
+				"close": "Escape"
+			}
+		}
+	}
+}

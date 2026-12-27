@@ -366,7 +366,6 @@ impl Daemon {
             redraw: facade_base::base64::encode(&drawn.redraw),
             exit_status: drawn.exit.as_ref().and_then(shell_exit_status),
             exit: drawn.exit,
-            resume_hint: drawn.resume_hint,
             process: Some(if ended {
                 wire::ProcessState::Ended
             } else {
@@ -749,10 +748,9 @@ fn screen_change(change: ViewerChange) -> wire::ScreenChange {
             data: facade_base::base64::encode(&bytes),
         },
         ViewerChange::Activity(working) => wire::ScreenChange::Activity { working },
-        ViewerChange::Exit(exit, resume_hint) => wire::ScreenChange::Exit {
+        ViewerChange::Exit(exit) => wire::ScreenChange::Exit {
             exit_status: shell_exit_status(&exit),
             exit,
-            resume_hint,
         },
         ViewerChange::Removed => wire::ScreenChange::Removed,
     }

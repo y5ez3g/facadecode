@@ -1,6 +1,15 @@
-//! Terminal commands, and which of them start the daemon.
+//! Shell commands and the conditions under which they start the daemon. Every way to request a
+//! public help page must produce output that matches its golden file in
+//! `framework/tests/golden/help/`. Asking for help must neither start the daemon nor install Facade
+//! Framework.
+//!
+//! After an intentional change to a help page, run the following command in an isolated test
+//! environment and review every changed golden file.
+//!
+//! `FACADE_REGENERATE=1 cargo test -p facade-scenarios --test commands`
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use facade_base::files::real_path;
 use facade_scenarios::serde_json::json;
@@ -254,7 +263,8 @@ fn interactive_start_propagates_process_exit_status() {
 #[test]
 fn commands_start_list_read_and_stop_agents() {
     let home = TestHome::new("trial");
-    let agent = home.start_fake("w1");
+    // A CLI that reports nothing lists as starting.
+    let agent = home.start_fake_with("w1", &[("FAKECLI_STATUS", "0")]);
     assert_eq!(agent.id, "a1");
     let table = home.list_table();
     assert_eq!(
@@ -453,11 +463,17 @@ fn commands_resolve_agent_ids_numbers_and_names() {
 /// outside the test stops the test.
 #[test]
 fn no_real_cli_can_start_in_a_test() {
-    const CLIS: &str = "claude codex agy muse opencode pi devin agent kiro-cli qoder omp";
+    // Check the IDs before using them as shell words. Include the retired command (START-35).
+    assert_eq!(facade_drivers::catalog().broken(), []);
+    let clis = facade_drivers::catalog()
+        .shipping()
+        .chain(["agent"])
+        .collect::<Vec<_>>()
+        .join(" ");
     let home = TestHome::new("isolation");
     for path in [home.test_path(), home.path_with_test_programs()] {
         for folder in path.split(PATH_SEPARATOR) {
-            for cli in CLIS.split(' ') {
+            for cli in clis.split(' ') {
                 // Windows finds a program by its name with an extension of PATHEXT, too.
                 for program in [cli.to_string(), format!("{cli}.exe"), format!("{cli}.cmd")] {
                     assert!(
@@ -528,7 +544,7 @@ fn no_real_cli_can_start_in_a_test() {
         vec![
             "-c".to_string(),
             format!(
-                "for cli in {CLIS}; do command -v \"$cli\"; done > {name}-found.txt; env > \
+                "for cli in {clis}; do command -v \"$cli\"; done > {name}-found.txt; env > \
                  {name}-env.tmp; mv {name}-env.tmp {name}-env.txt; sleep 60"
             ),
         ]
@@ -540,7 +556,7 @@ fn no_real_cli_can_start_in_a_test() {
             "/s".to_string(),
             "/c".to_string(),
             format!(
-                "(for %c in ({CLIS}) do @where %c 2>nul) > {name}-found.txt & set > \
+                "(for %c in ({clis}) do @where %c 2>nul) > {name}-found.txt & set > \
                  {name}-env.tmp & move /y {name}-env.tmp {name}-env.txt >nul & ping -n 61 \
                  127.0.0.1 >nul"
             ),
@@ -677,7 +693,7 @@ fn facade_runs_from_its_build_s_folder_and_runs_name_the_launchers() {
         );
     }
     let args: Vec<String> = serde_json::from_slice(&std::fs::read(args_file).unwrap()).unwrap();
-    let run = facade_rules::run_folder(&home.path.join("framework/runs"), &agent.id)
+    let run = facade_kernel::session::run_folder(&home.path.join("framework/runs"), &agent.id)
         .expect("the fake CLI has one run directory");
     let config_file = run.join("mcp.json");
     assert!(
@@ -955,5 +971,225 @@ fn facade_started_from_a_copy_runs_on_once_that_copy_is_gone() {
         command_of(next).starts_with(&format!("{} daemon", daemon_image.display())),
         "the next daemon runs {}",
         command_of(next)
+    );
+}
+
+/// Every public page under the root, by its command path.
+const PAGES: &[&[&str]] = &[
+    &["start"],
+    &["list"],
+    &["attach"],
+    &["stop"],
+    &["resume"],
+    &["rename"],
+    &["screen"],
+    &["type"],
+    &["send"],
+    &["machine"],
+    &["machine", "add"],
+    &["machine", "connect"],
+    &["machine", "list"],
+    &["machine", "remove"],
+    &["machine", "rename"],
+    &["status"],
+    &["upgrade"],
+];
+
+/// Help is read at this width; one page is read narrower too.
+const WIDTH: &str = "100";
+
+const NARROW: &str = "60";
+
+fn golden(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("golden")
+        .join("help")
+        .join(format!("{name}.txt"))
+}
+
+/// `facade <args>` with plain styles at `columns`, without a terminal.
+fn help(home: &TestHome, args: &[&str], columns: &str) -> Output {
+    home.command(&test_binaries().facade)
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env("COLUMNS", columns)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("could not run facade")
+}
+
+/// What differs between the pages and their files, one entry per page; the files are written
+/// instead where `FACADE_REGENERATE` is set.
+#[derive(Default)]
+struct Pages {
+    differences: Vec<String>,
+}
+
+impl Pages {
+    /// A command that needs arguments, run without any: its page on stderr, nothing on stdout, exit 2.
+    fn check_bare(&mut self, home: &TestHome, path: &[&str], columns: &str) {
+        let asked = help(home, &[path, &["-h"]].concat(), columns);
+        let bare = help(home, path, columns);
+        let (out, err) = (stdout(&bare), stderr(&bare));
+        if bare.status.code() != Some(2) || !out.is_empty() || err != stdout(&asked) {
+            self.differences.push(format!(
+                "facade {path:?} exited {:?} with stdout {out:?}; stderr should be its page:\n{err}",
+                bare.status.code()
+            ));
+        }
+    }
+
+    /// Checks that each way of asking in `forms` prints the same page on stdout, nothing on stderr,
+    /// and exits 0, and that the page is golden file `name`.
+    fn check(&mut self, home: &TestHome, name: &str, forms: &[Vec<&str>], columns: &str) {
+        let mut page = None::<String>;
+        for form in forms {
+            let output = help(home, form, columns);
+            let (out, err) = (stdout(&output), stderr(&output));
+            if output.status.code() != Some(0) || !err.is_empty() {
+                self.differences.push(format!(
+                    "facade {form:?} exited {:?} with stderr {err:?}",
+                    output.status.code()
+                ));
+            }
+            if out.contains("facade.exe") {
+                self.differences
+                    .push(format!("facade {form:?} names facade.exe:\n{out}"));
+            }
+            match &page {
+                None => page = Some(out),
+                Some(first) if *first != out => self.differences.push(format!(
+                    "facade {form:?} differs from facade {:?}:\n{out}\n---\n{first}",
+                    forms[0]
+                )),
+                Some(_) => {}
+            }
+        }
+        let mut page = page.unwrap_or_default();
+        if name == "start" {
+            let machine = facade_base::address::default_machine_name(
+                &facade_base::system::hostname().unwrap_or_default(),
+            );
+            let default = format!("Machine to run on (default: {machine})");
+            assert!(page.contains(&default), "{page}");
+            page = page.replace(&default, "Machine to run on (default: {machine})");
+        }
+        let file = golden(name);
+        if std::env::var_os("FACADE_REGENERATE").is_some() {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, &page).unwrap();
+            return;
+        }
+        let kept = std::fs::read_to_string(&file).unwrap_or_default();
+        // Git may give the files CRLF line endings on Windows; the pages have LF.
+        if kept.replace("\r\n", "\n") != page {
+            self.differences.push(format!(
+                "{} differs from facade {:?}:\n{page}",
+                file.display(),
+                forms[0]
+            ));
+        }
+    }
+
+    fn assert_none(self) {
+        assert!(
+            self.differences.is_empty(),
+            "{}\n\nWhere the change is meant, regenerate the files: FACADE_REGENERATE=1 cargo test \
+             -p facade-scenarios --test commands",
+            self.differences.join("\n\n")
+        );
+    }
+}
+
+/// The three ways of asking for a page: `<cmd> -h`, `<cmd> --help` and `help <cmd>`.
+fn forms<'a>(path: &[&'a str]) -> Vec<Vec<&'a str>> {
+    let with = |option: &'a str| path.iter().copied().chain([option]).collect();
+    let asked = ["help"].into_iter().chain(path.iter().copied()).collect();
+    vec![with("-h"), with("--help"), asked]
+}
+
+/// `facade`, `facade -h`, `facade --help` and `facade help` print the root page, every command's
+/// three forms print its page, and `facade machine` shows its page on its own. Another command
+/// without a default action, run without arguments, is a usage error: its page on stderr, exit 2.
+/// Help starts no Facade Framework.
+#[test]
+fn shell_2_3_every_help_page_is_its_golden_file_whichever_way_it_is_asked_for() {
+    let home = TestHome::new("helppages");
+    let mut pages = Pages::default();
+    pages.check(
+        &home,
+        "root",
+        &[vec![], vec!["-h"], vec!["--help"], vec!["help"]],
+        WIDTH,
+    );
+    let defaults: &[&[&str]] = &[
+        &["list"],
+        &["resume"],
+        &["status"],
+        &["upgrade"],
+        &["machine", "list"],
+    ];
+    for path in PAGES {
+        let mut requests = forms(path);
+        if *path == ["machine"] {
+            requests.push(path.to_vec());
+        } else if !defaults.contains(path) {
+            pages.check_bare(&home, path, WIDTH);
+        }
+        pages.check(&home, &path.join("-"), &requests, WIDTH);
+    }
+    pages.check(&home, "start", &forms(&["start"]), NARROW);
+    pages.assert_none();
+    assert!(
+        !socket_exists(&home.daemon_socket()) && !home.path.join("framework").exists(),
+        "help reached Facade Framework"
+    );
+}
+
+/// Every golden file belongs to a page this test reads, so none is left behind when a page goes.
+#[test]
+fn every_golden_help_file_is_a_page() {
+    // The files are being written meanwhile.
+    if std::env::var_os("FACADE_REGENERATE").is_some() {
+        return;
+    }
+    let mut names: Vec<String> = PAGES.iter().map(|path| path.join("-")).collect();
+    names.push("root".to_string());
+    let folder = golden("root").parent().unwrap().to_path_buf();
+    let kept: Vec<String> = std::fs::read_dir(&folder)
+        .unwrap_or_else(|_| panic!("no folder {}", folder.display()))
+        .map(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .trim_end_matches(".txt")
+                .to_string()
+        })
+        .filter(|name| !names.contains(name))
+        .collect();
+    assert!(kept.is_empty(), "files of no page: {kept:?}");
+}
+
+/// The root page lists the commands in their groups, with the pointer to per-command help.
+#[test]
+fn shell_1_the_root_page_groups_the_commands() {
+    let home = TestHome::new("helproot");
+    let root = stdout(&help(&home, &[], WIDTH));
+    let headings: Vec<&str> = root
+        .lines()
+        .filter(|line| matches!(*line, "Agents" | "Interact" | "System" | "Options"))
+        .collect();
+    assert_eq!(
+        headings,
+        ["Agents", "Interact", "System", "Options"],
+        "{root}"
+    );
+    assert!(
+        root.starts_with("Run AI coding agents that can collaborate across your machines.")
+            && root.contains("\nUsage: facade [OPTIONS] [COMMAND]\n")
+            && root
+                .ends_with("\nRun 'facade <COMMAND> --help' for examples and options.\nLearn more at https://facadecode.com\n"),
+        "{root}"
     );
 }

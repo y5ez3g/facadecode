@@ -241,7 +241,7 @@ review finds such text in an unlisted file, the Release Manager adds the file he
 | `framework/crates/base/src/platform/ssh/windows.rs` | SSH key edit errors on Windows |
 | `framework/crates/daemon/src/delivery.rs` | Delivery notices |
 | `framework/crates/daemon/src/agent/state.rs` | State reasons |
-| `framework/crates/daemon/src/runs/preparation/environment.rs` | Launch notes in an agent's status |
+| `framework/crates/kernel/src/environment.rs` | Launch notes in an agent's status |
 | `framework/crates/daemon/src/agent/typist/` | Text typed into a CLI, including the message header |
 | `framework/crates/daemon/src/network/ssh.rs` | Connection and SSH errors |
 | `extension/l10n/` | Editor texts, and the command and setting texts of the manifest |

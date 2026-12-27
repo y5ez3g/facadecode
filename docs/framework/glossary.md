@@ -36,7 +36,7 @@ Other programs and protocols keep their own words: the standard library's `spawn
 | session preview | Text from the native session history that Shell shows for an unnamed session where it shows a session name | session ID (for this), conversation preview |
 | Guest | An agent created for a single `facade-mcp` connection with its own identity. It has a name and inbox for the life of that connection | MCP member, hook-based guest |
 | CLI | A coding program Facade Framework runs, such as Claude Code or Codex | tool, client (for this) |
-| rule | A CLI's built-in knowledge file, `framework/rules/<cli>.json` | — |
+| rule | A CLI's built-in knowledge file, `framework/crates/drivers/src/<cli>/<cli>.json` | — |
 | entry | An item of `clis` in the settings file, named by its CLI's name, as `ErrorData.entry` gives the entry that caused an error | setup |
 | not installed | A built-in CLI whose entry has no problem and names no program of its own, and whose program is not found where a start would run, `CliInfo.not_installed` | missing, absent |
 | launch command | The program, arguments and environment Facade Framework uses to start or resume a CLI | command line (for this) |
@@ -88,7 +88,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | draft | The text in the input box that was not entered yet | — |
 | hint | Text a CLI draws in its empty input box that is not a draft, dim or colored, such as a suggestion | placeholder (for this) |
 | drawn cursor | The cursor a CLI draws itself, as one inverse cell in its input box, while it hides the terminal's | caret |
-| probe | A space typed into the input box and taken back, to tell a hint from a draft where a reading cannot | — |
+| probe | The message's symbol, written to check whether the input box is empty when the typist cannot tell from the screen alone | — |
 | type | Write text or keys into a terminal, as `agent.type` does | — |
 | input sequence | The ordered text segments and key presses in one call to `agent.type`. The daemon queues the whole sequence once | — |
 | typist | The one writer of an agent's automatic input: messages, the first prompt, typed calls | — |
@@ -96,7 +96,7 @@ the identity of that run or matches the agent's own CLI session. Each other conn
 | confirm | The CLI showing it accepted a paste, as in `submission_unconfirmed` | settle (for this) |
 | said | The text last entered into the input box | — |
 | readiness | Everything between a run's start and its first prompt: answering the trust question, waiting for the tools | warmup, boot |
-| tool startup | The part of readiness that gets a CLI's MCP tools ready before its first turn, by its rule's `ready_tools` | probe (for this) |
+| tool startup | The part of readiness that gets a CLI's MCP tools ready before its first turn, by its rule's `reading.startup.tools` | probe (for this) |
 | answer | Respond to a CLI's own question on screen, such as its trust question | — |
 
 ## Screens and viewers
@@ -399,10 +399,10 @@ stay.
 | remove or `delete_`, not forget | `forget_integration_file` |
 | commands, not mailbox | an actor's `mailbox` |
 | resume, not restart | screen's `restart.rs`, `leave_for_restart`, `reset_for_restart` |
-| one meaning for settle | rules' `settle_time`, how long a draft must stay still |
+| one meaning for settle | the kernel's `settle_time`, how long a draft must stay still |
 | a name that reads alone | `programs::Held` (the programs a daemon holds open); the daemon's `Sender` (who said something), which shares its name with channel senders |
 | `_TIMEOUT`, not `_TIME`, `_WAIT` or `_WITHIN` | `QUIET_TIME`, `DRAIN_TIME`, `CLOSING_TIME`, `HANDOVER_TIME`, `COMMAND_TIME`, `DELIVERY_TIME`, `READY_WAIT`, `RESPONSE_WAIT`, `SAID_WAIT`, `CLOSING_ANSWERED_WITHIN` |
-| `MAX_`, not `_LIMIT` or `MOST_` | `READ_LIMIT`, `ADD_LIMIT`, `TURN_LIMIT`, `OUTBOX_LIMIT`, `SESSION_FILE_LIMIT`, `OPENCODE_ID_LIMIT`, `MAX_MESSAGES_LIMIT`, `MOST_SAID`, `MOST_PARTS`, `MOST_RETRY_DELAY` |
+| `MAX_`, not `_LIMIT` or `MOST_` | `READ_LIMIT`, `ADD_LIMIT`, `TURN_LIMIT`, `OUTBOX_LIMIT`, `SESSION_FILE_LIMIT`, `MAX_MESSAGES_LIMIT` |
 | `_DELAY` or a threshold, not `_AFTER` or `AFTER_` | `ENTER_DRAWN_AFTER`, `HEALTHY_AFTER`, `CHECKPOINT_AFTER_BYTES` |
 | `_INTERVAL`, not `_EVERY` | `FOLLOW_EVERY` |
 | process, not one system's name, for code on every system | `unix_process` |

@@ -435,11 +435,11 @@ fn an_ended_cli_s_hangup_ignoring_descendant_runs_on_through_its_release_and_rem
 #[test]
 fn start_65_a_start_outside_the_desktop_warns() {
     let home = TestHome::new("outside-desktop");
-    let clis: serde_json::Map<_, _> = facade_rules::rules()
-        .expect("the built-in CLI rules")
+    let clis: serde_json::Map<_, _> = facade_drivers::catalog()
+        .clis()
         .iter()
-        .filter(|rule| rule.cli != "fake")
-        .map(|rule| (rule.cli.clone(), json!({ "enabled": false })))
+        .filter(|cli| cli.name() != "fake")
+        .map(|cli| (cli.name().to_owned(), json!({ "enabled": false })))
         .collect();
     std::fs::write(
         home.path.join("facade.json"),

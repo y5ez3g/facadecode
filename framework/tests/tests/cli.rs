@@ -27,14 +27,6 @@ fn reached(home: &TestHome) -> bool {
     socket_exists(&home.daemon_socket()) || home.path.join("framework").exists()
 }
 
-/// The copyable address Facade Framework gives the agent with this ID, such as `a1@host`.
-fn address(home: &TestHome, id: &str) -> String {
-    home.agent_record(id).expect("the agent is recorded")["address"]
-        .as_str()
-        .expect("an address")
-        .to_string()
-}
-
 /// LIFE-10, DAPI-13, SHELL-13: Stop accepts and hides each resolved run before its exit.
 #[test]
 #[cfg_attr(not(debug_assertions), ignore = "uses the debug keeper gate")]
@@ -725,7 +717,8 @@ fn start_workdir_uses_the_invoking_shell_for_local_paths() {
             facade_scenarios::serde_json::from_slice(&std::fs::read(&launch_args).unwrap())
                 .unwrap();
         let mcp = argv.iter().position(|arg| arg == "--mcp-config").unwrap();
-        let run = facade_rules::run_folder(&home.path.join("framework/runs"), &id).unwrap();
+        let run =
+            facade_kernel::session::run_folder(&home.path.join("framework/runs"), &id).unwrap();
         assert_eq!(
             real_path(Path::new(&argv[mcp + 1])).unwrap(),
             real_path(&run.join("mcp.json")).unwrap()

@@ -9,10 +9,12 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
+use facade_kernel::reading::Frame;
 use facade_screen::{InputEvent, ParsedOutput, Screen, TerminalColors};
 use tokio::task::JoinHandle;
 
 use super::SCROLLBACK_ROWS;
+use super::frames::Frames;
 use crate::blocking_in_place;
 use admission::{Admission, Writers, Writing};
 pub(crate) use codec::Checkpoint;
@@ -359,8 +361,8 @@ impl ScreenLog {
 /// Whether the screen of an agent whose CLI `rule` names counts columns as that CLI does on this
 /// system (TERM-45).
 pub(crate) fn narrows_selector(rule: Option<&str>) -> bool {
-    rule.and_then(|name| facade_rules::find(name).ok().flatten())
-        .is_some_and(facade_rules::narrows_selector)
+    facade_base::system::SYSTEM == facade_base::system::System::Windows
+        && crate::catalog::cli(rule).is_some_and(facade_kernel::reading::narrow_selector)
 }
 
 /// An agent's screen and log; changes reach disk before they reach the terminal engine.
@@ -370,6 +372,7 @@ pub(crate) struct LoggedScreen {
     held: bool,
     log_closed: bool,
     screen: Option<Box<Screen>>,
+    frames: Frames,
     title: Option<String>,
     colors: TerminalColors,
     narrow_selector: bool,
@@ -407,6 +410,7 @@ impl LoggedScreen {
             held: true,
             log_closed: false,
             screen: Some(Box::new(screen)),
+            frames: Frames::default(),
             title,
             colors: TerminalColors::default(),
             narrow_selector: false,
@@ -423,6 +427,7 @@ impl LoggedScreen {
             held: false,
             log_closed: true,
             screen: None,
+            frames: Frames::default(),
             title: None,
             colors: TerminalColors::default(),
             narrow_selector: false,
@@ -473,6 +478,16 @@ impl LoggedScreen {
         self.screen.as_deref().unwrap_or_else(|| &*BLANK)
     }
 
+    /// The frame the screen shows, which its readers share until the screen changes.
+    pub(crate) fn frame(&self) -> Arc<Frame> {
+        self.frames.of(self.screen())
+    }
+
+    /// Lets go of the frame unless a reader keeps it.
+    pub(crate) fn rest_frame(&mut self) {
+        self.frames.rest();
+    }
+
     fn mutable_screen(&mut self) -> &mut Screen {
         let (colors, narrow) = (self.colors, self.narrow_selector);
         self.screen.get_or_insert_with(|| {
@@ -481,14 +496,6 @@ impl LoggedScreen {
             screen.set_narrow_selector(narrow);
             Box::new(screen)
         })
-    }
-
-    pub(crate) fn observe_paint(&mut self, enabled: bool) {
-        if enabled {
-            self.mutable_screen().observe_paint(true);
-        } else if let Some(screen) = &mut self.screen {
-            screen.observe_paint(false);
-        }
     }
 
     pub(crate) fn title(&self) -> Option<&str> {
@@ -506,14 +513,20 @@ impl LoggedScreen {
         parsed
     }
 
-    /// Like [Self::feed], with a reader for the input events encountered while parsing.
+    /// Like [Self::feed], with a reader for the input events encountered while parsing. It takes
+    /// the frame of an event from the frames it is given, and the last one stays for those who
+    /// read the screen next.
     pub(crate) fn feed_observing(
         &mut self,
         bytes: &[u8],
-        observe: &mut dyn FnMut(InputEvent<'_>),
+        observe: &mut dyn FnMut(InputEvent<'_>, &Frames),
     ) -> ParsedOutput {
         self.append_output(bytes);
-        let parsed = self.mutable_screen().feed_observing(bytes, Some(observe));
+        let frames = std::mem::take(&mut self.frames);
+        let parsed = self
+            .mutable_screen()
+            .feed_observing(bytes, Some(&mut |event| observe(event, &frames)));
+        self.frames = frames;
         self.record_title(&parsed);
         parsed
     }
@@ -711,6 +724,7 @@ impl LoggedScreen {
     pub(crate) async fn let_go(&mut self) {
         self.admission = None;
         self.screen = None;
+        self.frames.forget();
         self.held = false;
         if let Some(journal) = self.log.take() {
             journal.finish().await;
@@ -767,6 +781,7 @@ impl LoggedScreen {
     fn keep_screen(&mut self, mut screen: Screen) {
         screen.set_colors(self.colors);
         self.screen = Some(Box::new(screen));
+        self.frames.forget();
         self.held = true;
     }
     /// Waits for any writer and closes the log, without taking a lock.

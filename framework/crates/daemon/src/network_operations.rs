@@ -959,7 +959,7 @@ mod tests {
     use crate::resume::ResumeFilter;
     use crate::runs::Runs;
     use crate::store::Store;
-    use crate::test_folder::TestFolder;
+    use facade_base::test_support::TestFolder;
 
     const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 

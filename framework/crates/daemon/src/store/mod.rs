@@ -28,7 +28,7 @@ use facade_base::model::message::MessageRef;
 use facade_base::process::{EndReason, ProcessExit, ProcessIdentity};
 use facade_base::{files, settings, unix_process};
 use facade_base::{model::machine::WindowRef, model::message::Message};
-use facade_rules::entries::{self, LaunchOptions};
+use facade_kernel::entries::{self, LaunchOptions};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags, Row, params};
 
@@ -45,8 +45,8 @@ mod windows;
 pub(crate) use guests::{GuestRecord, GuestTable};
 pub(crate) use machines::MachineObservation;
 pub(crate) use messages::{
-    CommandRequest, DraftDigest, Gone, InboxPage, Kept, KeptMessage, KeptPaste, MessageTable,
-    PasteHeader, RequestId, SendRoute, SendRouteBinding, Settlement,
+    CommandRequest, Gone, InboxPage, Kept, KeptMessage, MessageTable, RequestId, SendRoute,
+    SendRouteBinding, Settlement,
 };
 pub(crate) use native_relays::{NativeRelayBinding, NativeRelayTable};
 #[cfg(test)]
@@ -173,7 +173,7 @@ impl CreationSource {
 
 pub(crate) struct InitialLaunch<'a> {
     pub(crate) source: CreationSource,
-    pub(crate) options: &'a facade_rules::entries::LaunchOptions,
+    pub(crate) options: &'a LaunchOptions,
     pub(crate) relay: &'a RelayRunRecord,
     pub(crate) command: Option<&'a str>,
 }
@@ -182,7 +182,7 @@ pub(crate) struct InitialLaunch<'a> {
 pub(crate) struct LaunchDetails {
     pub(crate) started_at: Option<String>,
     pub(crate) source: Option<CreationSource>,
-    pub(crate) options: Option<facade_rules::entries::LaunchOptions>,
+    pub(crate) options: Option<LaunchOptions>,
     /// The native session name Facade last read for the agent's session (DAPI-17, DAPI-22).
     pub(crate) session_name: Option<String>,
 }
@@ -1265,7 +1265,7 @@ fn snapshot_launch_options(
     let mut set_options = connection.prepare(
         "UPDATE agents SET launch_options = ?2 WHERE cli = ?1 AND launch_options IS NULL",
     )?;
-    for entry in entries::read(&read_settings()) {
+    for entry in entries::read(crate::catalog::catalog(), &read_settings()) {
         if entry.model.is_some() || entry.effort.is_some() {
             let options = LaunchOptions {
                 args: Vec::new(),
@@ -1354,7 +1354,8 @@ fn read_record(connection: &Connection, row: &Row) -> rusqlite::Result<AgentReco
         creator_stop,
         rule: optional(row, "rule"),
         session: optional::<String>(row, "session").filter(|session| {
-            facade_rules::parse_session_id(session).is_some_and(|id| id == *session)
+            facade_kernel::session::registered_id(crate::catalog::catalog(), session)
+                .is_some_and(|id| id == *session)
         }),
         windows: membership::read(connection, &agent_id)?,
         location_source_window: source.map(|(machine_id, window_id)| WindowRef {
@@ -1460,8 +1461,8 @@ impl Store {
 pub(crate) mod tests {
     use super::*;
 
-    fn framework(test: &str) -> crate::test_folder::TestFolder {
-        crate::test_folder::TestFolder::new(&format!("store-{test}"))
+    fn framework(test: &str) -> facade_base::test_support::TestFolder {
+        facade_base::test_support::TestFolder::new(&format!("store-{test}"))
     }
 
     pub(crate) fn record(id: &str) -> AgentRecord {

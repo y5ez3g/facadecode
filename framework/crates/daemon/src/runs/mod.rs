@@ -6,7 +6,7 @@
 //! - the keeper link talks to the keeper, which parents the CLIs; it keeps every run's terminal
 //!   and its first exit until the daemon has saved that exit;
 //! - the preparation composes a run's command line and environment, writes its run folder and
-//!   Facade Framework's plugin, and follows the session the CLI reports.
+//!   project entry, and follows the session the CLI reports.
 //!
 //! The daemon hears of exits and sessions through [`RunEvent`]; an agent's actor hears of its
 //! run's exit through the [`ExitSink`] given at launch.
@@ -34,7 +34,9 @@ use facade_base::process::{ProcessExit, ProcessIdentity};
 use facade_base::programs::Held;
 use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
-use facade_rules::{LaunchPolicy, Rule};
+use facade_kernel::catalog::Cli;
+use facade_kernel::launch::LaunchOrigin;
+use facade_kernel::project::{ProjectEntry, Withdrawal};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -96,8 +98,8 @@ pub(crate) enum RunEvent {
 /// it.
 pub(crate) struct RunRequest<'a> {
     pub(crate) id: &'a str,
-    /// The CLI's rule; without one the command runs as it is.
-    pub(crate) rule: Option<&'static Rule>,
+    /// The built-in CLI; without one the command runs as it is.
+    pub(crate) built_in: Option<&'static Cli>,
     /// The entry's words after the program.
     pub(crate) words: &'a [String],
     /// The entry's own program, run in place of its rule's.
@@ -109,7 +111,12 @@ pub(crate) struct RunRequest<'a> {
     /// The variables its CLI entry's `env` sets or removes in `inherited` (SET-10).
     pub(crate) entry_variables: Vec<String>,
     pub(crate) cwd: &'a str,
-    pub(crate) policy: LaunchPolicy<'a>,
+    /// Who requested the run.
+    pub(crate) origin: LaunchOrigin,
+    /// Whether it starts without a person present.
+    pub(crate) unattended: bool,
+    /// Whether YOLO is on for it.
+    pub(crate) yolo: bool,
     /// The session the command line continues: a resume's, or a start's that continues one. None
     /// for a start of a new session.
     pub(crate) session: Option<&'a str>,
@@ -134,8 +141,10 @@ pub(crate) struct PreparedRun {
     /// The run's folder and what goes in it.
     pub(crate) files: RunFiles,
     /// The `facade` server the runs in the run's folder share in a project MCP file.
-    pub(crate) project_entry: Option<facade_rules::ProjectEntry>,
-    pub(crate) session_entry: Option<facade_rules::ProjectEntry>,
+    pub(crate) project_entry: Option<ProjectEntry>,
+    /// What the run loses where that entry cannot be added.
+    pub(crate) withdrawal: Withdrawal,
+    pub(crate) session_entry: Option<ProjectEntry>,
     /// The request's kind: whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
@@ -275,19 +284,13 @@ impl Runs {
             let cwd = Path::new(&prepared.launch.folder);
             if !crate::blocking_in_place(|| self.preparation.hold_entry(id, cwd, entry)) {
                 prepared.tools = ToolsGiven::NotGiven;
-                // SEC-42: an entry we refused must not receive a run credential.
-                prepared.env.remove("FACADE_RUN_TOKEN");
                 prepared.credential_digest = None;
-                if entry.format() == facade_rules::EntryFormat::Whole {
-                    // START-36: the file may have changed after composition. Without the entry,
-                    // Kiro should start without selecting a profile or reporting its session.
-                    let args = &mut prepared.launch.args;
-                    if let Some(at) = args
-                        .windows(2)
-                        .position(|pair| pair == ["--agent", "facade"])
-                    {
-                        args.drain(at..at + 2);
-                    }
+                // SEC-42: an entry we refused must not receive a run credential.
+                // START-36: the file may have changed after composition. Without the entry, a CLI
+                // that takes its profile from it starts without selecting the profile or reporting
+                // its session.
+                let (args, env) = (&mut prepared.launch.args, &mut prepared.env);
+                if prepared.withdrawal.apply(args, env) {
                     prepared.captures = false;
                     prepared.launch_command =
                         preparation::shown_command(&prepared.launch, &prepared.env, None);
@@ -324,7 +327,7 @@ impl Runs {
             )
             .await;
         if launched.is_err() {
-            self.preparation.plugin_released(id);
+            self.preparation.release_project_files(id);
         } else {
             facade_base::perf_mark!("c4.keeper.started", id, number);
         }
@@ -390,7 +393,7 @@ impl Runs {
             },
             RecordedExit::Kept(recorded) => recorded,
             RecordedExit::Dropped => {
-                self.preparation.plugin_released(id);
+                self.preparation.release_project_files(id);
                 ExitRecorded {
                     known: true,
                     committed: false,
@@ -432,20 +435,20 @@ impl Runs {
         }
         let released = self.link.ended_run_released(id, deadline).await;
         if released {
-            self.preparation.plugin_released(id);
+            self.preparation.release_project_files(id);
         }
         released
     }
 
-    /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of Facade Framework's
-    /// plugin where it was the last run to use it. Reports whether it released a run.
+    /// Lets go of agent `id`'s run once its exit is saved and its output drained, and of the
+    /// files in its project where it was the last run to use them. Reports whether it released a run.
     pub(crate) fn release(&self, id: &str) -> bool {
         // Retire the exited run's workspace profile before the keeper path releases a resume.
         crate::blocking_in_place(|| self.preparation.retire_run_files(id));
         if !self.link.release(id) {
             return false;
         }
-        self.preparation.plugin_released(id);
+        self.preparation.release_project_files(id);
         true
     }
 
@@ -459,7 +462,7 @@ impl Runs {
     pub(crate) fn remove(&self, id: &str) {
         self.exit_tasks.lock().unwrap().remove(id);
         if self.link.remove(id) {
-            self.preparation.plugin_released(id);
+            self.preparation.release_project_files(id);
         }
     }
 
@@ -563,7 +566,8 @@ impl Runs {
         self.link
             .register_recovered(held, master, exit, number, exits, stopped_by)?;
         if running {
-            self.preparation.recover_plugin(&held.agent_id, rule, cwd);
+            self.preparation
+                .recover_project_files(&held.agent_id, rule, cwd);
         }
         Ok(())
     }
@@ -593,10 +597,10 @@ impl Runs {
         self.preparation.delete_folders_without_records(kept);
     }
 
-    /// After recovery: lets go of Facade Framework's plugin, and puts back the project entry file,
-    /// in each folder no run uses any more.
-    pub(crate) fn let_go_of_unused_plugins(&self) {
-        self.preparation.let_go_of_unused_plugins();
+    /// After recovery: retires what an earlier version placed, and puts back the project entry
+    /// file, in each folder no run uses any more.
+    pub(crate) fn release_unused_project_files(&self) {
+        self.preparation.release_unused_project_files();
     }
 
     pub(crate) fn project_restore_warnings(&self) -> Vec<String> {
@@ -612,8 +616,8 @@ fn credential_digest(credential: &str) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn runs(test: &str) -> (Runs, crate::test_folder::TestFolder) {
-        let home = crate::test_folder::TestFolder::new(test);
+    fn runs(test: &str) -> (Runs, facade_base::test_support::TestFolder) {
+        let home = facade_base::test_support::TestFolder::new(test);
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();

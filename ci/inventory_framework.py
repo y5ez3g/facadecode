@@ -11,7 +11,7 @@ WIRE = BASE / "protocol/api_v1"
 SHELL = Path("framework/crates/facade/src")
 RELAY = Path("framework/crates/relay")
 MCP = Path("framework/crates/daemon/src/mcp")
-RULES = Path("framework/crates/rules/src/command_line")
+KERNEL = Path("framework/crates/kernel/src")
 SEGMENT = r"[A-Za-z0-9._-]+"
 RUST_STRING = r'"(?:[^"\\]|\\[\s\S])*"'
 
@@ -332,14 +332,14 @@ def configuration(root, add):
     for key in keys:
         add("configuration", "setting", key.removeprefix("$"), source)
 
-    entries = RULES / "entries.rs"
+    entries = KERNEL / "entries.rs"
     text = (root / entries).read_text(encoding="utf-8")
     count, fields = match_one(text, r"^const FIELDS: \[&str; (\d+)\] = \[\n([\s\S]*?)^\];", entries)
     field = rf'"({SEGMENT})",'
     names = distinct(re.findall(field, fields), entries, "CLI entry field")
     require(len(names) == int(count) and not re.sub(field, "", fields).strip(),
             entries, "unrecognized FIELDS entry")
-    fill = match_one(text, r"^    fn fill\(\n([\s\S]*?)^    \}", entries)
+    fill = match_one(text, r"^    fn fill\(([\s\S]*?)^    \}", entries)
     compatibility = set(re.findall(r'field\.key != "([^"]+)"', fill))
     uses = set(re.findall(r'\bget\("([^"]+)"\)', fill))
     reconcile(names | compatibility, uses, entries, "accepted fields and reader lookups")

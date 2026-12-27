@@ -191,7 +191,7 @@ guide says.
 | <a id="delivery"></a>`Delivery` | | object | | What became of a message. |
 | | `status` | `DeliveryStatus` | yes | `pending` while the message is being delivered, then `success` or `failure`. |
 | | `reason` | `DeliveryFailure` | no | Why it was not delivered. Omitted unless it failed. |
-| | `seen` | `DeliverySeen` | no | What Facade Framework saw of the recipient's input: why it could not recognize the input, or what the input showed after Enter. Omitted when there is nothing to add. |
+| | `seen` | `DeliverySeen` | no | What Facade Framework saw of the recipient's input: why it could not recognize the input, or what the input showed after Enter. The current daemon omits it; a delivery an earlier daemon settled keeps its value (MSG-54). |
 | | `text_written` | `TextWritten` | yes | How much of the message reached the recipient's terminal. |
 | | `enter_written` | `boolean` | no | Whether the message's submission key (Enter or Tab) reached the recipient's terminal. Omitted when the write outcome is unknown, for example when the key was still queued at the deadline or a restart interrupted delivery. |
 | | `deadline` | `string` | no | When a pending delivery fails if the message is not delivered by then. Omitted once it is settled. |
@@ -238,9 +238,9 @@ guide says.
 | <a id="howended"></a>`HowEnded` | | `'normal' \| 'stopped' \| 'crashed'` | | How an agent's process ended. |
 | <a id="inputinfo"></a>`InputInfo` | | object | | An agent's message input as its screen shows it now. |
 | | `state` | `InputState` | yes |  |
-| | `evidence` | `string` | yes | What on the screen the state rests on, such as `the input frame at row 22 is empty`. Never the draft's text. |
-| | `mechanism` | `InputMechanism` | no | The layout the agent's CLI rule reads. Omitted without a rule. |
-| | `hidden` | `HiddenRows` | no | Draft rows scrolled out of the input. Omitted unless the CLI marks such rows. |
+| | `evidence` | `string` | yes | What the input reading rests on. Never the draft's text. |
+| | `mechanism` | `InputMechanism` | no | The input layout, supplied only by older daemons. |
+| | `hidden` | `HiddenRows` | no | Scrolled draft rows, supplied only by older daemons. |
 | <a id="inputmechanism"></a>`InputMechanism` | | `'frame' \| 'prompt' \| 'editor' \| 'box' \| 'prompt_row'` | | The layout a CLI's rule reads its input from. |
 | <a id="inputstate"></a>`InputState` | | `'usable' \| 'draft' \| 'interaction' \| 'unknown'` | | How an agent's message input reads on its screen. A reading never means input may be typed. |
 | <a id="inputstep"></a>`InputStep` | | `{ readonly kind: 'text'; readonly text: string } \| { readonly kind: 'key'; readonly key: string }` | |  |
@@ -477,7 +477,7 @@ guide says.
 | | `target` | `AgentTarget` | yes |  |
 | | `lines` | `number` | no |  |
 | <a id="screenbuffer"></a>`ScreenBuffer` | | `'normal' \| 'alternate'` | | The screen buffer a CLI shows. |
-| <a id="screenchange"></a>`ScreenChange` | | `{ readonly kind: 'output'; readonly data: string } \| { readonly kind: 'redraw'; readonly size: Size; readonly data: string } \| { readonly kind: 'activity'; readonly working: boolean } \| { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number; readonly resume_hint?: string } \| { readonly kind: 'removed' }` | |  |
+| <a id="screenchange"></a>`ScreenChange` | | `{ readonly kind: 'output'; readonly data: string } \| { readonly kind: 'redraw'; readonly size: Size; readonly data: string } \| { readonly kind: 'activity'; readonly working: boolean } \| { readonly kind: 'exit'; readonly exit: ProcessExit; readonly exit_status?: number } \| { readonly kind: 'removed' }` | |  |
 | <a id="screensnapshot"></a>`ScreenSnapshot` | | object | |  |
 | | `reference` | `AgentRef` | yes |  |
 | | `address` | `string` | yes |  |
@@ -486,7 +486,6 @@ guide says.
 | | `name` | `string` | no |  |
 | | `exit` | `ProcessExit` | no |  |
 | | `exit_status` | `number` | no |  |
-| | `resume_hint` | `string` | no |  |
 | | `process` | `ProcessState` | no |  |
 | | `working` | `boolean` | no |  |
 | | `narrow_selector` | `boolean` | no | TERM-45: the daemon's screen keeps an emoji with U+FE0F one column wide and a flag's two letters in one cell. A client that draws from `redraw` and the output after it with a screen of its own counts the same way. |

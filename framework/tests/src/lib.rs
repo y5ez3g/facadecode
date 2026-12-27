@@ -8,13 +8,17 @@ use std::time::{Duration, Instant};
 
 pub use serde_json;
 
+pub mod attach;
 mod binaries;
+pub mod builds;
 mod connections;
 mod home;
 mod machines;
 mod mcp;
+pub mod messages;
 pub mod perf;
 mod providers;
+pub mod resume;
 mod system;
 mod terminal;
 

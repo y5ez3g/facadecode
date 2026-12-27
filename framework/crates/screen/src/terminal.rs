@@ -70,6 +70,7 @@ pub(crate) struct Terminal {
     pub(crate) title: Option<String>,
     parser: Processor<StdSyncHandler>,
     outbox: Outbox,
+    revision: u64,
 }
 
 impl Terminal {
@@ -95,10 +96,24 @@ impl Terminal {
             title: None,
             parser: Processor::new(),
             outbox,
+            revision: 0,
         }
     }
 
+    /// Changes with every call that can change what the terminal shows.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The caller changes the terminal's grid itself.
+    pub(crate) fn redrawn(&mut self) {
+        self.revision += 1;
+    }
+
     pub(crate) fn parse(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            self.redrawn();
+        }
         self.parser.advance(&mut self.term, bytes);
     }
 
@@ -130,6 +145,7 @@ impl Terminal {
 
     /// Applies the output an open synchronized update holds back, and closes the update.
     pub(crate) fn end_update(&mut self) {
+        self.redrawn();
         self.parser.stop_sync(&mut self.term);
     }
 
@@ -140,6 +156,7 @@ impl Terminal {
     /// Opens a synchronized update again behind a frame it was made to show before its end: what
     /// follows belongs to that frame.
     pub(crate) fn reopen_update(&mut self) {
+        self.redrawn();
         self.parser.resume_sync(&mut self.term);
     }
 

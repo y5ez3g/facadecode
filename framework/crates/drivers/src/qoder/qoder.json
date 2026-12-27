@@ -1,0 +1,171 @@
+{
+	"catalog": {
+		"cli": "qoder",
+		"display_name": "Qoder",
+		"order": 100
+	},
+	"program": {
+		"name": "qoder"
+	},
+	"launch": {
+		"arguments": {
+			"reserved": [
+				"--permission-mode",
+				"--yolo",
+				"--dangerously-skip-permissions",
+				"--allow-dangerously-skip-permissions",
+				"--continue",
+				"-c",
+				"--resume",
+				"-r",
+				"--resume-session-at",
+				"--resume-drops-turn",
+				"--session-id",
+				"--fork-session",
+				"--no-session-persistence",
+				"--list-sessions",
+				"--delete-session",
+				"--cwd",
+				"-w",
+				"--workspace",
+				"--worktree",
+				"--remote",
+				"--remote-session",
+				"--print",
+				"-p",
+				"--prompt",
+				"--prompt-interactive",
+				"-i",
+				"--model",
+				"-m",
+				"--reasoning-effort",
+				"--mcp-config",
+				"--strict-mcp-config",
+				"--version",
+				"-v",
+				"--help",
+				"-h"
+			],
+			"flags": ["--continue", "-c", "--fork-session"],
+			"variadic": ["--tools"],
+			"clusters": ["-i", "-m", "-n", "-o", "-p", "-r", "-w"],
+			"required": [
+				"--add-dir",
+				"--agent",
+				"--agents",
+				"--allowed-mcp-server-names",
+				"--allowed-tools",
+				"--append-system-prompt",
+				"--attachment",
+				"--config-dir",
+				"--context-window",
+				"--cwd",
+				"--delete-session",
+				"--disallowed-tools",
+				"--input-format",
+				"--max-output-tokens",
+				"--max-turns",
+				"--mcp-config",
+				"--model",
+				"--name",
+				"--output-format",
+				"--output-style",
+				"--permission-mode",
+				"--prompt-interactive",
+				"--reasoning-effort",
+				"--resume-drops-turn",
+				"--resume-session-at",
+				"--session-id",
+				"--setting-sources",
+				"--settings",
+				"--system-prompt",
+				"--tools",
+				"--workspace",
+				"-i",
+				"-m",
+				"-n",
+				"-o",
+				"-w"
+			]
+		},
+		"choices": {
+			"model": ["--model", "${value}"],
+			"effort": ["--reasoning-effort", "${value}"],
+			"spelling": { "model": ["--model", "-m"], "effort": ["--reasoning-effort"] }
+		},
+		"yolo": {
+			"work": { "args": ["--permission-mode", "bypass_permissions"] },
+			"startup": { "settings": { "permissions": { "trustDirectories": ["${folder}"] } } }
+		},
+		"env": {
+			"variables": [
+				{ "name": "QODER_SESSION_ID", "roles": ["session"] }
+			]
+		},
+		"notes": {
+			"values": { "--permission-mode": ["bypass_permissions"] },
+			"permission": "tools",
+			"unattended": "Disabled automatic CLI updates for this run.",
+			"trust_settings": [
+				"Configured the CLI to trust the starting folder for this run because YOLO is on."
+			]
+		}
+	},
+	"project": {},
+	"mcp": { "native_relay_chain": [], "reconnect_command": "/mcp reload" },
+	"session": {
+		"capture": "session_start",
+		"resume": ["--resume", "${session_id}"],
+		"options": [
+			"--resume",
+			"-r",
+			"--continue",
+			"-c",
+			"--fork-session",
+			"--session-id",
+			"--resume-session-at",
+			"--resume-drops-turn",
+			"--remote-session"
+		],
+		"prompt": { "words": "all" },
+		"report": { "hook_settings": true }
+	},
+	"typing": {
+		"enter_ms": 80
+	},
+	"reading": {
+		"composer": {
+			"starting": "^ [⠁-⣿] Resuming session\\.\\.\\.(?: +\\? for shortcuts)?$",
+			"working": [
+				"^ *(?:[⠁-⣿] )?(?:Generating|Thinking|正在生成|正在思考)\\.\\.\\.(?: .*)?$",
+				"^ *.*\\(esc to cancel, [^)]+\\)$",
+				"^ *.*（按 esc 取消，[^）]+）$"
+			],
+			"authentication": [
+				"^ *How would you like to authenticate for this project\\?$",
+				"^ *(?:[⠁-⣿] )?(?:Waiting for authentication\\.\\.\\.|正在等待身份验证……)$",
+				"^ *Sign in to get started, or exit the application\\.$",
+				"^ *登录以开始使用，或退出应用。$"
+			],
+			"permission": [
+				"^ *Do you trust the files in this folder\\?$",
+				"^ *Do you want to proceed\\?$",
+				"^ *(?:⠏ )?Waiting for user confirmation\\.\\.\\.$"
+			]
+		},
+		"dialogs": {
+			"menus": [
+				{
+					"selected": "^ +(?:❯ )?1\\. Allow once$",
+					"next": "^ +(?:❯ )?2\\. \\S",
+					"wait_kind": "permission"
+				}
+			],
+			"controls": [
+				"^tab switch · (?:enter select · (?:[a-z] [a-z ]+ · )+)?r refresh · esc(?: back)?$",
+				"^↑/?↓ navigate · enter select(?: · esc back)?$",
+				"^─{3,} ![^─]* ─{3,}$"
+			]
+		}
+	}
+}

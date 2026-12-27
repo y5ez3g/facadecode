@@ -3,8 +3,10 @@
 //! and the rest indented, and is logged so tests can check what arrived.
 //!
 //! Environment: `FAKECLI_LOG` sets the JSON-lines log path; `FAKECLI_SYNC=0` disables synchronized
-//! drawing; `FAKECLI_DRAW_INTERVAL_MS` sets the minimum time between redraws; `FAKECLI_NAME` sets the
-//! header name; `FAKECLI_FDS` names a file to which it writes, at
+//! drawing; `FAKECLI_DRAW_INTERVAL_MS` sets the minimum time between redraws;
+//! `FAKECLI_DRAW_IN_TWO_MS=<ms>` makes the CLI wait `<ms>` milliseconds between writing the lines
+//! above the input box and writing the box itself, so a read can end between the two writes;
+//! `FAKECLI_NAME` sets the header name; `FAKECLI_FDS` names a file to which it writes, at
 //! start, the descriptors above 2 it was given; `FAKECLI_ARGS` names a file to which it writes, at
 //! start, its arguments as a JSON list; `FAKECLI_ENV` names a JSON output file for the variables
 //! listed in `FAKECLI_ENV_KEYS` (comma-separated); `FAKECLI_IGNORE_INPUT=1` makes it read no input, so
@@ -22,9 +24,11 @@
 //! `FAKECLI_COMPOSER_GATE=<file>` lets keys through while keeping the composer hidden until the test
 //! creates the file. `FAKECLI_GROK_TRUST=1` shows Grok Build's folder trust question before its
 //! input, which `y` or Enter answers. Grok Build's look shows `Starting session…` over its box for
-//! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, and keeps what is
-//! typed then as a draft on Enter: Grok Build queues it, and a delivery the readers let through too
-//! early stays in sight.
+//! `FAKECLI_GROK_START_MS` (500 by default) after its start and after that answer, or until the
+//! test creates the file named by `FAKECLI_GROK_START_GATE`, whichever comes first. As in Grok
+//! Build 1.0.45, Enter then clears the draft and queues it for the session. The independent
+//! `FAKECLI_IGNORE_FIRST_ENTER` switch simulates a dropped key. `FAKECLI_REDRAW=1` redraws the
+//! current frame on every input poll, including the startup timer where one is visible.
 //! For the stress test, `--flood` writes a line every 10 milliseconds until the agent stops, and
 //! `FAKECLI_PRINT_MS=<ms>` adds a line above the input that often while it takes input. A
 //! message with a line `perf-ask <n>` is answered with `perf-reply <n>` through its MCP server, to
@@ -57,7 +61,9 @@
 //! status line does; both run each command as Muse Code 1.4.14 and Antigravity 1.5.10 do, as one
 //! argument of `cmd.exe /C` quoted the standard way (`stand_in_shell`).
 //!
-//! Status: `FAKECLI_STATUS=1` makes it report what it is doing over OSC 7501, as a CLI does. It
+//! Status: by default it reports idle once over OSC 7501, with its first frame, as a CLI that
+//! reports its state does once it is ready. `FAKECLI_STATUS=0` keeps it silent, as a CLI that
+//! reports nothing. `FAKECLI_STATUS=1` makes it report what it is doing, as a CLI does. It
 //! first asks whether its terminal takes reports and shows `status reports taken` once answered,
 //! then reports idle once it is ready, after `FAKECLI_STATUS_DELAY_MS`. Each message it takes is a
 //! turn of `FAKECLI_TURN_MS` (400 by default), working, then idle. `FAKECLI_PROGRESS=1` also emits
@@ -142,7 +148,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context;
 use facade_scenarios::{
-    Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
+    AGY_PLUGIN, Native, Reporter, mcp_command, option_value, save_grok_session, save_kiro_session,
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -513,9 +519,14 @@ struct FakeCli {
     pastes: usize,
     log: Option<std::fs::File>,
     sync: bool,
+    draw_in_two: Option<Duration>,
+    /// How long the last frame was visible without its input box.
+    half_drawn: Duration,
     name: String,
     hook: Option<SessionHook>,
     status: Option<Status>,
+    /// Whether its first frame reports idle: with no `FAKECLI_STATUS` given.
+    report_ready: bool,
     /// The code a `/fake exit` asked to end with.
     exit: Option<i32>,
     /// The MCP server it runs, until `/fake mcp stop`.
@@ -549,6 +560,9 @@ struct FakeCli {
     grok_trust: bool,
     /// Grok Build starts its session until then.
     grok_starting: Option<Instant>,
+    /// A test opens the session by creating this file.
+    grok_gate: Option<PathBuf>,
+    grok_queue: Vec<String>,
     /// How long Grok Build starts its session.
     grok_start: Duration,
     /// When the panel starts the plugin's server: `FAKECLI_PANEL_DELAY_MS` after it opened.
@@ -834,6 +848,14 @@ impl FakeCli {
     fn submit(&mut self) {
         let text = self.draft_text() + &std::mem::take(&mut self.after_cursor);
         self.draft.clear();
+        if self.grok_starting.is_some() {
+            self.grok_queue.push(text);
+        } else {
+            self.accept(text);
+        }
+    }
+
+    fn accept(&mut self, text: String) {
         if self.hint.is_some() {
             let turn = std::env::var("FAKECLI_TURN_MS")
                 .ok()
@@ -1029,7 +1051,7 @@ impl FakeCli {
             .skip(1)
             .take_while(|word| word != "--")
             .collect();
-        let relative = std::path::Path::new(facade_rules::PLUGIN_FOLDER);
+        let relative = std::path::Path::new(AGY_PLUGIN);
         let folder = words
             .windows(2)
             .rev()
@@ -1128,11 +1150,15 @@ impl FakeCli {
 
     /// Reports idle once it is ready and once each turn ends. Returns whether it reported.
     fn tick(&mut self) -> bool {
+        let opened = self.grok_gate.as_ref().is_some_and(|gate| gate.exists());
         if self
             .grok_starting
-            .is_some_and(|until| until <= Instant::now())
+            .is_some_and(|until| opened || until <= Instant::now())
         {
             self.grok_starting = None;
+            for queued in std::mem::take(&mut self.grok_queue) {
+                self.accept(queued);
+            }
             return true;
         }
         if self.kiro_space_at.is_some_and(|at| at <= Instant::now()) {
@@ -1201,6 +1227,9 @@ impl FakeCli {
         let mut frame: String = self.queries.drain(..).collect();
         if let Some(status) = self.status.as_mut() {
             frame.extend(status.reports.drain(..));
+        }
+        if std::mem::take(&mut self.report_ready) {
+            frame.push_str(&report("idle", None, None));
         }
         if self.sync {
             frame.push_str("\x1b[?2026h");
@@ -1275,7 +1304,7 @@ impl FakeCli {
             // A question and its menu, Antigravity's under its look, where the input was; no
             // cursor, as no input shows.
             let (selected, other, hint) = if self.agy {
-                (" > Yes", "   No", "   ↑/↓ Navigate · Enter to select")
+                (" > Yes", "   No", "   ↑/↓ Navigate · enter Select")
             } else {
                 ("❯ 1. Yes", "  2. No", "  Enter to select")
             };
@@ -1403,6 +1432,15 @@ impl FakeCli {
         frame.push_str(&format!("\x1b[{};{}H", input_row + 1, cursor_col));
         if self.sync {
             frame.push_str("\x1b[?2026l");
+        }
+        if let Some(pause) = self.draw_in_two {
+            let input = frame.split_off(frame.rfind('\n').map_or(0, |at| at + 1));
+            let _ = out.write_all(frame.as_bytes());
+            let _ = out.flush();
+            let began = Instant::now();
+            std::thread::sleep(pause);
+            self.half_drawn = began.elapsed();
+            frame = input;
         }
         let _ = out.write_all(frame.as_bytes());
         let _ = out.flush();
@@ -1560,8 +1598,8 @@ impl FakeCli {
     }
 
     /// Draws the input of the CLI it stands in for over a status row, and leaves the terminal's own
-    /// cursor where the draft ends. Of a draft with more rows than Oh My Pi's viewport it shows the
-    /// last ones, with nothing to say so. `FAKECLI_HINT` stands at the right of an empty one of
+    /// cursor where the draft ends. Show the last rows that fit between the rules.
+    /// `FAKECLI_HINT` stands at the right of an empty one of
     /// Oh My Pi's, as its hint on keys does.
     fn draw_native_input(&self, native: Native, frame: &mut String, cols: usize, rows: usize) {
         let prompt = native.prompt(self.yolo);
@@ -1573,10 +1611,11 @@ impl FakeCli {
             .collect();
         let most = match native {
             Native::Omp => omp_viewport(rows),
+            _ if native.has_rules() => rows.saturating_sub(3).max(1),
             _ => drawn.len(),
         };
         let shown = &drawn[drawn.len().saturating_sub(most)..];
-        let first = rows.saturating_sub(1 + shown.len());
+        let first = rows.saturating_sub(1 + shown.len()).max(2);
         if native.has_rules() {
             let rule = format!("\x1b[38;5;240m{}\x1b[0m", "─".repeat(cols));
             frame.push_str(&format!("\x1b[{};1H{rule}", first - 1));
@@ -2438,9 +2477,12 @@ fn run() -> anyhow::Result<()> {
         pastes: 0,
         log,
         sync,
+        draw_in_two: milliseconds("FAKECLI_DRAW_IN_TWO_MS"),
+        half_drawn: Duration::ZERO,
         name,
         hook,
         status,
+        report_ready: std::env::var_os("FAKECLI_STATUS").is_none(),
         exit: None,
         server,
         replies: 0,
@@ -2459,6 +2501,8 @@ fn run() -> anyhow::Result<()> {
         grok_trust: native == Some(Native::Grok)
             && std::env::var_os("FAKECLI_GROK_TRUST").is_some(),
         grok_starting: None,
+        grok_gate: std::env::var_os("FAKECLI_GROK_START_GATE").map(PathBuf::from),
+        grok_queue: Vec::new(),
         grok_start: milliseconds("FAKECLI_GROK_START_MS").unwrap_or(Duration::from_millis(500)),
         server_due: None,
         delayed_server,
@@ -2549,7 +2593,7 @@ fn run() -> anyhow::Result<()> {
     }
     app.draw(&mut out);
 
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
     let reads_input = std::env::var("FAKECLI_IGNORE_INPUT").is_err();
     let mut keys = std::env::var_os("FAKECLI_KEYS").and_then(|path| {
         std::fs::OpenOptions::new()
@@ -2586,7 +2630,7 @@ fn run() -> anyhow::Result<()> {
                 let Some(bytes) = console_key(event) else {
                     continue;
                 };
-                if tx.send(bytes).is_err() {
+                if tx.send((Instant::now(), bytes)).is_err() {
                     return;
                 }
             }
@@ -2597,8 +2641,9 @@ fn run() -> anyhow::Result<()> {
             match stdin.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    let read_at = Instant::now();
                     note_key_time(read_kind(&buffer[..n]), n);
-                    if tx.send(buffer[..n].to_vec()).is_err() {
+                    if tx.send((read_at, buffer[..n].to_vec())).is_err() {
                         break;
                     }
                 }
@@ -2618,24 +2663,48 @@ fn run() -> anyhow::Result<()> {
     } else {
         crossterm::terminal::size().unwrap_or((80, 24))
     };
+    let redraw = std::env::var_os("FAKECLI_REDRAW").is_some();
     let draw_interval = milliseconds("FAKECLI_DRAW_INTERVAL_MS");
     let mut draw_at = Instant::now();
     let mut printing = milliseconds("FAKECLI_PRINT_MS")
         .filter(|every| !every.is_zero())
         .map(|every| (every, Instant::now() + every));
     let mut printed: u64 = 0;
+    let mut next_keys = None;
     loop {
         let mut dirty = false;
         // Nothing came for a while: an Escape that may begin a paste's start is the key alone, as a
         // terminal reads it.
         let mut quiet = false;
         let mut typed = false;
-        match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(bytes) => {
+        let first = match next_keys.take() {
+            Some(read) => Ok(read),
+            None => rx.recv_timeout(Duration::from_millis(50)),
+        };
+        match first {
+            Ok((mut read_at, bytes)) => {
                 if let Some(keys) = keys.as_mut() {
                     let _ = keys.write_all(&bytes);
                 }
                 pending.extend(bytes);
+                // A Windows console can hand over the keys of one write in several reads. A CLI
+                // that draws seldom takes them all before it draws, as from a Unix terminal.
+                // If this loop falls behind, typed or pasted text and a later Enter may already be
+                // queued together. Use the time of each read to keep them in separate frames.
+                if let Some(interval) = draw_interval {
+                    let together = interval / 50;
+                    while let Ok((at, bytes)) = rx.recv_timeout(together) {
+                        if bytes.contains(&b'\r') && at > read_at + together {
+                            next_keys = Some((at, bytes));
+                            break;
+                        }
+                        if let Some(keys) = keys.as_mut() {
+                            let _ = keys.write_all(&bytes);
+                        }
+                        pending.extend(bytes);
+                        read_at = at;
+                    }
+                }
                 dirty = true;
                 typed = true;
             }
@@ -2675,8 +2744,6 @@ fn run() -> anyhow::Result<()> {
                     app.grok_starting = Some(Instant::now() + app.grok_start);
                     dirty = true;
                 }
-                // Grok Build queues what is sent while it starts its session.
-                b'\r' | b'\n' if app.grok_starting.is_some() => {}
                 b'\r' | b'\n' | 0x1b
                     if app.menu.is_some()
                         && !(pending[i] == 0x1b
@@ -2779,6 +2846,7 @@ fn run() -> anyhow::Result<()> {
             std::process::exit(code);
         }
         dirty |= app.tick();
+        dirty |= redraw;
         // `FAKECLI_PRINT_MS`: a line of output that often, above the input, as a CLI at work.
         if let Some((every, next)) = printing.as_mut()
             && Instant::now() >= *next
@@ -2818,6 +2886,9 @@ fn run() -> anyhow::Result<()> {
                 draw_at = Instant::now() + interval;
             }
             app.draw(&mut out);
+            // On a busy machine, the pause between parts of a frame can last longer than requested.
+            // Keep the complete frame visible for at least three times the actual pause.
+            draw_at = draw_at.max(Instant::now() + 3 * app.half_drawn);
             if typed {
                 note_key_time("out", 0);
             }
