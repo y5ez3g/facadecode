@@ -26,7 +26,7 @@ use facade_base::console::{
 use facade_base::process::{ProcessExit, signal_number};
 use facade_base::sockets::{ClientSocket, allow_timeout_on_hangup, clear_client_timeouts};
 use facade_base::{base64, clipboard, console, system, test_points};
-use facade_screen::{ParsedOutput, REDRAW_SCROLLBACK_ROWS, Screen, SelectionView};
+use facade_screen::{ParsedOutput, Screen, SelectionView};
 use unicode_width::UnicodeWidthChar;
 
 use crate::daemon_client::{ConnectFailure, Reconnect};
@@ -1633,7 +1633,7 @@ impl Display {
         narrow_selector: bool,
     ) -> &mut SharedScreen {
         let shared = self.shared.get_or_insert_with(|| SharedScreen {
-            screen: Screen::new(grid.0, grid.1, REDRAW_SCROLLBACK_ROWS),
+            screen: Screen::for_viewer(grid.0, grid.1),
             capacity,
         });
         shared.screen.set_narrow_selector(narrow_selector);
@@ -1651,7 +1651,7 @@ impl Display {
             return Ok(());
         };
         let shared = self.shared.get_or_insert_with(|| SharedScreen {
-            screen: Screen::new(grid.0, grid.1, REDRAW_SCROLLBACK_ROWS),
+            screen: Screen::for_viewer(grid.0, grid.1),
             capacity,
         });
         shared.capacity = capacity;
@@ -2064,11 +2064,7 @@ impl Display {
             }
         }
         if grid_fits {
-            write_frame(
-                &shared
-                    .screen
-                    .redraw_for_attach(shared.uses_viewport(), false),
-            )?;
+            write_frame(&shared.screen.redraw_for_attach(shared.uses_viewport()))?;
         } else {
             show_too_small(grid)?;
         }

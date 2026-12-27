@@ -526,7 +526,7 @@ impl LoggedScreen {
         let frames = std::mem::take(&mut self.frames);
         let parsed = self
             .mutable_screen()
-            .feed_observing(bytes, Some(&mut |event| observe(event, &frames)));
+            .feed_observing(bytes, &mut |event| observe(event, &frames));
         self.frames = frames;
         self.record_title(&parsed);
         parsed

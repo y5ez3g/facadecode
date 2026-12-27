@@ -15,8 +15,9 @@
 //! [`Screen::leave_for_restart`] and [`Screen::reset_for_restart`] give an empty screen and a fresh
 //! terminal's modes.
 //!
-//! The scrollback's newest [`SHORT_HISTORY`] rows live in alacritty; older ones are kept compact
-//! within [`SCROLLBACK_BUDGET`]. Nothing a reader sees depends on where a row lives.
+//! Alacritty keeps the newest scrollback rows, up to 100. The screen stores older rows in compact
+//! form using the rest of the 2 MiB scrollback budget. Readers see the same content wherever a row
+//! is stored.
 
 mod compact;
 mod kept_modes;
@@ -37,7 +38,6 @@ mod view;
 pub use program_status::{BlockKind, ReportedState, StatusEvent, StatusReport};
 pub use read::LastLines;
 pub use selection::SelectionView;
-pub use store::SCROLLBACK_BUDGET;
 pub use view::{ScreenView, VisibleCell};
 
 use std::time::Instant;
@@ -51,10 +51,10 @@ use terminal::{Size, Terminal};
 use units::Splitter;
 
 /// How many scrollback rows a redraw for a newly opened viewer replays at most.
-pub const REDRAW_SCROLLBACK_ROWS: usize = 1000;
+const REDRAW_SCROLLBACK_ROWS: usize = 1000;
 
 /// How many scrollback rows alacritty itself holds, as full cells. Any older ones are kept compact.
-pub const SHORT_HISTORY: usize = 100;
+const SHORT_HISTORY: usize = 100;
 
 /// Colors supplied for replies to OSC 4, 10, 11 and 12 queries. An omitted color gets no reply.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,7 +96,8 @@ pub enum CursorRowWrites {
     Current,
 }
 
-/// A report or complete frame in the order the terminal produced it.
+/// A status report or a complete frame. [`Screen::feed_observing`] sends these events to the
+/// observer in output order.
 pub enum FeedEvent<'a> {
     /// An OSC report's start can precede this feed. A full terminal reset has no report offset.
     Status {
@@ -150,6 +151,12 @@ impl Screen {
     pub fn new(cols: u16, rows: u16, scrollback: usize) -> Self {
         let size = Size::new(cols, rows);
         Self::with_scrollback(size, Scrollback::with_default_split(scrollback, size.cols))
+    }
+
+    /// Creates a screen for a viewer to replay the output of [`Screen::redraw`] and any subsequent
+    /// output. It keeps up to 1,000 rows of scrollback, the most a redraw can include.
+    pub fn for_viewer(cols: u16, rows: u16) -> Self {
+        Self::new(cols, rows, REDRAW_SCROLLBACK_ROWS)
     }
 
     fn with_scrollback(size: Size, scrollback: Scrollback) -> Self {
@@ -260,12 +267,20 @@ impl Screen {
 
     /// Takes output the CLI wrote.
     pub fn feed(&mut self, bytes: &[u8]) -> ParsedOutput {
-        self.feed_observing(bytes, None)
+        self.feed_with(bytes, None)
     }
 
     /// Takes output and lets a reader see each complete frame, including changes away from the
     /// cursor row.
     pub fn feed_observing(
+        &mut self,
+        bytes: &[u8],
+        observe: &mut dyn FnMut(FeedEvent<'_>),
+    ) -> ParsedOutput {
+        self.feed_with(bytes, Some(observe))
+    }
+
+    fn feed_with(
         &mut self,
         bytes: &[u8],
         mut observe: Option<&mut FeedObserver<'_>>,
@@ -430,7 +445,8 @@ impl Screen {
         }
     }
 
-    /// The pending frame's bytes precede the input whose response the caller is observing.
+    /// Marks the point at which the caller sends input. A frame already in progress counts as
+    /// having started before that input.
     pub fn mark_input_boundary(&mut self) {
         self.discard_timed_out_update();
         self.discard_cursor_restore();
@@ -455,11 +471,6 @@ impl Screen {
         if std::mem::take(&mut self.awaiting_cursor_restore) {
             self.terminal.mark_input_boundary();
         }
-    }
-
-    /// Whether this frame printed the cell after the caller's input boundary, across reads.
-    pub fn frame_printed_cell(&self, row: usize, column: usize) -> bool {
-        self.frame_follows_input_boundary() && self.terminal.term.frame_printed_cell(row, column)
     }
 
     /// Whether this frame belongs on the current side of the caller's input boundary.
@@ -644,6 +655,14 @@ fn write_title_body(out: &mut Vec<u8>, title: &[u8], status_glyph: Option<&str>)
 mod tests {
     use super::*;
 
+    impl Screen {
+        /// Whether this frame printed the cell after the caller's input boundary, across reads.
+        fn frame_printed_cell(&self, row: usize, column: usize) -> bool {
+            self.frame_follows_input_boundary()
+                && self.terminal.term.frame_printed_cell(row, column)
+        }
+    }
+
     #[test]
     fn replies_to_device_queries_pass_none_on_and_guess_no_colour() {
         let mut screen = Screen::new(20, 5, 0);
@@ -713,18 +732,15 @@ mod tests {
         screen.feed(b"ef");
         assert!((0..4).all(|column| !screen.frame_printed_cell(0, column)));
         let mut frames = Vec::new();
-        screen.feed_observing(
-            b"gh\x1b[?2026hij\x1b[?2026lkl",
-            Some(&mut |event| {
-                if let FeedEvent::Frame(screen, _) = event {
-                    frames.push(
-                        (0..12)
-                            .filter(|&column| screen.frame_printed_cell(0, column))
-                            .collect::<Vec<_>>(),
-                    );
-                }
-            }),
-        );
+        screen.feed_observing(b"gh\x1b[?2026hij\x1b[?2026lkl", &mut |event| {
+            if let FeedEvent::Frame(screen, _) = event {
+                frames.push(
+                    (0..12)
+                        .filter(|&column| screen.frame_printed_cell(0, column))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        });
         assert_eq!(frames, [vec![4, 5, 6, 7], vec![8, 9], vec![10, 11]]);
     }
 
@@ -742,7 +758,7 @@ mod tests {
         let parsed = screen.feed_observing(
             b"old\x1b]7501;state=idle\x07\x1b[?2026h\r\x1b[2Kdraft\x1b[?2026l\
           \x1b[?2026h\r\x1b[2Kempty\x1b[?2026l",
-            Some(&mut observe),
+            &mut observe,
         );
         assert!(parsed.cursor_row_cells_written);
         assert_eq!(observed, ["old", "status", "draft", "empty"]);
@@ -759,17 +775,16 @@ mod tests {
             }
             FeedEvent::Frame(_, _) => {}
         };
-        let parsed =
-            screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", Some(&mut observe));
+        let parsed = screen.feed_observing(b"old\x1b]7501;state=idle\x07\x1b[1;2H", &mut observe);
         assert!(
             parsed.cursor_row_cells_written,
             "the report does not erase write evidence"
         );
         screen.feed_observing(
             b"\x1b[?2026h\r\x1b[2Knew\x1b]7501;state=idle\x07",
-            Some(&mut observe),
+            &mut observe,
         );
-        screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+        screen.feed_observing(b"\x1b[?2026l", &mut observe);
         assert_eq!(observed, ["old", "status", "status", "new"]);
     }
 
@@ -781,18 +796,15 @@ mod tests {
             let mut restored = 0;
             let mut viewer_output = Vec::new();
             for chunk in [&output[..split], &output[split..]] {
-                let parsed = screen.feed_observing(
-                    chunk,
-                    Some(&mut |event| {
-                        if let FeedEvent::Frame(screen, CursorRowWrites::Current) = event
-                            && screen.view().cursor_visible
-                        {
-                            assert_eq!(screen.cursor(), (6, 1));
-                            assert!(screen.frame_printed_cell(1, 0));
-                            restored += 1;
-                        }
-                    }),
-                );
+                let parsed = screen.feed_observing(chunk, &mut |event| {
+                    if let FeedEvent::Frame(screen, CursorRowWrites::Current) = event
+                        && screen.view().cursor_visible
+                    {
+                        assert_eq!(screen.cursor(), (6, 1));
+                        assert!(screen.frame_printed_cell(1, 0));
+                        restored += 1;
+                    }
+                });
                 viewer_output.extend(parsed.viewer_output);
             }
             assert_eq!(restored, 1, "output split at {split}");
@@ -817,11 +829,11 @@ mod tests {
                     assert!(!screen.frame_printed_cell(1, 0));
                 }
             };
-            screen.feed_observing(frame, Some(&mut observe));
+            screen.feed_observing(frame, &mut observe);
             if input {
                 screen.mark_input_boundary();
             }
-            screen.feed_observing(&[between, restore].concat(), Some(&mut observe));
+            screen.feed_observing(&[between, restore].concat(), &mut observe);
             assert!(screen.view().cursor_visible);
         }
     }
@@ -837,22 +849,22 @@ mod tests {
             };
             screen.feed_observing(
                 b"\x1b[?2026h\x1b[?25l\x1b[2;1H\x1b[2K\x1b[4;1H",
-                Some(&mut observe),
+                &mut observe,
             );
             screen.end_synchronized_update_retaining_input();
-            screen.feed_observing(b"\x1b[2;1H\x1b[?25h", Some(&mut observe));
+            screen.feed_observing(b"\x1b[2;1H\x1b[?25h", &mut observe);
             match boundary {
                 "new frame" => {
-                    screen.feed_observing(b"\x1b[?2026h", Some(&mut observe));
+                    screen.feed_observing(b"\x1b[?2026h", &mut observe);
                 }
                 "input" => screen.mark_input_boundary(),
                 "reset" => {
-                    screen.feed_observing(b"\x1bc", Some(&mut observe));
+                    screen.feed_observing(b"\x1bc", &mut observe);
                 }
                 "resize" => screen.resize(21, 5),
                 _ => {}
             }
-            screen.feed_observing(b"\x1b[?2026l", Some(&mut observe));
+            screen.feed_observing(b"\x1b[?2026l", &mut observe);
         }
     }
 

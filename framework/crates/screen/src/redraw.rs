@@ -47,23 +47,9 @@ impl Screen {
         .with_viewer_title()
     }
 
-    /// Draws the grid in the top left of a terminal with at least as many rows and columns.
-    /// The outer margins are cleared and scrollback follows the same options as [`Self::redraw`].
-    /// Feed later output to the canonical screen and draw from it again to keep its wrapping
-    /// and scrolling geometry.
-    pub fn redraw_in_viewport(&self, keep_scrollback: bool, include_scrollback: bool) -> Vec<u8> {
-        Redraw::build(
-            self,
-            keep_scrollback,
-            replayed_scrollback(include_scrollback),
-            Layout::Viewport,
-        )
-        .with_viewer_title()
-    }
-
     /// Draws a full frame in the buffer already selected by Attach, preserving host scrollback.
     /// A viewport draw places the grid at the top left of a larger terminal.
-    pub fn redraw_for_attach(&self, viewport: bool, include_scrollback: bool) -> Vec<u8> {
+    pub fn redraw_for_attach(&self, viewport: bool) -> Vec<u8> {
         let layout = if viewport {
             Layout::Viewport
         } else {
@@ -72,9 +58,7 @@ impl Screen {
         let mut redraw = Redraw::new(self);
         redraw.put(b"\x1b[?2026l");
         redraw.start(true);
-        redraw
-            .draw(replayed_scrollback(include_scrollback), layout)
-            .with_viewer_title()
+        redraw.draw(0, layout).with_viewer_title()
     }
 
     /// Overwrites the visible rows in the active buffer of a terminal at least as large as the
@@ -88,17 +72,6 @@ impl Screen {
         redraw.cursor(Layout::Viewport);
         redraw.modes();
         redraw.with_viewer_title()
-    }
-
-    /// Draws one viewport starting `offset` rows above the live view, clamped to the active
-    /// grid's readable scrollback. Uses the selected host buffer and hides its cursor, leaving
-    /// input modes in place. The host must be at least as large as the grid.
-    pub fn redraw_scrollback_view(&self, offset: usize) -> Vec<u8> {
-        let mut redraw = Redraw::new(self);
-        let rows = self.readable_rows();
-        redraw.put(HELD_VIEW_START);
-        write_positioned_rows(&mut redraw.out, &rows, rows.viewport_start(offset), false);
-        redraw.out
     }
 
     /// A redraw with the whole scrollback, for a checkpoint. Taken at a clean point
@@ -673,12 +646,12 @@ mod tests {
 
         for (cols, rows) in [(20, 6), (24, 4)] {
             let mut viewer = Screen::new(cols, rows, 100);
-            viewer.feed(&screen.redraw_in_viewport(true, true));
+            viewer.feed(&screen.redraw(true, true));
             let history = viewer.scrollback_rows();
             let main = viewer.text(100);
             screen.feed(b"\x1b[?1049h\x1b[H\x1b[44mold frame\x1b[0m\x1b]2;attach\x07");
             viewer.feed(b"\x1b[?1049h");
-            let frame = screen.redraw_for_attach(true, false);
+            let frame = screen.redraw_for_attach(true);
             assert!(frame.ends_with(&screen.title_output()));
             let attached = viewer.feed(&frame);
             assert_eq!(attached.title_change.as_deref(), Some("attach"));
@@ -727,9 +700,8 @@ mod tests {
         assert_eq!(screen.title_output(), decorated);
         for redraw in [
             screen.redraw(false, true),
-            screen.redraw_for_attach(false, true),
-            screen.redraw_for_attach(true, true),
-            screen.redraw_in_viewport(false, true),
+            screen.redraw_for_attach(false),
+            screen.redraw_for_attach(true),
             screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(decorated));
@@ -1091,17 +1063,16 @@ mod tests {
             let redraws = |screen: &Screen| {
                 [
                     screen.redraw(false, true),
-                    screen.redraw_in_viewport(false, true),
                     screen.redraw_visible_rows(),
-                    screen.redraw_for_attach(false, true),
-                    screen.redraw_for_attach(true, true),
-                    screen.redraw_scrollback_view(0),
+                    screen.redraw_for_attach(false),
+                    screen.redraw_for_attach(true),
+                    screen.selection_view(0).redraw(None),
                     screen.redraw_with_all_scrollback(),
                 ]
             };
             let given = redraws(&tabbed);
             assert_eq!(given, redraws(&moved), "{shown:?}");
-            for redraw in [&given[0], &given[6]] {
+            for redraw in [&given[0], &given[5]] {
                 let copy = screen_after(redraw);
                 assert_eq!(copy.view(), tabbed.view(), "{shown:?}");
                 assert_eq!(copy.text(50), tabbed.text(50), "{shown:?}");

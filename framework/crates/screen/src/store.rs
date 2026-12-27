@@ -17,7 +17,7 @@ use crate::compact::{BLOCK_ROWS, Block, carries};
 
 /// The memory one screen's scrollback may take: alacritty's rows of scrollback with the rows it
 /// reserves ahead, and the store's rows.
-pub const SCROLLBACK_BUDGET: usize = 2 * 1024 * 1024;
+pub(crate) const SCROLLBACK_BUDGET: usize = 2 * 1024 * 1024;
 
 /// About how many rows one scratch grid reflows at once.
 const REFLOW_ROWS: usize = 256;

@@ -17,7 +17,8 @@ pub struct SelectionView {
 }
 
 impl Screen {
-    /// Captures one viewport at the same readable offset as [`Self::redraw_scrollback_view`].
+    /// Captures the viewport starting `offset` rows above the live view. Clamps `offset` to the
+    /// active grid's readable scrollback.
     pub fn selection_view(&self, offset: usize) -> SelectionView {
         let rows = self.readable_rows();
         let first = rows.viewport_start(offset);

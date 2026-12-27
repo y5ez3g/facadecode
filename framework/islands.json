@@ -228,7 +228,7 @@
 				{
 					"to": ["facade"],
 					"for": "Redraw an attached agent's screen, and select text on it.",
-					"names": ["ParsedOutput", "REDRAW_SCROLLBACK_ROWS", "Screen", "SelectionView"],
+					"names": ["ParsedOutput", "Screen", "SelectionView"],
 					"promises": "The screen processes data in memory. The caller handles all I/O.",
 					"on_error": "The caller can feed the screen any byte sequence and split it at any byte boundary. The screen reports no parsing errors."
 				},

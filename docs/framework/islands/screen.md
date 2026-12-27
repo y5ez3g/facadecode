@@ -60,13 +60,13 @@ It never does these:
 | Who | What it uses | Where |
 | --- | --- | --- |
 | Kernel, the agent's screen and its log | `Screen::new`, `feed`, `resize`, checkpoints, colors, titles | `kernel/src/runtime/agent/screen/` |
-| Kernel, the agent actor | `feed_observing`, `ParsedOutput`, paint tracking, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor.rs` |
+| Kernel, the agent actor | `feed_observing`, `ParsedOutput`, the input boundary, status glyph, `read`, restart output | `kernel/src/runtime/agent/actor.rs` |
 | Kernel, viewers | `redraw` | `kernel/src/runtime/agent/viewers.rs` |
 | Kernel, state and readiness | `StatusEvent`, `frame_row_writes`, `output_frame_complete` | `kernel/src/runtime/agent/state.rs`, `readiness.rs` |
 | Kernel, the frame its readers share | `revision` | `kernel/src/runtime/agent/frames.rs` |
 | Kernel | `ScreenView` and `refresh_view`, for a `Frame` | `kernel/src/rules/reading.rs` |
 | Daemon | `TerminalColors`, for the colors a launch brings | `daemon/src/presence.rs` |
-| Shell Attach | Viewport redraws, scrollback and selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
+| Shell Attach | `Screen::for_viewer`, redraws, selection views, mouse modes, wheel encoding | `facade/src/attach.rs` |
 | Kernel and Drivers | `ScreenView`, through the kernel's `Frame`, for the message box, state and dialogs | `kernel/src/rules/input_box.rs`, `kernel/src/rules/reading.rs`, `drivers/src/<cli>/mod.rs` |
 | Scenario tests | A `Screen` per viewer | `framework/tests` |
 
@@ -223,9 +223,8 @@ The store counts the oldest rows removed by the row and byte limits until scroll
   absolute position and then show it. In that case, `feed_observing` reports the same frame's writes
   again with the cursor visible at its new position. Any intervening output unit, input boundary or
   resize cancels this second observation.
-  `frame_printed_cell` reports a glyph printed in the current frame after that boundary, including
-  when its output spanned several reads. OSC status observations carry the offset of the opening
-  escape, which can precede the read that completed it.
+  OSC status observations carry the offset of the opening escape, which can precede the read that
+  completed it.
 - `set_narrow_selector(&mut self, narrow: bool)` and `narrow_selector()`: one switch for a CLI that
   counts columns its own way. Where set, output after the call counts three things differently
   (TERM-45): U+FE0F leaves a one-column emoji one column wide; it then clears a character left in the
@@ -265,13 +264,6 @@ The store counts the oldest rows removed by the row and byte limits until scroll
 - `mark_input_boundary()` carries the older origin of an unfinished unit or synchronized
   update. A later feed applies it and starts counting cell writes at its completion boundary,
   including a new frame that follows the boundary within the same read.
-- `observe_paint(bool)` starts or stops tracking cells explicitly set by the CLI after a write
-  boundary. `has_painted(row, columns)` checks the whole range in a complete frame. The parser
-  handles unit and synchronized-frame endings in stream order, including when one read finishes
-  an old frame and carries a new one. Tracking starts at the old frame's ending and follows
-  the cells if they scroll.
-  Ending a synchronized update at its timeout keeps the earlier tracking and holds the update's
-  own until the CLI closes it, forgetting it if another update begins first (TERM-57).
 - `set_status_glyph(&mut self, glyph: Option<String>) -> Vec<u8>` sets or clears the glyph.
   When the glyph changes and the title is eligible, it returns a title sequence. It may
   repeat the title viewers already see if the CLI's title begins with the glyph and a space.
@@ -303,24 +295,24 @@ is set.
 
 **Shell, Attach** (`facade/src/attach.rs`):
 
-- `redraw_for_attach(viewport, include_scrollback)` is a full redraw in the buffer Shell has
-  selected. It keeps host scrollback. `redraw_in_viewport(keep_scrollback, include_scrollback)`
-  uses the ordinary redraw's buffer handling and scrollback options. Viewport draws place the
-  grid at the top left of a terminal with at least as many rows and columns.
+- `Screen::for_viewer(cols, rows)` creates a screen for the viewer to replay a redraw and any subsequent output. It
+  keeps up to 1,000 rows of scrollback, the most a redraw can include.
+- `redraw_for_attach(viewport)` redraws the entire grid in the buffer the Shell selected. It omits the agent's
+  scrollback and preserves the host terminal's scrollback. If `viewport` is `true`, it places the grid at the top left
+  of the host terminal, which must have at least as many rows and columns as the grid.
 - `redraw_visible_rows()` overwrites visible rows in the selected buffer of a larger
   console, erases stale row tails, and restores the cursor, nonblank title and modes. Shell feeds later
   output to its screen of the shared size before drawing.
-- `redraw_scrollback_view(offset)` draws one viewport in the selected host buffer, starting
-  `offset` rows above the live view. It clamps the offset to the active grid's readable scrollback.
-  The application alternate grid has no scrollback. The draw clears unused host margins, hides
-  the cursor and preserves input modes. The host must be at least as large as the shared grid.
 - `scrollback_range()` gives the active grid's readable row positions, ending at the top of
   the live viewport. It excludes the extra retained row used to detect trimmed reads. The compact
   store counts dropped rows so Shell can keep a row selected across feeds at the same size. Shell
   resets the selection on a redraw or explicit scrollback clear.
-- `selection_view(offset) -> SelectionView` captures one viewport of styled cells at the same
-  offset as `redraw_scrollback_view`. `SelectionView::redraw(selected)` paints that capture with
-  optional selection endpoints. `SelectionView::text(anchor, end)` copies the highlighted cells
+- `selection_view(offset) -> SelectionView` captures one viewport of styled cells starting `offset` rows above the live
+  view. It clamps `offset` to the active grid's readable scrollback. The alternate grid has no scrollback.
+  `SelectionView::redraw(selected)` draws the captured cells in the selected host buffer, optionally highlighting the
+  range between two selection endpoints. It clears unused margins, hides the cursor and preserves input modes. The host
+  terminal must have at least as many rows and columns as the shared grid.
+  `SelectionView::text(anchor, end)` copies the highlighted cells
   without the blanks at the end of a line. The one-based `(column, row)` endpoints are inclusive and
   can be in either order. The selection includes whole wide characters and joins soft wraps in
   copied text.

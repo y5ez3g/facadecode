@@ -602,8 +602,7 @@ mod tests {
         assert_eq!(screen.title_output(), native);
         for redraw in [
             screen.redraw(false, true),
-            screen.redraw_for_attach(false, true),
-            screen.redraw_in_viewport(false, true),
+            screen.redraw_for_attach(false),
             screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(native));
@@ -642,8 +641,7 @@ mod tests {
         assert!(screen.title_output().is_empty());
         for redraw in [
             screen.redraw(false, false),
-            screen.redraw_for_attach(false, false),
-            screen.redraw_in_viewport(false, false),
+            screen.redraw_for_attach(false),
             screen.redraw_visible_rows(),
             screen.redraw_with_all_scrollback(),
         ] {
@@ -699,9 +697,8 @@ mod tests {
         assert_eq!(screen.title_output(), plain);
         for redraw in [
             screen.redraw(false, true),
-            screen.redraw_for_attach(false, true),
-            screen.redraw_for_attach(true, true),
-            screen.redraw_in_viewport(false, true),
+            screen.redraw_for_attach(false),
+            screen.redraw_for_attach(true),
             screen.redraw_visible_rows(),
         ] {
             assert!(redraw.ends_with(plain));

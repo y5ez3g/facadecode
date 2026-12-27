@@ -400,7 +400,7 @@ mod tests {
         let output = b"recorded output\r\n".repeat(20_000);
         measured(|| drop(screen.feed(&output)));
         assert!(screen.scrollback_rows() > 100);
-        assert!(screen.scrollback_bytes() <= facade_screen::SCROLLBACK_BUDGET);
+        assert!(screen.scrollback_bytes() <= 2 * 1024 * 1024);
         assert!(COUNTS.get().live_bytes > before);
         measured(|| drop(screen));
         assert_eq!(COUNTS.get().live_bytes, before);

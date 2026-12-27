@@ -243,14 +243,11 @@ impl TestTerminal {
                     arrived_in.notify_all();
                     let mut screen = screen_in.lock().unwrap();
                     let parsed = if let Some(observe) = observer.as_mut() {
-                        screen.feed_observing(
-                            &bytes,
-                            Some(&mut |update| {
-                                if let facade_screen::FeedEvent::Frame(screen, ..) = update {
-                                    observe(at_ns, screen);
-                                }
-                            }),
-                        )
+                        screen.feed_observing(&bytes, &mut |update| {
+                            if let facade_screen::FeedEvent::Frame(screen, ..) = update {
+                                observe(at_ns, screen);
+                            }
+                        })
                     } else {
                         screen.feed(&bytes)
                     };

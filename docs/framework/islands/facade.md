@@ -202,7 +202,7 @@ with the watch and sends `attach.resize` on the connection that owns it. Facade 
 the managed agent and supplies its name, public reference and stable identity. Foreground start and
 resume, or a reconnect, can read the final snapshot of the exact run. Each reconnect watches that same
 stable identity and begins with a fresh redraw. Each watch requests the visible screen and up to
-`REDRAW_SCROLLBACK_ROWS` preceding rows.
+1,000 rows of scrollback, the limit set by `Screen::for_viewer`.
 
 After connecting to the local daemon for a start or resume, Shell enters raw mode and asks the terminal app for its
 default foreground, background and cursor colors with OSC 10, 11 and 12, and for the ANSI palette with one OSC 4 query
