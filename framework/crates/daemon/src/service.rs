@@ -38,10 +38,11 @@ use facade_kernel::launch::LaunchOrigin;
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::BufReader;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
+use crate::agents::AgentHandle;
 use crate::api;
-use crate::delivery::{InputWait, SendControl};
+use crate::delivery::SendControl;
 use crate::lifecycle::{Work, WorkGuard};
 use crate::machine_service::{AgentAddresses, MachineStream};
 use crate::network_operations::{
@@ -53,8 +54,8 @@ use crate::server::{self, CallStatus, Client, WhenFull};
 use crate::startup_slots::{StartupNotice, StartupWait};
 use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, blocking_in_place, effect_time_left};
-use facade_kernel::runtime::agent::{
-    AgentCommand, AgentHandle, Input, MAX_INPUT_BYTES, Typing, TypingAnswer,
+use facade_kernel::runtime::{
+    Input, InputWait, MAX_INPUT_BYTES, Typing, TypingAnswer, agent_stopped,
 };
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -244,13 +245,13 @@ impl server::Service for Daemon {
             machine_id: self.machine_id.clone(),
             pid: std::process::id(),
             agent_count: self.active_count() as u64,
-            keeper: self.runs.keeper_info(),
+            keeper: self.runtime.keeper(),
             machine: None,
             topics: wire::topic_names(hello.kind),
             ops: wire::operation_names(hello.kind),
             // DAPI-8, STORE-16. Recovery paths are for the local Shell.
             project_restore_warnings: if hello.kind == wire::ClientKind::Terminal {
-                self.runs.project_restore_warnings()
+                self.runtime.project_restore_warnings()
             } else {
                 Vec::new()
             },
@@ -1443,33 +1444,29 @@ impl Daemon {
                 LaunchColors::default(),
             ));
         }
-        let (reply, inspected) = oneshot::channel();
-        if !agent.send(AgentCommand::Inspect { reply }).await {
-            return Err(actor_stopped(agent));
-        }
-        let facts = tokio::time::timeout(INSPECT_TIMEOUT, inspected)
+        let runs = agent.runs()?;
+        let facts = tokio::time::timeout(INSPECT_TIMEOUT, runs.inspect())
             .await
             .map_err(|_| {
                 ErrorBody::new(
                     Reason::Unavailable,
                     "The agent did not respond to inspection",
                 )
-            })?
-            .map_err(|_| actor_stopped(agent))?;
+            })??;
         crate::gate_for_test("after-agent-inspection");
         // DAPI-13: where lists omit a run whose stop was accepted, it shows as stopped, by whoever
         // asked for the stop (LIFE-15). The record and its stop are read together after the agent
         // answered, as lists read them: a stop that settled meanwhile has written its exit. The
         // editor restores Pins from the actual record.
         let record = if matches!(caller, Caller::Ide { .. }) {
-            facts.agent
+            agent.info_at(&facts.status)
         } else {
             agent.published()
         };
         // DAPI-17: the name the agent's record holds, for every caller.
         let mut info = self.public_agent(record)?;
         let session_name = info.session_name.clone();
-        info.title = facts.title;
+        info.title = facts.status.title;
         let result = wire::InspectResult {
             started_by: self.started_by(&info)?,
             stopped_by: self.stopped_by(&info)?,
@@ -1480,7 +1477,7 @@ impl Daemon {
             viewers: facts.viewers,
             attachments: facts.attachments,
             launch_command: facts.launch_command,
-            launch_notes: self.runs.launch_notes(agent.id()).await,
+            launch_notes: runs.launch_notes().await,
             session_name,
         };
         let colors = crate::presence::launch_color_sample(facts.colors);
@@ -1500,17 +1497,8 @@ impl Daemon {
                 MAX_SCREEN_LINES
             )));
         }
-        let (reply, read) = oneshot::channel();
-        if !agent
-            .send(AgentCommand::ReadScreen {
-                lines: lines as usize,
-                reply,
-            })
-            .await
-        {
-            return Err(actor_stopped(agent));
-        }
-        let (screen, info) = read.await.map_err(|_| actor_stopped(agent))?;
+        let (screen, status) = agent.runs()?.read_screen(lines as usize).await?;
+        let info = agent.info_at(&status);
         let observed_at = info
             .exit
             .as_ref()
@@ -1558,11 +1546,11 @@ impl Daemon {
         }
         let wait = match when_full {
             WhenFull::Refuse => InputWait::Refuse,
-            WhenFull::Wait => InputWait::UntilCancelled(cancel),
+            WhenFull::Wait => InputWait::Until(cancel.into_watch()),
         };
-        self.hand_input(agent, input, wait).await?;
+        agent.runs()?.input(input, wait).await?;
         if let Some(typed) = typed {
-            typed.await.map_err(|_| actor_stopped(agent))??;
+            typed.await.map_err(|_| agent_stopped(agent.id()))??;
         }
         Ok(())
     }
@@ -1672,7 +1660,7 @@ impl Daemon {
             },
             build: facade_base::build_id(),
             daemon_pid: std::process::id(),
-            keeper_pid: self.runs.keeper_info().map(|keeper| keeper.pid),
+            keeper_pid: self.runtime.keeper().map(|keeper| keeper.pid),
             agent_count: self.active_count() as u64,
             machines: if !forwarded && matches!(caller, Caller::Terminal { .. }) {
                 // Lists what each machine can start, and names the ones that could not be reached.
@@ -1957,14 +1945,6 @@ pub(crate) fn not_listed(id: &str) -> ErrorBody {
     facade_base::service::mark_for_test("refused-mcp-hello");
     let message = format!("The agent this client acts for, {id}, is not listed");
     ErrorBody::new(Reason::NotFound, message)
-}
-
-pub(crate) fn actor_stopped(agent: &AgentHandle) -> ErrorBody {
-    let message = format!(
-        "Agent {} is unavailable: its internal actor stopped",
-        agent.id()
-    );
-    ErrorBody::new(Reason::Unavailable, message)
 }
 
 pub(crate) fn value_of(value: impl Serialize) -> Value {

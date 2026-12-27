@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use super::{Deliveries, Messages, OwedResult, Settled};
 use crate::store::KeptMessage;
 use crate::{blocking_in_place, delivery_ceiling, delivery_limit};
-use facade_kernel::runtime::agent::ledger::Outcome;
+use facade_kernel::runtime::ledger::Outcome;
 
 impl Messages {
     /// The agent messages the daemon before this one left pending, oldest first, each with the

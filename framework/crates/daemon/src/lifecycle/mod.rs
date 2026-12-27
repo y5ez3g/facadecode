@@ -32,7 +32,6 @@ pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn runs_busy(&self) -> Option<String>;
     fn guest_listed(&self) -> bool;
     fn screen_writes(&self) -> usize;
-    fn stop_optional_checkpoints(&self);
     fn running_count(&self) -> usize;
     fn running_managed_agents(&self) -> Vec<AgentLabel>;
     fn keeper_api_version(&self) -> Option<ApiVersion>;
@@ -40,6 +39,8 @@ pub(crate) trait LifecycleActivity: Send + Sync + 'static {
     fn announce_machine_sleeping(&self) -> impl Future<Output = ()> + Send;
     fn settle_pastes(&self) -> impl Future<Output = Vec<oneshot::Receiver<()>>> + Send;
     fn quiet_agents(&self, deadline: tokio::time::Instant) -> impl Future<Output = bool> + Send;
+    /// Waits until every screen is written and every ended run let go.
+    fn close_runs(&self) -> impl Future<Output = ()> + Send;
 }
 
 /// How long the daemon stays idle before it exits.
@@ -250,10 +251,6 @@ impl Lifecycle {
 
     /// Why the daemon cannot exit now, or None where it is idle.
     fn busy_with(&self, activity: &impl LifecycleActivity) -> Option<String> {
-        #[cfg(debug_assertions)]
-        if self.count(Work::ExitCommit) > 0 && activity.screen_writes() > 0 {
-            facade_base::service::mark_for_test("exit-drain-and-writer-counted");
-        }
         if let Some(work) = self.first_under_way() {
             return Some(work.doing().to_string());
         }
@@ -352,9 +349,11 @@ impl Lifecycle {
 
     /// Waits for screen writers and exit drains, removes the daemon socket, and exits the process.
     async fn finish_and_exit(&self, activity: &impl LifecycleActivity) -> ! {
-        // Freeze optional admission before observing the writer count, even after a quiet timeout.
-        activity.stop_optional_checkpoints();
-        while activity.screen_writes() > 0 || self.count(Work::ExitCommit) > 0 {
+        loop {
+            activity.close_runs().await;
+            if self.count(Work::ExitCommit) == 0 {
+                break;
+            }
             tokio::time::sleep(WRITERS_INTERVAL).await;
         }
         if let Ok(socket) = facade_base::paths::daemon_socket() {

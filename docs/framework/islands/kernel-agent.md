@@ -2,10 +2,11 @@
 
 ## Guide
 
-The agent child island of the [kernel](kernel.md) runs one tokio task per managed agent, the actor. The actor owns
-the agent's terminal copy, its screen and screen log, its state, the typist that types calls and delivers messages,
-the clients watching it and the startup that readies the CLI's tools. The daemon reaches it only through its handle,
-and starts it on a run of [kernel: runs](kernel-runs.md).
+The agent child island of the [kernel](kernel.md) runs one tokio task per managed agent, the actor. The actor owns the
+agent's terminal copy, its screen and screen log, its state, the typist that types calls and delivers messages, the
+clients watching it and the startup that readies the CLI's tools. [`runtime`](kernel-runs.md#runtime) starts it on a run
+of [kernel: runs](kernel-runs.md) and reaches it only through its handle. The daemon has the `Agent` that `runtime`
+makes of that handle.
 
 ```mermaid
 flowchart LR
@@ -34,17 +35,17 @@ flowchart LR
 
 - **Boundaries.** The actor never touches the database, knows other agents, decides when a run starts or ends, or
   types into a terminal that is not Facade Framework's. Each child's own boundaries are under its "Never does".
-- **Talks to.** The daemon, through `AgentHandle` and `AgentCommand`; the server's screen watches, through the
-  viewer channel; messages, through the `Ledger` they implement; [screen](screen.md) and [drivers](drivers.md) for reading what the
-  CLI draws.
+- **Talks to.** `runtime`, which sends it an `AgentCommand` through its `AgentHandle` and gives it the run's event
+  stream; the daemon's screen watches, through the viewer channel; the daemon's messages, through the `Ledger` they
+  implement; [screen](screen.md) and [drivers](drivers.md) for reading what the CLI draws.
 
 ## Reference
 
 ### agent
 
-One tokio task per agent, the actor, that owns the agent's terminal and screen, and the handle the rest of the daemon reaches it through.
+One tokio task per agent, the actor, that owns the agent's terminal and screen, and the handle `runtime` reaches it through.
 
-- **Owns:** one actor per agent the daemon started (a guest has a handle with no actor). The actor holds the terminal (a `PtyIo`), the input waiting for it, the screen and its screen log, the state, the typist, the viewers and the start of each run. The agent's record (`AgentInfo`) is shared with its handles under a leaf lock; only the actor changes it while it runs. `framework/screens/<id>/`: one folder per agent, deleted through `Screens`.
+- **Owns:** one actor per agent the daemon started (a guest has none). The actor holds the terminal (a `PtyIo`), the input waiting for it, the screen and its screen log, the state, the typist, the viewers and the start of each run. The agent's `Status` is shared with its handles under a leaf lock; only the actor changes it while it runs. The rest of the agent's record, such as its name and creator, is the daemon's ([daemon](daemon.md#the-listed-record)). `framework/screens/<id>/`: one folder per agent, deleted through `Screens`.
 - **Keeps:**
   - Input and exits reach only the run they name. Each run has a number, starting at `FIRST_RUN`; `WriteInput`, `ProcessExited` and `StartPrompt` for any other run are refused as ended or dropped. An exit of a run whose terminal is not installed yet waits until it is.
   - Automatic input never interleaves (RULES 1.10). Messages wait behind the start prompt and
@@ -100,18 +101,15 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
   - The frames can reuse row allocations. At the end of a turn the actor lets go of a frame that no
     reader keeps. The daemon keeps up to four reusable views, each with up to 160 KiB of storage. It
     drops a frame's cell contents before returning the storage.
-  - The actor releases an ended run's terminal engine and closes its screen log after output has
-    drained and the last viewer has left. Released screens share a read-only blank screen until
-    a caller needs their saved content.
-    When the last managed run settles, the daemon releases its unused view storage and SQLite
-    pager memory.
+  - The actor releases an ended run's terminal engine and closes its screen log after output has drained and the last
+    viewer has left. Released screens share a read-only blank screen until a caller needs their saved content. When the
+    last managed run is let go, `runtime` releases the unused view storage and the daemon its SQLite pager memory.
   - A question taller than the screen, such as Kiro's trust-all-tools warning, pushes its top into
     the scrollback, where the CLI's redraw after the answer cannot reach. When the person or Facade Framework
     answers a question of the CLI's own before anything was said in a new session, the actor erases
     the scrollback (`CSI 3 J`, logged and shown) if it holds at most a screenful.
-  - The record shows a run's end before anything waiting on the run learns it. The installed run
-    number changes when its terminal is installed. Input is fenced from the previous run as soon
-    as restart preparation begins.
+  - The status shows a run's end before anything waiting on the run learns it. The installed run number changes when its
+    terminal is installed. Input is fenced from the previous run as soon as restart preparation begins.
   - Restart preparation reserves the next run and its requested size, waits for screen log room,
     and keeps the ended screen. Once the replacement run is committed and its terminal opens,
     the actor finishes the old viewer frame, logs an empty screen with fresh terminal modes,
@@ -131,20 +129,21 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     leaves.
   - After validating a viewer resize, the actor applies any supplied editor color sample to the
     named foreground, background and cursor slots. The indexed ANSI palette stays in use.
-  - A screen snapshot carries the agent name, process state and any recorded exit from the actor.
-    An exact final snapshot waits for the existing exit drain and admits no live viewer.
-    A dedicated Shell viewer signals the watched run's terminal exit independently of queued screen changes.
-    Inspect includes the authenticated client kind and source machine of shell and editor viewers.
-  - A CLI waiting for the person or reporting an error is published at once; other changes of the record within 200 ms go out together.
-  - The actor publishes the state through `UnknownHold` (MSG-48). Startup and the title glyph go by
-    the reading itself, and delivery by the input. What decides from the published record, such as
-    notices, viewers and session-name following, looks for `Starting`, `Working`, `WaitingForYou`,
-    `Error`, a change from `Working` or a first input; the hold neither shows, makes nor hides
-    any of them. After a person's keys from an attached terminal, until the typist next writes or a
-    new run starts, the hold also compares the state `Record::publish` last sent, so a state
-    recorded since and not yet sent, such as Claude's `Working` for `/exit`, does not end it. The
-    topic never carried that state and the hold still puts back only `Idle` or `JustDone`, so this
-    too neither shows, makes nor hides any of them.
+  - A screen snapshot carries the process state and any recorded exit from the actor. The daemon adds the agent's name
+    from its record. An exact final snapshot waits for the existing exit drain and admits no live viewer. A dedicated
+    Shell viewer signals the watched run's terminal exit independently of queued screen changes. Inspect includes the
+    authenticated client kind and source machine of shell and editor viewers.
+  - The actor reports each change of the status as `Event::Changed`, and the daemon then reads the status and publishes
+    the record. A CLI waiting for the person or reporting an error is reported at once; other changes within 200 ms go
+    out together.
+  - The actor puts the state into the status through `UnknownHold` (MSG-48). Startup and the title glyph go by the
+    reading itself, and delivery by the input. What decides from the published record, such as notices, viewers and
+    session-name following, looks for `Starting`, `Working`, `WaitingForYou`, `Error`, a change from `Working` or a
+    first input; the hold neither shows, makes nor hides any of them. After a person's keys from an attached terminal,
+    until the typist next writes or a new run starts, the hold also compares the state that `Shared::show` last gave the
+    daemon to publish, so a state recorded since and not yet sent, such as Claude's `Working` for `/exit`, does not end
+    it. The topic never carried that state and the hold still puts back only `Idle` or `JustDone`, so this too neither
+    shows, makes nor hides any of them.
   - If a configured Facade Framework server fails to connect by the managed run's startup deadline, the
     actor logs the configuration path supplied when the run was prepared.
   - At most `MAX_INPUT_BYTES` (1 MiB) of input waits, counted as the CLI's terminal takes it.
@@ -162,29 +161,33 @@ One tokio task per agent, the actor, that owns the agent's terminal and screen, 
     under its original deadline. `LetGoBeforeStop` releases the signal pipe.
 - **Never does:** touch the database; know other agents; decide when a run starts or ends; type into a terminal that is not Facade Framework's.
 - **Interface:**
-  - `spawn(ActorStart, rx, tx, changes) -> anyhow::Result<AgentHandle>`. `ActorStart` carries the
-    record, `PtyMaster`, `ScreenStart`, rule name, `Ledger`, `StateStart` and initial colors.
-    `InstallRun` carries `Option<TerminalColors>`. `None` leaves the screen's colors in use and `Some`
-    replaces all of them, before the actor reads the run's terminal.
-  - `AgentHandle` provides the current `info()`, `title()`, `rule()`, `exit()` and `installed_record()`.
-    `lock_run_change()` serializes run transitions. `send(AgentCommand)` addresses the actor.
-    `hold_tools_connection(run: u64, stage: ToolsStage) -> Option<ToolsConnection>` counts a verified
-    connection for the current installed run until its guard drops. A Guest has methods for
-    applying its committed name and updating its online state.
+  - `spawn(ActorStart, rx, tx, events) -> anyhow::Result<AgentHandle>`, and `spawn_with_trust` with the decision about
+    an automatic trust answer. `ActorStart` carries the agent's ID, its first `Status`, `PtyMaster`, `ScreenStart`, rule
+    name, `Ledger`, `StateStart` and initial colors. `events` is the first run's stream. `InstallRun` carries the next
+    run's stream and `Option<TerminalColors>`. `None` leaves the screen's colors in use and `Some` replaces all of them,
+    before the actor reads the run's terminal.
+  - `AgentHandle` provides the current `status()`, `run()`, `rule()`, `exit()` and `settled()`, which turns true once
+    viewers were told the exit after the run's last output. `show_status()` also notes the state that clients see
+    (MSG-48). `send(AgentCommand)` addresses the actor. `refuse_input(run) -> Option<Refusal>` keeps a run from taking
+    input until the `Refusal` drops (LIFE-10).
+    `hold_tools_connection(run: u64, stage: ToolsStage) -> Option<ToolsConnection>` counts a verified connection for the
+    current installed run until its guard drops.
+  - `Status::incident` numbers what a run needs someone for: a wait for the person or an error. The number tells one
+    trouble from the next of its kind. The daemon times it for the creator's notice (MSG-24).
   - `AgentCommand` includes `WriteInput` and `ResizeTerminal`, `AttachViewer`, `ResizeViewer` and `RemoveViewer`,
     `ReadScreen` and `Inspect`, along with run transitions and paste settlement. `Input` is `Raw`
     keys, `Typed` text or keys, or a `Message`.
   - `Screens`: `new(folder)`, `folder(id)`, `remove(id)`, `delete_without_records(kept)`.
   - For recovery: `recover`, `recover_after_clean_end`, `saved_size`, `screen_writes`, `state_file`, `read_kept`, `instant_of`.
 
-The agent layer is `agent/mod.rs` (the interface above), `agent/actor.rs` (the task's loop),
-`agent/person.rs` (the person's keys), `agent/frames.rs` (the frame the readers share) and
-`agent/card.rs` (the person's line as the message box shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what each child learns to the next. Its loop waits on
-commands, the terminal, tools connections and timers. Output goes from the terminal into the screen, then to
-viewers, state, readiness and the typist. Readiness hands the keys it wants pressed to a closure
-that turns them into typist calls. The typist's output goes into the terminal's input queue.
-The actor feeds each state reading to the status glyph and sends any title update through viewers.
-Only the actor publishes the record.
+The agent layer is `agent/mod.rs` (the interface above), `agent/actor.rs` (the task's loop), `agent/person.rs` (the
+person's keys), `agent/frames.rs` (the frame the readers share) and `agent/card.rs` (the person's line as the message
+box shows it). The seven child islands are plain values the actor owns. They have no task or lock. The actor passes what
+each child learns to the next. Its loop waits on commands, the terminal, tools connections and timers. Output goes from
+the terminal into the screen, then to viewers, state, readiness and the typist. Readiness hands the keys it wants
+pressed to a closure that turns them into typist calls. The typist's output goes into the terminal's input queue. The
+actor feeds each state reading to the status glyph and sends any title update through viewers. Only the actor changes
+the status and reports that it changed.
 
 #### terminal
 
@@ -225,7 +228,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
 - **Owns:** the `Screen`, the open screen log, the checkpoint being written and the count of checkpoints being written. The files in `framework/screens/<id>/`: `<g>.checkpoint` (size, a redraw with scrollback, a SHA-256 checksum), `<g>.log` (output, resize and synchronized-update-end records), and `current`, which names the published generation.
 - **Keeps:** Every change is logged before the screen takes it. After 4 MiB of output a clean screen requests a checkpoint slot in arrival order. It keeps logging while it waits. The released slot wakes the oldest eligible request, and that checkpoint holds the slot from capture through publication. At the log's 64 MiB cap a checkpoint is forced, and the log says what a recovery from it loses (TERM-48). A full log reads no output until its checkpoint is written. A retry that confirms a published generation still rotates a full log before taking more output. A quiet agent cancels its queued optional request. The exit barrier closes optional admission before counting the writers already active. A checkpoint is synced before `current` names it, and the folder is synced before older generations are deleted. Recovery starts from the published checkpoint or a valid older one. Folders and files are private through base (0700 and 0600 on Unix); a folder is synced through base, which needs nothing on Windows.
 - **Never does:** touch the terminal; read CLI rules; know viewers; delete the agent's folder.
-- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` and `set_narrow_selector(bool)` (TERM-45), each for the screen it holds and every screen it holds later; reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`; the first two take how the screen counts columns (TERM-45) from `narrows_selector(rule)` before they replay. The daemon's lifecycle waits for `screen_writes()` to reach 0 before it exits or a newer build takes over.
+- **Interface:** `create(folder, id, cols, rows)` (async), `recovered(folder, id, screen, log)`, `released(folder, id)`; changes: `feed(bytes) -> ParsedOutput`, `resize(cols, rows)`, `end_synchronized_update()`, `set_colors(TerminalColors)` and `set_narrow_selector(bool)` (TERM-45), each for the screen it holds and every screen it holds later; reads: `screen() -> &Screen`, `is_held()`; checkpoints: `checkpoint_if_due()`, `is_full()`, `checkpoint_waiting()`, `checkpoint_running()`, `checkpoint_waits()` (admission and completion futures), `admit_checkpoint(slot)`, `finish_checkpoint(written)`; memory: `let_go()`, `hold()`, `hold_with_log()`, `finish()` (async). Recovery uses `recover`, `recover_after_clean_end` and `saved_size`; the first two take how the screen counts columns (TERM-45) from `narrows_selector(rule)` before they replay. `Runtime::close` waits for `screen_writes()` to reach 0 before the daemon exits or a newer build takes over.
 - `set_named_colors(&mut self, colors: TerminalColors)` replaces the three named slots, including
   any absent slot, and retains all indexed ANSI slots. Like `set_colors`, it updates the held Screen
   and the sample used when the same Logged Screen opens a Screen again.
@@ -243,9 +246,8 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     `Working` and retains any unseen completion. Next come `JustDone`, the brief `Working` hold,
     `Starting`, `Idle`, a failed start (`Error`), and `Unknown`.
   - A recognized input interaction supplies its wait kind when known. Other input interactions use `unknown`.
-  - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls
-    from it to `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the
-    actor publishes.
+  - `UnknownHold` keeps a published `Idle` or `JustDone` for up to two seconds after the reading falls from it to
+    `Unknown`, as when a CLI clears its screen to exit (MSG-48). It changes only what the status shows.
   - The daemon continues to show `Working` for two seconds after work stops unless a higher-priority
     state takes over. A turn someone asked for that ends unwatched records a completion until a
     terminal shows the agent.
@@ -267,9 +269,9 @@ The terminal, as a `PtyIo`, and the input waiting for it.
     relay of that run can allow another 120 seconds from that connection. Both allowances end
     by the 150-second cap. A recognized startup question pauses the timers. An answer starts
     a new window (START-45).
-  - The actor returns its daemon's startup slot when the run reaches readiness, needs the
-    person, errors or ends (START-63). Readiness can include an authenticated initializer of a
-    CLI that defers listing its tools.
+  - The actor drops the launch's `StartSlot`, which gives its place back, when the run reaches readiness, needs the
+    person, errors or ends (START-63). Readiness can include an authenticated initializer of a CLI that defers listing
+    its tools.
   - On Linux, when the start deadline passes before the CLI has shown native readiness, the actor publishes the startup
     Error and the tool state at the deadline (START-44, START-46). It checks inotify capacity in the background and adds
     the result to the existing detail text while the same run still has that startup error. Each failing run confirms
@@ -294,7 +296,7 @@ The terminal, as a `PtyIo`, and the input waiting for it.
   - The state file keeps who asked for the stop beside `stopped`, so the next daemon still names them (LIFE-15). A
     file that Facade Framework 0.0.4 or earlier wrote has no stopper and reads `stopped` alone. Those builds ignore
     the stopper and drop it when they save the state again.
-- **Never does:** touch the terminal; change the agent's record; publish.
+- **Never does:** touch the terminal; change the agent's status; report a change.
 - **Interface:** `new(cli, started, kept, exit, screen)`; evidence: `take_event(event, sync_open)`, `reads_screen()`, `has_report_evidence()`, `observe(&Frame)`, `asks(kind: Option<WaitKind>, now)`, `observe_question_composer(redrawn)`, `native_wait()`; run: `ended(exit, stopped, stopped_by)`, `restarted(started, tools)`, `recovered(now)`; people: `said(Submission)`, `asked()`, `seen()`; tools: `tools_connections(connections: ToolsConnections)`, `tools_not_started()`; reads: `read(now, Viewing) -> StateReading`, `said_line()`, `kept()`, `started()`, `works()`, `start_bound()`, `tools_given()`. The actor runs `keep(file, changes)`. Start and recovery use `Kept::new_run`, `state_file`, `read_kept` and `instant_of`.
 
 #### glyph
@@ -323,14 +325,13 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   message its own first write and keeps the before and occupied frames for that delivery.
 - **Keeps:**
   - Each call goes in whole and in order; a pause counts from when its bytes reached the terminal.
-  - `Ledger::begin_paste` records the start of the paste before the typist offers the symbol
-    to the terminal. Until the terminal accepts it, the typist rechecks the input at each step. If
-    the checks fail, the typist calls `release_unissued_paste`. On success, the typist returns the
-    message to the queue with its original deadline. If the call fails, the typist writes nothing
-    and retries. The attempt does not count as a probe. The symbol follows the terminal's current
-    bracketed paste mode, as do direct text calls. A symbol that does not show is never written
-    again. Only the body uses the delivery encoding in the CLI rule (MSG-33).
-    `framework/crates/kernel/src/typing.rs` encodes every write.
+  - `Ledger::begin_paste` records the start of the paste before the typist offers the symbol to the terminal. Until the
+    terminal accepts it, the typist rechecks the input at each step. If the checks fail, the typist calls
+    `Ledger::give_back`. On success, the typist returns the message to the queue with its original deadline. If the call
+    fails, the typist writes nothing and retries. The attempt does not count as a probe. The symbol follows the
+    terminal's current bracketed paste mode, as do direct text calls. A symbol that does not show is never written
+    again. Only the body uses the delivery encoding in the CLI rule (MSG-33). `framework/crates/kernel/src/typing.rs`
+    encodes every write.
   - The actor checks the input again before the terminal accepts each write. For the symbol, the
     Backspace that takes it back, the start of the body and Enter, the actor waits only for output
     available on its first attempt at that write. For messages over 4 KiB, it reads all pending
@@ -371,26 +372,27 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   - With console typing, characters above U+FFFF go as key-down records, a text's line breaks as presses of the rule's line break key, a key-down and a key-up record each, where it names one, and the wait before a call's Enter adds `per_char` for each UTF-16 code unit.
   - With key-records typing, which a CLI without console typing gets on Windows where its rule asks, the whole paste, its brackets and line breaks too, goes as key-down records; keys, Enter among them, go as before (MSG-33).
 - **Never does:** write the terminal (it hands its bytes to the actor); read the screen except through the reading the actor gives it; take the person's keys; touch the database.
-- **Interface.** The daemon builds `Typing::text(text, enter, sender)`, `Typing::keys(names)` and
-  `MessageTyping::{new, start_prompt}(text, number, deadline, submission)`. The actor uses
-  `new(cli, console_typing, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`,
-  `fail_prompt(prompt, reason)`, `fail_all(written, why)`, `hold_pastes()`, and
-  `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, tool_start_deadline }`.
-  The startup deadline accompanies the stroke that the actor will offer to the terminal.
-  `tool_write_issued(offset)` establishes the stroke's receipt position at handoff. A terminal
-  query reply can use the queue while the stroke awaits handoff. `note_tool_write(written, written_at)`
-  uses Terminal's byte progress to return the write time once for that stroke. The actor gives
-  Readiness this time before the typist advances to another receipt. `withdraw_tool_writes` drops
-  startup calls still waiting in the typist and the receipt for a revoked actor intent.
-  The actor supplies a complete frame and the current native wait, and calls `input_edited()`
-  when an outside key can change the text. It reads `take_submitted()`, `take_entered()`,
-  `held_bytes()`, `typing()`, `busy()`, `pasting()`, `occupies_input()`, `paste_hold_until()`,
-  `types_calls()` and `reads_input()`.
-- `agent/ledger.rs` states what the typist asks and tells the keeper of the messages: `Ledger`, which messages
-  implement as `DeliveryHandle`. Its calls are `still_to_type(number)`; `begin_paste(number, now, deadline, needs) ->
-  Begin`, which answers until when the delivery may last, that the message is gone, or that it could not be recorded;
-  `release_unissued_paste(numbers)`; and `settle(numbers, outcome)` with an `Outcome`. The typist says how long its text
-  takes to write, and messages set the deadline from it.
+- **Interface.** The daemon builds `Typing::text(text, enter, sender)` and `Typing::keys(names)`. `runtime` makes a
+  `MessageTyping::{new, start_prompt}(text, number, deadline, submission)` of each `Letter`. The actor uses
+  `new(cli, console_typing, Arc<dyn Ledger>)`, `push`, `deliver`, `deliver_first`, `fail_all(written, why)`,
+  `hold_pastes()`, and
+  `step(now, written, queued, modes, writes, observe) -> Step { write, wake, delivery, tool_start_deadline }`. The
+  startup deadline accompanies the stroke that the actor will offer to the terminal. `tool_write_issued(offset)`
+  establishes the stroke's receipt position at handoff. A terminal query reply can use the queue while the stroke awaits
+  handoff. `note_tool_write(written, written_at)` uses Terminal's byte progress to return the write time once for that
+  stroke. The actor gives Readiness this time before the typist advances to another receipt. `withdraw_tool_writes`
+  drops startup calls still waiting in the typist and the receipt for a revoked actor intent. The actor supplies a
+  complete frame and the current native wait, and calls `input_edited()` when an outside key can change the text. It
+  reads `take_submitted()`, `take_entered()`, `held_bytes()`, `typing()`, `busy()`, `pasting()`, `occupies_input()`,
+  `paste_hold_until()`, `types_calls()` and `reads_input()`.
+- `runtime/ledger.rs` states what the typist asks and tells the daemon's messages: `Ledger`, which they implement as
+  `DeliveryHandle`. Its calls are `still_to_type(number)`; `begin_paste(number, now, deadline, needs) -> Begin`, which
+  answers until when the delivery may last, that the message is gone, or that it could not be recorded;
+  `give_back(numbers)`, false where that could not be recorded; and `settle(numbers, outcome) -> Settlement`, which
+  names the deliveries that were still open and says whether the `Outcome` was recorded. The typist says how long its
+  text takes to write, and messages set the deadline from it. It calls the ledger in its agent's turn and holds no lock.
+  The actor does not settle a start prompt that it cannot take: `PromptHold::deliver` tells the daemon why, and the
+  daemon settles it.
 
 #### viewers
 
@@ -404,7 +406,7 @@ The actor uses `new(rule)`, `restart()`, `update(state, has_report)`, `frame_int
   behind gets its redraw before the exit. When the new terminal is installed on resume, a viewer still behind with more than
   1 MiB queued is disconnected so its client can reconnect (TERM-35). `Removed` comes last.
 - **Never does:** change the screen; read the terminal; decide when the exit goes out.
-- **Interface:** the actor: `new()`, `request(ViewerRequest)`, `admit(&Screen, exit, process)`, `remove(viewer)`, `show(&ParsedOutput)`, `redraw_all()`, `catch_up(&Screen, exit) -> bool`, `send_exit(&Screen, exit)`, `finish_run(&Screen, exit)`, `finish(&Screen, exit)`, `is_watched()`, `is_behind()`. The server's screen watches: `viewer_channel()`, `ViewerReceiver::{recv, stalled}`, `ViewerSnapshot`, `ViewerChange`.
+- **Interface:** the actor: `new()`, `request(ViewerRequest)`, `admit(&Screen, exit, process)`, `remove(viewer)`, `show(&ParsedOutput)`, `redraw_all()`, `catch_up(&Screen, exit) -> bool`, `send_exit(&Screen, exit)`, `finish_run(&Screen, exit)`, `finish(&Screen, exit)`, `is_watched()`, `is_behind()`. The daemon's screen watches, in the `Viewer` that `Agent::attach` returns: `ViewerReceiver::{recv, stalled}`, `ViewerSnapshot`, `ViewerChange`.
 
 #### readiness
 

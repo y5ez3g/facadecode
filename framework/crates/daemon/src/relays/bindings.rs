@@ -9,7 +9,7 @@ use facade_base::unix_process;
 
 use crate::guests::RelayProcess;
 use crate::store::NativeRelayTable;
-use facade_kernel::runtime::runs::RunIdentity;
+use facade_kernel::runtime::RunIdentity;
 
 #[derive(Default)]
 struct LegacyRuns {

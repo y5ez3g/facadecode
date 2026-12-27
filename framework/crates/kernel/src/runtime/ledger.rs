@@ -13,24 +13,26 @@ pub trait Ledger: Send + Sync {
     /// Whether message `number` is still to be typed: open, its paste not begun, and not read.
     fn still_to_type(&self, number: u64) -> bool;
 
-    /// The sender of each delivery among `numbers` that is still open, with its number.
-    fn open_senders(&self, numbers: &[u64]) -> Vec<(u64, String)>;
-
     /// Records that the paste of message `number` begins, before any of it is written. Its delivery
     /// ends by `deadline`, or later where writing the text takes `needs` (MSG-55).
     fn begin_paste(&self, number: u64, now: Instant, deadline: Instant, needs: Duration) -> Begin;
 
-    /// Returns a recorded paste to the pending messages when no bytes were issued. Returns false
-    /// where that could not be recorded.
-    fn release_unissued_paste(&self, numbers: &[u64]) -> bool;
+    /// Gives a recorded paste back: nothing of it is in the CLI's input, and its messages are still
+    /// to be typed. Returns false where that could not be recorded.
+    fn give_back(&self, numbers: &[u64]) -> bool;
 
-    /// Ends the deliveries among `numbers` still open, as `outcome` says. Returns false where they
-    /// stay open because the outcome could not be recorded.
-    fn settle(&self, numbers: &[u64], outcome: Outcome) -> bool;
+    /// Ends the deliveries among `numbers` still open, as `outcome` says. The typist notes those
+    /// that fail, for its actor to log with what the input showed (MSG-54).
+    fn settle(&self, numbers: &[u64], outcome: Outcome) -> Settlement;
+}
 
-    /// Ends them as `settle` does, for a typist that notes each failure for its actor to log with
-    /// what the input showed (MSG-54).
-    fn settle_noted(&self, numbers: &[u64], outcome: Outcome) -> bool;
+/// What a settlement found and did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settlement {
+    /// The deliveries that were still open.
+    pub open: Vec<u64>,
+    /// False where they stay open, because the outcome could not be recorded.
+    pub recorded: bool,
 }
 
 /// Whether a paste may begin.
@@ -228,16 +230,6 @@ pub(crate) mod tests {
             open.contains_key(&number) && kept[&number].paste.is_none()
         }
 
-        fn open_senders(&self, numbers: &[u64]) -> Vec<(u64, String)> {
-            let open = self.open.lock().unwrap();
-            let kept = self.store.kept.lock().unwrap();
-            numbers
-                .iter()
-                .filter(|number| open.contains_key(number))
-                .map(|number| (*number, kept[number].message.from.clone()))
-                .collect()
-        }
-
         fn begin_paste(
             &self,
             number: u64,
@@ -265,7 +257,7 @@ pub(crate) mod tests {
             Begin::Until(until)
         }
 
-        fn release_unissued_paste(&self, numbers: &[u64]) -> bool {
+        fn give_back(&self, numbers: &[u64]) -> bool {
             if !self.store.writable() {
                 return false;
             }
@@ -278,10 +270,15 @@ pub(crate) mod tests {
             true
         }
 
-        fn settle(&self, numbers: &[u64], outcome: Outcome) -> bool {
+        fn settle(&self, numbers: &[u64], outcome: Outcome) -> Settlement {
             let unissued = matches!(outcome, Outcome::Withdrawn { .. });
             let mut open = self.open.lock().unwrap();
             let mut kept = self.store.kept.lock().unwrap();
+            let still_open = numbers.iter().filter(|number| open.contains_key(number));
+            let mut settlement = Settlement {
+                open: still_open.copied().collect(),
+                recorded: true,
+            };
             for number in numbers {
                 let Some(message) = open.get(number).and_then(|_| kept.get_mut(number)) else {
                     continue;
@@ -292,7 +289,8 @@ pub(crate) mod tests {
                 }
                 let writable = self.store.writable();
                 if unissued && !writable {
-                    return false;
+                    settlement.recorded = false;
+                    return settlement;
                 }
                 let ended = Message {
                     delivery: outcome.delivery(&facade_base::time::iso_now()),
@@ -312,11 +310,7 @@ pub(crate) mod tests {
                 let delivery = open.remove(number).expect("an open delivery");
                 delivery.settled.send_replace(Some(settled));
             }
-            true
-        }
-
-        fn settle_noted(&self, numbers: &[u64], outcome: Outcome) -> bool {
-            self.settle(numbers, outcome)
+            settlement
         }
     }
 

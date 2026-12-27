@@ -6,7 +6,7 @@ use std::time::Duration;
 use facade_base::api_v1::Operation;
 use facade_base::api_v1::daemon::{self as wire, Caller};
 use facade_base::model::agent::{
-    ANSWER_WAIT, AgentRef, ManagedAgent, WaitKind, error_words, exit_words,
+    ANSWER_WAIT, AgentRef, ManagedAgent, Stopper, WaitKind, error_words, exit_words,
 };
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::model::message::{
@@ -19,12 +19,13 @@ use serde_json::Value;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::agents::AgentHandle;
 use crate::api;
 use crate::delivery::pending_message;
 use crate::lifecycle::Work;
 use crate::messages::{self, Due, Posted, PromptNotice, PromptWatch, Settled};
 use crate::{Daemon, log};
-use facade_kernel::runtime::agent::{AgentHandle, Incident, Trouble};
+use facade_kernel::runtime::{Incident, RunEnd, Trouble};
 
 /// How long a continuously blocked or errored run waits before its creator is told.
 const WAIT_REPORT_DELAY: Duration = Duration::from_secs(30);
@@ -117,12 +118,19 @@ impl Daemon {
         self.route_notice(recipient, notice);
     }
 
+    /// What `handle`'s creator is told as its run ended by `end`: nothing where the creator itself
+    /// stopped it.
     pub(crate) fn creator_end_notice(
         &self,
         handle: &AgentHandle,
+        end: &RunEnd,
     ) -> Option<(AgentRef, wire::Notice)> {
-        let info = handle.observed_exit()?;
+        let info = handle.info();
         let creator = info.creator_ref()?;
+        let stopper = end.stopped_by.as_ref().and_then(Stopper::agent_ref);
+        if end.creator_receipt || (end.stopped && stopper.as_ref() == Some(&creator)) {
+            return None;
+        }
         let agent = api::wire_ref(&info.reference());
         let resumable = info.session.is_some()
             && crate::catalog::cli(handle.rule()).is_some_and(facade_kernel::session::resumes);
@@ -372,7 +380,10 @@ impl Daemon {
         let due = Due::within(remaining.map(|time| time.as_millis() as u64));
         let message = self.notice_message(recipient, source, text, &due);
         if let Posted::New(message, mut settled) = self.messages.post(message, None, None, false)?
-            && (agent.is_guest() || self.hand_to_typist(&agent, &message, due.instant).await)
+            && (agent.is_guest()
+                || self
+                    .hand_to_typist(&agent, &message, due.instant, false)
+                    .await)
         {
             self.messages
                 .settle_by_deadline(messages::number(&message), &mut settled, due.instant)

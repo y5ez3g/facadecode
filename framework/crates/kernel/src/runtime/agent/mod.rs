@@ -1,5 +1,5 @@
-//! An agent: one actor task that owns its terminal, screen, state, status glyph, typist, viewers
-//! and the start of each run, and the handle the rest of the daemon reaches it through.
+//! What runs of an agent: one actor task that owns its terminal, screen, state, status glyph,
+//! typist, viewers and the start of each run, and the handle the runtime reaches it through.
 //!
 //! The actor answers commands before it reads more output, and reads at most 64 KiB at a time.
 //! Output goes into the screen log before the screen parses it. Each run of the CLI has a number:
@@ -12,7 +12,6 @@ mod actor;
 mod card;
 mod frames;
 mod glyph;
-pub mod ledger;
 mod person;
 mod readiness;
 mod reading;
@@ -29,7 +28,7 @@ mod viewers;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use facade_base::api_v1::{Size, daemon::AttachmentInfo};
@@ -40,17 +39,18 @@ use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::terminal::PtyMaster;
 use facade_base::{
     model::agent::{
-        AgentLabel, AgentsUpdate, HowEnded, ManagedAgent, ManagedAgentState, StateDetail, Stopper,
-        WaitKind,
+        ManagedAgentState, Said, StateDetail, Stopper, ToolsReason, ToolsState, WaitKind,
     },
     model::terminal::InputInfo,
 };
 use facade_screen::{Screen, TerminalColors};
-use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::time::Instant;
 
+use crate::runtime::RunId;
+use crate::runtime::events::Reporter;
+use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
-use ledger::Ledger;
 
 pub use facade_base::key_input::MAX_INPUT_BYTES;
 pub use frames::release_view_storage;
@@ -61,7 +61,8 @@ pub use screen::{
 pub use state::{Kept, instant_of, read_kept, state_file};
 pub use typist::{MessageTyping, Typing, TypingAnswer};
 pub use viewers::{
-    ViewerChange, ViewerSender, ViewerSnapshot, viewer_channel, viewer_channel_with_exit,
+    ViewerChange, ViewerReceiver, ViewerSender, ViewerSnapshot, viewer_channel,
+    viewer_channel_with_exit,
 };
 
 /// Rows of scrollback each agent's screen keeps.
@@ -73,7 +74,7 @@ pub const FIRST_RUN: u64 = 1;
 
 /// The place a launch holds among those its machine starts at once, given back when it is dropped:
 /// the actor drops it once the CLI's startup settles (START-63).
-pub type StartSlot = Box<dyn Send>;
+pub type StartSlot = Box<dyn Send + Sync>;
 
 /// The pause after an Escape, so that the CLI does not read it with the next key as Alt.
 const ESCAPE_DELAY: Duration = Duration::from_millis(50);
@@ -126,20 +127,20 @@ impl Input {
     }
 }
 
-/// The agent record and current terminal facts, taken at one moment.
+/// The status and the current terminal facts, taken at one moment.
 pub struct Inspection {
-    pub agent: ManagedAgent,
+    pub status: Status,
     pub input: InputInfo,
     pub colors: TerminalColors,
+    /// Whether the session the CLI reports is followed.
     pub session_tracking: bool,
     pub viewers: Vec<String>,
     pub attachments: Vec<AttachmentInfo>,
-    pub title: Option<String>,
     pub launch_command: Option<String>,
 }
 
 /// Says whether input was taken.
-pub(crate) type InputReply = oneshot::Sender<Result<(), InputRejection>>;
+pub type InputReply = oneshot::Sender<Result<(), InputRejection>>;
 
 /// Why input was not taken.
 #[derive(Debug)]
@@ -200,9 +201,9 @@ pub enum AgentCommand {
     },
     ReadScreen {
         lines: usize,
-        reply: oneshot::Sender<(facade_screen::Reading, ManagedAgent)>,
+        reply: oneshot::Sender<(facade_screen::Reading, Status)>,
     },
-    /// Reads the record, the input and whether the session is followed.
+    /// Reads the status, the input and whether the session is followed.
     Inspect {
         reply: oneshot::Sender<Inspection>,
     },
@@ -214,7 +215,7 @@ pub enum AgentCommand {
         stopped: bool,
         stopped_by: Option<Stopper>,
     },
-    /// The session the CLI reported, already committed; the record shows it from now on.
+    /// The session the CLI reported, already saved; the status shows it from now on.
     RecordSession(Option<String>),
     /// Reserves run `run` and its size. Refuses input for earlier runs and lets go of the old
     /// terminal. Keeps the ended screen and replies when the log has room for the reset.
@@ -226,9 +227,11 @@ pub enum AgentCommand {
     },
     /// Installs run `run`'s terminal once its process and cleared exit are committed. Finishes the
     /// old viewer frame, logs the screen reset and applies the new size before reading any output.
-    /// Replies with the running record. A run that ended meanwhile then ends at once.
+    /// The run reports to `events` from then on. Replies with the status once that shows it
+    /// running. A run that ended meanwhile then ends at once.
     InstallRun {
         run: u64,
+        events: Reporter,
         master: PtyMaster,
         pid: u32,
         birth: Option<String>,
@@ -242,7 +245,7 @@ pub enum AgentCommand {
         colors: Option<TerminalColors>,
         allow_auto_trust: bool,
         trust_note: Option<PathBuf>,
-        reply: oneshot::Sender<ManagedAgent>,
+        reply: oneshot::Sender<Status>,
     },
     /// Tells viewers the agent is removed, waits for a checkpoint being written, replies and ends
     /// the actor. The screen folder may go after the reply.
@@ -257,9 +260,11 @@ pub enum AgentCommand {
         ready: oneshot::Sender<()>,
     },
     /// The start prompt of run `run`, typed before every waiting message, or None where none comes.
+    /// The answer comes at once: whether the run took it.
     StartPrompt {
         run: u64,
         prompt: Option<MessageTyping>,
+        reply: InputReply,
     },
     /// A newer Facade Framework takes over: stop typing and reading the terminal, write the state's last
     /// facts and stop requesting optional checkpoints. Reply once no read is under way, what the
@@ -276,16 +281,13 @@ pub enum AgentCommand {
     SettlePaste {
         reply: oneshot::Sender<()>,
     },
-    /// Renames the agent, publishes the record, and replies with it.
-    Rename {
-        name: String,
-        reply: oneshot::Sender<ManagedAgent>,
-    },
 }
 
 /// What an actor starts from.
 pub struct ActorStart {
-    pub info: ManagedAgent,
+    /// The agent's ID, which names it in the log and in its screen's files.
+    pub id: String,
+    pub status: Status,
     /// The terminal; None for an agent whose terminal closed.
     pub master: Option<PtyMaster>,
     pub screen: ScreenStart,
@@ -300,8 +302,6 @@ pub struct ActorStart {
     pub launch_command: Option<String>,
     /// Where the typist settles the messages it delivers.
     pub deliveries: Arc<dyn Ledger>,
-    /// Recovery just observed the loss of the terminal for this run.
-    pub observed_loss: bool,
     pub state: StateStart,
 }
 
@@ -340,50 +340,46 @@ pub enum ScreenStart {
     Released,
 }
 
-/// Starts the actor of an agent at run [`FIRST_RUN`]. `rx` and `tx` are made before the CLI starts
-/// or is recovered, so that an exit sent meanwhile waits for the actor. Trust stays with the person.
+/// Starts the actor of an agent at run [`FIRST_RUN`], which reports to `events`. `rx` and `tx` are
+/// made before the CLI starts or is recovered, so that an exit sent meanwhile waits for the actor.
+/// Trust stays with the person.
 pub fn spawn(
     start: ActorStart,
     rx: mpsc::Receiver<AgentCommand>,
     tx: mpsc::Sender<AgentCommand>,
-    changes: broadcast::Sender<AgentsUpdate>,
+    events: Reporter,
 ) -> anyhow::Result<AgentHandle> {
-    spawn_with_trust(start, rx, tx, changes, false)
+    spawn_with_trust(start, rx, tx, events, false)
 }
 
-/// Starts the actor with the daemon's explicit decision for this run's native trust prompt.
+/// Starts the actor with an explicit decision for this run's native trust prompt.
 pub fn spawn_with_trust(
     start: ActorStart,
     rx: mpsc::Receiver<AgentCommand>,
     tx: mpsc::Sender<AgentCommand>,
-    changes: broadcast::Sender<AgentsUpdate>,
+    events: Reporter,
     allow_auto_trust: bool,
 ) -> anyhow::Result<AgentHandle> {
-    let shared = Arc::new(Shared::new(start.info.clone()));
+    let shared = Arc::new(Shared::new(start.status.clone()));
     let room = Arc::new(Notify::new());
-    let (exit_tx, exit) = watch::channel(start.info.exit.clone());
+    let (exit_tx, exit) = watch::channel(start.status.exit.clone());
     let (settled_tx, settled) = watch::channel(false);
     let (output_tx, output) = watch::channel(());
-    let (incident_tx, incident) = watch::channel(Incident::default());
     // Followed from before the agent can be found, so no connection of its tools is missed.
-    let running = start.info.process == ProcessState::Running && start.info.exit.is_none();
+    let running = start.status.process == ProcessState::Running && start.status.exit.is_none();
     let mut connections = ToolsConnections::new(FIRST_RUN, running);
     // START-46: Carry the keeper's confirmed stop into the recovered run's relay reading.
     connections.stopping = running && start.state.keeper_stopping;
     let (tools_tx, tools_rx) = watch::channel(connections);
     let tools = Arc::new(tools_tx);
     let handle = AgentHandle {
-        id: start.info.agent_id.clone(),
+        id: start.id.clone(),
         commands: tx,
         shared: shared.clone(),
         room: room.clone(),
         exit,
         settled,
         output,
-        incident,
-        rule: start.rule.clone(),
-        start_prompt: None,
-        run_change: Arc::new(tokio::sync::Mutex::new(())),
         tools: tools.clone(),
     };
     let links = actor::Links {
@@ -392,8 +388,7 @@ pub fn spawn_with_trust(
         exit: exit_tx,
         settled: settled_tx,
         output: output_tx,
-        changes,
-        incident: incident_tx,
+        events,
         tools,
         tools_connections: tools_rx,
     };
@@ -401,52 +396,69 @@ pub fn spawn_with_trust(
     Ok(handle)
 }
 
+/// What runs of an agent, at one moment. The rest of the agent's record is its lister's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    /// The run this is about: the last one installed.
+    pub run: RunId,
+    pub process: ProcessState,
+    pub pid: Option<u32>,
+    pub exit: Option<ProcessExit>,
+    pub cols: Option<u16>,
+    pub rows: Option<u16>,
+    /// The CLI's session, once it is saved.
+    pub session: Option<String>,
+    pub state: ManagedAgentState,
+    pub state_detail: Option<StateDetail>,
+    pub said: Option<Said>,
+    pub tools_state: ToolsState,
+    pub tools_reason: Option<ToolsReason>,
+    /// The full title the CLI gave its terminal.
+    pub title: Option<String>,
+    pub incident: Incident,
+}
+
+impl Status {
+    /// The status of a first run in `state`, which nothing else is known of yet.
+    pub(crate) fn new(state: ManagedAgentState) -> Status {
+        Status {
+            run: RunId(FIRST_RUN),
+            process: ProcessState::Running,
+            pid: None,
+            exit: None,
+            cols: None,
+            rows: None,
+            session: None,
+            state,
+            state_detail: None,
+            said: None,
+            tools_state: ToolsState::NotInjected,
+            tools_reason: None,
+            title: None,
+            incident: Incident::default(),
+        }
+    }
+}
+
 /// What the actor and its handles share about the agent and its runs.
 struct Shared {
-    /// A leaf lock: held only for a copy, a field update or a publication, which never waits.
+    /// A leaf lock: held only for a copy or a field update, which never waits.
     record: Mutex<Record>,
     /// The run that newly admitted input is for, advanced before its terminal is installed.
     run: AtomicU64,
 }
 
 struct Record {
-    info: ManagedAgent,
-    installed_run: u64,
-    stop: Option<Arc<StopTicket>>,
-    title: Option<String>,
-    observed_end: bool,
-    /// MSG-48: the state and detail the `agents` topic last carried.
+    status: Status,
+    /// The runs that take no more input, one entry for each [`Refusal`].
+    refused: Vec<u64>,
+    /// MSG-48: the state and detail that clients last saw.
     sent: (ManagedAgentState, Option<StateDetail>),
 }
 
 impl Record {
-    fn stop_pending(&self, run: u64) -> bool {
-        self.info.process == ProcessState::Running
-            && self.installed_run == run
-            && self
-                .stop
-                .as_ref()
-                .is_some_and(|stop| stop.run == run && stop.pending())
-    }
-
-    /// DAPI-13: the record the `agents` topic gives, and `agent.inspect` gives the Shell and MCP: a
-    /// run whose stop was accepted shows as ended by that stop until it settles.
-    fn published(&self) -> ManagedAgent {
-        let mut info = self.info.clone();
-        if self.stop_pending(self.installed_run) {
-            let stopper = self.stop.as_ref().and_then(|stop| stop.stopper.clone());
-            ended_by_stop(&mut info, stopper);
-        }
-        info
-    }
-
-    /// DAPI-19: sent while the record's lock is held, so that publications follow the stop's state.
-    fn publish(&mut self, changes: &broadcast::Sender<AgentsUpdate>) {
-        let agent = self.published();
-        self.sent = (agent.state, agent.state_detail.clone());
-        let _ = changes.send(AgentsUpdate::Updated {
-            agent: Box::new(agent),
-        });
+    fn refuses(&self, run: u64) -> bool {
+        self.refused.contains(&run)
     }
 }
 
@@ -459,13 +471,13 @@ pub enum Trouble {
 }
 
 impl Trouble {
-    fn of(info: &ManagedAgent) -> Option<Self> {
-        if info.process != ProcessState::Running {
+    fn of(status: &Status) -> Option<Self> {
+        if status.process != ProcessState::Running {
             return None;
         }
-        match info.state {
+        match status.state {
             ManagedAgentState::WaitingForYou => {
-                let kind = info.state_detail.as_ref().and_then(|detail| detail.kind);
+                let kind = status.state_detail.as_ref().and_then(|detail| detail.kind);
                 let known = kind.filter(|kind| kind.waiting_for().is_some());
                 Some(Self::Waiting(known.unwrap_or(WaitKind::Unknown)))
             }
@@ -477,105 +489,55 @@ impl Trouble {
 
 /// An agent's trouble, and how often it has changed: the number tells one trouble from the next of
 /// its kind, even where nobody saw the agent do well between them.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Incident {
     pub number: u64,
     pub trouble: Option<Trouble>,
 }
 
-/// What everyone who waits for a stop is told.
-pub type StopAnswer = Result<StoppedRun, ErrorBody>;
-
-#[derive(Clone, Debug)]
-pub struct StoppedRun {
-    pub exit: ProcessExit,
-    // A caller removing the agent needs the exit even if the address cannot be projected.
-    pub label: Result<AgentLabel, ErrorBody>,
-}
-
-/// An accepted stop of one run, shared by everyone who waits for it (LIFE-12).
-pub struct StopTicket {
-    pub run: u64,
-    /// LIFE-15: who asked for the stop, for the run's state.
-    pub stopper: Option<Stopper>,
-    // The actor can record a queued run's exit and then install a different run.
-    ended: OnceLock<ManagedAgent>,
-    reply: watch::Sender<Option<StopAnswer>>,
-}
-
-impl StopTicket {
-    fn new(run: u64, stopper: Option<Stopper>) -> Self {
-        Self {
-            run,
-            stopper,
-            ended: OnceLock::new(),
-            reply: watch::channel(None).0,
-        }
-    }
-
-    fn record_exit(&self, record: &ManagedAgent) {
-        self.ended.get_or_init(|| record.clone());
-    }
-
-    /// The record of its run as it ended by itself, before the stop was carried out.
-    pub fn ended(&self) -> Option<&ManagedAgent> {
-        self.ended.get()
-    }
-
-    pub fn pending(&self) -> bool {
-        self.reply.borrow().is_none()
-    }
-
-    pub fn answer(&self) -> Option<StopAnswer> {
-        self.reply.borrow().clone()
-    }
-
-    pub fn settle(&self, answer: StopAnswer) {
-        self.reply.send_replace(Some(answer));
-    }
-
-    pub async fn wait(&self) -> StopAnswer {
-        let mut reply = self.reply.subscribe();
-        reply
-            .wait_for(Option::is_some)
-            .await
-            .expect("the stop ticket holds its sender")
-            .as_ref()
-            .expect("the stop has settled")
-            .clone()
-    }
-}
-
-/// DAPI-13: shows `info` as ended by an accepted stop, asked for by `stopper` (LIFE-15). Its exit
-/// follows when the CLI has exited.
-fn ended_by_stop(info: &mut ManagedAgent, stopper: Option<Stopper>) {
-    info.process = ProcessState::Ended;
-    info.state = ManagedAgentState::Ended;
-    info.state_detail = Some(StateDetail {
-        how: Some(HowEnded::Stopped),
-        stopped_by: stopper,
-        ..Default::default()
-    });
-}
-
 impl Shared {
-    fn new(info: ManagedAgent) -> Self {
-        let sent = (info.state, info.state_detail.clone());
+    fn new(status: Status) -> Self {
+        let sent = (status.state, status.state_detail.clone());
+        let run = AtomicU64::new(status.run.0);
         Self {
             record: Mutex::new(Record {
-                info,
-                installed_run: FIRST_RUN,
-                stop: None,
-                title: None,
-                observed_end: false,
+                status,
+                refused: Vec::new(),
                 sent,
             }),
-            run: AtomicU64::new(FIRST_RUN),
+            run,
+        }
+    }
+
+    /// The status as clients are about to see it, which the actor keeps for MSG-48. A run that
+    /// takes no more input shows as ended to them.
+    fn show(&self) -> Status {
+        let mut record = self.record.lock().unwrap();
+        record.sent = if record.refuses(record.status.run.0) {
+            (ManagedAgentState::Ended, None)
+        } else {
+            (record.status.state, record.status.state_detail.clone())
+        };
+        record.status.clone()
+    }
+}
+
+/// Keeps a run from taking input. Dropping it lets the run take input again.
+pub struct Refusal {
+    shared: Arc<Shared>,
+    run: u64,
+}
+
+impl Drop for Refusal {
+    fn drop(&mut self) {
+        let mut record = self.shared.record.lock().unwrap();
+        if let Some(at) = record.refused.iter().position(|run| *run == self.run) {
+            record.refused.swap_remove(at);
         }
     }
 }
 
-/// The way to an agent's actor. A guest's handle has no actor behind it.
+/// The way to an agent's actor.
 #[derive(Clone)]
 pub struct AgentHandle {
     id: String,
@@ -585,167 +547,43 @@ pub struct AgentHandle {
     exit: watch::Receiver<Option<ProcessExit>>,
     settled: watch::Receiver<bool>,
     output: watch::Receiver<()>,
-    incident: watch::Receiver<Incident>,
-    rule: Option<String>,
-    start_prompt: Option<u64>,
-    run_change: Arc<tokio::sync::Mutex<()>>,
     tools: Arc<watch::Sender<ToolsConnections>>,
 }
 
 impl AgentHandle {
-    /// The handle of guest `info`, a session the person started in a terminal that is not
-    /// Facade Framework's. No actor answers it: whatever is sent finds the channel closed.
-    pub fn guest(info: ManagedAgent) -> AgentHandle {
-        let (commands, _) = mpsc::channel(1);
-        AgentHandle {
-            id: info.agent_id.clone(),
-            commands,
-            shared: Arc::new(Shared::new(info)),
-            room: Arc::new(Notify::new()),
-            exit: watch::channel(None).1,
-            settled: watch::channel(false).1,
-            output: watch::channel(()).1,
-            incident: watch::channel(Incident::default()).1,
-            rule: None,
-            start_prompt: None,
-            run_change: Arc::new(tokio::sync::Mutex::new(())),
-            tools: Arc::new(watch::channel(ToolsConnections::new(FIRST_RUN, false)).0),
-        }
-    }
-
-    /// Records used by tests that project agent state without starting actors or CLIs.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn for_record(info: ManagedAgent, rule: String) -> Self {
-        Self {
-            rule: Some(rule),
-            ..Self::guest(info)
-        }
-    }
-
     pub fn id(&self) -> &str {
         &self.id
     }
 
-    /// A copy of the agent's record.
-    pub fn info(&self) -> ManagedAgent {
-        self.shared.record.lock().unwrap().info.clone()
+    /// A copy of the agent's status.
+    pub fn status(&self) -> Status {
+        self.shared.record.lock().unwrap().status.clone()
     }
 
-    /// The record as the `agents` topic gives it (DAPI-13).
-    pub fn published(&self) -> ManagedAgent {
-        self.shared.record.lock().unwrap().published()
+    /// The status, to be shown to clients now (MSG-48).
+    pub fn show_status(&self) -> Status {
+        self.shared.show()
     }
 
-    /// Tells the `agents` topic the record as it gives it now (DAPI-13, DAPI-19).
-    pub fn publish(&self, changes: &broadcast::Sender<AgentsUpdate>) {
-        self.shared.record.lock().unwrap().publish(changes);
-    }
-
-    /// The record with the number of the incident it shows.
-    pub fn prompt_result_facts(&self) -> (ManagedAgent, u64) {
-        let record = self.shared.record.lock().unwrap();
-        (record.info.clone(), self.incident.borrow().number)
-    }
-
-    /// What the agent's runs need someone for, as it changes. It ends with the agent.
-    pub fn incidents(&self) -> watch::Receiver<Incident> {
-        self.incident.clone()
-    }
-
-    pub fn with_start_prompt(mut self, prompt: Option<u64>) -> Self {
-        self.start_prompt = prompt;
-        self
-    }
-
-    /// The prompt the installed run could still owe, if it was the original start.
-    pub fn start_prompt(&self) -> Option<u64> {
-        self.start_prompt.filter(|_| self.run() == FIRST_RUN)
-    }
-
-    pub fn observed_exit(&self) -> Option<ManagedAgent> {
-        let record = self.shared.record.lock().unwrap();
-        record.observed_end.then(|| record.info.clone())
-    }
-
-    /// The full title supplied by the terminal, for the caller to project.
-    pub fn title(&self) -> Option<String> {
-        self.shared.record.lock().unwrap().title.clone()
-    }
-
-    /// The installed run number and record as they stand under the same lock.
-    pub fn installed_record(&self) -> (u64, ManagedAgent) {
-        let record = self.shared.record.lock().unwrap();
-        (record.installed_run, record.info.clone())
-    }
-
-    /// LIFE-10, LIFE-12: Accept at most one queued stop for the installed, live run, asked for by
-    /// `stopper` where known (LIFE-15). A new stop is published at once (DAPI-19).
-    pub fn accept_stop(
-        &self,
-        stopper: Option<Stopper>,
-        changes: &broadcast::Sender<AgentsUpdate>,
-    ) -> Option<(Arc<StopTicket>, ManagedAgent, bool)> {
-        let mut record = self.shared.record.lock().unwrap();
-        if record.info.process != ProcessState::Running || record.info.exit.is_some() {
-            return None;
-        }
-        if let Some(stop) = &record.stop
-            && stop.run == record.installed_run
+    /// LIFE-10: from now on run `run` takes no input, also from senders that wait for room. None
+    /// where it is not the installed run or has ended.
+    pub fn refuse_input(&self, run: u64) -> Option<Refusal> {
         {
-            return Some((stop.clone(), record.info.clone(), false));
-        }
-        let stop = Arc::new(StopTicket::new(record.installed_run, stopper));
-        record.stop = Some(stop.clone());
-        record.publish(changes);
-        let info = record.info.clone();
-        drop(record);
-        self.room.notify_waiters();
-        Some((stop, info, true))
-    }
-
-    /// LIFE-12: Clears the settled stop. A run that it did not end shows as running again.
-    pub fn finish_stop(&self, stop: &Arc<StopTicket>, changes: &broadcast::Sender<AgentsUpdate>) {
-        let mut record = self.shared.record.lock().unwrap();
-        if record
-            .stop
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, stop))
-        {
-            record.stop = None;
-            if record.info.process == ProcessState::Running {
-                record.publish(changes);
+            let mut record = self.shared.record.lock().unwrap();
+            let status = &record.status;
+            if status.run.0 != run
+                || status.process != ProcessState::Running
+                || status.exit.is_some()
+            {
+                return None;
             }
+            record.refused.push(run);
         }
-    }
-
-    pub fn stop_pending(&self, run: u64) -> bool {
-        self.shared.record.lock().unwrap().stop_pending(run)
-    }
-
-    /// The accepted stop of run `run` while it has not settled.
-    pub fn pending_stop(&self, run: u64) -> Option<Arc<StopTicket>> {
-        let record = self.shared.record.lock().unwrap();
-        record
-            .stop_pending(run)
-            .then(|| record.stop.clone())
-            .flatten()
-    }
-
-    pub fn stop_projection(&self) -> (ManagedAgent, bool) {
-        let record = self.shared.record.lock().unwrap();
-        (
-            record.info.clone(),
-            record.stop_pending(record.installed_run),
-        )
-    }
-
-    pub fn is_guest(&self) -> bool {
-        self.shared.record.lock().unwrap().info.guest
-    }
-
-    /// The name of the CLI rule the agent was started by.
-    pub fn rule(&self) -> Option<&str> {
-        self.rule.as_deref()
+        self.room.notify_waiters();
+        Some(Refusal {
+            shared: self.shared.clone(),
+            run,
+        })
     }
 
     /// The run that input sent now is for.
@@ -772,11 +610,6 @@ impl AgentHandle {
     /// ended: a sender refused for room may try again.
     pub fn input_room_changed(&self) -> Arc<Notify> {
         self.room.clone()
-    }
-
-    /// Waits for the lock that serializes adoption, stop, removal and resume.
-    pub async fn lock_run_change(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.run_change.clone().lock_owned().await
     }
 
     /// Whether no actor takes commands any more.
@@ -817,7 +650,7 @@ impl AgentHandle {
             })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub fn tools_connected(&self) -> ToolsConnection {
         self.hold_tools_connection(self.run(), ToolsStage::Listed)
             .expect("the test's run accepts tool connections")
@@ -849,23 +682,6 @@ impl AgentHandle {
     /// Sends `command` to the actor, waiting for room. False where no actor takes it.
     pub async fn send(&self, command: AgentCommand) -> bool {
         self.commands.send(command).await.is_ok()
-    }
-
-    /// Records the committed YOLO setting for a resumed run.
-    pub fn set_yolo(&self, yolo: bool) {
-        self.shared.record.lock().unwrap().info.yolo = yolo;
-    }
-
-    /// Applies a guest's committed name. A guest has no actor to take the rename command.
-    pub fn rename_guest(&self, name: String) -> ManagedAgent {
-        let mut record = self.shared.record.lock().unwrap();
-        record.info.name = name;
-        record.info.clone()
-    }
-
-    /// A guest ended.
-    pub fn mark_ended(&self) {
-        self.shared.record.lock().unwrap().info.process = ProcessState::Ended;
     }
 }
 

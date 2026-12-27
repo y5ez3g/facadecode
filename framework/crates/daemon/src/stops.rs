@@ -10,12 +10,13 @@ use facade_base::api_v1::daemon::Caller;
 use facade_base::model::agent::{ManagedAgent, Stopper};
 use facade_base::model::error::{ErrorBody, Reason};
 
+use facade_kernel::runtime::agent_stopped;
+
+use crate::agents::{AgentHandle, StopAnswer, StopTicket, StoppedRun};
 use crate::lifecycle::{Work, WorkGuard};
-use crate::operations::agent_stopped;
 use crate::service::agent_label_of;
 use crate::startup_slots::StartupSlots;
 use crate::{Cancel, Daemon, effect_time_left, log};
-use facade_kernel::runtime::agent::{AgentHandle, StopAnswer, StopTicket, StoppedRun};
 
 /// LIFE-15: who asks for a stop, as the run's state keeps it.
 fn stopper(caller: &Caller) -> Stopper {
@@ -147,14 +148,17 @@ impl Daemon {
         if let Some(ended) = self.queued_exit(job) {
             return Ok(ended);
         }
-        if job.agent.run() != job.ticket.run {
+        if job.agent.run() != Some(job.ticket.run) {
             return Err(agent_stopped(job.agent.id()));
         }
-        let result = self
-            .stop_run(&job.agent, job.ticket.stopper.clone())
+        let stopper = job.ticket.stopper.clone();
+        let by_creator = (job.agent.info().creator_ref())
+            .is_some_and(|creator| stopper.as_ref().and_then(Stopper::agent_ref) == Some(creator));
+        let stopped = (job.agent.runs()?)
+            .stop(job.ticket.run, stopper, by_creator)
             .await
             .map_err(|error| self.with_agent_error(&job.agent, error))?;
-        if !result.already_ended
+        if !stopped.already_ended
             && let Some(caller) = &job.caller
         {
             log(
@@ -167,121 +171,39 @@ impl Daemon {
             );
         }
         Ok(StoppedRun {
-            exit: result.exit,
+            exit: stopped.exit,
             label: self.agent_label(&job.agent),
         })
     }
 
     fn queued_exit(&self, job: &StopJob) -> Option<StoppedRun> {
-        let record = job.ticket.ended()?;
+        let record = job.agent.ended_before(&job.ticket)?;
         let exit = record.exit.clone().expect("the queued run ended");
         let label = self
             .agent_address(&record.reference())
-            .map(|address| agent_label_of(record.clone(), address, job.agent.rule().is_some()));
+            .map(|address| agent_label_of(record, address, job.agent.rule().is_some()));
         Some(StoppedRun { exit, label })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::time::Duration;
 
-    use facade_base::api_v1::daemon::ConnectedMachine;
     use facade_base::api_v1::{encode_line, keeper};
     use facade_base::model::agent::{
         AgentState, AgentsUpdate, HowEnded, ManagedAgentState, ToolsReason, ToolsState,
     };
-    use facade_base::process::{ProcessExit, ProcessState};
-    use facade_base::programs::Held;
-    use facade_base::terminal::{TestCli, test_terminal};
+    use facade_base::process::ProcessState;
+    use facade_base::terminal::test_terminal;
     use facade_base::test_support::TestFolder;
+    use facade_kernel::runtime::ToolsStage;
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    use tokio::sync::{broadcast, mpsc, oneshot};
     use tokio::time::timeout;
 
     use super::*;
-    use crate::network::Network;
-    use crate::store::Store;
-    use facade_kernel::runtime::agent::{
-        self, ActorStart, AgentCommand, Kept, MAX_QUEUED_COMMANDS, ScreenStart, StateStart,
-    };
-    use facade_kernel::runtime::runs::{Runs, ToolsGiven};
-
-    const MACHINE: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
-    const FIVE_SECONDS: Duration = Duration::from_secs(5);
-
-    /// A daemon over an empty store, with no process and no background task started.
-    fn daemon(folder: &Path) -> Arc<Daemon> {
-        // The kernel finds an agent's CLI among those a test installs here.
-        crate::catalog::catalog();
-        let machine = ConnectedMachine {
-            machine_id: MACHINE.into(),
-            boot_id: facade_base::model::machine::new_boot_id(),
-            name: "keeper-fixture".into(),
-            build: facade_base::build_id(),
-            ssh_cleans_processes: None,
-        };
-        let program = folder.join("facade-fixture");
-        std::fs::write(&program, []).unwrap();
-        let held = Arc::new(Held::open(&program, "fixture").unwrap());
-        Arc::new(Daemon::new(
-            folder,
-            Store::in_memory(),
-            MACHINE.into(),
-            Network::new(machine, None, mpsc::unbounded_channel().0),
-            Runs::new(folder, held, mpsc::unbounded_channel().0),
-        ))
-    }
-
-    /// Agent #a1 Pixel, a Claude Code at its empty input, with the CLI's end of its terminal.
-    fn pixel(daemon: &Daemon, folder: &Path, tools: ToolsGiven) -> (AgentHandle, TestCli) {
-        let (master, mut cli) = test_terminal(80, 24).unwrap();
-        let border = "─".repeat(80);
-        let input = format!("\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}\r\n{border}\x1b[2;3H");
-        cli.write_output(input.as_bytes()).unwrap();
-        let screen = folder.join("screens").join("a1");
-        let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
-        let start = ActorStart {
-            info: crate::records::tests::agent("a1", "Pixel", None, "a1", true),
-            master: Some(master),
-            screen: ScreenStart::New(screen.clone()),
-            untouched_input: true,
-            colors: Default::default(),
-            rule: Some("claude".into()),
-            captures: false,
-            launch_command: None,
-            deliveries: Arc::new(daemon.messages.delivery_handle()),
-            observed_loss: false,
-            state: StateStart {
-                trust_note: None,
-                tools_config: None,
-                file: agent::state_file(&screen),
-                kept: Kept::new_run(tools),
-                keeper_stopping: false,
-                started: tokio::time::Instant::now(),
-                process: None,
-                start_slot: None,
-            },
-        };
-        let changes = broadcast::channel(16).0;
-        (agent::spawn(start, rx, tx, changes).unwrap(), cli)
-    }
-
-    async fn ask<T>(
-        agent: &AgentHandle,
-        command: impl FnOnce(oneshot::Sender<T>) -> AgentCommand,
-    ) -> T {
-        let (reply, answered) = oneshot::channel();
-        agent.mailbox().send(command(reply)).await.unwrap();
-        answered.await.unwrap()
-    }
-
-    async fn rename(agent: &AgentHandle, name: &str) {
-        let name = name.to_owned();
-        ask(agent, |reply| AgentCommand::Rename { name, reply }).await;
-    }
+    use crate::agents::tests::{FIVE_SECONDS, MACHINE, daemon, exit_with, pixel, run_over};
 
     async fn reads_tools(agent: &AgentHandle, state: ToolsState) {
         timeout(FIVE_SECONDS, async {
@@ -295,16 +217,14 @@ mod tests {
 
     async fn keeper_stop_and_relay_loss(refused: bool, disconnect_before_reply: bool) {
         let folder = TestFolder::new("keeper-stop-and-relay-loss");
-        let daemon = daemon(&folder);
-        let (agent, _cli) = pixel(&daemon, &folder, ToolsGiven::Injected);
-        let mut relay = Some(agent.tools_connected());
+        let daemon = daemon(&folder).await;
+        let (agent, _cli) = pixel(&daemon, None, true).await;
+        let runs = agent.runs().unwrap();
+        let mut relay = runs.tools_connected(runs.run(), ToolsStage::Listed);
+        assert!(relay.is_some());
         reads_tools(&agent, ToolsState::Available).await;
 
-        let (master, _kept_cli) = test_terminal(80, 24).unwrap();
-        let mut keeper = daemon
-            .runs
-            .test_stop_connection(agent.id(), agent.run(), master)
-            .await;
+        let mut keeper = daemon.runtime.connect_test_keeper().await;
         // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
         let mut published = daemon.changes.subscribe();
         let stopped = tokio::spawn({
@@ -329,13 +249,16 @@ mod tests {
         assert_eq!(request["method"], keeper::methods::CALL);
         assert_eq!(request["params"]["op"], "agent.stop");
         assert!(agent.stop_projection().1);
-        let Ok(AgentsUpdate::Updated { agent: stopping }) = published.try_recv() else {
-            panic!("the accepted stop is published before the keeper is asked");
+        // What the run itself reports is published too, before the stop as running.
+        let stopping = loop {
+            let Ok(AgentsUpdate::Updated { agent }) = published.try_recv() else {
+                panic!("the accepted stop is published before the keeper is asked");
+            };
+            if agent.process == ProcessState::Ended {
+                break agent;
+            }
         };
-        assert_eq!(
-            (stopping.process, stopping.state),
-            (ProcessState::Ended, ManagedAgentState::Ended)
-        );
+        assert_eq!(stopping.state, ManagedAgentState::Ended);
         assert_eq!(
             stopping.state_detail.and_then(|detail| detail.how),
             Some(HowEnded::Stopped)
@@ -343,7 +266,7 @@ mod tests {
         assert!(stopping.exit.is_none());
         if disconnect_before_reply {
             drop(relay.take());
-            assert!(agent.holds_tools_to_the_end());
+            assert!(runs.holds_tools_to_the_end());
         }
         let _refusing_peer = if refused {
             let error =
@@ -360,12 +283,18 @@ mod tests {
             None
         };
         let error = stopped.await.unwrap().expect_err("the stop failed");
-        let Ok(Ok(AgentsUpdate::Updated { agent: restored })) =
-            timeout(FIVE_SECONDS, published.recv()).await
-        else {
-            panic!("LIFE-12: the failed stop publishes the running agent again");
-        };
-        assert_eq!(restored.process, ProcessState::Running);
+        let restored = timeout(FIVE_SECONDS, async {
+            loop {
+                let Ok(AgentsUpdate::Updated { agent }) = published.recv().await else {
+                    panic!("the agent stays listed");
+                };
+                if agent.process == ProcessState::Running {
+                    break agent;
+                }
+            }
+        })
+        .await
+        .expect("LIFE-12: the failed stop publishes the running agent again");
         assert_ne!(restored.state, ManagedAgentState::Ended);
         let (record, stop_pending) = agent.stop_projection();
         assert!(
@@ -382,10 +311,10 @@ mod tests {
             assert_eq!(info.tools_reason, Some(ToolsReason::Disconnected));
         } else {
             assert_eq!(error.data.reason, Reason::Unavailable);
-            assert!(agent.holds_tools_to_the_end());
+            assert!(runs.holds_tools_to_the_end());
             assert_eq!(agent.info().tools_state, ToolsState::Available);
         }
-        ask(&agent, |reply| AgentCommand::Remove { reply }).await;
+        runs.remove().await;
     }
 
     /// DAPI-13, START-46: A refusal restores visibility and the actual reading of the live run.
@@ -405,12 +334,12 @@ mod tests {
     #[tokio::test]
     async fn dapi_21_a_queued_natural_exit_keeps_its_label_through_resume() {
         let folder = TestFolder::new("queued-stop-exit");
-        let daemon = daemon(&folder);
+        let daemon = daemon(&folder).await;
         let mut permits = Vec::new();
         for _ in 0..32 {
             permits.push(daemon.stops.slots.acquire_stop().await);
         }
-        let (agent, _cli) = pixel(&daemon, &folder, ToolsGiven::NotInjected);
+        let (agent, _cli) = pixel(&daemon, None, false).await;
         let accept = || daemon.accept_stop(&agent, None, &Cancel::default(), None);
         let (ticket, accepted) = accept().unwrap();
         let (repeated, _) = accept().unwrap();
@@ -418,51 +347,18 @@ mod tests {
         assert!(Arc::ptr_eq(&ticket, &repeated));
         tokio::task::yield_now().await;
 
-        rename(&agent, "Renamed before exit").await;
-        let exit = ProcessExit {
-            code: Some(23),
-            signal: None,
-            reason: None,
-            at: "2026-11-10T00:00:00.000Z".into(),
-        };
-        let ended = AgentCommand::ProcessExited {
-            run: ticket.run,
-            exit: exit.clone(),
-            stopped: false,
-            stopped_by: None,
-        };
-        agent.mailbox().send(ended).await.unwrap();
-        timeout(FIVE_SECONDS, agent.settled().wait_for(|settled| *settled))
-            .await
-            .unwrap()
-            .unwrap();
-        let next_run = ticket.run + 1;
+        agent.rename("Renamed before exit".into(), &daemon.changes);
+        let exit = exit_with(23);
+        daemon.runtime.report_exit("a1", exit.clone());
+        run_over(&agent).await;
+        let runs = agent.runs().unwrap();
         let (master, _next_cli) = test_terminal(80, 24).unwrap();
-        ask(&agent, |reply| AgentCommand::PrepareRestart {
-            run: next_run,
-            cols: 80,
-            rows: 24,
-            reply,
-        })
-        .await;
-        ask(&agent, |reply| AgentCommand::InstallRun {
-            run: next_run,
-            master,
-            pid: 4242,
-            birth: None,
-            started: tokio::time::Instant::now(),
-            start_slot: None,
-            captures: false,
-            launch_command: None,
-            tools: ToolsGiven::NotInjected,
-            tools_config: None,
-            colors: None,
-            allow_auto_trust: false,
-            trust_note: None,
-            reply,
-        })
-        .await;
-        rename(&agent, "Replacement run").await;
+        let resumed = runs.resume_on(false, master).await.unwrap();
+        let (_, events, _) = resumed.install().await.unwrap();
+        daemon.follow_run(agent.clone(), events, false);
+        let next_run = runs.run();
+        assert_ne!(next_run, ticket.run);
+        agent.rename("Replacement run".into(), &daemon.changes);
 
         assert!(ticket.pending());
         drop(permits);
@@ -477,9 +373,9 @@ mod tests {
             assert_eq!(label.state, AgentState::Ended);
         }
         let (run, record) = agent.installed_record();
-        assert_eq!(run, next_run);
+        assert_eq!(run, Some(next_run));
         assert_eq!(record.name, "Replacement run");
         assert_eq!(record.process, ProcessState::Running);
-        ask(&agent, |reply| AgentCommand::Remove { reply }).await;
+        runs.remove().await;
     }
 }

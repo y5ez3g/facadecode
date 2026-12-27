@@ -7,7 +7,7 @@ use tokio::time::Instant;
 
 use super::{Deliveries, warn};
 use crate::{MAX_TERMINAL_SEND, blocking_in_place, delivery_limit, pause_for_test};
-use facade_kernel::runtime::agent::ledger::{Begin, Ledger, Outcome};
+use facade_kernel::runtime::ledger::{Begin, Ledger, Outcome, Settlement};
 
 /// What a typist may ask of the messages: whether a message is still to be typed, leave to paste
 /// one, and how their delivery ended.
@@ -74,17 +74,6 @@ impl Ledger for DeliveryHandle {
         self.0.still_to_type(number)
     }
 
-    fn open_senders(&self, numbers: &[u64]) -> Vec<(u64, String)> {
-        let open = self.0.lock();
-        numbers
-            .iter()
-            .filter_map(|number| {
-                let delivery = open.agents.get(number)?;
-                Some((*number, delivery.message.from.clone()))
-            })
-            .collect()
-    }
-
     fn begin_paste(&self, number: u64, now: Instant, deadline: Instant, needs: Duration) -> Begin {
         match self.reserve_paste(&[number]) {
             None => Begin::NotNow,
@@ -101,7 +90,7 @@ impl Ledger for DeliveryHandle {
         }
     }
 
-    fn release_unissued_paste(&self, numbers: &[u64]) -> bool {
+    fn give_back(&self, numbers: &[u64]) -> bool {
         let mut open = self.0.lock();
         if let Err(err) = blocking_in_place(|| self.0.table.release_unissued_paste(numbers)) {
             warn(&format!("{err:#}; retaining the paste reservation"));
@@ -115,11 +104,7 @@ impl Ledger for DeliveryHandle {
         true
     }
 
-    fn settle(&self, numbers: &[u64], outcome: Outcome) -> bool {
-        self.0.settle(numbers, outcome, true)
-    }
-
-    fn settle_noted(&self, numbers: &[u64], outcome: Outcome) -> bool {
+    fn settle(&self, numbers: &[u64], outcome: Outcome) -> Settlement {
         self.0.settle(numbers, outcome, false)
     }
 }

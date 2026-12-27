@@ -35,7 +35,6 @@ pub enum ViewerChange {
 
 /// A viewer's initial screen, size, process state and requested activity, captured together.
 pub struct ViewerSnapshot {
-    pub name: String,
     pub redraw: Vec<u8>,
     pub cols: u16,
     pub rows: u16,
@@ -229,10 +228,8 @@ impl Viewers {
         screen: &Screen,
         exit: Option<&ProcessExit>,
         process: ProcessState,
-        name: &str,
     ) {
         let snapshot = ViewerSnapshot {
-            name: name.to_owned(),
             redraw: screen.redraw(request.keep_scrollback, request.include_scrollback),
             cols: screen.cols(),
             rows: screen.rows(),
@@ -513,7 +510,7 @@ mod narrow_selector_tests {
                 include_scrollback: false,
                 reply,
             };
-            Viewers::new().admit(request, &screen, None, ProcessState::Running, "a1");
+            Viewers::new().admit(request, &screen, None, ProcessState::Running);
             assert_eq!(snapshot.try_recv().unwrap().narrow_selector, narrow);
         }
     }

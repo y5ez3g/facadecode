@@ -6,10 +6,10 @@ The daemon manages one Facade home's agents. It serves the shell, the editor, MC
 machines. The crate is `facade-daemon` in `framework/crates/daemon/`. The command `facade daemon` runs its
 public `run()` entry point.
 
-Its documentation has two pages: this one for the layer, its store and its interfaces, and
-[daemon: modules](daemon-modules.md) for messages, records, locations, network, guests, lifecycle, server and MCP. The
-[kernel](kernel.md) runs the agents: the daemon decides which start, stop and resume and who may reach them, and calls
-the kernel's [agent](kernel-agent.md) and [runs](kernel-runs.md) for the rest.
+Its documentation has two pages: this one for the layer, its store and its interfaces, and [daemon:
+modules](daemon-modules.md) for messages, records, locations, network, guests, lifecycle, server and MCP. The
+[kernel](kernel.md) runs the agents: the daemon decides which start, stop and resume and who may reach them, and asks
+the kernel's [`runtime`](kernel-runs.md#runtime) for the rest.
 
 ```mermaid
 flowchart LR
@@ -20,17 +20,17 @@ flowchart LR
     SV --> L["daemon layer: Daemon, operations, delivery"]
     NW --> L
     L --> ST["store: framework/facade.db"]
-    L --> AG["kernel: agent actors"]
-    L --> RU["kernel: runs"]
-    RU <-->|Keeper API v1| K["keeper"]
+    L -->|Runtime, Agent| RT["kernel: runtime"]
+    RT -->|Events, Ledger| L
+    RT <-->|Keeper API v1| K["keeper"]
     L --> MS["messages"]
     L --> MC["mcp"]
 ```
 
 ### What it owns
 
-- The local agent list, indexed by the running machine's agent number. A client can follow records
-  from the local daemon and reachable peers in one subscription.
+- The local agent list, indexed by the running machine's agent number, with each agent's [record and accepted
+  stop](#the-listed-record). A client can follow records from the local daemon and reachable peers in one subscription.
 - `framework/facade.db`, including the record and message counters, run identity, launch options, creation
   source, Guest snapshots, saved SSH arguments and remembered routes. Earlier window and membership
   records stay in the store. The extension owns current workspace membership and Pins.
@@ -46,7 +46,8 @@ flowchart LR
 - The extension owns current workspace membership and Pins; the store keeps only the earlier window and membership
   records.
 - The keeper owns the CLI processes; the daemon holds a copy of each terminal and asks the keeper to start, stop and
-  sync runs.
+  sync runs, all through the kernel's `runtime`. Runs, terminals, screens, typing, an agent's state and the run folders
+  are the kernel's.
 - [Drivers](drivers.md) interprets each CLI; the daemon never names a CLI outside the texts a model reads.
 - The daemon reads settings through [Base](base.md), which atomically creates the template if `facade.json`
   is missing (SET-2).
@@ -61,7 +62,8 @@ flowchart LR
 | Shell, VS Code and other API clients | Daemon API v1 on the daemon socket | [Daemon API](../spec/interfaces/daemon-api.md), [server](daemon-modules.md#server) |
 | MCP relays | The `relay:1` hello, then MCP lines | [mcp](daemon-modules.md#mcp), [relay](relay.md) |
 | Peer daemons | Machine sessions over SSH, forwarding along routes | [network](daemon-modules.md#network) |
-| The keeper | Keeper API v1 on the keeper socket, with terminal copies | [kernel: runs](kernel-runs.md), [Keeper API](../spec/interfaces/keeper-api.md) |
+| The kernel | `facade_kernel::runtime`: it calls `Runtime` and `Agent`, takes each run's `Events`, and answers the typist's `Ledger` calls | [runtime](kernel-runs.md#runtime) |
+| The keeper | Keeper API v1 on the keeper socket, with terminal copies, through the kernel | [kernel: runs](kernel-runs.md), [Keeper API](../spec/interfaces/keeper-api.md) |
 | The `facade` program | `run()`, `offline_machine_name()` and `unsearched_machines()` | [Interface](#interface) |
 
 #### Depends on
@@ -94,22 +96,48 @@ flowchart LR
 |---|---|
 | `api.rs` | Projects typed API v1 values around the daemon's existing records and errors. |
 | `lib.rs` | Starts and serves this home, schedules the hourly sweep and owns shared saved-connection, numbering and receipt policy. |
+| `agents.rs` | Keeps each listed agent's record and accepted stop, joins them with the status of its runs, publishes the result, and saves what each run reports. See [the listed record](#the-listed-record). |
 | `store/` | Owns SQLite schema, migrations, table handles and transactions. The daemon publishes saved connections after the store commits. |
-| `operations.rs` | Starts, stops, resumes, renames and removes runs and records their exits. |
+| `operations.rs` | Starts, resumes, renames and removes agents. |
+| `stops.rs`, `stops/batch.rs` | Accept stops, carry them out in admission order and answer everyone who waits for one. |
 | `resume.rs` | Finds stopped Agents and saved sessions and routes a chosen resume target. A local listing reads this machine and the supplied folder. A saved candidate carries an eight-character selector if it uniquely matches across the folder's saved sessions, including hidden ones, or the full ID. The listing indexes those prefixes once and treats CLI aliases of the same rule and ID as one session (START-49). A session an agent's record holds is that agent's in the listing and in a resume by session selector. A named Shell listing reads managed Agents on the selected machine. An ended agent's row takes its native name or preview from the agent's record, which the holder writes using the recorded session ID and launch choices when the session is captured, at each turn end and when the agent ends (DAPI-17, DAPI-22). A resume finds a saved session even when its CLI's program does not start on this machine, so its start says why; the listing offers only sessions whose program starts. A resume from another machine, or one with no environment of its own, takes this machine's login environment and says so to the start, as a start does. |
 | `delivery.rs`, `command_replies.rs` | Deliver typed input, messages, initial prompts and results. A send keeps its typed target and reply reference through routing and replays receipts by request ID. The daemon serving a command-line request owns its in-memory reply waiter. |
 | `presence.rs` | Recovers Guests, retires their inboxes, validates an editor's terminal colors and maps those of a launch. |
 | `topics.rs`, `remote_agents.rs` | Maintain subscriptions, terminal viewers and each reachable peer's roster contribution. |
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
-| `recovery.rs` | Reconnects to keeper-held runs, restores screens and recovers pending deliveries. |
+| `recovery.rs` | Gives the kernel the agent records to bring back, saves what it learned of them, lists the agents and recovers pending deliveries. |
 | `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment, settings and program. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately and use the kernel's `resolve_program_from_login_shell` and Base's `system::login_path_hint` when that context came from the login shell. |
 | `waits.rs` | Times a managed run's trouble and reports it to its live agent creator, including across machines. |
 
-The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates
-SQLite, rebuilds the agents and screens, restores Guests and pending deliveries, and serves the socket
-once recovery is complete. The hourly sweep removes expired ended records and their inboxes, expires
-old messages and receipts, and prunes the daemon log.
+#### The listed record
+
+A client sees one record for each agent, and two owners supply it. `agents.rs` joins them each time it is asked, so
+neither keeps a copy of the other's part.
+
+| Kept by the daemon | Kept by the kernel |
+| --- | --- |
+| The agent's name, CLI, folder, creator, root and YOLO, and whether it is a Guest | Its installed run, process, exit and size |
+| The accepted stop of its run | Its session, state, last submission, tools and title |
+| Its messages, as the `Ledger` their typist calls | Its terminal, screen, typing and viewers |
+| `framework/facade.db` | `framework/screens/` and `framework/runs/` |
+
+- The daemon reads the status and publishes the joined record while it holds that record's lock. An older status
+  therefore never follows a newer one on the `agents` topic, and a run whose stop was accepted shows as ended until the
+  stop settles (DAPI-13, DAPI-19). Nothing is published of an agent after its removal.
+- A Guest has a record and nothing in the kernel. What is asked of its terminal is refused.
+- One task takes the events of each installed run in order. `Changed` publishes the record. A session and an exit are
+  each saved in a task of their own, so that changes go out meanwhile.
+- The daemon signs an event's receipt once the store has committed it. The kernel holds an ended run until its exit is
+  signed. If the store refuses the exit, the daemon tries again after 0.5 seconds, doubling up to 30 seconds, and does
+  not exit meanwhile (LIFE-14).
+
+#### Recovery and notices
+
+The daemon holds the service lock while it recovers. It reconnects to the keeper, opens and migrates SQLite, has the
+kernel rebuild the agents and screens, restores Guests and pending deliveries, and serves the socket once recovery is
+complete. The hourly sweep removes expired ended records and their inboxes, expires old messages and receipts, and
+prunes the daemon log.
 
 A managed agent with an agent creator earns one notice after the serving daemon observes a continuous
 30-second wait for permission, an answer or login, or a continuous 30-second error. A replacement daemon
@@ -177,9 +205,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
 
 ### Invariants
 
-- The parts receive their dependencies on construction and report back through returns, events,
-  traits or closures. A part takes its own lock. The agent list lock comes first when it is needed
-  with a part's lock.
+- The parts receive their dependencies on construction and report back through returns, events, traits or closures. A
+  part takes its own lock. The agent list lock comes first when it is needed with a part's lock. An agent's record lock
+  comes after both, and the kernel's locks come last. No lock of the kernel is held while it calls the `Ledger`.
 - An addressed Agent is a stable machine ID and agent ID. The daemon projects a copyable `aN@machine`
   from the same rules it uses to match an address. Bare numbers and names search machines that are
   already connected. A named operation that needs to start or use an Agent can follow a saved route and
@@ -206,9 +234,9 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   CLI's native history using the effective launch environment and working folder. The check applies
   to ended managed Resume candidates even without labels, and to exact or named resume before run
   preparation. A saved conversation may have no title.
-- The daemon holds a startup slot from admission until its agent actor settles startup (START-63).
-  People queue on the machine where the CLI will run. A model gets a full-capacity refusal
-  before worktree or launch preparation. Recovery counts the launches it takes back.
+- A launch holds a startup slot from admission until its agent's actor settles startup (START-63). The daemon passes the
+  slot in with the `Launch`, and the actor drops it. People queue on the machine where the CLI will run. A model gets a
+  full-capacity refusal before worktree or launch preparation. Recovery counts the launches it takes back.
 - Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
   mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
   or failure. The Shell and MCP can act on the complete admission result while the holder continues
@@ -380,10 +408,11 @@ Read the code in this order:
 
 1. `lib.rs`: `run`, `start_and_serve` and the `Daemon` value.
 2. `service.rs` dispatches protocol operations and projects public records.
-3. `operations.rs` starts a run in `start_in` and handles `resume` and `remove`.
-4. `delivery.rs` routes sends in `route_send` and hands terminal input to the actor in `hand_input`.
-5. `store/mod.rs`: `Store::open` and the cross-table transactions.
-6. `recovery.rs`: `recover`, which lists the agents before clients are served.
+3. `agents.rs`: `AgentHandle`, one listed agent, and `follow_run`, which takes what its run reports.
+4. `operations.rs` starts a run in `start_in` and handles `resume` and `remove`.
+5. `delivery.rs` routes sends in `route_send`.
+6. `store/mod.rs`: `Store::open` and the cross-table transactions.
+7. `recovery.rs`: `recover`, which lists the agents before clients are served.
 
 ### Pitfalls
 

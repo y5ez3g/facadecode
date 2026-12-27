@@ -72,14 +72,9 @@ async fn pass(actor: &mut Actor, time: Duration) {
     actor.publish_state();
 }
 
-/// The states the `agents` topic carried since the last call.
-fn sent(changes: &mut broadcast::Receiver<AgentsUpdate>) -> Vec<ManagedAgentState> {
-    std::iter::from_fn(|| changes.try_recv().ok())
-        .filter_map(|update| match update {
-            AgentsUpdate::Updated { agent } => Some(agent.state),
-            _ => None,
-        })
-        .collect()
+/// The state the `agents` topic carries now, where the actor reported a change since the last call.
+fn sent(actor: &Actor, changes: &mut Events) -> Option<ManagedAgentState> {
+    published(actor, changes).map(|status| status.state)
 }
 
 /// A person's terminal attaches to the agent, as the editor's terminal and `facade attach` do.
@@ -165,23 +160,17 @@ fn command_line() -> Sender {
 async fn at_idle(
     name: &str,
     records: &[&'static [u8]],
-) -> (
-    Actor,
-    TestCli,
-    broadcast::Receiver<AgentsUpdate>,
-    usize,
-    Arc<Messages>,
-) {
+) -> (Actor, TestCli, Events, usize, Arc<Messages>) {
     let home = facade_base::test_support::TestFolder::new(&format!("claude-{name}"));
     let (messages, _) = messages();
     let (mut actor, mut cli) = test_actor_sized(&home, &messages, "claude", 120, 30).await;
-    let mut changes = actor.links.changes.subscribe();
+    let mut changes = reports(&mut actor);
     let idle = report(records, 0, "idle");
     replay(&mut actor, &mut cli, &records[..=idle]).await;
     actor.publish_now();
     assert_eq!(
-        sent(&mut changes).last(),
-        Some(&ManagedAgentState::Idle),
+        sent(&actor, &mut changes),
+        Some(ManagedAgentState::Idle),
         "{name}"
     );
     (actor, cli, changes, idle + 1, messages)
@@ -193,7 +182,7 @@ async fn at_idle(
 async fn turn_done_unwatched(
     actor: &mut Actor,
     cli: &mut TestCli,
-    changes: &mut broadcast::Receiver<AgentsUpdate>,
+    changes: &mut Events,
     records: &[&[u8]],
     next: usize,
 ) -> usize {
@@ -209,7 +198,7 @@ async fn turn_done_unwatched(
     // Working stays published for two seconds after it stops (MSG-48).
     pass(actor, Duration::from_secs(2)).await;
     actor.publish_now();
-    assert_eq!(sent(changes).last(), Some(&ManagedAgentState::JustDone));
+    assert_eq!(sent(actor, changes), Some(ManagedAgentState::JustDone));
     done + 1
 }
 
@@ -258,9 +247,16 @@ async fn exit_typed(
         }
     }
     replay(&mut actor, &mut cli, &records[working..]).await;
+    (shown, exited(&mut actor, &mut changes).await)
+}
+
+/// The states the `agents` topic carries as the last change before the CLI's exit goes out, and
+/// then the exit.
+async fn exited(actor: &mut Actor, changes: &mut Events) -> Vec<ManagedAgentState> {
     actor.publish_now();
-    exits(&mut actor).await;
-    (shown, sent(&mut changes))
+    let before = sent(actor, changes);
+    exits(actor).await;
+    before.into_iter().chain(sent(actor, changes)).collect()
 }
 
 // MSG-48. A person typed /exit in Claude's terminal. Claude reported Working for it, withdrew the
@@ -330,9 +326,7 @@ async fn msg_48_a_typist_step_that_writes_nothing_is_not_facade_typing() {
             actor.pending_delivery.is_none() && actor.terminal.written() == written,
             "{name}: the typist wrote nothing"
         );
-        actor.publish_now();
-        exits(&mut actor).await;
-        let sent = sent(&mut changes);
+        let sent = exited(&mut actor, &mut changes).await;
         let kept = sent.split_last().is_some_and(|(last, before)| {
             *last == ManagedAgentState::Ended && before.iter().all(|state| *state == shown)
         });
@@ -355,7 +349,7 @@ async fn msg_48_claude_working_on_a_persons_prompt_is_published() {
     let working = report(&records, next, "working");
     replay(&mut actor, &mut cli, &records[working..=working]).await;
     actor.publish_now();
-    assert_eq!(sent(&mut changes), [ManagedAgentState::Working]);
+    assert_eq!(sent(&actor, &mut changes), Some(ManagedAgentState::Working));
 }
 
 // MSG-48. After a person's keys the recorded state still counts: Claude's turn on the person's
@@ -372,7 +366,7 @@ async fn msg_48_an_idle_not_yet_sent_still_holds_after_a_persons_keys() {
     let working = report(&records, next, "working");
     replay(&mut actor, &mut cli, &records[next..=working]).await;
     actor.publish_now();
-    assert_eq!(sent(&mut changes), [ManagedAgentState::Working]);
+    assert_eq!(sent(&actor, &mut changes), Some(ManagedAgentState::Working));
     let done = report(&records, working, "done");
     replay(&mut actor, &mut cli, &records[working + 1..=done]).await;
     // Working stays for two seconds after it stops (MSG-48). Then Idle is recorded, and the card
@@ -381,17 +375,17 @@ async fn msg_48_an_idle_not_yet_sent_still_holds_after_a_persons_keys() {
     {
         let record = actor.links.shared.record.lock().unwrap();
         assert_eq!(
-            (record.info.state, record.sent.0),
+            (record.status.state, record.sent.0),
             (ManagedAgentState::Idle, ManagedAgentState::Working)
         );
     }
-    assert!(sent(&mut changes).is_empty());
+    assert!(sent(&actor, &mut changes).is_none());
     let clear = report(&records, done, "clear");
     replay(&mut actor, &mut cli, &records[clear..=clear]).await;
     actor.publish_now();
-    assert_eq!(sent(&mut changes), [ManagedAgentState::Idle]);
+    assert_eq!(sent(&actor, &mut changes), Some(ManagedAgentState::Idle));
     // The reading was Unknown: it is published once the two seconds pass.
     pass(&mut actor, Duration::from_secs(2)).await;
     actor.publish_now();
-    assert_eq!(sent(&mut changes), [ManagedAgentState::Unknown]);
+    assert_eq!(sent(&actor, &mut changes), Some(ManagedAgentState::Unknown));
 }

@@ -3094,7 +3094,7 @@
       "stage": "pr",
       "existing_tests": [
         "framework/tests/tests/messages.rs:1729",
-        "framework/crates/kernel/src/runtime/agent/actor.rs:5105",
+        "framework/crates/kernel/src/runtime/agent/actor.rs:5071",
         "framework/tests/tests/messages.rs",
         "framework/crates/drivers/tests/cases/codex/input/codex.json"
       ],

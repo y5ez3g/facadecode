@@ -20,17 +20,16 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 use tokio::time::Instant;
 
+use crate::agents::AgentHandle;
 use crate::api;
 use crate::machine_service::AgentAddresses;
 use crate::network::WatchRoute;
 use crate::records::{OperationTarget, Reach};
 use crate::server::{ShellWatch, Watch, WatchChange};
-use crate::service::{actor_stopped, check_size, terminal_colors, value_of};
+use crate::service::{check_size, terminal_colors, value_of};
 use crate::store::RemovalCause;
 use crate::{Daemon, blocking_in_place};
-use facade_kernel::runtime::agent::{
-    AgentCommand, AgentHandle, ViewerChange, viewer_channel, viewer_channel_with_exit,
-};
+use facade_kernel::runtime::{Seat, View, Viewer, ViewerChange};
 
 const SCREEN_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(10);
 const CHANGES_WAITING: usize = 64;
@@ -45,7 +44,7 @@ pub(crate) struct ViewerBinding {
 
 #[derive(Clone)]
 enum ViewerTarget {
-    Local(AgentHandle),
+    Local(AgentHandle, Arc<Seat>),
     Remote {
         reference: AgentRef,
         attach: wire::AttachBinding,
@@ -149,11 +148,11 @@ impl Daemon {
     pub(crate) async fn end_viewer(&self, viewer: u64) {
         let ending = self.watch_ends.lock().unwrap().remove(&viewer);
         if let Some(ViewerBinding {
-            target: ViewerTarget::Local(agent),
+            target: ViewerTarget::Local(_, seat),
             ..
         }) = ending
         {
-            agent.send(AgentCommand::RemoveViewer { viewer }).await;
+            seat.leave().await;
         }
     }
 
@@ -163,7 +162,7 @@ impl Daemon {
             .lock()
             .unwrap()
             .get(&viewer)
-            .is_some_and(|watched| matches!(watched.target, ViewerTarget::Local(_)));
+            .is_some_and(|watched| matches!(watched.target, ViewerTarget::Local(..)));
         local.then(|| wire::AttachBinding {
             viewer,
             boot_id: self.network.local_hello().boot_id,
@@ -188,8 +187,8 @@ impl Daemon {
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), ErrorBody> {
         match self.viewer_target(caller, viewer)? {
-            ViewerTarget::Local(agent) => {
-                self.resize_local_viewer(caller, agent, viewer, size, colors)
+            ViewerTarget::Local(agent, seat) => {
+                self.resize_local_viewer(caller, &agent, &seat, size, colors)
                     .await
             }
             ViewerTarget::Remote {
@@ -235,17 +234,17 @@ impl Daemon {
         if args.boot_id != self.network.local_hello().boot_id {
             return Err(viewer_ended());
         }
-        let ViewerTarget::Local(agent) = self.viewer_target(caller, args.viewer)? else {
+        let ViewerTarget::Local(agent, seat) = self.viewer_target(caller, args.viewer)? else {
             return Err(viewer_ended());
         };
-        self.resize_local_viewer(caller, agent, args.viewer, args.size, args.colors)
+        self.resize_local_viewer(caller, &agent, &seat, args.size, args.colors)
             .await
     }
     async fn resize_local_viewer(
         &self,
         caller: &Caller,
-        agent: AgentHandle,
-        viewer: u64,
+        agent: &AgentHandle,
+        seat: &Seat,
         size: Size,
         colors: Option<wire::TerminalColors>,
     ) -> Result<(), ErrorBody> {
@@ -256,19 +255,7 @@ impl Daemon {
             })?;
         check_size(size.cols, size.rows)?;
         let colors = terminal_colors(caller, colors)?;
-        let (reply, received) = oneshot::channel();
-        if !agent
-            .send(AgentCommand::ResizeViewer {
-                viewer,
-                size,
-                colors,
-                reply,
-            })
-            .await
-        {
-            return Err(viewer_ended());
-        }
-        received.await.map_err(|_| viewer_ended())?
+        seat.resize(size, colors).await.ok_or_else(viewer_ended)?
     }
 
     async fn watch_local_screen(
@@ -303,21 +290,12 @@ impl Daemon {
         }
         let reference = agent.info().reference();
         let address = self.agent_address(&reference)?;
-        let (tx, mut feed, exit) = if shell {
-            let (tx, feed, exit) = viewer_channel_with_exit();
-            (tx, feed, Some(exit))
-        } else {
-            let (tx, feed) = viewer_channel();
-            (tx, feed, None)
-        };
-        let stalled = feed.stalled();
-        let (reply, drawn) = oneshot::channel();
         let kind = match caller {
             Caller::Terminal { .. } => Some(AttachmentKind::Shell),
             Caller::Ide { .. } => Some(AttachmentKind::VsCode),
             Caller::Agent { .. } => None,
         };
-        let added = AgentCommand::AttachViewer {
+        let view = View {
             viewer,
             name: args.viewer,
             attachment: kind.map(|kind| AttachmentInfo {
@@ -327,27 +305,23 @@ impl Daemon {
             allow_ended: args.allow_ended,
             report_activity: args.report_activity,
             size: args.size,
-            tx,
             keep_scrollback: args.keep_scrollback,
             include_scrollback: args.include_scrollback,
-            reply,
+            exit_notice: shell,
         };
-        if !agent.send(added).await {
-            return Err(actor_stopped(agent));
-        }
-        let drawn = match tokio::time::timeout(SCREEN_SNAPSHOT_TIMEOUT, drawn).await {
-            Ok(Ok(drawn)) => drawn,
-            other => {
-                agent.send(AgentCommand::RemoveViewer { viewer }).await;
-                return Err(match other {
-                    Ok(Err(_)) => actor_stopped(agent),
-                    _ => ErrorBody::new(
-                        Reason::Unavailable,
-                        format!("{address} did not render its screen"),
-                    ),
-                });
-            }
-        };
+        let attached = tokio::time::timeout(SCREEN_SNAPSHOT_TIMEOUT, agent.runs()?.attach(view));
+        let Viewer {
+            snapshot: drawn,
+            changes: mut feed,
+            exit,
+            seat,
+        } = attached.await.map_err(|_| {
+            ErrorBody::new(
+                Reason::Unavailable,
+                format!("{address} did not render its screen"),
+            )
+        })??;
+        let stalled = feed.stalled();
         let ended = drawn.process == ProcessState::Ended || drawn.exit.is_some();
         if ended && !args.allow_ended {
             return Err(ErrorBody::new(
@@ -358,7 +332,7 @@ impl Daemon {
         let snapshot = wire::ScreenSnapshot {
             reference: api::wire_ref(&reference),
             address,
-            name: Some(drawn.name),
+            name: Some(agent.info().name),
             size: Size {
                 cols: drawn.cols,
                 rows: drawn.rows,
@@ -387,7 +361,7 @@ impl Daemon {
             viewer,
             ViewerBinding {
                 caller: caller.clone(),
-                target: ViewerTarget::Local(agent.clone()),
+                target: ViewerTarget::Local(agent.clone(), Arc::new(seat)),
             },
         );
         let daemon = self.clone();

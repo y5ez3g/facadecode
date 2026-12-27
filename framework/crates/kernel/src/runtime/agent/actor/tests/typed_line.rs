@@ -764,7 +764,15 @@ async fn msg_58_keys_no_box_showed_are_not_said() {
         replay(&mut actor, &mut cli, b"\r\ndone\r\n").await;
         replay(&mut actor, &mut cli, plain_claude_frame("", "").as_bytes()).await;
         actor.publish_state();
-        let public = actor.links.shared.record.lock().unwrap().info.said.clone();
+        let public = actor
+            .links
+            .shared
+            .record
+            .lock()
+            .unwrap()
+            .status
+            .said
+            .clone();
         actor.stop_keeping().await;
         let saved = std::fs::read_to_string(&actor.facts).unwrap();
         if said(&actor).is_some() || public.is_some() || saved.contains(WORDS) {

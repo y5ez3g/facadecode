@@ -1,10 +1,10 @@
-//! What a run's command line is made of, before runs prepares it: its configured CLI entry
+//! What a run's command line is made of, before the runtime prepares it: its configured CLI entry
 //! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
 //!
 //! `facade_kernel::entries` reads the entry, locates the program and prepares arguments to save
-//! and replay. `facade_kernel::arguments` parses the command line. `facade_kernel::environment`
-//! defines which variables the run adds or omits. The `runs` module assembles the final command
-//! line with `facade_kernel::launch::plan`.
+//! and replay. `facade_kernel::arguments` parses the command line. `facade_kernel::runtime` adds
+//! the variables and arguments of the run itself, such as those of its tools, and assembles the
+//! final command line.
 
 #[cfg(unix)]
 mod login_inventory;
@@ -191,15 +191,8 @@ impl Configured {
             return Ok(());
         };
         let args = &self.options.args;
-        facade_kernel::runtime::runs::check_version(
-            &self.entry,
-            program,
-            folder,
-            &self.env,
-            args,
-            budget,
-        )
-        .await
+        facade_kernel::runtime::check_version(&self.entry, program, folder, &self.env, args, budget)
+            .await
     }
 }
 
@@ -320,10 +313,7 @@ impl Daemon {
                 .context(async {
                     let (mut environment, home) = read_login_environment().await?;
                     blocking_in_place(|| {
-                        facade_kernel::runtime::runs::restore_launch_environment(
-                            &mut environment,
-                            None,
-                        );
+                        facade_kernel::runtime::restore_launch_environment(&mut environment, None);
                     });
                     Ok(login_inventory::LoginContext { environment, home })
                 })
@@ -354,7 +344,7 @@ impl Daemon {
             }
         };
         blocking_in_place(|| {
-            facade_kernel::runtime::runs::restore_launch_environment(&mut environment, None)
+            facade_kernel::runtime::restore_launch_environment(&mut environment, None)
         });
         Ok((environment, folder))
     }

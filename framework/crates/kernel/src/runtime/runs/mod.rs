@@ -1,15 +1,15 @@
-//! The runs: each CLI run Facade Framework starts, from its start or resume until it ends and its exit is
-//! saved.
+//! The runs: each CLI run Facade Framework starts, from its start or resume until it ends and is let
+//! go.
 //!
 //! Two parts do the work, and this file joins them:
 //!
 //! - the keeper link talks to the keeper, which parents the CLIs; it keeps every run's terminal
-//!   and its first exit until the daemon has saved that exit;
+//!   and its first exit until that exit is saved;
 //! - the preparation composes a run's command line and environment, writes its run folder and
-//!   project entry, and follows the session the CLI reports.
+//!   project entry, and reads the session the CLI reports.
 //!
-//! The daemon hears of exits and sessions through [`RunEvent`]; an agent's actor hears of its
-//! run's exit through the [`ExitSink`] given at launch.
+//! What the keeper reports comes through the channel that [`Runs::new`] gives; a run's exit then
+//! goes to the [`ExitSink`] it was started with.
 //!
 //! Locks: the run registry's before the pending starts' (both in the keeper link). Every other lock
 //! here is a leaf, and this file never holds one while it calls either part.
@@ -17,17 +17,15 @@
 mod keeper_link;
 mod preparation;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
 use facade_base::api_v1::{
     ApiVersion, Size,
     daemon::KeeperInfo,
     keeper::{HeldAgent, StartArgs},
 };
-use facade_base::instructions::{self, ManagedRun};
 use facade_base::model::agent::Stopper;
 use facade_base::model::error::ErrorBody;
 use facade_base::process::{ProcessExit, ProcessIdentity};
@@ -35,121 +33,103 @@ use facade_base::programs::Held;
 use facade_base::service::blocking_in_place;
 use facade_base::start::StartCommand;
 use facade_base::terminal::PtyMaster;
-use facade_kernel::catalog::Cli;
-use facade_kernel::launch::LaunchOrigin;
 use facade_kernel::project::{ProjectEntry, Withdrawal};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
+use tokio::sync::mpsc;
 
+use crate::runtime::events::Reporter;
+use crate::runtime::{Launch, RunId};
 use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
-pub use keeper_link::{KeeperOnly, StartReservation};
-pub use preparation::{
-    FirstRead, RunFiles, check_version, creator_environment, note_automatic_trust,
-    restore_launch_environment,
-};
+pub(crate) use keeper_link::KeeperOnly;
+pub use keeper_link::StartReservation;
+pub(crate) use preparation::{FirstRead, Follower, RunFiles, SessionReport, note_automatic_trust};
+pub use preparation::{check_version, creator_environment, restore_launch_environment};
 
-/// Where a run's exit goes: set up by the daemon at launch, it hands the exit to the agent's actor.
-/// Called with no lock held.
-pub type ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>;
-
-/// A run's exit as its agent's actor takes it.
-pub struct RunExit {
-    /// The agent's number for the run that ended.
-    pub run: u64,
-    pub exit: ProcessExit,
-    /// A stop ended the run.
-    pub stopped: bool,
-    /// Who asked for the stop, where known (LIFE-15).
-    pub stopped_by: Option<Stopper>,
+/// Where a run's exit goes, and where the run reports, both made before it starts.
+#[derive(Clone)]
+pub(crate) struct RunLinks {
+    pub(crate) exit: ExitSink,
+    pub(crate) events: Reporter,
 }
 
-/// A keeper acknowledgment tied to the exact run the daemon asked it to stop.
-pub struct StopAccepted {
-    pub id: String,
+/// Takes a run's first exit. Called with no lock held.
+pub(crate) type ExitSink = Arc<dyn Fn(RunExit) + Send + Sync>;
+
+/// A run's exit as its agent's actor takes it.
+#[derive(Clone)]
+pub(crate) struct RunExit {
+    /// The agent's number for the run that ended.
+    pub(crate) run: u64,
+    pub(crate) exit: ProcessExit,
+    /// A stop ended the run.
+    pub(crate) stopped: bool,
+    /// Who asked for the stop, where known (LIFE-15).
+    pub(crate) stopped_by: Option<Stopper>,
+}
+
+/// A keeper acknowledgment tied to the exact run that it was asked to stop.
+pub(crate) struct StopAccepted {
+    pub(crate) id: String,
     pub(crate) run: u64,
     pub(crate) caller: Option<Stopper>,
     /// An older Keeper acknowledges its stop on the link only. Save that positive evidence.
-    pub save_creator_stop: Option<ProcessIdentity>,
+    pub(crate) save_creator_stop: Option<ProcessIdentity>,
 }
 
-/// What the runs tell the daemon.
-pub enum RunEvent {
+/// What the keeper reports.
+pub(crate) enum RunEvent {
     /// Ordered with the keeper's exit frames on the same connection.
     StopAccepted(StopAccepted),
     /// The keeper reported a run's exit.
     Exited { id: String, exit: ProcessExit },
-    /// Run `run` of agent `id` reported another session. The daemon commits it first, then tells
-    /// the agent, and says in `committed` whether the commit held; one that failed is tried again
-    /// on the next read.
-    Session {
-        id: String,
-        run: u64,
-        session: Option<String>,
-        committed: oneshot::Sender<bool>,
-    },
-    /// Run `run` of agent `id` first reported the session its record already holds, as a resume
-    /// does: Facade reads the session's native name then (DAPI-17).
-    SessionConfirmed { id: String, run: u64 },
-}
-
-/// What a run needs to be prepared: the CLI's rule and settings, where it starts, and who starts
-/// it.
-pub struct RunRequest<'a> {
-    pub id: &'a str,
-    /// The built-in CLI; without one the command runs as it is.
-    pub built_in: Option<&'static Cli>,
-    /// The entry's words after the program.
-    pub words: &'a [String],
-    /// The entry's own program, run in place of its rule's.
-    pub program: Option<&'a str>,
-    /// The program a start without a rule runs where the entry names none.
-    pub plain_program: &'a str,
-    /// The environment the settings give the CLI; Facade Framework's variables go on top.
-    pub inherited: BTreeMap<String, String>,
-    /// The variables its CLI entry's `env` sets or removes in `inherited` (SET-10).
-    pub entry_variables: Vec<String>,
-    pub cwd: &'a str,
-    /// Who requested the run.
-    pub origin: LaunchOrigin,
-    /// Whether it starts without a person present.
-    pub unattended: bool,
-    /// Whether YOLO is on for it.
-    pub yolo: bool,
-    /// The session the command line continues: a resume's, or a start's that continues one. None
-    /// for a start of a new session.
-    pub session: Option<&'a str>,
-    /// Whether this is the agent's first run or a resume of it.
-    pub kind: RunKind,
-    /// Launch notes the daemon adds for this run, such as why its YOLO is off (SEC-9).
-    pub notes: Vec<String>,
 }
 
 /// A run ready for the keeper.
-pub struct PreparedRun {
+pub(crate) struct PreparedRun {
     /// The keeper's command line, including arguments private to this run.
     launch: StartCommand<String>,
     /// The running platform's display command with injected credentials removed.
-    pub launch_command: Option<String>,
+    pub(crate) launch_command: Option<String>,
     pub(crate) env: BTreeMap<String, String>,
     /// The CLI reports its session to its run folder.
-    pub captures: bool,
-    pub tools: ToolsGiven,
+    pub(crate) captures: bool,
+    pub(crate) tools: ToolsGiven,
     /// Where the CLI reads an existing server it uses for the run.
-    pub tools_config: Option<PathBuf>,
+    pub(crate) tools_config: Option<PathBuf>,
     /// The run's folder and what goes in it.
-    pub files: RunFiles,
+    pub(crate) files: RunFiles,
     /// The `facade` server the runs in the run's folder share in a project MCP file.
     pub(crate) project_entry: Option<ProjectEntry>,
     /// What the run loses where that entry cannot be added.
     pub(crate) withdrawal: Withdrawal,
     pub(crate) session_entry: Option<ProjectEntry>,
-    /// The request's kind: whether the run is the agent's first or a resume.
+    /// Whether the run is the agent's first or a resume.
     pub(crate) kind: RunKind,
     credential_digest: Option<[u8; 32]>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl PreparedRun {
+    /// A run that a test starts on a terminal of its own.
+    pub(crate) fn of_test(kind: RunKind, tools: ToolsGiven) -> PreparedRun {
+        PreparedRun {
+            launch: StartCommand::from_words(Vec::new(), String::new()),
+            launch_command: None,
+            env: BTreeMap::new(),
+            captures: false,
+            tools,
+            tools_config: None,
+            files: RunFiles::default(),
+            project_entry: None,
+            withdrawal: Withdrawal::default(),
+            session_entry: None,
+            kind,
+            credential_digest: None,
+        }
+    }
 }
 
 /// How a run's CLI was given Facade Framework's tools.
@@ -168,24 +148,21 @@ pub enum ToolsGiven {
 /// Whether a run is the agent's first run or a resume of it. A start that continues a session is
 /// still the agent's first run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunKind {
+pub(crate) enum RunKind {
     Start,
-    /// The run's exit waits to be saved until the daemon has committed the run
-    /// ([`Runs::installed`]).
     Resume,
 }
 
 /// A run the keeper started.
-pub struct StartedRun {
-    pub pid: u32,
-    pub process: ProcessIdentity,
+pub(crate) struct StartedRun {
+    pub(crate) process: ProcessIdentity,
     /// The terminal's master side; the runs keep a copy.
-    pub master: PtyMaster,
-    pub credential: Option<RunCredentialRecord>,
+    pub(crate) master: PtyMaster,
+    pub(crate) credential_digest: Option<[u8; 32]>,
 }
 
-/// The verifier saved with a run, tied to the process reported by the keeper.
-pub struct RunCredentialRecord {
+/// The verifier saved with a run, tied to the process it was saved for.
+pub struct RunCredential {
     pub digest: [u8; 32],
     pub process: ProcessIdentity,
 }
@@ -195,19 +172,11 @@ pub struct RunCredentialRecord {
 pub struct RunIdentity {
     pub agent_id: String,
     pub process: ProcessIdentity,
-    pub run: u64,
-}
-
-/// What became of an exit the keeper reported.
-pub struct ExitRecorded {
-    /// A run of that agent was registered or starting.
-    pub known: bool,
-    /// The exit is the agent's to save now, if the agent is listed.
-    pub committed: bool,
+    pub run: RunId,
 }
 
 /// The keeper found at daemon startup.
-pub enum FoundKeeper {
+pub(crate) enum FoundKeeper {
     Absent,
     /// A keeper accepted this daemon: its build and the runs it holds.
     Connected {
@@ -217,21 +186,43 @@ pub enum FoundKeeper {
 }
 
 /// The runs and the keeper behind them.
-pub struct Runs {
+pub(crate) struct Runs {
     link: Arc<KeeperLink>,
     preparation: Preparation,
-    /// Each run's task that saves its exit, which a resume waits for.
-    exit_tasks: Mutex<HashMap<String, JoinHandle<()>>>,
 }
 
 impl Runs {
-    /// The runs of the Facade home whose framework folder is `framework`. Events go to `events`.
-    pub fn new(framework: &Path, held: Arc<Held>, events: mpsc::UnboundedSender<RunEvent>) -> Runs {
-        Runs {
-            link: KeeperLink::new(framework.to_path_buf(), events.clone()),
-            preparation: Preparation::new(framework.join("runs"), held, events),
-            exit_tasks: Mutex::default(),
-        }
+    /// The runs of the Facade home whose framework folder is `framework`, and what the keeper
+    /// reports of them, for [`Runs::confirm_stop`] and [`Runs::record_exit`].
+    pub(crate) fn new(
+        framework: &Path,
+        held: Arc<Held>,
+    ) -> (Runs, mpsc::UnboundedReceiver<RunEvent>) {
+        let (events, reports) = mpsc::unbounded_channel();
+        let runs = Runs {
+            link: KeeperLink::new(framework.to_path_buf(), events),
+            preparation: Preparation::new(framework.join("runs"), held),
+        };
+        (runs, reports)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) async fn connect_test_keeper(
+        &self,
+    ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
+        self.link.connect_test_keeper().await
+    }
+
+    /// Run `number` of agent `id` on a test's terminal, as though the keeper had just started it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn start_on(
+        &self,
+        id: &str,
+        number: u64,
+        master: PtyMaster,
+        links: RunLinks,
+    ) -> StartedRun {
+        self.link.start_on(id, number, master, links)
     }
 
     /// Finds the keeper that started this daemon, waiting up to 10 seconds for it to accept.
@@ -254,16 +245,13 @@ impl Runs {
         self.link.reserve_start()
     }
 
-    /// Prepares a managed launch with instructions for its caller and its private relay.
-    pub async fn prepare_managed(
+    /// Composes a run's command line and environment, with its private relay.
+    pub(crate) async fn prepare(
         &self,
-        request: RunRequest<'_>,
-        address: &str,
-        context: &ManagedRun<'_>,
+        launch: &Launch<'_>,
+        kind: RunKind,
     ) -> Result<PreparedRun, ErrorBody> {
-        self.preparation
-            .prepare(request, instructions::for_managed(address, context))
-            .await
+        self.preparation.prepare(launch, kind).await
     }
 
     /// For a resume: removes the agent's earlier run folders, then creates this run's. Blocking.
@@ -272,7 +260,7 @@ impl Runs {
     }
 
     /// Has the keeper start run `number` of agent `id` and registers it before returning. An exit
-    /// reported meanwhile goes to `exits`. A start that fails takes its run folder with it.
+    /// reported meanwhile goes to `links`. A start that fails takes its run folder with it.
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         &self,
@@ -282,7 +270,7 @@ impl Runs {
         prepared: &mut PreparedRun,
         cols: u16,
         rows: u16,
-        exits: ExitSink,
+        links: RunLinks,
     ) -> Result<StartedRun, ErrorBody> {
         facade_base::perf_mark!("c4.run.ready", id, number);
         if let Some(entry) = &prepared.project_entry {
@@ -328,7 +316,7 @@ impl Runs {
                 id,
                 number,
                 args,
-                exits,
+                links,
                 prepared.kind,
                 prepared.credential_digest,
             )
@@ -346,9 +334,15 @@ impl Runs {
         launched
     }
 
-    /// Confirms the specific generation after its record and terminal are installed.
-    pub fn installed_run(&self, id: &str, number: u64) -> Option<ProcessExit> {
-        self.link.installed(id, Some(number))
+    /// Run `number` of agent `id` is saved, installed and listed: its credential counts now.
+    pub fn installed(&self, id: &str, number: u64) {
+        self.link.installed(id, number);
+    }
+
+    /// Whether an installed run that ended is still held, its exit being saved or its last output
+    /// read.
+    pub fn holds_ended(&self) -> bool {
+        self.link.holds_ended()
     }
 
     /// Verifies a relay credential, waiting for its run to be installed if it is starting.
@@ -385,56 +379,20 @@ impl Runs {
     }
 
     /// Records a run's first exit and hands it to the run's [`ExitSink`] once no lock is held.
-    /// Called with the agents locked.
-    pub fn record_exit(&self, id: &str, exit: ProcessExit) -> ExitRecorded {
-        let recorded = self.link.record_exit(id, exit);
-        self.preparation.run_ended(id);
-        match recorded {
-            RecordedExit::Unknown => ExitRecorded {
-                known: false,
-                committed: true,
-            },
-            RecordedExit::Repeated => ExitRecorded {
-                known: true,
-                committed: false,
-            },
-            RecordedExit::Kept(recorded) => recorded,
-            RecordedExit::Dropped => {
-                self.preparation.release_project_files(id);
-                ExitRecorded {
-                    known: true,
-                    committed: false,
-                }
-            }
+    pub fn record_exit(&self, id: &str, exit: ProcessExit) {
+        match self.link.record_exit(id, exit) {
+            RecordedExit::Unknown => facade_base::log::write(
+                "daemon",
+                "warn",
+                &format!("an exit was reported for unknown agent {id}"),
+            ),
+            RecordedExit::Dropped => self.preparation.release_project_files(id),
+            RecordedExit::Repeated | RecordedExit::Kept => {}
         }
     }
 
-    /// Keeps the task saving agent `id`'s exit, which a resume waits for. The caller holds the agent
-    /// list lock and checks `listed` under it. Removal takes the agent off the list before it
-    /// calls `remove`; a task received after that goes on without anyone waiting for it.
-    pub fn keep_exit_task(&self, id: &str, task: JoinHandle<()>, listed: impl FnOnce() -> bool) {
-        if listed() {
-            self.exit_tasks.lock().unwrap().insert(id.to_string(), task);
-        }
-    }
-
-    /// Waits up to `timeout` for agent `id`'s ended run to be done with: its exit saved, its
-    /// session read a last time, and the run let go of. Returns false where it is not yet.
-    pub async fn previous_run_ended(&self, id: &str, timeout: Duration) -> bool {
-        let deadline = tokio::time::Instant::now() + timeout;
-        let task = self.exit_tasks.lock().unwrap().remove(id);
-        if let Some(mut task) = task {
-            if !task.is_finished() {
-                facade_base::service::mark_for_test("waiting-for-previous-run");
-            }
-            if tokio::time::timeout_at(deadline, &mut task).await.is_err() {
-                self.exit_tasks.lock().unwrap().insert(id.to_string(), task);
-                return false;
-            }
-        }
-        if !self.preparation.session_followed(id, deadline).await {
-            return false;
-        }
+    /// Waits until agent `id`'s ended run is let go of. Returns false where it is not by `deadline`.
+    pub async fn ended_run_released(&self, id: &str, deadline: tokio::time::Instant) -> bool {
         let released = self.link.ended_run_released(id, deadline).await;
         if released {
             self.preparation.release_project_files(id);
@@ -454,48 +412,26 @@ impl Runs {
         true
     }
 
-    /// Stops a run whose agent could not be listed or committed; it goes with its exit.
+    /// Stops a run whose agent could not be listed or saved; it goes with its exit.
     pub fn abandon(&self, id: &str) {
         self.link.abandon(id);
     }
 
-    /// Agent `id` was removed: its run is let go of now if it ended, else when it ends. Nothing
-    /// waits for the task saving its exit any more.
+    /// Agent `id` was removed: its run is let go of now if it ended, else when it ends.
     pub fn remove(&self, id: &str) {
-        self.exit_tasks.lock().unwrap().remove(id);
         if self.link.remove(id) {
             self.preparation.release_project_files(id);
         }
     }
 
-    /// Waits until agent `id`'s session is no longer followed.
-    pub async fn end_session_following(&self, id: &str) {
-        self.preparation.end_session_following(id).await;
+    /// Reads agent `id`'s session file once: the session it reports, or None where it reports none.
+    pub async fn read_session(&self, id: &str) -> Option<Option<String>> {
+        self.preparation.read_session(id).await
     }
 
-    /// Follows run `run` of agent `id`'s session file until the run ends; `committed` is the
-    /// session the store holds.
-    pub fn follow_session(
-        &self,
-        id: &str,
-        run: u64,
-        committed: Option<String>,
-        output: tokio::sync::watch::Receiver<()>,
-        first: FirstRead,
-    ) {
-        self.preparation
-            .follow_session(id, run, committed, output, first);
-    }
-
-    /// Reads agent `id`'s session file once: the session it reports, or None where it reports
     /// Notes recorded in the current run's private folder.
     pub async fn launch_notes(&self, id: &str) -> Vec<String> {
         self.preparation.launch_notes(id).await
-    }
-
-    /// none.
-    pub async fn read_session(&self, id: &str) -> Option<Option<String>> {
-        self.preparation.read_session(id).await
     }
 
     /// Finds the current run's session report path. Blocking.
@@ -558,12 +494,12 @@ impl Runs {
         number: u64,
         rule: Option<&str>,
         cwd: &Path,
-        exits: ExitSink,
+        links: RunLinks,
         stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let running = exit.is_none();
         self.link
-            .register_recovered(held, master, exit, number, exits, stopped_by)?;
+            .register_recovered(held, master, exit, number, links, stopped_by)?;
         if running {
             self.preparation
                 .recover_project_files(&held.agent_id, rule, cwd);
@@ -576,7 +512,7 @@ impl Runs {
         &self,
         held: &HeldAgent,
         number: u64,
-        credential: RunCredentialRecord,
+        credential: RunCredential,
     ) -> bool {
         self.link.restore_credential(held, number, credential)
     }
@@ -615,49 +551,18 @@ fn credential_digest(credential: &str) -> [u8; 32] {
 mod tests {
     use super::*;
 
-    fn runs(test: &str) -> (Runs, facade_base::test_support::TestFolder) {
-        let home = facade_base::test_support::TestFolder::new(test);
+    #[tokio::test(flavor = "current_thread")]
+    async fn verifying_a_relay_credential_uses_the_daemon_runtime() {
+        let home = facade_base::test_support::TestFolder::new("runs-verify-credential");
         let source = home.join("source");
         std::fs::create_dir_all(&source).unwrap();
         std::fs::write(source.join("facade"), "facade").unwrap();
         let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
-        let runs = Runs::new(&home.join("framework"), held, mpsc::unbounded_channel().0);
-        (runs, home)
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn verifying_a_relay_credential_uses_the_daemon_runtime() {
-        let (runs, _home) = runs("runs-verify-credential");
+        let (runs, _reports) = Runs::new(&home.join("framework"), held);
         let result = runs
             .verify_credential("unknown-test-credential")
             .await
             .unwrap();
         assert!(result.is_none());
-    }
-
-    /// A removed agent leaves nothing of its runs: not the task that saved its exit either.
-    #[tokio::test]
-    async fn a_removed_agent_s_exit_task_goes_with_it() {
-        let (runs, _home) = runs("runs-remove");
-        runs.keep_exit_task("a1", tokio::spawn(async {}), || true);
-        runs.remove("a1");
-        assert!(runs.exit_tasks.lock().unwrap().is_empty());
-    }
-
-    /// An exit that comes in after its agent was taken off the list leaves no task behind.
-    #[tokio::test]
-    async fn an_exit_task_after_its_agent_s_removal_is_not_kept() {
-        let (runs, _home) = runs("runs-late-exit");
-        let mut agents = std::collections::HashSet::from(["a1"]);
-        let ended = *agents.get("a1").unwrap();
-        agents.remove(ended);
-        runs.remove(ended);
-        let (saved, finished) = tokio::sync::oneshot::channel();
-        let task = tokio::spawn(async move {
-            saved.send(()).unwrap();
-        });
-        runs.keep_exit_task(ended, task, || agents.contains(ended));
-        assert!(runs.exit_tasks.lock().unwrap().is_empty());
-        finished.await.expect("the exit was still saved");
     }
 }

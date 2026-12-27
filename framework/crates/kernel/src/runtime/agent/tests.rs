@@ -6,10 +6,10 @@ use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::{model::agent::ManagedAgentState, model::message::TextWritten};
 use facade_screen::TerminalColors;
 
-use super::ledger::tests::{Messages, Settled, message, messages, number, post_new};
 use super::person::{Enter, PersonKeys};
 use super::screen as screen_log;
 use super::*;
+use crate::runtime::ledger::tests::{Messages, Settled, message, messages, number, post_new};
 use std::io;
 use std::sync::mpsc as std_mpsc;
 
@@ -114,77 +114,51 @@ struct Harness {
     messages: Arc<Messages>,
 }
 
+/// The status of an agent whose CLI, process 1, has shown no state yet.
 pub(super) fn record(
     process: ProcessState,
     exit: Option<ProcessExit>,
     cols: u16,
     rows: u16,
-) -> ManagedAgent {
-    ManagedAgent {
-        address: None,
-        label: None,
-        unreachable: false,
-        agent_id: "a1".into(),
-        name: "Pixel".into(),
-        cli: "sh".into(),
-        cwd: "/".into(),
-        machine_id: String::new(),
-        windows: Vec::new(),
-        location_source_window: None,
-        location_id: facade_base::model::machine::location_id("/"),
-        pid: Some(1),
+) -> Status {
+    Status {
         process,
+        pid: Some(1),
+        exit,
         cols: Some(cols),
         rows: Some(rows),
-        created_at: "2026-11-09T17:22:05.123Z".into(),
-        creator: None,
-        creator_machine_id: None,
-        root: "a1".into(),
-        root_machine_id: None,
-        yolo: true,
-        exit,
-        session: None,
-        state: ManagedAgentState::Unknown,
-        state_detail: None,
-        said: None,
-        tools_state: facade_base::model::agent::ToolsState::NotInjected,
-        tools_reason: None,
-        guest: false,
+        ..Status::new(ManagedAgentState::Unknown)
     }
 }
 
 impl Harness {
     /// Starts an actor; `screen` builds its screen from the agent folder.
-    fn start(
-        home: &Path,
-        info: ManagedAgent,
-        screen: impl FnOnce(PathBuf) -> ScreenStart,
-    ) -> Harness {
-        Harness::start_after_output(home, info, b"", screen)
+    fn start(home: &Path, status: Status, screen: impl FnOnce(PathBuf) -> ScreenStart) -> Harness {
+        Harness::start_after_output(home, status, b"", screen)
     }
 
     /// Starts an actor for a CLI that wrote `output` while no daemon read its terminal.
     fn start_after_output(
         home: &Path,
-        info: ManagedAgent,
+        status: Status,
         output: &[u8],
         screen: impl FnOnce(PathBuf) -> ScreenStart,
     ) -> Harness {
-        Harness::start_by_rule(home, info, output, None, screen)
+        Harness::start_by_rule(home, status, output, None, screen)
     }
 
     /// Starts an actor for an agent started by CLI rule `rule`, whose CLI wrote `output` while
     /// no daemon read its terminal.
     fn start_by_rule(
         home: &Path,
-        info: ManagedAgent,
+        status: Status,
         output: &[u8],
         rule: Option<&str>,
         screen: impl FnOnce(PathBuf) -> ScreenStart,
     ) -> Harness {
         Harness::start_kept(
             home,
-            info,
+            status,
             output,
             rule,
             (Kept::default(), Instant::now()),
@@ -196,14 +170,14 @@ impl Harness {
     /// Starts an actor with kept run facts, its start time and an explicit trust decision.
     fn start_kept(
         home: &Path,
-        info: ManagedAgent,
+        status: Status,
         output: &[u8],
         rule: Option<&str>,
         (kept, started): (Kept, Instant),
         allow_auto_trust: bool,
         screen: impl FnOnce(PathBuf) -> ScreenStart,
     ) -> Harness {
-        let (master, mut cli) = raw_terminal(info.cols.unwrap(), info.rows.unwrap());
+        let (master, mut cli) = raw_terminal(status.cols.unwrap(), status.rows.unwrap());
         cli.write_all(output).unwrap();
         let dir = home.join("screens").join("a1");
         let (tx, rx) = mpsc::channel(MAX_QUEUED_COMMANDS);
@@ -222,19 +196,18 @@ impl Harness {
         let untouched_input = matches!(screen, ScreenStart::New(_));
         let start = ActorStart {
             colors: TerminalColors::default(),
-            info,
+            id: "a1".into(),
+            status,
             master: Some(master),
             screen,
             untouched_input,
             rule: rule.map(str::to_string),
             captures: false,
             launch_command: None,
-            observed_loss: false,
             deliveries: messages.delivery_handle(),
             state,
         };
-        let handle =
-            spawn_with_trust(start, rx, tx, broadcast::channel(16).0, allow_auto_trust).unwrap();
+        let handle = spawn_with_trust(start, rx, tx, Reporter::new().0, allow_auto_trust).unwrap();
         Harness {
             handle,
             cli,
@@ -431,7 +404,7 @@ async fn a_full_log_waiting_for_its_checkpoint_holds_output_and_input_but_answer
         "the actor still responds to commands"
     );
     assert_eq!(
-        (harness.handle.info().cols, harness.cli_size()),
+        (harness.handle.status().cols, harness.cli_size()),
         (Some(80), (80, 24))
     );
     // The full log takes no record and the checkpoint writer is held, so nothing writes the
@@ -449,7 +422,7 @@ async fn a_full_log_waiting_for_its_checkpoint_holds_output_and_input_but_answer
         "reading resumes when the checkpoint writer finishes"
     );
     assert_eq!(
-        (harness.handle.info().cols, harness.cli_size()),
+        (harness.handle.status().cols, harness.cli_size()),
         (Some(90), (90, 28)),
         "the latest size is applied"
     );
@@ -716,6 +689,7 @@ async fn the_start_prompt_reserves_encoded_input_room_before_other_messages() {
         .send(AgentCommand::StartPrompt {
             run: FIRST_RUN,
             prompt: None,
+            reply: oneshot::channel().0,
         })
         .await;
     assert!(send(waiting).await.is_ok(), "the prompt gave back its room");
@@ -985,16 +959,17 @@ impl Harness {
         prepared.await.unwrap();
     }
 
-    async fn install(&self, run: u64, master: PtyMaster) -> ManagedAgent {
+    async fn install(&self, run: u64, master: PtyMaster) -> Status {
         self.install_given(run, master, ToolsGiven::NotInjected)
             .await
     }
 
     /// Installs run `run` on `master`, its CLI given Facade Framework's tools as `tools` says.
-    async fn install_given(&self, run: u64, master: PtyMaster, tools: ToolsGiven) -> ManagedAgent {
+    async fn install_given(&self, run: u64, master: PtyMaster, tools: ToolsGiven) -> Status {
         let (reply, installed) = oneshot::channel();
         self.send(AgentCommand::InstallRun {
             run,
+            events: Reporter::new().0,
             master,
             pid: 4242,
             birth: None,
@@ -1010,7 +985,8 @@ impl Harness {
             reply,
         })
         .await;
-        installed.await.unwrap()
+        installed.await.unwrap();
+        self.handle.status()
     }
 
     async fn type_for(&self, run: u64, bytes: &[u8]) -> Result<(), InputRejection> {
@@ -1084,7 +1060,7 @@ async fn the_glyph_timer_runs_only_while_working_and_watched_even_during_output(
         .write_all(b"\x1b]7501;?\x07\x1b]2;Title\x07\x1b]7501;state=working\x07Working")
         .unwrap();
     assert!(harness.shows("Working", Duration::from_secs(5)).await);
-    assert_eq!(harness.handle.info().state, ManagedAgentState::Working);
+    assert_eq!(harness.handle.status().state, ManagedAgentState::Working);
     let one_frame = Duration::from_millis(1100);
     tokio::time::sleep(one_frame).await;
     let (snapshot, mut changes) = harness.watch_screen(1).await;
@@ -1273,7 +1249,7 @@ async fn a_recovered_agent_takes_the_reports_its_cli_wrote_while_no_daemon_read_
             log: None,
         },
     );
-    let state = || harness.handle.info().state;
+    let state = || harness.handle.status().state;
     let until = Instant::now() + Duration::from_secs(5);
     while state() != ManagedAgentState::WaitingForYou && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1298,10 +1274,10 @@ async fn input_and_exits_meant_for_an_ended_run_never_reach_the_run_that_resumes
         2,
         "input admitted from now on is for the new run"
     );
-    let (run, installed) = harness.handle.installed_record();
+    let installed = harness.handle.status();
     assert_eq!(
-        (run, installed.process, installed.exit),
-        (FIRST_RUN, ProcessState::Ended, Some(exit_with(1)))
+        (installed.run, installed.process, installed.exit),
+        (RunId(FIRST_RUN), ProcessState::Ended, Some(exit_with(1)))
     );
     assert!(
         matches!(
@@ -1313,10 +1289,14 @@ async fn input_and_exits_meant_for_an_ended_run_never_reach_the_run_that_resumes
     let (master, mut cli) = raw_terminal(80, 24);
     let installed = harness.install(2, master).await;
     assert_eq!(
-        (installed.pid, installed.process, installed.exit.as_ref()),
-        (Some(4242), ProcessState::Running, None)
+        (
+            installed.run,
+            installed.pid,
+            installed.process,
+            installed.exit
+        ),
+        (RunId(2), Some(4242), ProcessState::Running, None)
     );
-    assert_eq!(harness.handle.installed_record(), (2, installed));
     assert!(
         matches!(
             harness.type_for(FIRST_RUN, b"OLD").await,
@@ -1338,12 +1318,12 @@ async fn input_and_exits_meant_for_an_ended_run_never_reach_the_run_that_resumes
         .await;
     harness.round_trip().await;
     assert_eq!(
-        harness.handle.info().process,
+        harness.handle.status().process,
         ProcessState::Running,
         "a late exit of the ended run is ignored"
     );
     harness.end_run(2, 3).await;
-    assert_eq!(harness.handle.info().exit, Some(exit_with(3)));
+    assert_eq!(harness.handle.status().exit, Some(exit_with(3)));
     harness.stop().await;
     std::fs::remove_dir_all(&home).unwrap();
 }
@@ -1368,7 +1348,7 @@ async fn a_run_that_ends_before_its_terminal_is_installed_ends_the_agent_once_it
         .await;
     harness.round_trip().await;
     assert_eq!(
-        harness.handle.info().exit,
+        harness.handle.status().exit,
         Some(exit_with(1)),
         "the earlier exit stands until the new run is installed"
     );
@@ -1382,10 +1362,10 @@ async fn a_run_that_ends_before_its_terminal_is_installed_ends_the_agent_once_it
     )
     .await;
     assert!(ended.is_ok(), "the new run's exit is recorded");
-    let (run, record) = harness.handle.installed_record();
+    let status = harness.handle.status();
     assert_eq!(
-        (run, record.process, record.exit),
-        (2, ProcessState::Ended, Some(exit_with(9)))
+        (status.run, status.process, status.exit),
+        (RunId(2), ProcessState::Ended, Some(exit_with(9)))
     );
     harness.stop().await;
     std::fs::remove_dir_all(&home).unwrap();
@@ -1650,21 +1630,21 @@ async fn a_server_that_connects_before_the_actor_first_runs_makes_the_tools_avai
     };
     let start = ActorStart {
         colors: TerminalColors::default(),
-        info: record(ProcessState::Running, None, 80, 24),
+        id: "a1".into(),
+        status: record(ProcessState::Running, None, 80, 24),
         master: Some(master),
         screen: ScreenStart::New(dir),
         untouched_input: false,
         rule: None,
         captures: false,
         launch_command: None,
-        observed_loss: false,
         deliveries: messages().0.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
+    let handle = spawn(start, rx, tx, Reporter::new().0).unwrap();
     // This runtime runs one task at a time: the actor has not run yet when the server connects.
     let _connection = handle.tools_connected();
-    let tools = || handle.info().tools_state;
+    let tools = || handle.status().tools_state;
     let until = Instant::now() + Duration::from_secs(5);
     while tools() != facade_base::model::agent::ToolsState::Available && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1705,18 +1685,18 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
     let post = messages().0;
     let start = ActorStart {
         colors: TerminalColors::default(),
-        info: record(ProcessState::Running, None, 40, 6),
+        id: "a1".into(),
+        status: record(ProcessState::Running, None, 40, 6),
         master: Some(master),
         screen: ScreenStart::New(dir),
         untouched_input: false,
         rule: Some("fake".into()),
         captures: false,
         launch_command: None,
-        observed_loss: false,
         deliveries: post.delivery_handle(),
         state,
     };
-    let handle = spawn(start, rx, tx, broadcast::channel(16).0).unwrap();
+    let handle = spawn(start, rx, tx, Reporter::new().0).unwrap();
     let (ready, mut settled) = oneshot::channel();
     handle
         .mailbox()
@@ -1787,6 +1767,7 @@ async fn a_start_prompt_waits_for_the_tools_and_messages_sent_meanwhile_wait_beh
         .send(AgentCommand::StartPrompt {
             run: FIRST_RUN,
             prompt: Some(prompt),
+            reply: oneshot::channel().0,
         })
         .await;
     harness.cli_reads_header("fix it");
@@ -1835,7 +1816,7 @@ async fn a_recovered_run_waits_for_its_server_from_the_recovery() {
         .expect("a clock that has run two minutes");
     let (handle, _cli) =
         recovered_tools_run(&home, Kept::new_run(ToolsGiven::Injected), false, long_ago);
-    assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+    assert_eq!(handle.status().tools_state, ToolsState::Connecting);
     remove_actor(&handle).await;
 }
 
@@ -1847,7 +1828,7 @@ async fn start_46_a_recovered_run_uses_the_keepers_stop_evidence() {
         let mut kept = Kept::new_run(ToolsGiven::Injected);
         kept.stopped = true;
         let (handle, _cli) = recovered_tools_run(&home, kept, keeper_stopping, Instant::now());
-        assert_eq!(handle.info().tools_state, ToolsState::Connecting);
+        assert_eq!(handle.status().tools_state, ToolsState::Connecting);
         let relay = handle.tools_connected();
         drop(relay);
         assert_eq!(handle.holds_tools_to_the_end(), keeper_stopping);
@@ -1882,18 +1863,18 @@ fn recovered_tools_run(
     let messages = messages().0;
     let start = ActorStart {
         colors: TerminalColors::default(),
-        info: record(ProcessState::Running, None, 80, 24),
+        id: "a1".into(),
+        status: record(ProcessState::Running, None, 80, 24),
         master: Some(master),
         screen,
         untouched_input: false,
         rule: None,
         captures: false,
         launch_command: None,
-        observed_loss: false,
         deliveries: messages.delivery_handle(),
         state,
     };
-    (spawn(start, rx, tx, broadcast::channel(16).0).unwrap(), cli)
+    (spawn(start, rx, tx, Reporter::new().0).unwrap(), cli)
 }
 
 async fn remove_actor(handle: &AgentHandle) {
@@ -1931,8 +1912,8 @@ fn tools_now(
     ManagedAgentState,
     Option<facade_base::model::agent::ToolsReason>,
 ) {
-    let info = harness.handle.info();
-    (info.state, info.tools_reason)
+    let status = harness.handle.status();
+    (status.state, status.tools_reason)
 }
 
 /// Waits up to five seconds for the agent's state and tools' reason to read `wanted`.
@@ -2210,7 +2191,7 @@ async fn a_question_antigravity_asks_at_its_start_is_answered_first_and_takes_no
     assert_eq!(harness.cli_reads(1), b"\x1b");
     harness.agy_input("");
     let _connection = harness.handle.tools_connected();
-    let tools = || harness.handle.info().tools_state;
+    let tools = || harness.handle.status().tools_state;
     let until = Instant::now() + Duration::from_secs(5);
     while tools() != facade_base::model::agent::ToolsState::Available && Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -3697,7 +3678,7 @@ async fn an_ended_run_is_in_its_record_before_its_waiting_prompt_learns_it_ended
     let (reply, inspected) = oneshot::channel();
     harness.send(AgentCommand::Inspect { reply }).await;
     assert_eq!(
-        inspected.await.unwrap().agent.tools_state,
+        inspected.await.unwrap().status.tools_state,
         ToolsState::Connecting
     );
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -3732,13 +3713,14 @@ async fn an_ended_run_is_in_its_record_before_its_waiting_prompt_learns_it_ended
         .await
         .expect("the prompt learns it once the record says so");
     assert!(learned.is_err(), "a run that ended takes no prompt");
-    let info = harness.handle.info();
+    let status = harness.handle.status();
     let ended = (
         ProcessState::Ended,
         ToolsState::Unavailable,
         Some(facade_base::model::agent::ToolsReason::Ended),
     );
-    assert_eq!((info.process, info.tools_state, info.tools_reason), ended);
+    let shown = (status.process, status.tools_state, status.tools_reason);
+    assert_eq!(shown, ended);
     harness.stop().await;
     std::fs::remove_dir_all(&home).unwrap();
 }
@@ -3823,9 +3805,9 @@ async fn an_ended_run_is_in_its_record_before_a_message_being_typed_learns_it_en
         Some(facade_base::model::message::DeliveryFailure::Ended),
     );
     assert_eq!((message.delivery.status, message.delivery.reason), failed);
-    let info = harness.handle.info();
+    let status = harness.handle.status();
     assert_eq!(
-        (info.process, info.exit.is_some()),
+        (status.process, status.exit.is_some()),
         (ProcessState::Ended, true)
     );
     harness.stop().await;

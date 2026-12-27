@@ -1186,7 +1186,7 @@ fn a_blocked_log_open_keeps_exit_drain_and_the_socket_pending() {
     drop(wire);
     // The keeper has reported the exit. While the log open blocks the actor, exit saving waits
     // for the actor to observe it. Both pending jobs must keep the daemon awake.
-    home.wait_for_gate("exit-drain-and-writer-counted");
+    home.wait_for_gate("recorded-run-exit");
     std::thread::sleep(secs(7));
     assert!(
         socket_exists(&home.daemon_socket()),

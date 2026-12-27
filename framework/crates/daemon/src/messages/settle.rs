@@ -20,7 +20,7 @@ use super::{
 };
 use crate::blocking_in_place;
 use crate::store::{Settlement, Store};
-use facade_kernel::runtime::agent::ledger::{Outcome, failure_warning};
+use facade_kernel::runtime::ledger::{self, Outcome, failure_warning};
 
 impl Messages {
     /// Saves an exit with its local notice or the result owed by its failed first prompt.
@@ -171,12 +171,21 @@ impl Deliveries {
         (later > deadline).then_some(later)
     }
 
-    pub(super) fn settle(&self, numbers: &[u64], outcome: Outcome, warns: bool) -> bool {
-        if numbers.is_empty() {
-            return true;
-        }
+    /// Ends the deliveries among `numbers` still open, as [`Deliveries::settle_open`] does.
+    pub(super) fn settle(
+        &self,
+        numbers: &[u64],
+        outcome: Outcome,
+        warns: bool,
+    ) -> ledger::Settlement {
         let mut open = self.lock();
-        self.settle_open(&mut open.agents, numbers, outcome, warns)
+        let still_open = numbers
+            .iter()
+            .filter(|number| open.agents.contains_key(number));
+        ledger::Settlement {
+            open: still_open.copied().collect(),
+            recorded: self.settle_open(&mut open.agents, numbers, outcome, warns),
+        }
     }
 
     /// Ends the open deliveries among `numbers` as `outcome` says, `open` held: writes them and the

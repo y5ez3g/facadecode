@@ -1,128 +1,65 @@
-//! Session reports are acknowledged by the daemon before they become the next committed value.
-//! Unchanged files need only a metadata check, unless the file names a session its CLI has not
-//! saved yet: that one is read every second until it is saved. A failed acknowledgement retries
-//! the cached report.
+//! Follows the session a run's CLI reports. A report counts once whoever is told says that it is
+//! saved. Unchanged files need only a metadata check, unless the file names a session its CLI has
+//! not saved yet: that one is read every second until it is saved. A report that was not saved is
+//! made again with the next read.
 
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
-
-use super::super::RunEvent;
 
 const READ_INTERVAL: Duration = Duration::from_secs(1);
 
 /// When following starts: read at once, as a start does, or once the run writes output again, as
 /// recovery does, having read the file already.
-pub enum FirstRead {
+pub(crate) enum FirstRead {
     Now,
     AfterOutput,
 }
 
-struct Following {
+/// What a run's CLI reports of its session.
+pub(crate) enum SessionReport {
+    /// Another session than the one saved, or none any more: to be saved.
+    New(Option<String>),
+    /// The saved session, for the first time in this run, as a resume does.
+    Confirmed(Option<String>),
+}
+
+/// Follows one run's session until the run ends.
+pub(crate) struct Follower {
     ended: watch::Sender<bool>,
     task: JoinHandle<()>,
 }
 
-#[derive(Default)]
-struct Followers {
-    active: HashMap<String, Following>,
-    // An exit may precede installation of its session follower.
-    pending_ended: HashSet<String>,
-}
-
-pub(super) struct Sessions {
-    followers: Mutex<Followers>,
-    events: mpsc::UnboundedSender<RunEvent>,
-}
-
-impl Sessions {
-    pub(super) fn new(events: mpsc::UnboundedSender<RunEvent>) -> Self {
-        Self {
-            events,
-            followers: Mutex::default(),
-        }
-    }
-
-    pub(super) fn starting(&self, id: &str) {
-        self.followers.lock().unwrap().pending_ended.remove(id);
-    }
-
-    pub(super) fn ended(&self, id: &str) {
-        let mut followers = self.followers.lock().unwrap();
-        if let Some(follower) = followers.active.get(id) {
-            follower.ended.send_replace(true);
-        } else {
-            followers.pending_ended.insert(id.to_owned());
-        }
-    }
-
-    pub(super) fn follow(
-        &self,
-        id: &str,
-        run: u64,
+impl Follower {
+    /// Follows the session file of agent `id`'s run. `saved` is the session its record holds.
+    /// `output` marks the run's output. `report` says whether a report is saved.
+    pub(crate) fn start<R, F>(
+        id: String,
         file: PathBuf,
-        committed: Option<String>,
+        saved: Option<String>,
         output: watch::Receiver<()>,
         first: FirstRead,
-    ) {
-        let mut followers = self.followers.lock().unwrap();
-        let ended = followers.pending_ended.remove(id);
-        let (signal, receiver) = watch::channel(ended);
-        let task = tokio::spawn(track(
-            self.events.clone(),
-            id.to_owned(),
-            run,
-            file,
-            committed,
-            receiver,
-            output,
-            first,
-        ));
-        followers.active.insert(
-            id.to_owned(),
-            Following {
-                ended: signal,
-                task,
-            },
-        );
+        report: R,
+    ) -> Follower
+    where
+        R: Fn(SessionReport) -> F + Send + Sync + 'static,
+        F: Future<Output = bool> + Send + 'static,
+    {
+        let (ended, end) = watch::channel(false);
+        let task = tokio::spawn(track(id, file, saved, end, output, first, report));
+        Follower { ended, task }
     }
 
-    pub(super) async fn followed(&self, id: &str, deadline: Instant) -> bool {
-        let follower = self.followers.lock().unwrap().active.remove(id);
-        let Some(mut follower) = follower else {
-            return true;
-        };
-        if !follower.task.is_finished() {
-            facade_base::service::mark_for_test("waiting-for-previous-run");
-        }
-        if tokio::time::timeout_at(deadline, &mut follower.task)
-            .await
-            .is_ok()
-        {
-            return true;
-        }
-        self.followers
-            .lock()
-            .unwrap()
-            .active
-            .insert(id.to_owned(), follower);
-        false
+    /// The run ended: its session is read a last time.
+    pub(crate) fn run_ended(&self) {
+        self.ended.send_replace(true);
     }
 
-    pub(super) async fn end_following(&self, id: &str) {
-        let follower = {
-            let mut followers = self.followers.lock().unwrap();
-            followers.pending_ended.remove(id);
-            followers.active.remove(id)
-        };
-        if let Some(follower) = follower {
-            let _ = follower.task.await;
-        }
+    /// Waits for that last read, and for its report.
+    pub(crate) async fn finished(self) {
+        let _ = self.task.await;
     }
 }
 
@@ -191,17 +128,18 @@ async fn until_due(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn track(
-    events: mpsc::UnboundedSender<RunEvent>,
+async fn track<R, F>(
     id: String,
-    run: u64,
     file: PathBuf,
-    mut committed: Option<String>,
+    mut saved: Option<String>,
     mut ended: watch::Receiver<bool>,
     mut output: watch::Receiver<()>,
     first: FirstRead,
-) {
+    report: R,
+) where
+    R: Fn(SessionReport) -> F,
+    F: Future<Output = bool>,
+{
     let mut previous = None;
     let mut reported = None;
     let mut logged = false;
@@ -222,22 +160,13 @@ async fn track(
             previous = Some(current);
         }
         if let Some(session) = &reported
-            && session != &committed
+            && session != &saved
         {
             if last {
                 facade_base::service::gate_for_test("before-last-session-commit");
             }
-            let (ack, response) = oneshot::channel();
-            let sent = events
-                .send(RunEvent::Session {
-                    id: id.clone(),
-                    run,
-                    session: session.clone(),
-                    committed: ack,
-                })
-                .is_ok();
-            if sent && response.await.unwrap_or(false) {
-                committed = session.clone();
+            if report(SessionReport::New(session.clone())).await {
+                saved = session.clone();
                 confirmed = true;
             } else {
                 soon = true;
@@ -248,12 +177,9 @@ async fn track(
                 );
             }
         }
-        if !confirmed && committed.is_some() && reported.as_ref() == Some(&committed) {
+        if !confirmed && saved.is_some() && reported.as_ref() == Some(&saved) {
             confirmed = true;
-            let _ = events.send(RunEvent::SessionConfirmed {
-                id: id.clone(),
-                run,
-            });
+            report(SessionReport::Confirmed(saved.clone())).await;
         }
         if last {
             return;

@@ -1157,8 +1157,8 @@ mod tests {
     use facade_base::terminal::{TestCli, key_down_records, key_down_records_len, test_terminal};
 
     use super::*;
-    use crate::runtime::agent::ledger::tests::messages;
     use crate::runtime::agent::typist::Typist;
+    use crate::runtime::ledger::tests::messages;
 
     fn opened() -> (Terminal, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();

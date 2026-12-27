@@ -617,14 +617,11 @@ fn read(mut incoming: LineReceiver, io: &Transport) -> anyhow::Result<()> {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl crate::runtime::runs::Runs {
-    pub async fn test_stop_connection(
+impl super::KeeperLink {
+    /// Connects a keeper whose end the test holds.
+    pub(crate) async fn connect_test_keeper(
         &self,
-        id: &str,
-        number: u64,
-        master: PtyMaster,
     ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
-        use super::{Phase, Run, RunRole, StopState};
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
         let identity = facade_base::unix_process::own_identity().unwrap();
@@ -632,9 +629,9 @@ impl crate::runtime::runs::Runs {
         let mut peer = BufReader::new(peer);
         let hello = KeeperClient::hello(
             client,
-            identity.clone(),
-            self.link.events.clone(),
-            self.link.changes.clone(),
+            identity,
+            self.events.clone(),
+            self.changes.clone(),
             false,
         );
         let answer = async {
@@ -658,22 +655,7 @@ impl crate::runtime::runs::Runs {
                 .unwrap();
         };
         let (keeper, ()) = tokio::join!(hello, answer);
-        self.link.runs.register(
-            id,
-            Run {
-                identity,
-                master,
-                exit: None,
-                stop: StopState::None,
-                role: RunRole::Agent,
-                committed: true,
-                installed: true,
-                number,
-                exits: None,
-                credential_digest: None,
-            },
-        );
-        self.link.connection.lock().unwrap().phase = Phase::Ready(Arc::new(keeper.unwrap()));
+        self.connection.lock().unwrap().phase = super::Phase::Ready(Arc::new(keeper.unwrap()));
         peer
     }
 }

@@ -12,11 +12,11 @@ use facade_base::terminal::PtyMaster;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
+use crate::runtime::RunId;
+use crate::runtime::events::Event;
 use crate::runtime::runs::credential_digest;
 
-use super::{
-    ExitRecorded, ExitSink, RecordedExit, RunCredentialRecord, RunExit, RunIdentity, StopAccepted,
-};
+use super::{RecordedExit, RunCredential, RunExit, RunIdentity, RunLinks, StopAccepted};
 
 #[derive(PartialEq, Eq)]
 pub(super) enum RunRole {
@@ -47,16 +47,16 @@ pub(super) struct Run {
     pub exit: Option<ProcessExit>,
     pub stop: StopState,
     pub role: RunRole,
-    pub committed: bool,
-    /// The daemon has committed the record and installed the agent's terminal.
+    /// The agent's record is saved, its terminal installed and the agent listed.
     pub installed: bool,
     pub number: u64,
-    pub exits: Option<ExitSink>,
+    /// None where nobody is told of this run.
+    pub links: Option<RunLinks>,
     pub credential_digest: Option<[u8; 32]>,
 }
 
 struct PendingStart {
-    exits: ExitSink,
+    links: RunLinks,
     number: u64,
     exit: Option<ProcessExit>,
     credential_digest: Option<[u8; 32]>,
@@ -85,13 +85,13 @@ impl RunRegistry {
         &self,
         id: &str,
         number: u64,
-        exits: ExitSink,
+        links: RunLinks,
         credential_digest: Option<[u8; 32]>,
     ) {
         self.pending.lock().unwrap().insert(
             id.into(),
             PendingStart {
-                exits,
+                links,
                 number,
                 exit: None,
                 credential_digest,
@@ -121,20 +121,19 @@ impl RunRegistry {
         self.changed.notify_waiters();
     }
 
-    pub fn installed(&self, id: &str, number: Option<u64>) -> Option<ProcessExit> {
-        let exit = {
-            let mut runs = self.runs.lock().unwrap();
-            let run = runs.get_mut(id)?;
-            if number.is_some_and(|number| run.number != number) {
-                return None;
-            }
-            run.committed = true;
+    pub fn installed(&self, id: &str, number: u64) {
+        if let Some(run) = self.runs.lock().unwrap().get_mut(id)
+            && run.number == number
+        {
             run.installed = true;
-            run.exit.clone()
-        };
-        self.cancel(id);
+        }
         self.changed.notify_waiters();
-        exit
+    }
+
+    pub fn holds_ended(&self) -> bool {
+        let runs = self.runs.lock().unwrap();
+        runs.values()
+            .any(|run| run.role == RunRole::Agent && run.installed && run.exit.is_some())
     }
 
     pub async fn verify_credential(
@@ -179,7 +178,7 @@ impl RunRegistry {
                 CredentialState::Installed(RunIdentity {
                     agent_id: id.clone(),
                     process: run.identity.clone(),
-                    run: run.number,
+                    run: RunId(run.number),
                 })
             } else {
                 CredentialState::Pending
@@ -203,7 +202,7 @@ impl RunRegistry {
         &self,
         held: &HeldAgent,
         number: u64,
-        credential: RunCredentialRecord,
+        credential: RunCredential,
     ) -> bool {
         if credential.process.pid != held.pid || credential.process.birth != held.birth {
             return false;
@@ -284,9 +283,13 @@ impl RunRegistry {
         if let Some(run) = self.runs.lock().unwrap().get_mut(&stop.id)
             && run.number == stop.run
             && run.exit.is_none()
-            && !matches!(run.stop, StopState::Confirmed(_))
         {
-            run.stop = StopState::Confirmed(stop.caller);
+            if let (Some(process), Some(links)) = (stop.save_creator_stop, &run.links) {
+                links.events.send(Event::StoppedByCreator(process));
+            }
+            if !matches!(run.stop, StopState::Confirmed(_)) {
+                run.stop = StopState::Confirmed(stop.caller);
+            }
         }
     }
 
@@ -300,13 +303,13 @@ impl RunRegistry {
                     }
                     run.exit = Some(exit.clone());
                     facade_base::service::mark_for_test("recorded-run-exit");
-                    let delivery = run.exits.clone().map(|sink| {
+                    let delivery = run.links.clone().map(|links| {
                         let (stopped, stopped_by) = match &mut run.stop {
                             StopState::Confirmed(caller) => (true, caller.take()),
                             _ => (false, None),
                         };
                         (
-                            sink,
+                            links.exit,
                             RunExit {
                                 run: run.number,
                                 exit,
@@ -319,10 +322,7 @@ impl RunRegistry {
                         runs.remove(id);
                         RecordedExit::Dropped
                     } else {
-                        RecordedExit::Kept(ExitRecorded {
-                            known: true,
-                            committed: run.committed,
-                        })
+                        RecordedExit::Kept
                     };
                     (result, delivery)
                 }
@@ -337,12 +337,9 @@ impl RunRegistry {
                     start.exit = Some(exit.clone());
                     facade_base::service::mark_for_test("exit-before-registration");
                     (
-                        RecordedExit::Kept(ExitRecorded {
-                            known: true,
-                            committed: false,
-                        }),
+                        RecordedExit::Kept,
                         Some((
-                            Arc::clone(&start.exits),
+                            Arc::clone(&start.links.exit),
                             RunExit {
                                 run: start.number,
                                 exit,
@@ -381,7 +378,7 @@ impl RunRegistry {
             match runs.get_mut(id) {
                 Some(run) => {
                     run.role = RunRole::Cleanup;
-                    run.exits = None;
+                    run.links = None;
                     run.stop = StopState::Requested;
                     run.master.let_go_before_stop();
                     true

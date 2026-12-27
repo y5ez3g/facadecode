@@ -32,9 +32,9 @@ use facade_kernel::typing::{self, ConsoleTyping, Modes, TypedInput, console_time
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::ledger::{Begin, Ledger, Outcome, failure_warning};
 use super::person::{ComposerKey, PersonKeys};
 use super::{ESCAPE_DELAY, SLOWEST_DRAW, Submission};
+use crate::runtime::ledger::{Begin, Ledger, Outcome, failure_warning};
 
 const PASTE_DELAY: Duration = Duration::from_millis(100);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
@@ -662,26 +662,29 @@ impl FailureNote {
     }
 }
 
-/// Settles `numbers` as `outcome` says, and notes each of them still open that fails.
+/// Settles `messages` as `outcome` says, and notes each of them still open that fails. Returns
+/// false where they stay open, because the outcome could not be recorded.
 fn settle_noting(
     deliveries: &dyn Ledger,
     failed: &mut Vec<FailureNote>,
-    numbers: &[u64],
+    messages: &[MessageTyping],
     outcome: Outcome,
 ) -> bool {
-    if outcome != Outcome::Typed {
-        failed.extend(
-            deliveries
-                .open_senders(numbers)
-                .into_iter()
-                .map(|(number, from)| FailureNote {
-                    from,
-                    number,
-                    outcome,
-                }),
-        );
+    if messages.is_empty() {
+        return true;
     }
-    deliveries.settle_noted(numbers, outcome)
+    let settlement = deliveries.settle(&numbers(messages), outcome);
+    if outcome != Outcome::Typed {
+        let open = messages
+            .iter()
+            .filter(|message| settlement.open.contains(&message.number));
+        failed.extend(open.map(|message| FailureNote {
+            from: message.submission.sender.from.clone(),
+            number: message.number,
+            outcome,
+        }));
+    }
+    settlement.recorded
 }
 
 impl Typist {
@@ -890,7 +893,7 @@ impl Typist {
         settle_noting(
             self.deliveries.as_ref(),
             &mut self.failed,
-            &numbers(&pending),
+            &pending,
             Outcome::untyped(DeliveryFailure::Ended),
         );
         self.receipt = None;
@@ -904,13 +907,6 @@ impl Typist {
     /// Queues the first prompt ahead of unbegun deliveries, synchronously and without locks.
     pub(crate) fn deliver_first(&mut self, prompt: MessageTyping) {
         self.inbox.push_front(prompt);
-    }
-
-    /// Settles a prompt the run cannot take; persistence may block, no typist lock. The settle
-    /// logs its warning itself (MSG-54).
-    pub(super) fn fail_prompt(&self, prompt: MessageTyping, reason: DeliveryFailure) {
-        self.deliveries
-            .settle(&[prompt.number], Outcome::untyped(reason));
     }
 
     /// Queues one program call synchronously; no I/O or locks.
@@ -938,9 +934,7 @@ impl Typist {
     /// deadline. The attempt does not count as a probe (MSG-33). If the release fails, the typist
     /// keeps the batch and its reservation for another attempt.
     fn give_back(&mut self, batch: Batch) -> bool {
-        let released = self
-            .deliveries
-            .release_unissued_paste(&numbers(&batch.messages));
+        let released = self.deliveries.give_back(&numbers(&batch.messages));
         if released {
             self.inbox.extend(batch.messages);
         } else {
@@ -1221,7 +1215,7 @@ impl Typist {
         settle_noting(
             self.deliveries.as_ref(),
             &mut self.failed,
-            &numbers(&batch.messages),
+            &batch.messages,
             outcome,
         );
         Step::default()
@@ -1264,7 +1258,7 @@ impl Typist {
         settle_noting(
             self.deliveries.as_ref(),
             &mut self.failed,
-            &numbers(messages),
+            messages,
             outcome,
         );
         self.after_batch()
@@ -1287,7 +1281,7 @@ impl Typist {
             settle_noting(
                 self.deliveries.as_ref(),
                 &mut self.failed,
-                &numbers(&messages),
+                &messages,
                 Outcome::untyped(DeliveryFailure::Unsupported),
             );
             return Step::default();
@@ -1363,16 +1357,16 @@ impl Typist {
 
     fn expire_inbox(&mut self, now: Instant, reason: DeliveryFailure) {
         let mut expired = Vec::new();
-        self.inbox.retain(|message| {
+        for message in std::mem::take(&mut self.inbox) {
             if !self.deliveries.still_to_type(message.number) {
-                return false;
+                continue;
             }
             if message.deadline <= now {
-                expired.push(message.number);
-                return false;
+                expired.push(message);
+            } else {
+                self.inbox.push_back(message);
             }
-            true
-        });
+        }
         let outcome = Outcome::untyped(reason);
         settle_noting(
             self.deliveries.as_ref(),
@@ -1398,7 +1392,7 @@ impl Typist {
         if settle_noting(
             self.deliveries.as_ref(),
             &mut self.failed,
-            &numbers(&batch.messages),
+            &batch.messages,
             outcome,
         ) {
             self.after_batch()
@@ -1526,7 +1520,7 @@ mod tests {
     use facade_kernel::input_box::new_symbol;
 
     use super::*;
-    use crate::runtime::agent::ledger::tests::{
+    use crate::runtime::ledger::tests::{
         self as kept, DELIVERY_LIMIT, Messages, Settled, messages, number, post_new,
     };
 

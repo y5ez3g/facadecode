@@ -674,7 +674,7 @@ pub(crate) mod tests {
     use crate::store::{AgentRecord, Store};
     use crate::{DELIVERY_TIME, delivery_ceiling, delivery_limit};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::agent::ledger::{Ledger, Outcome};
+    use facade_kernel::runtime::ledger::{Ledger, Outcome};
 
     /// Posts `message` with no request ID, as a new message: its numbered self and the receiver its
     /// settlement reaches.

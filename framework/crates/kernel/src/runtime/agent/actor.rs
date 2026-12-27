@@ -2,9 +2,9 @@
 //! typist, the viewers and the start of each run, and passes what one of them learns to the others.
 //! None of them calls another.
 //!
-//! The record is shared with the handles under a leaf lock. Only the actor changes it once it runs,
-//! and only here are changes published: at once for a start, an exit, a rename, a membership change
-//! and a CLI that waits for the person or reports an error, otherwise batched.
+//! The status is shared with the handles under a leaf lock. Only the actor changes it once it runs,
+//! and only here are its changes reported: at once for a start, an exit and a CLI that waits for
+//! the person or reports an error, otherwise batched.
 
 use std::cell::OnceCell;
 use std::collections::VecDeque;
@@ -16,22 +16,20 @@ use std::time::Duration;
 use super::reading::Reading;
 use facade_base::api_v1::Size;
 use facade_base::model::error::{ErrorBody, Reason};
-use facade_base::model::message::{DeliveryFailure, Sender};
+use facade_base::model::message::Sender;
 use facade_base::process::{ProcessExit, ProcessIdentity, ProcessState};
 use facade_base::service::{blocking_in_place, gate_for_test};
 use facade_base::system::{SYSTEM, System};
 use facade_base::unix_process;
 use facade_base::{
-    model::agent::{
-        AgentsUpdate, ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind,
-    },
+    model::agent::{ManagedAgentState, StateReason, Stopper, ToolsReason, ToolsState, WaitKind},
     model::terminal::{DEFAULT_TERMINAL_SIZE, InputState},
 };
 use facade_kernel::catalog::Cli;
 use facade_kernel::reading;
 use facade_kernel::typing;
 use facade_screen::{CursorRowWrites, InputEvent, ParsedOutput, StatusEvent, TerminalColors};
-use tokio::sync::{Notify, broadcast, mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -53,9 +51,11 @@ use super::typist::input_gate::InputGate;
 use super::typist::{BoxWrites, DeliveryWrite, InputObservation, MessageTyping, Typing, Typist};
 use super::viewers::{ViewKind, ViewerRequest, Viewers};
 use super::{
-    ActorStart, AgentCommand, FIRST_RUN, Incident, Input, InputRejection, Inspection,
-    MAX_INPUT_BYTES, ScreenStart, Shared, StartSlot, Submission, ToolsConnections, Trouble,
+    ActorStart, AgentCommand, FIRST_RUN, Input, InputRejection, Inspection, MAX_INPUT_BYTES,
+    ScreenStart, Shared, StartSlot, Submission, ToolsConnections, Trouble,
 };
+use crate::runtime::RunId;
+use crate::runtime::events::Reporter;
 
 /// How long size, title and state changes wait to go out together.
 const PUBLISH_DELAY: Duration = Duration::from_millis(200);
@@ -97,9 +97,8 @@ pub(super) struct Links {
     pub(super) settled: watch::Sender<bool>,
     /// Marked at each output, for whoever follows the CLI's work, such as its session.
     pub(super) output: watch::Sender<()>,
-    pub(super) changes: broadcast::Sender<AgentsUpdate>,
-    /// Changed only while the record's lock is held, so that a reader of both sees one moment.
-    pub(super) incident: watch::Sender<Incident>,
+    /// Where the installed run reports.
+    pub(super) events: Reporter,
     /// The actor changes the generation and whether it accepts tool connections.
     pub(super) tools: Arc<watch::Sender<ToolsConnections>>,
     pub(super) tools_connections: watch::Receiver<ToolsConnections>,
@@ -115,7 +114,7 @@ pub(super) fn spawn(
     let colors = start.colors;
     let recovered = !matches!(start.screen, ScreenStart::New(_));
     let mut actor = new_actor(start, links, recovered)?;
-    // The record shows the state from the start.
+    // The status shows the state from the start.
     actor.record_state();
     tokio::spawn(async move {
         actor
@@ -127,7 +126,8 @@ pub(super) fn spawn(
 
 fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result<Actor> {
     let ActorStart {
-        info,
+        id,
+        status,
         master,
         screen,
         untouched_input,
@@ -135,14 +135,13 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         captures,
         launch_command,
         deliveries,
-        observed_loss,
         state,
         ..
     } = start;
     // The agent reads its CLI by what this build has under the rule's name.
     let cli = crate::catalog::cli(rule.as_deref());
     if let ScreenStart::Recovered { log: Some(log), .. } = &screen {
-        links.shared.record.lock().unwrap().title = log.recovered_title.clone();
+        links.shared.record.lock().unwrap().status.title = log.recovered_title.clone();
     }
     let person = PersonKeys::default();
     let input_box = state.kept.input_box();
@@ -155,7 +154,13 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
             } => Some(screen.as_ref()),
             _ => None,
         };
-        StateTracker::new(cli, state.started, state.kept, info.exit.as_ref(), replayed)
+        StateTracker::new(
+            cli,
+            state.started,
+            state.kept,
+            status.exit.as_ref(),
+            replayed,
+        )
     };
     if recovered {
         tracker.recovered(Instant::now());
@@ -164,7 +169,8 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
     input_gate.report(tracker.native_wait());
     let terminal = Terminal::new(master)?;
     Ok(Actor {
-        id: info.agent_id.clone(),
+        readiness: Readiness::new(cli, &id),
+        id,
         links,
         terminal,
         screen: None,
@@ -186,7 +192,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         startup_at: None,
         start_process: state.process,
         start_slot: state.start_slot,
-        observed_end: observed_loss,
         screen_status_at: None,
         typist: Typist::new(
             cli,
@@ -195,7 +200,6 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         )
         .with_stored(input_box),
         viewers: Viewers::new(),
-        readiness: Readiness::new(cli, &info.agent_id),
         ready_at: None,
         person,
         escape_may_edit: false,
@@ -209,8 +213,8 @@ fn new_actor(start: ActorStart, links: Links, recovered: bool) -> anyhow::Result
         launch_command,
         undrawn: None,
         recovered,
-        process: info.process,
-        exit: info.exit.clone(),
+        process: status.process,
+        exit: status.exit,
         exit_sent: false,
         drain_deadline: None,
         run: FIRST_RUN,
@@ -285,7 +289,6 @@ struct Actor {
     keeping: Option<JoinHandle<()>>,
     /// Something the state rests on changed since the record last took it.
     state_changed: bool,
-    observed_end: bool,
     /// When to read the state again though nothing changed.
     state_at: Option<Instant>,
     /// MSG-48: keeps a published Idle or Just finished while the reading is Unknown for a moment.
@@ -442,12 +445,7 @@ impl Actor {
     }
 
     fn publish(&self) {
-        self.links
-            .shared
-            .record
-            .lock()
-            .unwrap()
-            .publish(&self.links.changes);
+        self.links.events.changed();
     }
 
     fn publish_soon(&mut self) {
@@ -601,7 +599,7 @@ impl Actor {
 
     /// Releases the first prompt after tools settle or while a live initializer awaits discovery.
     fn start_prompt_ready(&self) -> bool {
-        if self.links.shared.record.lock().unwrap().info.tools_state != ToolsState::Connecting {
+        if self.links.shared.record.lock().unwrap().status.tools_state != ToolsState::Connecting {
             return true;
         }
         let connections = *self.links.tools_connections.borrow();
@@ -613,8 +611,8 @@ impl Actor {
         let (cols, rows) = {
             let record = self.links.shared.record.lock().unwrap();
             (
-                record.info.cols.unwrap_or(DEFAULT_TERMINAL_SIZE.0),
-                record.info.rows.unwrap_or(DEFAULT_TERMINAL_SIZE.1),
+                record.status.cols.unwrap_or(DEFAULT_TERMINAL_SIZE.0),
+                record.status.rows.unwrap_or(DEFAULT_TERMINAL_SIZE.1),
             )
         };
         let folder = self.facts.parent().map(PathBuf::from).unwrap_or_default();
@@ -786,21 +784,21 @@ impl Actor {
             AgentCommand::ReadScreen { lines, reply } => {
                 if self.screen_mut().hold().await {
                     self.record_title();
-                    let info = self.links.shared.record.lock().unwrap().info.clone();
-                    let _ = reply.send((self.screen().screen().read(lines), info));
+                    let status = self.links.shared.record.lock().unwrap().status.clone();
+                    let _ = reply.send((self.screen().screen().read(lines), status));
                 }
             }
             AgentCommand::Inspect { reply } => {
-                let title_unknown = self.links.shared.record.lock().unwrap().title.is_none();
+                let title_unknown = (self.links.shared.record.lock().unwrap())
+                    .status
+                    .title
+                    .is_none();
                 if title_unknown && !self.screen().is_held() && self.screen_mut().hold().await {
                     self.record_title();
                 }
-                let (agent, title) = {
-                    let record = self.links.shared.record.lock().unwrap();
-                    (record.info.clone(), record.title.clone())
-                };
+                let status = self.links.shared.record.lock().unwrap().status.clone();
                 let _ = reply.send(Inspection {
-                    agent,
+                    status,
                     input: self.read_screen_input().info,
                     colors: self.screen().colors(),
                     session_tracking: self.captures && !self.ended(),
@@ -814,7 +812,6 @@ impl Actor {
                     } else {
                         self.viewers.attachments()
                     },
-                    title,
                     launch_command: self.launch_command.clone(),
                 });
             }
@@ -834,7 +831,7 @@ impl Actor {
             AgentCommand::RecordSession(session) => {
                 let changed = {
                     let mut record = self.links.shared.record.lock().unwrap();
-                    std::mem::replace(&mut record.info.session, session.clone()) != session
+                    std::mem::replace(&mut record.status.session, session.clone()) != session
                 };
                 if changed {
                     self.publish();
@@ -848,6 +845,7 @@ impl Actor {
             } => self.prepare_restart(run, cols, rows, reply).await,
             AgentCommand::InstallRun {
                 run,
+                events,
                 master,
                 pid,
                 birth,
@@ -884,7 +882,7 @@ impl Actor {
                 self.next_run = None;
                 (self.exit, self.exit_sent, self.drain_deadline) = (None, false, None);
                 self.process = ProcessState::Running;
-                self.observed_end = false;
+                self.links.events = events;
                 self.captures = captures;
                 self.launch_command = launch_command;
                 self.undrawn = Some("the CLI has not produced any output since it resumed");
@@ -912,19 +910,19 @@ impl Actor {
                 );
                 self.record_state();
                 if self.early_exit.is_none() {
-                    // Offer the new generation before the installed record becomes visible.
+                    // Offer the new generation before the installed run becomes visible.
                     self.links.tools.send_modify(|tools| tools.accepting = true);
                 }
-                let record = {
+                let status = {
                     let mut record = self.links.shared.record.lock().unwrap();
-                    record.installed_run = run;
-                    record.info.pid = Some(pid);
-                    record.info.process = ProcessState::Running;
-                    record.info.exit = None;
-                    record.info.clone()
+                    record.status.run = RunId(run);
+                    record.status.pid = Some(pid);
+                    record.status.process = ProcessState::Running;
+                    record.status.exit = None;
+                    record.status.clone()
                 };
                 self.publish_now();
-                let _ = reply.send(record);
+                let _ = reply.send(status);
                 if let Some((exit, stopped, stopped_by)) = self.early_exit.take() {
                     self.end_run(exit, stopped, stopped_by);
                 }
@@ -977,11 +975,6 @@ impl Actor {
                 }
                 self.settling = Some(reply);
             }
-            AgentCommand::Rename { name, reply } => {
-                self.links.shared.record.lock().unwrap().info.name = name;
-                self.publish();
-                let _ = reply.send(self.links.shared.record.lock().unwrap().info.clone());
-            }
             // A run that ended takes no prompt: dropping `ready` says so.
             AgentCommand::AwaitPrompt { text, ready } => {
                 if !self.ended() {
@@ -990,21 +983,12 @@ impl Actor {
                     self.prompt_ready = Some(ready);
                 }
             }
-            AgentCommand::StartPrompt { run, prompt } => {
+            AgentCommand::StartPrompt { run, prompt, reply } => {
                 if run == self.run {
                     self.start_prompt_bytes = None;
                     self.prompt_ready = None;
                 }
-                if let Some(prompt) = prompt {
-                    if run != self.run || self.exit.is_some() || !self.terminal.is_open() {
-                        self.typist.fail_prompt(prompt, DeliveryFailure::Ended);
-                    } else if prompt.most_bytes(self.typist.typing()) > MAX_INPUT_BYTES {
-                        self.typist.fail_prompt(prompt, DeliveryFailure::Timeout);
-                    } else {
-                        // The prompt takes the room held by its reservation.
-                        self.typist.deliver_first(prompt);
-                    }
-                }
+                let _ = reply.send(prompt.map_or(Ok(()), |prompt| self.take_prompt(prompt, run)));
                 self.type_next();
                 self.links.room.notify_waiters();
             }
@@ -1012,12 +996,25 @@ impl Actor {
         true
     }
 
+    /// Takes the start prompt of run `run` into the room held for it, or says why not.
+    fn take_prompt(&mut self, prompt: MessageTyping, run: u64) -> Result<(), InputRejection> {
+        if run != self.run || self.exit.is_some() || !self.terminal.is_open() {
+            return Err(InputRejection::AgentExited);
+        }
+        let bytes = prompt.most_bytes(self.typist.typing());
+        if bytes > MAX_INPUT_BYTES {
+            return Err(InputRejection::TooLarge(bytes));
+        }
+        self.typist.deliver_first(prompt);
+        Ok(())
+    }
+
     /// Takes input for run `run`, or says why not.
     fn take_input(&mut self, input: Input, run: u64) -> Result<(), InputRejection> {
         if run != self.run
             || self.exit.is_some()
             || !self.terminal.is_open()
-            || self.links.shared.record.lock().unwrap().stop_pending(run)
+            || self.links.shared.record.lock().unwrap().refuses(run)
         {
             return Err(InputRejection::AgentExited);
         }
@@ -1191,7 +1188,7 @@ impl Actor {
         }
     }
 
-    /// Logs and applies a size to the screen, then to the terminal. Answers whether the record's
+    /// Logs and applies a size to the screen, then to the terminal. Answers whether the status's
     /// size changed, which redraws viewers.
     fn resize(&mut self, cols: u16, rows: u16) -> bool {
         if (cols, rows) != self.size() {
@@ -1204,11 +1201,11 @@ impl Actor {
         self.terminal.set_size(cols, rows);
         {
             let mut record = self.links.shared.record.lock().unwrap();
-            let info = &mut record.info;
-            if (info.cols, info.rows) == (Some(cols), Some(rows)) {
+            let status = &mut record.status;
+            if (status.cols, status.rows) == (Some(cols), Some(rows)) {
                 return false;
             }
-            (info.cols, info.rows) = (Some(cols), Some(rows));
+            (status.cols, status.rows) = (Some(cols), Some(rows));
         }
         self.viewers.redraw_all();
         true
@@ -1802,16 +1799,10 @@ impl Actor {
         if waiting.is_empty() {
             return;
         }
-        let (name, working) = {
-            let record = self.links.shared.record.lock().unwrap();
-            (
-                record.info.name.clone(),
-                matches!(
-                    record.info.state,
-                    ManagedAgentState::Starting | ManagedAgentState::Working
-                ),
-            )
-        };
+        let working = matches!(
+            self.links.shared.record.lock().unwrap().status.state,
+            ManagedAgentState::Starting | ManagedAgentState::Working
+        );
         self.viewers.set_working(working);
         for request in waiting {
             if request.is_closed() {
@@ -1839,7 +1830,7 @@ impl Actor {
                 .expect("the screen exists while the actor runs");
             let exit = self.exit.as_ref().filter(|_| self.exit_sent);
             self.viewers
-                .admit(request, screen.screen(), exit, self.process, &name);
+                .admit(request, screen.screen(), exit, self.process);
         }
     }
 
@@ -1980,10 +1971,10 @@ impl Actor {
         let title = self.screen().title();
         {
             let mut record = self.links.shared.record.lock().unwrap();
-            if record.title.as_deref() == title {
+            if record.status.title.as_deref() == title {
                 return;
             }
-            record.title = title.map(str::to_owned);
+            record.status.title = title.map(str::to_owned);
         }
         self.publish_soon();
     }
@@ -2027,18 +2018,13 @@ impl Actor {
         }
     }
 
-    /// The current run ended: the record says so first, input stops, and viewers get the exit once
+    /// The current run ended: the status says so first, input stops, and viewers get the exit once
     /// the run's output is read, or now if the terminal closed.
     fn end_run(&mut self, exit: ProcessExit, stopped: bool, stopped_by: Option<Stopper>) {
         self.publish_at = None;
         self.links
             .tools
             .send_modify(|tools| tools.accepting = false);
-        let creator = self.links.shared.record.lock().unwrap().info.creator_ref();
-        let by_creator = creator.is_some_and(|creator| {
-            stopped_by.as_ref().and_then(Stopper::agent_ref) == Some(creator)
-        });
-        self.observed_end = !stopped || !by_creator;
         self.state.ended(&exit, stopped, stopped_by);
         self.process = ProcessState::Ended;
         self.exit = Some(exit.clone());
@@ -3175,7 +3161,7 @@ impl Actor {
         self.state_changed = true;
     }
 
-    /// Reads the state into the record and hands changed facts to the task that keeps them.
+    /// Reads the state into the status and hands changed facts to the task that keeps them.
     /// `Some(true)` where the change goes out at once: the CLI waits for the person or reports an
     /// error.
     fn record_state(&mut self) -> Option<bool> {
@@ -3260,11 +3246,10 @@ impl Actor {
         let said = self.state.said_line().cloned();
         let mut record = self.links.shared.record.lock().unwrap();
         let record = &mut *record;
-        record.observed_end = self.observed_end && self.process == ProcessState::Ended;
-        let info = &mut record.info;
+        let status = &mut record.status;
         if self.process == ProcessState::Ended {
-            info.process = self.process;
-            info.exit.clone_from(&self.exit);
+            status.process = self.process;
+            status.exit.clone_from(&self.exit);
         }
         // MSG-48: what clients see stays Idle or Just finished while the reading is Unknown for
         // less than two seconds, as when a CLI clears its screen to exit. Everything above went by
@@ -3272,51 +3257,39 @@ impl Actor {
         if let Some((ends, state, detail)) = self.unknown_hold.stays(
             now,
             self.run,
-            (info.state, &info.state_detail),
+            (status.state, &status.state_detail),
             (record.sent.0, &record.sent.1),
             reading.state,
         ) {
             (reading.state, reading.detail) = (state, detail);
             self.state_at = Some(self.state_at.map_or(ends, |at| at.min(ends)));
         }
-        let same = info.state == reading.state
-            && info.state_detail == reading.detail
-            && info.said == said
-            && info.tools_state == reading.tools
-            && info.tools_reason == reading.tools_reason;
-        if info.state != reading.state && reading.state == ManagedAgentState::Idle {
+        let same = status.state == reading.state
+            && status.state_detail == reading.detail
+            && status.said == said
+            && status.tools_state == reading.tools
+            && status.tools_reason == reading.tools_reason;
+        if status.state != reading.state && reading.state == ManagedAgentState::Idle {
             if self.state.has_report_evidence() {
                 facade_base::perf_mark!("c4.idle.report", self.id, self.run);
             } else {
                 facade_base::perf_mark!("c4.idle.screen", self.id, self.run);
             }
         }
-        if let Some(words) = super::state::entered_error(info.state, &reading) {
+        if let Some(words) = super::state::entered_error(status.state, &reading) {
             log("warn", &format!("#{} {words}", self.id));
         }
-        (info.state, info.state_detail, info.said) = (reading.state, reading.detail, said);
-        (info.tools_state, info.tools_reason) = (reading.tools, reading.tools_reason);
-        let trouble = Trouble::of(info);
+        (status.state, status.state_detail, status.said) = (reading.state, reading.detail, said);
+        (status.tools_state, status.tools_reason) = (reading.tools, reading.tools_reason);
+        let trouble = Trouble::of(status);
+        if trouble != status.incident.trouble {
+            status.incident.trouble = trouble;
+            status.incident.number += 1;
+        }
         let urgent = matches!(
-            info.state,
+            status.state,
             ManagedAgentState::WaitingForYou | ManagedAgentState::Error
         );
-        self.links.incident.send_if_modified(|incident| {
-            let new = trouble != incident.trouble;
-            if new {
-                incident.trouble = trouble;
-                incident.number += 1;
-            }
-            new
-        });
-        if self.process == ProcessState::Ended
-            && let Some(stop) = &record.stop
-            && stop.run == self.run
-            && record.info.exit.is_some()
-        {
-            // DAPI-21: A queued stop keeps this run's final record through a subsequent resume.
-            stop.record_exit(&record.info);
-        }
         (!same).then_some(urgent)
     }
 
@@ -3429,17 +3402,20 @@ mod tests {
     use std::path::Path;
     use std::time::SystemTime;
 
-    use facade_base::model::message::{DeliveryStatus, TextWritten};
+    use facade_base::model::message::{DeliveryFailure, DeliveryStatus, TextWritten};
     use facade_base::terminal::{TestCli, test_terminal};
     use facade_kernel::input_box::{Shape, new_symbol};
 
     use super::*;
-    use crate::runtime::agent::ledger::Ledger;
-    use crate::runtime::agent::ledger::tests::{
+    use crate::runtime::agent::tests::{claude_trust_frame, plain_claude_frame, record};
+    use crate::runtime::agent::{
+        Kept, MessageTyping, StateStart, Status, ToolsConnection, ToolsStage,
+    };
+    use crate::runtime::events::Events;
+    use crate::runtime::ledger::Ledger;
+    use crate::runtime::ledger::tests::{
         Messages, RESPONSE_GRACE, Settled, message, messages, number, post_new,
     };
-    use crate::runtime::agent::tests::{claude_trust_frame, plain_claude_frame, record};
-    use crate::runtime::agent::{MessageTyping, StateStart, ToolsConnection, ToolsStage};
 
     /// A message is ready to paste, and the test controls the terminal afterward.
     async fn pending_paste(folder: &Path) -> (Actor, TestCli, watch::Receiver<Option<Settled>>) {
@@ -3475,21 +3451,21 @@ mod tests {
         rows: u16,
     ) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(cols, rows).unwrap();
-        let info = record(ProcessState::Running, None, cols, rows);
+        let status = record(ProcessState::Running, None, cols, rows);
         let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
-            shared: Arc::new(Shared::new(info.clone())),
+            shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
             exit: watch::channel(None).0,
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
-            changes: broadcast::channel(16).0,
-            incident: watch::channel(Incident::default()).0,
+            events: Reporter::new().0,
             tools: Arc::new(tools),
             tools_connections,
         };
         let start = ActorStart {
-            info,
+            id: "a1".into(),
+            status,
             master: Some(master),
             screen: ScreenStart::New(folder.to_owned()),
             untouched_input: false,
@@ -3498,7 +3474,6 @@ mod tests {
             captures: false,
             launch_command: None,
             deliveries: messages.delivery_handle(),
-            observed_loss: false,
             state: StateStart {
                 trust_note: None,
                 tools_config: None,
@@ -3514,6 +3489,18 @@ mod tests {
         // MSG-28. The CLI a test drives is running and has shown a state.
         actor.state.shown_for_test();
         (actor, cli)
+    }
+
+    /// What the actor reports from now on.
+    fn reports(actor: &mut Actor) -> Events {
+        let (reporter, events) = Reporter::new();
+        actor.links.events = reporter;
+        events
+    }
+
+    /// The status as clients see it, where the actor reported a change since the last call.
+    fn published(actor: &Actor, events: &mut Events) -> Option<Status> {
+        events.next_now().map(|_| actor.links.shared.show())
     }
 
     #[tokio::test(start_paused = true)]
@@ -3554,19 +3541,15 @@ mod tests {
         actor.record_state();
         assert!(!actor.start_prompt_ready());
         assert_eq!(actor.state_at, Some(started + super::super::START_TIMEOUT));
-        let mut changes = actor.links.changes.subscribe();
+        let mut events = reports(&mut actor);
 
         tokio::time::advance(super::super::START_TIMEOUT).await;
         actor.publish_state();
-        let AgentsUpdate::Updated { agent } = changes
-            .try_recv()
-            .expect("the startup error is sent at the deadline")
-        else {
-            panic!("expected the agent update");
-        };
-        assert_eq!(agent.state, ManagedAgentState::Error);
-        assert_eq!(agent.tools_reason, Some(ToolsReason::NotConnected));
-        let detail = agent.state_detail.unwrap();
+        let status =
+            published(&actor, &mut events).expect("the startup error is reported at the deadline");
+        assert_eq!(status.state, ManagedAgentState::Error);
+        assert_eq!(status.tools_reason, Some(ToolsReason::NotConnected));
+        let detail = status.state_detail.unwrap();
         assert_eq!(
             (detail.reason, detail.text),
             (Some(StateReason::NotReady), None),
@@ -3578,15 +3561,11 @@ mod tests {
         release.send(hint.to_owned()).unwrap();
         actor.startup_diagnostic.finish().await;
         actor.publish_state();
-        let AgentsUpdate::Updated { agent } = changes
-            .try_recv()
-            .expect("the completed diagnosis updates the startup error")
-        else {
-            panic!("expected the agent update");
-        };
-        assert_eq!(agent.state, ManagedAgentState::Error);
+        let status = published(&actor, &mut events)
+            .expect("the completed diagnosis updates the startup error");
+        assert_eq!(status.state, ManagedAgentState::Error);
         assert_eq!(
-            agent.state_detail.unwrap().text,
+            status.state_detail.unwrap().text,
             Some(format!(
                 "its CLI's activity could not be determined within 30 seconds of startup. {hint}"
             ))
@@ -4112,7 +4091,7 @@ mod tests {
         actor.end_turn().await;
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         assert_eq!(
-            actor.links.shared.record.lock().unwrap().info.state,
+            actor.links.shared.record.lock().unwrap().status.state,
             ManagedAgentState::Starting,
         );
         assert!(actor.screen_status_at.is_some());
@@ -4126,7 +4105,7 @@ mod tests {
         actor.state_changed = true;
         actor.end_turn().await;
         assert_eq!(
-            actor.links.shared.record.lock().unwrap().info.state,
+            actor.links.shared.record.lock().unwrap().status.state,
             ManagedAgentState::Idle,
         );
         assert!(actor.screen_status_at.is_none());
@@ -4150,7 +4129,7 @@ mod tests {
         };
         actor.publish_state();
         assert_eq!(
-            actor.links.shared.record.lock().unwrap().info.tools_state,
+            actor.links.shared.record.lock().unwrap().status.tools_state,
             ToolsState::Available
         );
         (actor, cli, relay)
@@ -4163,9 +4142,9 @@ mod tests {
 
         let home = facade_base::test_support::TestFolder::new("stopping-run-tools");
         let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
-        let before = actor.links.shared.record.lock().unwrap().info.state;
+        let before = actor.links.shared.record.lock().unwrap().status.state;
         assert_ne!(before, ManagedAgentState::Error);
-        let mut changes = actor.links.changes.subscribe();
+        let mut events = reports(&mut actor);
         let (reply, released) = oneshot::channel();
         assert!(
             actor
@@ -4178,14 +4157,11 @@ mod tests {
         actor.publish_state();
         {
             let record = actor.links.shared.record.lock().unwrap();
-            assert_eq!(record.info.state, before);
-            assert_eq!(record.info.tools_state, ToolsState::Available);
-            assert_eq!(record.info.tools_reason, None);
+            assert_eq!(record.status.state, before);
+            assert_eq!(record.status.tools_state, ToolsState::Available);
+            assert_eq!(record.status.tools_reason, None);
         }
-        assert!(matches!(
-            changes.try_recv(),
-            Err(broadcast::error::TryRecvError::Empty)
-        ));
+        assert!(published(&actor, &mut events).is_none());
 
         assert!(
             actor
@@ -4202,17 +4178,13 @@ mod tests {
                 })
                 .await
         );
-        let AgentsUpdate::Updated { agent } =
-            changes.try_recv().expect("the stopped agent is published")
-        else {
-            panic!("expected the agent update");
-        };
-        assert_eq!(agent.state, ManagedAgentState::Ended);
+        let status = published(&actor, &mut events).expect("the stopped run is reported");
+        assert_eq!(status.state, ManagedAgentState::Ended);
         assert_eq!(
-            agent.state_detail.and_then(|detail| detail.how),
+            status.state_detail.and_then(|detail| detail.how),
             Some(HowEnded::Stopped)
         );
-        assert_eq!(agent.tools_reason, Some(ToolsReason::Ended));
+        assert_eq!(status.tools_reason, Some(ToolsReason::Ended));
     }
 
     /// START-46: Losing a verified relay while the CLI runs keeps the agent as it was for two
@@ -4223,33 +4195,27 @@ mod tests {
         let (keep_clock, blocked) = hold_clock();
         let home = facade_base::test_support::TestFolder::new("live-run-tools-lost");
         let (mut actor, _cli, relay) = actor_with_listed_tools(&home).await;
-        let before = actor.links.shared.record.lock().unwrap().info.state;
-        let mut changes = actor.links.changes.subscribe();
+        let before = actor.links.shared.record.lock().unwrap().status.state;
+        let mut events = reports(&mut actor);
         let closed = Instant::now();
         drop(relay);
         actor.publish_state();
         {
             let record = actor.links.shared.record.lock().unwrap();
             assert_eq!(
-                (record.info.state, record.info.tools_state),
+                (record.status.state, record.status.tools_state),
                 (before, ToolsState::Available)
             );
         }
         assert_eq!(actor.state_at, Some(closed + super::super::STATE_HOLD));
-        assert!(matches!(
-            changes.try_recv(),
-            Err(broadcast::error::TryRecvError::Empty)
-        ));
+        assert!(published(&actor, &mut events).is_none());
 
         tokio::time::advance(super::super::STATE_HOLD).await;
         actor.publish_state();
-        let AgentsUpdate::Updated { agent } = changes.try_recv().expect("the error is published")
-        else {
-            panic!("expected the agent update");
-        };
-        assert_eq!(agent.state, ManagedAgentState::Error);
-        assert_eq!(agent.tools_state, ToolsState::Unavailable);
-        assert_eq!(agent.tools_reason, Some(ToolsReason::Disconnected));
+        let status = published(&actor, &mut events).expect("the error is reported");
+        assert_eq!(status.state, ManagedAgentState::Error);
+        assert_eq!(status.tools_state, ToolsState::Unavailable);
+        assert_eq!(status.tools_reason, Some(ToolsReason::Disconnected));
         drop(keep_clock);
         blocked.await.unwrap();
     }
@@ -4269,7 +4235,7 @@ mod tests {
         // START-44: a visible composer with the startup indicator is still preparing.
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         assert_eq!(
-            actor.links.shared.record.lock().unwrap().info.state,
+            actor.links.shared.record.lock().unwrap().status.state,
             ManagedAgentState::Starting,
         );
         assert!(actor.screen_status_at.is_some());
@@ -4278,7 +4244,7 @@ mod tests {
         read_output(&mut actor, &mut cli, frame.as_bytes()).await;
         actor.end_turn().await;
         assert_eq!(
-            actor.links.shared.record.lock().unwrap().info.state,
+            actor.links.shared.record.lock().unwrap().status.state,
             ManagedAgentState::Idle,
         );
         assert!(actor.screen_status_at.is_none());
@@ -4436,21 +4402,21 @@ mod tests {
 
     async fn actor_with_cli(folder: &Path, deliveries: Arc<dyn Ledger>) -> (Actor, TestCli) {
         let (master, cli) = test_terminal(80, 24).unwrap();
-        let info = record(ProcessState::Running, None, 80, 24);
+        let status = record(ProcessState::Running, None, 80, 24);
         let (tools, tools_connections) = watch::channel(ToolsConnections::new(FIRST_RUN, true));
         let links = Links {
-            shared: Arc::new(Shared::new(info.clone())),
+            shared: Arc::new(Shared::new(status.clone())),
             room: Arc::new(Notify::new()),
             exit: watch::channel(None).0,
             settled: watch::channel(false).0,
             output: watch::channel(()).0,
-            changes: broadcast::channel(16).0,
-            incident: watch::channel(Incident::default()).0,
+            events: Reporter::new().0,
             tools: Arc::new(tools),
             tools_connections,
         };
         let start = ActorStart {
-            info,
+            id: "a1".into(),
+            status,
             master: Some(master),
             screen: ScreenStart::New(folder.to_owned()),
             untouched_input: false,
@@ -4459,7 +4425,6 @@ mod tests {
             captures: false,
             launch_command: None,
             deliveries,
-            observed_loss: false,
             state: StateStart {
                 trust_note: None,
                 tools_config: None,
@@ -4527,6 +4492,7 @@ mod tests {
         let (reply, installed) = oneshot::channel();
         let install = AgentCommand::InstallRun {
             run: run + 1,
+            events: Reporter::new().0,
             master,
             pid: 4242,
             birth: None,
@@ -4708,7 +4674,7 @@ mod tests {
         let home = facade_base::test_support::TestFolder::new("actor-copilot-working-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "copilot").await;
-        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        actor.links.shared.record.lock().unwrap().status.state = ManagedAgentState::Working;
 
         let border = "─".repeat(80);
         let frame = |draft: &str| {
@@ -4775,7 +4741,7 @@ mod tests {
         let home = facade_base::test_support::TestFolder::new("actor-devin-working-enter");
         let (messages, _) = messages();
         let (mut actor, mut cli) = test_actor_for(&home, &messages, "devin").await;
-        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        actor.links.shared.record.lock().unwrap().status.state = ManagedAgentState::Working;
         let settled = queue_a_message(
             &mut actor,
             &messages,
@@ -5482,7 +5448,7 @@ mod tests {
             ))
         };
         read_output(&mut actor, &mut cli, frame("").as_bytes()).await;
-        actor.links.shared.record.lock().unwrap().info.state = ManagedAgentState::Working;
+        actor.links.shared.record.lock().unwrap().status.state = ManagedAgentState::Working;
         assert_eq!(actor.read_screen_input().info.state, InputState::Usable);
         let settled = queue_a_message(
             &mut actor,

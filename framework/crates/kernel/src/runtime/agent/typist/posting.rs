@@ -513,7 +513,7 @@ impl Typist {
         let quiet = self.watch.quiet_at().is_some_and(|at| now >= at);
         if gone && quiet {
             let mut messages = batch.messages;
-            if self.deliveries.release_unissued_paste(&numbers(&messages)) {
+            if self.deliveries.give_back(&numbers(&messages)) {
                 let before = batch.posting.before;
                 let beside_text = before.filter(|_| batch.posting.beside_text);
                 for message in &mut messages {

@@ -7,8 +7,8 @@ use facade_base::{
     model::terminal::TerminalColors,
 };
 
+use crate::agents::AgentHandle;
 use crate::{Daemon, an_hour_ago, blocking_in_place, gate_for_test, log};
-use facade_kernel::runtime::agent::AgentHandle;
 
 impl Daemon {
     /// Ends the guest of `cli`'s `session`, as its session-end hook or its process's end says.

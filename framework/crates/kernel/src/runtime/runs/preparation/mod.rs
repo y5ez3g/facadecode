@@ -1,6 +1,5 @@
 //! Prepares a run without touching its keeper or actor. Run files, what earlier versions
-//! placed in projects, project entries and session followers each have one owner here; their locks
-//! never nest.
+//! placed in projects and project entries each have one owner here; their locks never nest.
 
 mod entry;
 mod environment;
@@ -26,40 +25,34 @@ use facade_kernel::mcp::Relay;
 use facade_kernel::project::{self, ProjectEntries, ProjectEntry, Withdrawal};
 use facade_kernel::session as cli_session;
 use tokio::io::AsyncReadExt;
-use tokio::sync::mpsc;
-use tokio::time::Instant;
 
-use super::{PreparedRun, RunEvent, RunKind, RunRequest, ToolsGiven, credential_digest};
+use super::{PreparedRun, RunKind, ToolsGiven, credential_digest};
 use crate::catalog;
+use crate::runtime::Launch;
 use environment::clean_inherited;
 
 pub use environment::{creator_environment, restore_launch_environment};
-pub use folder::{RunFiles, note_automatic_trust};
-pub use session::FirstRead;
+pub(crate) use folder::RunFiles;
+pub use folder::note_automatic_trust;
+pub(crate) use session::{FirstRead, Follower, SessionReport};
 
-/// Owns preparation's folders, the uses of project files and the session followers. Its locks are leaves.
+/// Owns preparation's folders and the uses of project files. Its locks are leaves.
 pub(crate) struct Preparation {
     folders: PathBuf,
     held: Arc<Held>,
     placed: placed::Placed,
     entries: entry::Entries,
-    sessions: session::Sessions,
 }
 
 impl Preparation {
-    /// Creates preparation for `folders`, with held programs and the daemon's event channel.
-    pub(crate) fn new(
-        folders: PathBuf,
-        held: Arc<Held>,
-        events: mpsc::UnboundedSender<RunEvent>,
-    ) -> Preparation {
+    /// Creates preparation for `folders`, with held programs.
+    pub(crate) fn new(folders: PathBuf, held: Arc<Held>) -> Preparation {
         Self {
             // Facade Framework 0.0.1 wrote its records in a folder of this name.
             placed: placed::Placed::new(folders.with_file_name("plugin-claims")),
             entries: entry::Entries::new(folders.with_file_name("project-entries")),
             folders,
             held,
-            sessions: session::Sessions::new(events),
         }
     }
 
@@ -67,25 +60,20 @@ impl Preparation {
     /// removes a start's folders.
     pub(crate) async fn prepare(
         &self,
-        request: RunRequest<'_>,
-        managed_instructions: String,
+        request: &Launch<'_>,
+        kind: RunKind,
     ) -> Result<PreparedRun, ErrorBody> {
-        self.sessions.starting(request.id);
-        let start = request.kind == RunKind::Start;
-        let id = request.id.to_owned();
-        let prepared = self
-            .compose(request, managed_instructions, new_credential)
-            .await;
-        if start && prepared.is_err() {
-            self.remove_folders(&id);
+        let prepared = self.compose(request, kind, new_credential).await;
+        if kind == RunKind::Start && prepared.is_err() {
+            self.remove_folders(request.id);
         }
         prepared
     }
 
     async fn compose(
         &self,
-        request: RunRequest<'_>,
-        managed_instructions: String,
+        request: &Launch<'_>,
+        kind: RunKind,
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = facade_base::paths::facade_home().map_err(ErrorBody::internal)?;
@@ -116,7 +104,7 @@ impl Preparation {
                 project_entry: None,
                 withdrawal: Withdrawal::default(),
                 session_entry: None,
-                kind: request.kind,
+                kind,
                 credential_digest: None,
             });
         };
@@ -143,7 +131,7 @@ impl Preparation {
                 credential: &credential,
                 agent: request.id,
                 home: &home.to_string_lossy(),
-                instructions: &managed_instructions,
+                instructions: &request.instructions,
             }),
         };
         let composed = launch::plan(&run, || mcp.is_file())?;
@@ -182,7 +170,7 @@ impl Preparation {
             serde_json::to_string(&notes).expect("launch notes are strings"),
         ));
         files.fill(session, contents);
-        if request.kind == RunKind::Start {
+        if kind == RunKind::Start {
             let created = files.clone();
             file_work(move || created.create()).await?;
         }
@@ -227,7 +215,7 @@ impl Preparation {
             project_entry,
             withdrawal,
             session_entry: composed.entries.session,
-            kind: request.kind,
+            kind,
             credential_digest,
         })
     }
@@ -346,42 +334,6 @@ impl Preparation {
 
     pub(super) fn project_restore_warnings(&self) -> Vec<String> {
         self.entries.warnings()
-    }
-
-    /// Starts a session follower for this run. Takes only the follower lock; commits go by event.
-    pub(crate) fn follow_session(
-        &self,
-        id: &str,
-        run: u64,
-        committed: Option<String>,
-        output: tokio::sync::watch::Receiver<()>,
-        first: FirstRead,
-    ) {
-        if let Some(folder) = folder::find(&self.folders, id) {
-            self.sessions.follow(
-                id,
-                run,
-                folder::session_file(&folder),
-                committed,
-                output,
-                first,
-            );
-        }
-    }
-
-    /// Wakes the follower for its final read, or keeps the exit for a follower installed later.
-    pub(crate) fn run_ended(&self, id: &str) {
-        self.sessions.ended(id);
-    }
-
-    /// Waits for the follower through `deadline`, restoring it on timeout. No lock across await.
-    pub(crate) async fn session_followed(&self, id: &str, deadline: Instant) -> bool {
-        self.sessions.followed(id, deadline).await
-    }
-
-    /// Waits for and removes the follower before deleting an agent. No lock across await.
-    pub(crate) async fn end_session_following(&self, id: &str) {
-        self.sessions.end_following(id).await;
     }
 
     /// Returns the current run's session report path even if the report is absent.
@@ -573,7 +525,7 @@ mod tests {
             std::fs::write(source.join("facade"), "facade").unwrap();
             let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
             let runs = home.join("framework/runs");
-            let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+            let preparation = Preparation::new(runs.clone(), held);
             let run = runs.join("a1/run");
             std::fs::create_dir_all(&run).unwrap();
             std::fs::write(run.join(folder::LAUNCH_NOTES), "[]").unwrap();
@@ -658,7 +610,7 @@ mod tests {
         std::fs::write(source.join("facade"), "facade").unwrap();
         let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
         let runs = home.join("framework/runs");
-        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let preparation = Preparation::new(runs.clone(), held);
         let run = runs.join("a1/run");
         std::fs::create_dir_all(&run).unwrap();
         let cwd = home.join("project");
@@ -714,14 +666,14 @@ mod tests {
         }
         let held = Arc::new(Held::open(&bin.join("test/facade.exe"), "test").unwrap());
         let runs = home.join("framework/runs");
-        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let preparation = Preparation::new(runs.clone(), held);
         let project = home.join("project");
         std::fs::create_dir(&project).unwrap();
         let wrapper = project.join("muse.cmd");
         std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
         let cwd = project.to_str().unwrap();
         let muse = catalog::cli(Some("muse")).unwrap();
-        let request = RunRequest {
+        let request = Launch {
             id: "a1",
             built_in: Some(muse),
             words: &[],
@@ -734,11 +686,15 @@ mod tests {
             unattended: true,
             yolo: false,
             session: None,
-            kind: RunKind::Start,
             notes: Vec::new(),
+            instructions: String::new(),
+            cols: 80,
+            rows: 24,
+            colors: None,
+            slot: Box::new(()),
         };
         let Err(error) = preparation
-            .compose(request, String::new(), || CREDENTIAL.into())
+            .compose(&request, RunKind::Start, || CREDENTIAL.into())
             .await
         else {
             panic!("the daemon prepared a start for the batch wrapper");
@@ -766,7 +722,7 @@ mod tests {
         std::fs::write(source.join("facade"), "facade").unwrap();
         let held = Arc::new(Held::open(&source.join("facade"), "test").unwrap());
         let runs = home.join("framework").join("runs");
-        let preparation = Preparation::new(runs.clone(), held, mpsc::unbounded_channel().0);
+        let preparation = Preparation::new(runs.clone(), held);
         let run = runs.join("a1").join("run");
         std::fs::create_dir_all(&run).unwrap();
         let cwd = home.join("project");

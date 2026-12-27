@@ -954,12 +954,12 @@ mod tests {
     use facade_base::programs::Held;
     use serde_json::json;
 
+    use crate::agents::AgentHandle;
     use crate::network::Network;
     use crate::resume::ResumeFilter;
     use crate::store::Store;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::agent::AgentHandle;
-    use facade_kernel::runtime::runs::Runs;
+    use facade_kernel::runtime::Runtime;
 
     const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 
@@ -981,8 +981,8 @@ mod tests {
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         std::fs::write(&program, []).unwrap();
         let held = Arc::new(Held::open(&program, "test-build").unwrap());
-        let runs = Runs::new(folder, held, mpsc::unbounded_channel().0);
-        let daemon = Arc::new(Daemon::new(folder, store, HOLDER.into(), network, runs));
+        let runtime = Runtime::unconnected(folder, held);
+        let daemon = Arc::new(Daemon::new(folder, store, HOLDER.into(), network, runtime));
         for number in 1..=count {
             let id = format!("a{number}");
             let name = format!("Worker {number}");

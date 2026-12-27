@@ -21,8 +21,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use super::{
-    ExitRecorded, ExitSink, FoundKeeper, RunCredentialRecord, RunEvent, RunExit, RunIdentity,
-    RunKind, StartedRun, StopAccepted,
+    FoundKeeper, RunCredential, RunEvent, RunExit, RunIdentity, RunKind, RunLinks, StartedRun,
+    StopAccepted,
 };
 use client::{ConnectError, KeeperClient};
 use registry::{Run, RunRegistry, RunRole, StopState};
@@ -35,14 +35,14 @@ pub(crate) enum RecordedExit {
     Unknown,
     /// The first exit was already retained and delivered.
     Repeated,
-    /// Retained for the daemon to save after installation.
-    Kept(ExitRecorded),
+    /// Retained until it is saved.
+    Kept,
     /// An ended cleanup run was released with this exit.
     Dropped,
 }
 
 /// Recovery's decision about a run missing from the readable records.
-pub enum KeeperOnly {
+pub(crate) enum KeeperOnly {
     /// Hold the terminal without changing the unreadable record.
     Unreadable,
     /// Stop the run because no record owns it.
@@ -160,7 +160,7 @@ impl KeeperLink {
         id: &str,
         number: u64,
         args: StartArgs,
-        exits: ExitSink,
+        links: RunLinks,
         kind: RunKind,
         credential_digest: Option<[u8; 32]>,
     ) -> Result<StartedRun, ErrorBody> {
@@ -178,7 +178,7 @@ impl KeeperLink {
             }
         };
         self.runs
-            .begin(id, number, Arc::clone(&exits), credential_digest);
+            .begin(id, number, links.clone(), credential_digest);
         reservation.sent = true;
         self.connection.lock().unwrap().sent += 1;
         let response = keeper.start(&args).await;
@@ -205,10 +205,6 @@ impl KeeperLink {
                         pid: process.pid,
                         birth: process.birth,
                     };
-                    let credential = credential_digest.map(|digest| RunCredentialRecord {
-                        digest,
-                        process: identity.clone(),
-                    });
                     self.runs.register(
                         id,
                         Run {
@@ -217,18 +213,16 @@ impl KeeperLink {
                             exit: None,
                             stop: StopState::None,
                             role: RunRole::Agent,
-                            committed: kind == RunKind::Start,
                             installed: false,
                             number,
-                            exits: Some(exits),
+                            links: Some(links),
                             credential_digest,
                         },
                     );
                     Ok(StartedRun {
-                        pid: identity.pid,
                         process: identity,
                         master,
-                        credential,
+                        credential_digest,
                     })
                 }
             },
@@ -323,9 +317,44 @@ impl KeeperLink {
         self.runs.exit(id, exit)
     }
 
-    /// Marks a run committed and returns its early exit. Takes registry then pending locks.
-    pub(crate) fn installed(&self, id: &str, number: Option<u64>) -> Option<ProcessExit> {
-        self.runs.installed(id, number)
+    /// Registers run `number` of agent `id` on a test's terminal, as though the keeper had just
+    /// started it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn start_on(
+        &self,
+        id: &str,
+        number: u64,
+        master: PtyMaster,
+        links: RunLinks,
+    ) -> StartedRun {
+        let process = facade_base::unix_process::own_identity().unwrap();
+        let run = Run {
+            identity: process.clone(),
+            master: master.try_clone().unwrap(),
+            exit: None,
+            stop: StopState::None,
+            role: RunRole::Agent,
+            installed: false,
+            number,
+            links: Some(links),
+            credential_digest: None,
+        };
+        self.runs.register(id, run);
+        StartedRun {
+            process,
+            master,
+            credential_digest: None,
+        }
+    }
+
+    /// Lets the run's credential count. Takes the registry lock.
+    pub(crate) fn installed(&self, id: &str, number: u64) {
+        self.runs.installed(id, number);
+    }
+
+    /// Whether an installed run that ended is still held.
+    pub(crate) fn holds_ended(&self) -> bool {
+        self.runs.holds_ended()
     }
 
     /// Waits up to the keeper readiness interval for the credential's run to be installed.
@@ -382,14 +411,14 @@ impl KeeperLink {
         Self::terminal(&keeper, held).await
     }
 
-    /// Recovery: keeps a second terminal copy and the run's exit sink. Blocking, no I/O waits.
+    /// Recovery: keeps a second terminal copy and the run's links. Blocking, no I/O waits.
     pub(crate) fn register_recovered(
         &self,
         held: &HeldAgent,
         master: &PtyMaster,
         exit: Option<ProcessExit>,
         number: u64,
-        exits: ExitSink,
+        links: RunLinks,
         stopped_by: Option<Stopper>,
     ) -> std::io::Result<()> {
         let copy = master.try_clone()?;
@@ -404,10 +433,9 @@ impl KeeperLink {
                 exit,
                 stop: StopState::from_holder(held.stopping, stopped_by),
                 role: RunRole::Agent,
-                committed: true,
                 installed: true,
                 number,
-                exits: Some(exits),
+                links: Some(links),
                 credential_digest: None,
             },
         );
@@ -418,7 +446,7 @@ impl KeeperLink {
         &self,
         held: &HeldAgent,
         number: u64,
-        credential: RunCredentialRecord,
+        credential: RunCredential,
     ) -> bool {
         self.runs.restore_credential(held, number, credential)
     }
@@ -445,10 +473,9 @@ impl KeeperLink {
                         exit: None,
                         stop: StopState::from_holder(held.stopping, None),
                         role: RunRole::Unreadable,
-                        committed: true,
                         installed: false,
                         number: 0,
-                        exits: None,
+                        links: None,
                         credential_digest: None,
                     },
                 );
