@@ -41,12 +41,12 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 use crate::runtime::events::Reporter;
-use crate::runtime::{Launch, RunId};
+use crate::runtime::{LaunchRequest, RunId};
 use keeper_link::{KeeperLink, RecordedExit};
 use preparation::Preparation;
 
 pub(crate) use keeper_link::{KeeperOnly, Reservation};
-pub use preparation::{Checked, Resolved, Want};
+pub use preparation::{CheckedProgram, ProgramRequest, ResolvedProgram};
 pub(crate) use preparation::{FirstRead, Follower, RunFiles, SessionReport, note_automatic_trust};
 
 /// Where a run's exit goes, and where the run reports, both made before it starts.
@@ -317,9 +317,9 @@ impl Runs {
     /// Refuses a version of the CLI in `found` that its driver does not support.
     pub async fn check_version(
         &self,
-        found: Resolved,
+        found: ResolvedProgram,
         left: Option<Duration>,
-    ) -> Result<Checked, ErrorBody> {
+    ) -> Result<CheckedProgram, ErrorBody> {
         self.preparation.check_version(found, left).await
     }
 
@@ -328,7 +328,7 @@ impl Runs {
     pub fn session_to_resume<'a>(
         &self,
         id: &str,
-        launch: &Launch<'a>,
+        launch: &LaunchRequest<'a>,
         last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
         (self.preparation).session_to_resume(id, launch, last_command)
@@ -336,7 +336,11 @@ impl Runs {
 
     /// Composes the command line, environment and files of a run of agent `id`, with its private
     /// relay. Writes nothing. Blocking.
-    pub(crate) fn prepare(&self, id: &str, launch: &Launch<'_>) -> Result<PreparedRun, ErrorBody> {
+    pub(crate) fn prepare(
+        &self,
+        id: &str,
+        launch: &LaunchRequest<'_>,
+    ) -> Result<PreparedRun, ErrorBody> {
         self.preparation.prepare(id, launch)
     }
 

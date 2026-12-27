@@ -57,7 +57,7 @@ pub struct KnownAgent {
 
 /// How the daemon before this one ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Handover {
+pub enum DaemonEnd {
     /// It handed over in full: the screen logs hold all that it read.
     Clean,
     /// It did not, or nothing says so.
@@ -82,7 +82,7 @@ impl Recovery {
     pub async fn recover(
         self,
         known: KnownAgents,
-        handover: Handover,
+        end: DaemonEnd,
         step: Arc<dyn Fn() + Send + Sync>,
     ) -> anyhow::Result<(Vec<Recovered>, KeeperReports)> {
         let Recovery {
@@ -107,7 +107,7 @@ impl Recovery {
             let (runtime, slots, step) = (runtime.clone(), slots.clone(), step.clone());
             recoveries.spawn(async move {
                 let _slot = slots.acquire_owned().await?;
-                let recovered = runtime.recover_agent(agent, run, handover, &step).await;
+                let recovered = runtime.recover_agent(agent, run, end, &step).await;
                 step();
                 recovered
             });
@@ -235,7 +235,7 @@ impl Runtime {
         &self,
         record: KnownAgent,
         held: Option<HeldAgent>,
-        handover: Handover,
+        end: DaemonEnd,
         step: &Step,
     ) -> anyhow::Result<Recovered> {
         let (id, runs) = (record.id, &self.0.runs);
@@ -279,7 +279,7 @@ impl Runtime {
                 folder.clone(),
                 terminal,
                 unsaved_resume,
-                handover,
+                end,
                 narrow,
                 step,
             )
@@ -440,15 +440,17 @@ async fn replay_screen(
     folder: PathBuf,
     terminal: Option<(u16, u16)>,
     unsaved_resume: bool,
-    handover: Handover,
+    end: DaemonEnd,
     narrow: bool,
     step: &Step,
 ) -> anyhow::Result<(ScreenStart, (u16, u16))> {
     let (name, step) = (id.to_owned(), step.clone());
-    let recovered = tokio::task::spawn_blocking(move || match handover {
+    let recovered = tokio::task::spawn_blocking(move || match end {
         // The log is whole, and output goes on in it.
-        Handover::Clean => agent::recover_after_clean_end(&folder, &name, terminal, &*step, narrow),
-        Handover::Unclean => agent::recover(&folder, &name, terminal, &*step, narrow),
+        DaemonEnd::Clean => {
+            agent::recover_after_clean_end(&folder, &name, terminal, &*step, narrow)
+        }
+        DaemonEnd::Unclean => agent::recover(&folder, &name, terminal, &*step, narrow),
     })
     .await?;
     mark_for_test(&format!("screen-replayed-{id}"));

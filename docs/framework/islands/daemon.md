@@ -107,7 +107,7 @@ flowchart LR
 | `machine_service.rs`, `network_operations.rs` | Authorize and register machine streams, track routes and resolve requests to stable targets. |
 | `relays.rs`, `service.rs` | Establish relay actors and serve both local and forwarded operations. `service.rs` takes the launch context off the caller's environment and uses launch colors from Shell and managed MCP starts. |
 | `recovery.rs` | Gives the kernel the agent records to bring back, saves what the kernel finds that they do not say, and lists the agents. |
-| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment and settings, and pick the CLI entry of a start or resume. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately. Both find the program with the runtime's `Want::resolve`, which names the file the login shell reads when that context came from it. |
+| `command_line.rs`, `command_line/login_inventory.rs` | Resolve launch environment and settings, and pick the CLI entry of a start or resume. `cli.list` checks current settings and files with the same resolver as start and shares Unix login defaults across lookups. Start and resume resolve their launch context separately. Both find the program with the runtime's `ProgramRequest::resolve`, which names the file the login shell reads when that context came from it. |
 | `notices.rs` | Writes and delivers what Facade Framework itself tells an agent or a Guest, including across machines: a managed run's lasting trouble or its end to its live agent creator, a failed send to its sender, and a start's result. |
 
 #### The listed record
@@ -236,8 +236,8 @@ exit without that evidence earns the usual notice. A Guest receives its notices 
   passes the kernel the recorded session and the command line of the last run, and the kernel decides
   which session the new run continues (LIFE-24, LIFE-25).
 - A launch holds a startup slot from admission until its agent's actor settles startup (START-63). The daemon passes the
-  slot in with the `Launch`, and the actor drops it. People queue on the machine where the CLI will run. A model gets a
-  full-capacity refusal before worktree or launch preparation. Recovery counts the launches it takes back.
+  slot in with the `LaunchRequest`, and the actor drops it. People queue on the machine where the CLI will run. A model
+  gets a full-capacity refusal before worktree or launch preparation. Recovery counts the launches it takes back.
 - Each holder queues stops in memory and runs up to 32 in admission order, using the same slot
   mechanism with a separate pool (LIFE-12). A stop owns its run generation and its slot through exit
   or failure. The Shell and MCP can act on the complete admission result while the holder continues

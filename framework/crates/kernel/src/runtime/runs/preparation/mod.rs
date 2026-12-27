@@ -27,12 +27,12 @@ use facade_kernel::rules::project::{
 use facade_kernel::rules::session as cli_session;
 
 use super::{PreparedRun, ToolsGiven, credential_digest};
-use crate::runtime::Launch;
+use crate::runtime::LaunchRequest;
 use crate::runtime::catalog;
 
 pub(crate) use folder::RunFiles;
 pub use folder::note_automatic_trust;
-pub use program::{Checked, Resolved, Want};
+pub use program::{CheckedProgram, ProgramRequest, ResolvedProgram};
 pub(crate) use session::{FirstRead, Follower, SessionReport};
 
 /// Owns preparation's folders and the uses of project files. Its locks are leaves.
@@ -83,9 +83,9 @@ impl Preparation {
     /// for at most two seconds, or `left` where that is less.
     pub(crate) async fn check_version(
         &self,
-        found: Resolved,
+        found: ResolvedProgram,
         left: Option<Duration>,
-    ) -> Result<Checked, ErrorBody> {
+    ) -> Result<CheckedProgram, ErrorBody> {
         found.check_version(&self.home, left).await
     }
 
@@ -94,7 +94,7 @@ impl Preparation {
     pub(crate) fn session_to_resume<'a>(
         &self,
         id: &str,
-        request: &Launch<'a>,
+        request: &LaunchRequest<'a>,
         last_command: Option<&str>,
     ) -> Result<Option<&'a str>, ErrorBody> {
         let report = self.session_report_path(id);
@@ -103,14 +103,18 @@ impl Preparation {
 
     /// Composes a run of agent `id`: its tools, command line, environment and files. Writes
     /// nothing. Blocking.
-    pub(crate) fn prepare(&self, id: &str, request: &Launch<'_>) -> Result<PreparedRun, ErrorBody> {
+    pub(crate) fn prepare(
+        &self,
+        id: &str,
+        request: &LaunchRequest<'_>,
+    ) -> Result<PreparedRun, ErrorBody> {
         self.compose(id, request, new_credential)
     }
 
     fn compose(
         &self,
         id: &str,
-        request: &Launch<'_>,
+        request: &LaunchRequest<'_>,
         run_credential: impl FnOnce() -> String,
     ) -> Result<PreparedRun, ErrorBody> {
         let home = &self.home;
@@ -428,6 +432,7 @@ fn new_credential() -> String {
 
 #[cfg(test)]
 mod tests {
+    use facade_base::api_v1::Size;
     use facade_kernel::rules::catalog::{Catalog, Registration};
 
     use super::*;
@@ -472,7 +477,7 @@ mod tests {
     }
 
     /// What a launch in `folder` runs of the entry `name` in `clis`, with `env`.
-    fn resolved(clis: &str, name: &str, folder: &Path, env: &[(&str, &str)]) -> Resolved {
+    fn resolved(clis: &str, name: &str, folder: &Path, env: &[(&str, &str)]) -> ResolvedProgram {
         resolved_in(catalog::catalog(), clis, name, folder, env)
     }
 
@@ -483,12 +488,12 @@ mod tests {
         name: &str,
         folder: &Path,
         env: &[(&str, &str)],
-    ) -> Resolved {
+    ) -> ResolvedProgram {
         let settings = format!(r#"{{"clis":{clis}}}"#);
         let settings = facade_base::settings::parse(&settings, "facade.json").unwrap();
         let entries = facade_kernel::rules::entries::read(catalog, &settings);
         let env = env.iter().map(|(name, value)| (*name, *value));
-        let found = Want {
+        let found = ProgramRequest {
             entry: entries.iter().find(|entry| entry.name == name).unwrap(),
             options: Default::default(),
             env: &env
@@ -501,17 +506,16 @@ mod tests {
     }
 
     /// A person's launch of `found`, its version not asked.
-    fn request(found: Resolved) -> Launch<'static> {
-        Launch {
-            program: Checked(found),
+    fn request(found: ResolvedProgram) -> LaunchRequest<'static> {
+        LaunchRequest {
+            program: CheckedProgram(found),
             origin: launch::LaunchOrigin::Person,
             unattended: false,
             yolo: false,
             session: None,
             notes: Vec::new(),
             instructions: String::new(),
-            cols: 80,
-            rows: 24,
+            size: Size { cols: 80, rows: 24 },
             colors: None,
             slot: StartSlot::new(()),
         }
@@ -843,7 +847,7 @@ mod tests {
         let wrapper = project.join("muse.cmd");
         std::fs::write(&wrapper, "@exit /b 1\r\n").unwrap();
         let cwd = project.to_str().unwrap();
-        let request = Launch {
+        let request = LaunchRequest {
             unattended: true,
             ..request(resolved("{}", "muse", &project, &[("PATH", cwd)]))
         };

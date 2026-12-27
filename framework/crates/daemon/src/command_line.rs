@@ -2,9 +2,9 @@
 //! (CLI, program, arguments and environment) and whether that CLI can start in the folder.
 //!
 //! `facade_kernel::rules::entries` reads the entry and prepares arguments to save and replay.
-//! `facade_kernel::rules::arguments` parses the command line. `facade_kernel::runtime` finds the program
-//! ([`Want::resolve`]), adds the variables and arguments of the run itself, such as those of its
-//! tools, and assembles the final command line.
+//! `facade_kernel::rules::arguments` parses the command line. `facade_kernel::runtime` finds the
+//! program ([`ProgramRequest::resolve`]), adds the variables and arguments of the run itself, such
+//! as those of its tools, and assembles the final command line.
 
 #[cfg(unix)]
 mod login_inventory;
@@ -20,7 +20,7 @@ use facade_base::model::machine::CliListResult;
 use facade_base::settings::Settings;
 use facade_kernel::rules::catalog::Cli;
 use facade_kernel::rules::entries::{self, ChoiceWording, Entry, LaunchOptions};
-use facade_kernel::runtime::{Resolved, Want};
+use facade_kernel::runtime::{ProgramRequest, ResolvedProgram};
 
 use crate::catalog::catalog;
 
@@ -136,8 +136,8 @@ impl Configured {
         cwd: &str,
         settings: &Settings,
         args: &StartRequest,
-    ) -> Result<Resolved, ErrorBody> {
-        let want = Want {
+    ) -> Result<ResolvedProgram, ErrorBody> {
+        let want = ProgramRequest {
             entry: &self.entry,
             options: self.options.clone(),
             env: &args.env,

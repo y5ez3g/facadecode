@@ -34,6 +34,8 @@ mod events;
 pub mod ledger;
 mod recovery;
 mod runs;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -62,8 +64,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use agent::{
-    ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MessageTyping,
-    ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,
+    ActorStart, AgentCommand, AgentHandle, FIRST_RUN, Input, InputRejection, Kept, MAX_INPUT_BYTES,
+    MessageTyping, ScreenStart, Screens, StateStart, viewer_channel, viewer_channel_with_exit,
 };
 use events::Reporter;
 use ledger::Ledger;
@@ -73,15 +75,18 @@ use runs::{
 };
 
 pub use agent::{
-    Incident, Inspection, MAX_INPUT_BYTES, MAX_START_TIME, Refusal, StartSlot, Status, Submission,
-    ToolsConnection, ToolsStage, Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
+    Incident, Inspection, MAX_START_TIME, Refusal, StartSlot, Status, Submission, ToolsConnection,
+    ToolsStage, Trouble, Typing, ViewerChange, ViewerReceiver, ViewerSnapshot,
 };
 pub use events::{EndCause, Event, Events, Receipt, RunEnd};
 pub use recovery::{
-    Handover, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredFacts, RecoveredRun,
+    DaemonEnd, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredFacts, RecoveredRun,
     Recovery, SavedRun, SessionUpdate,
 };
-pub use runs::{Busy, Checked, EnvironmentError, Resolved, RunCredential, RunIdentity, Want};
+pub use runs::{
+    Busy, CheckedProgram, EnvironmentError, ProgramRequest, ResolvedProgram, RunCredential,
+    RunIdentity,
+};
 
 /// How long a stop waits for the exit, the keeper's request and its hang-up grace included.
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -172,10 +177,10 @@ impl Connected {
 }
 
 /// What a run is to be: what it runs and where, and who starts it.
-pub struct Launch<'a> {
+pub struct LaunchRequest<'a> {
     /// The program with its words, environment and folder, from [`Runtime::check_version`]. Facade
     /// Framework's variables go on top.
-    pub program: Checked,
+    pub program: CheckedProgram,
     /// Who requested the run.
     pub origin: LaunchOrigin,
     /// Whether it starts without a person present.
@@ -189,8 +194,7 @@ pub struct Launch<'a> {
     pub notes: Vec<String>,
     /// What Facade Framework tells the CLI's model about itself.
     pub instructions: String,
-    pub cols: u16,
-    pub rows: u16,
+    pub size: Size,
     /// The colors its screen answers color queries with. None leaves a resumed screen's in use.
     pub colors: Option<TerminalColors>,
     /// Its place among the launches this machine starts at once, given back once it started
@@ -229,13 +233,13 @@ impl Runtime {
     }
 
     /// START-68: refuses a version of the CLI in `found` that its driver does not support. A
-    /// [`Launch`] takes only what passed. A CLI that does not say its version within two seconds,
-    /// or `left` where that is less, may start.
+    /// [`LaunchRequest`] takes only what passed. A CLI that does not say its version within two
+    /// seconds, or `left` where that is less, may start.
     pub async fn check_version(
         &self,
-        found: Resolved,
+        found: ResolvedProgram,
         left: Option<Duration>,
-    ) -> Result<Checked, ErrorBody> {
+    ) -> Result<CheckedProgram, ErrorBody> {
         self.0.runs.check_version(found, left).await
     }
 
@@ -255,14 +259,11 @@ impl Runtime {
         &self,
         reserved: Reservation,
         id: &str,
-        launch: Launch<'_>,
+        launch: LaunchRequest<'_>,
         of: RunOf,
     ) -> Result<Started, ErrorBody> {
         let runs = &self.0.runs;
-        let size = Size {
-            cols: launch.cols,
-            rows: launch.rows,
-        };
+        let size = launch.size;
         let first = matches!(of, RunOf::New { .. });
         let mut prepared = blocking_in_place(|| runs.prepare(id, &launch))?;
         reserved.wait_for_keeper().await?;
@@ -405,113 +406,10 @@ pub struct StartReservation {
 impl StartReservation {
     /// Has the keeper start the first run of agent `id`, waiting up to 10 seconds for a ready
     /// keeper.
-    pub async fn start(self, id: &str, launch: Launch<'_>) -> Result<Started, ErrorBody> {
+    pub async fn start(self, id: &str, launch: LaunchRequest<'_>) -> Result<Started, ErrorBody> {
         let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
         let of = RunOf::New { commands, mailbox };
         self.runtime.launch(self.reserved, id, launch, of).await
-    }
-}
-
-/// For tests without a keeper: runs on terminals of the test's own, and what the keeper would say.
-#[cfg(any(test, feature = "test-support"))]
-impl Connected {
-    /// The Facade home `home`, whose keeper was not looked for.
-    pub fn unconnected(home: &Path, programs: Arc<HeldPrograms>) -> Connected {
-        Self::new(home, programs)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Runtime {
-    /// Connects a keeper whose end the test holds.
-    pub async fn connect_test_keeper(
-        &self,
-    ) -> tokio::io::BufReader<facade_base::sockets::ServerSocket> {
-        self.0.runs.connect_test_keeper().await
-    }
-
-    /// The first run of agent `id`, whose CLI the rule named `rule` starts, on terminal `master`.
-    /// `tools` says whether the CLI was given Facade Framework's tools.
-    pub fn start_on(&self, id: &str, rule: &str, tools: bool, master: PtyMaster) -> Started {
-        let (commands, mailbox) = mpsc::channel(agent::MAX_QUEUED_COMMANDS);
-        let of = RunOf::New { commands, mailbox };
-        self.started_on(id, FIRST_RUN, Some(rule.to_owned()), tools, master, of)
-    }
-
-    fn started_on(
-        &self,
-        id: &str,
-        number: u64,
-        rule: Option<String>,
-        tools: bool,
-        master: PtyMaster,
-        of: RunOf,
-    ) -> Started {
-        let (reporter, events) = Reporter::new(RunId(number));
-        let commands = match &of {
-            RunOf::New { commands, .. } => commands.clone(),
-            RunOf::Resumed(agent) => agent.handle.mailbox(),
-        };
-        let (links, exit) = run_links(&reporter, commands);
-        let started = self.0.runs.start_on(id, number, master, links);
-        let tools = if tools {
-            runs::ToolsGiven::Injected
-        } else {
-            runs::ToolsGiven::NotInjected
-        };
-        Started {
-            runtime: self.clone(),
-            id: id.to_owned(),
-            facts: StartedFacts {
-                process: started.process,
-                credential_digest: None,
-                launch_command: None,
-            },
-            run: Some(NewRun {
-                number,
-                of,
-                rule,
-                session: None,
-                size: Size { cols: 80, rows: 24 },
-                colors: None,
-                slot: StartSlot::new(()),
-                allow_auto_trust: false,
-                master: started.master,
-                prepared: PreparedRun::of_test(tools),
-                reporter,
-                events,
-                exit,
-            }),
-        }
-    }
-
-    /// The keeper reports that the run of agent `id` ended with `exit`.
-    pub fn report_exit(&self, id: &str, exit: ProcessExit) {
-        self.0.runs.record_exit(id, exit);
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Agent {
-    /// The run that resumes the agent, once the ended one is over, on terminal `master`.
-    pub async fn resume_on(&self, tools: bool, master: PtyMaster) -> Result<Started, ErrorBody> {
-        let _drained = self.wait_drained().await?;
-        let number = self.next_run(Size { cols: 80, rows: 24 }).await?;
-        let of = RunOf::Resumed(self.clone());
-        Ok((self.runtime).started_on(self.id(), number, None, tools, master, of))
-    }
-
-    /// What runs the agent stops by itself, while the CLI runs on.
-    pub async fn lose_actor(&self) {
-        let (reply, gone) = oneshot::channel();
-        self.handle.send(AgentCommand::Remove { reply }).await;
-        let _ = gone.await;
-    }
-
-    /// START-46: whether the tools keep the last relay's reading until the run ends, as during a
-    /// stop.
-    pub fn holds_tools_to_the_end(&self) -> bool {
-        self.handle.holds_tools_to_the_end()
     }
 }
 
@@ -821,7 +719,7 @@ pub enum InputWait {
 
 /// A message to type into a CLI.
 #[derive(Clone, Debug)]
-pub struct Letter {
+pub struct PendingMessage {
     /// The ledger's number of it.
     pub number: u64,
     /// The text as it is typed.
@@ -1137,26 +1035,29 @@ impl Agent {
     /// Gives a message to the typist of the agent's current run, which settles it in the ledger,
     /// waiting for room until the message is due. Says why it was not taken: the run ended, or it
     /// was due.
-    pub async fn enqueue(&self, letter: Letter) -> Result<(), DeliveryFailure> {
-        let Letter {
+    pub async fn enqueue(&self, message: PendingMessage) -> Result<(), DeliveryFailure> {
+        let PendingMessage {
             number,
             text,
             said,
             due,
-        } = letter;
+        } = message;
         let message = MessageTyping::new(text, number, due, said);
         self.give_message(message, due).await
     }
 
     /// As [`Agent::enqueue`], for the start prompt that a recovered agent is still owed: it is typed
     /// before every message that waits. A new agent's goes through [`Installed::hold_for_prompt`].
-    pub async fn enqueue_start_prompt(&self, letter: Letter) -> Result<(), DeliveryFailure> {
-        let Letter {
+    pub async fn enqueue_start_prompt(
+        &self,
+        message: PendingMessage,
+    ) -> Result<(), DeliveryFailure> {
+        let PendingMessage {
             number,
             text,
             said,
             due,
-        } = letter;
+        } = message;
         let prompt = MessageTyping::start_prompt(text, number, due, said);
         self.give_message(prompt, due).await
     }
@@ -1397,7 +1298,7 @@ impl DrainedRun<'_> {
     /// a new one begins (LIFE-24). The ended screen stays until the new run is installed.
     pub async fn resume(
         self,
-        mut launch: Launch<'_>,
+        mut launch: LaunchRequest<'_>,
         last_command: Option<&str>,
     ) -> Result<Started, ErrorBody> {
         let (id, runtime) = (self.agent.id(), &self.agent.runtime);

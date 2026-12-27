@@ -663,6 +663,9 @@ mod tests {
     use facade_base::terminal::test_terminal;
     use facade_base::test_support::TestFolder;
     use facade_kernel::runtime::ToolsStage;
+    use facade_kernel::runtime::test_support::{
+        connect_keeper, holds_tools_to_the_end, report_exit, resume_on,
+    };
     use serde_json::{Value, json};
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     use tokio::time::timeout;
@@ -689,7 +692,7 @@ mod tests {
         assert!(relay.is_some());
         reads_tools(&agent, ToolsState::Available).await;
 
-        let mut keeper = daemon.runtime.connect_test_keeper().await;
+        let mut keeper = connect_keeper(&daemon.runtime).await;
         // DAPI-13, DAPI-19: the stop's admission and its failure each publish the agent at once.
         let mut published = daemon.changes.subscribe();
         let stopped = tokio::spawn({
@@ -731,7 +734,7 @@ mod tests {
         assert!(stopping.exit.is_none());
         if disconnect_before_reply {
             drop(relay.take());
-            assert!(runs.holds_tools_to_the_end());
+            assert!(holds_tools_to_the_end(runs));
         }
         let _refusing_peer = if refused {
             let error =
@@ -776,10 +779,10 @@ mod tests {
             assert_eq!(info.tools_reason, Some(ToolsReason::Disconnected));
         } else {
             assert_eq!(error.data.reason, Reason::Unavailable);
-            assert!(runs.holds_tools_to_the_end());
+            assert!(holds_tools_to_the_end(runs));
             assert_eq!(agent.info().tools_state, ToolsState::Available);
         }
-        daemon.runtime.report_exit("a1", exit_with(0));
+        report_exit(&daemon.runtime, "a1", exit_with(0));
         run_over(&agent).await.remove().await;
     }
 
@@ -815,11 +818,11 @@ mod tests {
 
         agent.rename("Renamed before exit".into(), &daemon.changes);
         let exit = exit_with(23);
-        daemon.runtime.report_exit("a1", exit.clone());
+        report_exit(&daemon.runtime, "a1", exit.clone());
         let _drained = run_over(&agent).await;
         let runs = agent.runs().unwrap();
         let (master, _next_cli) = test_terminal(80, 24).unwrap();
-        let resumed = runs.resume_on(false, master).await.unwrap();
+        let resumed = resume_on(runs, false, master).await.unwrap();
         let events = resumed.install().await.unwrap().mark_listed();
         daemon.follow_run(agent.clone(), events, false);
         let next_run = runs.input_run();
@@ -842,7 +845,7 @@ mod tests {
         assert_eq!(run, Some(next_run));
         assert_eq!(record.name, "Replacement run");
         assert_eq!(record.process, ProcessState::Running);
-        daemon.runtime.report_exit("a1", exit_with(0));
+        report_exit(&daemon.runtime, "a1", exit_with(0));
         run_over(&agent).await.remove().await;
     }
 }

@@ -943,7 +943,7 @@ pub(crate) mod tests {
     use crate::resume::ResumeFilter;
     use crate::store::Store;
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::Connected;
+    use facade_kernel::runtime::test_support::unconnected;
 
     const HOLDER: &str = "e0dc2812-46d1-4cf2-82d2-e4940b1ef844";
 
@@ -968,7 +968,7 @@ pub(crate) mod tests {
             Arc::new(facade_base::test_support::hold_programs(&program, "test-build").unwrap());
         let framework = folder.join("framework");
         std::fs::create_dir_all(&framework).unwrap();
-        let connected = Connected::unconnected(folder, held);
+        let connected = unconnected(folder, held);
         let (daemon, _recovery) = Daemon::new(
             &framework,
             store,

@@ -633,7 +633,8 @@ pub(crate) mod tests {
     use facade_base::model::message::{DeliveryFailure, DeliveryStatus, FACADE, Message};
     use facade_base::terminal::{TestCli, test_terminal};
     use facade_base::test_support::TestFolder;
-    use facade_kernel::runtime::{Connected, DrainedRun};
+    use facade_kernel::runtime::DrainedRun;
+    use facade_kernel::runtime::test_support::{lose_actor, report_exit, start_on, unconnected};
     use tokio::sync::{mpsc, oneshot};
     use tokio::time::{Instant, timeout};
 
@@ -669,7 +670,7 @@ pub(crate) mod tests {
             Store::in_memory(),
             MACHINE.into(),
             Network::new(machine, None, mpsc::unbounded_channel().0),
-            Connected::unconnected(folder, held),
+            unconnected(folder, held),
             |_, _, _, _| unreachable!("no test removes a machine"),
         );
         let progress = RecoveryProgress::start();
@@ -700,7 +701,7 @@ pub(crate) mod tests {
         let border = "─".repeat(80);
         let input = format!("\x1b[?2004h\x1b[2J\x1b[H{border}\r\n❯\u{a0}\r\n{border}\x1b[2;3H");
         cli.write_output(input.as_bytes()).unwrap();
-        let started = daemon.runtime.start_on("a1", "claude", tools, master);
+        let started = start_on(&daemon.runtime, "a1", "claude", tools, master);
         let installed = started.install().await.unwrap();
         let info = crate::records::tests::agent("a1", "Pixel", creator, "a1", true);
         let runs = installed.agent().clone();
@@ -764,7 +765,7 @@ pub(crate) mod tests {
         let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
 
         daemon.store.set_read_only(true);
-        daemon.runtime.report_exit("a1", exit_with(23));
+        report_exit(&daemon.runtime, "a1", exit_with(23));
         // Longer than the output drains and than the first wait before another try.
         let refused = EXIT_RETRY * 5 / 2;
         let over = timeout(refused, agent.runs().unwrap().wait_drained()).await;
@@ -810,7 +811,7 @@ pub(crate) mod tests {
 
         // The notice to the creator is committed with the exit.
         let mut changes = daemon.messages.subscribe();
-        daemon.runtime.report_exit("a1", exit_with(0));
+        report_exit(&daemon.runtime, "a1", exit_with(0));
         let mut result = None;
         let notice = timeout(FIVE_SECONDS, async {
             loop {
@@ -841,10 +842,10 @@ pub(crate) mod tests {
         let folder = TestFolder::new("exit-without-actor");
         let daemon = daemon(&folder).await;
         let (agent, _cli) = pixel(&daemon, Some("a2"), false).await;
-        agent.runs().unwrap().lose_actor().await;
+        lose_actor(agent.runs().unwrap()).await;
         assert_eq!(agent.info().process, ProcessState::Running);
 
-        daemon.runtime.report_exit("a1", exit_with(0));
+        report_exit(&daemon.runtime, "a1", exit_with(0));
         let drained = run_over(&agent).await;
         assert!(exit_is_saved(&daemon, &agent));
         let notices = daemon.messages.inbox("a2");

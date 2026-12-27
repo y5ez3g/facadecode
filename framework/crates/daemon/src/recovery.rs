@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use facade_base::model::agent::{AgentRef, ManagedAgent, ManagedAgentState, Stopper, ToolsState};
 use facade_base::process::ProcessState;
 use facade_kernel::runtime::{
-    Events, Handover, Installed, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredRun,
+    DaemonEnd, Events, Installed, KeeperReports, KnownAgent, KnownAgents, Recovered, RecoveredRun,
     Recovery, RunCredential, SavedRun, SessionUpdate, StartSlot,
 };
 
@@ -93,16 +93,16 @@ impl Daemon {
                 .cloned()
                 .collect(),
         };
-        let handover = if crate::lifecycle::handed_over_cleanly() {
-            Handover::Clean
+        let end = if crate::lifecycle::handed_over_cleanly() {
+            DaemonEnd::Clean
         } else {
-            Handover::Unclean
+            DaemonEnd::Unclean
         };
         let mut records: HashMap<String, AgentRecord> = records
             .into_iter()
             .map(|record| (record.agent_id.clone(), record))
             .collect();
-        let (back, reports) = recovery.recover(known, handover, progress.step()).await?;
+        let (back, reports) = recovery.recover(known, end, progress.step()).await?;
         let mut installed = Vec::new();
         for agent in back {
             let record = records.remove(agent.id());

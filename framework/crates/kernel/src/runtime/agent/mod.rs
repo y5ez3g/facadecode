@@ -51,7 +51,7 @@ use crate::runtime::events::Reporter;
 use crate::runtime::ledger::Ledger;
 use crate::runtime::runs::ToolsGiven;
 
-pub use facade_base::key_input::MAX_INPUT_BYTES;
+pub(crate) use facade_base::key_input::MAX_INPUT_BYTES;
 pub use frames::release_view_storage;
 pub use screen::{
     ScreenLog, narrows_selector, recover, recover_after_clean_end, saved_size, screen_writes,

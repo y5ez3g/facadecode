@@ -43,7 +43,7 @@ What the daemon uses of the running agents, `facade_kernel::runtime`: `runtime/m
 | --- | --- |
 | `Connected`, `Recovery`, `KeeperReports` | The steps of a daemon's start. Each gives the next, so none can be left out or come too early |
 | `Runtime` | All that runs in one Facade home. Starts runs (`check_version`, `reserve_start`), learns whose run a relay's credential is of (`verify_credential`), hands over to a newer build (`pause_pastes`, `quiesce`) and ends (`busy`, `close`) |
-| `Want`, `Resolved`, `Checked` | What a start or resume asks to run; what `Want::resolve()` found for it, once: the command that starts the program, its words, environment and folder; and the same once its version was checked. `resolve()` refuses a program that cannot run there and words that a managed run cannot have |
+| `ProgramRequest`, `ResolvedProgram`, `CheckedProgram` | What a start or resume asks to run; what `ProgramRequest::resolve()` found for it, once: the command that starts the program, its words, environment and folder; and the same once its version was checked. `resolve()` refuses a program that cannot run there and words that a managed run cannot have |
 | `Started`, `Recovered` | A run or an agent that nobody can find yet. `facts()` says what to save, and `install` gives the `Installed`. A `Started` that is dropped is undone: the keeper stops the run |
 | `Installed` | An installed run that nobody can find yet. Gives its `Agent`, holds the place of its start prompt and, once it is listed, gives its `Events` |
 | `Agent` | One installed agent. Gives its `status()`; stops it; delivers messages, types and reads its screen; admits viewers and tools connections |
@@ -92,13 +92,14 @@ A run reports six events:
   for clients.
 - **Interface:**
   - `Runtime::connect(home, programs, startup) -> Connected`. `keeper()` gives the keeper's build and the agents whose
-    runs it holds, and `open(ledger) -> (Runtime, Recovery)`. `Recovery::recover(KnownAgents, Handover, step) ->
+    runs it holds, and `open(ledger) -> (Runtime, Recovery)`. `Recovery::recover(KnownAgents, DaemonEnd, step) ->
     (Vec<Recovered>, KeeperReports)` takes a `KnownAgent` for each readable record. It stops a held run without a
     record, holds one whose record is unreadable as it is, and deletes the screen and run folders of agents without a
     record.
-  - `reserve_start() -> StartReservation` counts a start from then on. `StartReservation::start(id, Launch) -> Started`
-    waits up to 10 seconds for a ready keeper. `Launch` says what the run is to be: its checked program, the session,
-    YOLO, the instructions, the size and colors, and its `StartSlot`.
+  - `reserve_start() -> StartReservation` counts a start from then on.
+    `StartReservation::start(id, LaunchRequest) -> Started` waits up to 10 seconds for a ready keeper. `LaunchRequest`
+    says what the run is to be: its checked program, the session, YOLO, the instructions, the size and colors, and its
+    `StartSlot`.
   - `Started::install()` and `Recovered::install(SavedRun)` give an `Installed`. `SavedRun` adds the session, the launch
     command, the relay credential and the startup slot that the daemon's records hold. `RecoveredFacts` says whether the
     run is running, still has output to read or ended, and how its session differs from the recorded one.
@@ -107,12 +108,12 @@ A run reports six events:
     typist. Dropping the hold gives the place up.
   - `Agent::stop(run, StopBy) -> Stopped` waits up to 30 seconds for the exit, and `wait_for_exit(run)` for as long as
     the run takes. `wait_drained() -> DrainedRun` waits up to 30 seconds until nothing is left of the ended run and the
-    status shows the session it saved last. `DrainedRun::resume(Launch, last_command) -> Started` then has the keeper
-    start the next run, and the ended screen stays until that is installed. `DrainedRun::remove()` tells the viewers and
-    deletes the screen and run folders.
-  - `Agent::enqueue(Letter)` returns once the current run took the message, or says that it was due or the run ended.
-    The typist settles a message it took. `enqueue_start_prompt(Letter)` does so for the start prompt that a recovered
-    agent is still owed, before every other message.
+    status shows the session it saved last. `DrainedRun::resume(LaunchRequest, last_command) -> Started` then has the
+    keeper start the next run, and the ended screen stays until that is installed. `DrainedRun::remove()` tells the
+    viewers and deletes the screen and run folders.
+  - `Agent::enqueue(PendingMessage)` returns once the current run took the message, or says that it was due or the run
+    ended. The typist settles a message it took. `enqueue_start_prompt(PendingMessage)` does so for the start prompt
+    that a recovered agent is still owed, before every other message.
   - `Agent::type_in(Typing, InputWait)` returns once the typing reached the terminal, and `write_raw(keys, InputWait)`
     once the run took the keys. `InputWait` says whether input without room is refused, waits, or waits until it is
     cancelled. `read_screen(lines)`, `inspect()` and `attach(View) -> Viewer` read the screen. A `Viewer` has a
@@ -124,8 +125,8 @@ A run reports six events:
     and files. `environment_for_child()` gives a launch by the agent its CLI's environment without what the agent's own
     launch added. `Runtime::restore_environment(env)` takes that out of an environment that comes from a shell inside a
     run.
-  - `Runtime::check_version(Resolved, left) -> Checked` refuses a CLI version that its driver does not support
-    (START-68). `Launch` takes only a `Checked`, so no start or resume goes unchecked.
+  - `Runtime::check_version(ResolvedProgram, left) -> CheckedProgram` refuses a CLI version that its driver does not
+    support (START-68). `LaunchRequest` takes only a `CheckedProgram`, so no start or resume goes unchecked.
   - `busy()` says why the daemon may not exit, as a `Busy`. `writing_screens()` says whether a screen is being written.
     `close()` waits until none is and every ended run is let go.
 
@@ -148,11 +149,12 @@ A run reports six events:
   - Startup: `find_keeper_at_startup(startup) -> FoundKeeper` (`Absent` or `Connected { build, held }`),
     then `serve_keeper()`.
   - Before a start: `restore_environment(env)`, `environment_for_child(id, cli)`, `check_version(..)`.
-  - A launch, in this order: `reserve_start() -> Reservation`; for a resume, `session_to_resume(id, &Launch,
-    last_command)`, once `ended_run_released(id, deadline)` says that the ended run is let go; `prepare(id, &Launch) ->
-    PreparedRun`; `reservation.wait_for_keeper()`; `write_files(id, &mut prepared)`; and `start(reservation, id, number,
-    &prepared, size, RunLinks)`. `StartedRun` returns the process identity, the terminal and the optional digest of the
-    relay credential. `take_back_files(id, first)` undoes `write_files` for a run that did not start.
+  - A launch, in this order: `reserve_start() -> Reservation`; for a resume,
+    `session_to_resume(id, &LaunchRequest, last_command)`, once `ended_run_released(id, deadline)` says that the ended
+    run is let go; `prepare(id, &LaunchRequest) -> PreparedRun`; `reservation.wait_for_keeper()`;
+    `write_files(id, &mut prepared)`; and `start(reservation, id, number, &prepared, size, RunLinks)`. `StartedRun`
+    returns the process identity, the terminal and the optional digest of the relay credential.
+    `take_back_files(id, first)` undoes `write_files` for a run that did not start.
   - Once the run is saved and listed, `installed(id, number)` lets its credential count, and
     `verify_credential(credential) -> Option<RunIdentity>` waits for that.
   - Stop and end: `stop(id, run, caller, by_creator) -> Result<bool, ErrorBody>` (true: it was running and the keeper
@@ -267,9 +269,9 @@ A run's command line, environment, folder, plugin, workspace configuration and s
   session that was not saved is reported again one second later. The reason a run has no tools goes into its launch
   notes and the daemon log on one line, with the run's credential taken out.
 - **Never does:** touch the registry or the keeper; save a session itself.
-- **Interface** (runs only): `Want::resolve`, `Preparation::new(home, Arc<HeldPrograms>)`, `restore_environment`,
-  `creator_environment`, `check_version`, `session_to_resume`,
-  `prepare(id, &Launch) -> Result<PreparedRun, ErrorBody>`,
+- **Interface** (runs only): `ProgramRequest::resolve`, `Preparation::new(home, Arc<HeldPrograms>)`,
+  `restore_environment`, `creator_environment`, `check_version`, `session_to_resume`,
+  `prepare(id, &LaunchRequest) -> Result<PreparedRun, ErrorBody>`,
   `replace_folders`, `recover_project_files`, `hold_entry`, `release_project_files`, `retire_run_files`,
   `remove_folders`, `delete_folders_without_records`, `release_unused_project_files`, `project_restore_warnings`,
   `session_report_path`, `read_session`, `launch_notes`, `captures`; the type `RunFiles`. For

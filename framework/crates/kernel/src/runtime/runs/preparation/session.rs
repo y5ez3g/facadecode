@@ -13,7 +13,7 @@ use facade_kernel::rules::session::{self as cli_session, SessionFile};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::runtime::Launch;
+use crate::runtime::LaunchRequest;
 use crate::runtime::catalog::catalog;
 
 const READ_INTERVAL: Duration = Duration::from_secs(1);
@@ -24,7 +24,7 @@ const READ_INTERVAL: Duration = Duration::from_secs(1);
 /// `last_command` started the agent's last run, and `report` is that run's session file. Blocking.
 pub(super) fn to_resume<'a>(
     id: &str,
-    launch: &Launch<'a>,
+    launch: &LaunchRequest<'a>,
     last_command: Option<&str>,
     report: Option<&Path>,
 ) -> Result<Option<&'a str>, ErrorBody> {

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use facade_base::api_v1::daemon::Caller;
 use facade_base::api_v1::{self, ApiVersion, Operation, daemon as wire};
+use facade_base::key_input::MAX_INPUT_BYTES;
 use facade_base::model::agent::AgentCreator;
 use facade_base::model::agent::AgentKind;
 use facade_base::model::agent::AgentLabel;
@@ -51,7 +52,7 @@ use crate::server::{self, CallStatus, Client, WhenFull};
 use crate::startup_slots::{StartupNotice, StartupWait};
 use crate::store::{CreationSource, LaunchDetails};
 use crate::{Cancel, Daemon, blocking_in_place, effect_time_left};
-use facade_kernel::runtime::{InputWait, MAX_INPUT_BYTES, Typing};
+use facade_kernel::runtime::{InputWait, Typing};
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 

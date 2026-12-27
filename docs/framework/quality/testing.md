@@ -56,9 +56,10 @@ If a driver uses the kernel's default implementation of a method, test that impl
   `msg_59_how_far_from_the_bottom_its_controls_count`. For multiple rules, group numbers that share a prefix
   (`msg_60_61_`) and include each distinct prefix (`life_5_msg_44_`). Omit the prefix if no numbered rule applies.
   Add the relevant IDs to older tests when you move or rewrite them.
-- **Shared helpers.** Keep a crate's shared test helpers in `src/test_support.rs`. To use helpers from base or
-  drivers in another crate, enable the `test-support` feature on that dependency. The `facade-scenarios` library in
-  `tests/src/` provides the shared helpers for scenarios.
+- **Shared helpers.** Keep a crate's shared test helpers in `src/test_support.rs`. The kernel keeps its helpers for
+  `runtime` in `src/runtime/test_support.rs`. To use helpers from base, drivers or the kernel in another crate, enable
+  the `test-support` feature on that dependency. The `facade-scenarios` library in `tests/src/` provides the shared
+  helpers for scenarios.
 - **Recordings.** `crates/drivers/tests/cases/<cli>/` holds data only. Read it through
   `facade_drivers::test_support::recorded`, whose documentation describes the fields. Some actor tests read
   recordings directly by path from the `agent/`, `dialogs/` and `input/` folders.
@@ -268,7 +269,7 @@ The stress test is `facade-stress`; [framework/README](../../../framework/README
 
 | What | Where |
 | --- | --- |
-| Shared test helpers for a crate | `framework/crates/<crate>/src/test_support.rs` |
+| Shared test helpers for a crate | `framework/crates/<crate>/src/test_support.rs`; for the kernel, `framework/crates/kernel/src/runtime/test_support.rs` |
 | Scenario helpers and golden files | `framework/tests/src/` contains helpers for homes, terminals, machines, MCP and providers. Modules such as `builds` group helpers for related scenarios, including installation and takeover. Golden files are in `framework/tests/golden/`. |
 | The test CLI and the stress test | `framework/tests/src/bin/facade-fakecli.rs`, `facade-stress.rs`; the test CLI's rule is `framework/crates/drivers/src/fake/fake.json`, which the build includes when debug assertions are enabled or the `perf` feature is on |
 | CI policy and acceptance catalog | `ci/*.py`, their tests `ci/test_*.py`, and `ci/cases.json` |

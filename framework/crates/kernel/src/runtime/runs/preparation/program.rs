@@ -21,7 +21,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_VERSION_BYTES: u64 = 4096;
 
 /// What a start or a resume asks to run.
-pub struct Want<'a> {
+pub struct ProgramRequest<'a> {
     /// The CLI's entry, as the settings file has it now.
     pub entry: &'a Entry,
     /// The words, model and effort: a start's own, or those its agent saved, for a resume.
@@ -35,8 +35,8 @@ pub struct Want<'a> {
     pub folder: &'a str,
 }
 
-/// What a launch runs, as [`Want::resolve`] found it.
-pub struct Resolved {
+/// What a launch runs, as [`ProgramRequest::resolve`] found it.
+pub struct ResolvedProgram {
     pub(super) entry: Entry,
     /// What starts the program: its file, or what its wrapper runs, such as Node and a script.
     pub(super) command: Vec<String>,
@@ -49,9 +49,9 @@ pub struct Resolved {
 
 /// What a launch runs, once the version of its CLI was checked (START-68). Only that check gives
 /// one, so no launch goes without it.
-pub struct Checked(pub(super) Resolved);
+pub struct CheckedProgram(pub(super) ResolvedProgram);
 
-impl Checked {
+impl CheckedProgram {
     /// The built-in CLI it runs. None for a custom program.
     pub(crate) fn cli(&self) -> Option<&'static Cli> {
         self.0.cli()
@@ -67,18 +67,18 @@ impl Checked {
         let Some(cli) = self.cli() else {
             return Ok(None);
         };
-        let Resolved {
+        let ResolvedProgram {
             env, words, folder, ..
         } = &self.0;
         cli.saved_session(Path::new(folder), env, words, session, report)
     }
 }
 
-impl Want<'_> {
+impl ProgramRequest<'_> {
     /// Finds the program in the folder with the entry's environment, and what a wrapper runs in its
     /// place. Refuses a program that cannot run there, and words that a managed run cannot have.
     /// Blocking.
-    pub fn resolve(self) -> Result<Resolved, ErrorBody> {
+    pub fn resolve(self) -> Result<ResolvedProgram, ErrorBody> {
         let (entry, folder) = (self.entry, Path::new(self.folder));
         let env = entry.environment(self.env);
         let hint = (self.from_login_shell)
@@ -99,7 +99,7 @@ impl Want<'_> {
             words = replay_choices(cli, model.as_deref(), effort.as_deref(), &args);
         }
         words.extend(args);
-        Ok(Resolved {
+        Ok(ResolvedProgram {
             command: direct_command(entry.cli(), &file, &env, folder),
             entry: entry.clone(),
             words,
@@ -117,7 +117,7 @@ fn login_shell_hint(env: &BTreeMap<String, String>) -> Option<String> {
     Some(facade_base::system::login_path_hint(&shell, env))
 }
 
-impl Resolved {
+impl ResolvedProgram {
     /// The built-in CLI it runs. None for a custom program.
     pub(super) fn cli(&self) -> Option<&'static Cli> {
         self.entry.cli()
@@ -136,11 +136,11 @@ impl Resolved {
         self,
         home: &Path,
         left: Option<Duration>,
-    ) -> Result<Checked, ErrorBody> {
+    ) -> Result<CheckedProgram, ErrorBody> {
         let probe = || self.entry.launch_version_probe(&self.command, &self.words);
         let words = blocking_in_place(probe)?.unwrap_or_default();
         let Some((program, args)) = words.split_first() else {
-            return Ok(Checked(self));
+            return Ok(CheckedProgram(self));
         };
         let mut env = self.env.clone();
         let home = home.to_string_lossy().into_owned();
@@ -161,6 +161,6 @@ impl Resolved {
         {
             self.entry.check_launch_version(&output)?;
         }
-        Ok(Checked(self))
+        Ok(CheckedProgram(self))
     }
 }

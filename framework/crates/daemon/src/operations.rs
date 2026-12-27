@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, hash_map::Entry};
 use std::sync::Arc;
 
+use facade_base::api_v1::Size;
 use facade_base::api_v1::daemon::Caller;
 use facade_base::model::error::{ErrorBody, Reason};
 use facade_base::process::ProcessState;
@@ -17,7 +18,7 @@ use facade_base::{
     model::message::{Message, Sender},
 };
 use facade_kernel::rules::launch::LaunchOrigin;
-use facade_kernel::runtime::{Launch, Resolved, StartSlot, Want};
+use facade_kernel::runtime::{LaunchRequest, ProgramRequest, ResolvedProgram, StartSlot};
 use std::path::Path;
 use tokio::sync::watch;
 
@@ -77,7 +78,7 @@ struct AdmittedStart {
 struct Destination {
     cwd: String,
     location_id: String,
-    resolved: Resolved,
+    resolved: ResolvedProgram,
 }
 
 impl StartOrigin {
@@ -523,7 +524,7 @@ impl Daemon {
         );
         let started = match instructions {
             Ok(instructions) => {
-                let launch = Launch {
+                let launch = LaunchRequest {
                     program,
                     origin: origin.launch,
                     unattended: origin.unattended,
@@ -531,8 +532,10 @@ impl Daemon {
                     session: session.as_deref(),
                     notes,
                     instructions,
-                    cols: args.cols,
-                    rows: args.rows,
+                    size: Size {
+                        cols: args.cols,
+                        rows: args.rows,
+                    },
                     colors: Some(args.colors),
                     slot: StartSlot::new(slot),
                 };
@@ -991,7 +994,7 @@ impl Daemon {
             ErrorBody::internal(format!("The saved launch options for {id} are unavailable"))
         })?;
         let entry = command_line::resume_entry(&settings, cli, &info.cli, &info.cwd, &args.env)?;
-        let want = Want {
+        let want = ProgramRequest {
             entry: &entry,
             options,
             env: &args.env,
@@ -1014,7 +1017,7 @@ impl Daemon {
             creator.as_ref(),
             creator_name.as_deref(),
         )?;
-        let launch = Launch {
+        let launch = LaunchRequest {
             program,
             origin: LaunchOrigin::Person,
             unattended: args.unattended,
@@ -1022,8 +1025,10 @@ impl Daemon {
             session: info.session.as_deref(),
             notes: Vec::new(),
             instructions,
-            cols: args.cols,
-            rows: args.rows,
+            size: Size {
+                cols: args.cols,
+                rows: args.rows,
+            },
             colors: args.colors,
             slot: StartSlot::new(slot),
         };
@@ -1181,6 +1186,7 @@ impl Daemon {
 mod tests {
     use facade_base::model::agent::AgentsUpdate;
     use facade_base::test_support::TestFolder;
+    use facade_kernel::runtime::test_support::report_exit;
 
     use super::*;
     use crate::agents::tests::{MACHINE, daemon, exit_with, pixel, run_over};
@@ -1192,7 +1198,7 @@ mod tests {
         let daemon = daemon(&folder).await;
         let (agent, _cli) = pixel(&daemon, None, false).await;
         let screen = folder.join("framework").join("screens").join("a1");
-        daemon.runtime.report_exit("a1", exit_with(0));
+        report_exit(&daemon.runtime, "a1", exit_with(0));
         let _drained = run_over(&agent).await;
         assert!(screen.is_dir());
 

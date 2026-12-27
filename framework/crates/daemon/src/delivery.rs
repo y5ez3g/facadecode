@@ -52,7 +52,7 @@ use crate::{
     Cancel, Daemon, MAX_TERMINAL_SEND, delivery_limit, gate_for_test, log, send_route_cutoff,
 };
 use facade_kernel::runtime::ledger::Outcome;
-use facade_kernel::runtime::{Letter, PromptHold, Submission};
+use facade_kernel::runtime::{PendingMessage, PromptHold, Submission};
 
 pub(crate) use order::{SendAdmission, SendOrder, SendTurn};
 
@@ -1580,15 +1580,15 @@ impl Daemon {
         first: bool,
     ) -> bool {
         facade_base::perf_mark!("c1.daemon.handed", message.message_id);
-        let letter = Letter {
+        let pending = PendingMessage {
             number: messages::number(message),
             text: self.message_text(message),
             said: submission_of(message),
             due,
         };
         let handed = match to.runs() {
-            Ok(runs) if first => runs.enqueue_start_prompt(letter).await,
-            Ok(runs) => runs.enqueue(letter).await,
+            Ok(runs) if first => runs.enqueue_start_prompt(pending).await,
+            Ok(runs) => runs.enqueue(pending).await,
             Err(_) => Err(DeliveryFailure::Ended),
         };
         let Err(failure) = handed else {
